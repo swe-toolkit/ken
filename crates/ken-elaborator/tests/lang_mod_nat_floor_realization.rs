@@ -35,8 +35,8 @@ struct FloorCase {
 const FLOOR_CASES: [FloorCase; 10] = [
     FloorCase {
         name: "Auth",
-        constructors: &["ANone", "APartial", "AFull"],
-        source: "fn witness (x : Auth) : Auth = match x { ANone |-> APartial ; APartial |-> AFull ; AFull |-> ANone }",
+        constructors: &["NoAccess", "ReadOnly", "FullAccess"],
+        source: "fn witness (x : Auth) : Auth = match x { NoAccess |-> ReadOnly ; ReadOnly |-> FullAccess ; FullAccess |-> NoAccess }",
     },
     FloorCase {
         name: "Bool",
@@ -115,16 +115,16 @@ const COLLISION_CASES: [CollisionCase; 8] = [
         parent_collision_source: "data Auth = LocalANone | LocalAPartial | LocalAFull",
         constructor_collisions: &[
             (
-                "ANone",
-                "data LocalAuth = ANone | LocalAPartial | LocalAFull",
+                "NoAccess",
+                "data LocalAuth = NoAccess | LocalAPartial | LocalAFull",
             ),
             (
-                "APartial",
-                "data LocalAuth = LocalANone | APartial | LocalAFull",
+                "ReadOnly",
+                "data LocalAuth = LocalANone | ReadOnly | LocalAFull",
             ),
             (
-                "AFull",
-                "data LocalAuth = LocalANone | LocalAPartial | AFull",
+                "FullAccess",
+                "data LocalAuth = LocalANone | LocalAPartial | FullAccess",
             ),
         ],
         renamed_source: "data LocalAuth = LocalANone | LocalAPartial | LocalAFull",

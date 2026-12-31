@@ -603,7 +603,7 @@ fn carried_type_row_rollback_clears_name_and_identity_before_reuse() {
     let trusted = env.env.trusted_base();
     let result: Result<(), ElabError> = env.with_env_mark_rollback(|env| {
         let admitted = env.elaborate_decl_v1(
-            "data Ephemeral = MkEphemeral (Unit ->[Console] HostIO APartial Unit)",
+            "data Ephemeral = MkEphemeral (Unit ->[Console] HostIO ReadOnly Unit)",
         )?;
         let row = RowType::singleton("Console");
         assert_eq!(env.type_carried_rows.get("Ephemeral"), Some(&row));
@@ -622,13 +622,13 @@ fn carried_type_row_rollback_clears_name_and_identity_before_reuse() {
     assert_eq!(env.env.trusted_base(), trusted);
 
     let replacement = env
-        .elaborate_decl_v1("data Ephemeral = MkEphemeral (Unit -> HostIO APartial Unit)")
+        .elaborate_decl_v1("data Ephemeral = MkEphemeral (Unit -> HostIO ReadOnly Unit)")
         .expect("pure same-name replacement");
     assert_eq!(replacement.def_id, start);
     assert!(!env.type_carried_rows.contains_key("Ephemeral"));
     assert!(!env.type_carried_rows_by_id.contains_key(&start));
     env.elaborate_decl_v1(
-        "fn use_ephemeral (e : Ephemeral) : HostIO APartial Unit = \
+        "fn use_ephemeral (e : Ephemeral) : HostIO ReadOnly Unit = \
          match e { MkEphemeral f ↦ f MkUnit }",
     )
     .expect("pure replacement cannot inherit stale Console row");

@@ -86,23 +86,23 @@ fn assert_native_matches_run(name: &str, source: &str, reference: &[u8]) {
 fn ping_pong_host_bind_matches_interpreter() {
     // ping 3 binds pong 2 (which is ping 1, one "pong" line) and then
     // continues with ping 2 (pong 1, which is ping 0, then ping 1 again).
-    let source = r#"program capabilities FS APartial
+    let source = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_bind, host_console, host_program, host_pure)
-proc ping (n : Nat) : HostIO APartial Unit visits [Console] =
+proc ping (n : Nat) : HostIO ReadOnly Unit visits [Console] =
   match n {
-    Zero ↦ host_pure APartial Unit MkUnit ;
-    Suc m ↦ host_bind APartial Unit Unit (pong m) (\done. ping m)
+    Zero ↦ host_pure ReadOnly Unit MkUnit ;
+    Suc m ↦ host_bind ReadOnly Unit Unit (pong m) (\done. ping m)
   }
-proc pong (n : Nat) : HostIO APartial Unit visits [Console] =
+proc pong (n : Nat) : HostIO ReadOnly Unit visits [Console] =
   match n {
-    Zero ↦ host_console APartial Unit (print_line "pong") ;
+    Zero ↦ host_console ReadOnly Unit (print_line "pong") ;
     Suc m ↦ ping m
   }
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial Unit ExitCode (ping (Suc (Suc (Suc Zero))))
-    (\done. host_program APartial (print_line "b"))
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly Unit ExitCode (ping (Suc (Suc (Suc Zero))))
+    (\done. host_program ReadOnly (print_line "b"))
 "#;
     assert_native_matches_run("ping/pong host_bind", source, b"pong\npong\nb\n");
 }
@@ -113,7 +113,7 @@ fn even_odd_pure_match_matches_interpreter() {
     // functions are lowered. With no arguments the parity of 3 is odd. The
     // argv projection is spelled locally because CI's language lane keeps only
     // the catalog modules in `scripts/ci-language-layer.txt`.
-    let source = r#"program capabilities FS APartial
+    let source = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_program)
 fn even (n : Nat) : Bool =
@@ -138,11 +138,11 @@ fn count (xs : List Bytes) : Nat =
     Nil ↦ Zero ;
     Cons x rest ↦ Suc (count rest)
   }
-proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   match even (Suc (Suc (Suc (count (arguments input))))) {
-    True ↦ host_program APartial (print_line "even") ;
-    False ↦ host_program APartial (print_line "odd")
+    True ↦ host_program ReadOnly (print_line "even") ;
+    False ↦ host_program ReadOnly (print_line "odd")
   }
 "#;
     assert_native_matches_run("even/odd pure match", source, b"odd\n");

@@ -14,8 +14,8 @@ const VMATCH_MIXED: &str = include_str!("fixtures/px10_recursive_performed_vmatc
 
 fn with_native_grant(source: &str) -> String {
     let granted = source.replacen(
-        "program capabilities FS APartial\n",
-        "program capabilities FS APartial, RootExecution Allow\n",
+        "program capabilities FS ReadOnly\n",
+        "program capabilities FS ReadOnly, RootExecution Allow\n",
         1,
     );
     assert_ne!(granted, source, "the fixture capability header moved");

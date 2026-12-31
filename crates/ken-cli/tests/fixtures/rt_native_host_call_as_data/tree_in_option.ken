@@ -1,12 +1,12 @@
 -- `write` answers a tree over the console effect alone, not `HostIO`.
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-fn leave (n : Int) : HostIO AFull ExitCode =
-  host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw n))
+fn leave (n : Int) : HostIO FullAccess ExitCode =
+  host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw n))
 
 proc speak
       (k : Nat) (n : Int)
@@ -17,12 +17,12 @@ proc speak
     Suc j ↦ speak j n
   }
 
-proc loop (turns : List UInt8) (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
+proc loop (turns : List UInt8) (n : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
   match turns { Nil ↦ match (match eq_int n 1 { True ↦ Some (ITree ConsoleOp console_resp (Result IOError Unit)) (speak (Suc Zero) n); False ↦ None (ITree ConsoleOp console_resp (Result IOError Unit)) }) { None ↦ leave 40; Some _ ↦ leave 41 }; Cons _ rest ↦ loop rest n }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match input {
     MkProcessInput arguments _ _ ↦

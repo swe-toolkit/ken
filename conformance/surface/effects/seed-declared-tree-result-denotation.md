@@ -39,7 +39,7 @@ host-operation alphabet and inject wherever their family does. Examples name
 
 ### surface/effects/tree-result-host-operation-injection
 - spec: `36 §2.3`, `§2.5` (host-operation alphabet)
-- given: a tree-result declaration with `HostIO APartial Unit`, row
+- given: a tree-result declaration with `HostIO ReadOnly Unit`, row
   `[FS, FsOpen]`, and a tree-valued body. Its control has the same declared
   tree and row `[FS]`. Also test the same operation label in an `IO Unit`
   result with row `[Console, FsOpen]`, against the same-form `[Console]`
@@ -114,9 +114,9 @@ host-operation alphabet and inject wherever their family does. Examples name
 
 ### surface/effects/function-result-tree-final-control
 - spec: `36 §2.5`
-- given: a function-valued result `Unit -> HostIO APartial ExitCode`, whose
+- given: a function-valued result `Unit -> HostIO ReadOnly ExitCode`, whose
   final result after the arrow is a declared tree.
-- expect: its final `HostIO APartial ExitCode` is its own denotation after the
+- expect: its final `HostIO ReadOnly ExitCode` is its own denotation after the
   arrow. The result is a function returning that tree, not an outer tree of
   functions. No existing declared-tree core type changes.
 - why: the tree-final case is the same rule read after all arrows. This
@@ -131,14 +131,14 @@ host-operation alphabet and inject wherever their family does. Examples name
   `FS` and `read_bytes` from `Capability.Filesystem.Authority`:
 
   ```ken
-  proc read (cap : Cap APartial) (path : Bytes)
+  proc read (cap : Cap ReadOnly) (path : Bytes)
       : Result FileError Bytes visits [FS] =
-    read_bytes APartial cap path
+    read_bytes ReadOnly cap path
   ```
 
   Compare with the same declaration and body after removing the `cap` binder.
-- expect: the first accepts and denotes to `Cap APartial -> Bytes ->
-  FS APartial (Result FileError Bytes)` (with the declared argument order).
+- expect: the first accepts and denotes to `Cap ReadOnly -> Bytes ->
+  FS ReadOnly (Result FileError Bytes)` (with the declared argument order).
   The second refuses: the call has no written capability value in scope. The
   row does not insert a capability, and a caller's index supplies none.
 - why: the `FS` tree's index comes from the written `Cap a` parameter.
@@ -152,8 +152,8 @@ host-operation alphabet and inject wherever their family does. Examples name
 - given: a non-tree `[FS]` procedure whose telescope binds
   `(a : Auth)` before `(cap : Cap a)` and whose body returns an FS action.
 - expect: its denotation has the ordinary written Pi telescope and one tree
-  index: `(a : Auth) -> Cap a -> ... -> FS a B`. A closed `Cap APartial`
-  or `Cap AFull` supplies the corresponding closed index. If two FS actions
+  index: `(a : Auth) -> Cap a -> ... -> FS a B`. A closed `Cap ReadOnly`
+  or `Cap FullAccess` supplies the corresponding closed index. If two FS actions
   in one result require different written Auth indices, the procedure is
   refused because one result tree cannot carry both indices; the same-form
   control with matching indices accepts.

@@ -33,7 +33,7 @@ fn workspace_root() -> PathBuf {
 /// type `Sigma Unit Nat` (`prelude.rs`'s `Pair := \a b. Sigma a b`).
 /// `prog` declares `visits [Console]`: its bind continuation names
 /// `print_line`, and a built closure pays its body's row where it is built.
-const PROG: &str = r#"program capabilities FS APartial
+const PROG: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 import Core.Effect.Coproduct (inject_r)
@@ -43,11 +43,11 @@ proc prog : ITree ConsoleOp console_resp (Pair Unit Nat) visits [Console] =
       (state_get Nat ConsoleOp console_resp MkUnit)
       (\n . inject_r (StateOp Nat) ConsoleOp (resp_state Nat) console_resp Unit (print_line "state-console-pairing")))
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial (Pair Unit Nat) ExitCode
-    (host_console APartial (Pair Unit Nat) prog)
-    (\_ . host_pure APartial ExitCode ExitCode.Success)
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly (Pair Unit Nat) ExitCode
+    (host_console ReadOnly (Pair Unit Nat) prog)
+    (\_ . host_pure ReadOnly ExitCode ExitCode.Success)
 "#;
 
 /// Promise class: durable invariant. MEASURED: this same State-Console

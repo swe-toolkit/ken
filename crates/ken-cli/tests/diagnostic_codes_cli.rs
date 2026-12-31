@@ -75,10 +75,10 @@ fn write_source(dir: &Path, name: &str, source: &str) -> String {
 
 fn main_source(exit: &str) -> String {
     format!(
-        "program capabilities FS APartial\n\
+        "program capabilities FS ReadOnly\n\
          import Capability.Process.Exit (host_pure)\n\
-         proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)\n\
-           : HostIO APartial ExitCode visits [Console] = host_pure APartial ExitCode {exit}\n"
+         proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)\n\
+           : HostIO ReadOnly ExitCode visits [Console] = host_pure ReadOnly ExitCode {exit}\n"
     )
 }
 
@@ -171,7 +171,7 @@ fn wrapped_carriers_keep_e_and_x_and_admitted_program_statuses_are_uncoded() {
     let missing_main = write_source(
         dir.path(),
         "missing-main.ken",
-        "program capabilities FS APartial\nconst helper : Nat = Zero\n",
+        "program capabilities FS ReadOnly\nconst helper : Nat = Zero\n",
     );
     assert_codes(&run(&["run", &missing_main]), &["X0005"]);
     let non_failure = run(&["check", &missing_main]);

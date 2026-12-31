@@ -1,4 +1,4 @@
-program capabilities FS ANone, RootExecution Allow
+program capabilities FS NoAccess, RootExecution Allow
 
 -- Asks for one account for every two arguments, how it is asked for and by what,
 -- and writes one line for each answer when all of them are there: `user` with the
@@ -150,23 +150,23 @@ fn report (answers : List Answer) (after : Bytes) : Bytes =
       report rest (bytes_concat (answer_text answer) (bytes_concat (t "\n") after))
   }
 
-proc user_numbered (asked : Int) : HostIO ANone Answer visits [System] =
+proc user_numbered (asked : Int) : HostIO NoAccess Answer visits [System] =
   host_bind
-    ANone
+    NoAccess
     Users
     Answer
-    (user_by_number ANone asked)
-    (λgiven. host_pure ANone Answer (OfUser given))
+    (user_by_number NoAccess asked)
+    (λgiven. host_pure NoAccess Answer (OfUser given))
 
-proc group_numbered (asked : Int) : HostIO ANone Answer visits [System] =
+proc group_numbered (asked : Int) : HostIO NoAccess Answer visits [System] =
   host_bind
-    ANone
+    NoAccess
     Groups
     Answer
-    (group_by_number ANone asked)
-    (λgiven. host_pure ANone Answer (OfGroup given))
+    (group_by_number NoAccess asked)
+    (λgiven. host_pure NoAccess Answer (OfGroup given))
 
-proc ask (way : Bytes) (what : Bytes) : HostIO ANone Answer visits [System] =
+proc ask (way : Bytes) (what : Bytes) : HostIO NoAccess Answer visits [System] =
   match is way "user-number" {
     True ↦ user_numbered (number what);
     False ↦
@@ -176,29 +176,29 @@ proc ask (way : Bytes) (what : Bytes) : HostIO ANone Answer visits [System] =
           match is way "user-name" {
             True ↦
               host_bind
-                ANone
+                NoAccess
                 Users
                 Answer
-                (user_by_name ANone what)
-                (λgiven. host_pure ANone Answer (OfUser given));
+                (user_by_name NoAccess what)
+                (λgiven. host_pure NoAccess Answer (OfUser given));
             False ↦
               match is way "group-name" {
                 True ↦
                   host_bind
-                    ANone
+                    NoAccess
                     Groups
                     Answer
-                    (group_by_name ANone what)
-                    (λgiven. host_pure ANone Answer (OfGroup given));
+                    (group_by_name NoAccess what)
+                    (λgiven. host_pure NoAccess Answer (OfGroup given));
                 False ↦
                   host_bind
-                    ANone
+                    NoAccess
                     Numbers
                     Answer
-                    (user_groups ANone what)
+                    (user_groups NoAccess what)
                     (λgiven.
                       host_pure
-                        ANone
+                        NoAccess
                         Answer
                         (match is way "count" {
                           True ↦ OfCount given;
@@ -209,51 +209,51 @@ proc ask (way : Bytes) (what : Bytes) : HostIO ANone Answer visits [System] =
       }
   }
 
-proc written (text : Bytes) : HostIO ANone ExitCode visits [Console] =
+proc written (text : Bytes) : HostIO NoAccess ExitCode visits [Console] =
   host_bind
-    ANone
+    NoAccess
     (Result IOError Unit)
     ExitCode
-    (host_console ANone (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (host_console NoAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
     (λgiven.
       match given {
-        Err _ ↦ host_pure ANone ExitCode (ExitCode.Failure (2 : UInt8));
-        Ok _ ↦ host_pure ANone ExitCode ExitCode.Success
+        Err _ ↦ host_pure NoAccess ExitCode (ExitCode.Failure (2 : UInt8));
+        Ok _ ↦ host_pure NoAccess ExitCode ExitCode.Success
       })
 
 fn with (answer : Answer) (answers : List Answer) : List Answer = Cons Answer answer answers
 
 -- What stands in the text here is known when the program is built.
-proc fixed : HostIO ANone ExitCode visits [System, Console] =
+proc fixed : HostIO NoAccess ExitCode visits [System, Console] =
   host_bind
-    ANone
+    NoAccess
     Users
     ExitCode
-    (user_by_number ANone (sub_int (0 : Int) (1 : Int)))
+    (user_by_number NoAccess (sub_int (0 : Int) (1 : Int)))
     (λnegative.
       host_bind
-        ANone
+        NoAccess
         Users
         ExitCode
-        (user_by_number ANone (4294967296 : Int))
+        (user_by_number NoAccess (4294967296 : Int))
         (λlong.
           host_bind
-            ANone
+            NoAccess
             Groups
             ExitCode
-            (group_by_number ANone (18446744073709551616 : Int))
+            (group_by_number NoAccess (18446744073709551616 : Int))
             (λlonger.
               host_bind
-                ANone
+                NoAccess
                 Users
                 ExitCode
-                (user_by_name ANone b"root")
+                (user_by_name NoAccess b"root")
                 (λnamed.
                   host_bind
-                    ANone
+                    NoAccess
                     Groups
                     ExitCode
-                    (group_by_number ANone (0 : Int))
+                    (group_by_number NoAccess (0 : Int))
                     (λnumbered.
                       written
                         (report
@@ -274,7 +274,7 @@ fn behind (zero : Bool) (name : Bytes) : Bytes =
 
 proc steps
       (arguments : List Bytes) (zero : Bool) (answers : List Answer)
-    : HostIO ANone ExitCode
+    : HostIO NoAccess ExitCode
     visits [System, Console] =
   match arguments {
     Nil ↦ written (report answers (t ""));
@@ -283,10 +283,10 @@ proc steps
         True ↦ steps rest True answers;
         False ↦
           match rest {
-            Nil ↦ host_pure ANone ExitCode (ExitCode.Failure (3 : UInt8));
+            Nil ↦ host_pure NoAccess ExitCode (ExitCode.Failure (3 : UInt8));
             Cons what rest ↦
               host_bind
-                ANone
+                NoAccess
                 Answer
                 ExitCode
                 (ask way (behind zero what))
@@ -296,13 +296,13 @@ proc steps
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps ANone)
-    : HostIO ANone ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps NoAccess)
+    : HostIO NoAccess ExitCode
     visits [System, Console] =
   match input {
     MkProcessInput argv _ _ ↦
       match argv {
-        Nil ↦ host_pure ANone ExitCode ExitCode.Success;
+        Nil ↦ host_pure NoAccess ExitCode ExitCode.Success;
         Cons first rest ↦
           match is first "fixed" {
             True ↦ fixed;

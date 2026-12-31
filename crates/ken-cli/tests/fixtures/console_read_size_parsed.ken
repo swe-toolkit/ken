@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 -- Reads standard input once with the size that the decimal argument names,
 -- which may start with a minus sign, and prints what the read answers.
@@ -34,29 +34,29 @@ fn answer (outcome : Result IOError ReadResult) : Bytes =
 
 proc read_and_print
       (stream : ConsoleStream) (size : Int)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError ReadResult)
     ExitCode
-    (host_console AFull (Result IOError ReadResult) (read stream size))
+    (host_console FullAccess (Result IOError ReadResult) (read stream size))
     (λoutcome.
       host_bind
-        AFull
+        FullAccess
         (Result IOError Unit)
         ExitCode
-        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (answer outcome)))
-        (λ_. host_pure AFull ExitCode ExitCode.Success))
+        (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (answer outcome)))
+        (λ_. host_pure FullAccess ExitCode ExitCode.Success))
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [Console] =
   match input {
     MkProcessInput arguments _ _ ↦
       match arguments {
-        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
+        Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 2);
         Cons text _ ↦ read_and_print ConsoleStream.Stdin (signed_value (bytes_to_list text))
       }
   }

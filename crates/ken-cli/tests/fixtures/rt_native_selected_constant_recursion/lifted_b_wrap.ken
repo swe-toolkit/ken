@@ -1,4 +1,4 @@
-program capabilities FS APartial
+program capabilities FS ReadOnly
 import Capability.Process.Exit (host_pure)
 
 data Bag (a : Type) : Type where {
@@ -63,6 +63,6 @@ fn inputAcc (input : ProcessInput) : Nat = match input {
   }
 }
 
-fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode =
-  host_pure APartial ExitCode (ExitCode.Failure (code (liftSizeAcc (inputAcc input) (wrap (inputFlag input)))))
+fn main (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode =
+  host_pure ReadOnly ExitCode (ExitCode.Failure (code (liftSizeAcc (inputAcc input) (wrap (inputFlag input)))))

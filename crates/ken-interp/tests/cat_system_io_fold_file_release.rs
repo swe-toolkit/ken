@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use ken_elaborator::capabilities::{Cap, AUTH_FULL};
+use ken_elaborator::capabilities::{Cap, AUTH_FULL_ACCESS};
 use ken_interp::eval::type_value_slots;
 use ken_interp::{apply, eval, ConsoleIds, EvalStore, EvalVal};
 use ken_kernel::Term;
@@ -37,9 +37,9 @@ impl Fold {
         env.elaborate_file(
             "import Capability.System.IO (FileFold, foldFile)\n\
              fn keep (seen : Bytes) (chunk : Bytes) : Bytes = chunk\n\
-             proc fold_one (cap : Cap AFull) (path : Bytes) \
-               : HostIO AFull (FileFold Bytes) visits [FS] = \
-               foldFile AFull Bytes cap path path keep\n",
+             proc fold_one (cap : Cap FullAccess) (path : Bytes) \
+               : HostIO FullAccess (FileFold Bytes) visits [FS] = \
+               foldFile FullAccess Bytes cap path path keep\n",
         )
         .expect("the fold elaborates");
         let ids = ConsoleIds::from_elab(&env.prelude_env).expect("Console ABI");
@@ -93,7 +93,7 @@ impl Fold {
     fn run(&mut self, read: Result<&str, &str>, releases: Releases) -> (EvalVal, usize) {
         let fold = Term::const_(self.id("fold_one"), vec![]);
         let fold = eval(&[], &fold, &self.env.env, &mut self.store);
-        let cap = EvalVal::Cap(Cap::mint(AUTH_FULL, "FS"));
+        let cap = EvalVal::Cap(Cap::mint(AUTH_FULL_ACCESS, "FS"));
         let mut tree = self.apply_all(fold, [cap, EvalVal::Bytes(b"operand".to_vec())]);
         let mut released = 0;
         loop {

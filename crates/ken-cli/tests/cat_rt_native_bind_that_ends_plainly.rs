@@ -22,35 +22,35 @@ const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
 
 /// `walk` performs a step that stands behind a match, for each word. `chosen` is
 /// the choice, and `after` says what comes after the walk.
-const PRELUDE: &str = r#"program capabilities FS AFull, RootExecution Allow
+const PRELUDE: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (print_line, write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-const Act : Type = HostIO AFull Int
+const Act : Type = HostIO FullAccess Int
 
 data Job = MkJob Int
 
 data Wanted = Itself | Whole
 
-fn leave (n : Int) : HostIO AFull ExitCode =
-  host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw n))
+fn leave (n : Int) : HostIO FullAccess ExitCode =
+  host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw n))
 
 proc say (text : String) (n : Int) : Act visits [Console] =
-  host_bind AFull Unit Int (host_console AFull Unit (print_line text)) (λ_. host_pure AFull Int n)
+  host_bind FullAccess Unit Int (host_console FullAccess Unit (print_line text)) (λ_. host_pure FullAccess Int n)
 
 proc tell (text : Bytes) (n : Int) : Act visits [Console] =
-  host_bind AFull (Result IOError Unit) Int
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
-    (λ_. host_pure AFull Int n)
+  host_bind FullAccess (Result IOError Unit) Int
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (λ_. host_pure FullAccess Int n)
 
 proc look (job : Job) (text : String) (n : Int) : Act visits [FS, Console] =
   match job { MkJob k ↦ say text (add_int n k) }
 
 proc walk (job : Job) (left : List Bytes) (n : Int) : Act visits [FS, Console] = match left {
-  Nil ↦ host_pure AFull Int n;
-  Cons _ rest ↦ host_bind AFull Int Int (look job "walk" n) (λm. walk job rest m)
+  Nil ↦ host_pure FullAccess Int n;
+  Cons _ rest ↦ host_bind FullAccess Int Int (look job "walk" n) (λm. walk job rest m)
 }
 "#;
 
@@ -73,8 +73,8 @@ impl Program {
             "{PRELUDE}
 {definitions}
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {{ MkProcessInput words _ _ ↦ {body} }}
 "
         ))
@@ -86,20 +86,20 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
         Self::new(
             &format!(
                 "proc after (job : Job) (left : List Bytes) (n : Int) : Act visits [FS, Console] =
-  host_bind AFull Int Int (walk job left n) (λm. {after})
+  host_bind FullAccess Int Int (walk job left n) (λm. {after})
 
 proc chosen (job : Job) (w : Wanted) (left : List Bytes) (n : Int) : Act visits [FS, Console] =
   match w {{
-    Itself ↦ host_bind AFull Int Int (after job left n) (λm. {itself});
-    Whole ↦ host_pure AFull Int (5 : Int)
+    Itself ↦ host_bind FullAccess Int Int (after job left n) (λm. {itself});
+    Whole ↦ host_pure FullAccess Int (5 : Int)
   }}"
             ),
             "match words {
     Nil ↦ leave (3 : Int);
     Cons _ more ↦
-      host_bind AFull Int ExitCode
+      host_bind FullAccess Int ExitCode
         (chosen (MkJob (0 : Int)) (match more { Nil ↦ Itself; Cons _ _ ↦ Whole }) words (1 : Int))
-        (λm. host_bind AFull Int ExitCode (say \"end\" m) (λn. leave n)) }",
+        (λm. host_bind FullAccess Int ExitCode (say \"end\" m) (λn. leave n)) }",
         )
     }
 
@@ -177,21 +177,21 @@ proc chosen (job : Job) (w : Wanted) (left : List Bytes) (n : Int) : Act visits 
 fn a_bind_that_ends_in_an_answer() {
     Program::new(
         "proc after (job : Job) (left : List Bytes) (n : Int) : Act visits [FS, Console] =
-  host_bind AFull Int Int (walk job left n)
-    (λm. host_bind AFull Int Int (look job \"after\" m) (λk. host_pure AFull Int k))
+  host_bind FullAccess Int Int (walk job left n)
+    (λm. host_bind FullAccess Int Int (look job \"after\" m) (λk. host_pure FullAccess Int k))
 
 proc chosen (job : Job) (w : Wanted) (left : List Bytes) (n : Int) : Act visits [FS, Console] =
   match w {
-    Itself ↦ host_bind AFull Int Int (after job left n) (λm. host_pure AFull Int (add_int m (1 : Int)));
-    Whole ↦ host_pure AFull Int (5 : Int)
+    Itself ↦ host_bind FullAccess Int Int (after job left n) (λm. host_pure FullAccess Int (add_int m (1 : Int)));
+    Whole ↦ host_pure FullAccess Int (5 : Int)
   }
 
-proc each (job : Job) (w : Wanted) (left : List Bytes) (n : Int) : HostIO AFull ExitCode
+proc each (job : Job) (w : Wanted) (left : List Bytes) (n : Int) : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match left {
     Nil ↦ leave n;
-    Cons _ rest ↦ host_bind AFull Int ExitCode
-      (host_bind AFull Int Int (chosen job w left n) (λm. say \"end\" m)) (λm. each job w rest m)
+    Cons _ rest ↦ host_bind FullAccess Int ExitCode
+      (host_bind FullAccess Int Int (chosen job w left n) (λm. say \"end\" m)) (λm. each job w rest m)
   }",
         "each (MkJob (0 : Int)) (match words { Nil ↦ Itself; Cons first _ ↦
       match eq_int (bytes_length first) (1 : Int) { True ↦ Itself; False ↦ Whole } })
@@ -211,8 +211,8 @@ fn a_bind_that_ends_in_an_operation() {
     Program::chosen(
         "say \"after\" m",
         "match leq_int m (0 : Int) {
-      True ↦ host_pure AFull Int m;
-      False ↦ host_pure AFull Int (add_int m (1 : Int)) }",
+      True ↦ host_pure FullAccess Int m;
+      False ↦ host_pure FullAccess Int (add_int m (1 : Int)) }",
     )
     .ends(&[
         (&[], "", 3),
@@ -227,23 +227,23 @@ fn a_bind_that_ends_in_an_operation() {
 fn a_choice_for_each_turn_of_a_loop() {
     Program::new(
         "proc after (job : Job) (left : List Bytes) (n : Int) : Act visits [FS, Console] =
-  host_bind AFull Int Int (walk job left n) (λm. say \"after\" m)
+  host_bind FullAccess Int Int (walk job left n) (λm. say \"after\" m)
 
 proc chosen (job : Job) (w : Wanted) (left : List Bytes) (n : Int) : Act visits [FS, Console] =
   match w {
-    Itself ↦ host_bind AFull Int Int (after job left n) (λm. host_pure AFull Int (add_int m (1 : Int)));
-    Whole ↦ host_pure AFull Int (5 : Int)
+    Itself ↦ host_bind FullAccess Int Int (after job left n) (λm. host_pure FullAccess Int (add_int m (1 : Int)));
+    Whole ↦ host_pure FullAccess Int (5 : Int)
   }
 
 proc print (n : Int) : Act visits [Console] =
   match eq_int n (2 : Int) { True ↦ say \"two\" n; False ↦ say \"other\" n }
 
-proc each (job : Job) (w : Wanted) (left : List Bytes) (n : Int) : HostIO AFull ExitCode
+proc each (job : Job) (w : Wanted) (left : List Bytes) (n : Int) : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match left {
     Nil ↦ leave n;
-    Cons _ rest ↦ host_bind AFull Int ExitCode
-      (host_bind AFull Int Int (chosen job w left n) (λm. print m)) (λm. each job w rest m)
+    Cons _ rest ↦ host_bind FullAccess Int ExitCode
+      (host_bind FullAccess Int Int (chosen job w left n) (λm. print m)) (λm. each job w rest m)
   }",
         "each (MkJob (0 : Int))
     (match words { Nil ↦ Itself; Cons first _ ↦
@@ -269,7 +269,7 @@ proc each (job : Job) (w : Wanted) (left : List Bytes) (n : Int) : HostIO AFull 
 #[test]
 fn a_plain_ending_inside_a_bind_that_stays_data() {
     Program::from_text(
-        r#"program capabilities FS AFull, RootExecution Allow
+        r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -281,25 +281,25 @@ const Said : Type = Result IOError Unit
 
 const Body : Type = ResourceBodyResult Unit Unit
 
-const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+const passed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk Unit Unit MkUnit)
 
-const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+const failed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyErr Unit Unit MkUnit)
 
-proc say (text : Bytes) (next : HostIO AFull Body) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Said Body (host_console AFull Said (write ConsoleStream.Stdout text)) (λ_. next)
+proc say (text : Bytes) (next : HostIO FullAccess Body) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Said Body (host_console FullAccess Said (write ConsoleStream.Stdout text)) (λ_. next)
 
-proc look (left : List Bytes) (text : Bytes) : HostIO AFull Body visits [FS, Console] =
+proc look (left : List Bytes) (text : Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match left { Nil ↦ say b"0" passed; Cons _ _ ↦ say text passed }
 
-proc pick (left : List Bytes) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Body Body
+proc pick (left : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Body Body
     (match left {
       Nil ↦ passed;
-      Cons word rest ↦ host_bind AFull Body Body
+      Cons word rest ↦ host_bind FullAccess Body Body
         (match rest {
           Nil ↦ say word passed;
           Cons _ more ↦
-            host_bind AFull Body Body (look more b"s") (λseen. host_pure AFull Body seen)
+            host_bind FullAccess Body Body (look more b"s") (λseen. host_pure FullAccess Body seen)
         })
         (λseen. match seen {
           ResourceBodyOk _ ↦ say word passed;
@@ -307,13 +307,13 @@ proc pick (left : List Bytes) : HostIO AFull Body visits [FS, Console] =
     })
     (λseen. match seen { ResourceBodyOk _ ↦ failed; ResourceBodyErr _ ↦ failed })
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match input { MkProcessInput words _ _ ↦
-    host_bind AFull Body ExitCode (pick words) (λseen.
-      host_bind AFull Said ExitCode
-        (host_console AFull Said (write ConsoleStream.Stdout b"."))
-        (λ_. host_pure AFull ExitCode (match seen {
+    host_bind FullAccess Body ExitCode (pick words) (λseen.
+      host_bind FullAccess Said ExitCode
+        (host_console FullAccess Said (write ConsoleStream.Stdout b"."))
+        (λ_. host_pure FullAccess ExitCode (match seen {
           ResourceBodyOk _ ↦ ExitCode.Failure 7;
           ResourceBodyErr _ ↦ ExitCode.Failure 8 }))) }
 "#,
@@ -330,7 +330,7 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
 #[test]
 fn the_text_of_a_link_behind_a_choice() {
     let program = Program::from_text(
-        r#"program capabilities FS APartial, RootExecution Allow
+        r#"program capabilities FS ReadOnly, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -341,40 +341,40 @@ import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 data Wanted = Itself | Whole
 
-proc wanted_for (job : Job APartial) (wanted : Wanted) (file : Bytes)
-    : HostIO APartial LinkText visits [FS] =
+proc wanted_for (job : Job ReadOnly) (wanted : Wanted) (file : Bytes)
+    : HostIO ReadOnly LinkText visits [FS] =
   match wanted {
-    Itself ↦ host_bind APartial LinkText LinkText
-      (link_text APartial job file) (λtext. host_pure APartial LinkText text);
-    Whole ↦ host_pure APartial LinkText OutOfSight
+    Itself ↦ host_bind ReadOnly LinkText LinkText
+      (link_text ReadOnly job file) (λtext. host_pure ReadOnly LinkText text);
+    Whole ↦ host_pure ReadOnly LinkText OutOfSight
   }
 
-proc say (text : Bytes) (n : Int) : HostIO APartial Int visits [Console] =
-  host_bind APartial (Result IOError Unit) Int
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout text))
-    (λ_. host_pure APartial Int n)
+proc say (text : Bytes) (n : Int) : HostIO ReadOnly Int visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Int
+    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (λ_. host_pure ReadOnly Int n)
 
-proc print (sum : Int) (text : LinkText) : HostIO APartial Int visits [Console] =
+proc print (sum : Int) (text : LinkText) : HostIO ReadOnly Int visits [Console] =
   match text {
     TextOf octets ↦ say (bytes_concat octets b"\n") (add_int sum (1 : Int));
     NoText _ ↦ say b"no link\n" (add_int sum (10 : Int));
     OutOfSight ↦ say b"out of sight\n" (add_int sum (100 : Int))
   }
 
-proc each (wanted : Wanted) (job : Job APartial) (files : List Bytes) (sum : Int)
-    : HostIO APartial ExitCode visits [FS, Console] =
+proc each (wanted : Wanted) (job : Job ReadOnly) (files : List Bytes) (sum : Int)
+    : HostIO ReadOnly ExitCode visits [FS, Console] =
   match files {
-    Nil ↦ host_pure APartial ExitCode (ExitCode.Failure (int_to_uint8_raw sum));
-    Cons file rest ↦ host_bind APartial Int ExitCode
-      (host_bind APartial LinkText Int (wanted_for job wanted file) (λtext. print sum text))
+    Nil ↦ host_pure ReadOnly ExitCode (ExitCode.Failure (int_to_uint8_raw sum));
+    Cons file rest ↦ host_bind ReadOnly Int ExitCode
+      (host_bind ReadOnly LinkText Int (wanted_for job wanted file) (λtext. print sum text))
       (λnext. each wanted job rest next)
   }
 
-proc main (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode visits [FS, Console] =
   match caps { ProgramCaps.MkProgramCaps cap ↦ match input { MkProcessInput words _ directory ↦
     each (match words { Nil ↦ Whole; Cons _ _ ↦ Itself })
-      (job_in APartial cap LastMayMiss directory) words (0 : Int) } }
+      (job_in ReadOnly cap LastMayMiss directory) words (0 : Int) } }
 "#,
     );
     let link = |target: &str, name: &str| {

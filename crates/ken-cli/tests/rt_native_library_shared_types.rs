@@ -690,7 +690,7 @@ fn a_library_passes_on_names_of_the_prelude() {
 }
 
 /// Copies the first eight octets of `input` to `output`.
-const COPIES: &str = r#"program capabilities FS AFull
+const COPIES: &str = r#"program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_bind, host_pure)
 import Capability.System.Buffer (BufferHandle, MkBufferWindow)
@@ -706,39 +706,39 @@ const good : Body = ResourceBodyOk Unit Unit MkUnit
 const bad : Body = ResourceBodyErr Unit Unit MkUnit
 
 proc copy (input : File) (output : File) (buffer : BufferHandle)
-    : HostIO AFull Body visits [FS] =
-  host_bind AFull (Result ResourceError ReadProgress) Body
-    (readAt AFull input (0 : Int) buffer (MkBufferWindow (0 : Int) (8 : Int)))
+    : HostIO FullAccess Body visits [FS] =
+  host_bind FullAccess (Result ResourceError ReadProgress) Body
+    (readAt FullAccess input (0 : Int) buffer (MkBufferWindow (0 : Int) (8 : Int)))
     (λread. match read {
-      Err _ ↦ host_pure AFull Body bad;
+      Err _ ↦ host_pure FullAccess Body bad;
       Ok progress ↦ match progress {
-        ReadProgress.ReadEof ↦ host_pure AFull Body bad;
+        ReadProgress.ReadEof ↦ host_pure FullAccess Body bad;
         ReadProgress.ReadSome span _ ↦
-          host_bind AFull (Result ResourceError Unit) Body
-            (writeAll AFull output (0 : Int) buffer span)
+          host_bind FullAccess (Result ResourceError Unit) Body
+            (writeAll FullAccess output (0 : Int) buffer span)
             (λwritten.
-              host_pure AFull Body (match written { Err _ ↦ bad; Ok _ ↦ good })) } })
+              host_pure FullAccess Body (match written { Err _ ↦ bad; Ok _ ↦ good })) } })
 
-proc into (input : File) (output : File) : HostIO AFull Body visits [FS] =
-  host_bind AFull (Result ResourceError Closed) Body
-    (withBuffer AFull Unit Unit (8 : Int) (copy input output))
-    (λo. host_pure AFull Body
+proc into (input : File) (output : File) : HostIO FullAccess Body visits [FS] =
+  host_bind FullAccess (Result ResourceError Closed) Body
+    (withBuffer FullAccess Unit Unit (8 : Int) (copy input output))
+    (λo. host_pure FullAccess Body
       (match o { Ok (ResourceBracketOk _) ↦ good; Ok _ ↦ bad; Err _ ↦ bad }))
 
-proc from (cap : Cap AFull) (input : File) : HostIO AFull Body visits [FS] =
-  host_bind AFull (Result FileError Closed) Body
-    (withResource AFull Unit Unit cap (bytes_encode "output")
+proc from (cap : Cap FullAccess) (input : File) : HostIO FullAccess Body visits [FS] =
+  host_bind FullAccess (Result FileError Closed) Body
+    (withResource FullAccess Unit Unit cap (bytes_encode "output")
       (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrTruncate) (into input))
-    (λo. host_pure AFull Body
+    (λo. host_pure FullAccess Body
       (match o { Ok (ResourceBracketOk _) ↦ good; Ok _ ↦ bad; Err _ ↦ bad }))
 
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS] =
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS] =
   match caps { ProgramCaps.MkProgramCaps cap ↦
-    host_bind AFull (Result FileError Closed) ExitCode
-      (withResource AFull Unit Unit cap (bytes_encode "input")
+    host_bind FullAccess (Result FileError Closed) ExitCode
+      (withResource FullAccess Unit Unit cap (bytes_encode "input")
         ResourceOpenMode.ResourceRead (from cap))
-      (λo. host_pure AFull ExitCode (match o {
+      (λo. host_pure FullAccess ExitCode (match o {
         Ok (ResourceBracketOk _) ↦ ExitCode.Success;
         Ok _ ↦ ExitCode.Failure 82;
         Err _ ↦ ExitCode.Failure 81 })) }

@@ -51,12 +51,12 @@ const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"
 /// A program that uses `near` of `declarations`, and ends with status 42.
 fn program(declarations: &str) -> String {
     format!(
-        "program capabilities FS AFull, RootExecution Allow
+        "program capabilities FS FullAccess, RootExecution Allow
 import Capability.Process.Exit (host_pure)
 {declarations}
-proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
-  host_pure AFull ExitCode
+proc main (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_pure FullAccess ExitCode
     (match leq_int (near (7 : Int)) (6 : Int) {{
       True ↦ ExitCode.Success ; False ↦ ExitCode.Failure 42 }})
 "

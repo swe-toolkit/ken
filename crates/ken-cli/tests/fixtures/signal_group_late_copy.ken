@@ -1,4 +1,4 @@
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (print_line)
 
@@ -36,9 +36,9 @@ const Claim : Type = Resource ResourceKind.SignalClaim
 
 const Set : Type = Resource ResourceKind.ReadinessSet
 
-const pass : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+const pass : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk Unit Unit MkUnit)
 
-const fail : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+const fail : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyErr Unit Unit MkUnit)
 
 fn later (now : MonotonicInstant) (duration : Int) : Deadline =
   match now {
@@ -47,30 +47,30 @@ fn later (now : MonotonicInstant) (duration : Int) : Deadline =
   }
 
 proc say
-      (text : String) (next : HostIO AFull Body)
-    : HostIO AFull Body
+      (text : String) (next : HostIO FullAccess Body)
+    : HostIO FullAccess Body
     visits [FS, Console, Clock] =
-  host_bind AFull Unit Body (host_console AFull Unit (print_line text)) (λ_. next)
+  host_bind FullAccess Unit Body (host_console FullAccess Unit (print_line text)) (λ_. next)
 
 proc sample
       (remaining : Nat) (counting : Bool) (set : Set) (claim : Claim)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS, Console, Clock] =
   match remaining {
     Zero ↦ pass;
     Suc rest ↦
       host_bind
-        AFull
+        FullAccess
         MonotonicInstant
         Body
-        (host_clock AFull MonotonicInstant monotonic_now)
+        (host_clock FullAccess MonotonicInstant monotonic_now)
         (λnow.
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError ReadinessOutcome)
             Body
             (readiness_wait
-              AFull
+              FullAccess
               set
               (later
                 now
@@ -82,10 +82,10 @@ proc sample
               match ready {
                 Ok (ReadinessReady _ _) ↦
                   host_bind
-                    AFull
+                    FullAccess
                     (Result ResourceError (Nonblocking Signal))
                     Body
-                    (signal_claim_take AFull claim)
+                    (signal_claim_take FullAccess claim)
                     (λtake.
                       match take {
                         Ok (Nonblocking.Completed Signal.User1) ↦
@@ -114,14 +114,14 @@ proc sample
 
 proc watch
       (counting : Bool) (set : Set) (claim : Claim)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS, Console, Clock] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Unit)
     Body
     (readiness_register
-      AFull
+      FullAccess
       set
       ResourceKind.SignalClaim
       claim
@@ -146,14 +146,14 @@ proc watch
 
 proc claim_in_set
       (counting : Bool) (set : Set)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS, Console, Clock] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult Unit Unit))
     Body
     (with_signal_claim
-      AFull
+      FullAccess
       Unit
       Unit
       (Cons Signal Signal.User1 (Nil Signal))
@@ -171,27 +171,27 @@ proc claim_in_set
         Err _ ↦ fail
       })
 
-proc finish (counting : Bool) : HostIO AFull ExitCode visits [Clock] =
+proc finish (counting : Bool) : HostIO FullAccess ExitCode visits [Clock] =
   match counting {
-    True ↦ host_pure AFull ExitCode ExitCode.Success;
+    True ↦ host_pure FullAccess ExitCode ExitCode.Success;
     False ↦
       host_bind
-        AFull
+        FullAccess
         MonotonicInstant
         ExitCode
-        (host_clock AFull MonotonicInstant monotonic_now)
+        (host_clock FullAccess MonotonicInstant monotonic_now)
         (λnow.
           host_bind
-            AFull
+            FullAccess
             Unit
             ExitCode
-            (host_clock AFull Unit (sleep_until (later now (2000000000 : Int))))
-            (λ_. host_pure AFull ExitCode ExitCode.Success))
+            (host_clock FullAccess Unit (sleep_until (later now (2000000000 : Int))))
+            (λ_. host_pure FullAccess ExitCode ExitCode.Success))
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Clock] =
   match input {
     MkProcessInput arguments _ _ ↦
@@ -202,18 +202,18 @@ proc main
         }
       in
         host_bind
-          AFull
+          FullAccess
           (Result ResourceError (ResourceBracketResult Unit Unit))
           ExitCode
-          (with_readiness_set AFull Unit Unit (claim_in_set counting))
+          (with_readiness_set FullAccess Unit Unit (claim_in_set counting))
           (λsettled.
             match settled {
               Ok (ResourceBracketOk _) ↦ finish counting;
-              Ok (ResourceBracketBodyError _) ↦ host_pure AFull ExitCode (ExitCode.Failure 61);
+              Ok (ResourceBracketBodyError _) ↦ host_pure FullAccess ExitCode (ExitCode.Failure 61);
               Ok (ResourceBracketReleaseError _) ↦
-                host_pure AFull ExitCode (ExitCode.Failure 62);
+                host_pure FullAccess ExitCode (ExitCode.Failure 62);
               Ok (ResourceBracketBodyAndReleaseError _ _) ↦
-                host_pure AFull ExitCode (ExitCode.Failure 63);
-              Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 64)
+                host_pure FullAccess ExitCode (ExitCode.Failure 63);
+              Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 64)
             })
   }

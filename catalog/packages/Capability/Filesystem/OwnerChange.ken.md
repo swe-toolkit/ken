@@ -1302,10 +1302,10 @@ A tool is a page with a help text and this `main`:
 
 ```ken example
 proc give_away
-      (input : ProcessInput) (cap : Cap AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (cap : Cap FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, System, Console] =
-  change_owners AFull cap (MkTool b"give" b"usage: give OWNER FILE...\n" OwnerWord) input
+  change_owners FullAccess cap (MkTool b"give" b"usage: give OWNER FILE...\n" OwnerWord) input
 ```
 
 The program needs a policy that follows links inside the working directory. With

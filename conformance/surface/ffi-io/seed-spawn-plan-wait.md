@@ -41,7 +41,7 @@ source-visible `Stream` alias is introduced.
 
 The harness supplies deterministic child executables by absolute path. They
 are test inputs, not Ken operations. Except where a case varies authority,
-spawn clients declare `Process` and `FS AFull`. Spawn and wait use
+spawn clients declare `Process` and `FS FullAccess`. Spawn and wait use
 `visits [Process]`; pipe clients that use `withBuffer` use `[FS, Process]`.
 
 - `px10-argv-env` writes its received `argv[0]`, `argv[1]`, and selected
@@ -168,7 +168,7 @@ spawn clients declare `Process` and `FS AFull`. Spawn and wait use
   Select `ChildPipe` for stdout. In the `withChild` body, take stdout once and
   read it through `read_pipe` using a `BufferHandle` and admitted
   `BufferWindow`, collecting each `ReadSome` span until `ReadEof`. Wait with
-  `wait_child`. The program declares Process and `FS AFull`; the pipe client
+  `wait_child`. The program declares Process and `FS FullAccess`; the pipe client
   has the combined `[FS, Process]` row.
 - expect: the collected bytes equal the fixture record above; wait returns
   `Exited 0`. The caller-supplied first argument is `argv[0]`. The final
@@ -233,7 +233,7 @@ spawn clients declare `Process` and `FS AFull`. Spawn and wait use
 
 - promise class: durable invariant.
 - spec: §1.11.2.
-- given: the program declares Process and `FS AFull`. The `Cap a` passed to
+- given: the program declares Process and `FS FullAccess`. The `Cap a` passed to
   `withChild` is attenuated so its root excludes a readable sentinel file but
   permits the absolute child-fixture path. The parent tries its ordinary FS
   read of the sentinel as a denied control. It then spawns the fixture and
@@ -375,17 +375,17 @@ spawn clients declare `Process` and `FS AFull`. Spawn and wait use
 - promise class: durable invariant.
 - spec: §1.11.2–§1.11.3; `36 §1.4`.
 - given: the accepted program declares `program capabilities Process` and
-  `program capabilities FS AFull`; a spawn/wait `proc` uses
+  `program capabilities FS FullAccess`; a spawn/wait `proc` uses
   `visits [Process]`. Controls use the same call with only `[FS]` in the row,
-  with only the FS AFull program grant, and with the Process grant but a
+  with only the FS FullAccess program grant, and with the Process grant but a
   `Cap a` attenuated to omit EXECUTE. A fourth program declares Process
-  without `FS AFull`.
+  without `FS FullAccess`.
 - expect: the accepted program starts its child. The `[FS]`-only row fails the
-  existing effect-escape check. FS AFull without the Process grant, and an
+  existing effect-escape check. FS FullAccess without the Process grant, and an
   attenuated cap without EXECUTE, return
   `ResourceHostIO IOError.CapabilityDenied` before body or child start.
   Admission rejects
-  Process without `FS AFull`, without pinning an unspecified diagnostic. Spawn,
+  Process without `FS FullAccess`, without pinning an unspecified diagnostic. Spawn,
   wait, and pipe operations use `[Process]`, not `[FS]`; a pipe client that
   uses `withBuffer` has `[FS, Process]`.
 - why: the full-grant client controls the capability and host route. Separate

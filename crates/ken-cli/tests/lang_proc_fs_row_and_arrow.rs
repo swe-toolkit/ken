@@ -120,13 +120,13 @@ fn fs_action_with_written_cap_sequences_in_returned_tree() {
     // A real FS action, not merely a row label: the let must bind its
     // Result payload into the returned FS tree, not hold or erase the action.
     let source = "import Capability.Filesystem.Authority (FS, read_bytes)\n\
-                  proc f (c : Cap AFull) : Nat visits [FS] =\n\
-                  let r = read_bytes AFull c (bytes_encode \"missing\") in Suc Zero";
+                  proc f (c : Cap FullAccess) : Nat visits [FS] =\n\
+                  let r = read_bytes FullAccess c (bytes_encode \"missing\") in Suc Zero";
     let env = assert_core_type(
         "P1 performed FS let",
         source,
         "f",
-        "Cap AFull -> FS AFull Nat",
+        "Cap FullAccess -> FS FullAccess Nat",
     );
     let Some(Decl::Transparent {
         body: Term::Lam(_, body),
@@ -169,20 +169,20 @@ fn fs_plus_console_cap_gives_hostio_and_runs_one_action_before_result() {
     assert_core_type(
         "P2 closed authority and ambient",
         "import Capability.Console.Text (print_line)\n\
-         proc f (c : Cap AFull) : String visits [FS, Console] =\n\
+         proc f (c : Cap FullAccess) : String visits [FS, Console] =\n\
            let r = print_line \"x\" in \"one\"",
         "f",
-        "Cap AFull -> HostIO AFull String",
+        "Cap FullAccess -> HostIO FullAccess String",
     );
-    let source = "program capabilities FS AFull\n\
-        proc f (c : Cap AFull) : String visits [FS, Console] =\n\
+    let source = "program capabilities FS FullAccess\n\
+        proc f (c : Cap FullAccess) : String visits [FS, Console] =\n\
           let r = print_line \"x\" in \"one\"\n\
-        proc main (_input : ProcessInput) (caps : ProgramCaps AFull)\n\
-          : HostIO AFull ExitCode visits [FS, Console] =\n\
+        proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)\n\
+          : HostIO FullAccess ExitCode visits [FS, Console] =\n\
           match caps {\n\
             ProgramCaps.MkProgramCaps cap |->\n\
               let selected : String = f cap in\n\
-              host_program AFull (print_line selected)\n\
+              host_program FullAccess (print_line selected)\n\
           }\n";
     let run = cli("P2-fs-console", "run", source);
     assert_eq!(
@@ -198,16 +198,16 @@ fn fs_plus_console_cap_gives_hostio_and_runs_one_action_before_result() {
 fn host_operation_labels_select_their_family_summand() {
     assert_core_type(
         "P3 Process plus Console",
-        "proc p (c : Cap APartial) : Nat visits [Process, Console] = Suc Zero",
+        "proc p (c : Cap ReadOnly) : Nat visits [Process, Console] = Suc Zero",
         "p",
-        "Cap APartial -> HostIO APartial Nat",
+        "Cap ReadOnly -> HostIO ReadOnly Nat",
     );
     for label in ["FsOpen", "MappingAllocate", "ResourceRelease"] {
         assert_core_type(
             &format!("P3 {label}"),
-            &format!("import Capability.Filesystem.Authority (FS)\nproc p (c : Cap AFull) : Nat visits [{label}] = Suc Zero"),
+            &format!("import Capability.Filesystem.Authority (FS)\nproc p (c : Cap FullAccess) : Nat visits [{label}] = Suc Zero"),
             "p",
-            "Cap AFull -> FS AFull Nat",
+            "Cap FullAccess -> FS FullAccess Nat",
         );
     }
 }
@@ -231,9 +231,9 @@ fn fs_label_without_written_cap_contributes_no_host_summand() {
     // It cannot retrofit an FS signature onto the declaration's plain result.
     assert_check_error(
         "P4 FS action without written Cap",
-        "proc p (caps : ProgramCaps AFull) : Nat visits [FS] =\n\
+        "proc p (caps : ProgramCaps FullAccess) : Nat visits [FS] =\n\
            match caps { ProgramCaps.MkProgramCaps cap |->\n\
-             let r = read_bytes AFull cap (bytes_encode \"missing\") in Suc Zero }",
+             let r = read_bytes FullAccess cap (bytes_encode \"missing\") in Suc Zero }",
         "error[E0038]",
         "cannot be sequenced (36 §2.4)",
     );
@@ -249,7 +249,7 @@ fn written_cap_indices_must_convert_in_the_written_context() {
     let err = env
         .elaborate_file(
             "import Capability.Filesystem.Authority (FS)\n\
-             proc p (a : Auth) (first : Cap a) (second : Cap AFull)\n\
+             proc p (a : Auth) (first : Cap a) (second : Cap FullAccess)\n\
                : Nat visits [FS] = Suc Zero",
         )
         .expect_err("two distinct written Auth indices cannot share an FS tree");
@@ -286,12 +286,12 @@ fn arrow_final_result_wraps_only_inside_the_last_lambda() {
         "h",
         "Unit -> Unit -> IO Nat",
     );
-    let source = "program capabilities FS APartial\n\
+    let source = "program capabilities FS ReadOnly\n\
         proc h : Unit -> Nat visits [Console] =\n\
           \\_. let r = print_line \"x\" in Suc Zero\n\
-        proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)\n\
-          : HostIO APartial ExitCode visits [Console] =\n\
-          let n : Nat = h MkUnit in host_program APartial (print_line \"y\")\n";
+        proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)\n\
+          : HostIO ReadOnly ExitCode visits [Console] =\n\
+          let n : Nat = h MkUnit in host_program ReadOnly (print_line \"y\")\n";
     let run = cli("P6-arrow-inner", "run", source);
     assert_eq!(
         run.status.code(),
@@ -316,8 +316,8 @@ fn user_rebound_cap_name_does_not_supply_prelude_authority() {
         "P7 shadowed Cap",
         "import Capability.Console.Text (IO)\n\
          data Cap (a : Auth) : Type where { MkCap : Cap a }\n\
-         proc p (c : Cap AFull) : Nat visits [FS, Console] = Suc Zero",
+         proc p (c : Cap FullAccess) : Nat visits [FS, Console] = Suc Zero",
         "p",
-        "Cap AFull -> IO Nat",
+        "Cap FullAccess -> IO Nat",
     );
 }

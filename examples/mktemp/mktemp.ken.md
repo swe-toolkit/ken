@@ -48,7 +48,7 @@ the host go through links on the way to a name. `Entropy` gives the random
 octets.
 
 ```ken
-program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
+program capabilities FS FullAccess "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -78,8 +78,8 @@ import Data.Sums.Combinators (is_some)
 import Data.Text.OperandQuote (quote_operand_bytes)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Entropy] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -94,7 +94,7 @@ proc main
                 Err ending ↦ finish_early ending;
                 Ok plan ↦
                   host_bind
-                    AFull
+                    FullAccess
                     Outcome
                     ExitCode
                     (find_name cap plan)
@@ -803,13 +803,16 @@ data Outcome = Named Bytes | NotMade IOError | NoCharacters Bytes
 -- that it has, and the characters that no name has used.
 data Search = MkSearch Int Int (List UInt8) (List UInt8)
 
-proc find_name (cap : Cap AFull) (plan : Plan) : HostIO AFull Outcome visits [FS, Entropy] =
+proc find_name
+      (cap : Cap FullAccess) (plan : Plan)
+    : HostIO FullAccess Outcome
+    visits [FS, Entropy] =
   search
     cap
     plan
     twenty_doublings
     (MkSearch 238328 (random_length plan) (Nil UInt8) (Nil UInt8))
-    (λ_. host_pure AFull Outcome (NoCharacters b"no usable random octets"))
+    (λ_. host_pure FullAccess Outcome (NoCharacters b"no usable random octets"))
 
 const twenty_doublings : Nat = mul ten (Suc (Suc Zero))
 
@@ -819,12 +822,12 @@ fn random_length (plan : Plan) : Int =
   }
 
 proc search
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (plan : Plan)
       (depth : Nat)
       (state : Search)
-      (next : Search → HostIO AFull Outcome)
-    : HostIO AFull Outcome
+      (next : Search → HostIO FullAccess Outcome)
+    : HostIO FullAccess Outcome
     visits [FS, Entropy] =
   match depth {
     Suc half ↦ search cap plan half state (λlater. search cap plan half later next);
@@ -835,17 +838,17 @@ proc search
             TooFew still so_far ↦ request (λmore. next (MkSearch tries still so_far more));
             Enough name left ↦
               host_bind
-                AFull
+                FullAccess
                 Attempt
                 Outcome
                 (try_name cap plan (full_name plan name))
                 (λmade.
                   match made {
-                    Made ↦ host_pure AFull Outcome (Named (full_name plan name));
-                    Refused cause ↦ host_pure AFull Outcome (NotMade cause);
+                    Made ↦ host_pure FullAccess Outcome (Named (full_name plan name));
+                    Refused cause ↦ host_pure FullAccess Outcome (NotMade cause);
                     Taken ↦
                       match leq_int tries 1 {
-                        True ↦ host_pure AFull Outcome (NotMade IOError.AlreadyExists);
+                        True ↦ host_pure FullAccess Outcome (NotMade IOError.AlreadyExists);
                         False ↦
                           next
                             (MkSearch (sub_int tries 1) (random_length plan) (Nil UInt8) left)
@@ -856,17 +859,17 @@ proc search
   }
 
 proc request
-      (next : List UInt8 → HostIO AFull Outcome)
-    : HostIO AFull Outcome
+      (next : List UInt8 → HostIO FullAccess Outcome)
+    : HostIO FullAccess Outcome
     visits [Entropy] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Bytes)
     Outcome
-    (host_entropy AFull (Result IOError Bytes) (random_bytes 1024))
+    (host_entropy FullAccess (Result IOError Bytes) (random_bytes 1024))
     (λgiven.
       match given {
-        Err cause ↦ host_pure AFull Outcome (NoCharacters (io_error_text cause));
+        Err cause ↦ host_pure FullAccess Outcome (NoCharacters (io_error_text cause));
         Ok octets ↦ next (characters_of (bytes_to_list octets))
       })
 
@@ -900,8 +903,8 @@ name free after that, so another program may take it.
 data Attempt = Made | Taken | Refused IOError
 
 proc try_name
-      (cap : Cap AFull) (plan : Plan) (path : Bytes)
-    : HostIO AFull Attempt
+      (cap : Cap FullAccess) (plan : Plan) (path : Bytes)
+    : HostIO FullAccess Attempt
     visits [FS] =
   match plan {
     MkPlan manner _ _ _ _ ↦
@@ -910,50 +913,53 @@ proc try_name
           match dry {
             True ↦
               host_bind
-                AFull
+                FullAccess
                 (Result FileError FileMetadata)
                 Attempt
-                (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap path))
-                (λfound. host_pure AFull Attempt (when_free found));
+                (host_fs
+                  FullAccess
+                  (Result FileError FileMetadata)
+                  (file_metadata FullAccess cap path))
+                (λfound. host_pure FullAccess Attempt (when_free found));
             False ↦
               match bool_and (bool_not directory) (ends_in_slash path) {
                 True ↦ refuse_file cap path;
                 False ↦
                   host_bind
-                    AFull
+                    FullAccess
                     (Result FileError Unit)
                     Attempt
-                    (host_fs AFull (Result FileError Unit) (make_entry cap directory path))
-                    (λmade. host_pure AFull Attempt (when_made made))
+                    (host_fs FullAccess (Result FileError Unit) (make_entry cap directory path))
+                    (λmade. host_pure FullAccess Attempt (when_made made))
               }
           }
       }
   }
 
 proc make_entry
-      (cap : Cap AFull) (directory : Bool) (path : Bytes)
-    : FS AFull (Result FileError Unit)
+      (cap : Cap FullAccess) (directory : Bool) (path : Bytes)
+    : FS FullAccess (Result FileError Unit)
     visits [FS] =
   match directory {
-    True ↦ create_private_directory AFull cap path;
+    True ↦ create_private_directory FullAccess cap path;
     False ↦ writeFile cap path CreatePolicy.CreateNewPrivate b""
   }
 
 -- The kernel makes no file under a path that ends in a slash. If the directory before the
 -- name can be reached, its reason is `Is a directory`. The host has another one, so the
 -- tool looks at that directory and does not try the name.
-proc refuse_file (cap : Cap AFull) (path : Bytes) : HostIO AFull Attempt visits [FS] =
+proc refuse_file (cap : Cap FullAccess) (path : Bytes) : HostIO FullAccess Attempt visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError FileMetadata)
     Attempt
     (host_fs
-      AFull
+      FullAccess
       (Result FileError FileMetadata)
-      (file_metadata AFull cap (bytes_concat (dir_name path) b"/.")))
+      (file_metadata FullAccess cap (bytes_concat (dir_name path) b"/.")))
     (λfound.
       host_pure
-        AFull
+        FullAccess
         Attempt
         (match found {
           Ok _ ↦ Refused IOError.IsDirectory;
@@ -1023,8 +1029,8 @@ and so are wrong arguments. That is what GNU does.
 
 ```ken
 proc finish
-      (cap : Cap AFull) (plan : Plan) (found : Outcome)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (plan : Plan) (found : Outcome)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match plan {
     MkPlan manner _ _ _ template ↦
@@ -1033,23 +1039,23 @@ proc finish
           match found {
             Named path ↦
               host_bind
-                AFull
+                FullAccess
                 (Result IOError Unit)
                 ExitCode
                 (put (bytes_concat path b"\n"))
                 (λwritten.
                   match written {
-                    Ok _ ↦ host_pure AFull ExitCode ExitCode.Success;
+                    Ok _ ↦ host_pure FullAccess ExitCode ExitCode.Success;
                     Err cause ↦
                       match dry {
                         True ↦ complain (write_problem cause);
                         False ↦
                           host_bind
-                            AFull
+                            FullAccess
                             (Result FileError Unit)
                             ExitCode
                             (host_fs
-                              AFull
+                              FullAccess
                               (Result FileError Unit)
                               (remove_entry cap directory path))
                             (λ_. complain_unless quiet (write_problem cause))
@@ -1074,18 +1080,18 @@ proc finish
   }
 
 proc remove_entry
-      (cap : Cap AFull) (directory : Bool) (path : Bytes)
-    : FS AFull (Result FileError Unit)
+      (cap : Cap FullAccess) (directory : Bool) (path : Bytes)
+    : FS FullAccess (Result FileError Unit)
     visits [FS] =
   match directory {
-    True ↦ remove_directory AFull cap False path;
-    False ↦ remove_file AFull cap path
+    True ↦ remove_directory FullAccess cap False path;
+    False ↦ remove_file FullAccess cap path
   }
 
 fn write_problem (cause : IOError) : Bytes = bytes_concat b"write error: " (io_error_text cause)
 
-proc put (text : Bytes) : HostIO AFull (Result IOError Unit) visits [Console] =
-  host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text)
+proc put (text : Bytes) : HostIO FullAccess (Result IOError Unit) visits [Console] =
+  host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text)
 ```
 
 ## Exit codes
@@ -1098,40 +1104,43 @@ proc put (text : Bytes) : HostIO AFull (Result IOError Unit) visits [Console] =
 These are GNU's codes.
 
 ```ken
-proc finish_early (ending : Ending) : HostIO AFull ExitCode visits [Console] =
+proc finish_early (ending : Ending) : HostIO FullAccess ExitCode visits [Console] =
   match ending {
     Refusal problem ↦ complain problem;
     OwnText text ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError Unit)
         ExitCode
         (put text)
         (λwritten.
           match written {
-            Ok _ ↦ host_pure AFull ExitCode ExitCode.Success;
+            Ok _ ↦ host_pure FullAccess ExitCode ExitCode.Success;
             Err cause ↦ complain (write_problem cause)
           })
   }
 
-proc complain_unless (quiet : Bool) (message : Bytes) : HostIO AFull ExitCode visits [Console] =
+proc complain_unless
+      (quiet : Bool) (message : Bytes)
+    : HostIO FullAccess ExitCode
+    visits [Console] =
   match quiet {
-    True ↦ host_pure AFull ExitCode (ExitCode.Failure 1);
+    True ↦ host_pure FullAccess ExitCode (ExitCode.Failure 1);
     False ↦ complain message
   }
 
 -- Writes `mktemp: ` and the message to stderr, and exits with 1 whether or not it could
 -- be written.
-proc complain (message : Bytes) : HostIO AFull ExitCode visits [Console] =
+proc complain (message : Bytes) : HostIO FullAccess ExitCode visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
     (host_console
-      AFull
+      FullAccess
       (Result IOError Unit)
       (write ConsoleStream.Stderr (around b"mktemp: " message b"\n")))
-    (λ_. host_pure AFull ExitCode (ExitCode.Failure 1))
+    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure 1))
 ```
 
 ## Divergences from GNU

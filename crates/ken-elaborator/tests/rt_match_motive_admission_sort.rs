@@ -12,7 +12,7 @@ use ken_elaborator::compiler_driver::{
 };
 use ken_elaborator::omega_erasure::OmegaErasurePlan;
 
-const HOST_AND_PROOF: &str = r#"program capabilities FS APartial
+const HOST_AND_PROOF: &str = r#"program capabilities FS ReadOnly
 import Capability.Process.Exit (host_pure)
 
 theorem proof_match (b : Bool) : Top =
@@ -27,25 +27,25 @@ fn input_flag (input : ProcessInput) : Bool =
       match arguments { Nil |-> True; Cons _ _ |-> False }
   }
 
-proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [FS] =
-  host_pure APartial ExitCode (exit_for (input_flag input))
+proc main (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [FS] =
+  host_pure ReadOnly ExitCode (exit_for (input_flag input))
 "#;
 
-const COMPUTATIONAL_PROOF: &str = r#"program capabilities FS APartial
+const COMPUTATIONAL_PROOF: &str = r#"program capabilities FS ReadOnly
 import Capability.Process.Exit (host_pure)
 
 fn computational_prop (b : Bool) : Nat =
   let p : Top = match b { True |-> Proved; False |-> Proved } in Zero
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [FS] =
-  host_pure APartial ExitCode (match computational_prop True {
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [FS] =
+  host_pure ReadOnly ExitCode (match computational_prop True {
     Zero |-> ExitCode.Success; Suc _ |-> ExitCode.Failure 7
   })
 "#;
 
-const DEPENDENT_TYPE: &str = r#"program capabilities FS APartial
+const DEPENDENT_TYPE: &str = r#"program capabilities FS ReadOnly
 import Capability.Process.Exit (host_pure)
 
 fn result_type (b : Bool) : Type =
@@ -54,9 +54,9 @@ fn result_type (b : Bool) : Type =
 fn dependent_type (b : Bool) : result_type b =
   match b { True |-> Zero; False |-> False }
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [FS] =
-  host_pure APartial ExitCode ExitCode.Success
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [FS] =
+  host_pure ReadOnly ExitCode ExitCode.Success
 "#;
 
 fn selected_package(

@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_pure)
 
@@ -25,18 +25,18 @@ fn third (colors : List Color) : Nat =
   }
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match third
     (list_append
       Color
       (Cons Color Blue (Nil Color))
       (Cons Color Blue (Cons Color Red (Nil Color)))) {
-    Zero ↦ host_pure AFull ExitCode (ExitCode.Failure 9);
+    Zero ↦ host_pure FullAccess ExitCode (ExitCode.Failure 9);
     Suc k ↦
       match k {
-        Zero ↦ host_pure AFull ExitCode (ExitCode.Failure 6);
-        Suc _ ↦ host_pure AFull ExitCode (ExitCode.Failure 3)
+        Zero ↦ host_pure FullAccess ExitCode (ExitCode.Failure 6);
+        Suc _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 3)
       }
   }

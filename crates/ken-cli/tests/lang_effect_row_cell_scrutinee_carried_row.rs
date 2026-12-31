@@ -14,27 +14,27 @@
 
 use std::process::{Command, Output};
 
-const PRE: &str = r#"program capabilities FS APartial
+const PRE: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line, write)
 import Capability.Process.Exit (host_bind, host_console, host_program, host_pure)
-proc action (x : Unit) : HostIO APartial Unit visits [Console] =
-  host_bind APartial (Result IOError Unit) Unit
-    (host_console APartial (Result IOError Unit)
+proc action (x : Unit) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Unit
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "a")))
-    (\_. host_pure APartial Unit MkUnit)
-fn quiet (x : Unit) : HostIO APartial Unit = host_pure APartial Unit MkUnit
-data Box = MkBox (Unit ->[Console] HostIO APartial Unit)
-data PBox = MkPBox (Unit -> HostIO APartial Unit)
+    (\_. host_pure ReadOnly Unit MkUnit)
+fn quiet (x : Unit) : HostIO ReadOnly Unit = host_pure ReadOnly Unit MkUnit
+data Box = MkBox (Unit ->[Console] HostIO ReadOnly Unit)
+data PBox = MkPBox (Unit -> HostIO ReadOnly Unit)
 data Flag = On | Off
 record Slot { bx : Box }
-def Callback = Unit ->[Console] HostIO APartial Unit
+def Callback = Unit ->[Console] HostIO ReadOnly Unit
 data Bag (a : Type) : Type where { Empty : Bag a ; One : a -> Bag a ; Join : Bag a -> Bag a -> Bag a }
 data Rose = Leaf | Node (Bag Rose)
 "#;
-const TWO: &str = "data Two = TA (Unit ->[Console] HostIO APartial Unit) | TB (Unit ->[Console] HostIO APartial Unit)\n";
-const MAIN_B: &str = r#"proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_program APartial (print_line "b")
+const TWO: &str = "data Two = TA (Unit ->[Console] HostIO ReadOnly Unit) | TB (Unit ->[Console] HostIO ReadOnly Unit)\n";
+const MAIN_B: &str = r#"proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_program ReadOnly (print_line "b")
 "#;
 const CELL: &str = "mut held : Box = MkBox action";
 const TWO_CELLS: &str = "mut idle : PBox = MkPBox quiet\n  mut held : Box = MkBox action";
@@ -112,10 +112,10 @@ fn source_q17_annotated_cell() -> String {
 fn source_q18_direct_constructor() -> String {
     let mut source = PRE.to_owned();
     source.push_str(
-        r#"proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+        r#"proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   match MkBox action { MkBox f ↦ let ignored = f MkUnit in
-    host_program APartial (print_line "b") }
+    host_program ReadOnly (print_line "b") }
 "#,
     );
     source
@@ -351,7 +351,7 @@ pin!(
     k02_constructor_pair,
     {
         let mut s = PRE.to_owned();
-        s.push_str("proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)\n  : HostIO APartial ExitCode visits [Console] =\n  let p = (MkBox action, MkUnit) in\n  match p { (MkBox f, _) ↦ let ignored = f MkUnit in\n    host_program APartial (print_line \"b\") }\n");
+        s.push_str("proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)\n  : HostIO ReadOnly ExitCode visits [Console] =\n  let p = (MkBox action, MkUnit) in\n  match p { (MkBox f, _) ↦ let ignored = f MkUnit in\n    host_program ReadOnly (print_line \"b\") }\n");
         s
     },
     PrintsAB
@@ -462,7 +462,7 @@ pin!(r1k_recursive_constructor, top_pick(false), RefuseInclusion);
 pin!(
     t1_tree_cell,
     space(
-        "mut act : HostIO APartial Unit = action MkUnit",
+        "mut act : HostIO ReadOnly Unit = action MkUnit",
         "proc peek () : Unit visits [Holder] =",
         "    let t = act in MkUnit",
         false

@@ -1,4 +1,4 @@
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 import Capability.Console.Text (write)
 
@@ -30,22 +30,22 @@ fn report (arguments : List Bytes) : Bytes =
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   match input {
     MkProcessInput arguments _ _ ↦
       host_bind
-        APartial
+        ReadOnly
         (Result IOError Unit)
         ExitCode
         (host_console
-          APartial
+          ReadOnly
           (Result IOError Unit)
           (write ConsoleStream.Stdout (report arguments)))
         (λobserved.
           host_pure
-            APartial
+            ReadOnly
             ExitCode
             (match observed {
               Ok _ ↦ ExitCode.Success;

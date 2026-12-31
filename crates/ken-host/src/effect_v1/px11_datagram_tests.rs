@@ -64,13 +64,13 @@ impl Datagrams {
         let mut capabilities = CapabilityTableV1::default();
         let loopback = capabilities.insert(CapabilityGrantV1::mint_root(
             CapabilityTraceIdentity("net:datagram-loopback".into()),
-            crate::Cap::mint(crate::AUTH_FULL, "FS")
+            crate::Cap::mint(crate::AUTH_FULL_ACCESS, "FS")
                 .with_declared_net_grant(&[crate::NetClassV1::Loopback]),
             &mut revocation,
         ));
         let no_net = capabilities.insert(CapabilityGrantV1::mint_root(
             CapabilityTraceIdentity("net:datagram-none".into()),
-            crate::Cap::mint(crate::AUTH_FULL, "FS"),
+            crate::Cap::mint(crate::AUTH_FULL_ACCESS, "FS"),
             &mut revocation,
         ));
         Self {

@@ -29,7 +29,7 @@ error. `-v` prints a line on stdout for each directory made.
 
 ## The entry point
 
-The program declares `program capabilities FS AFull "/" FollowWithinScope`:
+The program declares `program capabilities FS FullAccess "/" FollowWithinScope`:
 making a directory is a write, and the tool may do it wherever its user may,
 also through links. It calls the prelude's `create_directory` through its
 checked wrapper in `Capability.Filesystem.Authority`. `RootExecution Allow` lets
@@ -40,7 +40,7 @@ runs in the interpreter and makes no native parity claim.
 option or a missing operand ends the run before any directory is made.
 
 ```ken
-program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
+program capabilities FS FullAccess "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -70,8 +70,8 @@ import Data.Text.OperandQuote (quote_operand_bytes)
 import Data.Text.ShellEscape (shell_escape_always_bytes)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -84,7 +84,7 @@ proc main
                 Nil ↦ refuse (t "missing operand");
                 Cons _ _ ↦
                   host_bind
-                    AFull
+                    FullAccess
                     Status
                     ExitCode
                     (make_all cap parents verbose operands (MkStatus False NoneLost))
@@ -98,18 +98,18 @@ proc main
 data Status = MkStatus Bool LostOutput
 
 proc make_all
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (parents : Bool)
       (verbose : Bool)
       (operands : List Bytes)
       (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [FS, Console] =
   match operands {
-    Nil ↦ host_pure AFull Status status;
+    Nil ↦ host_pure FullAccess Status status;
     Cons operand rest ↦
       host_bind
-        AFull
+        FullAccess
         Status
         Status
         (make_one cap parents verbose operand status)
@@ -119,8 +119,12 @@ proc make_all
 -- An empty operand names nothing, as POSIX says an empty path does, so it
 -- is reported without asking the host.
 proc make_one
-      (cap : Cap AFull) (parents : Bool) (verbose : Bool) (operand : Bytes) (status : Status)
-    : HostIO AFull Status
+      (cap : Cap FullAccess)
+      (parents : Bool)
+      (verbose : Bool)
+      (operand : Bytes)
+      (status : Status)
+    : HostIO FullAccess Status
     visits [FS, Console] =
   match bytes_to_list operand {
     Nil ↦ fail operand IOError.NotFound status;
@@ -228,18 +232,18 @@ there. So the tool looks at what the operand leads to.
 
 ```ken
 proc make_plain
-      (cap : Cap AFull) (verbose : Bool) (operand : Bytes) (status : Status)
-    : HostIO AFull Status
+      (cap : Cap FullAccess) (verbose : Bool) (operand : Bytes) (status : Status)
+    : HostIO FullAccess Status
     visits [FS, Console] =
   match path_parse operand {
     MkPath _ segments ↦
       match ends_in_dots segments {
         True ↦
           host_bind
-            AFull
+            FullAccess
             (Result IOError FileMetadata)
             Status
-            (target_metadata AFull cap operand)
+            (target_metadata FullAccess cap operand)
             (λfound.
               match found {
                 Ok _ ↦ fail operand IOError.AlreadyExists status;
@@ -247,10 +251,13 @@ proc make_plain
               });
         False ↦
           host_bind
-            AFull
+            FullAccess
             (Result FileError Unit)
             Status
-            (host_fs AFull (Result FileError Unit) (create_directory AFull cap operand))
+            (host_fs
+              FullAccess
+              (Result FileError Unit)
+              (create_directory FullAccess cap operand))
             (λmade.
               match made {
                 Ok _ ↦ announce verbose operand status;
@@ -300,35 +307,35 @@ with `-v` names them `'a'`, `'a/./b'` and `'a/./b/../c'`, as GNU does.
 
 ```ken
 proc walk
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (verbose : Bool)
       (operand : Bytes)
       (absolute : Bool)
       (done : List (List UInt8))
       (todo : List (List UInt8))
       (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [FS, Console] =
   match todo {
-    Nil ↦ host_pure AFull Status status;
+    Nil ↦ host_pure FullAccess Status status;
     Cons segment rest ↦
       match rest {
         Nil ↦
           host_bind
-            AFull
+            FullAccess
             Outcome
             Status
             (ensure cap (MkPath absolute (snoc done segment)) IOError.AlreadyExists)
             (λoutcome.
               match outcome {
                 Created ↦ announce verbose operand status;
-                AlreadyDirectory ↦ host_pure AFull Status status;
+                AlreadyDirectory ↦ host_pure FullAccess Status status;
                 Refusal reason ↦ fail operand reason status;
                 Unseen reason ↦ fail_as (t "cannot stat ") operand reason status
               });
         Cons _ _ ↦
           host_bind
-            AFull
+            FullAccess
             Outcome
             Status
             (ensure cap (MkPath absolute (snoc done segment)) IOError.NotDirectory)
@@ -336,7 +343,7 @@ proc walk
               match outcome {
                 Created ↦
                   host_bind
-                    AFull
+                    FullAccess
                     Status
                     Status
                     (announce
@@ -374,8 +381,8 @@ exists` in both places. If the host can't tell where a link leads, GNU says
 data Outcome = Created | AlreadyDirectory | Refusal IOError | Unseen IOError
 
 proc ensure
-      (cap : Cap AFull) (place : Path) (existing : IOError)
-    : HostIO AFull Outcome
+      (cap : Cap FullAccess) (place : Path) (existing : IOError)
+    : HostIO FullAccess Outcome
     visits [FS] =
   match place {
     MkPath _ segments ↦
@@ -383,19 +390,19 @@ proc ensure
         True ↦ existing_kind cap (path_render place) existing;
         False ↦
           host_bind
-            AFull
+            FullAccess
             (Result FileError Unit)
             Outcome
             (host_fs
-              AFull
+              FullAccess
               (Result FileError Unit)
-              (create_directory AFull cap (path_render place)))
+              (create_directory FullAccess cap (path_render place)))
             (λmade.
               match made {
-                Ok _ ↦ host_pure AFull Outcome Created;
+                Ok _ ↦ host_pure FullAccess Outcome Created;
                 Err problem ↦
                   match is_exists (cause problem) {
-                    False ↦ host_pure AFull Outcome (Refusal (cause problem));
+                    False ↦ host_pure FullAccess Outcome (Refusal (cause problem));
                     True ↦ existing_kind cap (path_render place) existing
                   }
               })
@@ -403,17 +410,17 @@ proc ensure
   }
 
 proc existing_kind
-      (cap : Cap AFull) (path : Bytes) (existing : IOError)
-    : HostIO AFull Outcome
+      (cap : Cap FullAccess) (path : Bytes) (existing : IOError)
+    : HostIO FullAccess Outcome
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError FileMetadata)
     Outcome
-    (target_metadata AFull cap path)
+    (target_metadata FullAccess cap path)
     (λfound.
       host_pure
-        AFull
+        FullAccess
         Outcome
         (match found {
           Err reason ↦
@@ -471,20 +478,20 @@ escapes, so `n<LF>l` is written `'n'$'\n''l'`:
 ```ken
 proc fail
       (name : Bytes) (reason : IOError) (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [Console] =
   fail_as (t "cannot create directory ") name reason status
 
 proc fail_as
       (what : Bytes) (name : Bytes) (reason : IOError) (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     Status
     (host_console
-      AFull
+      FullAccess
       (Result IOError Unit)
       (write
         ConsoleStream.Stderr
@@ -497,24 +504,24 @@ proc fail_as
               (bytes_concat (t ": ") (bytes_concat (io_error_text reason) (t "\n"))))))))
     (λ_.
       match status {
-        MkStatus _ output ↦ host_pure AFull Status (MkStatus True (after_message output))
+        MkStatus _ output ↦ host_pure FullAccess Status (MkStatus True (after_message output))
       })
 
 -- Under -v, one line on stdout. A failed write is remembered for the end
 -- of the run, as GNU does, and the run goes on.
 proc announce
       (verbose : Bool) (name : Bytes) (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [Console] =
   match verbose {
-    False ↦ host_pure AFull Status status;
+    False ↦ host_pure FullAccess Status status;
     True ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError Unit)
         Status
         (host_console
-          AFull
+          FullAccess
           (Result IOError Unit)
           (write
             ConsoleStream.Stdout
@@ -524,7 +531,7 @@ proc announce
         (λwritten.
           match status {
             MkStatus failed output ↦
-              host_pure AFull Status (MkStatus failed (after_write written output))
+              host_pure FullAccess Status (MkStatus failed (after_write written output))
           })
   }
 ```
@@ -542,7 +549,7 @@ A message on stderr after the last lost line makes GNU forget it, and the line
 is then `mkdir: write error`.
 
 ```ken
-proc finish (status : Status) : HostIO AFull ExitCode visits [Console] =
+proc finish (status : Status) : HostIO FullAccess ExitCode visits [Console] =
   match status {
     MkStatus failed output ↦
       match write_error_text output {
@@ -550,13 +557,13 @@ proc finish (status : Status) : HostIO AFull ExitCode visits [Console] =
           say (bytes_concat (t "mkdir: ") (bytes_concat problem (t "\n"))) (ExitCode.Failure 1);
         None ↦
           match failed {
-            True ↦ host_pure AFull ExitCode (ExitCode.Failure 1);
-            False ↦ host_pure AFull ExitCode ExitCode.Success
+            True ↦ host_pure FullAccess ExitCode (ExitCode.Failure 1);
+            False ↦ host_pure FullAccess ExitCode ExitCode.Success
           }
       }
   }
 
-proc refuse (problem : Bytes) : HostIO AFull ExitCode visits [Console] =
+proc refuse (problem : Bytes) : HostIO FullAccess ExitCode visits [Console] =
   say
     (bytes_concat
       (t "mkdir: ")
@@ -565,13 +572,13 @@ proc refuse (problem : Bytes) : HostIO AFull ExitCode visits [Console] =
 
 -- Writes `message` to stderr and exits with `code`. A failure to write it
 -- is not reported.
-proc say (message : Bytes) (code : ExitCode) : HostIO AFull ExitCode visits [Console] =
+proc say (message : Bytes) (code : ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stderr message))
-    (λ_. host_pure AFull ExitCode code)
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stderr message))
+    (λ_. host_pure FullAccess ExitCode code)
 
 fn one_byte (octet : UInt8) : Bytes = list_to_bytes (Cons UInt8 octet (Nil UInt8))
 

@@ -28,7 +28,7 @@ const RESOURCE_PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709
 /// Arguments are pairs of an operation and a path. The program performs each
 /// with the contents `new` and prints one line for it. Each operation's name
 /// has its own length.
-const PROGRAM: &str = r#"program capabilities FS AFull
+const PROGRAM: &str = r#"program capabilities FS FullAccess
 import Capability.Console.Text (write)
 import Capability.Filesystem.Authority (append_file, write_file)
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
@@ -57,40 +57,40 @@ fn answer_text (answer : Result FileError Unit) : String =
 
 const contents : Bytes = bytes_encode "new"
 
-proc act (cap : Cap AFull) (operation : Bytes) (path : Bytes)
-  : HostIO AFull (Result FileError Unit) visits [FS] =
+proc act (cap : Cap FullAccess) (operation : Bytes) (path : Bytes)
+  : HostIO FullAccess (Result FileError Unit) visits [FS] =
   match eq_int (bytes_length operation) (bytes_length (bytes_encode "append")) {
     True |->
-      host_fs AFull (Result FileError Unit) (append_file AFull cap path contents);
+      host_fs FullAccess (Result FileError Unit) (append_file FullAccess cap path contents);
     False |-> match eq_int (bytes_length operation) (bytes_length (bytes_encode "new")) {
-      True |-> host_fs AFull (Result FileError Unit)
-        (write_file AFull cap path CreatePolicy.CreateNew contents);
+      True |-> host_fs FullAccess (Result FileError Unit)
+        (write_file FullAccess cap path CreatePolicy.CreateNew contents);
       False |-> match eq_int (bytes_length operation) (bytes_length (bytes_encode "keep")) {
-        True |-> host_fs AFull (Result FileError Unit)
-          (write_file AFull cap path CreatePolicy.CreateOrKeep contents);
-        False |-> host_fs AFull (Result FileError Unit)
-          (write_file AFull cap path CreatePolicy.CreateOrTruncate contents)
+        True |-> host_fs FullAccess (Result FileError Unit)
+          (write_file FullAccess cap path CreatePolicy.CreateOrKeep contents);
+        False |-> host_fs FullAccess (Result FileError Unit)
+          (write_file FullAccess cap path CreatePolicy.CreateOrTruncate contents)
       }
     }
   }
 
-proc rows (cap : Cap AFull) (arguments : List Bytes)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc rows (cap : Cap FullAccess) (arguments : List Bytes)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match arguments {
-    Nil |-> host_pure AFull ExitCode ExitCode.Success;
+    Nil |-> host_pure FullAccess ExitCode ExitCode.Success;
     Cons operation rest |-> match rest {
-      Nil |-> host_pure AFull ExitCode ExitCode.Success;
+      Nil |-> host_pure FullAccess ExitCode ExitCode.Success;
       Cons path more |->
-        host_bind AFull (Result FileError Unit) ExitCode (act cap operation path)
-          (\answer. host_bind AFull (Result IOError Unit) ExitCode
-            (host_console AFull (Result IOError Unit)
+        host_bind FullAccess (Result FileError Unit) ExitCode (act cap operation path)
+          (\answer. host_bind FullAccess (Result IOError Unit) ExitCode
+            (host_console FullAccess (Result IOError Unit)
               (write ConsoleStream.Stdout (bytes_encode (answer_text answer))))
             (\_. rows cap more))
     }
   }
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
       match input { MkProcessInput argv _ _ |-> rows cap argv }
@@ -102,7 +102,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
 /// file and appends to another with the contents `new`, and prints a line for
 /// each. So the acts on names ending in 0, 1, 2 and 3 run with that many
 /// descriptors free.
-const AT_THE_LIMIT: &str = r#"program capabilities FS AFull
+const AT_THE_LIMIT: &str = r#"program capabilities FS FullAccess
 import Capability.Console.Text (write)
 import Capability.Filesystem.Authority (append_file, write_file)
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
@@ -146,57 +146,57 @@ fn answer_text (answer : Result FileError Unit) : Bytes =
 const contents : Bytes = bytes_encode "new"
 
 proc say (answer : Result FileError Unit)
-  : HostIO AFull (Result IOError Unit) visits [Console] =
-  host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (answer_text answer))
+  : HostIO FullAccess (Result IOError Unit) visits [Console] =
+  host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (answer_text answer))
 
-proc replace (cap : Cap AFull) (path : Bytes)
-  : HostIO AFull (Result IOError Unit) visits [FS, Console] =
-  host_bind AFull (Result FileError Unit) (Result IOError Unit)
-    (host_fs AFull (Result FileError Unit)
-      (write_file AFull cap path CreatePolicy.CreateOrTruncate contents))
+proc replace (cap : Cap FullAccess) (path : Bytes)
+  : HostIO FullAccess (Result IOError Unit) visits [FS, Console] =
+  host_bind FullAccess (Result FileError Unit) (Result IOError Unit)
+    (host_fs FullAccess (Result FileError Unit)
+      (write_file FullAccess cap path CreatePolicy.CreateOrTruncate contents))
     (\answer. say answer)
 
-proc extend (cap : Cap AFull) (path : Bytes)
-  : HostIO AFull (Result IOError Unit) visits [FS, Console] =
-  host_bind AFull (Result FileError Unit) (Result IOError Unit)
-    (host_fs AFull (Result FileError Unit) (append_file AFull cap path contents))
+proc extend (cap : Cap FullAccess) (path : Bytes)
+  : HostIO FullAccess (Result IOError Unit) visits [FS, Console] =
+  host_bind FullAccess (Result FileError Unit) (Result IOError Unit)
+    (host_fs FullAccess (Result FileError Unit) (append_file FullAccess cap path contents))
     (\answer. say answer)
 
-proc act (cap : Cap AFull) (levels : Levels) : HostIO AFull Body visits [FS, Console] =
+proc act (cap : Cap FullAccess) (levels : Levels) : HostIO FullAccess Body visits [FS, Console] =
   match levels {
-    Nil |-> host_pure AFull Body (ResourceBodyOk Unit Levels (Nil Bytes));
+    Nil |-> host_pure FullAccess Body (ResourceBodyOk Unit Levels (Nil Bytes));
     Cons level more |->
-      host_bind AFull (Result IOError Unit) Body
+      host_bind FullAccess (Result IOError Unit) Body
         (replace cap (bytes_concat (bytes_encode "replaced-") level))
-        (\_. host_bind AFull (Result IOError Unit) Body
+        (\_. host_bind FullAccess (Result IOError Unit) Body
           (extend cap (bytes_concat (bytes_encode "extended-") level))
-          (\_. host_pure AFull Body (ResourceBodyOk Unit Levels more)))
+          (\_. host_pure FullAccess Body (ResourceBodyOk Unit Levels more)))
   }
 
-proc hold (cap : Cap AFull) (names : List Bytes) : HostIO AFull Body visits [FS, Console] =
+proc hold (cap : Cap FullAccess) (names : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match names {
-    Nil |-> host_pure AFull Body (ResourceBodyErr Unit Levels MkUnit);
+    Nil |-> host_pure FullAccess Body (ResourceBodyErr Unit Levels MkUnit);
     Cons name rest |->
-      host_bind AFull Bracket Body
-        (withResource AFull Unit Levels cap name ResourceOpenMode.ResourceRead
+      host_bind FullAccess Bracket Body
+        (withResource FullAccess Unit Levels cap name ResourceOpenMode.ResourceRead
           (\_. hold cap rest))
         (\held. match held {
           Err _ |-> act cap (Cons Bytes (bytes_encode "0") (Cons Bytes (bytes_encode "1")
             (Cons Bytes (bytes_encode "2") (Cons Bytes (bytes_encode "3") (Nil Bytes)))));
           Ok outcome |-> match outcome {
             ResourceBracketOk levels |-> act cap levels;
-            ResourceBracketBodyError _ |-> host_pure AFull Body (ResourceBodyErr Unit Levels MkUnit);
-            ResourceBracketReleaseError _ |-> host_pure AFull Body (ResourceBodyErr Unit Levels MkUnit);
-            ResourceBracketBodyAndReleaseError _ _ |-> host_pure AFull Body (ResourceBodyErr Unit Levels MkUnit)
+            ResourceBracketBodyError _ |-> host_pure FullAccess Body (ResourceBodyErr Unit Levels MkUnit);
+            ResourceBracketReleaseError _ |-> host_pure FullAccess Body (ResourceBodyErr Unit Levels MkUnit);
+            ResourceBracketBodyAndReleaseError _ _ |-> host_pure FullAccess Body (ResourceBodyErr Unit Levels MkUnit)
           }
         })
   }
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match input { MkProcessInput argv _ _ |-> match caps { ProgramCaps.MkProgramCaps cap |->
-    host_bind AFull Body ExitCode (hold cap argv)
-      (\_. host_pure AFull ExitCode ExitCode.Success) } }
+    host_bind FullAccess Body ExitCode (hold cap argv)
+      (\_. host_pure FullAccess ExitCode ExitCode.Success) } }
 "#;
 
 const OPERATIONS: [&str; 4] = ["append", "new", "keep", "truncate"];

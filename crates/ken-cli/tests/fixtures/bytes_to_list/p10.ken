@@ -1,4 +1,4 @@
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_pure)
 
@@ -12,16 +12,16 @@ fn any_none (xs : List (Option Int)) : Bool =
   }
 
 fn main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode =
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode =
   match input {
     MkProcessInput arguments _ _ ↦
       match arguments {
-        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 74);
+        Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 74);
         Cons path _ ↦
           match any_none (Cons (Option Int) (Some Int (bytes_length path)) (Nil (Option Int))) {
-            True ↦ host_pure AFull ExitCode (ExitCode.Failure 75);
-            False ↦ host_pure AFull ExitCode ExitCode.Success
+            True ↦ host_pure FullAccess ExitCode (ExitCode.Failure 75);
+            False ↦ host_pure FullAccess ExitCode ExitCode.Success
           }
       }
   }

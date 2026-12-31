@@ -1,33 +1,33 @@
 -- The same loop with a step that performs nothing, bound by a `let`.
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-fn leave (n : Int) : HostIO AFull ExitCode =
-  host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw n))
+fn leave (n : Int) : HostIO FullAccess ExitCode =
+  host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw n))
 
 proc say
-      (text : Bytes) (m : HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (text : Bytes) (m : HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
     (λ_. m)
 
 fn answer (b : Bool) : Type =
   match b {
-    True ↦ HostIO AFull ExitCode;
+    True ↦ HostIO FullAccess ExitCode;
     False ↦ Int
   }
 
 proc keep
       (b : Bool) (turns : List UInt8) (n : Int) (step : Int → answer b)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match turns {
     Nil ↦
@@ -43,15 +43,15 @@ proc keep
     Cons _ rest ↦ keep b rest n step
   }
 
-proc loop (turns : List UInt8) (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
+proc loop (turns : List UInt8) (n : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
   match turns {
     Nil ↦ keep False (Nil UInt8) n (λv. add_int v 1);
     Cons _ rest ↦ loop rest n
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match input {
     MkProcessInput arguments _ _ ↦

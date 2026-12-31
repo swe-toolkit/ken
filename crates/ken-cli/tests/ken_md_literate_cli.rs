@@ -14,10 +14,10 @@ fn ken_run_accepts_exact_ken_md_fence() {
         r#"A literate Ken file.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_program)
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial ExitCode visits [Console] = host_program APartial (print_line "literate ok")
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly) : HostIO ReadOnly ExitCode visits [Console] = host_program ReadOnly (print_line "literate ok")
 ```
 "#,
     )
@@ -76,7 +76,7 @@ fn ken_ignore_fence_is_prose_only_for_cli() {
     std::fs::write(
         &path,
         r#"```ken ignore
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial ExitCode visits [Console] = host_program APartial (print_line "ignored")
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly) : HostIO ReadOnly ExitCode visits [Console] = host_program ReadOnly (print_line "ignored")
 ```
 "#,
     )
@@ -106,10 +106,10 @@ fn ken_run_accepts_a_correctly_failing_reject_block() {
     std::fs::write(
         &path,
         r#"```ken
-program capabilities FS APartial
+program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_program)
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial ExitCode visits [Console] = host_program APartial (print_line "reject ok")
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly) : HostIO ReadOnly ExitCode visits [Console] = host_program ReadOnly (print_line "reject ok")
 ```
 ```ken reject
 const bad : Nat = undefinedName
@@ -139,10 +139,10 @@ fn ken_run_rejects_a_stale_reject_block() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
     let path = dir.join("literate_reject_stale.ken.md");
     let fixture = r#"```ken
-program capabilities FS APartial
+program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_program)
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial ExitCode visits [Console] = host_program APartial (print_line "unreachable")
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly) : HostIO ReadOnly ExitCode visits [Console] = host_program ReadOnly (print_line "unreachable")
 ```
 ```ken reject
 const stale : Nat = Zero
@@ -198,10 +198,10 @@ fn plain_ken_run_path_still_executes() {
     let path = dir.join("plain_success.ken");
     std::fs::write(
         &path,
-        r#"program capabilities FS APartial
+        r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_program)
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial ExitCode visits [Console] = host_program APartial (print_line "plain ok")
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly) : HostIO ReadOnly ExitCode visits [Console] = host_program ReadOnly (print_line "plain ok")
 "#,
     )
     .expect("write fixture");

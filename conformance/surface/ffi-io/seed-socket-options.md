@@ -11,7 +11,7 @@ only; they do not execute this seed. Full-workspace CI, publication, landing,
 native parity and trusted-base measurement are not claimed by this seed.
 
 For Unix addresses the harness uses a fresh short canonical scratch CWD `D`
-and its spelling `R` as the default `FS AFull` root, keeping valid path
+and its spelling `R` as the default `FS FullAccess` root, keeping valid path
 spellings within 2–107 bytes. Fixtures read their arguments from the end and
 match carried error identities by pattern. "A connected pair" on an address
 `A` means: acquire a listener on `A` (port 0 for IP), learn its address with
@@ -39,7 +39,7 @@ outbound stream and the accepted stream.
 - promise class: durable invariant.
 - spec: §1.13 `program capabilities Net <class>+`; §1.13.2 reusable
   listener.
-- given: a program declaring `FS AFull` and no `Net` class whose `main`
+- given: a program declaring `FS FullAccess` and no `Net` class whose `main`
   visits `[Net]` and acquires a reusable listener at `R/never.sock`.
 - expect: the program is refused at program admission before `main` runs;
   no inode exists at `R/never.sock`. At the host boundary, a reusable listen
@@ -63,7 +63,7 @@ outbound stream and the accepted stream.
 - promise class: durable invariant.
 - spec: §1.13.2 operation shape (the target is the stream resource).
 - given: under `Net Loopback`, two programs that differ only in the resource
-  passed to `stream_option AFull r NoDelay`. In the first, `r` is the
+  passed to `stream_option FullAccess r NoDelay`. In the first, `r` is the
   `Resource ResourceKind.SocketDatagram` bound by `with_datagram_socket` on
   `127.0.0.1` port 0; in the second, its twin, `r` is the outbound
   `Resource ResourceKind.SocketStream` of a connected pair on `127.0.0.1`.
@@ -131,7 +131,7 @@ outbound stream and the accepted stream.
 
 - promise class: durable invariant.
 - spec: §1.13.2 set and get (Unix stream).
-- given: under `Net Unix` and the default `FS AFull` root `R`, a connected
+- given: under `Net Unix` and the default `FS FullAccess` root `R`, a connected
   pair on `R/listener.sock`. On both streams, for each option, set it `True`
   and read it. Record backend option calls.
 - expect: the listener acquires `ResourceKind.SocketListener` and both
@@ -198,7 +198,7 @@ outbound stream and the accepted stream.
 
 - promise class: durable invariant.
 - spec: §1.13.2 reusable listener (Unix address).
-- given: under `Net Unix` and the default `FS AFull` root `R`, a reusable
+- given: under `Net Unix` and the default `FS FullAccess` root `R`, a reusable
   listener on `R/reusable.sock`; and, under `Net Loopback` only, the same
   Unix address. Record backend listen calls.
 - expect: under `Net Unix` the acquisition returns

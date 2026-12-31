@@ -1,4 +1,4 @@
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_bind, host_pure)
 
@@ -10,8 +10,8 @@ import Capability.System.Error
 import Capability.System.Resource
   (ResourceBodyResult, ResourceBodyOk, ResourceBracketResult, ResourceBracketOk, withBuffer)
 
-fn buffer_body (_buffer : BufferHandle) : HostIO AFull (ResourceBodyResult Unit Unit) =
-  host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
+fn buffer_body (_buffer : BufferHandle) : HostIO FullAccess (ResourceBodyResult Unit Unit) =
+  host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
 
 fn typed_denied_program (prog : Bytes) (identity : IOError) : Bool =
   match process_error_to_system SpawnChild (Some Bytes prog) identity {
@@ -35,31 +35,31 @@ fn pick (flag : Bool) (outcome : Result ResourceError (ResourceBracketResult Uni
   }
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match input {
     MkProcessInput arguments _ _ ↦
       match arguments {
-        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 73);
+        Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 73);
         Cons first _ ↦
           match bytes_at first (0 : Int) {
-            None ↦ host_pure AFull ExitCode (ExitCode.Failure 76);
+            None ↦ host_pure FullAccess ExitCode (ExitCode.Failure 76);
             Some byte ↦
               host_bind
-                AFull
+                FullAccess
                 (Result ResourceError (ResourceBracketResult Unit Unit))
                 ExitCode
-                (withBuffer AFull Unit Unit (16 : Int) buffer_body)
+                (withBuffer FullAccess Unit Unit (16 : Int) buffer_body)
                 (λoutcome.
                   match outcome {
-                    Ok _ ↦ host_pure AFull ExitCode ExitCode.Success;
+                    Ok _ ↦ host_pure FullAccess ExitCode ExitCode.Success;
                     Err (ResourceError.ResourceHostIO identity) ↦
                       match typed_denied_program first identity {
-                        True ↦ host_pure AFull ExitCode ExitCode.Success;
-                        False ↦ host_pure AFull ExitCode (ExitCode.Failure 77)
+                        True ↦ host_pure FullAccess ExitCode ExitCode.Success;
+                        False ↦ host_pure FullAccess ExitCode (ExitCode.Failure 77)
                       };
-                    Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 78)
+                    Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 78)
                   })
           }
       }

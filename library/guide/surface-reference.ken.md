@@ -42,7 +42,7 @@ block, being runnable, ends in an ABI-shaped `proc main` (§9 covers why a
 catalog *package* entry, a library rather than a runnable file, carries none):
 
 ```ken
-program capabilities FS APartial
+program capabilities FS ReadOnly
 import Capability.Console.Text (IO, print_line)
 import Capability.Process.Exit (host_program)
 
@@ -65,10 +65,10 @@ proc announce (c : Color) : IO Unit visits [Console] =
   }
 
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
-  host_program APartial (announce favorite)
+  host_program ReadOnly (announce favorite)
 ```
 
 **Every landed catalog type parameter is explicit**, `(a : Type)`, never the

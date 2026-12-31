@@ -14,11 +14,11 @@ use ken_elaborator::ElabEnv;
 use ken_interp::PosixHost;
 use tempfile::{tempdir_in, TempDir};
 
-const MAIN: &str = "fn main (_input : ProcessInput) (_caps : ProgramCaps ANone) : HostIO ANone ExitCode = host_pure ANone ExitCode ExitCode.Success";
+const MAIN: &str = "fn main (_input : ProcessInput) (_caps : ProgramCaps NoAccess) : HostIO NoAccess ExitCode = host_pure NoAccess ExitCode ExitCode.Success";
 // The first fence has a valid program boundary but no main; only the
 // checked example declares main. Source-only routes have no catalog root,
 // so its wrapper import is supplied solely to the strict-entry pin below.
-const EXAMPLE_ONLY: &str = "# Example-only entry point\n\n```ken\nprogram capabilities FS ANone\nconst plain_probe : Bool = True\n```\n\n```ken example\nfn main (_input : ProcessInput) (_caps : ProgramCaps ANone) : HostIO ANone ExitCode = host_pure ANone ExitCode ExitCode.Success\n```\n";
+const EXAMPLE_ONLY: &str = "# Example-only entry point\n\n```ken\nprogram capabilities FS NoAccess\nconst plain_probe : Bool = True\n```\n\n```ken example\nfn main (_input : ProcessInput) (_caps : ProgramCaps NoAccess) : HostIO NoAccess ExitCode = host_pure NoAccess ExitCode ExitCode.Success\n```\n";
 
 /// Promise class: durable invariant. MEASURED: the original literate source
 /// fails at its example range, the same source with an ephemeral import
@@ -75,8 +75,8 @@ fn strict_example_only_main_requires_import_then_still_is_not_entrypoint() {
     }
 
     let imported = EXAMPLE_ONLY.replacen(
-        "program capabilities FS ANone\n",
-        "program capabilities FS ANone\nimport Capability.Process.Exit (host_pure)\n",
+        "program capabilities FS NoAccess\n",
+        "program capabilities FS NoAccess\nimport Capability.Process.Exit (host_pure)\n",
         1,
     );
     assert_ne!(imported, EXAMPLE_ONLY, "import must be composed");
@@ -97,8 +97,8 @@ fn catalog_roots() -> Vec<PathBuf> {
 
 fn imported_example_only() -> String {
     EXAMPLE_ONLY.replacen(
-        "program capabilities FS ANone\n",
-        "program capabilities FS ANone\nimport Capability.Process.Exit (host_pure)\n",
+        "program capabilities FS NoAccess\n",
+        "program capabilities FS NoAccess\nimport Capability.Process.Exit (host_pure)\n",
         1,
     )
 }
@@ -111,7 +111,7 @@ fn rooted_tempdir() -> TempDir {
 
 fn with_program_main(example: Option<&str>) -> String {
     let mut source = format!(
-        "```ken\nprogram capabilities FS ANone\nimport Capability.Process.Exit (host_pure)\n{MAIN}\n```\n"
+        "```ken\nprogram capabilities FS NoAccess\nimport Capability.Process.Exit (host_pure)\n{MAIN}\n```\n"
     );
     if let Some(example) = example {
         source.push_str(&format!("```ken example\n{example}\n```\n"));
@@ -187,8 +187,8 @@ fn example_only_main_refused_before_either_entrypoint_admission() {
 /// THE GAP: this tests the direct CLI entry, not the roots-loaded module route.
 #[test]
 fn checked_only_main_cannot_print_but_own_main_can() {
-    let printable = "proc main (_input : ProcessInput) (_caps : ProgramCaps ANone) : HostIO ANone ExitCode visits [Console] = host_program ANone (print_line \"entered main\")";
-    let header = "program capabilities FS ANone\nimport Capability.Console.Text (print_line)\nimport Capability.Process.Exit (host_program)\n";
+    let printable = "proc main (_input : ProcessInput) (_caps : ProgramCaps NoAccess) : HostIO NoAccess ExitCode visits [Console] = host_program NoAccess (print_line \"entered main\")";
+    let header = "program capabilities FS NoAccess\nimport Capability.Console.Text (print_line)\nimport Capability.Process.Exit (host_program)\n";
     let checked = format!("```ken\n{header}```\n```ken example\n{printable}\n```\n");
     let own = format!("```ken\n{header}{printable}\n```\n");
     let checked_result = run_cli(&checked);

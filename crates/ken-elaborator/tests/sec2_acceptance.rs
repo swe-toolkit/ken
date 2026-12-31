@@ -10,8 +10,8 @@
 use ken_elaborator::capabilities::{
     attenuate, authority, authority_flows_to, authority_meet, check_audit_boundary,
     check_authority_and_flow, check_authority_sufficient, check_revocation_transitive,
-    discharge_attenuation, AuthAndFlowResult, Cap, CapError, RevocationHandle, AUTH_FULL,
-    AUTH_NONE, AUTH_PARTIAL,
+    discharge_attenuation, AuthAndFlowResult, Cap, CapError, RevocationHandle, AUTH_FULL_ACCESS,
+    AUTH_NO_ACCESS, AUTH_READ_ONLY,
 };
 use ken_elaborator::effects::{
     check_capabilities_no_handler, check_escape, CapParam, EffectDecl, EffectError, EffectName,
@@ -117,19 +117,19 @@ fn uses_unpassed_capability_rejected() {
 /// Necessary but degenerate alone — pairs with C2 for the orientation net.
 #[test]
 fn attenuated_cap_at_weak_sink_accepts() {
-    // parent: AUTH_FULL(2), window: AUTH_PARTIAL(1)
+    // parent: AUTH_FULL_ACCESS(2), window: AUTH_READ_ONLY(1)
     // c_tmp authority = parent ⊓ window = min(2,1) = 1
-    let parent = Cap::mint(AUTH_FULL, "FS");
-    let (c_tmp, obl) = attenuate(&parent, AUTH_PARTIAL);
+    let parent = Cap::mint(AUTH_FULL_ACCESS, "FS");
+    let (c_tmp, obl) = attenuate(&parent, AUTH_READ_ONLY);
 
     assert_eq!(
         authority(&c_tmp),
-        AUTH_PARTIAL,
+        AUTH_READ_ONLY,
         "attenuated authority must equal parent ⊓ window"
     );
 
-    // Weak sink demands AUTH_NONE(0): 0 ⊑ 1 → accepts
-    assert!(check_authority_sufficient(&c_tmp, AUTH_NONE, "weak_sink").is_ok());
+    // Weak sink demands AUTH_NO_ACCESS(0): 0 ⊑ 1 → accepts
+    assert!(check_authority_sufficient(&c_tmp, AUTH_NO_ACCESS, "weak_sink").is_ok());
 
     // Obligation satisfied (canonical child: authority = bound exactly → ⊑-refl)
     assert!(obl.is_satisfied());
@@ -143,10 +143,10 @@ fn attenuated_cap_at_weak_sink_accepts() {
 /// would reject (1 ⊑ 0 = false) — privilege escalation. The pair discriminates.
 #[test]
 fn attenuated_cap_at_strong_sink_rejects() {
-    let parent = Cap::mint(AUTH_FULL, "FS");
-    let (c_tmp, _) = attenuate(&parent, AUTH_PARTIAL);
-    // authority(c_tmp) = 1; strong sink demands AUTH_FULL(2): 2 ⊑ 1? false → rejects
-    let result = check_authority_sufficient(&c_tmp, AUTH_FULL, "strong_sink");
+    let parent = Cap::mint(AUTH_FULL_ACCESS, "FS");
+    let (c_tmp, _) = attenuate(&parent, AUTH_READ_ONLY);
+    // authority(c_tmp) = 1; strong sink demands AUTH_FULL_ACCESS(2): 2 ⊑ 1? false → rejects
+    let result = check_authority_sufficient(&c_tmp, AUTH_FULL_ACCESS, "strong_sink");
     assert!(result.is_err());
     match result.unwrap_err() {
         CapError::AuthorityInsufficient {
@@ -154,8 +154,8 @@ fn attenuated_cap_at_strong_sink_rejects() {
             available,
             ..
         } => {
-            assert_eq!(required, AUTH_FULL);
-            assert_eq!(available, AUTH_PARTIAL);
+            assert_eq!(required, AUTH_FULL_ACCESS);
+            assert_eq!(available, AUTH_READ_ONLY);
         }
     }
 }
@@ -167,8 +167,8 @@ fn attenuated_cap_at_strong_sink_rejects() {
 fn attenuate_bound_discharge_mirrors_elaborator() {
     // Canonical: authority(c') = bound = 1 → same postulate both sides
     // → Eq(T, v, v), cert = Refl(v) → Proved
-    let parent = Cap::mint(AUTH_FULL, "FS");
-    let (_, obl) = attenuate(&parent, AUTH_PARTIAL);
+    let parent = Cap::mint(AUTH_FULL_ACCESS, "FS");
+    let (_, obl) = attenuate(&parent, AUTH_READ_ONLY);
     let mut env = GlobalEnv::new();
     let result = discharge_attenuation(
         &mut env,
@@ -181,10 +181,10 @@ fn attenuate_bound_discharge_mirrors_elaborator() {
         "canonical attenuation must discharge with Refl on the same postulate"
     );
 
-    // Over-strong: authority(c') = AUTH_FULL(2) > bound = AUTH_PARTIAL(1)
+    // Over-strong: authority(c') = AUTH_FULL_ACCESS(2) > bound = AUTH_READ_ONLY(1)
     // → distinct postulates → Refl(child) cannot prove Eq(T, c, b) → Unknown
     let mut over_strong_obl = obl.clone();
-    over_strong_obl.child_authority = AUTH_FULL;
+    over_strong_obl.child_authority = AUTH_FULL_ACCESS;
     let mut env2 = GlobalEnv::new();
     let result2 = discharge_attenuation(
         &mut env2,
@@ -203,11 +203,11 @@ fn attenuate_bound_discharge_mirrors_elaborator() {
 /// `amplify` in the public API. Authority is monotone-downward by construction.
 #[test]
 fn no_amplifying_operation_exists() {
-    let parent = Cap::mint(AUTH_PARTIAL, "FS");
+    let parent = Cap::mint(AUTH_READ_ONLY, "FS");
 
-    // attenuate at ⊤ (AUTH_FULL) still cannot exceed the parent
-    let (c_at_top, obl) = attenuate(&parent, AUTH_FULL);
-    // parent ⊓ AUTH_FULL = min(1, 2) = 1 — cannot exceed parent
+    // attenuate at ⊤ (AUTH_FULL_ACCESS) still cannot exceed the parent
+    let (c_at_top, obl) = attenuate(&parent, AUTH_FULL_ACCESS);
+    // parent ⊓ AUTH_FULL_ACCESS = min(1, 2) = 1 — cannot exceed parent
     assert!(
         authority_flows_to(authority(&c_at_top), authority(&parent)),
         "attenuate c ⊤ must still satisfy authority(c') ⊑ authority(c)"
@@ -216,14 +216,14 @@ fn no_amplifying_operation_exists() {
 
     // `attenuate` is the only derivation from a held cap — monotone-downward.
     // The surface language's elaboration discipline prevents user-code forgery.
-    let c2 = Cap::mint(AUTH_PARTIAL, "Net");
-    let (c_weak, _) = attenuate(&c2, AUTH_NONE);
+    let c2 = Cap::mint(AUTH_READ_ONLY, "Net");
+    let (c_weak, _) = attenuate(&c2, AUTH_NO_ACCESS);
     assert_eq!(
         authority(&c_weak),
-        AUTH_NONE,
+        AUTH_NO_ACCESS,
         "attenuate to ⊥ yields minimal authority"
     );
-    // No path from c_weak back to AUTH_PARTIAL or above exists in the public API
+    // No path from c_weak back to AUTH_READ_ONLY or above exists in the public API
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -393,19 +393,19 @@ fn capabilities_cross_case_sweep() {
 
     // Order-dual pair {C1, C2}: same attenuated cap, verdict flips on sink's demand
     {
-        let parent = Cap::mint(AUTH_FULL, "FS");
-        let (c_tmp, _) = attenuate(&parent, AUTH_PARTIAL);
+        let parent = Cap::mint(AUTH_FULL_ACCESS, "FS");
+        let (c_tmp, _) = attenuate(&parent, AUTH_READ_ONLY);
         // C1: weak sink → accept
-        assert!(check_authority_sufficient(&c_tmp, AUTH_NONE, "sweep_C1").is_ok());
+        assert!(check_authority_sufficient(&c_tmp, AUTH_NO_ACCESS, "sweep_C1").is_ok());
         // C2: strong sink → reject
-        assert!(check_authority_sufficient(&c_tmp, AUTH_FULL, "sweep_C2").is_err());
+        assert!(check_authority_sufficient(&c_tmp, AUTH_FULL_ACCESS, "sweep_C2").is_err());
         // Under a backwards ⊑: C1 would reject + C2 would accept → privilege escalation
     }
 
     // Authority lattice: meet monotone-downward
     {
-        let a = AUTH_FULL;
-        let b = AUTH_PARTIAL;
+        let a = AUTH_FULL_ACCESS;
+        let b = AUTH_READ_ONLY;
         let m = authority_meet(a, b);
         assert!(authority_flows_to(m, a), "meet ⊑ a");
         assert!(authority_flows_to(m, b), "meet ⊑ b");

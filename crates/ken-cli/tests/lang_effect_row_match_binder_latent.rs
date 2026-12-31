@@ -51,245 +51,245 @@ fn assert_run(name: &str, source: &str, expected: &[u8]) {
 
 // Each source is copied verbatim from the Architect's 788bb5d9e D0 probe.
 // Inline Rust constants do not enter the strict-isolated .ken fixture census.
-const P1: &str = r#"program capabilities FS APartial
+const P1: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line, write)
 import Capability.Process.Exit (host_bind, host_console, host_program, host_pure)
-proc action (x : Unit) : HostIO APartial Unit visits [Console] =
-  host_bind APartial (Result IOError Unit) Unit
-    (host_console APartial (Result IOError Unit)
+proc action (x : Unit) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Unit
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "a")))
-    (\_. host_pure APartial Unit MkUnit)
-data Box = MkBox (Unit ->[Console] HostIO APartial Unit)
+    (\_. host_pure ReadOnly Unit MkUnit)
+data Box = MkBox (Unit ->[Console] HostIO ReadOnly Unit)
 proc run_with (b : Box)
-  : HostIO APartial ExitCode visits [Console] =
+  : HostIO ReadOnly ExitCode visits [Console] =
   match b { MkBox f ↦ let ignored = f MkUnit in
-    host_program APartial (print_line "b") }
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+    host_program ReadOnly (print_line "b") }
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   run_with (MkBox action)
 "#;
 
-const P2: &str = r#"program capabilities FS APartial
+const P2: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line, write)
 import Capability.Process.Exit (host_bind, host_console, host_program, host_pure)
-proc action (x : Unit) : HostIO APartial Unit visits [Console] =
-  host_bind APartial (Result IOError Unit) Unit
-    (host_console APartial (Result IOError Unit)
+proc action (x : Unit) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Unit
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "a")))
-    (\_. host_pure APartial Unit MkUnit)
-fn quiet (x : Unit) : HostIO APartial Unit = host_pure APartial Unit MkUnit
-data Box = MkBox (Unit ->[Console] HostIO APartial Unit)
-data PBox = MkPBox (Unit -> HostIO APartial Unit)
+    (\_. host_pure ReadOnly Unit MkUnit)
+fn quiet (x : Unit) : HostIO ReadOnly Unit = host_pure ReadOnly Unit MkUnit
+data Box = MkBox (Unit ->[Console] HostIO ReadOnly Unit)
+data PBox = MkPBox (Unit -> HostIO ReadOnly Unit)
 proc run_with (b : PBox)
-  : HostIO APartial ExitCode visits [Console] =
+  : HostIO ReadOnly ExitCode visits [Console] =
   match b { MkPBox f ↦ let ignored = f MkUnit in
-    host_program APartial (print_line "b") }
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+    host_program ReadOnly (print_line "b") }
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   run_with (MkPBox quiet)
 "#;
 
-const P3: &str = r#"program capabilities FS APartial
+const P3: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line, write)
 import Capability.Process.Exit (host_bind, host_console, host_program, host_pure)
-proc action (x : Unit) : HostIO APartial Unit visits [Console] =
-  host_bind APartial (Result IOError Unit) Unit
-    (host_console APartial (Result IOError Unit)
+proc action (x : Unit) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Unit
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "a")))
-    (\_. host_pure APartial Unit MkUnit)
-fn quiet (x : Unit) : HostIO APartial Unit = host_pure APartial Unit MkUnit
-data Box = MkBox (Unit ->[Console] HostIO APartial Unit)
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+    (\_. host_pure ReadOnly Unit MkUnit)
+fn quiet (x : Unit) : HostIO ReadOnly Unit = host_pure ReadOnly Unit MkUnit
+data Box = MkBox (Unit ->[Console] HostIO ReadOnly Unit)
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   match MkBox action { MkBox f ↦ let ignored = f MkUnit in
-    host_program APartial (print_line "b") }
+    host_program ReadOnly (print_line "b") }
 "#;
 
-const P4: &str = r#"program capabilities FS APartial
+const P4: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line, write)
 import Capability.Process.Exit (host_bind, host_console, host_program, host_pure)
-proc action (x : Unit) : HostIO APartial Unit visits [Console] =
-  host_bind APartial (Result IOError Unit) Unit
-    (host_console APartial (Result IOError Unit)
+proc action (x : Unit) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Unit
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "a")))
-    (\_. host_pure APartial Unit MkUnit)
-fn quiet (x : Unit) : HostIO APartial Unit = host_pure APartial Unit MkUnit
-data Box = MkBox (Unit ->[Console] HostIO APartial Unit)
+    (\_. host_pure ReadOnly Unit MkUnit)
+fn quiet (x : Unit) : HostIO ReadOnly Unit = host_pure ReadOnly Unit MkUnit
+data Box = MkBox (Unit ->[Console] HostIO ReadOnly Unit)
 proc run_with (b : Box) (u : Unit)
-  : HostIO APartial ExitCode visits [Console] =
+  : HostIO ReadOnly ExitCode visits [Console] =
   match b { MkBox f ↦ match u { MkUnit ↦ let ignored = f MkUnit in
-    host_program APartial (print_line "b") } }
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+    host_program ReadOnly (print_line "b") } }
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   run_with (MkBox action) MkUnit
 "#;
 
-const P5: &str = r#"program capabilities FS APartial
+const P5: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line, write)
 import Capability.Process.Exit (host_bind, host_console, host_program, host_pure)
-proc action (x : Unit) : HostIO APartial Unit visits [Console] =
-  host_bind APartial (Result IOError Unit) Unit
-    (host_console APartial (Result IOError Unit)
+proc action (x : Unit) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Unit
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "a")))
-    (\_. host_pure APartial Unit MkUnit)
-fn quiet (x : Unit) : HostIO APartial Unit = host_pure APartial Unit MkUnit
-data Box = MkBox (Unit ->[Console] HostIO APartial Unit)
+    (\_. host_pure ReadOnly Unit MkUnit)
+fn quiet (x : Unit) : HostIO ReadOnly Unit = host_pure ReadOnly Unit MkUnit
+data Box = MkBox (Unit ->[Console] HostIO ReadOnly Unit)
 data BoxPair = MkBoxPair Box Unit
 proc run_with (p : BoxPair)
-  : HostIO APartial ExitCode visits [Console] =
+  : HostIO ReadOnly ExitCode visits [Console] =
   match p { MkBoxPair (MkBox f) _ ↦ let ignored = f MkUnit in
-    host_program APartial (print_line "b") }
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+    host_program ReadOnly (print_line "b") }
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   run_with (MkBoxPair (MkBox action) MkUnit)
 "#;
 
-const P6: &str = r#"program capabilities FS APartial
+const P6: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line, write)
 import Capability.Process.Exit (host_bind, host_console, host_program, host_pure)
-proc action (x : Unit) : HostIO APartial Unit visits [Console] =
-  host_bind APartial (Result IOError Unit) Unit
-    (host_console APartial (Result IOError Unit)
+proc action (x : Unit) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Unit
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "a")))
-    (\_. host_pure APartial Unit MkUnit)
-fn quiet (x : Unit) : HostIO APartial Unit = host_pure APartial Unit MkUnit
-data Box = MkBox (Unit ->[Console] HostIO APartial Unit)
+    (\_. host_pure ReadOnly Unit MkUnit)
+fn quiet (x : Unit) : HostIO ReadOnly Unit = host_pure ReadOnly Unit MkUnit
+data Box = MkBox (Unit ->[Console] HostIO ReadOnly Unit)
 proc run_with (b : Box)
-  : HostIO APartial ExitCode visits [Console] =
+  : HostIO ReadOnly ExitCode visits [Console] =
   match b { MkBox f as whole ↦ let ignored = f MkUnit in
-    host_program APartial (print_line "b") }
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+    host_program ReadOnly (print_line "b") }
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   run_with (MkBox action)
 "#;
 
-const P7: &str = r#"program capabilities FS APartial
+const P7: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line, write)
 import Capability.Process.Exit (host_bind, host_console, host_program, host_pure)
-proc action (x : Unit) : HostIO APartial Unit visits [Console] =
-  host_bind APartial (Result IOError Unit) Unit
-    (host_console APartial (Result IOError Unit)
+proc action (x : Unit) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Unit
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "a")))
-    (\_. host_pure APartial Unit MkUnit)
-fn quiet (x : Unit) : HostIO APartial Unit = host_pure APartial Unit MkUnit
-data Box = MkBox (Unit ->[Console] HostIO APartial Unit)
+    (\_. host_pure ReadOnly Unit MkUnit)
+fn quiet (x : Unit) : HostIO ReadOnly Unit = host_pure ReadOnly Unit MkUnit
+data Box = MkBox (Unit ->[Console] HostIO ReadOnly Unit)
 proc run_with (b : Box)
-  : HostIO APartial ExitCode visits [Console] =
+  : HostIO ReadOnly ExitCode visits [Console] =
   match b { MkBox f as whole ↦ match whole { MkBox g ↦ let ignored = g MkUnit in
-    host_program APartial (print_line "b") } }
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+    host_program ReadOnly (print_line "b") } }
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   run_with (MkBox action)
 "#;
 
-const P9: &str = r#"program capabilities FS APartial
+const P9: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line, write)
 import Capability.Process.Exit (host_bind, host_console, host_program, host_pure)
-proc action (x : Unit) : HostIO APartial Unit visits [Console] =
-  host_bind APartial (Result IOError Unit) Unit
-    (host_console APartial (Result IOError Unit)
+proc action (x : Unit) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Unit
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "a")))
-    (\_. host_pure APartial Unit MkUnit)
-fn quiet (x : Unit) : HostIO APartial Unit = host_pure APartial Unit MkUnit
-data Box = MkBox (Unit ->[Console] HostIO APartial Unit)
+    (\_. host_pure ReadOnly Unit MkUnit)
+fn quiet (x : Unit) : HostIO ReadOnly Unit = host_pure ReadOnly Unit MkUnit
+data Box = MkBox (Unit ->[Console] HostIO ReadOnly Unit)
 proc count (b : Box) : Int visits [Console] =
   match b { MkBox f ↦ let u = f MkUnit in 1 }
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_program APartial (print_line "b")
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_program ReadOnly (print_line "b")
 "#;
 
-const P10: &str = r#"program capabilities FS APartial
+const P10: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line, write)
 import Capability.Process.Exit (host_bind, host_console, host_program, host_pure)
-proc action (x : Unit) : HostIO APartial Unit visits [Console] =
-  host_bind APartial (Result IOError Unit) Unit
-    (host_console APartial (Result IOError Unit)
+proc action (x : Unit) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Unit
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "a")))
-    (\_. host_pure APartial Unit MkUnit)
-fn quiet (x : Unit) : HostIO APartial Unit = host_pure APartial Unit MkUnit
-data Box = MkBox (Unit ->[Console] HostIO APartial Unit)
+    (\_. host_pure ReadOnly Unit MkUnit)
+fn quiet (x : Unit) : HostIO ReadOnly Unit = host_pure ReadOnly Unit MkUnit
+data Box = MkBox (Unit ->[Console] HostIO ReadOnly Unit)
 proc count (b : Box) : Int visits [Console] =
-  match b { MkBox f ↦ let k : (Unit -> HostIO APartial Unit) -> Int = \h. let u = h MkUnit in 1 in k quiet }
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_program APartial (print_line "b")
+  match b { MkBox f ↦ let k : (Unit -> HostIO ReadOnly Unit) -> Int = \h. let u = h MkUnit in 1 in k quiet }
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_program ReadOnly (print_line "b")
 "#;
 
-const P11: &str = r#"program capabilities FS APartial
+const P11: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line, write)
 import Capability.Process.Exit (host_bind, host_console, host_program, host_pure)
-proc action (x : Unit) : HostIO APartial Unit visits [Console] =
-  host_bind APartial (Result IOError Unit) Unit
-    (host_console APartial (Result IOError Unit)
+proc action (x : Unit) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Unit
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "a")))
-    (\_. host_pure APartial Unit MkUnit)
-fn quiet (x : Unit) : HostIO APartial Unit = host_pure APartial Unit MkUnit
-data Box = MkBox (Unit ->[Console] HostIO APartial Unit)
+    (\_. host_pure ReadOnly Unit MkUnit)
+fn quiet (x : Unit) : HostIO ReadOnly Unit = host_pure ReadOnly Unit MkUnit
+data Box = MkBox (Unit ->[Console] HostIO ReadOnly Unit)
 proc run_with (b : Box)
-  : HostIO APartial ExitCode visits [Console] =
+  : HostIO ReadOnly ExitCode visits [Console] =
   match b { MkBox f ↦ let k = f in let ignored = k MkUnit in
-    host_program APartial (print_line "b") }
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+    host_program ReadOnly (print_line "b") }
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   run_with (MkBox action)
 "#;
 
-const P12: &str = r#"program capabilities FS APartial
+const P12: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line, write)
 import Capability.Process.Exit (host_bind, host_console, host_program, host_pure)
-proc action (x : Unit) : HostIO APartial Unit visits [Console] =
-  host_bind APartial (Result IOError Unit) Unit
-    (host_console APartial (Result IOError Unit)
+proc action (x : Unit) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Unit
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "a")))
-    (\_. host_pure APartial Unit MkUnit)
-fn quiet (x : Unit) : HostIO APartial Unit = host_pure APartial Unit MkUnit
-data Box = MkBox (Unit ->[Console] HostIO APartial Unit)
+    (\_. host_pure ReadOnly Unit MkUnit)
+fn quiet (x : Unit) : HostIO ReadOnly Unit = host_pure ReadOnly Unit MkUnit
+data Box = MkBox (Unit ->[Console] HostIO ReadOnly Unit)
 proc run_with (b : Box)
-  : HostIO APartial ExitCode visits [Console] =
+  : HostIO ReadOnly ExitCode visits [Console] =
   let r = match b { MkBox f ↦ let ignored = f MkUnit in
-    host_pure APartial Unit MkUnit } in
-  host_program APartial (print_line "b")
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+    host_pure ReadOnly Unit MkUnit } in
+  host_program ReadOnly (print_line "b")
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   run_with (MkBox action)
 "#;
 
-const P14: &str = r#"program capabilities FS APartial
+const P14: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line, write)
 import Capability.Process.Exit (host_bind, host_console, host_program, host_pure)
-proc action (x : Unit) : HostIO APartial Unit visits [Console] =
-  host_bind APartial (Result IOError Unit) Unit
-    (host_console APartial (Result IOError Unit)
+proc action (x : Unit) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Unit
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "a")))
-    (\_. host_pure APartial Unit MkUnit)
-fn quiet (x : Unit) : HostIO APartial Unit = host_pure APartial Unit MkUnit
-data Box = MkBox (Unit ->[Console] HostIO APartial Unit)
+    (\_. host_pure ReadOnly Unit MkUnit)
+fn quiet (x : Unit) : HostIO ReadOnly Unit = host_pure ReadOnly Unit MkUnit
+data Box = MkBox (Unit ->[Console] HostIO ReadOnly Unit)
 proc run_with (b : Box) (u : Unit)
-  : HostIO APartial ExitCode visits [Console] =
+  : HostIO ReadOnly ExitCode visits [Console] =
   match b { MkBox f as whole ↦ match u { MkUnit ↦ match whole { MkBox g ↦
-    let ignored = g MkUnit in host_program APartial (print_line "b") } } }
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+    let ignored = g MkUnit in host_program ReadOnly (print_line "b") } } }
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   run_with (MkBox action) MkUnit
 "#;
 
-const P15: &str = r#"program capabilities FS APartial
+const P15: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line, write)
 import Capability.Process.Exit (host_bind, host_console, host_program, host_pure)
-proc action (x : Unit) : HostIO APartial Unit visits [Console] =
-  host_bind APartial (Result IOError Unit) Unit
-    (host_console APartial (Result IOError Unit)
+proc action (x : Unit) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Unit
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "a")))
-    (\_. host_pure APartial Unit MkUnit)
-fn quiet (x : Unit) : HostIO APartial Unit = host_pure APartial Unit MkUnit
-data Box = MkBox (Unit ->[Console] HostIO APartial Unit)
-data PBox = MkPBox (Unit -> HostIO APartial Unit)
-fn open2 (b : PBox) : HostIO APartial Unit =
+    (\_. host_pure ReadOnly Unit MkUnit)
+fn quiet (x : Unit) : HostIO ReadOnly Unit = host_pure ReadOnly Unit MkUnit
+data Box = MkBox (Unit ->[Console] HostIO ReadOnly Unit)
+data PBox = MkPBox (Unit -> HostIO ReadOnly Unit)
+fn open2 (b : PBox) : HostIO ReadOnly Unit =
   match b { MkPBox f as w ↦ match w { MkPBox g ↦ let k = g in k MkUnit } }
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_program APartial (print_line "b")
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_program ReadOnly (print_line "b")
 "#;
 
 #[test]
@@ -343,7 +343,7 @@ fn r10_outer_alias_inside_inner_arm_releases_latent() {
 }
 
 /// Transition sentinel, owned by SPEC-EFFECTS-DECLARED-TREE-RESULT-DENOTATION:
-/// count's tree is IO Int and the callback's declared tree is HostIO APartial
+/// count's tree is IO Int and the callback's declared tree is HostIO ReadOnly
 /// Unit, which no inclusion maps into IO, so the let refuses instead of
 /// dropping the action.
 #[test]

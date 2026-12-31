@@ -12,7 +12,7 @@ fn observations_agree(
     native == interpreted
 }
 
-const NESTED_NAT_THREE: &str = r#"program capabilities FS APartial
+const NESTED_NAT_THREE: &str = r#"program capabilities FS ReadOnly
 import Capability.Process.Exit (host_pure)
 
 data Bag (a : Type) : Type where {
@@ -52,9 +52,9 @@ fn exactNatThree (value : Nat) : ExitCode = match value {
   }
 }
 
-fn main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode =
-  host_pure APartial ExitCode (exactNatThree (liftSize
+fn main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode =
+  host_pure ReadOnly ExitCode (exactNatThree (liftSize
     (LiftNode (Join LiftRose
       (One LiftRose LiftLeaf)
       (One LiftRose (LiftNode (Empty LiftRose)))))))

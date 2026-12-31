@@ -1,4 +1,4 @@
-program capabilities FS APartial, Resolve Table "./t.hosts"
+program capabilities FS ReadOnly, Resolve Table "./t.hosts"
 
 import Capability.Net.Stream (SocketAddress)
 
@@ -31,15 +31,15 @@ fn resolved_exit (resolved : Result ResourceError (List SocketAddress)) : ExitCo
   }
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Resolve] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       host_bind
-        APartial
+        ReadOnly
         (Result ResourceError (List SocketAddress))
         ExitCode
-        (resolve_name APartial cap (bytes_encode "svc") (0 : UInt16))
-        (λresolved. host_pure APartial ExitCode (resolved_exit resolved))
+        (resolve_name ReadOnly cap (bytes_encode "svc") (0 : UInt16))
+        (λresolved. host_pure ReadOnly ExitCode (resolved_exit resolved))
   }

@@ -37,14 +37,14 @@ messages.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+The program declares `program capabilities FS ReadOnly "/" FollowWithinScope`:
 it can look at every name that its user can look at. `RootExecution Allow` lets
 root run it. `file_metadata` needs no permission to read the file itself,
 reports a final symbolic link as the link, and does not wait for a FIFO's
 writer.
 
 ```ken
-program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
+program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -121,8 +121,8 @@ import Data.Text.Translate (byte_member)
 import Data.Time.CivilDate (utc_clock, utc_clock_text, utc_date, utc_date_text, utc_from_unix)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -393,18 +393,18 @@ asking the host.
 -- `failed` says whether a file was reported, and `output` what became of the
 -- texts.
 proc stat_files
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (template : List PercentSegment)
       (operands : List Bytes)
       (failed : Bool)
       (output : LostOutput)
-    : HostIO APartial ExitCode
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match operands {
     Nil ↦ finish failed output;
     Cons operand rest ↦
       host_bind
-        APartial
+        ReadOnly
         (Result IOError FileMetadata)
         ExitCode
         (examine cap operand)
@@ -412,7 +412,7 @@ proc stat_files
           match observed {
             Err cause ↦
               host_bind
-                APartial
+                ReadOnly
                 Unit
                 ExitCode
                 (say (cannot_statx operand cause))
@@ -421,20 +421,20 @@ proc stat_files
               match expanded template operand metadata {
                 Whole text ↦
                   host_bind
-                    APartial
+                    ReadOnly
                     LostOutput
                     ExitCode
                     (put output text)
                     (λnow. stat_files cap template rest failed now);
                 Broken text directive ↦
                   host_bind
-                    APartial
+                    ReadOnly
                     LostOutput
                     ExitCode
                     (put output text)
                     (λnow.
                       host_bind
-                        APartial
+                        ReadOnly
                         Unit
                         ExitCode
                         (say
@@ -448,24 +448,24 @@ proc stat_files
   }
 
 proc examine
-      (cap : Cap APartial) (operand : Bytes)
-    : HostIO APartial (Result IOError FileMetadata)
+      (cap : Cap ReadOnly) (operand : Bytes)
+    : HostIO ReadOnly (Result IOError FileMetadata)
     visits [FS] =
   match operand {
     b"" ↦
       host_pure
-        APartial
+        ReadOnly
         (Result IOError FileMetadata)
         (Err IOError FileMetadata IOError.NotFound);
     _ ↦
       host_bind
-        APartial
+        ReadOnly
         (Result FileError FileMetadata)
         (Result IOError FileMetadata)
-        (host_fs APartial (Result FileError FileMetadata) (file_metadata APartial cap operand))
+        (host_fs ReadOnly (Result FileError FileMetadata) (file_metadata ReadOnly cap operand))
         (λobserved.
           host_pure
-            APartial
+            ReadOnly
             (Result IOError FileMetadata)
             (match observed {
               Ok metadata ↦ Ok IOError FileMetadata metadata;
@@ -918,37 +918,37 @@ after the text before it when both streams go to the same place. After a write
 error the next text is still tried, as in GNU.
 
 ```ken
-proc put (output : LostOutput) (text : Bytes) : HostIO APartial LostOutput visits [Console] =
+proc put (output : LostOutput) (text : Bytes) : HostIO ReadOnly LostOutput visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     LostOutput
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout text))
-    (λwritten. host_pure APartial LostOutput (after_write written output))
+    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (λwritten. host_pure ReadOnly LostOutput (after_write written output))
 
 -- Writes to stderr. A failure to write there is not reported.
-proc say (text : Bytes) : HostIO APartial Unit visits [Console] =
+proc say (text : Bytes) : HostIO ReadOnly Unit visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     Unit
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stderr text))
-    (λ_. host_pure APartial Unit MkUnit)
+    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stderr text))
+    (λ_. host_pure ReadOnly Unit MkUnit)
 
-proc refuse (text : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc refuse (text : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     Unit
     ExitCode
     (say text)
-    (λ_. host_pure APartial ExitCode (ExitCode.Failure 1))
+    (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 1))
 
-proc finish (failed : Bool) (output : LostOutput) : HostIO APartial ExitCode visits [Console] =
+proc finish (failed : Bool) (output : LostOutput) : HostIO ReadOnly ExitCode visits [Console] =
   match write_error_text output {
     Some problem ↦ refuse (message problem);
     None ↦
       host_pure
-        APartial
+        ReadOnly
         ExitCode
         (match failed {
           True ↦ ExitCode.Failure 1;

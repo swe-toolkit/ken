@@ -11,7 +11,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const PROGRAM: &str = r#"program capabilities FS AFull
+const PROGRAM: &str = r#"program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_bind, host_pure)
 
@@ -40,49 +40,49 @@ const bad : Body = ResourceBodyErr Unit Unit MkUnit
 
 proc copy
       (input : File) (output : File) (buffer : BufferHandle)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError ReadProgress)
     Body
-    (readAt AFull input (0 : Int) buffer (MkBufferWindow (0 : Int) (8 : Int)))
+    (readAt FullAccess input (0 : Int) buffer (MkBufferWindow (0 : Int) (8 : Int)))
     (λread.
       match read {
-        Err _ ↦ host_pure AFull Body bad;
+        Err _ ↦ host_pure FullAccess Body bad;
         Ok progress ↦
           match progress {
-            ReadProgress.ReadEof ↦ host_pure AFull Body bad;
+            ReadProgress.ReadEof ↦ host_pure FullAccess Body bad;
             ReadProgress.ReadSome span _ ↦
               host_bind
-                AFull
+                FullAccess
                 (Result ResourceError Unit)
                 Body
-                (writeAll AFull output (3 : Int) buffer span)
+                (writeAll FullAccess output (3 : Int) buffer span)
                 (λwritten.
-                  host_pure AFull Body (match written { Err _ ↦ bad; Ok _ ↦ good }))
+                  host_pure FullAccess Body (match written { Err _ ↦ bad; Ok _ ↦ good }))
           }
       })
 
-proc into (input : File) (output : File) : HostIO AFull Body visits [FS] =
+proc into (input : File) (output : File) : HostIO FullAccess Body visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Closed)
     Body
-    (withBuffer AFull Unit Unit (8 : Int) (copy input output))
+    (withBuffer FullAccess Unit Unit (8 : Int) (copy input output))
     (λo.
       host_pure
-        AFull
+        FullAccess
         Body
         (match o { Ok (ResourceBracketOk _) ↦ good; Ok _ ↦ bad; Err _ ↦ bad }))
 
-proc from (cap : Cap AFull) (input : File) : HostIO AFull Body visits [FS] =
+proc from (cap : Cap FullAccess) (input : File) : HostIO FullAccess Body visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError Closed)
     Body
     (withResource
-      AFull
+      FullAccess
       Unit
       Unit
       cap
@@ -91,22 +91,22 @@ proc from (cap : Cap AFull) (input : File) : HostIO AFull Body visits [FS] =
       (into input))
     (λo.
       host_pure
-        AFull
+        FullAccess
         Body
         (match o { Ok (ResourceBracketOk _) ↦ good; Ok _ ↦ bad; Err _ ↦ bad }))
 
 proc main
-      (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       host_bind
-        AFull
+        FullAccess
         (Result FileError Closed)
         ExitCode
         (withResource
-          AFull
+          FullAccess
           Unit
           Unit
           cap
@@ -115,7 +115,7 @@ proc main
           (from cap))
         (λo.
           host_pure
-            AFull
+            FullAccess
             ExitCode
             (match o {
               Ok (ResourceBracketOk _) ↦ ExitCode.Success;

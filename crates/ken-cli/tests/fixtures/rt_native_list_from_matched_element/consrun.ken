@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 import Capability.Console.Text (write)
 
@@ -6,10 +6,10 @@ import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 fn answer (t : Bytes) : Bytes = list_to_bytes (Cons UInt8 (65 : UInt8) (bytes_to_list t))
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match input { MkProcessInput arguments _ _ ↦
-    host_bind AFull (Result IOError Unit) ExitCode
-      (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout
+    host_bind FullAccess (Result IOError Unit) ExitCode
+      (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout
         (match arguments { Nil ↦ b"no text"; Cons t _ ↦ answer t })))
-      (λ_. host_pure AFull ExitCode ExitCode.Success) }
+      (λ_. host_pure FullAccess ExitCode ExitCode.Success) }

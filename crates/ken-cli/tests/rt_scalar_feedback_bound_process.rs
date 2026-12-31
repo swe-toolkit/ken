@@ -33,21 +33,21 @@ fn columns_program(columns: usize) -> String {
     }
     let choice = choice(1, columns, ["even", "odd"]);
     format!(
-        r#"program capabilities FS AFull, RootExecution Allow
+        r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 data Texts = Lower Bytes Bytes | Upper Bytes Bytes
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {{
     MkProcessInput arguments _ _ ↦ match arguments {{
-      Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 9);
+      Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 9);
       Cons argument others ↦
-        host_bind AFull (Result IOError Unit) ExitCode
-          (host_console AFull (Result IOError Unit)
+        host_bind FullAccess (Result IOError Unit) ExitCode
+          (host_console FullAccess (Result IOError Unit)
             (write ConsoleStream.Stdout
               (match (match others {{
                 Nil ↦ Lower b"even" b"odd"; Cons _ _ ↦ Upper b"EVEN" b"ODD"
@@ -55,7 +55,7 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
                 Lower even odd ↦ {choice};
                 Upper even odd ↦ even
               }})))
-          (λ_. host_pure AFull ExitCode ExitCode.Success)
+          (λ_. host_pure FullAccess ExitCode ExitCode.Success)
     }}
   }}
 "#

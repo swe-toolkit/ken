@@ -345,8 +345,8 @@ fn a_function_that_changes_the_niceness_shows_the_label() {
         ])
         .unwrap();
         let source = format!(
-            "{import}proc slower (cap : Cap AFull) : HostIO AFull (Result ResourceError Unit) \
-             visits [{row}] =\n  change_niceness AFull {operands}\n"
+            "{import}proc slower (cap : Cap FullAccess) : HostIO FullAccess (Result ResourceError Unit) \
+             visits [{row}] =\n  change_niceness FullAccess {operands}\n"
         );
         env.elaborate_file(&source).map(|_| ()).map_err(|error| format!("{error:?}"))
     };

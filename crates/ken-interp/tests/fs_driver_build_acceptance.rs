@@ -16,7 +16,7 @@
 
 use std::path::PathBuf;
 
-use ken_elaborator::capabilities::{Cap, AUTH_FULL};
+use ken_elaborator::capabilities::{Cap, AUTH_FULL_ACCESS};
 
 /// Encode a minted `Cap`'s authority as the runtime carries it — a real
 /// opaque `EvalVal::Cap` (fs-read-file-lines-flip D3, Architect ruling: NOT
@@ -58,7 +58,7 @@ fn mk_env() -> FsEnv {
     let fs_ids = ken_interp::FSIds::from_elab(&elab_env.prelude_env).expect("FS ABI");
     FsEnv {
         read_bytes_id: get("read_bytes"),
-        afull_id: get("AFull"),
+        afull_id: get("FullAccess"),
         vis_id: console_ids.vis_id,
         ret_id: console_ids.ret_id,
         ok_id: console_ids.ok_id,
@@ -72,7 +72,7 @@ fn mk_env() -> FsEnv {
 
 /// Evaluate `read_bytes a cap path` (real D1 reduction; `a` is `read_bytes`'s
 /// fs-read-file-lines-flip D2 authority-level parameter, erased at runtime —
-/// any well-formed `Auth` `EvalVal` here is equivalent, `AFull` chosen to
+/// any well-formed `Auth` `EvalVal` here is equivalent, `FullAccess` chosen to
 /// match the minted `Cap`'s own level) and drive the result through the
 /// real D2 `run_io` FS arm.
 fn read_via_real_driver(
@@ -88,7 +88,7 @@ fn read_via_real_driver(
     };
     let a_val = ken_interp::eval(&[], &a_term, &env.elab_env.env, &mut store);
     let step0 = ken_interp::apply(f, a_val, &env.elab_env.env, &mut store);
-    let cap = ken_interp::PosixHost::new_at(repo_root()).mint_fs_cap(AUTH_FULL);
+    let cap = ken_interp::PosixHost::new_at(repo_root()).mint_fs_cap(AUTH_FULL_ACCESS);
     let step1 = ken_interp::apply(step0, cap_evalval(&cap), &env.elab_env.env, &mut store);
     let path_val = ken_interp::EvalVal::Bytes(path.as_bytes().to_vec());
     let tree = ken_interp::apply(step1, path_val, &env.elab_env.env, &mut store);
@@ -184,7 +184,7 @@ fn pure_reduction_builds_vis_before_any_syscall() {
     };
     let a_val = ken_interp::eval(&[], &a_term, &env.elab_env.env, &mut store);
     let step0 = ken_interp::apply(f, a_val, &env.elab_env.env, &mut store);
-    let cap_val = ken_interp::EvalVal::Cap(Cap::mint(AUTH_FULL, "FS"));
+    let cap_val = ken_interp::EvalVal::Cap(Cap::mint(AUTH_FULL_ACCESS, "FS"));
     let step1 = ken_interp::apply(step0, cap_val, &env.elab_env.env, &mut store);
     // A path that would fail loudly if the pure reduction ever touched
     // `std::fs` (an invalid path with embedded NUL, rejected by every OS

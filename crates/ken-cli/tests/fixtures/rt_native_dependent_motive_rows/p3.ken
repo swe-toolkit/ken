@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 import Capability.Process.Exit (host_pure)
 data Tag (n : Nat) : Type where {
   Hit : Nat → Equal Nat n n → Nat → Tag n;
@@ -20,6 +20,6 @@ fn total (xs : List (Tag (Suc Zero))) : Nat = match xs { Nil |-> Zero; Cons t re
 fn modsix (n : Nat) : Nat = match n { Zero |-> Zero; Suc a |-> match a { Zero |-> Suc Zero; Suc b |-> match b { Zero |-> Suc (Suc Zero); Suc c |-> match c { Zero |-> Suc (Suc (Suc Zero)); Suc d |-> match d { Zero |-> Suc (Suc (Suc (Suc Zero))); Suc e |-> match e { Zero |-> Suc (Suc (Suc (Suc (Suc Zero)))); Suc r |-> modsix r } } } } } }
 fn code (n : Nat) : UInt8 = match n { Zero |-> (20 : UInt8); Suc k |-> match k { Zero |-> (21 : UInt8); Suc k2 |-> match k2 { Zero |-> (22 : UInt8); Suc k3 |-> match k3 { Zero |-> (23 : UInt8); Suc k4 |-> match k4 { Zero |-> (24 : UInt8); Suc _ |-> (25 : UInt8) } } } } }
 fn hundred (n : Nat) : Nat = mul2 (mul2 (mul2 (mul2 (mul2 (mul2 (mul2 (mul2 (mul2 (mul2 (Suc n))))))))))
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
-  host_pure AFull ExitCode (ExitCode.Failure (code (modsix (total (build (hundred (nargs input)) (Nil (Tag (Suc Zero))))))))
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
+  host_pure FullAccess ExitCode (ExitCode.Failure (code (modsix (total (build (hundred (nargs input)) (Nil (Tag (Suc Zero))))))))

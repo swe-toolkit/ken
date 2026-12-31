@@ -23,7 +23,7 @@ use std::process::{Command, Output};
 
 const KEN: &str = env!("CARGO_BIN_EXE_ken");
 const HEADER: &str = "\
-program capabilities FS APartial
+program capabilities FS ReadOnly
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 ";
@@ -31,10 +31,10 @@ const FIXTURE: &str = include_str!("fixtures/rt_interp_type_argument.ken");
 const MAIN: &str = r#"
 fn digit (n : Nat) : String =
   match n { Zero ↦ "0\n"; Suc m ↦ match m { Zero ↦ "1\n"; Suc _ ↦ "2\n" } }
-proc show (n : Nat) : HostIO APartial (Result IOError Unit) visits [Console] =
-  host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode (digit n)))
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode visits [Console] =
+proc show (n : Nat) : HostIO ReadOnly (Result IOError Unit) visits [Console] =
+  host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode (digit n)))
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode visits [Console] =
 "#;
 const PROFILE: &str = concat!(
     r#"{"runtime":{"invocation_epochs":18446744073709551615},"#,
@@ -149,10 +149,10 @@ impl Program {
         let mut main = String::new();
         for name in names {
             main += &format!(
-                "  host_bind APartial (Result IOError Unit) ExitCode (show {name}) (λ_.\n"
+                "  host_bind ReadOnly (Result IOError Unit) ExitCode (show {name}) (λ_.\n"
             );
         }
-        main += "  host_pure APartial ExitCode ExitCode.Success";
+        main += "  host_pure ReadOnly ExitCode ExitCode.Success";
         main += &")".repeat(names.len());
         fs::write(
             root.join("main.ken"),

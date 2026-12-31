@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_pure)
 import Core.Logic.Or (Or, Inl, Inr)
@@ -25,5 +25,5 @@ fn go (fuel : Nat) : UInt8 =
         (list_elem UInt8 one (Nil UInt8))
         one_refl))
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
-  host_pure AFull ExitCode (ExitCode.Failure (go (Suc Zero)))
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
+  host_pure FullAccess ExitCode (ExitCode.Failure (go (Suc Zero)))

@@ -36,7 +36,7 @@ from `Protocol.Encoding.Varint`.
 - **3:** A console write failed.
 
 `-a crc32b` may be written `-acrc32b`, may come after the files, and may be
-repeated. The entrypoint declares `program capabilities FS APartial "/"
+repeated. The entrypoint declares `program capabilities FS ReadOnly "/"
 FollowWithinScope`, so it can read any file that its user can read and cannot
 write one, and it follows every symbolic link. `RootExecution Allow` lets root
 run it. It uses the interpreter and makes no native parity claim.

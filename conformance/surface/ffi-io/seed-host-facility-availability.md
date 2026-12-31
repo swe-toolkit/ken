@@ -13,7 +13,7 @@ claim that Ken source can change host facilities.
 - promise class: durable invariant.
 - spec: §1.8 property (3), ABI-M2; §1.13 Unix listener acquisition.
 - given: Run the same checked client in otherwise equivalent Linux user,
-  mount, and PID namespaces. It declares `Net Unix`, receives an `FS AFull`
+  mount, and PID namespaces. It declares `Net Unix`, receives an `FS FullAccess`
   grant rooted at `/`, and calls the public `with_socket_listener` path for a
   Unix address at a fresh absent socket leaf under a pre-created writable
   directory beneath that root. Before the listener request, a supervisor
@@ -52,7 +52,7 @@ claim that Ken source can change host facilities.
 - promise class: durable invariant.
 - spec: §1.8 property (3), ABI-M2; §1.13 Unix listener acquisition.
 - given: Run one checked client in a supervisor-managed Linux user, mount,
-  and PID namespace. It declares `Net Unix`, receives an `FS AFull` grant
+  and PID namespace. It declares `Net Unix`, receives an `FS FullAccess` grant
   rooted at `/`, and uses the public `with_socket_listener` route. Use fresh
   absent socket leaves under a pre-created writable directory. Start with an
   empty tmpfs at `/proc`. Before the first listener request, a supervisor
@@ -101,7 +101,7 @@ requires a supervisor with mount capability in the namespace.
 - spec: §1.8 property (3), ABI-M2; §1.13 Unix listener acquisition.
 - given: Run one checked client in a supervisor-managed Linux user, mount,
   and PID namespace with procfs mounted. It declares `Net Unix`, receives an
-  `FS AFull` grant rooted at `/`, and uses the public `with_socket_listener`
+  `FS FullAccess` grant rooted at `/`, and uses the public `with_socket_listener`
   route. Before the listener request, a supervisor helper in the target's
   mount and PID namespaces opens `/` with `O_PATH` and uses `readlinkat` on
   `/proc/self/fd/<fd>`. After this helper check, arm a one-shot syscall
@@ -111,7 +111,7 @@ requires a supervisor with mount capability in the namespace.
   that use it, the call is `readlinkat(2)`. The runner records which syscall
   was faulted and confirms the helper check was not faulted. The
   first listener path has a missing parent. After the result, the Ken client
-  creates that parent with its same `FS AFull` grant. The supervisor then
+  creates that parent with its same `FS FullAccess` grant. The supervisor then
   mounts an empty tmpfs over `/proc` in the target's mount namespace. A helper
   in the target namespaces repeats the `O_PATH`/`readlinkat` check; the same
   Ken process makes a second listener request at a fresh

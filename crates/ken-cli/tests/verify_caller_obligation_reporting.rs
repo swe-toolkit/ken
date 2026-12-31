@@ -4,39 +4,39 @@ use std::process::{Command, Output, Stdio};
 
 use tempfile::TempDir;
 
-const OPEN: &str = r#"program capabilities FS APartial
+const OPEN: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_program)
 const ac0_need : String requires Equal Int 0 0 = "ac0-run"
 const ac0_use : String = ac0_need
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
-  host_program APartial (print_line ac0_use)
+  host_program ReadOnly (print_line ac0_use)
 "#;
 
-const NONE: &str = r#"program capabilities FS APartial
+const NONE: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_program)
 const ac0_use : String = "ac0-run"
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
-  host_program APartial (print_line ac0_use)
+  host_program ReadOnly (print_line ac0_use)
 "#;
 
-const DISCHARGED: &str = r#"program capabilities FS APartial
+const DISCHARGED: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_program)
 const ac0_need : String requires Equal Int 0 0 = "ac0-run"
 fn ac0_use (p : Top) : String = ac0_need
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
-  host_program APartial (print_line (ac0_use Proved))
+  host_program ReadOnly (print_line (ac0_use Proved))
 "#;
 
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":64},"invocation":{"nodes":64,"words":256,"data_bytes":512,"native_int_limbs":64},"persistent":{"nodes":64,"words":256,"data_bytes":512,"native_int_limbs":64}}"#;

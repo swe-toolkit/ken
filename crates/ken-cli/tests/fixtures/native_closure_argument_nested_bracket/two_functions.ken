@@ -1,4 +1,4 @@
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_bind, host_pure)
 
@@ -22,18 +22,18 @@ const RP : Type = Result ResourceError ReadProgress
 fn ok (v : UInt8) : B = ResourceBodyOk Unit UInt8 v
 
 proc stage
-      (cap : Cap AFull) (n : Nat) (acc : UInt8) (f : UInt8 → UInt8)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (n : Nat) (acc : UInt8) (f : UInt8 → UInt8)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match n {
-    Zero ↦ host_pure AFull ExitCode (ExitCode.Failure (f acc));
+    Zero ↦ host_pure FullAccess ExitCode (ExitCode.Failure (f acc));
     Suc m ↦
       host_bind
-        AFull
+        FullAccess
         (Result FileError (ResourceBracketResult Unit UInt8))
         ExitCode
         (withResource
-          AFull
+          FullAccess
           Unit
           UInt8
           cap
@@ -41,44 +41,44 @@ proc stage
           ResourceOpenMode.ResourceRead
           (λfile.
             host_bind
-              AFull
+              FullAccess
               (Result ResourceError (ResourceBracketResult Unit UInt8))
               B
               (withBuffer
-                AFull
+                FullAccess
                 Unit
                 UInt8
                 (16 : Int)
                 (λbuffer.
                   host_bind
-                    AFull
+                    FullAccess
                     RP
                     B
-                    (readAt AFull file (0 : Int) buffer (MkBufferWindow (0 : Int) (5 : Int)))
+                    (readAt FullAccess file (0 : Int) buffer (MkBufferWindow (0 : Int) (5 : Int)))
                     (λa.
                       match a {
-                        Err _ ↦ host_pure AFull B (ok (90 : UInt8));
-                        Ok ReadProgress.ReadEof ↦ host_pure AFull B (ok (91 : UInt8));
+                        Err _ ↦ host_pure FullAccess B (ok (90 : UInt8));
+                        Ok ReadProgress.ReadEof ↦ host_pure FullAccess B (ok (91 : UInt8));
                         Ok (ReadProgress.ReadSome _ _) ↦
                           host_bind
-                            AFull
+                            FullAccess
                             RP
                             B
                             (readAt
-                              AFull
+                              FullAccess
                               file
                               (0 : Int)
                               buffer
                               (MkBufferWindow (0 : Int) (5 : Int)))
                             (λb.
                               match b {
-                                Err _ ↦ host_pure AFull B (ok (92 : UInt8));
-                                Ok _ ↦ host_pure AFull B (ok (f acc))
+                                Err _ ↦ host_pure FullAccess B (ok (92 : UInt8));
+                                Ok _ ↦ host_pure FullAccess B (ok (f acc))
                               })
                       })))
               (λo.
                 host_pure
-                  AFull
+                  FullAccess
                   B
                   (match o {
                     Ok (ResourceBracketOk v) ↦ ok v;
@@ -88,14 +88,14 @@ proc stage
         (λo.
           match o {
             Ok (ResourceBracketOk v) ↦ stage cap m v f;
-            Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (71 : UInt8));
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (72 : UInt8))
+            Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (71 : UInt8));
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (72 : UInt8))
           })
   }
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦

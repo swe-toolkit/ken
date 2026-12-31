@@ -60,7 +60,7 @@ DIR of `-t` is looked at first. GNU does that while it reads the options, so a
 missing DIR is reported before a wrong option that comes after it.
 
 ```ken
-program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
+program capabilities FS FullAccess "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -104,11 +104,11 @@ import Data.Text.ShellEscape (shell_escape_always_bytes, shell_escape_bytes)
 
 -- What stays the same for the whole run: the right to act, the path of the
 -- working directory, and how to make links.
-data Run = MkRun (Cap AFull) Bytes Manner
+data Run = MkRun (Cap FullAccess) Bytes Manner
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Entropy] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -121,7 +121,7 @@ proc main
               match settings {
                 MkSettings manner directory operands ↦
                   host_bind
-                    AFull
+                    FullAccess
                     (Option Bytes)
                     ExitCode
                     (directory_problem cap directory)
@@ -483,20 +483,20 @@ data Spot = Given Bytes | Within Bytes Bytes
 
 -- What `-t` says of its DIR, if that is none.
 proc directory_problem
-      (cap : Cap AFull) (directory : Option Bytes)
-    : HostIO AFull (Option Bytes)
+      (cap : Cap FullAccess) (directory : Option Bytes)
+    : HostIO FullAccess (Option Bytes)
     visits [FS] =
   match directory {
-    None ↦ host_pure AFull (Option Bytes) (None Bytes);
+    None ↦ host_pure FullAccess (Option Bytes) (None Bytes);
     Some path ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError Entry)
         (Option Bytes)
         (follow cap path)
         (λfound.
           host_pure
-            AFull
+            FullAccess
             (Option Bytes)
             (match found {
               Err cause ↦ Some Bytes (cannot_access path cause);
@@ -516,7 +516,7 @@ proc directory_problem
 
 proc make_links
       (run : Run) (directory : Option Bytes) (operands : List Bytes)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Entropy] =
   match operands {
     Nil ↦ finish_early (misuse b"missing file operand");
@@ -548,7 +548,7 @@ proc make_links
 -- With `-T` there are two operands.
 proc link_exactly
       (run : Run) (operands : List Bytes)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Entropy] =
   match operands {
     Nil ↦ finish_early (misuse b"missing file operand");
@@ -572,15 +572,15 @@ proc link_exactly
 
 proc link_into
       (run : Run) (directory : Bytes) (sources : List Bytes)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Entropy] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Entry)
     ExitCode
     (examine_target run directory)
     (λfound.
-      let no_directory : IOError → HostIO AFull ExitCode =
+      let no_directory : IOError → HostIO FullAccess ExitCode =
         λcause.
           complain
             (because (bytes_concat b"target " (shell_escape_always_bytes directory)) cause)
@@ -597,7 +597,7 @@ proc link_into
 -- With `-n` the entry itself counts, and not what it leads to.
 proc examine_target
       (run : Run) (path : Bytes)
-    : HostIO AFull (Result IOError Entry)
+    : HostIO FullAccess (Result IOError Entry)
     visits [FS] =
   match run {
     MkRun cap _ manner ↦
@@ -648,13 +648,13 @@ const nothing_done : Progress = MkProgress False (Nil Bytes) NoneLost
 
 proc link_all
       (run : Run) (target : Target) (sources : List Bytes) (progress : Progress)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Entropy] =
   match sources {
     Nil ↦ finish progress;
     Cons source rest ↦
       host_bind
-        AFull
+        FullAccess
         Progress
         ExitCode
         (link_one run target source progress)
@@ -663,10 +663,10 @@ proc link_all
 
 proc link_one
       (run : Run) (target : Target) (source : Bytes) (progress : Progress)
-    : HostIO AFull Progress
+    : HostIO FullAccess Progress
     visits [FS, Console, Entropy] =
   host_bind
-    AFull
+    FullAccess
     (Result Bytes Bytes)
     Progress
     (file_to_link run source)
@@ -680,7 +680,7 @@ proc link_one
             Onto name ↦ attempt run source existing (Given name) progress;
             OntoOrInto name ↦
               host_bind
-                AFull
+                FullAccess
                 (Result IOError Unit)
                 Progress
                 (make run existing (Given name))
@@ -695,7 +695,7 @@ proc onto_or_into
       (name : Bytes)
       (made : Result IOError Unit)
       (progress : Progress)
-    : HostIO AFull Progress
+    : HostIO FullAccess Progress
     visits [FS, Console, Entropy] =
   match made {
     Ok _ ↦ announce run source (Given name) progress;
@@ -704,7 +704,7 @@ proc onto_or_into
         False ↦ recover run source existing (Given name) cause progress;
         True ↦
           host_bind
-            AFull
+            FullAccess
             (Result IOError Entry)
             Progress
             (examine_target run name)
@@ -722,10 +722,10 @@ proc onto_or_into
 
 proc attempt
       (run : Run) (source : Bytes) (existing : Bytes) (spot : Spot) (progress : Progress)
-    : HostIO AFull Progress
+    : HostIO FullAccess Progress
     visits [FS, Console, Entropy] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     Progress
     (make run existing spot)
@@ -737,23 +737,26 @@ proc attempt
 
 -- The text of a symbolic link, or the path for a second name. The error is a
 -- message.
-proc file_to_link (run : Run) (source : Bytes) : HostIO AFull (Result Bytes Bytes) visits [FS] =
+proc file_to_link
+      (run : Run) (source : Bytes)
+    : HostIO FullAccess (Result Bytes Bytes)
+    visits [FS] =
   match run {
     MkRun cap working manner ↦
       match manner {
         MkManner symbolic _ logical _ _ _ ↦
           match symbolic {
-            True ↦ host_pure AFull (Result Bytes Bytes) (Ok Bytes Bytes source);
+            True ↦ host_pure FullAccess (Result Bytes Bytes) (Ok Bytes Bytes source);
             False ↦
               match unusable source {
                 Some cause ↦
                   host_pure
-                    AFull
+                    FullAccess
                     (Result Bytes Bytes)
                     (Err Bytes Bytes (cannot_access source cause));
                 None ↦
                   match logical {
-                    False ↦ host_pure AFull (Result Bytes Bytes) (Ok Bytes Bytes source);
+                    False ↦ host_pure FullAccess (Result Bytes Bytes) (Ok Bytes Bytes source);
                     True ↦ file_behind cap working source
                   }
               }
@@ -763,14 +766,14 @@ proc file_to_link (run : Run) (source : Bytes) : HostIO AFull (Result Bytes Byte
 
 -- The host is asked first, as it gives the reasons that GNU gives.
 proc file_behind
-      (cap : Cap AFull) (working : Bytes) (source : Bytes)
-    : HostIO AFull (Result Bytes Bytes)
+      (cap : Cap FullAccess) (working : Bytes) (source : Bytes)
+    : HostIO FullAccess (Result Bytes Bytes)
     visits [FS] =
-  let refused : Bytes → HostIO AFull (Result Bytes Bytes) =
-    λmessage. host_pure AFull (Result Bytes Bytes) (Err Bytes Bytes message)
+  let refused : Bytes → HostIO FullAccess (Result Bytes Bytes) =
+    λmessage. host_pure FullAccess (Result Bytes Bytes) (Err Bytes Bytes message)
   in
     host_bind
-      AFull
+      FullAccess
       (Result IOError Entry)
       (Result Bytes Bytes)
       (follow cap source)
@@ -782,15 +785,15 @@ proc file_behind
               True ↦ refused (no_link_to_directory source);
               False ↦
                 host_bind
-                  AFull
+                  FullAccess
                   Answer
                   (Result Bytes Bytes)
-                  (resolve AFull (job_in AFull cap LastMayMiss working) Follow source)
+                  (resolve FullAccess (job_in FullAccess cap LastMayMiss working) Follow source)
                   (λanswer.
                     match answer {
                       Resolved place _ ↦
                         host_pure
-                          AFull
+                          FullAccess
                           (Result Bytes Bytes)
                           (Ok Bytes Bytes (whole_text (reverse Name place)));
                       Fails cause ↦ refused (cannot_access source cause);
@@ -802,10 +805,10 @@ proc file_behind
 -- Makes the link if the name is free.
 proc make
       (run : Run) (existing : Bytes) (spot : Spot)
-    : HostIO AFull (Result IOError Unit)
+    : HostIO FullAccess (Result IOError Unit)
     visits [FS] =
-  let answer : Result IOError Unit → HostIO AFull (Result IOError Unit) =
-    λmade. host_pure AFull (Result IOError Unit) made
+  let answer : Result IOError Unit → HostIO FullAccess (Result IOError Unit) =
+    λmade. host_pure FullAccess (Result IOError Unit) made
   in
     match run {
       MkRun cap _ _ ↦
@@ -815,7 +818,7 @@ proc make
             match names_a_directory (spelled spot) {
               True ↦
                 host_bind
-                  AFull
+                  FullAccess
                   (Result IOError Entry)
                   (Result IOError Unit)
                   (target_entry cap (spelled spot))
@@ -826,15 +829,15 @@ proc make
                     });
               False ↦
                 host_bind
-                  AFull
+                  FullAccess
                   (Result FileError Unit)
                   (Result IOError Unit)
                   (host_fs
-                    AFull
+                    FullAccess
                     (Result FileError Unit)
                     (match is_symbolic run {
-                      True ↦ create_symbolic_link AFull cap existing (spelled spot);
-                      False ↦ create_hard_link AFull cap existing (spelled spot)
+                      True ↦ create_symbolic_link FullAccess cap existing (spelled spot);
+                      False ↦ create_hard_link FullAccess cap existing (spelled spot)
                     }))
                   (λmade. answer (without_path Unit made))
             }
@@ -867,13 +870,13 @@ proc recover
       (spot : Spot)
       (cause : IOError)
       (progress : Progress)
-    : HostIO AFull Progress
+    : HostIO FullAccess Progress
     visits [FS, Console, Entropy] =
   match is_symbolic run {
     True ↦ recover_name run source existing (None Entry) spot cause progress;
     False ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError Entry)
         Progress
         (examine_source run source)
@@ -890,7 +893,7 @@ proc recover
 
 proc examine_source
       (run : Run) (source : Bytes)
-    : HostIO AFull (Result IOError Entry)
+    : HostIO FullAccess (Result IOError Entry)
     visits [FS] =
   match run {
     MkRun cap _ manner ↦
@@ -912,7 +915,7 @@ proc recover_name
       (spot : Spot)
       (cause : IOError)
       (progress : Progress)
-    : HostIO AFull Progress
+    : HostIO FullAccess Progress
     visits [FS, Console, Entropy] =
   match run {
     MkRun cap _ manner ↦
@@ -922,7 +925,7 @@ proc recover_name
             False ↦ fail (cannot_make run source spot cause) progress;
             True ↦
               host_bind
-                AFull
+                FullAccess
                 (Result IOError Entry)
                 Progress
                 (examine cap spot)
@@ -949,7 +952,7 @@ proc replace_present
       (cause : IOError)
       (present : Entry)
       (progress : Progress)
-    : HostIO AFull Progress
+    : HostIO FullAccess Progress
     visits [FS, Console, Entropy] =
   match is_directory present {
     True ↦
@@ -964,7 +967,7 @@ proc replace_present
             progress;
         False ↦
           host_bind
-            AFull
+            FullAccess
             Sameness
             Progress
             (compare run source file spot present)
@@ -980,7 +983,7 @@ proc replace_other
       (cause : IOError)
       (sameness : Sameness)
       (progress : Progress)
-    : HostIO AFull Progress
+    : HostIO FullAccess Progress
     visits [FS, Console, Entropy] =
   match sameness {
     Same ↦
@@ -1026,13 +1029,13 @@ two steps can leave it behind.
 ```ken
 proc replace
       (run : Run) (source : Bytes) (existing : Bytes) (spot : Spot) (progress : Progress)
-    : HostIO AFull Progress
+    : HostIO FullAccess Progress
     visits [FS, Console, Entropy] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Bytes)
     Progress
-    (host_entropy AFull (Result IOError Bytes) (random_bytes 16))
+    (host_entropy FullAccess (Result IOError Bytes) (random_bytes 16))
     (λgiven.
       match given {
         Err cause ↦ fail (cannot_make run source spot cause) progress;
@@ -1045,7 +1048,7 @@ proc replace
                 (list_to_bytes (map UInt8 UInt8 letter_for (bytes_to_list octets))))
           in
             host_bind
-              AFull
+              FullAccess
               (Result IOError Unit)
               Progress
               (make run existing spare)
@@ -1062,36 +1065,36 @@ fn letter_for (octet : UInt8) : UInt8 =
 
 proc rename_spare
       (run : Run) (source : Bytes) (spare : Spot) (spot : Spot) (progress : Progress)
-    : HostIO AFull Progress
+    : HostIO FullAccess Progress
     visits [FS, Console] =
   match run {
     MkRun cap _ _ ↦
       host_bind
-        AFull
+        FullAccess
         (Result FileError Unit)
         Progress
         (host_fs
-          AFull
+          FullAccess
           (Result FileError Unit)
-          (rename_file AFull cap (spelled spare) (spelled spot)))
+          (rename_file FullAccess cap (spelled spare) (spelled spot)))
         (λrenamed.
           match without_path Unit renamed {
             Err cause ↦
               host_bind
-                AFull
+                FullAccess
                 Progress
                 Progress
                 (fail (cannot_make run source spot cause) progress)
                 (λfailed. remove_spare cap spare failed);
             Ok _ ↦
               host_bind
-                AFull
+                FullAccess
                 Progress
                 Progress
                 (announce run source spot progress)
                 (λdone.
                   match is_symbolic run {
-                    True ↦ host_pure AFull Progress done;
+                    True ↦ host_pure FullAccess Progress done;
                     False ↦ remove_spare cap spare done
                   })
           })
@@ -1099,20 +1102,20 @@ proc rename_spare
 
 -- After a rename that did something, the spare name is gone already.
 proc remove_spare
-      (cap : Cap AFull) (spare : Spot) (progress : Progress)
-    : HostIO AFull Progress
+      (cap : Cap FullAccess) (spare : Spot) (progress : Progress)
+    : HostIO FullAccess Progress
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError Unit)
     Progress
-    (host_fs AFull (Result FileError Unit) (remove_file AFull cap (spelled spare)))
+    (host_fs FullAccess (Result FileError Unit) (remove_file FullAccess cap (spelled spare)))
     (λremoved.
       match without_path Unit removed {
-        Ok _ ↦ host_pure AFull Progress progress;
+        Ok _ ↦ host_pure FullAccess Progress progress;
         Err cause ↦
           match is_errno 2 cause {
-            True ↦ host_pure AFull Progress progress;
+            True ↦ host_pure FullAccess Progress progress;
             False ↦
               fail
                 (because
@@ -1148,7 +1151,7 @@ data Sameness = Same | Different | Untold IOError
 
 proc compare
       (run : Run) (source : Bytes) (file : Option Entry) (spot : Spot) (present : Entry)
-    : HostIO AFull Sameness
+    : HostIO FullAccess Sameness
     visits [FS] =
   match run {
     MkRun cap _ _ ↦
@@ -1156,47 +1159,47 @@ proc compare
         Some entry ↦ compare_names cap source entry spot present;
         None ↦
           match is_link present {
-            True ↦ host_pure AFull Sameness Different;
+            True ↦ host_pure FullAccess Sameness Different;
             False ↦
               host_bind
-                AFull
+                FullAccess
                 (Result IOError Entry)
                 Sameness
                 (follow cap source)
                 (λfound.
                   match found {
                     Ok entry ↦ compare_names cap source entry spot present;
-                    Err _ ↦ host_pure AFull Sameness Different
+                    Err _ ↦ host_pure FullAccess Sameness Different
                   })
           }
       }
   }
 
 proc compare_names
-      (cap : Cap AFull) (source : Bytes) (entry : Entry) (spot : Spot) (present : Entry)
-    : HostIO AFull Sameness
+      (cap : Cap FullAccess) (source : Bytes) (entry : Entry) (spot : Spot) (present : Entry)
+    : HostIO FullAccess Sameness
     visits [FS] =
   match one_file entry present {
-    False ↦ host_pure AFull Sameness Different;
+    False ↦ host_pure FullAccess Sameness Different;
     True ↦
       match has_one_name present {
-        True ↦ host_pure AFull Sameness Same;
+        True ↦ host_pure FullAccess Sameness Same;
         False ↦
           match bytes_deceq_eq (base_name source) (base_name (spelled spot)) {
-            False ↦ host_pure AFull Sameness Different;
+            False ↦ host_pure FullAccess Sameness Different;
             True ↦
               host_bind
-                AFull
+                FullAccess
                 (Result IOError Entry)
                 Sameness
                 (examine cap (Given (dir_name source)))
                 (λone.
                   host_bind
-                    AFull
+                    FullAccess
                     (Result IOError Entry)
                     Sameness
                     (directory_of_link cap spot)
-                    (λother. host_pure AFull Sameness (same_if_one one other)))
+                    (λother. host_pure FullAccess Sameness (same_if_one one other)))
           }
       }
   }
@@ -1204,8 +1207,8 @@ proc compare_names
 -- GNU opens a DIRECTORY, so a link there is followed. A LINK that is given in full keeps
 -- its directory as it is spelled.
 proc directory_of_link
-      (cap : Cap AFull) (spot : Spot)
-    : HostIO AFull (Result IOError Entry)
+      (cap : Cap FullAccess) (spot : Spot)
+    : HostIO FullAccess (Result IOError Entry)
     visits [FS] =
   match spot {
     Given path ↦ examine cap (Given (dir_name path));
@@ -1314,18 +1317,24 @@ fn same_inode (left : Option Int) (right : Option Int) : Bool =
       }
   }
 
-proc examine (cap : Cap AFull) (spot : Spot) : HostIO AFull (Result IOError Entry) visits [FS] =
+proc examine
+      (cap : Cap FullAccess) (spot : Spot)
+    : HostIO FullAccess (Result IOError Entry)
+    visits [FS] =
   match no_new_name spot {
-    Some cause ↦ host_pure AFull (Result IOError Entry) (Err IOError Entry cause);
+    Some cause ↦ host_pure FullAccess (Result IOError Entry) (Err IOError Entry cause);
     None ↦
       host_bind
-        AFull
+        FullAccess
         (Result FileError FileMetadata)
         (Result IOError Entry)
-        (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap (spelled spot)))
+        (host_fs
+          FullAccess
+          (Result FileError FileMetadata)
+          (file_metadata FullAccess cap (spelled spot)))
         (λfound.
           host_pure
-            AFull
+            FullAccess
             (Result IOError Entry)
             (match without_path FileMetadata found {
               Err cause ↦ Err IOError Entry cause;
@@ -1333,24 +1342,27 @@ proc examine (cap : Cap AFull) (spot : Spot) : HostIO AFull (Result IOError Entr
             }))
   }
 
-proc follow (cap : Cap AFull) (path : Bytes) : HostIO AFull (Result IOError Entry) visits [FS] =
+proc follow
+      (cap : Cap FullAccess) (path : Bytes)
+    : HostIO FullAccess (Result IOError Entry)
+    visits [FS] =
   match unusable path {
-    Some cause ↦ host_pure AFull (Result IOError Entry) (Err IOError Entry cause);
+    Some cause ↦ host_pure FullAccess (Result IOError Entry) (Err IOError Entry cause);
     None ↦ target_entry cap path
   }
 
 proc target_entry
-      (cap : Cap AFull) (path : Bytes)
-    : HostIO AFull (Result IOError Entry)
+      (cap : Cap FullAccess) (path : Bytes)
+    : HostIO FullAccess (Result IOError Entry)
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError FileMetadata)
     (Result IOError Entry)
-    (target_metadata AFull cap path)
+    (target_metadata FullAccess cap path)
     (λfound.
       host_pure
-        AFull
+        FullAccess
         (Result IOError Entry)
         (match found {
           Err cause ↦ Err IOError Entry cause;
@@ -1519,7 +1531,7 @@ line.
 -- Notes a link that was made.
 proc announce
       (run : Run) (source : Bytes) (spot : Spot) (progress : Progress)
-    : HostIO AFull Progress
+    : HostIO FullAccess Progress
     visits [Console] =
   let noted : Progress =
     match is_symbolic run {
@@ -1528,10 +1540,10 @@ proc announce
     }
   in
     match is_verbose run {
-      False ↦ host_pure AFull Progress noted;
+      False ↦ host_pure FullAccess Progress noted;
       True ↦
         host_bind
-          AFull
+          FullAccess
           (Result IOError Unit)
           Progress
           (put
@@ -1545,7 +1557,7 @@ proc announce
                 })
                 source)
               b"\n"))
-          (λwritten. host_pure AFull Progress (with_write written noted))
+          (λwritten. host_pure FullAccess Progress (with_write written noted))
     }
 
 fn is_verbose (run : Run) : Bool =
@@ -1570,27 +1582,30 @@ fn with_write (written : Result IOError Unit) (progress : Progress) : Progress =
     MkProgress failed names output ↦ MkProgress failed names (after_write written output)
   }
 
-proc fail (message : Bytes) (progress : Progress) : HostIO AFull Progress visits [Console] =
+proc fail
+      (message : Bytes) (progress : Progress)
+    : HostIO FullAccess Progress
+    visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     Progress
     (report message)
     (λ_.
       host_pure
-        AFull
+        FullAccess
         Progress
         (match progress {
           MkProgress _ names output ↦ MkProgress True names (after_message output)
         }))
 
-proc put (text : Bytes) : HostIO AFull (Result IOError Unit) visits [Console] =
-  host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text)
+proc put (text : Bytes) : HostIO FullAccess (Result IOError Unit) visits [Console] =
+  host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text)
 
 -- Writes `ln: ` and the message to stderr.
-proc report (message : Bytes) : HostIO AFull (Result IOError Unit) visits [Console] =
+proc report (message : Bytes) : HostIO FullAccess (Result IOError Unit) visits [Console] =
   host_console
-    AFull
+    FullAccess
     (Result IOError Unit)
     (write ConsoleStream.Stderr (around b"ln: " message b"\n"))
 ```
@@ -1604,25 +1619,25 @@ proc report (message : Bytes) : HostIO AFull (Result IOError Unit) visits [Conso
 These are GNU's codes.
 
 ```ken
-proc finish (progress : Progress) : HostIO AFull ExitCode visits [Console] =
+proc finish (progress : Progress) : HostIO FullAccess ExitCode visits [Console] =
   match progress {
     MkProgress failed _ output ↦
       match write_error_text output {
         Some problem ↦ complain problem;
         None ↦
           match failed {
-            True ↦ host_pure AFull ExitCode (ExitCode.Failure 1);
-            False ↦ host_pure AFull ExitCode ExitCode.Success
+            True ↦ host_pure FullAccess ExitCode (ExitCode.Failure 1);
+            False ↦ host_pure FullAccess ExitCode ExitCode.Success
           }
       }
   }
 
-proc finish_early (ending : Ending) : HostIO AFull ExitCode visits [Console] =
+proc finish_early (ending : Ending) : HostIO FullAccess ExitCode visits [Console] =
   match ending {
     Refusal problem ↦ complain problem;
     OwnText text ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError Unit)
         ExitCode
         (put text)
@@ -1630,13 +1645,13 @@ proc finish_early (ending : Ending) : HostIO AFull ExitCode visits [Console] =
   }
 
 -- Reports the message and exits with 1, whether or not it could be written.
-proc complain (message : Bytes) : HostIO AFull ExitCode visits [Console] =
+proc complain (message : Bytes) : HostIO FullAccess ExitCode visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
     (report message)
-    (λ_. host_pure AFull ExitCode (ExitCode.Failure 1))
+    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure 1))
 ```
 
 ## What another process can overtake

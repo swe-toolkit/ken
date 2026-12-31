@@ -291,18 +291,18 @@ not in an evaluated strict position. Unlike the unread strict `let` in
   a backend that supports `div_int`. The fault is in the `True` method.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 import Capability.Process.Exit (host_pure)
 
-fn main (_input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial ExitCode =
+fn main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly) : HostIO ReadOnly ExitCode =
   match False {
     True ↦
       match eq_int (div_int 6 0) 3 {
-        True ↦ host_pure APartial ExitCode (ExitCode.Failure 2);
-        False ↦ host_pure APartial ExitCode (ExitCode.Failure 3)
+        True ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 2);
+        False ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 3)
       };
-    False ↦ host_pure APartial ExitCode ExitCode.Success
+    False ↦ host_pure ReadOnly ExitCode ExitCode.Success
   }
 ```
 
@@ -387,7 +387,7 @@ elim_Nat (λ (_ : Nat). Int)
   two variants below, change only the body of `Cons child _`.
 
 ```ken
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_pure)
 
@@ -429,10 +429,10 @@ fn fold (t : T) : Int =
       }
   }
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {
     MkProcessInput args _ _ ↦
-      host_pure AFull ExitCode
+      host_pure FullAccess ExitCode
         (ExitCode.Failure (int_to_uint8_raw (fold (deep (count args)))))
   }
 ```

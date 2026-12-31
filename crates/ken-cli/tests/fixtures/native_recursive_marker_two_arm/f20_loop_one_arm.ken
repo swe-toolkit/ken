@@ -1,4 +1,4 @@
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_bind, host_pure)
 import Capability.System.Buffer (BufferHandle, BufferWindow, MkBufferWindow)
@@ -8,62 +8,62 @@ import Capability.System.Resource
     ResourceBracketOk, withBuffer, withResource)
 
 proc rd (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle) (w : BufferWindow)
-    : HostIO AFull (Result Unit Bool) visits [FS] =
-  host_bind AFull (Result ResourceError ReadProgress) (Result Unit Bool)
-    (readAt AFull file (0 : Int) buffer w)
+    : HostIO FullAccess (Result Unit Bool) visits [FS] =
+  host_bind FullAccess (Result ResourceError ReadProgress) (Result Unit Bool)
+    (readAt FullAccess file (0 : Int) buffer w)
     (λr.
       match r {
-        Err _ ↦ host_pure AFull (Result Unit Bool) (Err Unit Bool MkUnit);
-        Ok ReadProgress.ReadEof ↦ host_pure AFull (Result Unit Bool) (Ok Unit Bool True);
-        Ok (ReadProgress.ReadSome _ _) ↦ host_pure AFull (Result Unit Bool) (Ok Unit Bool False)
+        Err _ ↦ host_pure FullAccess (Result Unit Bool) (Err Unit Bool MkUnit);
+        Ok ReadProgress.ReadEof ↦ host_pure FullAccess (Result Unit Bool) (Ok Unit Bool True);
+        Ok (ReadProgress.ReadSome _ _) ↦ host_pure FullAccess (Result Unit Bool) (Ok Unit Bool False)
       })
 
 proc loop (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle) (n : Nat) (acc : UInt8)
-    : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+    : HostIO FullAccess (ResourceBodyResult Unit UInt8) visits [FS] =
   match n {
-    Zero ↦ host_pure AFull (ResourceBodyResult Unit UInt8) (ResourceBodyOk Unit UInt8 acc);
+    Zero ↦ host_pure FullAccess (ResourceBodyResult Unit UInt8) (ResourceBodyOk Unit UInt8 acc);
     Suc m ↦
-      host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit UInt8)
-        (readAt AFull file (0 : Int) buffer (MkBufferWindow (0 : Int) (5 : Int)))
+      host_bind FullAccess (Result ResourceError ReadProgress) (ResourceBodyResult Unit UInt8)
+        (readAt FullAccess file (0 : Int) buffer (MkBufferWindow (0 : Int) (5 : Int)))
         (λa.
           match a {
-            Err _ ↦ host_pure AFull (ResourceBodyResult Unit UInt8) (ResourceBodyOk Unit UInt8 (90 : UInt8));
-            Ok ReadProgress.ReadEof ↦ host_pure AFull (ResourceBodyResult Unit UInt8) (ResourceBodyOk Unit UInt8 (92 : UInt8));
+            Err _ ↦ host_pure FullAccess (ResourceBodyResult Unit UInt8) (ResourceBodyOk Unit UInt8 (90 : UInt8));
+            Ok ReadProgress.ReadEof ↦ host_pure FullAccess (ResourceBodyResult Unit UInt8) (ResourceBodyOk Unit UInt8 (92 : UInt8));
             Ok (ReadProgress.ReadSome _ _) ↦ loop file buffer m (41 : UInt8)
           })
   }
 
 proc buffer_body (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
-    : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+    : HostIO FullAccess (ResourceBodyResult Unit UInt8) visits [FS] =
   loop file buffer (Suc (Suc (Suc Zero))) (7 : UInt8)
 
 proc file_body (file : Resource ResourceKind.FsHandle)
-    : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+    : HostIO FullAccess (ResourceBodyResult Unit UInt8) visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult Unit UInt8))
     (ResourceBodyResult Unit UInt8)
-    (withBuffer AFull Unit UInt8 (16 : Int) (buffer_body file))
+    (withBuffer FullAccess Unit UInt8 (16 : Int) (buffer_body file))
     (λo.
       match o {
-        Ok (ResourceBracketOk v) ↦ host_pure AFull (ResourceBodyResult Unit UInt8) (ResourceBodyOk Unit UInt8 v);
-        Ok _ ↦ host_pure AFull (ResourceBodyResult Unit UInt8) (ResourceBodyOk Unit UInt8 (60 : UInt8));
-        Err _ ↦ host_pure AFull (ResourceBodyResult Unit UInt8) (ResourceBodyOk Unit UInt8 (61 : UInt8))
+        Ok (ResourceBracketOk v) ↦ host_pure FullAccess (ResourceBodyResult Unit UInt8) (ResourceBodyOk Unit UInt8 v);
+        Ok _ ↦ host_pure FullAccess (ResourceBodyResult Unit UInt8) (ResourceBodyOk Unit UInt8 (60 : UInt8));
+        Err _ ↦ host_pure FullAccess (ResourceBodyResult Unit UInt8) (ResourceBodyOk Unit UInt8 (61 : UInt8))
       })
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       host_bind
-        AFull
+        FullAccess
         (Result FileError (ResourceBracketResult Unit UInt8))
         ExitCode
-        (withResource AFull Unit UInt8 cap (bytes_encode "px11-payload.bin")
+        (withResource FullAccess Unit UInt8 cap (bytes_encode "px11-payload.bin")
           ResourceOpenMode.ResourceRead file_body)
         (λo.
           match o {
-            Ok (ResourceBracketOk v) ↦ host_pure AFull ExitCode (ExitCode.Failure v);
-            Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (71 : UInt8));
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (72 : UInt8))
+            Ok (ResourceBracketOk v) ↦ host_pure FullAccess ExitCode (ExitCode.Failure v);
+            Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (71 : UInt8));
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (72 : UInt8))
           })
   }

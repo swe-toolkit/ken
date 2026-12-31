@@ -73,7 +73,7 @@ const SHAPES: [(&str, Zero); 24] = [
 
 fn program() -> String {
     let mut text = String::from(
-        "program capabilities FS APartial
+        "program capabilities FS ReadOnly
 
 import Capability.Process.Exit (host_pure)
 
@@ -98,13 +98,13 @@ const order_{name} : (p : (a : Int) \u{d7} Int) \u{d7} Int = ((5, mod_int 6 {div
     text + &format!(
         "fn choose (k : Int) (d : Int) : Int = {chosen}
 
-proc main (input : ProcessInput) (caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [FS] =
+proc main (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [FS] =
   match input {{ MkProcessInput arguments _ _ |-> match arguments {{
-    Nil |-> host_pure APartial ExitCode (ExitCode.Failure 9);
+    Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 9);
     Cons divisor rest |-> match rest {{
-      Nil |-> host_pure APartial ExitCode (ExitCode.Failure 9);
-      Cons shape _ |-> host_pure APartial ExitCode (ExitCode.Failure
+      Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 9);
+      Cons shape _ |-> host_pure ReadOnly ExitCode (ExitCode.Failure
         (int_to_uint8_raw (choose (bytes_length shape) (bytes_length divisor)))) }} }} }}
 "
     )

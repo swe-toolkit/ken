@@ -48,7 +48,7 @@ performs no filesystem operation. It does not use its entrypoint
 capability argument.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 import Capability.Console.Text (write)
 
@@ -272,18 +272,18 @@ const seed_bytes : Bytes =
     (Nil Bytes))))))))))))))))))))
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout seed_bytes))
+    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout seed_bytes))
     (λwritten.
       match written {
-        Err reason ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
-        Ok done ↦ host_pure APartial ExitCode ExitCode.Success
+        Err reason ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 3);
+        Ok done ↦ host_pure ReadOnly ExitCode ExitCode.Success
       })
 ```
 

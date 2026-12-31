@@ -55,16 +55,16 @@ const n5 : Nat = Suc (Suc (Suc n2))
 /// A program that exits with `act` of the number of its arguments.
 fn program(declarations: &str) -> String {
     format!(
-        "program capabilities FS AFull
+        "program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_pure)
 
 {SHARED}
 {declarations}
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   match input {{ MkProcessInput arguments _ _ ↦
-    host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (act (count arguments)))) }}
+    host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (act (count arguments)))) }}
 "
     )
 }
@@ -461,7 +461,7 @@ fn act (n : Nat) : Int =
 #[test]
 fn a_choice_that_is_given_to_a_procedure_is_refused() {
     refuses_whole(
-        "program capabilities FS AFull
+        "program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
@@ -471,20 +471,20 @@ fn count (xs : List Bytes) : Nat = match xs { Nil ↦ Zero; Cons _ r ↦ Suc (co
 fn int_of (n : Nat) : Int = match n { Zero ↦ 0; Suc m ↦ add_int 1 (int_of m) }
 fn plus_int (a : Int) (b : Int) : Int = add_int a b
 fn late (a : Int) : Int → Int = let v : Int = div_int 100 a in λb. add_int v b
-proc say (t : Bytes) (next : HostIO AFull Int) : HostIO AFull Int visits [Console] =
-  host_bind AFull (Result IOError Unit) Int
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout t)) (λ_. next)
-proc each (f : Int → Int → Int) (k : Int) (n : Nat) : HostIO AFull Int visits [Console] =
-  match n { Zero ↦ (let h : Int → Int = f k in say b\"end\" (host_pure AFull Int 7)); Suc m ↦ each f k m }
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+proc say (t : Bytes) (next : HostIO FullAccess Int) : HostIO FullAccess Int visits [Console] =
+  host_bind FullAccess (Result IOError Unit) Int
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout t)) (λ_. next)
+proc each (f : Int → Int → Int) (k : Int) (n : Nat) : HostIO FullAccess Int visits [Console] =
+  match n { Zero ↦ (let h : Int → Int = f k in say b\"end\" (host_pure FullAccess Int 7)); Suc m ↦ each f k m }
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS, Console] =
   match input { MkProcessInput arguments _ _ ↦ let n : Nat = count arguments in
-    host_bind AFull Unit ExitCode
-      (host_bind AFull (Result IOError Unit) Unit
-        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout b\"top\"))
-        (λ_. host_pure AFull Unit MkUnit))
-      (λ_. host_bind AFull Int ExitCode
+    host_bind FullAccess Unit ExitCode
+      (host_bind FullAccess (Result IOError Unit) Unit
+        (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout b\"top\"))
+        (λ_. host_pure FullAccess Unit MkUnit))
+      (λ_. host_bind FullAccess Int ExitCode
         (each (match n { Zero ↦ late; Suc _ ↦ plus_int }) (int_of n) (Suc n))
-        (λr. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw r)))) }
+        (λr. host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw r)))) }
 ",
         "top",
         "ClosureArgument: the argument at parameter 0 of decl:native-program::each is not a static lexical closure",

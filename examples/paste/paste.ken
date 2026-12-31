@@ -1,4 +1,4 @@
-program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
+program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -19,8 +19,8 @@ import Data.Text.Lines (is_newline, lines)
 -- anything is written, so a file that cannot be read is reported on stderr,
 -- nothing is printed, and the exit code is 1.
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -37,7 +37,7 @@ proc main
       }
   }
 
-proc usage : HostIO APartial ExitCode visits [Console] =
+proc usage : HostIO ReadOnly ExitCode visits [Console] =
   complain (t "usage: paste FILE...") (ExitCode.Failure 2)
 
 -- No argument is an option: a dash followed by one or more bytes. A lone dash
@@ -69,17 +69,17 @@ fn is_option (raw : Bytes) : Bool =
 -- Reads each file in turn, keeping its records in `seen` (last file first),
 -- then prints the rows once every file has been read.
 proc paste_files
-      (cap : Cap APartial) (seen : List (List (List UInt8))) (paths : List Bytes)
-    : HostIO APartial ExitCode
+      (cap : Cap ReadOnly) (seen : List (List (List UInt8))) (paths : List Bytes)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match paths {
     Nil ↦ emit (rows seen);
     Cons path rest ↦
       host_bind
-        APartial
+        ReadOnly
         (FileFold Bytes)
         ExitCode
-        (foldFile APartial Bytes cap path (t "") (λseen octets. bytes_concat seen octets))
+        (foldFile ReadOnly Bytes cap path (t "") (λseen octets. bytes_concat seen octets))
         (λoutcome.
           match outcome {
             FileUnopenable _ ↦
@@ -185,39 +185,39 @@ fn fill (filler : List UInt8) (ys : List (List UInt8)) : List (List UInt8) =
 
 -- Writes each row and its LF to stdout; exits with 3 at the first write that
 -- fails.
-proc emit (output : List (List UInt8)) : HostIO APartial ExitCode visits [Console] =
+proc emit (output : List (List UInt8)) : HostIO ReadOnly ExitCode visits [Console] =
   match output {
-    Nil ↦ host_pure APartial ExitCode ExitCode.Success;
+    Nil ↦ host_pure ReadOnly ExitCode ExitCode.Success;
     Cons row more ↦
       host_bind
-        APartial
+        ReadOnly
         (Result IOError Unit)
         ExitCode
         (host_console
-          APartial
+          ReadOnly
           (Result IOError Unit)
           (write ConsoleStream.Stdout (bytes_concat (list_to_bytes row) (t "\n"))))
         (λwritten.
           match written {
-            Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+            Err _ ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 3);
             Ok _ ↦ emit more
           })
   }
 
 -- Writes one line to stderr and exits with `code`, or with 3 if the write
 -- fails.
-proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode visits [Console] =
+proc complain (message : Bytes) (code : ExitCode) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
     (λwritten.
       host_pure
-        APartial
+        ReadOnly
         ExitCode
         (match written {
           Err _ ↦ ExitCode.Failure 3;

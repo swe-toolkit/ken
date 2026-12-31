@@ -97,7 +97,7 @@ grant or resolver.
   for every other distinct operation right in the current FS contracts. Call
   `file_metadata .` through each opened child to exercise retained Metadata.
   `EXECUTE` is isolated in the next case. Keep
-  `APartial` or `AFull` as required by the operation, and retain the metadata
+  `ReadOnly` or `FullAccess` as required by the operation, and retain the metadata
   right needed to open. Invoke the operation on the same entry through the
   outer capability and through a child opened by `withCapabilityAt`; use
   `held/name` outside and `name` inside. Separately remove metadata while

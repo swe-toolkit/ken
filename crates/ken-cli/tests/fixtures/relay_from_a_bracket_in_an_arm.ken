@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_bind, host_pure)
 
@@ -7,23 +7,23 @@ import Capability.System.Resource
 
 const Body : Type = ResourceBodyResult Unit Unit
 
-const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+const passed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk Unit Unit MkUnit)
 
-proc look (file : Resource ResourceKind.FsHandle) : HostIO AFull Body visits [FS] =
+proc look (file : Resource ResourceKind.FsHandle) : HostIO FullAccess Body visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError FileMetadata)
     Body
-    (resourceMetadata AFull file)
+    (resourceMetadata FullAccess file)
     (λ_. passed)
 
-proc look_at_source (cap : Cap AFull) : HostIO AFull Body visits [FS] =
+proc look_at_source (cap : Cap FullAccess) : HostIO FullAccess Body visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError (ResourceBracketResult Unit Unit))
     Body
     (withResource
-      AFull
+      FullAccess
       Unit
       Unit
       cap
@@ -32,7 +32,7 @@ proc look_at_source (cap : Cap AFull) : HostIO AFull Body visits [FS] =
       look)
     (λ_. passed)
 
-proc look_if_alone (input : ProcessInput) (cap : Cap AFull) : HostIO AFull Body visits [FS] =
+proc look_if_alone (input : ProcessInput) (cap : Cap FullAccess) : HostIO FullAccess Body visits [FS] =
   match input {
     MkProcessInput arguments _ _ ↦
       match arguments {
@@ -42,15 +42,15 @@ proc look_if_alone (input : ProcessInput) (cap : Cap AFull) : HostIO AFull Body 
   }
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       host_bind
-        AFull
+        FullAccess
         Body
         ExitCode
         (look_if_alone input cap)
-        (λ_. host_pure AFull ExitCode (ExitCode.Failure (72 : UInt8)))
+        (λ_. host_pure FullAccess ExitCode (ExitCode.Failure (72 : UInt8)))
   }

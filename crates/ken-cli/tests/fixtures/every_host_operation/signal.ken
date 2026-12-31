@@ -1,4 +1,4 @@
-program capabilities FS AFull, Process, RootExecution Allow
+program capabilities FS FullAccess, Process, RootExecution Allow
 
 import Capability.Process.Child (spawn_plan, wait_child, withChild)
 
@@ -22,17 +22,17 @@ const Bracket : Type = ResourceBracketResult UInt8 Unit
 
 const Claim : Type = Resource ResourceKind.SignalClaim
 
-fn fail (code : UInt8) : HostIO AFull Body =
-  host_pure AFull Body (ResourceBodyErr UInt8 Unit code)
+fn fail (code : UInt8) : HostIO FullAccess Body =
+  host_pure FullAccess Body (ResourceBodyErr UInt8 Unit code)
 
-const pass : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk UInt8 Unit MkUnit)
+const pass : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk UInt8 Unit MkUnit)
 
-proc take (claim : Claim) : HostIO AFull Body visits [FS, Process] =
+proc take (claim : Claim) : HostIO FullAccess Body visits [FS, Process] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (Nonblocking Signal))
     Body
-    (signal_claim_take AFull claim)
+    (signal_claim_take FullAccess claim)
     (λobserved.
       match observed {
         Ok (Nonblocking.Completed Signal.User1) ↦ pass;
@@ -40,7 +40,7 @@ proc take (claim : Claim) : HostIO AFull Body visits [FS, Process] =
         Err _ ↦ fail 2
       })
 
-fn exited (answer : Result ResourceError ChildExit) : HostIO AFull Body =
+fn exited (answer : Result ResourceError ChildExit) : HostIO FullAccess Body =
   match answer {
     Ok (ChildExit.Exited code) ↦
       match eq_int (uint8_to_int code) (0 : Int) {
@@ -52,13 +52,13 @@ fn exited (answer : Result ResourceError ChildExit) : HostIO AFull Body =
   }
 
 -- The child signals this program and ends, so the signal is there after the wait.
-proc body (cap : Cap AFull) (claim : Claim) : HostIO AFull Body visits [FS, Process] =
+proc body (cap : Cap FullAccess) (claim : Claim) : HostIO FullAccess Body visits [FS, Process] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Bracket)
     Body
     (withChild
-      AFull
+      FullAccess
       UInt8
       Unit
       cap
@@ -70,10 +70,10 @@ proc body (cap : Cap AFull) (claim : Claim) : HostIO AFull Body visits [FS, Proc
         (Nil Bytes)))))
       (λchild.
         host_bind
-          AFull
+          FullAccess
           (Result ResourceError ChildExit)
           Body
-          (wait_child AFull child)
+          (wait_child FullAccess child)
           (λwaited. exited waited)))
     (λended.
       match ended {
@@ -85,19 +85,19 @@ proc body (cap : Cap AFull) (claim : Claim) : HostIO AFull Body visits [FS, Proc
       })
 
 proc main
-      (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Process] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError Bracket)
         ExitCode
-        (with_signal_claim AFull UInt8 Unit (Cons Signal Signal.User1 (Nil Signal)) (body cap))
+        (with_signal_claim FullAccess UInt8 Unit (Cons Signal Signal.User1 (Nil Signal)) (body cap))
         (λobserved.
           host_pure
-            AFull
+            FullAccess
             ExitCode
             (match observed {
               Ok bracket ↦

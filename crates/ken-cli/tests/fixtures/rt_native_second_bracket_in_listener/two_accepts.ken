@@ -1,4 +1,4 @@
-program capabilities FS AFull, Net Loopback, RootExecution Allow
+program capabilities FS FullAccess, Net Loopback, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -35,40 +35,40 @@ const Body : Type = ResourceBodyResult Unit Unit
 
 const Bracket : Type = ResourceBracketResult Unit Unit
 
-const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+const failed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyErr Unit Unit MkUnit)
 
-const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+const passed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk Unit Unit MkUnit)
 
-proc say (text : String) (next : HostIO AFull Body) : HostIO AFull Body visits [Console] =
+proc say (text : String) (next : HostIO FullAccess Body) : HostIO FullAccess Body visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     Body
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode text)))
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode text)))
     (λ_. next)
 
 fn word (a : Result ResourceError (Nonblocking Bracket)) : String = match a { Ok Nonblocking.WouldBlock ↦ "idle "; Ok (Nonblocking.Completed (ResourceBracketOk _)) ↦ "served "; Ok (Nonblocking.Completed _) ↦ "broken "; Err _ ↦ "refused " }
-proc note (text : String) : HostIO AFull Unit visits [Console] =
-  host_bind AFull (Result IOError Unit) Unit (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode text))) (λ_. host_pure AFull Unit MkUnit)
+proc note (text : String) : HostIO FullAccess Unit visits [Console] =
+  host_bind FullAccess (Result IOError Unit) Unit (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode text))) (λ_. host_pure FullAccess Unit MkUnit)
 
-proc accept_one (listener : Resource ResourceKind.SocketListener) : HostIO AFull Body visits [Net, Console] =
-  host_bind AFull (Result ResourceError (Nonblocking Bracket)) Body (with_socket_accept_nonblocking AFull Unit Unit listener (λ_. passed)) (λa1. host_bind AFull (Result ResourceError (Nonblocking Bracket)) Body (with_socket_accept_nonblocking AFull Unit Unit listener (λ_. passed)) (λa2. say "end" passed))
+proc accept_one (listener : Resource ResourceKind.SocketListener) : HostIO FullAccess Body visits [Net, Console] =
+  host_bind FullAccess (Result ResourceError (Nonblocking Bracket)) Body (with_socket_accept_nonblocking FullAccess Unit Unit listener (λ_. passed)) (λa1. host_bind FullAccess (Result ResourceError (Nonblocking Bracket)) Body (with_socket_accept_nonblocking FullAccess Unit Unit listener (λ_. passed)) (λa2. say "end" passed))
 
 proc main
-      (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Net, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError Bracket)
         ExitCode
-        (with_socket_listener AFull Unit Unit cap address accept_one)
+        (with_socket_listener FullAccess Unit Unit cap address accept_one)
         (λsettled.
           match settled {
-            Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
-            Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (19 : UInt8));
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (20 : UInt8))
+            Ok (ResourceBracketOk _) ↦ host_pure FullAccess ExitCode ExitCode.Success;
+            Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (19 : UInt8));
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (20 : UInt8))
           })
   }

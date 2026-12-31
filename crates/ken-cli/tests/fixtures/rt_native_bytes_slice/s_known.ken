@@ -1,4 +1,4 @@
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_pure)
 
@@ -10,6 +10,6 @@ const known : Int =
     (add_int (size (bytes_slice (bytes_encode "0123456789") 8 3))
       (size (bytes_slice (bytes_encode "0123456789") 11 0)))
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
-  host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw known))
+proc main (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
+  host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw known))

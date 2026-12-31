@@ -6,25 +6,25 @@ use super::*;
 // an inert placeholder at positions no path forces. The programs are inline,
 // so no repository file is read beyond the catalog the imports resolve to.
 
-const HEADER: &str = "program capabilities FS AFull
+const HEADER: &str = "program capabilities FS FullAccess
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
-proc walk (fuel : Nat) (argv0 : Bytes) : HostIO AFull ExitCode visits [Console] =
+proc walk (fuel : Nat) (argv0 : Bytes) : HostIO FullAccess ExitCode visits [Console] =
   match fuel {
-    Zero |-> host_bind AFull (Result IOError Unit) ExitCode
-        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode \"w\")))
-        (\\r. match r { Err _e |-> host_pure AFull ExitCode (ExitCode.Failure 40); Ok _u |-> host_pure AFull ExitCode (ExitCode.Failure 3) });
+    Zero |-> host_bind FullAccess (Result IOError Unit) ExitCode
+        (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode \"w\")))
+        (\\r. match r { Err _e |-> host_pure FullAccess ExitCode (ExitCode.Failure 40); Ok _u |-> host_pure FullAccess ExitCode (ExitCode.Failure 3) });
     Suc smaller |-> walk smaller argv0
   }
 ";
 
 fn program(members: &str, call: &str) -> String {
     format!(
-        "{HEADER}{members}proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+        "{HEADER}{members}proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {{
     MkProcessInput arguments _environment _cwd |-> match arguments {{
-      Nil |-> host_pure AFull ExitCode ExitCode.Success;
+      Nil |-> host_pure FullAccess ExitCode ExitCode.Success;
       Cons argv0 _rest |-> {call}
     }}
   }}
@@ -151,42 +151,42 @@ fn is_force(expression: &RuntimeExpr) -> bool {
 }
 
 const REP2: &str =
-    "proc rep2 (n : Nat) (act : HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+    "proc rep2 (n : Nat) (act : HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   match n {
-    Zero |-> host_bind AFull ExitCode ExitCode act (\\_c. act);
-    Suc m |-> host_bind AFull (Result IOError Unit) ExitCode
-        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode \"r\")))
+    Zero |-> host_bind FullAccess ExitCode ExitCode act (\\_c. act);
+    Suc m |-> host_bind FullAccess (Result IOError Unit) ExitCode
+        (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode \"r\")))
         (\\_r. rep2 m act)
   }
 ";
 
 const IGN: &str =
-    "proc ign (n : Nat) (act : HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+    "proc ign (n : Nat) (act : HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   match n {
-    Zero |-> host_pure AFull ExitCode (ExitCode.Failure 5);
+    Zero |-> host_pure FullAccess ExitCode (ExitCode.Failure 5);
     Suc m |-> ign m act
   }
 ";
 
 // Promise class: durable invariant. MEASURED: in the checked signatures of
-// three admitted recursive members, a formal typed `HostIO AFull ExitCode`
-// and one typed through `const Act : Type = HostIO AFull ExitCode` are
-// arity-0 thunk formals, and a formal typed `Nat -> HostIO AFull ExitCode`
+// three admitted recursive members, a formal typed `HostIO FullAccess ExitCode`
+// and one typed through `const Act : Type = HostIO FullAccess ExitCode` are
+// arity-0 thunk formals, and a formal typed `Nat -> HostIO FullAccess ExitCode`
 // is not; the fuel formals are not. CLAIMED: the convention is decided from
 // the checked type through transparent aliases, at arity 0 only.
 // THE GAP: one alias layer and one arrow are witnessed, not every head.
 #[test]
 fn arity_zero_hostio_formals_classify_through_a_const_alias() {
-    let members = "const Act : Type = HostIO AFull ExitCode
-proc plain (n : Nat) (act : HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+    let members = "const Act : Type = HostIO FullAccess ExitCode
+proc plain (n : Nat) (act : HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   match n { Zero |-> act; Suc m |-> plain m act }
-proc aliased (n : Nat) (act : Act) : HostIO AFull ExitCode visits [Console] =
+proc aliased (n : Nat) (act : Act) : HostIO FullAccess ExitCode visits [Console] =
   match n { Zero |-> act; Suc m |-> aliased m act }
-proc applied (n : Nat) (k : Nat -> HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+proc applied (n : Nat) (k : Nat -> HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   match n { Zero |-> k Zero; Suc m |-> applied m k }
 ";
-    let call = "host_bind AFull ExitCode ExitCode (plain Zero (walk Zero argv0)) (\\_a. \
-                host_bind AFull ExitCode ExitCode (aliased Zero (walk Zero argv0)) (\\_b. \
+    let call = "host_bind FullAccess ExitCode ExitCode (plain Zero (walk Zero argv0)) (\\_a. \
+                host_bind FullAccess ExitCode ExitCode (aliased Zero (walk Zero argv0)) (\\_b. \
                 applied Zero (\\f. walk f argv0)))";
     let preparation = prepare("thunk_alias_classification", program(members, call));
     let host_io = preparation.bracket_host_spine_for_test().host_io.clone();
@@ -211,17 +211,17 @@ proc applied (n : Nat) (k : Nat -> HostIO AFull ExitCode) : HostIO AFull ExitCod
     assert_eq!(
         formals("plain"),
         BTreeSet::from([1]),
-        "HostIO AFull ExitCode"
+        "HostIO FullAccess ExitCode"
     );
     assert_eq!(
         formals("aliased"),
         BTreeSet::from([1]),
-        "const alias of HostIO AFull ExitCode"
+        "const alias of HostIO FullAccess ExitCode"
     );
     assert_eq!(
         formals("applied"),
         BTreeSet::new(),
-        "Nat -> HostIO AFull ExitCode"
+        "Nat -> HostIO FullAccess ExitCode"
     );
 }
 
@@ -337,13 +337,13 @@ fn refusal_lane(name: &str, source: String) -> (&'static str, String) {
 // THE GAP: the captured-plus-other arm has no witness program here.
 #[test]
 fn unadmitted_live_thunk_positions_refuse_before_emission() {
-    let rep = "proc rep (n : Nat) (act : HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+    let rep = "proc rep (n : Nat) (act : HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   match n { Zero |-> act; Suc m |-> rep m act }
 ";
-    let chg = "proc chg (n : Nat) (act : HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
-  match n { Zero |-> act; Suc m |-> chg m (host_pure AFull ExitCode (ExitCode.Failure 9)) }
+    let chg = "proc chg (n : Nat) (act : HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
+  match n { Zero |-> act; Suc m |-> chg m (host_pure FullAccess ExitCode (ExitCode.Failure 9)) }
 ";
-    let fwd = "proc fwd (n : Nat) (act : HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+    let fwd = "proc fwd (n : Nat) (act : HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   match n { Zero |-> rep n act; Suc m |-> fwd m act }
 ";
     let (lane, member) = refusal_lane(
@@ -368,28 +368,28 @@ fn unadmitted_live_thunk_positions_refuse_before_emission() {
     );
 }
 
-const R5A: &str = "program capabilities FS AFull
+const R5A: &str = "program capabilities FS FullAccess
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 data Box = MkBox Nat
 fn rebox (b : Box) : Box = match b { MkBox k |-> MkBox (Suc k) }
-proc rep (n : Nat) (act : HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+proc rep (n : Nat) (act : HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   match n {
     Zero |-> act;
-    Suc m |-> host_bind AFull (Result IOError Unit) ExitCode
-        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode \"r\")))
+    Suc m |-> host_bind FullAccess (Result IOError Unit) ExitCode
+        (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode \"r\")))
         (\\_r. rep m act)
   }
-proc go (fuel : Nat) (b : Box) : HostIO AFull ExitCode visits [Console] =
+proc go (fuel : Nat) (b : Box) : HostIO FullAccess ExitCode visits [Console] =
   match fuel {
-    Zero |-> host_pure AFull ExitCode (ExitCode.Failure 10);
+    Zero |-> host_pure FullAccess ExitCode (ExitCode.Failure 10);
     Suc f |-> rep (Suc Zero) (go f (rebox b))
   }
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure AFull ExitCode ExitCode.Success;
+      Nil |-> host_pure FullAccess ExitCode ExitCode.Success;
       Cons _argv0 _rest |-> go (Suc (Suc Zero)) (MkBox Zero)
     }
   }
@@ -399,7 +399,7 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
 fn r5b_source() -> String {
     R5A.replace(
         "proc go (fuel",
-        "proc apply2 (n : Nat) (k : Nat -> HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+        "proc apply2 (n : Nat) (k : Nat -> HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   match n { Zero |-> k Zero; Suc m |-> apply2 m k }
 proc go (fuel",
     )
@@ -586,14 +586,14 @@ fn r6_fresh_thunk_body_is_its_own_declaration() {
 // Effect nodes before any reference is checked.
 #[test]
 fn r6_evaluator_preflight_accepts_a_reference_to_a_lift() {
-    let rep = "proc rep (n : Nat) (act : HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+    let rep = "proc rep (n : Nat) (act : HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   match n { Zero |-> act; Suc m |-> rep m act }
 ";
     let preparation = prepare(
         "thunk_r6_evaluator",
         program(
             rep,
-            "rep (Suc Zero) (host_pure AFull ExitCode (ExitCode.Failure 7))",
+            "rep (Suc Zero) (host_pure FullAccess ExitCode (ExitCode.Failure 7))",
         ),
     );
     let program = preparation.runtime_program();
@@ -616,11 +616,11 @@ fn roseOf (xs : List Bytes) : LiftRose = match xs {
   Nil |-> LiftNode (One LiftRose LiftLeaf);
   Cons _x _xs |-> LiftLeaf
 }
-proc rep (n : Nat) (act : HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+proc rep (n : Nat) (act : HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   match n {
     Zero |-> act;
-    Suc m |-> host_bind AFull (Result IOError Unit) ExitCode
-        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode \"r\")))
+    Suc m |-> host_bind FullAccess (Result IOError Unit) ExitCode
+        (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode \"r\")))
         (\\_r. rep m act)
   }
 ",
@@ -700,7 +700,7 @@ fn r6_lifted_frames_open_their_own_segment() {
     }
 }
 
-const P6: &str = "program capabilities FS AFull
+const P6: &str = "program capabilities FS FullAccess
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 data Bag (a : Type) : Type where {
@@ -713,27 +713,27 @@ fn roseOf (xs : List Bytes) : LiftRose = match xs {
   Nil |-> LiftNode (One LiftRose LiftLeaf);
   Cons _x _xs |-> LiftLeaf
 }
-proc rep (n : Nat) (act : HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+proc rep (n : Nat) (act : HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   match n {
     Zero |-> act;
-    Suc m |-> host_bind AFull (Result IOError Unit) ExitCode
-        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode \"r\")))
+    Suc m |-> host_bind FullAccess (Result IOError Unit) ExitCode
+        (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode \"r\")))
         (\\_r. rep m act)
   }
-proc walkr (r : LiftRose) : HostIO AFull ExitCode visits [Console] =
+proc walkr (r : LiftRose) : HostIO FullAccess ExitCode visits [Console] =
   match r {
-    LiftLeaf |-> host_pure AFull ExitCode (ExitCode.Failure 3);
+    LiftLeaf |-> host_pure FullAccess ExitCode (ExitCode.Failure 3);
     LiftNode b |-> match b {
-      Empty |-> host_pure AFull ExitCode (ExitCode.Failure 41);
+      Empty |-> host_pure FullAccess ExitCode (ExitCode.Failure 41);
       One x |-> rep (Suc Zero) (recursive result for x);
       Join xs _ys |-> recursive result for xs
     }
   }
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure AFull ExitCode ExitCode.Success;
+      Nil |-> host_pure FullAccess ExitCode ExitCode.Success;
       Cons _argv0 rest |-> walkr (roseOf rest)
     }
   }

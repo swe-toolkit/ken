@@ -24,7 +24,7 @@ const PROFILE: &str = r#"{"stack":{"bytes":8388608},"runtime":{"invocation_epoch
 const TURNS: usize = 20_000;
 
 /// One buffer bracket for every program argument.
-const BRACKETS: &str = r#"program capabilities FS AFull, RootExecution Allow
+const BRACKETS: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_bind, host_pure)
 
@@ -39,45 +39,45 @@ import Capability.System.Resource
     withBuffer)
 
 proc run_actions
-      (actions : List Unit) (next : Unit → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (actions : List Unit) (next : Unit → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match actions {
     Nil ↦ next MkUnit;
     Cons _ rest ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError (ResourceBracketResult Unit Unit))
         ExitCode
         (withBuffer
-          AFull
+          FullAccess
           Unit
           Unit
           (128 : Int)
           (λbuffer.
             host_bind
-              AFull
+              FullAccess
               (Result ResourceError BufferSpan)
               (ResourceBodyResult Unit Unit)
-              (thaw AFull buffer (2 : Int) (bytes_encode "hello"))
+              (thaw FullAccess buffer (2 : Int) (bytes_encode "hello"))
               (λanswer.
                 match answer {
-                  Ok _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+                  Ok _ ↦ host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
                   Err _ ↦
-                    host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+                    host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
                 })))
         (λ_. run_actions rest next)
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match input {
     MkProcessInput arguments _ _ ↦
       run_actions
         (units arguments)
-        (λ_. host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8)))
+        (λ_. host_pure FullAccess ExitCode (ExitCode.Failure (7 : UInt8)))
   }
 
 fn units (xs : List Bytes) : List Unit =
@@ -88,7 +88,7 @@ fn units (xs : List Bytes) : List Unit =
 /// and a wide `Int`. At the end it prints the text of the first entry it made,
 /// and reads every `Int`: their sum is a multiple of 1000003 only when there is
 /// none.
-const COLLECT: &str = r#"program capabilities FS AFull, RootExecution Allow
+const COLLECT: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -108,31 +108,31 @@ fn entries_oldest (kept : List Entry) (newest : Bytes) : Bytes =
     Cons entry older ↦ match entry { MkEntry text _ ↦ entries_oldest older text }
   }
 
-proc report (kept : List Entry) : HostIO AFull ExitCode visits [FS, Console] =
+proc report (kept : List Entry) : HostIO FullAccess ExitCode visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
     (host_console
-      AFull
+      FullAccess
       (Result IOError Unit)
       (write ConsoleStream.Stdout (entries_oldest kept (bytes_encode "none"))))
     (λ_.
       match (eq_int (mod_int (entries_sum kept (0 : Int)) (1000003 : Int)) (0 : Int)) {
-        True ↦ host_pure AFull ExitCode (ExitCode.Failure (9 : UInt8));
-        False ↦ host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8))
+        True ↦ host_pure FullAccess ExitCode (ExitCode.Failure (9 : UInt8));
+        False ↦ host_pure FullAccess ExitCode (ExitCode.Failure (7 : UInt8))
       })
 
 proc collect (requests : List Bytes) (before : Bytes) (kept : List Entry)
-    : HostIO AFull ExitCode visits [FS, Console] =
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match requests {
     Nil ↦ report kept;
     Cons request rest ↦
       host_bind
-        AFull
+        FullAccess
         Unit
         ExitCode
-        (host_pure AFull Unit MkUnit)
+        (host_pure FullAccess Unit MkUnit)
         (λ_.
           collect
             rest
@@ -146,8 +146,8 @@ proc collect (requests : List Bytes) (before : Bytes) (kept : List Entry)
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match input {
     MkProcessInput arguments _ _ ↦ collect arguments (bytes_encode "start") (Nil Entry)

@@ -1,4 +1,4 @@
-program capabilities FS ANone, RootExecution Allow
+program capabilities FS NoAccess, RootExecution Allow
 
 -- Asks for the facts of the system several times in one process: the processors,
 -- the names, the processors three times more, and the identity twice. Each
@@ -82,54 +82,54 @@ fn identity_line (answer : Result IOError ProcessIdentity) : Bytes =
               (groups_text (identity_groups identity)))))
   }
 
-proc written (text : Bytes) : HostIO ANone ExitCode visits [Console] =
+proc written (text : Bytes) : HostIO NoAccess ExitCode visits [Console] =
   host_bind
-    ANone
+    NoAccess
     Done
     ExitCode
-    (host_console ANone Done (write ConsoleStream.Stdout text))
+    (host_console NoAccess Done (write ConsoleStream.Stdout text))
     (λanswer.
       match answer {
-        Err _ ↦ host_pure ANone ExitCode (ExitCode.Failure (1 : UInt8));
-        Ok _ ↦ host_pure ANone ExitCode ExitCode.Success
+        Err _ ↦ host_pure NoAccess ExitCode (ExitCode.Failure (1 : UInt8));
+        Ok _ ↦ host_pure NoAccess ExitCode ExitCode.Success
       })
 
 proc processors_then
-      (text : Bytes) (next : Bytes → HostIO ANone ExitCode)
-    : HostIO ANone ExitCode
+      (text : Bytes) (next : Bytes → HostIO NoAccess ExitCode)
+    : HostIO NoAccess ExitCode
     visits [System, Console] =
   host_bind
-    ANone
+    NoAccess
     (Result IOError SystemProcessors)
     ExitCode
-    (system_processors ANone)
+    (system_processors NoAccess)
     (λanswer. next (bytes_concat text (processors_line answer)))
 
 proc names_then
-      (text : Bytes) (next : Bytes → HostIO ANone ExitCode)
-    : HostIO ANone ExitCode
+      (text : Bytes) (next : Bytes → HostIO NoAccess ExitCode)
+    : HostIO NoAccess ExitCode
     visits [System, Console] =
   host_bind
-    ANone
+    NoAccess
     (Result IOError SystemNames)
     ExitCode
-    (system_names ANone)
+    (system_names NoAccess)
     (λanswer. next (bytes_concat text (node_line answer)))
 
 proc identity_then
-      (text : Bytes) (next : Bytes → HostIO ANone ExitCode)
-    : HostIO ANone ExitCode
+      (text : Bytes) (next : Bytes → HostIO NoAccess ExitCode)
+    : HostIO NoAccess ExitCode
     visits [System, Console] =
   host_bind
-    ANone
+    NoAccess
     (Result IOError ProcessIdentity)
     ExitCode
-    (process_identity ANone)
+    (process_identity NoAccess)
     (λanswer. next (bytes_concat text (identity_line answer)))
 
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps ANone)
-    : HostIO ANone ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps NoAccess)
+    : HostIO NoAccess ExitCode
     visits [System, Console] =
   processors_then
     (bytes_encode "")

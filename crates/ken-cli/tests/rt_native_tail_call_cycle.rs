@@ -50,35 +50,35 @@ fn profile() -> BoundaryResourceProfileV3 {
 /// profile (`agent/playbooks/tools/stated-stacks.md`).
 const DEFAULT_STACK_BYTES: usize = 8 * 1024 * 1024;
 
-const CYCLE: &str = r#"program capabilities FS AFull, RootExecution Allow
+const CYCLE: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_bind, host_pure)
 
 proc run_actions
-      (actions : List Unit) (next : Unit → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (actions : List Unit) (next : Unit → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match actions {
     Nil ↦ next MkUnit;
     Cons _ rest ↦
-      host_bind AFull Unit ExitCode (host_pure AFull Unit MkUnit) (λ_. run_actions rest next)
+      host_bind FullAccess Unit ExitCode (host_pure FullAccess Unit MkUnit) (λ_. run_actions rest next)
   }
 
-proc serve_loop (requests : List Bytes) : HostIO AFull ExitCode visits [FS] =
+proc serve_loop (requests : List Bytes) : HostIO FullAccess ExitCode visits [FS] =
   match requests {
-    Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8));
+    Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure (7 : UInt8));
     Cons _ rest ↦ run_actions (Cons Unit MkUnit (Nil Unit)) (λ_. serve_loop rest)
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match input { MkProcessInput arguments _ _ ↦ serve_loop arguments }
 "#;
 
 /// `CYCLE` with a buffer bracket in every turn.
-const CYCLE_WITH_BUFFER: &str = r#"program capabilities FS AFull, RootExecution Allow
+const CYCLE_WITH_BUFFER: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_bind, host_pure)
 
@@ -93,45 +93,45 @@ import Capability.System.Resource
     withBuffer)
 
 proc run_actions
-      (actions : List Unit) (next : Unit → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (actions : List Unit) (next : Unit → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match actions {
     Nil ↦ next MkUnit;
     Cons _ rest ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError (ResourceBracketResult Unit Unit))
         ExitCode
         (withBuffer
-          AFull
+          FullAccess
           Unit
           Unit
           (16 : Int)
           (λbuffer.
             host_bind
-              AFull
+              FullAccess
               (Result ResourceError BufferSpan)
               (ResourceBodyResult Unit Unit)
-              (thaw AFull buffer (2 : Int) (bytes_encode "hello"))
+              (thaw FullAccess buffer (2 : Int) (bytes_encode "hello"))
               (λanswer.
                 match answer {
-                  Ok _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+                  Ok _ ↦ host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
                   Err _ ↦
-                    host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+                    host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
                 })))
         (λ_. run_actions rest next)
   }
 
-proc serve_loop (requests : List Bytes) : HostIO AFull ExitCode visits [FS] =
+proc serve_loop (requests : List Bytes) : HostIO FullAccess ExitCode visits [FS] =
   match requests {
-    Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8));
+    Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure (7 : UInt8));
     Cons _ rest ↦ run_actions (Cons Unit MkUnit (Nil Unit)) (λ_. serve_loop rest)
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match input { MkProcessInput arguments _ _ ↦ serve_loop arguments }
 "#;
@@ -147,7 +147,7 @@ fn cycle_with_a_write_in_a_buffer() -> String {
         ("import Capability.Process.Exit (host_bind, host_pure)", "import Capability.Console.Text (write)\n\nimport Capability.Process.Exit (host_bind, host_console, host_pure)"),
         ("\n\nimport Capability.System.Buffer (BufferHandle, thaw)", ""),
         ("(Result ResourceError BufferSpan)", "(Result IOError Unit)"),
-        ("(thaw AFull buffer (2 : Int) (bytes_encode \"hello\"))", "(host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode \"h\")))"),
+        ("(thaw FullAccess buffer (2 : Int) (bytes_encode \"hello\"))", "(host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode \"h\")))"),
         ("λbuffer.", "λ_."),
     ] {
         assert_eq!(source.matches(old).count(), 1, "{old}");
@@ -158,34 +158,34 @@ fn cycle_with_a_write_in_a_buffer() -> String {
 
 /// Each turn prints its argument and the one before it, and adds 1000 divided
 /// by the length of each. The members of the cycle have different inputs.
-const CYCLE_WITH_OUTPUT: &str = r#"program capabilities FS AFull, RootExecution Allow
+const CYCLE_WITH_OUTPUT: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 proc run_actions
-      (actions : List Bytes) (total : Int) (next : Int → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (actions : List Bytes) (total : Int) (next : Int → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match actions {
     Nil ↦ next total;
     Cons action rest ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError Unit)
         ExitCode
-        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout action))
+        (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout action))
         (λ_. run_actions rest (add_int total (div_int (1000 : Int) (bytes_length action))) next)
   }
 
 proc serve_loop (requests : List Bytes) (before : Bytes) (total : Int)
-    : HostIO AFull ExitCode visits [FS, Console] =
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match requests {
     Nil ↦
       match (eq_int total (2500 : Int)) {
-        True ↦ host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8));
-        False ↦ host_pure AFull ExitCode (ExitCode.Failure (9 : UInt8))
+        True ↦ host_pure FullAccess ExitCode (ExitCode.Failure (7 : UInt8));
+        False ↦ host_pure FullAccess ExitCode (ExitCode.Failure (9 : UInt8))
       };
     Cons request rest ↦
       run_actions
@@ -195,8 +195,8 @@ proc serve_loop (requests : List Bytes) (before : Bytes) (total : Int)
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match input {
     MkProcessInput arguments _ _ ↦ serve_loop arguments (bytes_encode "start") (0 : Int)

@@ -39,53 +39,53 @@ const PROFILE: &str = r#"{"stack":{"bytes":8388608},"runtime":{"invocation_epoch
 /// Holds standard input and a buffer of 1 MiB, and gives both to `filled`. The program
 /// ends with 7 if the body went well.
 const HELD: &str = r#"proc main
-      (_input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError (ResourceBracketResult Unit Unit))
     ExitCode
-    (withStandardStream AFull Unit Unit ConsoleStream.Stdin held)
+    (withStandardStream FullAccess Unit Unit ConsoleStream.Stdin held)
     (λreturned.
       match returned {
-        Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8));
+        Ok (ResourceBracketOk _) ↦ host_pure FullAccess ExitCode (ExitCode.Failure (7 : UInt8));
         Ok (ResourceBracketBodyError _) ↦
-          host_pure AFull ExitCode (ExitCode.Failure (9 : UInt8));
+          host_pure FullAccess ExitCode (ExitCode.Failure (9 : UInt8));
         Ok (ResourceBracketReleaseError _) ↦
-          host_pure AFull ExitCode (ExitCode.Failure (9 : UInt8));
+          host_pure FullAccess ExitCode (ExitCode.Failure (9 : UInt8));
         Ok (ResourceBracketBodyAndReleaseError _ _) ↦
-          host_pure AFull ExitCode (ExitCode.Failure (9 : UInt8));
-        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (9 : UInt8))
+          host_pure FullAccess ExitCode (ExitCode.Failure (9 : UInt8));
+        Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (9 : UInt8))
       })
 
 proc held
       (file : Resource ResourceKind.FsHandle)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult Unit Unit))
     (ResourceBodyResult Unit Unit)
-    (withBuffer AFull Unit Unit (1048576 : Int) (λbuffer. filled file buffer))
+    (withBuffer FullAccess Unit Unit (1048576 : Int) (λbuffer. filled file buffer))
     (λreturned.
       match returned {
         Ok (ResourceBracketOk _) ↦
-          host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+          host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
         Ok (ResourceBracketBodyError _) ↦
-          host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+          host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
         Ok (ResourceBracketReleaseError _) ↦
-          host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+          host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
         Ok (ResourceBracketBodyAndReleaseError _ _) ↦
-          host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+          host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
         Err _ ↦
-          host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+          host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
       })
 "#;
 
 /// Reads as much as the buffer holds, takes it out again and writes it.
 const BACK: [&str; 2] = [
-    r#"program capabilities FS AFull, RootExecution Allow
+    r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -109,44 +109,44 @@ import Capability.System.Resource
 "#,
     r#"proc filled
       (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError ReadProgress)
     (ResourceBodyResult Unit Unit)
-    (readAt AFull file (0 : Int) buffer (MkBufferWindow (0 : Int) (1048576 : Int)))
+    (readAt FullAccess file (0 : Int) buffer (MkBufferWindow (0 : Int) (1048576 : Int)))
     (λgot.
       match got {
         Err _ ↦
-          host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+          host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
         Ok ReadProgress.ReadEof ↦
-          host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+          host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
         Ok (ReadProgress.ReadSome span _) ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError Bytes)
             (ResourceBodyResult Unit Unit)
-            (freeze AFull buffer span)
+            (freeze FullAccess buffer span)
             (λfrozen.
               match frozen {
                 Err _ ↦
                   host_pure
-                    AFull
+                    FullAccess
                     (ResourceBodyResult Unit Unit)
                     (ResourceBodyErr Unit Unit MkUnit);
                 Ok octets ↦
                   host_bind
-                    AFull
+                    FullAccess
                     (Result IOError Unit)
                     (ResourceBodyResult Unit Unit)
                     (host_console
-                      AFull
+                      FullAccess
                       (Result IOError Unit)
                       (write ConsoleStream.Stdout octets))
                     (λ_.
                       host_pure
-                        AFull
+                        FullAccess
                         (ResourceBodyResult Unit Unit)
                         (ResourceBodyOk Unit Unit MkUnit))
               })
@@ -156,7 +156,7 @@ import Capability.System.Resource
 
 /// Reads as much as the buffer holds, and is content with 1,048,576 octets only.
 const COUNT: [&str; 2] = [
-    r#"program capabilities FS AFull, RootExecution Allow
+    r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -180,25 +180,25 @@ import Capability.System.Resource
 "#,
     r#"proc filled
       (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError ReadProgress)
     (ResourceBodyResult Unit Unit)
-    (readAt AFull file (0 : Int) buffer (MkBufferWindow (0 : Int) (1048576 : Int)))
+    (readAt FullAccess file (0 : Int) buffer (MkBufferWindow (0 : Int) (1048576 : Int)))
     (λgot.
       match got {
         Err _ ↦
-          host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+          host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
         Ok ReadProgress.ReadEof ↦
-          host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+          host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
         Ok (ReadProgress.ReadSome _ count) ↦
           match eq_int (transfer_count_int count) (1048576 : Int) {
             True ↦
-              host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+              host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
             False ↦
-              host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+              host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
           }
       })
 "#,
@@ -206,7 +206,7 @@ import Capability.System.Resource
 
 /// Reads the file that the first argument names, puts it into a buffer with one `thaw`,
 /// takes it out and writes it. With a second argument it puts one `x` in instead.
-const THAWED: &str = r#"program capabilities FS AFull, RootExecution Allow
+const THAWED: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -228,22 +228,22 @@ import Capability.System.Resource
     withBuffer)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput arguments _ _ ↦
           match arguments {
-            Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (8 : UInt8));
+            Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure (8 : UInt8));
             Cons path others ↦
               host_bind
-                AFull
+                FullAccess
                 (Result ResourceError (ResourceBracketResult Unit Unit))
                 ExitCode
                 (withBuffer
-                  AFull
+                  FullAccess
                   Unit
                   Unit
                   (1048576 : Int)
@@ -251,76 +251,76 @@ proc main
                 (λreturned.
                   match returned {
                     Ok (ResourceBracketOk _) ↦
-                      host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8));
+                      host_pure FullAccess ExitCode (ExitCode.Failure (7 : UInt8));
                     Ok (ResourceBracketBodyError _) ↦
-                      host_pure AFull ExitCode (ExitCode.Failure (9 : UInt8));
+                      host_pure FullAccess ExitCode (ExitCode.Failure (9 : UInt8));
                     Ok (ResourceBracketReleaseError _) ↦
-                      host_pure AFull ExitCode (ExitCode.Failure (9 : UInt8));
+                      host_pure FullAccess ExitCode (ExitCode.Failure (9 : UInt8));
                     Ok (ResourceBracketBodyAndReleaseError _ _) ↦
-                      host_pure AFull ExitCode (ExitCode.Failure (9 : UInt8));
-                    Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (9 : UInt8))
+                      host_pure FullAccess ExitCode (ExitCode.Failure (9 : UInt8));
+                    Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (9 : UInt8))
                   })
           }
       }
   }
 
 proc filled
-      (cap : Cap AFull) (path : Bytes) (others : List Bytes) (buffer : BufferHandle)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+      (cap : Cap FullAccess) (path : Bytes) (others : List Bytes) (buffer : BufferHandle)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError Bytes)
     (ResourceBodyResult Unit Unit)
-    (host_fs AFull (Result FileError Bytes) (readFile AFull cap path))
+    (host_fs FullAccess (Result FileError Bytes) (readFile FullAccess cap path))
     (λgot.
       match got {
         Err _ ↦
-          host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+          host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
         Ok octets ↦
           match others {
             Nil ↦
               host_bind
-                AFull
+                FullAccess
                 (Result ResourceError BufferSpan)
                 (ResourceBodyResult Unit Unit)
-                (thaw AFull buffer (0 : Int) octets)
+                (thaw FullAccess buffer (0 : Int) octets)
                 (λput. emptied buffer put);
             Cons _ _ ↦
               host_bind
-                AFull
+                FullAccess
                 (Result ResourceError BufferSpan)
                 (ResourceBodyResult Unit Unit)
-                (thaw AFull buffer (0 : Int) (bytes_encode "x"))
+                (thaw FullAccess buffer (0 : Int) (bytes_encode "x"))
                 (λput. emptied buffer put)
           }
       })
 
 proc emptied
       (buffer : BufferHandle) (put : Result ResourceError BufferSpan)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [FS, Console] =
   match put {
-    Err _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+    Err _ ↦ host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
     Ok span ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError Bytes)
         (ResourceBodyResult Unit Unit)
-        (freeze AFull buffer span)
+        (freeze FullAccess buffer span)
         (λfrozen.
           match frozen {
             Err _ ↦
-              host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+              host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
             Ok back ↦
               host_bind
-                AFull
+                FullAccess
                 (Result IOError Unit)
                 (ResourceBodyResult Unit Unit)
-                (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout back))
+                (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout back))
                 (λ_.
                   host_pure
-                    AFull
+                    FullAccess
                     (ResourceBodyResult Unit Unit)
                     (ResourceBodyOk Unit Unit MkUnit))
           })

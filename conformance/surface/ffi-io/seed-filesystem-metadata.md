@@ -9,7 +9,7 @@ Spec: `spec/30-surface/38-ffi-io.md` §1.12.
 
 - promise class: durable invariant.
 - spec: §1.12.
-- given: Place a FIFO with mode `000` under an `FS AFull` root. No process
+- given: Place a FIFO with mode `000` under an `FS FullAccess` root. No process
   opens it for reading or writing. In separate observations, call
   `file_metadata` on the path and call `resourceMetadata` inside a
   `withResource` bracket opened in `ResourceOpenMode.ResourceMetadata` mode.
@@ -26,7 +26,7 @@ The expected kind follows the explicit `STATX_TYPE` mapping in §1.12.
 
 - promise class: durable invariant.
 - spec: §1.12, fields 2 and 12 to 17.
-- given: Under an `FS AFull` root, place a regular file whose first 1048576
+- given: Under an `FS FullAccess` root, place a regular file whose first 1048576
   bytes are a hole and whose last byte is written and then synchronized to
   storage, a directory, a symbolic link to a name that does not exist, a
   FIFO, and a bound Unix socket. Read the numeric user id, group id, count of

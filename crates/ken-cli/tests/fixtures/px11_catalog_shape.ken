@@ -1,4 +1,4 @@
-program capabilities FS ANone, Net Loopback
+program capabilities FS NoAccess, Net Loopback
 
 import Data.Vector.Vector (Vec, VNil, VCons)
 
@@ -38,84 +38,84 @@ const absent : SystemError =
 
 proc accepted_body
       (_stream : Resource ResourceKind.SocketStream)
-    : HostIO ANone (ResourceBodyResult Unit Unit)
+    : HostIO NoAccess (ResourceBodyResult Unit Unit)
     visits [Net] =
-  host_pure ANone (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
+  host_pure NoAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
 
 proc connected_body
       (listener : Resource ResourceKind.SocketListener)
       (_stream : Resource ResourceKind.SocketStream)
-    : HostIO ANone (ResourceBodyResult Unit Unit)
+    : HostIO NoAccess (ResourceBodyResult Unit Unit)
     visits [Net] =
   host_bind
-    ANone
+    NoAccess
     (Result ResourceError (ResourceBracketResult Unit Unit))
     (ResourceBodyResult Unit Unit)
-    (with_socket_accept ANone Unit Unit listener accepted_body)
+    (with_socket_accept NoAccess Unit Unit listener accepted_body)
     (λaccepted.
       match accepted {
         Ok (ResourceBracketOk _) ↦
-          host_pure ANone (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+          host_pure NoAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
         Ok _ ↦
-          host_pure ANone (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+          host_pure NoAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
         Err _ ↦
-          host_pure ANone (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+          host_pure NoAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
       })
 
 proc listener_body
-      (cap : Cap ANone) (listener : Resource ResourceKind.SocketListener)
-    : HostIO ANone (ResourceBodyResult Unit Unit)
+      (cap : Cap NoAccess) (listener : Resource ResourceKind.SocketListener)
+    : HostIO NoAccess (ResourceBodyResult Unit Unit)
     visits [Net] =
   host_bind
-    ANone
+    NoAccess
     (Result ResourceError SocketAddress)
     (ResourceBodyResult Unit Unit)
-    (socket_local_address ANone (ListeningSocket listener))
+    (socket_local_address NoAccess (ListeningSocket listener))
     (λanswer.
       match answer {
         Ok address ↦
           host_bind
-            ANone
+            NoAccess
             (Result ResourceError (ResourceBracketResult Unit Unit))
             (ResourceBodyResult Unit Unit)
-            (with_socket_connection ANone Unit Unit cap address (connected_body listener))
+            (with_socket_connection NoAccess Unit Unit cap address (connected_body listener))
             (λconnected.
               match connected {
                 Ok (ResourceBracketOk _) ↦
                   host_pure
-                    ANone
+                    NoAccess
                     (ResourceBodyResult Unit Unit)
                     (ResourceBodyOk Unit Unit MkUnit);
                 Ok _ ↦
                   host_pure
-                    ANone
+                    NoAccess
                     (ResourceBodyResult Unit Unit)
                     (ResourceBodyErr Unit Unit MkUnit);
                 Err _ ↦
                   host_pure
-                    ANone
+                    NoAccess
                     (ResourceBodyResult Unit Unit)
                     (ResourceBodyErr Unit Unit MkUnit)
               });
         Err _ ↦
-          host_pure ANone (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+          host_pure NoAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
       })
 
 proc main
-      (_input : ProcessInput) (caps : ProgramCaps ANone)
-    : HostIO ANone ExitCode
+      (_input : ProcessInput) (caps : ProgramCaps NoAccess)
+    : HostIO NoAccess ExitCode
     visits [Net] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       host_bind
-        ANone
+        NoAccess
         (Result ResourceError (ResourceBracketResult Unit Unit))
         ExitCode
-        (with_socket_listener ANone Unit Unit cap local4 (listener_body cap))
+        (with_socket_listener NoAccess Unit Unit cap local4 (listener_body cap))
         (λoutcome.
           match outcome {
-            Ok (ResourceBracketOk _) ↦ host_pure ANone ExitCode ExitCode.Success;
-            Ok _ ↦ host_pure ANone ExitCode (ExitCode.Failure 71);
-            Err _ ↦ host_pure ANone ExitCode (ExitCode.Failure 72)
+            Ok (ResourceBracketOk _) ↦ host_pure NoAccess ExitCode ExitCode.Success;
+            Ok _ ↦ host_pure NoAccess ExitCode (ExitCode.Failure 71);
+            Err _ ↦ host_pure NoAccess ExitCode (ExitCode.Failure 72)
           })
   }

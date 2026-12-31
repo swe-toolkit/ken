@@ -878,7 +878,7 @@ sentinel beside the current contract.
 
   | parent | constructors |
   |---|---|
-  | `Auth` | `ANone`, `APartial`, `AFull` |
+  | `Auth` | `NoAccess`, `ReadOnly`, `FullAccess` |
   | `Bool` | `True`, `False` |
   | `Coproduct` | `Coproduct.InL`, `Coproduct.InR` |
   | `FileError` | `MkFileError` |
@@ -1141,7 +1141,7 @@ sentinel beside the current contract.
   with the same declaration changing only the parent to a fresh local name; use
   fresh local constructor names in both arms.
   For each bare constructor in the eleven unscoped families
-  (`Auth`: `ANone`/`APartial`/`AFull`; `Bool`: `True`/`False`;
+  (`Auth`: `NoAccess`/`ReadOnly`/`FullAccess`; `Bool`: `True`/`False`;
   `FileError`: `MkFileError`; `List`: `Nil`/`Cons`; `Nat`: `Zero`/`Suc`;
   `Option`: `None`/`Some`; `Result`: `Err`/`Ok`; `Utf8Error`: `InvalidUtf8`;
   `ProcessInput`: `MkProcessInput`; `Prod`: `MkProd`; `Unit`: `MkUnit`),
@@ -1821,7 +1821,7 @@ duplicates a checked definition.
   Accepted root:
 
   ```ken
-  program capabilities FS APartial
+  program capabilities FS ReadOnly
 
   import Capability.Console.Text (IO, write, print_line)
   import Core.Classes.LawfulClasses (charToInt, leqChar)
@@ -1836,10 +1836,10 @@ duplicates a checked definition.
   const char_order_probe : Bool = leqChar 65 66
 
   proc main
-        (_input : ProcessInput) (_caps : ProgramCaps APartial)
-      : HostIO APartial ExitCode
+        (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+      : HostIO ReadOnly ExitCode
       visits [Console] =
-    host_program APartial (print_line "probe")
+    host_program ReadOnly (print_line "probe")
   ```
 
   For each of the five Console/Char names, make a fresh roots-loaded variant
@@ -2059,7 +2059,7 @@ duplicates a checked definition.
   ordinary Console and Exit imports needed by its accepted `main`:
 
   ```ken
-  program capabilities FS APartial
+  program capabilities FS ReadOnly
   import Capability.Console.Text (print_line)
   import Capability.Process.Exit (host_program)
 
@@ -2070,10 +2070,10 @@ duplicates a checked definition.
   prove deferred : Equal Nat (Suc Zero) Zero
 
   proc main
-        (_input : ProcessInput) (_caps : ProgramCaps APartial)
-      : HostIO APartial ExitCode
+        (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+      : HostIO ReadOnly ExitCode
       visits [Console] =
-    host_program APartial (print_line "probe")
+    host_program ReadOnly (print_line "probe")
   ```
 
   Invoke all three routes with a fresh
@@ -2797,7 +2797,7 @@ does not preclude a genuine cross-package collision here.
 These fixtures extend N4's anonymous `program` boundary with the capability
 manifest settled by the I-4 ruling. The selected source spelling is
 `capabilities`, with one family and authority per item:
-`capabilities FS AFull`. It declares source-owned authority and does not
+`capabilities FS FullAccess`. It declares source-owned authority and does not
 suggest an external grant counterparty; it is also distinct from
 expression-level `requires`. The grammar and spec artifact remain the authority
 for the production.
@@ -2816,7 +2816,7 @@ boundary record, inserts a capability into an `ElabEnv`, or calls the raw I-3
 producer does not satisfy any gate.
 
 The I-4 §C RESHAPE keeps `readFile` authority-polymorphic and `writeFile`
-monomorphic at `AFull`. Both wrappers consume opaque capabilities minted from
+monomorphic at `FullAccess`. Both wrappers consume opaque capabilities minted from
 the parsed header. Ken source has no public `Cap` constructor and no raw
 callable `attenuate` or `revoke`. The directory-bracket pair (`38 §1.14.3`)
 is the only source-visible producer of a scoped child, passed only to its body;
@@ -2831,7 +2831,7 @@ the raw management actions remain runner/host-internal (`62 §3`/`§4`).
   ```ken
   program
   admits P
-  capabilities FS AFull
+  capabilities FS FullAccess
 
   import P (Render, PItem)
   ```
@@ -2840,40 +2840,40 @@ the raw management actions remain runner/host-internal (`62 §3`/`§4`).
   `two-explicit-admits-resolve-ambient-with-provenance`. The unit contains an
   ordinary declaration that requires `Render PItem`, so the `admits P` half is
   observed rather than decorative. It also contains I-4 §B's canonical valid
-  Program-I entry, which passes its minted `fullCap : Cap AFull` directly to
-  `readFile AFull fullCap path`. No user-level attenuation or capability
+  Program-I entry, which passes its minted `fullCap : Cap FullAccess` directly to
+  `readFile FullAccess fullCap path`. No user-level attenuation or capability
   construction intervenes, so the capability half reaches the real runner
   rather than stopping at a parsed record.
 - expect: the parser accepts the anonymous header and the boundary manifest
-  records exactly `P` in its admitted-package set and exactly `(FS, AFull)` in
+  records exactly `P` in its admitted-package set and exactly `(FS, FullAccess)` in
   its declared-capability map. The two entries remain separately addressable.
   Once I-4 §B consumes that parsed manifest, the runner reads the `FS` entry
-  and produces `ProgramCaps AFull`; it does not derive the authority from `P`,
+  and produces `ProgramCaps FullAccess`; it does not derive the authority from `P`,
   a CLI option, or a default.
 - gate: the parser/manifest assertion is **REALIZED by I-4 §D** through the
   source parser, boundary AST, loader projection, and separate reader seams.
   The runner assertion remains **RED UNTIL I-4 §B**. Its reachability is
   parser → boundary AST → loader manifest → runner manifest read →
-  `ProgramCaps AFull`. A hand-built manifest or a directly minted `Cap AFull`
+  `ProgramCaps FullAccess`. A hand-built manifest or a directly minted `Cap FullAccess`
   is not evidence.
-- why: changing only `AFull` to `APartial` must change the recorded authority
+- why: changing only `FullAccess` to `ReadOnly` must change the recorded authority
   and resulting `ProgramCaps` index while leaving the admitted package and
   dictionary identity unchanged. A parser that drops the new clause, a runner
-  that keeps the old fixed `APartial`, or a shared-list implementation cannot
+  that keeps the old fixed `ReadOnly`, or a shared-list implementation cannot
   satisfy that controlled flip.
 
 ### surface/modules/fs-follow-within-scope-header-forms
 
 - spec: `32 §1` and `33 §3.2.1`.
 - fixture: run boundary parsing and manifest projection on each header:
-  - `program capabilities FS APartial`
-  - `program capabilities FS APartial FollowWithinScope`
-  - `program capabilities FS APartial "./data" FollowWithinScope`
-  - `program capabilities FS APartial "./data" FollowWithinScope, Net Unix`
-  - `program capabilities FS APartial FollowWithinScope, Resolve Table "./hosts"`
-  - `program capabilities FS APartial NoFollow`
-  - `program capabilities FS APartial "./data" NoFollow`
-  - `program capabilities FS APartial "./data" FollowElsewhere`
+  - `program capabilities FS ReadOnly`
+  - `program capabilities FS ReadOnly FollowWithinScope`
+  - `program capabilities FS ReadOnly "./data" FollowWithinScope`
+  - `program capabilities FS ReadOnly "./data" FollowWithinScope, Net Unix`
+  - `program capabilities FS ReadOnly FollowWithinScope, Resolve Table "./hosts"`
+  - `program capabilities FS ReadOnly NoFollow`
+  - `program capabilities FS ReadOnly "./data" NoFollow`
+  - `program capabilities FS ReadOnly "./data" FollowElsewhere`
   - `program capabilities Net Unix FollowWithinScope`
   - `program capabilities Net Unix "./data"`
   - `program capabilities Process FollowWithinScope`
@@ -2894,11 +2894,11 @@ the raw management actions remain runner/host-internal (`62 §3`/`§4`).
 
 - spec: I-4 §C frame deliverable 5 and the accepted I-4 ruling §A.5
 - fixture: use the same program unit, imports, entry signature, and a real
-  `readFile APartial partialCap path` call as the accepted `FS APartial`
+  `readFile ReadOnly partialCap path` call as the accepted `FS ReadOnly`
   control. The negative removes only this header line:
 
   ```ken
-  capabilities FS APartial
+  capabilities FS ReadOnly
   ```
 
   It leaves `program`, `admits P`, the resolved typed wrapper, and the body
@@ -2927,15 +2927,15 @@ the raw management actions remain runner/host-internal (`62 §3`/`§4`).
   They have identical entry bodies modulo the authority index and header item:
 
   ```ken
-  program capabilities FS APartial
-  -- partialCap comes only from ProgramCaps APartial
-  readFile APartial partialCap path
+  program capabilities FS ReadOnly
+  -- partialCap comes only from ProgramCaps ReadOnly
+  readFile ReadOnly partialCap path
   ```
 
   ```ken
-  program capabilities FS AFull
-  -- fullCap comes only from ProgramCaps AFull
-  readFile AFull fullCap path
+  program capabilities FS FullAccess
+  -- fullCap comes only from ProgramCaps FullAccess
+  readFile FullAccess fullCap path
   ```
 
   Neither program names `attenuate`, constructs `Cap`, or calls the raw I-3
@@ -2943,23 +2943,23 @@ the raw management actions remain runner/host-internal (`62 §3`/`§4`).
 - expect: both calls elaborate against the one authority-polymorphic signature
   `readFile : (a : Auth) -> Cap a -> Bytes -> FS a (Result FileError Bytes)`.
   With readable files in the capture host, both execute through the wrapper and
-  return the file bytes. A fixed `Cap APartial` wrapper rejects the `AFull` arm;
-  a fixed `Cap AFull` wrapper rejects the `APartial` arm.
+  return the file bytes. A fixed `Cap ReadOnly` wrapper rejects the `FullAccess` arm;
+  a fixed `Cap FullAccess` wrapper rejects the `ReadOnly` arm.
 - gate: **RED UNTIL I-4 §B.** Reachability is source header → I-4 §D boundary
   projection → §B runner mint → `ProgramCaps a` pattern → the actual `readFile`
   wrapper → unchanged I-3 `read_bytes` producer → driver. A hand-created `Cap`,
   a direct `read_bytes` call, or a host-side attenuation call is not evidence.
 - why: the two authorities are a controlled signature discriminator. The
-  direct `AFull` read also rejects the deleted coarse-v1 surface: an
+  direct `FullAccess` read also rejects the deleted coarse-v1 surface: an
   implementation that still requires `readFile (attenuate fullCap) path`
   cannot satisfy the case.
 
 ### surface/modules/anone-readfile-is-typed-but-denied-at-operation
 
 - spec: `38 §1.3.1`, the I-4 §C RESHAPE ruling, and the I-3 FS driver contract
-- fixture: a source program declares `capabilities FS ANone`, obtains only the
-  resulting `noneCap : Cap ANone` from `ProgramCaps ANone`, and calls
-  `readFile ANone noneCap path` through the actual wrapper. The capture host
+- fixture: a source program declares `capabilities FS NoAccess`, obtains only the
+  resulting `noneCap : Cap NoAccess` from `ProgramCaps NoAccess`, and calls
+  `readFile NoAccess noneCap path` through the actual wrapper. The capture host
   contains a readable file at `path`.
 - expect: the call is **well typed** and reaches the driver. The driver returns
   the named `Err (MkFileError ... CapabilityDenied)` result before any host
@@ -2967,10 +2967,10 @@ the raw management actions remain runner/host-internal (`62 §3`/`§4`).
   `MissingCapability`, parse error, or successful read.
 - gate: **RED UNTIL I-4 §B.** The parser/reader prerequisites are REALIZED by
   I-4 §D, but the oracle requires §B's real polymorphic wrapper, header-derived
-  `Cap ANone`, driver authority check, named error payload, and pre-host trace.
+  `Cap NoAccess`, driver authority check, named error payload, and pre-host trace.
   A directly invoked authority predicate or hand-fed error is not evidence.
 - why: authority polymorphism deliberately moves the read floor from the type
-  signature to operation time. A stale static `APartial` floor rejects before
+  signature to operation time. A stale static `ReadOnly` floor rejects before
   the driver; a missing driver check reads the file. The named result and empty
   trace distinguish both bugs.
 
@@ -2978,22 +2978,22 @@ the raw management actions remain runner/host-internal (`62 §3`/`§4`).
 
 - spec: `38 §1.3.1` and the I-4 §C RESHAPE ruling
 - fixture: compile a pair differing only in the declared authority and the
-  resulting `ProgramCaps` index. The `AFull` arm passes its minted
-  `fullCap : Cap AFull` to `writeFile`; the `APartial` arm passes its minted
-  `partialCap : Cap APartial` to the same wrapper call. Both name the same path,
+  resulting `ProgramCaps` index. The `FullAccess` arm passes its minted
+  `fullCap : Cap FullAccess` to `writeFile`; the `ReadOnly` arm passes its minted
+  `partialCap : Cap ReadOnly` to the same wrapper call. Both name the same path,
   policy, contents, and `FS` row.
-- expect: the `AFull` arm elaborates and writes through the capture host. The
-  `APartial` arm rejects before execution with the named kernel-backed
-  `TypeMismatch` diagnostic: actual capability type `Cap APartial`, required
-  type `Cap AFull`. It does not reach `CapabilityDenied`, and its host trace is
+- expect: the `FullAccess` arm elaborates and writes through the capture host. The
+  `ReadOnly` arm rejects before execution with the named kernel-backed
+  `TypeMismatch` diagnostic: actual capability type `Cap ReadOnly`, required
+  type `Cap FullAccess`. It does not reach `CapabilityDenied`, and its host trace is
   empty.
 - gate: **RED UNTIL I-4 §B.** Reachability requires the actual checked
-  `writeFile : Cap AFull -> ...` wrapper and both capabilities minted from their
+  `writeFile : Cap FullAccess -> ...` wrapper and both capabilities minted from their
   parsed headers. Calling raw `write_file`, constructing either capability, or
   asserting only an op-time denial does not satisfy the oracle.
 - why: this is the non-degenerate static pair for the write guarantee.
-  Accidentally making `writeFile` authority-polymorphic accepts the `APartial`
-  arm; retaining the ruled monomorphic signature makes only `AFull` type-check.
+  Accidentally making `writeFile` authority-polymorphic accepts the `ReadOnly`
+  arm; retaining the ruled monomorphic signature makes only `FullAccess` type-check.
 
 ### surface/modules/directory-bracket-is-the-only-scoped-capability-producer
 
@@ -3037,7 +3037,7 @@ the raw management actions remain runner/host-internal (`62 §3`/`§4`).
   The unit performs no `FS` effect and contains no `capabilities` clause.
 - expect: instance search accepts and records `defining_package = P`, exactly
   as in the N4 admitted control. The separately projected capability manifest
-  is empty. The program boundary does not infer `FS`, `APartial`, or `AFull`
+  is empty. The program boundary does not infer `FS`, `ReadOnly`, or `FullAccess`
   from the admitted package, its imports, or the presence of `program`.
 - gate: the admission half is **REALIZED by N4 Lane B**, and the separate empty
   capability projection is **REALIZED by I-4 §D**. If I-4 §B observes the
@@ -3057,16 +3057,16 @@ the raw management actions remain runner/host-internal (`62 §3`/`§4`).
 
   ```ken
   program
-  capabilities FS AFull
+  capabilities FS FullAccess
   ```
 
-  The positive body performs an `AFull` operation through the typed I-4 API and
+  The positive body performs an `FullAccess` operation through the typed I-4 API and
   uses no ambient instance. A controlled negative adds only an ordinary import
   of `P (Render, PItem)` and a declaration requiring `Render PItem`; it still
   has no `admits P`.
 - expect: the positive header is accepted, its admitted-package set is empty,
-  and its declared-capability map is exactly `(FS, AFull)`. At I-4 §B the
-  runner reads that entry and supplies `ProgramCaps AFull`. The controlled
+  and its declared-capability map is exactly `(FS, FullAccess)`. At I-4 §B the
+  runner reads that entry and supplies `ProgramCaps FullAccess`. The controlled
   instance-use arm rejects independently with the existing structured
   `UnadmittedInstance` diagnostic carrying `defining_package = P`; the valid
   capability declaration does not admit `P` or alter that diagnostic.
@@ -3077,7 +3077,7 @@ the raw management actions remain runner/host-internal (`62 §3`/`§4`).
   header. Hand-feeding either map is not evidence.
 - why: this is the converse controlled experiment to the admits-only case.
   Adding only `admits P` flips the instance-use arm to acceptance and leaves
-  `ProgramCaps AFull` unchanged. Treating `FS` as a package path, `AFull` as an
+  `ProgramCaps FullAccess` unchanged. Treating `FS` as a package path, `FullAccess` as an
   admitted identity, or one clause as enabling the other's reader fails one of
   the two orientations.
 
@@ -3272,9 +3272,9 @@ the raw management actions remain runner/host-internal (`62 §3`/`§4`).
   package. The combined-header case observes both readers in one source unit.
 - **Static absence and op-time insufficiency are different gates.** No `FS`
   clause reaches `MissingCapability { effect = FS }` during elaboration. A
-  declared `ANone` read is well typed but reaches the separately specified
-  `CapabilityDenied` driver backstop. An `APartial` write instead fails the
-  monomorphic `Cap AFull` type gate before execution. These three outcomes are
+  declared `NoAccess` read is well typed but reaches the separately specified
+  `CapabilityDenied` driver backstop. An `ReadOnly` write instead fails the
+  monomorphic `Cap FullAccess` type gate before execution. These three outcomes are
   distinct; a parse or loader error satisfies none.
 - **Capability introduction has bounded routes.** The I-4 read/write pair
   consumes header-derived `ProgramCaps`; the directory-bracket pair is the only

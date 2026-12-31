@@ -74,20 +74,20 @@ Open `library/guide/decomposition-abstraction.ken.md` and look at its final
 fenced block:
 
 ```ken
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
-  host_program APartial (print_line "decomposition guide ok")
+  host_program ReadOnly (print_line "decomposition guide ok")
 ```
 
 Answer these before moving on — the point is to practice reading the
 declaration itself, not to take this paragraph's word for it:
 
 - **What authority does this program request?** `program capabilities FS
-  APartial` is the admission-boundary header's authority manifest — it is
+  ReadOnly` is the admission-boundary header's authority manifest — it is
   what the runner reads to mint `ProgramCaps` (`spec/30-surface/
   33-declarations.md` §3.2.1). `_caps` is bound but never used in the
   body — so despite requesting `FS` capability, this particular `main`

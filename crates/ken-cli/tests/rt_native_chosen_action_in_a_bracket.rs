@@ -33,7 +33,7 @@ const PROFILE: &str = include_str!("fixtures/rt_native_result_join_phase/profile
 const PASSED: i32 = 5;
 const FAILED: i32 = 6;
 
-const PRELUDE: &str = r#"program capabilities FS AFull
+const PRELUDE: &str = r#"program capabilities FS FullAccess
 
 import Capability.Console.Text (flush, read, write)
 
@@ -51,11 +51,11 @@ const Taken : Type = Result IOError ReadResult
 
 const Bracket : Type = Result ResourceError (ResourceBracketResult Unit Unit)
 
-const Act : Type = HostIO AFull Said
+const Act : Type = HostIO FullAccess Said
 
-const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+const passed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk Unit Unit MkUnit)
 
-const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+const failed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyErr Unit Unit MkUnit)
 
 fn status (outcome : Bracket) : ExitCode =
   match outcome {
@@ -72,29 +72,29 @@ fn count (acts : List Act) : Nat = match acts { Nil ↦ Zero; Cons _ rest ↦ Su
 
 fn length (list : List UInt8) : Nat = match list { Nil ↦ Zero; Cons _ rest ↦ Suc (length rest) }
 
-proc ticks (left : Nat) : HostIO AFull Body visits [FS, Console] =
+proc ticks (left : Nat) : HostIO FullAccess Body visits [FS, Console] =
   match left {
     Zero ↦ passed;
-    Suc rest ↦ host_bind AFull Said Body
-      (host_console AFull Said (write ConsoleStream.Stdout (bytes_encode "t\n"))) (λ_. ticks rest)
+    Suc rest ↦ host_bind FullAccess Said Body
+      (host_console FullAccess Said (write ConsoleStream.Stdout (bytes_encode "t\n"))) (λ_. ticks rest)
   }
 
-proc repeat (left : Nat) (act : Act) : HostIO AFull Body visits [FS, Console] =
-  match left { Zero ↦ passed; Suc rest ↦ host_bind AFull Said Body act (λ_. repeat rest act) }
+proc repeat (left : Nat) (act : Act) : HostIO FullAccess Body visits [FS, Console] =
+  match left { Zero ↦ passed; Suc rest ↦ host_bind FullAccess Said Body act (λ_. repeat rest act) }
 "#;
 
 /// A program whose bracket has `body`, which sees the first argument as `name`.
 fn program(body: &str) -> String {
     format!(
         "{PRELUDE}
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {{
     MkProcessInput arguments _ _ ↦ match arguments {{
-      Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (99 : UInt8));
-      Cons name _ ↦ host_bind AFull Bracket ExitCode
-        (withBuffer AFull Unit Unit (8 : Int) (λ_. {body}))
-        (λoutcome. host_pure AFull ExitCode (status outcome))
+      Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure (99 : UInt8));
+      Cons name _ ↦ host_bind FullAccess Bracket ExitCode
+        (withBuffer FullAccess Unit Unit (8 : Int) (λ_. {body}))
+        (λoutcome. host_pure FullAccess ExitCode (status outcome))
     }}
   }}
 "
@@ -102,7 +102,7 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
 }
 
 fn put_on(stream: &str, bytes: &str) -> String {
-    format!("(host_console AFull Said (write ConsoleStream.{stream} ({bytes})))")
+    format!("(host_console FullAccess Said (write ConsoleStream.{stream} ({bytes})))")
 }
 
 fn say(text: &str) -> String {
@@ -121,14 +121,14 @@ fn a1_or_a2() -> String {
 
 /// Performs `action`, then `rest`.
 fn then(action: &str, rest: &str) -> String {
-    format!("host_bind AFull Said Body {action} (λ_. {rest})")
+    format!("host_bind FullAccess Said Body {action} (λ_. {rest})")
 }
 
 /// Performs `action`, then `rest` if it succeeded, which has the answer as
 /// `got`. Otherwise the body fails.
 fn checked(answer: &str, action: &str, rest: &str) -> String {
     format!(
-        "host_bind AFull {answer} Body {action}
+        "host_bind FullAccess {answer} Body {action}
           (λseen. match seen {{ Err _ ↦ failed; Ok got ↦ {rest} }})"
     )
 }
@@ -149,7 +149,7 @@ fn only_counted(action: &str) -> String {
 /// An action of two steps.
 fn and_mid(answer: &str, action: &str) -> String {
     format!(
-        "(host_bind AFull {answer} Said {action} (λ_. {}))",
+        "(host_bind FullAccess {answer} Said {action} (λ_. {}))",
         say("mid")
     )
 }
@@ -301,14 +301,14 @@ fn a_choice_after_an_unchecked_step() {
 
 #[test]
 fn a_choice_between_a_write_and_a_flush() {
-    let flush = "(host_console AFull Said (flush ConsoleStream.Stdout))";
+    let flush = "(host_console FullAccess Said (flush ConsoleStream.Stdout))";
     let body = after_one(&then(&choose(&say("a1"), flush), &three()));
     assert_same(&body, "one\na1\nthree\n", "one\nthree\n", FAILED);
 }
 
 #[test]
 fn a_choice_between_a_write_and_a_pure_value() {
-    let pure = "(host_pure AFull Said (Ok IOError Unit MkUnit))";
+    let pure = "(host_pure FullAccess Said (Ok IOError Unit MkUnit))";
     let body = after_one(&then(&choose(&say("a1"), pure), &three()));
     assert_same(&body, "one\na1\nthree\n", "one\nthree\n", FAILED);
 }
@@ -317,7 +317,7 @@ fn a_choice_between_a_write_and_a_pure_value() {
 #[test]
 fn a_choice_between_two_reads() {
     let read =
-        |size: u32| format!("(host_console AFull Taken (read ConsoleStream.Stdin ({size} : Int)))");
+        |size: u32| format!("(host_console FullAccess Taken (read ConsoleStream.Stdin ({size} : Int)))");
     let next = then(&put_on("Stdout", "octets got"), "passed");
     let body = after_one(&checked("Taken", &choose(&read(2), &read(3)), &next));
     assert_same(&body, "one\nab", "one\nabc", FAILED);
@@ -327,7 +327,7 @@ fn a_choice_between_two_reads() {
 #[test]
 fn a_choice_in_an_arm_of_a_choice() {
     let arm = format!(
-        "(host_bind AFull Said Said {} (λ_. {}))",
+        "(host_bind FullAccess Said Said {} (λ_. {}))",
         say("first"),
         a1_or_a2()
     );
@@ -504,7 +504,7 @@ fn a_choice_stored_in_a_pair_is_not_performed() {
 /// A program whose bracket has `steps`, which see the first argument as `name` and the
 /// open mapping as `m`.
 fn on_a_mapping(steps: &str) -> String {
-    r#"program capabilities FS AFull
+    r#"program capabilities FS FullAccess
 
 import Capability.Console.Text (write)
 
@@ -526,11 +526,11 @@ const Got : Type = Result ResourceError Bytes
 
 const Bracket : Type = Result ResourceError (ResourceBracketResult Unit Unit)
 
-const Act : Type = HostIO AFull Wrote
+const Act : Type = HostIO FullAccess Wrote
 
-const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+const passed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk Unit Unit MkUnit)
 
-const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+const failed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyErr Unit Unit MkUnit)
 
 fn status (outcome : Bracket) : ExitCode =
   match outcome {
@@ -541,27 +541,27 @@ fn status (outcome : Bracket) : ExitCode =
 
 fn count (acts : List Act) : Nat = match acts { Nil ↦ Zero; Cons _ rest ↦ Suc (count rest) }
 
-proc put (m : MappingHandle) (text : String) : HostIO AFull Wrote visits [FS] =
-  mapWrite AFull m (0 : Int) (bytes_encode text)
+proc put (m : MappingHandle) (text : String) : HostIO FullAccess Wrote visits [FS] =
+  mapWrite FullAccess m (0 : Int) (bytes_encode text)
 
-proc show (m : MappingHandle) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Got Body (mapBytes AFull m (MkMappingWindow (0 : Int) (3 : Int)))
+proc show (m : MappingHandle) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Got Body (mapBytes FullAccess m (MkMappingWindow (0 : Int) (3 : Int)))
     (λseen. match seen {
       Err _ ↦ failed;
-      Ok octets ↦ host_bind AFull Said Body
-        (host_console AFull Said (write ConsoleStream.Stdout octets))
+      Ok octets ↦ host_bind FullAccess Said Body
+        (host_console FullAccess Said (write ConsoleStream.Stdout octets))
         (λdone. match done { Err _ ↦ failed; Ok _ ↦ passed })
     })
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {
     MkProcessInput arguments _ _ ↦ match arguments {
-      Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (99 : UInt8));
-      Cons name _ ↦ host_bind AFull Bracket ExitCode
-        (withMapping AFull Unit Unit (Anonymous (8 : Int)) MappingProt.ReadWrite
+      Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure (99 : UInt8));
+      Cons name _ ↦ host_bind FullAccess Bracket ExitCode
+        (withMapping FullAccess Unit Unit (Anonymous (8 : Int)) MappingProt.ReadWrite
           (λm. STEPS))
-        (λoutcome. host_pure AFull ExitCode (status outcome))
+        (λoutcome. host_pure FullAccess ExitCode (status outcome))
     }
   }
 "#
@@ -571,7 +571,7 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
 /// A stored write to a mapping leaves the mapping as it was.
 #[test]
 fn a_stored_write_to_a_mapping_is_not_made() {
-    let steps = r#"host_bind AFull Wrote Body (put m "ONE") (λr. match r {
+    let steps = r#"host_bind FullAccess Wrote Body (put m "ONE") (λr. match r {
             Err _ ↦ failed;
             Ok _ ↦ match count (Cons Act
                 (match eq_int (bytes_length name) (1 : Int) {
@@ -588,7 +588,7 @@ fn a_stored_write_to_a_mapping_is_not_made() {
 #[test]
 fn two_stored_choices_in_sequence_are_refused() {
     let second = and_mid("Said", &a1_or_a2());
-    let stored = format!("(host_bind AFull Said Said {} (λ_. {second}))", a1_or_a2());
+    let stored = format!("(host_bind FullAccess Said Said {} (λ_. {second}))", a1_or_a2());
     let perform = then(&a1_or_a2(), "passed");
     let body = after_one(&counted(&[&stored], &perform));
     assert_refused_for_each(&body, "one\na1\n", "one\na2\n");
@@ -597,7 +597,7 @@ fn two_stored_choices_in_sequence_are_refused() {
 #[test]
 fn a_stored_choice_whose_answer_is_matched_is_refused() {
     let stored = format!(
-        "(host_bind AFull Said Said {} (λr. match r {{ Ok _ ↦ {}; Err _ ↦ {} }}))",
+        "(host_bind FullAccess Said Said {} (λr. match r {{ Ok _ ↦ {}; Err _ ↦ {} }}))",
         a1_or_a2(),
         say("good"),
         say("bad")
@@ -629,11 +629,11 @@ mod beside_performed_steps {
     use super::*;
 
     /// An action that does nothing.
-    const NOTHING: &str = "(host_pure AFull Said (Ok IOError Unit MkUnit))";
+    const NOTHING: &str = "(host_pure FullAccess Said (Ok IOError Unit MkUnit))";
 
     /// Performs the one action, then the other.
     fn bound(one: &str, other: &str) -> String {
-        format!("(host_bind AFull Said Said {one} (λ_. {other}))")
+        format!("(host_bind FullAccess Said Said {one} (λ_. {other}))")
     }
 
     /// An action that begins with a choice and has a step after it.
@@ -678,7 +678,7 @@ mod beside_performed_steps {
     /// The program removes no file, and makes the folder that it performs.
     #[test]
     fn a_stored_removal_leaves_the_file() {
-        let text = r#"program capabilities FS AFull
+        let text = r#"program capabilities FS FullAccess
 
 import Capability.Filesystem.Authority (create_directory, remove_file)
 
@@ -693,28 +693,28 @@ const Body : Type = ResourceBodyResult Unit Unit
 
 const Bracket : Type = Result ResourceError (ResourceBracketResult Unit Unit)
 
-const Act : Type = HostIO AFull Done
+const Act : Type = HostIO FullAccess Done
 
-const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+const passed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk Unit Unit MkUnit)
 
-const nothing : Act = host_pure AFull Done (Ok FileError Unit MkUnit)
+const nothing : Act = host_pure FullAccess Done (Ok FileError Unit MkUnit)
 
 fn count (acts : List Act) : Nat = match acts { Nil ↦ Zero; Cons _ rest ↦ Suc (count rest) }
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS] =
   match caps { ProgramCaps.MkProgramCaps cap ↦
   match input { MkProcessInput arguments _ _ ↦
-    host_bind AFull Bracket ExitCode
-      (withBuffer AFull Unit Unit (8 : Int) (λ_.
-        host_bind AFull Done Body
-          (match arguments { Nil ↦ nothing; Cons _ _ ↦ host_fs AFull Done (create_directory AFull cap b"made") })
+    host_bind FullAccess Bracket ExitCode
+      (withBuffer FullAccess Unit Unit (8 : Int) (λ_.
+        host_bind FullAccess Done Body
+          (match arguments { Nil ↦ nothing; Cons _ _ ↦ host_fs FullAccess Done (create_directory FullAccess cap b"made") })
           (λ_. match count (Cons Act
-              (host_bind AFull Done Done
-                (match arguments { Nil ↦ nothing; Cons _ _ ↦ host_fs AFull Done (remove_file AFull cap b"keep") })
-                (λ_. host_fs AFull Done (create_directory AFull cap b"second")))
+              (host_bind FullAccess Done Done
+                (match arguments { Nil ↦ nothing; Cons _ _ ↦ host_fs FullAccess Done (remove_file FullAccess cap b"keep") })
+                (λ_. host_fs FullAccess Done (create_directory FullAccess cap b"second")))
               (Nil Act)) { Zero ↦ passed; Suc _ ↦ passed })))
-      (λ_. host_pure AFull ExitCode (ExitCode.Failure (5 : UInt8))) } }
+      (λ_. host_pure FullAccess ExitCode (ExitCode.Failure (5 : UInt8))) } }
 "#;
         let built = Built::of(text);
         assert!(built.output.status.success(), "{:?}", built.output);
@@ -809,13 +809,13 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
 
     #[test]
     fn a_stored_write_to_a_mapping_beside_a_choice() {
-        let steps = r#"host_bind AFull Wrote Body
+        let steps = r#"host_bind FullAccess Wrote Body
             (match eq_int (bytes_length name) (1 : Int) {
-              True ↦ host_pure AFull Wrote (Ok ResourceError Unit MkUnit); False ↦ put m "ONE" })
+              True ↦ host_pure FullAccess Wrote (Ok ResourceError Unit MkUnit); False ↦ put m "ONE" })
             (λ_. match count (Cons Act
-                (host_bind AFull Wrote Wrote
+                (host_bind FullAccess Wrote Wrote
                   (match eq_int (bytes_length name) (1 : Int) {
-                    True ↦ host_pure AFull Wrote (Ok ResourceError Unit MkUnit); False ↦ put m "BBB" })
+                    True ↦ host_pure FullAccess Wrote (Ok ResourceError Unit MkUnit); False ↦ put m "BBB" })
                   (λ_. put m "CCC"))
                 (Nil Act)) { Zero ↦ failed; Suc _ ↦ show m })"#;
         assert_same_run(&Built::of(&on_a_mapping(steps)), "\0\0\0", "ONE", FAILED);

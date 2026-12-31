@@ -354,31 +354,34 @@ there is none.
 ```ken example
 import Capability.Process.Report (finish, no_report, stop)
 
-proc print_owner (owner : Int) : HostIO ANone ExitCode visits [System, Console] =
+proc print_owner (owner : Int) : HostIO NoAccess ExitCode visits [System, Console] =
   host_bind
-    ANone
+    NoAccess
     (Result IOError (Option Bytes))
     ExitCode
-    (name_of ANone OfUser owner)
+    (name_of NoAccess OfUser owner)
     (λfound.
       match name_or_problem OfUser owner found {
-        Err problem ↦ stop ANone b"owner" problem;
+        Err problem ↦ stop NoAccess b"owner" problem;
         Ok name ↦
           host_bind
-            ANone
+            NoAccess
             Report
             ExitCode
-            (put_text ANone (bytes_concat name b"\n") no_report)
-            (finish ANone b"owner")
+            (put_text NoAccess (bytes_concat name b"\n") no_report)
+            (finish NoAccess b"owner")
       })
 ```
 
 A line that shows a user as `1000(ann)`, also if the number has no name:
 
 ```ken example
-proc put_owner (owner : Int) (report : Report) : HostIO ANone Report visits [System, Console] =
+proc put_owner
+      (owner : Int) (report : Report)
+    : HostIO NoAccess Report
+    visits [System, Console] =
   put_line
-    ANone
+    NoAccess
     b"owner"
     (Cons Piece (Account OfUser NumberAndName owner) (Cons Piece (Words b"\n") (Nil Piece)))
     report

@@ -33,20 +33,20 @@
 
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
-const PRELUDE: &str = r#"program capabilities FS APartial, RootExecution Allow
+const PRELUDE: &str = r#"program capabilities FS ReadOnly, RootExecution Allow
 
 import Capability.Console.Text (print_line)
 
 import Capability.Process.Exit (host_bind, host_console, host_program_then, host_pure)
 
-const Compose (r : Type) : Type = HostIO APartial r
+const Compose (r : Type) : Type = HostIO ReadOnly r
 
 proc tickb (n : Nat) : Compose Bool visits [Console] =
   match n {
-    Zero ↦ host_pure APartial Bool True;
+    Zero ↦ host_pure ReadOnly Bool True;
     Suc m ↦
-      host_bind APartial Unit Bool
-        (host_console APartial Unit (print_line "tick"))
+      host_bind ReadOnly Unit Bool
+        (host_console ReadOnly Unit (print_line "tick"))
         (λ_. tickb m)
   }
 
@@ -55,24 +55,24 @@ proc tickb (n : Nat) : Compose Bool visits [Console] =
 const DRIVER: &str = r#"
 proc run (n : Nat) : Compose Unit visits [Console] =
   match n {
-    Zero ↦ host_pure APartial Unit MkUnit;
+    Zero ↦ host_pure ReadOnly Unit MkUnit;
     Suc m ↦
-      host_bind APartial Bool Unit
+      host_bind ReadOnly Bool Unit
         (step m)
         (λp.
           match p {
-            False ↦ host_pure APartial Unit MkUnit;
+            False ↦ host_pure ReadOnly Unit MkUnit;
             True ↦ run m
           })
   }
 
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
-  host_bind APartial Unit ExitCode
+  host_bind ReadOnly Unit ExitCode
     (run (Suc (Suc Zero)))
-    (λ_. host_program_then APartial (print_line "end") ExitCode.Success)
+    (λ_. host_program_then ReadOnly (print_line "end") ExitCode.Success)
 "#;
 
 fn program(step: &str) -> String {
@@ -172,10 +172,10 @@ fn split_scrutinee_with_pure_and_static_vis_arms() {
     let source = program(
         r#"proc step (n : Nat) : Compose Bool visits [Console] =
   match n {
-    Zero ↦ host_pure APartial Bool True;
+    Zero ↦ host_pure ReadOnly Bool True;
     Suc _ ↦
-      host_bind APartial Unit Bool
-        (host_console APartial Unit (print_line "w"))
+      host_bind ReadOnly Unit Bool
+        (host_console ReadOnly Unit (print_line "w"))
         (λ_. tickb (Suc Zero))
   }
 "#,

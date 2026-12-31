@@ -64,9 +64,9 @@ fn checked_prelude_entry_abi(
 ) -> CheckedMainDescriptor {
     let roles = &prelude.runtime_roles;
     let authority_constructor = match authority_name {
-        "ANone" => roles.authority_none,
-        "APartial" => roles.authority_partial,
-        "AFull" => roles.authority_full,
+        "NoAccess" => roles.authority_no_access,
+        "ReadOnly" => roles.authority_read_only,
+        "FullAccess" => roles.authority_full_access,
         _ => unreachable!("parser admitted invalid FS authority"),
     };
     CheckedMainDescriptor {
@@ -151,15 +151,15 @@ pub fn admit_selected_main(
         _ => return Err(ProgramAdmissionError::DuplicateCapability { effect: "FS" }),
     };
     let (authority_name, authority) = match declaration.authority.as_str() {
-        "ANone" => ("ANone", capabilities::AUTH_NONE),
-        "APartial" => ("APartial", capabilities::AUTH_PARTIAL),
-        "AFull" => ("AFull", capabilities::AUTH_FULL),
+        "NoAccess" => ("NoAccess", capabilities::AUTH_NO_ACCESS),
+        "ReadOnly" => ("ReadOnly", capabilities::AUTH_READ_ONLY),
+        "FullAccess" => ("FullAccess", capabilities::AUTH_FULL_ACCESS),
         other => unreachable!("parser admitted invalid FS authority {other}"),
     };
     let process_declared = capabilities
         .iter()
         .any(|capability| capability.family == "Process");
-    if process_declared && authority != capabilities::AUTH_FULL {
+    if process_declared && authority != capabilities::AUTH_FULL_ACCESS {
         return Err(ProgramAdmissionError::ProcessRequiresFullFs);
     }
     let net_classes = capabilities.iter().filter(|cap| cap.family == "Net")
@@ -170,7 +170,7 @@ pub fn admit_selected_main(
             "Unix" => ken_host::NetClassV1::Unix,
             other => unreachable!("parser admitted invalid Net class {other}"),
         }).collect::<Vec<_>>();
-    if net_classes.contains(&ken_host::NetClassV1::Unix) && authority != capabilities::AUTH_FULL {
+    if net_classes.contains(&ken_host::NetClassV1::Unix) && authority != capabilities::AUTH_FULL_ACCESS {
         return Err(ProgramAdmissionError::NetUnixRequiresFullFs);
     }
     let resolve_table = capabilities

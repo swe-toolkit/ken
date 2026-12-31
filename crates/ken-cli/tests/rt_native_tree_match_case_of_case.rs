@@ -5,37 +5,37 @@ use std::os::unix::ffi::OsStringExt;
 // the interpreter). A direct-exit nested Match already runs through the
 // ordinary Match emitter, not the D1 producer-local composition route.
 #[cfg(target_os = "linux")]
-const SOURCE: &str = r#"program capabilities FS APartial
+const SOURCE: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
-proc host_byte (chosen : UInt8) : HostIO APartial UInt8 visits [Console] =
-  host_bind APartial Unit UInt8
-    (host_console APartial Unit (print_line "seed"))
-    (\_. host_pure APartial UInt8 chosen)
+proc host_byte (chosen : UInt8) : HostIO ReadOnly UInt8 visits [Console] =
+  host_bind ReadOnly Unit UInt8
+    (host_console ReadOnly Unit (print_line "seed"))
+    (\_. host_pure ReadOnly UInt8 chosen)
 
-proc decide (chosen : UInt8) : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial UInt8 ExitCode (host_byte chosen)
+proc decide (chosen : UInt8) : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly UInt8 ExitCode (host_byte chosen)
     (\byte. match (match eq_int (uint8_to_int byte) 1 {
       True |-> ExitCode.Success;
       False |-> ExitCode.Failure 7
     }) {
-      ExitCode.Success |-> host_bind APartial Unit ExitCode
-        (host_console APartial Unit (print_line "accepted"))
-        (\_. host_pure APartial ExitCode ExitCode.Success);
-      ExitCode.Failure code |-> host_bind APartial Unit ExitCode
-        (host_console APartial Unit (print_line "rejected"))
-        (\_. host_pure APartial ExitCode (ExitCode.Failure code))
+      ExitCode.Success |-> host_bind ReadOnly Unit ExitCode
+        (host_console ReadOnly Unit (print_line "accepted"))
+        (\_. host_pure ReadOnly ExitCode ExitCode.Success);
+      ExitCode.Failure code |-> host_bind ReadOnly Unit ExitCode
+        (host_console ReadOnly Unit (print_line "rejected"))
+        (\_. host_pure ReadOnly ExitCode (ExitCode.Failure code))
     })
 
-proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure APartial ExitCode (ExitCode.Failure 90);
+      Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 90);
       Cons _argv0 rest |-> match rest {
-        Nil |-> host_pure APartial ExitCode (ExitCode.Failure 91);
+        Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 91);
         Cons argument _more |-> match bytes_at argument 0 {
-          None |-> host_pure APartial ExitCode (ExitCode.Failure 92);
+          None |-> host_pure ReadOnly ExitCode (ExitCode.Failure 92);
           Some byte |-> decide byte
         }
       }
@@ -48,39 +48,39 @@ proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
 // continuation, and the D1 producer-local route must be taken rather than the
 // ordinary Match emitter.
 #[cfg(target_os = "linux")]
-const SHARED_BIND_SOURCE: &str = r#"program capabilities FS APartial
+const SHARED_BIND_SOURCE: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
-proc decide (byte : UInt8) (rest : List Bytes) : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial ExitCode ExitCode
+proc decide (byte : UInt8) (rest : List Bytes) : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly ExitCode ExitCode
     (match (match eq_int (uint8_to_int byte) 1 {
       True |-> ExitCode.Success;
       False |-> ExitCode.Failure 7
     }) {
-      ExitCode.Success |-> host_bind APartial Unit ExitCode
-        (host_console APartial Unit (print_line "accepted"))
-        (\_. host_pure APartial ExitCode ExitCode.Success);
+      ExitCode.Success |-> host_bind ReadOnly Unit ExitCode
+        (host_console ReadOnly Unit (print_line "accepted"))
+        (\_. host_pure ReadOnly ExitCode ExitCode.Success);
       ExitCode.Failure code |-> match rest {
-        Cons _ (Cons _ _) |-> host_bind APartial Unit ExitCode
-          (host_console APartial Unit (print_line "rejected, and more"))
-          (\_. host_pure APartial ExitCode (ExitCode.Failure code));
-        Cons _ Nil |-> host_bind APartial Unit ExitCode
-          (host_console APartial Unit (print_line "rejected"))
-          (\_. host_pure APartial ExitCode (ExitCode.Failure code));
-        Nil |-> host_pure APartial ExitCode (ExitCode.Failure code)
+        Cons _ (Cons _ _) |-> host_bind ReadOnly Unit ExitCode
+          (host_console ReadOnly Unit (print_line "rejected, and more"))
+          (\_. host_pure ReadOnly ExitCode (ExitCode.Failure code));
+        Cons _ Nil |-> host_bind ReadOnly Unit ExitCode
+          (host_console ReadOnly Unit (print_line "rejected"))
+          (\_. host_pure ReadOnly ExitCode (ExitCode.Failure code));
+        Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure code)
       }
     })
-    (\code. host_pure APartial ExitCode code)
+    (\code. host_pure ReadOnly ExitCode code)
 
-proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure APartial ExitCode (ExitCode.Failure 90);
+      Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 90);
       Cons _argv0 rest |-> match rest {
-        Nil |-> host_pure APartial ExitCode (ExitCode.Failure 91);
+        Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 91);
         Cons argument _more |-> match bytes_at argument 0 {
-          None |-> host_pure APartial ExitCode (ExitCode.Failure 92);
+          None |-> host_pure ReadOnly ExitCode (ExitCode.Failure 92);
           Some byte |-> decide byte rest
         }
       }
@@ -91,33 +91,33 @@ proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
 // The same bind over a choice between plain steps, which is performed where it
 // stands since RT-NATIVE-BIND-AROUND-A-PERFORMED-BIND.
 #[cfg(target_os = "linux")]
-const PLAIN_STEPS_SOURCE: &str = r#"program capabilities FS APartial
+const PLAIN_STEPS_SOURCE: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
-proc decide (byte : UInt8) : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial ExitCode ExitCode
+proc decide (byte : UInt8) : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly ExitCode ExitCode
     (match (match eq_int (uint8_to_int byte) 1 {
       True |-> ExitCode.Success;
       False |-> ExitCode.Failure 7
     }) {
-      ExitCode.Success |-> host_bind APartial Unit ExitCode
-        (host_console APartial Unit (print_line "accepted"))
-        (\_. host_pure APartial ExitCode ExitCode.Success);
-      ExitCode.Failure code |-> host_bind APartial Unit ExitCode
-        (host_console APartial Unit (print_line "rejected"))
-        (\_. host_pure APartial ExitCode (ExitCode.Failure code))
+      ExitCode.Success |-> host_bind ReadOnly Unit ExitCode
+        (host_console ReadOnly Unit (print_line "accepted"))
+        (\_. host_pure ReadOnly ExitCode ExitCode.Success);
+      ExitCode.Failure code |-> host_bind ReadOnly Unit ExitCode
+        (host_console ReadOnly Unit (print_line "rejected"))
+        (\_. host_pure ReadOnly ExitCode (ExitCode.Failure code))
     })
-    (\code. host_pure APartial ExitCode code)
+    (\code. host_pure ReadOnly ExitCode code)
 
-proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure APartial ExitCode (ExitCode.Failure 90);
+      Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 90);
       Cons _argv0 rest |-> match rest {
-        Nil |-> host_pure APartial ExitCode (ExitCode.Failure 91);
+        Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 91);
         Cons argument _more |-> match bytes_at argument 0 {
-          None |-> host_pure APartial ExitCode (ExitCode.Failure 92);
+          None |-> host_pure ReadOnly ExitCode (ExitCode.Failure 92);
           Some byte |-> decide byte
         }
       }
@@ -160,33 +160,33 @@ fn root_exit_discriminator_source(runtime_failure: bool) -> String {
 // inner result and outer case family are Option. R6's bounded carried suffix
 // reaches both arms; the test compares their full native/interpreter envelopes.
 #[cfg(target_os = "linux")]
-const OPTION_OUTER_SOURCE: &str = r#"program capabilities FS APartial
+const OPTION_OUTER_SOURCE: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
-proc decide (byte : UInt8) : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial ExitCode ExitCode
+proc decide (byte : UInt8) : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly ExitCode ExitCode
     (match (match eq_int (uint8_to_int byte) 1 {
       True |-> Some UInt8 byte;
       False |-> None UInt8
     }) {
-      Some b |-> host_bind APartial Unit ExitCode
-        (host_console APartial Unit (print_line "some"))
-        (\_. host_pure APartial ExitCode (ExitCode.Failure 3));
-      None |-> host_bind APartial Unit ExitCode
-        (host_console APartial Unit (print_line "none"))
-        (\_. host_pure APartial ExitCode (ExitCode.Failure 4))
+      Some b |-> host_bind ReadOnly Unit ExitCode
+        (host_console ReadOnly Unit (print_line "some"))
+        (\_. host_pure ReadOnly ExitCode (ExitCode.Failure 3));
+      None |-> host_bind ReadOnly Unit ExitCode
+        (host_console ReadOnly Unit (print_line "none"))
+        (\_. host_pure ReadOnly ExitCode (ExitCode.Failure 4))
     })
-    (\code. host_pure APartial ExitCode code)
+    (\code. host_pure ReadOnly ExitCode code)
 
-proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure APartial ExitCode (ExitCode.Failure 90);
+      Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 90);
       Cons _argv0 rest |-> match rest {
-        Nil |-> host_pure APartial ExitCode (ExitCode.Failure 91);
+        Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 91);
         Cons argument _more |-> match bytes_at argument 0 {
-          None |-> host_pure APartial ExitCode (ExitCode.Failure 92);
+          None |-> host_pure ReadOnly ExitCode (ExitCode.Failure 92);
           Some byte |-> decide byte
         }
       }
@@ -198,19 +198,19 @@ proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
 // project Inner as an exit code. The same-answer variant still executes both
 // Inner arms rather than inferring selection from its terminal code alone.
 #[cfg(target_os = "linux")]
-const CHECKED_INNER_SOURCE: &str = r#"program capabilities FS APartial
+const CHECKED_INNER_SOURCE: &str = r#"program capabilities FS ReadOnly
 import Capability.Process.Exit (host_pure)
 data Inner = Hit | Miss
-fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode =
+fn main (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure APartial ExitCode (ExitCode.Failure 90);
+      Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 90);
       Cons _argv0 rest |-> match rest {
-        Nil |-> host_pure APartial ExitCode (ExitCode.Failure 91);
+        Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 91);
         Cons argument _more |-> match bytes_at argument 0 {
-          None |-> host_pure APartial ExitCode (ExitCode.Failure 92);
-          Some byte |-> host_pure APartial ExitCode (match (match eq_int (uint8_to_int byte) 1 {
+          None |-> host_pure ReadOnly ExitCode (ExitCode.Failure 92);
+          Some byte |-> host_pure ReadOnly ExitCode (match (match eq_int (uint8_to_int byte) 1 {
             True |-> Hit;
             False |-> Miss
           }) {

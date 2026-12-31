@@ -84,8 +84,8 @@ fn compare_f_engines(name: &str, raw: &str) {
     let ready = root.path().join("ready");
     let source = raw
         .replacen(
-            "program capabilities FS AFull, Process\n",
-            "program capabilities FS AFull, Process, RootExecution Allow\n",
+            "program capabilities FS FullAccess, Process\n",
+            "program capabilities FS FullAccess, Process, RootExecution Allow\n",
             1,
         )
         .replace(
@@ -234,8 +234,8 @@ fn r_nodes_argv_refuses_on_fewer_invocation_nodes() {
             let root = tempfile::tempdir().expect("isolated native capacity root");
             let source = ARGV
                 .replacen(
-                    "program capabilities FS AFull, Process\n",
-                    "program capabilities FS AFull, Process, RootExecution Allow\n",
+                    "program capabilities FS FullAccess, Process\n",
+                    "program capabilities FS FullAccess, Process, RootExecution Allow\n",
                     1,
                 )
                 .replace(

@@ -35,8 +35,8 @@ fn nested_bound_pipe_read_matches_interpreter_and_settles_before_wait() {
     // 80-node invocation profile; the fixture changes only nested use.
     let source = NESTED_READ
         .replacen(
-            "program capabilities FS AFull, Process\n",
-            "program capabilities FS AFull, Process, RootExecution Allow\n",
+            "program capabilities FS FullAccess, Process\n",
+            "program capabilities FS FullAccess, Process, RootExecution Allow\n",
             1,
         )
         .replace("PX10_READY_FILE", ready_text);

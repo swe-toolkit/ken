@@ -79,10 +79,10 @@ fn client(authority: &str) -> String {
 /// back: a job made with one is not a job of the other.
 #[test]
 fn a_client_may_hold_either_authority() {
-    for authority in ["APartial", "AFull"] {
+    for authority in ["ReadOnly", "FullAccess"] {
         check(&client(authority)).unwrap_or_else(|error| panic!("{authority}: {error:?}"));
     }
-    let mixed = client("AFull").replace("(job_in AFull cap", "(job_in APartial cap");
+    let mixed = client("FullAccess").replace("(job_in FullAccess cap", "(job_in ReadOnly cap");
     let error = check(&mixed).expect_err("a job of the wrong authority");
     assert!(
         matches!(

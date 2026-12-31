@@ -316,8 +316,8 @@ fn plus (a : Nat) (b : Nat) : Nat = match a { Zero ↦ b; Suc m ↦ Suc (plus m 
 fn leq (a : Nat) (b : Nat) : Bool =
   match a { Zero ↦ True; Suc x ↦ match b { Zero ↦ False; Suc y ↦ leq x y } }
 fn pick (k : Nat) : Nat → Bool = match k { Zero ↦ λb. True; Suc m ↦ pick m }
-fn act (io : HostIO AFull Nat) (n : Nat) : HostIO AFull Nat = match n { Zero ↦ io; Suc m ↦ act io m }
-fn run (f : Nat → HostIO AFull Nat) (n : Nat) : HostIO AFull Nat = match n { Zero ↦ f n; Suc m ↦ run f m }
+fn act (io : HostIO FullAccess Nat) (n : Nat) : HostIO FullAccess Nat = match n { Zero ↦ io; Suc m ↦ act io m }
+fn run (f : Nat → HostIO FullAccess Nat) (n : Nat) : HostIO FullAccess Nat = match n { Zero ↦ f n; Suc m ↦ run f m }
 fn kind (n : Nat) : Type = match n { Zero ↦ Nat; Suc m ↦ kind m }
 fn kinds (f : Nat → Type) (n : Nat) : Nat = match n { Zero ↦ n; Suc m ↦ kinds f m }
 fn three (c : Nat) (a : Nat) : Nat → Bool = pick (plus a c)
@@ -353,7 +353,7 @@ fn laws (f : (n : Nat) → Equal Nat n n) (n : Nat) : Nat = match n { Zero ↦ n
     }
 
     /// The parameters of the function whose body is written.
-    const PARAMETERS: &str = "(io : HostIO AFull Nat) (n : Nat) (l : Nat → Nat → Bool) \
+    const PARAMETERS: &str = "(io : HostIO FullAccess Nat) (n : Nat) (l : Nat → Nat → Bool) \
          (some : Option (Nat → Nat → Bool))";
 
     /// The written form of the body `text` of a function of [`PARAMETERS`].
@@ -433,7 +433,7 @@ fn laws (f : (n : Nat) → Equal Nat n n) (n : Nat) : Nat = match n { Zero ↦ n
             ("Bool", "keep (pick n) n"),
             ("Bool", "order (λa b. leq a b) n"),
             ("Bool", "leq (plus n n) n"),
-            ("HostIO AFull Nat", "run (act io) n"),
+            ("HostIO FullAccess Nat", "run (act io) n"),
             ("Nat", "kinds kind n"),
             ("Nat", "laws itself n"),
             // Of a parameter only the type is known.

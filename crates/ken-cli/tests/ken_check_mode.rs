@@ -53,10 +53,10 @@ fn notBool2 (b : Bool) : Bool = match b { True |-> False ; False |-> True }
 const IO_KEN_MD: &str = r#"A runnable program.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_program)
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial ExitCode visits [Console] = host_program APartial (print_line "check mode ran main? no.")
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly) : HostIO ReadOnly ExitCode visits [Console] = host_program ReadOnly (print_line "check mode ran main? no.")
 ```
 "#;
 

@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 -- Text made at run time. The first argument's first letter picks the job, and
 -- the answer is written to standard output with nothing added.
@@ -167,18 +167,18 @@ fn selected (arguments : List Bytes) : Bytes =
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match input {
     MkProcessInput arguments _ _ ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError Unit)
         ExitCode
         (host_console
-          AFull
+          FullAccess
           (Result IOError Unit)
           (write ConsoleStream.Stdout (selected arguments)))
-        (λ_. host_pure AFull ExitCode ExitCode.Success)
+        (λ_. host_pure FullAccess ExitCode ExitCode.Success)
   }

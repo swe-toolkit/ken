@@ -86,8 +86,8 @@ fn ac1_native_process_smoke_matches_fresh_interpreter() {
 fn check_ac1_native_process_smoke_matches_fresh_interpreter() {
     let root = tempfile::tempdir().expect("isolated Process root");
     let source = SMOKE.replacen(
-        "program capabilities FS AFull, Process\n",
-        "program capabilities FS AFull, Process, RootExecution Allow\n",
+        "program capabilities FS FullAccess, Process\n",
+        "program capabilities FS FullAccess, Process, RootExecution Allow\n",
         1,
     );
     assert_ne!(source, SMOKE, "the smoke capability header moved");
@@ -594,8 +594,8 @@ fn ac1b_native_failed_spawn_settles_plan_like_interpreter() {
             let missing = root.path().join("no-such-child");
             let source = SMOKE
                 .replacen(
-                    "program capabilities FS AFull, Process\n",
-                    "program capabilities FS AFull, Process, RootExecution Allow\n",
+                    "program capabilities FS FullAccess, Process\n",
+                    "program capabilities FS FullAccess, Process, RootExecution Allow\n",
                     1,
                 )
                 .replace("/bin/true", missing.to_str().expect("UTF-8 missing path"));

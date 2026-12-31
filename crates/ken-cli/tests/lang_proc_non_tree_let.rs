@@ -41,8 +41,8 @@ fn cli(name: &str, subcommand: &str, source: &str) -> Output {
         ));
     }
     let selected = source.replacen(
-        "program capabilities FS APartial\n",
-        &format!("program capabilities FS APartial\n{imports}"),
+        "program capabilities FS ReadOnly\n",
+        &format!("program capabilities FS ReadOnly\n{imports}"),
         1,
     );
     let selected = if selected == source {
@@ -60,10 +60,10 @@ fn cli(name: &str, subcommand: &str, source: &str) -> Output {
 
 fn with_main(declarations: &str) -> String {
     format!(
-        "program capabilities FS APartial\n{declarations}\n\
-         proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)\n\
-           : HostIO APartial ExitCode visits [Console] =\n\
-           host_program APartial (print_line \"b\")\n"
+        "program capabilities FS ReadOnly\n{declarations}\n\
+         proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)\n\
+           : HostIO ReadOnly ExitCode visits [Console] =\n\
+           host_program ReadOnly (print_line \"b\")\n"
     )
 }
 
@@ -86,8 +86,8 @@ fn strict_with_imports(source: &str) -> Result<(), ElabError> {
         .canonicalize()
         .expect("catalog root");
     let imported = source.replacen(
-        "program capabilities FS APartial\n",
-        "program capabilities FS APartial\n\
+        "program capabilities FS ReadOnly\n",
+        "program capabilities FS ReadOnly\n\
          import Capability.Console.Text (IO, print_line)\n\
          import Capability.Process.Exit (host_program)\n",
         1,
@@ -112,12 +112,12 @@ fn assert_result_type_mismatch(name: &str, source: &str) {
 #[test]
 fn performed_non_tree_proc_sequences_before_spliced_caller() {
     // AC-1 R1: the body write and the caller write execute once, in order.
-    let source = "program capabilities FS APartial\n\
+    let source = "program capabilities FS ReadOnly\n\
         proc read : Int visits [Console] =\n\
           let r = write ConsoleStream.Stdout (bytes_encode \"a\") in 1\n\
-        proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)\n\
-          : HostIO APartial ExitCode visits [Console] =\n\
-          let n : Int = read in host_program APartial (print_line \"b\")\n";
+        proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)\n\
+          : HostIO ReadOnly ExitCode visits [Console] =\n\
+          let n : Int = read in host_program ReadOnly (print_line \"b\")\n";
     assert_checks("frame-probe", source);
     let run = cli("frame-probe-run", "run", source);
     assert_eq!(
@@ -131,13 +131,13 @@ fn performed_non_tree_proc_sequences_before_spliced_caller() {
 
 #[test]
 fn two_performed_lets_run_once_each_in_order() {
-    let source = "program capabilities FS APartial\n\
+    let source = "program capabilities FS ReadOnly\n\
         proc pair : Int visits [Console] =\n\
           let r = write ConsoleStream.Stdout (bytes_encode \"a\") in\n\
           let s = write ConsoleStream.Stdout (bytes_encode \"b\") in 1\n\
-        proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)\n\
-          : HostIO APartial ExitCode visits [Console] =\n\
-          let n : Int = pair in host_program APartial (print_line \"c\")\n";
+        proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)\n\
+          : HostIO ReadOnly ExitCode visits [Console] =\n\
+          let n : Int = pair in host_program ReadOnly (print_line \"c\")\n";
     assert_checks("two-lets", source);
     let run = cli("two-lets-run", "run", source);
     assert_eq!(
@@ -198,13 +198,13 @@ fn function_result_outer_let_refuses_but_inner_lambda_sequences() {
 /// on its tree, so the declaration checks and its caller binds Int.
 #[test]
 fn ensured_changed_proc_checks_with_all_ret_post() {
-    let source = r#"program capabilities FS APartial
+    let source = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_program)
 proc one : Int visits [Console] = 1
 proc alias : Int ensures Equal Int result 1 visits [Console] = one
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial ExitCode visits [Console] =
-  let n : Int = alias in host_program APartial (print_line "b")
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly) : HostIO ReadOnly ExitCode visits [Console] =
+  let n : Int = alias in host_program ReadOnly (print_line "b")
 "#;
     let output = cli("ensured-changed-proc", "check", source);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -434,13 +434,13 @@ fn changed_proc_result_splits_preserve_selected_output_and_order() {
     ] {
         for (choice, value) in [("True", "one\n"), ("False", "two\n")] {
             let source = format!(
-                "program capabilities FS APartial\n\
+                "program capabilities FS ReadOnly\n\
                  proc choose (b : Bool) : String visits [Console] =\n\
                    {body}\n\
-                 proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)\n\
-                   : HostIO APartial ExitCode visits [Console] =\n\
+                 proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)\n\
+                   : HostIO ReadOnly ExitCode visits [Console] =\n\
                    let selected : String = choose {choice} in\n\
-                   host_program APartial (print_line selected)\n"
+                   host_program ReadOnly (print_line selected)\n"
             );
             let run = cli(&format!("result-{name}-{choice}"), "run", &source);
             assert_eq!(
@@ -461,13 +461,13 @@ fn changed_proc_result_splits_preserve_selected_output_and_order() {
         ("True", "False", b"two\n".as_slice()),
     ] {
         let source = format!(
-            "program capabilities FS APartial\n\
+            "program capabilities FS ReadOnly\n\
              proc choose2 (b : Bool) (c : Bool) : String visits [Console] =\n\
                if c then \"one\" else \"two\"\n\
-             proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)\n\
-               : HostIO APartial ExitCode visits [Console] =\n\
+             proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)\n\
+               : HostIO ReadOnly ExitCode visits [Console] =\n\
                let selected : String = choose2 {first} {second} in\n\
-               host_program APartial (print_line selected)\n"
+               host_program ReadOnly (print_line selected)\n"
         );
         let run = cli(
             &format!("result-two-param-{first}-{second}"),

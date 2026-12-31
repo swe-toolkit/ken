@@ -14,8 +14,8 @@ const PROGRAM: &str = r#"
 import Capability.System.IO (DirectoryListing, readDirectoryEntries)
 
 proc read_all (dir : DirectoryHandle) (doublings : Nat)
-    : HostIO AFull DirectoryListing visits [FS] =
-  readDirectoryEntries AFull dir doublings
+    : HostIO FullAccess DirectoryListing visits [FS] =
+  readDirectoryEntries FullAccess dir doublings
 
 fn entry (name : Bytes) : DirEntry = DirEntry.MkDirEntry name FileKind.KFile
 

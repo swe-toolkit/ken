@@ -1,39 +1,39 @@
 -- The loop performs its step in the arms of a nested pattern with a later field.
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-fn leave (n : Int) : HostIO AFull ExitCode =
-  host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw n))
+fn leave (n : Int) : HostIO FullAccess ExitCode =
+  host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw n))
 
 proc say
-      (text : Bytes) (m : HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (text : Bytes) (m : HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
     (λ_. m)
 
-proc act (k : Nat) (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
+proc act (k : Nat) (n : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
   match k {
     Zero ↦ say b"s\n" (leave (add_int n (div_int 12 n)));
     Suc j ↦ act j n
   }
 
-proc loop (turns : List UInt8) (n : Int) (step : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [FS, Console] =
+proc loop (turns : List UInt8) (n : Int) (step : Int → HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [FS, Console] =
   match turns {
     Nil ↦ match (match eq_int n 2 { True ↦ Cons (Option Int) (Some Int 5) (Nil (Option Int)); False ↦ Nil (Option Int) }) { Nil ↦ leave 6; Cons (Some v) more ↦ match more { Nil ↦ step v; Cons _ _ ↦ step 9 }; Cons None _ ↦ step 8 };
     Cons _ rest ↦ loop rest n step
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match input {
     MkProcessInput arguments _ _ ↦

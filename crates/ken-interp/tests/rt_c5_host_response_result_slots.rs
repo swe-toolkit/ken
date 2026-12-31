@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use ken_elaborator::capabilities::{Cap, AUTH_FULL};
+use ken_elaborator::capabilities::{Cap, AUTH_FULL_ACCESS};
 use ken_interp::{
     apply, eval, CaptureHost, ClockIds, ConsoleIds, ConsoleStream, CoproductIds, EvalStore,
     EvalVal, FSIds, PosixHost, RunIoError,
@@ -133,7 +133,7 @@ impl Fixture {
     }
 
     fn cap(&self) -> EvalVal {
-        EvalVal::Cap(Cap::mint(AUTH_FULL, "FS"))
+        EvalVal::Cap(Cap::mint(AUTH_FULL_ACCESS, "FS"))
     }
 
     fn acquire_file_tree(&mut self) -> EvalVal {
@@ -212,7 +212,7 @@ impl Fixture {
     }
 
     fn full(&mut self) -> EvalVal {
-        self.ctor("AFull")
+        self.ctor("FullAccess")
     }
 
     fn bytes(bytes: &[u8]) -> EvalVal {
@@ -486,7 +486,7 @@ fn host() -> CaptureHost {
 
 fn acquired_file(f: &mut Fixture, host: &mut CaptureHost) -> EvalVal {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let cap = EvalVal::Cap(PosixHost::new_at(root).mint_fs_cap(AUTH_FULL));
+    let cap = EvalVal::Cap(PosixHost::new_at(root).mint_fs_cap(AUTH_FULL_ACCESS));
     let tree = f.acquire_file_with(cap, b"conformance/fs/fixtures/three-lines.txt");
     let ty = f.ty("Result FileError (Resource ResourceKind.FsHandle)");
     let response = f.capture_first(tree, &ty, host);
@@ -608,7 +608,7 @@ fn fs_resource_error_directory_progress() {
     let mut f = Fixture::new();
     let mut host = host();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let cap = EvalVal::Cap(PosixHost::new_at(root).mint_fs_cap(AUTH_FULL));
+    let cap = EvalVal::Cap(PosixHost::new_at(root).mint_fs_cap(AUTH_FULL_ACCESS));
     let full = f.full();
     let unit = f.eval_expr("Unit");
     let acquire = f.call(
@@ -691,7 +691,7 @@ fn fs_successful_file_token_has_checked_slots() {
     let mut f = Fixture::new();
     let mut host = host();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let cap = EvalVal::Cap(PosixHost::new_at(root).mint_fs_cap(AUTH_FULL));
+    let cap = EvalVal::Cap(PosixHost::new_at(root).mint_fs_cap(AUTH_FULL_ACCESS));
     let tree = f.acquire_file_with(cap, b"conformance/fs/fixtures/three-lines.txt");
     let ty = f.ty("Result FileError (Resource ResourceKind.FsHandle)");
     let response = f.capture_first(tree, &ty, &mut host);

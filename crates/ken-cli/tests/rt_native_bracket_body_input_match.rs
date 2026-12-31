@@ -27,7 +27,7 @@ const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"
 
 /// `HELPERS` and `ACTION` are replaced by each row. `ACTION` is the bracket
 /// itself, so a body is written in the bracket's own closure.
-const PROGRAM: &str = r#"program capabilities FS AFull, RootExecution Allow
+const PROGRAM: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -41,36 +41,36 @@ const Body : Type = ResourceBodyResult Unit Unit
 
 const Bracket : Type = Result ResourceError (ResourceBracketResult Unit Unit)
 
-const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+const passed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk Unit Unit MkUnit)
 
-const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+const failed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyErr Unit Unit MkUnit)
 
 fn t (text : String) : Bytes = bytes_encode text
 
-proc say (text : Bytes) (next : HostIO AFull Body) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull (Result IOError Unit) Body
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text)) (λ_. next)
+proc say (text : Bytes) (next : HostIO FullAccess Body) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess (Result IOError Unit) Body
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text)) (λ_. next)
 
 HELPERS
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
-      host_bind AFull Bracket ExitCode
+      host_bind FullAccess Bracket ExitCode
         (ACTION)
         (λobserved.
           match observed {
-            Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
-            Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (19 : UInt8));
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (20 : UInt8))
+            Ok (ResourceBracketOk _) ↦ host_pure FullAccess ExitCode ExitCode.Success;
+            Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (19 : UInt8));
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (20 : UInt8))
           })
   }
 "#;
 
 /// Runs a bracket inside another's body and continues with `z`.
-const THEN_Z: &str = r#"proc then_z (action : HostIO AFull Bracket) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Bracket Body action
+const THEN_Z: &str = r#"proc then_z (action : HostIO FullAccess Bracket) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Bracket Body action
     (λobserved. match observed { Ok (ResourceBracketOk _) ↦ say (t "z") passed; Ok _ ↦ failed; Err _ ↦ failed })"#;
 
 /// The body reads nothing but the input's constructor.
@@ -81,7 +81,7 @@ const FAIL_AFTER_WRITE: &str = r#"match input { MkProcessInput args _ _ ↦
     match args { Nil ↦ say (t "n") passed; Cons _ _ ↦ say (t "y") failed } }"#;
 
 fn bracket(body: &str) -> String {
-    format!("withBuffer AFull Unit Unit (8 : Int) (λ_. {body})")
+    format!("withBuffer FullAccess Unit Unit (8 : Int) (λ_. {body})")
 }
 
 /// A match on the argument list, with one body per constructor.
@@ -170,8 +170,8 @@ fn an_arm_that_writes_agrees() {
 fn a_write_spelled_out_in_the_arm_agrees() {
     body_agrees(
         r#"match input { MkProcessInput _ _ _ ↦
-          host_bind AFull (Result IOError Unit) Body
-            (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (t "y"))) (λ_. passed) }"#,
+          host_bind FullAccess (Result IOError Unit) Body
+            (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (t "y"))) (λ_. passed) }"#,
         [(0, "y"), (0, "y")],
     );
 }
@@ -187,10 +187,10 @@ fn a_match_on_the_argument_list_agrees() {
 
 #[test]
 fn a_branch_on_an_argument_length_agrees() {
-    let helpers = r#"proc stage (size : Int) : HostIO AFull Body visits [FS, Console] =
+    let helpers = r#"proc stage (size : Int) : HostIO FullAccess Body visits [FS, Console] =
   match eq_int size (0 : Int) { True ↦ passed; False ↦ say (t "y") passed }
 
-proc sized (input : ProcessInput) : HostIO AFull Body visits [FS, Console] =
+proc sized (input : ProcessInput) : HostIO FullAccess Body visits [FS, Console] =
   match input { MkProcessInput args _ _ ↦ match args { Nil ↦ stage (0 : Int); Cons a _ ↦ stage (bytes_length a) } }"#;
     agrees(
         &program(helpers, &bracket("sized input")),
@@ -201,8 +201,8 @@ proc sized (input : ProcessInput) : HostIO AFull Body visits [FS, Console] =
 /// This is the program that died with "malformed borrowed process input".
 #[test]
 fn an_argument_list_captured_by_the_body_agrees() {
-    let helpers = r#"proc hold (o : List Bytes) : HostIO AFull Bracket visits [FS, Console] =
-  withBuffer AFull Unit Unit (8 : Int) (λ_. match o { Nil ↦ say (t "n") passed; Cons _ _ ↦ say (t "y") passed })"#;
+    let helpers = r#"proc hold (o : List Bytes) : HostIO FullAccess Bracket visits [FS, Console] =
+  withBuffer FullAccess Unit Unit (8 : Int) (λ_. match o { Nil ↦ say (t "n") passed; Cons _ _ ↦ say (t "y") passed })"#;
     agrees(
         &program(
             helpers,
@@ -223,8 +223,8 @@ fn an_arm_that_writes_the_argument_agrees() {
 /// The action is chosen outside the bracket and run as its body.
 #[test]
 fn a_captured_action_run_as_the_body_agrees() {
-    let helpers = r#"proc hold (action : HostIO AFull Body) : HostIO AFull Bracket visits [FS, Console] =
-  withBuffer AFull Unit Unit (8 : Int) (λ_. action)"#;
+    let helpers = r#"proc hold (action : HostIO FullAccess Body) : HostIO FullAccess Bracket visits [FS, Console] =
+  withBuffer FullAccess Unit Unit (8 : Int) (λ_. action)"#;
     agrees(
         &program(helpers, &format!("hold ({MATCH_AND_WRITE})")),
         [(0, "y"), (0, "y")],
@@ -262,8 +262,8 @@ fn an_input_read_again_by_a_writing_arm_agrees() {
 
 #[test]
 fn a_match_inside_a_nested_bracket_agrees() {
-    let helpers = r#"proc nested (action : HostIO AFull Bracket) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Bracket Body action
+    let helpers = r#"proc nested (action : HostIO FullAccess Bracket) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Bracket Body action
     (λobserved. match observed { Ok (ResourceBracketOk _) ↦ passed; Ok _ ↦ failed; Err _ ↦ failed })"#;
     let body = format!("nested ({})", bracket(MATCH_AND_WRITE));
     agrees(&program(helpers, &bracket(&body)), [(0, "y"), (0, "y")]);
@@ -275,7 +275,7 @@ fn a_match_in_each_of_two_brackets_in_turn_agrees() {
     agrees(
         &program(
             "",
-            &format!("host_bind AFull Bracket Bracket ({one}) (λ_. {one})"),
+            &format!("host_bind FullAccess Bracket Bracket ({one}) (λ_. {one})"),
         ),
         [(0, "yy"), (0, "yy")],
     );
@@ -310,29 +310,29 @@ fn an_argument_match_around_a_followed_bracket_agrees() {
 /// bracket is not `main`.
 #[test]
 fn a_bracket_and_a_write_on_every_turn_agree() {
-    let turns = r#"proc finish (text : Bytes) (code : ExitCode) : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull (Result IOError Unit) ExitCode
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text)) (λ_. host_pure AFull ExitCode code)
+    let turns = r#"proc finish (text : Bytes) (code : ExitCode) : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result IOError Unit) ExitCode
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text)) (λ_. host_pure FullAccess ExitCode code)
 
-proc turns (left : List UInt8) (input : ProcessInput) : HostIO AFull ExitCode visits [FS, Console] =
+proc turns (left : List UInt8) (input : ProcessInput) : HostIO FullAccess ExitCode visits [FS, Console] =
   match left {
     Nil ↦ finish (t "e") (ExitCode.Failure (7 : UInt8));
     Cons _ rest ↦
-      host_bind AFull Bracket ExitCode
+      host_bind FullAccess Bracket ExitCode
         (ACTION)
         (λobserved.
           match observed {
             Ok (ResourceBracketOk _) ↦
-              host_bind AFull (Result IOError Unit) ExitCode
-                (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (t "w")))
+              host_bind FullAccess (Result IOError Unit) ExitCode
+                (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (t "w")))
                 (λ_. turns rest input);
             Ok _ ↦ finish (t "x") (ExitCode.Failure (7 : UInt8));
             Err _ ↦ finish (t "y") (ExitCode.Failure (7 : UInt8))
           })
   }
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   turns (bytes_to_list b"123") input
 "#;
     let inner = format!("then_z ({})", bracket("passed"));
@@ -370,7 +370,7 @@ fn a_match_around_the_bracket_agrees() {
 
 #[test]
 fn a_match_that_picks_a_number_agrees() {
-    let helpers = r#"proc pick (n : Int) : HostIO AFull Body visits [FS, Console] =
+    let helpers = r#"proc pick (n : Int) : HostIO FullAccess Body visits [FS, Console] =
   match eq_int n (0 : Int) { True ↦ passed; False ↦ say (t "y") passed }"#;
     let body = "pick (match input { MkProcessInput args _ _ ↦ match args { Nil ↦ (0 : Int); Cons _ _ ↦ (1 : Int) } })";
     agrees(&program(helpers, &bracket(body)), [(0, ""), (0, "y")]);
@@ -378,8 +378,8 @@ fn a_match_that_picks_a_number_agrees() {
 
 #[test]
 fn a_match_on_a_captured_option_agrees() {
-    let helpers = r#"proc hold (o : Option Int) : HostIO AFull Bracket visits [FS, Console] =
-  withBuffer AFull Unit Unit (8 : Int) (λ_. match o { None ↦ say (t "n") passed; Some _ ↦ say (t "y") passed })"#;
+    let helpers = r#"proc hold (o : Option Int) : HostIO FullAccess Bracket visits [FS, Console] =
+  withBuffer FullAccess Unit Unit (8 : Int) (λ_. match o { None ↦ say (t "n") passed; Some _ ↦ say (t "y") passed })"#;
     let action = "hold (match input { MkProcessInput args _ _ ↦ match args { Nil ↦ None Int; Cons _ _ ↦ Some Int (1 : Int) } })";
     agrees(&program(helpers, action), [(0, "n"), (0, "y")]);
 }

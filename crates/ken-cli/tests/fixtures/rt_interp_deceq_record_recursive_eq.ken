@@ -1,4 +1,4 @@
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 import Capability.Console.Text (write)
 
@@ -9,18 +9,18 @@ import Core.Classes.LawfulClasses (DecEq, IsTrue)
 import Data.Vector.Vector (Fin, FSuc, FZero)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stdout (answer (Suc (Suc Zero)))))
-    (λwritten. host_pure APartial ExitCode ExitCode.Success)
+    (λwritten. host_pure ReadOnly ExitCode ExitCode.Success)
 
 fn answer (n : Nat) : Bytes =
   match n {

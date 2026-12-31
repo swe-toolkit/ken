@@ -3189,8 +3189,8 @@ mod primitive_type_cast_tests {
     fn checked_opaque_former_application_is_bounded_by_its_pi_arity() {
         let env = ken_elaborator::ElabEnv::new().expect("checked prelude");
         let cap_id = env.globals["Cap"];
-        let full_id = env.globals["AFull"];
-        let partial_id = env.globals["APartial"];
+        let full_id = env.globals["FullAccess"];
+        let partial_id = env.globals["ReadOnly"];
         let cap = Term::const_(cap_id, vec![]);
         let full = Term::constructor(full_id, vec![]);
         let partial = Term::constructor(partial_id, vec![]);
@@ -5187,9 +5187,9 @@ impl PosixHost {
                 device: metadata.identity.device,
                 inode: metadata.identity.inode,
             };
-            let rights = if authority == capabilities::AUTH_FULL {
+            let rights = if authority == capabilities::AUTH_FULL_ACCESS {
                 capabilities::RightSet::ALL
-            } else if authority == capabilities::AUTH_PARTIAL {
+            } else if authority == capabilities::AUTH_READ_ONLY {
                 capabilities::RightSet::READ
                     .union(capabilities::RightSet::ENUMERATE)
                     .union(capabilities::RightSet::METADATA)
@@ -6127,9 +6127,9 @@ impl CaptureHost {
         self.mint_scoped_fs_cap(
             authority,
             b"",
-            if authority == capabilities::AUTH_FULL {
+            if authority == capabilities::AUTH_FULL_ACCESS {
                 capabilities::RightSet::ALL
-            } else if authority == capabilities::AUTH_PARTIAL {
+            } else if authority == capabilities::AUTH_READ_ONLY {
                 capabilities::RightSet::READ
                     .union(capabilities::RightSet::ENUMERATE)
                     .union(capabilities::RightSet::METADATA)
@@ -7287,8 +7287,8 @@ impl FSIds {
 }
 
 /// The authority a `read_bytes` sink demands (`62 §3.1`'s sink-sufficiency
-/// check). `AUTH_PARTIAL` ("restricted, e.g. read-only, single dir") is the
-/// least authority that authorizes a read; `AUTH_NONE` never suffices.
+/// check). `AUTH_READ_ONLY` ("restricted, e.g. read-only, single dir") is the
+/// least authority that authorizes a read; `AUTH_NO_ACCESS` never suffices.
 /// Runtime capability gate (FS-driver-build D3, `FS-driver.md` D3, AC3's
 /// runtime arm). Load-bearing — R2 flips on this returning `false`; a
 /// no-op always-true `authorizes` is ambient authority and fails AC3.
@@ -11162,7 +11162,7 @@ mod px0_target_classification_tests {
         let mut host = PosixHost::new();
         let handle = 0;
         assert_unsupported(host.mint_scoped_fs_cap(
-            capabilities::AUTH_FULL,
+            capabilities::AUTH_FULL_ACCESS,
             b".",
             capabilities::RightSet::ALL,
             capabilities::SymlinkPolicy::NoFollow,
@@ -12023,7 +12023,7 @@ mod px5b_effect_observation_tests {
         let mut capabilities = ken_host::CapabilityTableV1::default();
         let token = capabilities.insert(ken_host::CapabilityGrantV1::mint_root(
             ken_host::program_caps_fs_trace_identity_v1(),
-            ken_host::Cap::mint(ken_host::AUTH_PARTIAL, "FS"),
+            ken_host::Cap::mint(ken_host::AUTH_READ_ONLY, "FS"),
             &mut revocation,
         ));
         assert!(capabilities
@@ -12117,7 +12117,7 @@ mod px5b_effect_observation_tests {
         let mut revocation = ken_host::RevocationDomain::default();
         let grant = ken_host::CapabilityGrantV1::mint_root(
             ken_host::program_caps_fs_trace_identity_v1(),
-            ken_host::Cap::mint(ken_host::AUTH_FULL, "FS").with_declared_process_grant(),
+            ken_host::Cap::mint(ken_host::AUTH_FULL_ACCESS, "FS").with_declared_process_grant(),
             &mut revocation,
         );
         let mut capabilities = ken_host::CapabilityTableV1::default();
@@ -12267,7 +12267,7 @@ mod px5b_effect_observation_tests {
                 )
             };
             let niceness = || ken_host::niceness_v1().unwrap().get();
-            let full = || ken_host::Cap::mint(ken_host::AUTH_FULL, "FS");
+            let full = || ken_host::Cap::mint(ken_host::AUTH_FULL_ACCESS, "FS");
             let before = niceness();
             let denied = change(full());
             assert_eq!(niceness(), before);
@@ -12357,7 +12357,7 @@ mod px5b_effect_observation_tests {
         let root = rt_parity_root("one-node");
         std::fs::write(root.join("f"), b"x").unwrap();
         let mut host = PosixHost::new_at(&root);
-        let capability = EvalVal::Cap(host.mint_fs_cap(capabilities::AUTH_FULL));
+        let capability = EvalVal::Cap(host.mint_fs_cap(capabilities::AUTH_FULL_ACCESS));
         let mut resources = ken_host::ResourceTableV1::default();
         let mut revocation = ken_host::RevocationDomain::default();
         for turn in 1..=20_000 {
@@ -12407,8 +12407,8 @@ mod px5b_effect_observation_tests {
         }
         let contents = |name: &str| std::fs::read(root.join(name)).unwrap();
         let mut host = PosixHost::new_at(&root);
-        let revoked = host.mint_fs_cap(capabilities::AUTH_FULL);
-        let other = host.mint_fs_cap(capabilities::AUTH_FULL);
+        let revoked = host.mint_fs_cap(capabilities::AUTH_FULL_ACCESS);
+        let other = host.mint_fs_cap(capabilities::AUTH_FULL_ACCESS);
         assert_eq!(revoked, other, "the control requires equal contents");
         let mut resources = ken_host::ResourceTableV1::default();
         let mut revocation = ken_host::RevocationDomain::default();
@@ -12645,7 +12645,7 @@ mod px5b_effect_observation_tests {
         std::fs::write(root.join("source"), b"abcd").unwrap();
         std::fs::write(root.join("target"), b"unchanged").unwrap();
         let mut host = PosixHost::new_at(&root);
-        let capability = EvalVal::Cap(host.mint_fs_cap(capabilities::AUTH_FULL));
+        let capability = EvalVal::Cap(host.mint_fs_cap(capabilities::AUTH_FULL_ACCESS));
         let mut resources = ken_host::ResourceTableV1::default();
         let mut revocation = ken_host::RevocationDomain::default();
         let read_mode = make_ctor(fs.resource_read_id, vec![], &mut store);
@@ -13097,7 +13097,7 @@ mod px5b_effect_observation_tests {
         let root = rt_parity_root("short-read");
         std::fs::write(root.join("short"), b"x").unwrap();
         let mut host = PosixHost::new_at(&root);
-        let capability = EvalVal::Cap(host.mint_fs_cap(capabilities::AUTH_PARTIAL));
+        let capability = EvalVal::Cap(host.mint_fs_cap(capabilities::AUTH_READ_ONLY));
         let mut resources = ken_host::ResourceTableV1::default();
         let mut revocation = ken_host::RevocationDomain::default();
         let read_mode = make_ctor(fs.resource_read_id, vec![], &mut store);
@@ -13207,7 +13207,7 @@ mod px5b_effect_observation_tests {
         let root = rt_parity_root("budget-eff-capped-full-read");
         std::fs::write(root.join("source"), b"abcdefgh").unwrap();
         let mut host = PosixHost::new_at(&root);
-        let capability = EvalVal::Cap(host.mint_fs_cap(capabilities::AUTH_PARTIAL));
+        let capability = EvalVal::Cap(host.mint_fs_cap(capabilities::AUTH_READ_ONLY));
         let mut resources = ken_host::ResourceTableV1::default();
         let mut revocation = ken_host::RevocationDomain::default();
         let read_mode = make_ctor(fs.resource_read_id, vec![], &mut store);
@@ -13313,7 +13313,7 @@ mod px5b_effect_observation_tests {
         // the capped-full test above.
         std::fs::write(root.join("source"), b"ab").unwrap();
         let mut host = PosixHost::new_at(&root);
-        let capability = EvalVal::Cap(host.mint_fs_cap(capabilities::AUTH_PARTIAL));
+        let capability = EvalVal::Cap(host.mint_fs_cap(capabilities::AUTH_READ_ONLY));
         let mut resources = ken_host::ResourceTableV1::default();
         let mut revocation = ken_host::RevocationDomain::default();
         let read_mode = make_ctor(fs.resource_read_id, vec![], &mut store);
@@ -13399,7 +13399,7 @@ mod px5b_effect_observation_tests {
         std::fs::write(root.join("source"), b"abcdefgh").unwrap();
         std::fs::write(root.join("target"), Vec::new()).unwrap();
         let mut host = PosixHost::new_at(&root);
-        let capability = EvalVal::Cap(host.mint_fs_cap(capabilities::AUTH_FULL));
+        let capability = EvalVal::Cap(host.mint_fs_cap(capabilities::AUTH_FULL_ACCESS));
         let mut resources = ken_host::ResourceTableV1::default();
         let mut revocation = ken_host::RevocationDomain::default();
         let read_mode = make_ctor(fs.resource_read_id, vec![], &mut store);
@@ -13519,7 +13519,7 @@ mod px5b_effect_observation_tests {
         std::fs::write(root.join("source"), b"abcdefgh").unwrap();
         std::fs::write(root.join("target"), Vec::new()).unwrap();
         let mut host = PosixHost::new_at(&root);
-        let capability = EvalVal::Cap(host.mint_fs_cap(capabilities::AUTH_FULL));
+        let capability = EvalVal::Cap(host.mint_fs_cap(capabilities::AUTH_FULL_ACCESS));
         let mut resources = ken_host::ResourceTableV1::default();
         let mut revocation = ken_host::RevocationDomain::default();
         let read_mode = make_ctor(fs.resource_read_id, vec![], &mut store);
@@ -13659,8 +13659,8 @@ mod px5b_effect_observation_tests {
         std::fs::write(root.join("source"), b"abcd").unwrap();
         std::fs::write(root.join("target"), Vec::new()).unwrap();
         let mut host = PosixHost::new_at(&root);
-        let read_cap = EvalVal::Cap(host.mint_fs_cap(capabilities::AUTH_PARTIAL));
-        let full_cap = EvalVal::Cap(host.mint_fs_cap(capabilities::AUTH_FULL));
+        let read_cap = EvalVal::Cap(host.mint_fs_cap(capabilities::AUTH_READ_ONLY));
+        let full_cap = EvalVal::Cap(host.mint_fs_cap(capabilities::AUTH_FULL_ACCESS));
         let mut resources = ken_host::ResourceTableV1::default();
         let mut revocation = ken_host::RevocationDomain::default();
         test(
@@ -14001,7 +14001,7 @@ mod px5b_effect_observation_tests {
     fn actual_raw_requests_survive_descriptor_collision() {
         let mut host = CaptureHost::new(Vec::new());
         host.insert_file(b"dir/x".to_vec(), b"payload".to_vec());
-        let cap = EvalVal::Cap(host.mint_fs_cap(capabilities::AUTH_PARTIAL));
+        let cap = EvalVal::Cap(host.mint_fs_cap(capabilities::AUTH_READ_ONLY));
         let mut recorder = EffectTraceRecorder::default();
 
         dispatch_read(b"dir/./x", cap.clone(), &mut host, Some(&mut recorder))
@@ -14074,8 +14074,8 @@ mod px5b_effect_observation_tests {
         let mut observed = CaptureHost::new(Vec::new());
         plain.insert_file(b"dir/x".to_vec(), b"payload".to_vec());
         observed.insert_file(b"dir/x".to_vec(), b"payload".to_vec());
-        let plain_cap = EvalVal::Cap(plain.mint_fs_cap(capabilities::AUTH_PARTIAL));
-        let observed_cap = EvalVal::Cap(observed.mint_fs_cap(capabilities::AUTH_PARTIAL));
+        let plain_cap = EvalVal::Cap(plain.mint_fs_cap(capabilities::AUTH_READ_ONLY));
+        let observed_cap = EvalVal::Cap(observed.mint_fs_cap(capabilities::AUTH_READ_ONLY));
         let mut recorder = EffectTraceRecorder::default();
 
         let plain_result = dispatch_read(b"dir/./x", plain_cap, &mut plain, None);
@@ -14553,7 +14553,7 @@ mod px5b_effect_observation_tests {
         let root = rt_parity_root("shared-table");
         std::fs::write(root.join("source"), b"abcd").unwrap();
         let mut host = PosixHost::new_at(&root);
-        let capability = EvalVal::Cap(host.mint_fs_cap(capabilities::AUTH_PARTIAL));
+        let capability = EvalVal::Cap(host.mint_fs_cap(capabilities::AUTH_READ_ONLY));
         let mut resources = ken_host::ResourceTableV1::default();
         let mut revocation = ken_host::RevocationDomain::default();
         let read_mode = make_ctor(fs.resource_read_id, vec![], &mut store);
@@ -14899,7 +14899,7 @@ mod trailing_slash_directory_leaf_tests {
             let mut capabilities = ken_host::CapabilityTableV1::default();
             let token = capabilities.insert(ken_host::CapabilityGrantV1::mint_root(
                 ken_host::program_caps_fs_trace_identity_v1(),
-                host.mint_fs_cap(capabilities::AUTH_FULL),
+                host.mint_fs_cap(capabilities::AUTH_FULL_ACCESS),
                 &mut revocation,
             ));
             Self {
@@ -14997,7 +14997,7 @@ mod trailing_slash_directory_leaf_tests {
             let capability = lane
                 .host
                 .mint_scoped_fs_cap(
-                    capabilities::AUTH_FULL,
+                    capabilities::AUTH_FULL_ACCESS,
                     b".",
                     capabilities::RightSet::METADATA,
                     policy,
@@ -15048,7 +15048,7 @@ mod trailing_slash_directory_leaf_tests {
             let capability = lane
                 .host
                 .mint_scoped_fs_cap(
-                    capabilities::AUTH_FULL,
+                    capabilities::AUTH_FULL_ACCESS,
                     b".",
                     capabilities::RightSet::METADATA,
                     policy,

@@ -51,14 +51,14 @@ fn roots() -> [std::path::PathBuf; 1] {
 
 fn program(payload: &str) -> String {
     format!(
-        "program capabilities FS AFull
+        "program capabilities FS FullAccess
 import Capability.Process.Exit (host_pure)
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match input {{
     MkProcessInput arguments _environment _cwd |-> match arguments {{
-      Nil |-> host_pure AFull ExitCode ExitCode.Success;
-      Cons argv0 _rest |-> host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw ({payload})))
+      Nil |-> host_pure FullAccess ExitCode ExitCode.Success;
+      Cons argv0 _rest |-> host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw ({payload})))
     }}
   }}
 "

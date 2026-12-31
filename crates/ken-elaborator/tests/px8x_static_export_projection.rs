@@ -18,14 +18,14 @@ import Capability.System.Resource
   (ResourceBodyResult, ResourceBodyOk, ResourceBracketResult, withBuffer)
 import Capability.Process.Exit (host_pure)
 fn px8v_buffer_body (_resource : BufferHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) =
-  host_pure AFull (ResourceBodyResult Unit Unit)
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) =
+  host_pure FullAccess (ResourceBodyResult Unit Unit)
     (ResourceBodyOk Unit Unit MkUnit)
 
 proc px8v_buffer_only (capacity : Int)
-  : HostIO AFull (Result ResourceError (ResourceBracketResult Unit Unit))
+  : HostIO FullAccess (Result ResourceError (ResourceBracketResult Unit Unit))
     visits [FS, BufferAllocate, ResourceRelease] =
-  withBuffer AFull Unit Unit capacity px8v_buffer_body
+  withBuffer FullAccess Unit Unit capacity px8v_buffer_body
 "#;
 
 fn real_buffer_export() -> BehavioralExport {

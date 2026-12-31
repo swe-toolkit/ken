@@ -50,7 +50,7 @@ is kept beside the state and gives the block count at the end.
 
 Options may be clustered (`-rs`), may come after the files, and may repeat; the
 last one chooses the algorithm, as in GNU. The entrypoint declares `program
-capabilities FS APartial "/" FollowWithinScope`, so it can read any file that
+capabilities FS ReadOnly "/" FollowWithinScope`, so it can read any file that
 its user can read and cannot write one, and it follows every symbolic link.
 `RootExecution Allow` lets root run it. It uses the interpreter and makes no
 native parity claim.

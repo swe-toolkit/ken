@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 import Capability.Process.Exit (host_pure)
 fn code (n : Nat) : UInt8 =
   match n {
@@ -26,6 +26,6 @@ fn bumpm (update : M -> M) (kids : List M) : List M =
   }
 fn lastl (ks : List M) : Nat = match ks { Nil |-> Zero; Cons k rest |-> match rest { Nil |-> f0 k; Cons _j _more |-> lastl rest } }
 fn f (m : M) : Nat = match m { Leaf n |-> lastl (bumpm (\x. Wrap x) (Cons M (Leaf n) (Cons M (Leaf n) (Nil M)))); Wrap u |-> Suc (f u); Node a _ks |-> f a }
-proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
-  host_pure AFull ExitCode (ExitCode.Failure (code (f (Wrap (Node (Leaf Zero) (Nil M))))))
+proc main (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
+  host_pure FullAccess ExitCode (ExitCode.Failure (code (f (Wrap (Node (Leaf Zero) (Nil M))))))

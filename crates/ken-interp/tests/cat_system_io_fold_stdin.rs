@@ -19,19 +19,19 @@ import Capability.Process.Exit (host_bind, host_pure)
 fn joined (seen : Bytes) (chunk : Bytes) : Bytes =
   bytes_concat seen (bytes_concat chunk b".")
 
-proc fold_all : HostIO AFull (FileFold Bytes) visits [Console] =
-  foldStdin AFull Bytes b"" joined
+proc fold_all : HostIO FullAccess (FileFold Bytes) visits [Console] =
+  foldStdin FullAccess Bytes b"" joined
 
-proc one_turn (seen : Bytes) : HostIO AFull (Turn Bytes Bytes) visits [Console] =
-  host_bind AFull InputChunk (Turn Bytes Bytes) (readStdinChunk AFull)
-    (\chunk. host_pure AFull (Turn Bytes Bytes) (match chunk {
+proc one_turn (seen : Bytes) : HostIO FullAccess (Turn Bytes Bytes) visits [Console] =
+  host_bind FullAccess InputChunk (Turn Bytes Bytes) (readStdinChunk FullAccess)
+    (\chunk. host_pure FullAccess (Turn Bytes Bytes) (match chunk {
       InputEnd |-> Done Bytes Bytes seen;
       InputFailed _ |-> Done Bytes Bytes seen;
       InputOctets octets |-> Again Bytes Bytes (joined seen octets)
     }))
 
-proc four_turns : HostIO AFull (Turn Bytes Bytes) visits [Console] =
-  repeat_turns AFull Bytes Bytes one_turn (Suc (Suc Zero)) b""
+proc four_turns : HostIO FullAccess (Turn Bytes Bytes) visits [Console] =
+  repeat_turns FullAccess Bytes Bytes one_turn (Suc (Suc Zero)) b""
 
 fn chunk (octets : Bytes) : Result IOError ReadResult =
   Ok IOError ReadResult (ReadResult.Chunk octets)

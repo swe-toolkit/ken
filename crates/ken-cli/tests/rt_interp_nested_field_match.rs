@@ -15,7 +15,7 @@ const LIMIT: Duration = Duration::from_secs(60);
 
 const RESOURCE_PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":64},"invocation":{"nodes":4096,"words":16384,"data_bytes":65536,"native_int_limbs":4096},"persistent":{"nodes":4096,"words":16384,"data_bytes":65536,"native_int_limbs":4096}}"#;
 
-const PROGRAM: &str = r#"program capabilities FS APartial
+const PROGRAM: &str = r#"program capabilities FS ReadOnly
 
 import Capability.Process.Exit (host_pure)
 
@@ -103,20 +103,20 @@ fn answer (row : Int) (n : Int) : Int =
 -- The first argument's length is the row, and the second's is one more than
 -- the number at the end of the tree.
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [FS] =
   match input {
     MkProcessInput arguments _ _ ↦
       match arguments {
-        Nil ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+        Nil ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 3);
         Cons row rest ↦
           match rest {
-            Nil ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+            Nil ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 3);
             Cons number _ ↦
               match eq_int (answer (bytes_length row) (sub_int (bytes_length number) 1)) 7 {
-                True ↦ host_pure APartial ExitCode ExitCode.Success;
-                False ↦ host_pure APartial ExitCode (ExitCode.Failure 5)
+                True ↦ host_pure ReadOnly ExitCode ExitCode.Success;
+                False ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 5)
               }
           }
       }

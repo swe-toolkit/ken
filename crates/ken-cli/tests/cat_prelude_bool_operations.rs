@@ -17,7 +17,7 @@ const LIMIT: Duration = Duration::from_secs(120);
 
 const RESOURCE_PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":64},"invocation":{"nodes":4096,"words":16384,"data_bytes":65536,"native_int_limbs":4096},"persistent":{"nodes":4096,"words":16384,"data_bytes":65536,"native_int_limbs":4096}}"#;
 
-const HEADER: &str = "program capabilities FS APartial
+const HEADER: &str = "program capabilities FS ReadOnly
 
 import Capability.Process.Exit (host_pure)
 ";
@@ -40,18 +40,18 @@ fn bit (b : Bool) : Int = match b { True ↦ 1; False ↦ 0 }
 
 /// `main` calls `row` with the length of its first argument.
 const MAIN: &str = "
-proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [FS] =
   match input {
     MkProcessInput arguments _ _ ↦
       match arguments {
-        Nil ↦ host_pure APartial ExitCode (ExitCode.Failure 255);
+        Nil ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 255);
         Cons first _ ↦
           let wrong = row (bytes_length first)
           in
             match eq_int wrong 0 {
-              True ↦ host_pure APartial ExitCode ExitCode.Success;
-              False ↦ host_pure APartial ExitCode (ExitCode.Failure (int_to_uint8_raw wrong))
+              True ↦ host_pure ReadOnly ExitCode ExitCode.Success;
+              False ↦ host_pure ReadOnly ExitCode (ExitCode.Failure (int_to_uint8_raw wrong))
             }
       }
   }

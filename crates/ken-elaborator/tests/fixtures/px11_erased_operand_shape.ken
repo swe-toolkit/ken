@@ -1,4 +1,4 @@
-program capabilities FS AFull, Net Unix, RootExecution Allow
+program capabilities FS FullAccess, Net Unix, RootExecution Allow
 
 import Capability.Net.Stream
   (SocketAddress, socket_unix_path, with_socket_listener, with_socket_accept,
@@ -17,165 +17,165 @@ import Capability.System.Resource
   (ResourceBodyResult, ResourceBodyOk, ResourceBodyErr, ResourceBracketResult,
     withBuffer, withResource)
 
-const passed : HostIO AFull (ResourceBodyResult Unit Unit) =
-  host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
+const passed : HostIO FullAccess (ResourceBodyResult Unit Unit) =
+  host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
 
-const failed : HostIO AFull (ResourceBodyResult Unit Unit) =
-  host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+const failed : HostIO FullAccess (ResourceBodyResult Unit Unit) =
+  host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
 
 proc tune (stream : Resource ResourceKind.SocketStream)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [Net] =
-  host_bind AFull (Result ResourceError Unit) (ResourceBodyResult Unit Unit)
-    (set_stream_option AFull stream NoDelay True)
+  host_bind FullAccess (Result ResourceError Unit) (ResourceBodyResult Unit Unit)
+    (set_stream_option FullAccess stream NoDelay True)
     (λset. match set {
       Err _ ↦ failed;
-      Ok _ ↦ host_bind AFull (Result ResourceError Bool) (ResourceBodyResult Unit Unit)
-        (stream_option AFull stream KeepAlive)
+      Ok _ ↦ host_bind FullAccess (Result ResourceError Bool) (ResourceBodyResult Unit Unit)
+        (stream_option FullAccess stream KeepAlive)
         (λread. match read { Err _ ↦ failed; Ok _ ↦ passed })
     })
 
 proc transfer (buffer : BufferHandle) (span : BufferSpan)
     (stream : Resource ResourceKind.SocketStream)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [Net] =
-  host_bind AFull (Result ResourceError WriteProgress) (ResourceBodyResult Unit Unit)
-    (send_socket AFull stream buffer span)
+  host_bind FullAccess (Result ResourceError WriteProgress) (ResourceBodyResult Unit Unit)
+    (send_socket FullAccess stream buffer span)
     (λsent. match sent {
       Err _ ↦ failed;
-      Ok _ ↦ host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
-        (receive_socket AFull stream buffer (MkBufferWindow (0 : Int) (1 : Int)))
+      Ok _ ↦ host_bind FullAccess (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
+        (receive_socket FullAccess stream buffer (MkBufferWindow (0 : Int) (1 : Int)))
         (λreceived. match received {
           Err _ ↦ failed;
-          Ok _ ↦ host_bind AFull (Result ResourceError Unit) (ResourceBodyResult Unit Unit)
-            (shutdown_socket AFull stream ShutdownWrite)
+          Ok _ ↦ host_bind FullAccess (Result ResourceError Unit) (ResourceBodyResult Unit Unit)
+            (shutdown_socket FullAccess stream ShutdownWrite)
             (λstopped. match stopped { Err _ ↦ failed; Ok _ ↦ tune stream })
         })
     })
 
 fn settle (_result : Result ResourceError (ResourceBracketResult Unit Unit))
-    : HostIO AFull (ResourceBodyResult Unit Unit) = passed
+    : HostIO FullAccess (ResourceBodyResult Unit Unit) = passed
 
 proc listener_body (buffer : BufferHandle) (span : BufferSpan)
     (listener : Resource ResourceKind.SocketListener)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [Net] =
-  host_bind AFull (Result ResourceError SocketAddress) (ResourceBodyResult Unit Unit)
-    (socket_local_address AFull (ListeningSocket listener))
+  host_bind FullAccess (Result ResourceError SocketAddress) (ResourceBodyResult Unit Unit)
+    (socket_local_address FullAccess (ListeningSocket listener))
     (λlocal. match local {
       Err _ ↦ failed;
-      Ok _ ↦ host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit))
+      Ok _ ↦ host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit))
         (ResourceBodyResult Unit Unit)
-        (with_socket_accept AFull Unit Unit listener (transfer buffer span)) settle
+        (with_socket_accept FullAccess Unit Unit listener (transfer buffer span)) settle
     })
 
-proc prepare_span (cap : Cap AFull) (address : SocketAddress)
+proc prepare_span (cap : Cap FullAccess) (address : SocketAddress)
     (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [FS, Net] =
-  host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
-    (readAt AFull file (0 : Int) buffer (MkBufferWindow (0 : Int) (1 : Int)))
+  host_bind FullAccess (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
+    (readAt FullAccess file (0 : Int) buffer (MkBufferWindow (0 : Int) (1 : Int)))
     (λread_result.
       match read_result {
       Err _ ↦ failed;
       Ok ReadProgress.ReadEof ↦ failed;
       Ok (ReadProgress.ReadSome span _) ↦
-        host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit))
+        host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit))
           (ResourceBodyResult Unit Unit)
-          (with_socket_listener AFull Unit Unit cap address (listener_body buffer span)) settle
+          (with_socket_listener FullAccess Unit Unit cap address (listener_body buffer span)) settle
     })
 
-proc file_body (cap : Cap AFull) (address : SocketAddress)
+proc file_body (cap : Cap FullAccess) (address : SocketAddress)
     (file : Resource ResourceKind.FsHandle)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [FS, Net] =
-  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit))
+  host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit))
     (ResourceBodyResult Unit Unit)
-    (withBuffer AFull Unit Unit (1 : Int) (prepare_span cap address file)) settle
+    (withBuffer FullAccess Unit Unit (1 : Int) (prepare_span cap address file)) settle
 
 proc datagram_body (buffer : BufferHandle) (span : BufferSpan)
     (socket : Resource ResourceKind.SocketDatagram)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [Net] =
-  host_bind AFull (Result ResourceError SocketAddress) (ResourceBodyResult Unit Unit)
-    (datagram_local_address AFull socket)
+  host_bind FullAccess (Result ResourceError SocketAddress) (ResourceBodyResult Unit Unit)
+    (datagram_local_address FullAccess socket)
     (λlocal. match local {
       Err _ ↦ failed;
-      Ok peer ↦ host_bind AFull (Result ResourceError Unit) (ResourceBodyResult Unit Unit)
-        (send_datagram AFull socket peer buffer span)
+      Ok peer ↦ host_bind FullAccess (Result ResourceError Unit) (ResourceBodyResult Unit Unit)
+        (send_datagram FullAccess socket peer buffer span)
         (λsent. match sent {
           Err _ ↦ failed;
-          Ok _ ↦ host_bind AFull (Result ResourceError DatagramReceipt)
+          Ok _ ↦ host_bind FullAccess (Result ResourceError DatagramReceipt)
             (ResourceBodyResult Unit Unit)
-            (receive_datagram AFull socket buffer (MkBufferWindow (0 : Int) (1 : Int)))
+            (receive_datagram FullAccess socket buffer (MkBufferWindow (0 : Int) (1 : Int)))
             (λreceived. match received { Err _ ↦ failed; Ok _ ↦ passed })
         })
     })
 
-proc prepare_datagram (cap : Cap AFull) (address : SocketAddress)
+proc prepare_datagram (cap : Cap FullAccess) (address : SocketAddress)
     (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [FS, Net] =
-  host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
-    (readAt AFull file (0 : Int) buffer (MkBufferWindow (0 : Int) (1 : Int)))
+  host_bind FullAccess (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
+    (readAt FullAccess file (0 : Int) buffer (MkBufferWindow (0 : Int) (1 : Int)))
     (λread_result.
       match read_result {
       Err _ ↦ failed;
       Ok ReadProgress.ReadEof ↦ failed;
       Ok (ReadProgress.ReadSome span _) ↦
-        host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit))
+        host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit))
           (ResourceBodyResult Unit Unit)
-          (with_datagram_socket AFull Unit Unit cap address (datagram_body buffer span)) settle
+          (with_datagram_socket FullAccess Unit Unit cap address (datagram_body buffer span)) settle
     })
 
-proc datagram_file_body (cap : Cap AFull) (address : SocketAddress)
+proc datagram_file_body (cap : Cap FullAccess) (address : SocketAddress)
     (file : Resource ResourceKind.FsHandle)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [FS, Net] =
-  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit))
+  host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit))
     (ResourceBodyResult Unit Unit)
-    (withBuffer AFull Unit Unit (1 : Int) (prepare_datagram cap address file)) settle
+    (withBuffer FullAccess Unit Unit (1 : Int) (prepare_datagram cap address file)) settle
 
 fn settled (_stream : Resource ResourceKind.SocketStream)
-    : HostIO AFull (ResourceBodyResult Unit Unit) = passed
+    : HostIO FullAccess (ResourceBodyResult Unit Unit) = passed
 
 fn reused (_listener : Resource ResourceKind.SocketListener)
-    : HostIO AFull (ResourceBodyResult Unit Unit) = passed
+    : HostIO FullAccess (ResourceBodyResult Unit Unit) = passed
 
 fn finish (_result : Result ResourceError (ResourceBracketResult Unit Unit))
-    : HostIO AFull ExitCode = host_pure AFull ExitCode ExitCode.Success
+    : HostIO FullAccess ExitCode = host_pure FullAccess ExitCode ExitCode.Success
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Net] =
   match input {
     MkProcessInput args _ _ ↦ match args {
-      Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 1);
+      Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 1);
       Cons path choice ↦ match socket_unix_path path {
-        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
+        Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 2);
         Ok address ↦ match caps {
           ProgramCaps.MkProgramCaps cap ↦ match choice {
-            Nil ↦ host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
-              (withResource AFull Unit Unit cap (bytes_encode "payload")
+            Nil ↦ host_bind FullAccess (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
+              (withResource FullAccess Unit Unit cap (bytes_encode "payload")
                 ResourceOpenMode.ResourceRead (file_body cap address))
               (λopened. match opened {
-                Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 3);
+                Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 3);
                 Ok outcome ↦ finish (Ok ResourceError (ResourceBracketResult Unit Unit) outcome)
               });
             Cons _ more ↦ match more {
-              Nil ↦ host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit))
-                ExitCode (with_socket_connection AFull Unit Unit cap address settled) finish;
+              Nil ↦ host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit))
+                ExitCode (with_socket_connection FullAccess Unit Unit cap address settled) finish;
               Cons _ rest ↦ match rest {
                 Nil ↦
-                  host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
-                    (withResource AFull Unit Unit cap (bytes_encode "payload")
+                  host_bind FullAccess (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
+                    (withResource FullAccess Unit Unit cap (bytes_encode "payload")
                       ResourceOpenMode.ResourceRead (datagram_file_body cap address))
                     (λopened. match opened {
-                      Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 3);
+                      Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 3);
                       Ok outcome ↦ finish (Ok ResourceError (ResourceBracketResult Unit Unit) outcome)
                     });
-                Cons _ _ ↦ host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit))
-                  ExitCode (with_reusable_socket_listener AFull Unit Unit cap address reused) finish
+                Cons _ _ ↦ host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit))
+                  ExitCode (with_reusable_socket_listener FullAccess Unit Unit cap address reused) finish
               }
             }
           }

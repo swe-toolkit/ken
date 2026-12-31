@@ -95,7 +95,7 @@ fn file_backed_mapping_executes_its_inner_result_consumer_on_both_engines() {
 /// keeps the two apart is in `lang_strict_isolated_routes_inc2`.
 #[test]
 fn a_program_that_only_reads_maps_a_file_that_is_only_read() {
-    let source = SOURCE.replace("AFull", "APartial");
+    let source = SOURCE.replace("FullAccess", "ReadOnly");
     let (interpreted, native) = differential(&source).expect("read-only differential");
     assert_eq!((interpreted.exit_status, native.exit_status), (60, 60));
     assert_eq!(interpreted.effect_trace, native.effect_trace);

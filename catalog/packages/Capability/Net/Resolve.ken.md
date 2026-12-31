@@ -25,7 +25,7 @@ The resolver is a grant on the program's `Cap`, declared in the program
 header with its trust source. `Table` is the only source:
 
 ```text
-program capabilities FS APartial, Net Loopback, Resolve Table "./hosts.table"
+program capabilities FS ReadOnly, Net Loopback, Resolve Table "./hosts.table"
 ```
 
 The path takes the FS-root forms: absolute, `./` or `~/`. `Resolve` needs no

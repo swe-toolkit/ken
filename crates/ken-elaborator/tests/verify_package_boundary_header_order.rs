@@ -9,15 +9,15 @@ use ken_elaborator::compiler_driver::{
 };
 
 const PKG: &str = "verify_boundary_header_order";
-const FULL: &str = "program capabilities FS AFull\n\
+const FULL: &str = "program capabilities FS FullAccess\n\
     import Capability.Process.Exit (host_pure)\n\
-    fn main (_input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode = host_pure AFull ExitCode ExitCode.Success";
-const NONE: &str = "program capabilities FS ANone\nconst zz_other : Nat = Zero";
-const SAME: &str = "program capabilities FS AFull\nconst zz_other : Nat = Zero";
+    fn main (_input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode = host_pure FullAccess ExitCode ExitCode.Success";
+const NONE: &str = "program capabilities FS NoAccess\nconst zz_other : Nat = Zero";
+const SAME: &str = "program capabilities FS FullAccess\nconst zz_other : Nat = Zero";
 const PACKAGE: &str = "package\nconst zz_other : Nat = Zero";
 const BARE: &str = "const zz_other : Nat = Zero";
 const ONLY_EXAMPLE_HEADER: &str =
-    "```ken example\nprogram capabilities FS ANone\nconst zz_example : Nat = Zero\n```\n";
+    "```ken example\nprogram capabilities FS NoAccess\nconst zz_example : Nat = Zero\n```\n";
 
 fn full() -> CompilerSource {
     CompilerSource::new("full.ken", FULL)
@@ -94,7 +94,7 @@ fn assert_refusal_in_both_routes(first: CompilerSource, second: CompilerSource) 
 /// Promise class: durable invariant. MEASURED: the two exact base inputs,
 /// reversed, each yield a typed duplicate-boundary refusal naming both source
 /// paths before package target selection or native main admission. CLAIMED:
-/// source order cannot grant AFull to a package that also claims ANone.
+/// source order cannot grant FullAccess to a package that also claims NoAccess.
 /// THE GAP: the agreeing and mixed-kind controls below test other header pairs.
 #[test]
 fn conflicting_program_boundaries_refused_in_both_orders_and_routes() {
@@ -105,7 +105,7 @@ fn conflicting_program_boundaries_refused_in_both_orders_and_routes() {
 
 /// Promise class: durable invariant. MEASURED: native refusal for both orders
 /// independent of package-target selection. CLAIMED: an unguarded overwrite
-/// cannot escape the admission gate in the ANone-then-AFull order. THE GAP:
+/// cannot escape the admission gate in the NoAccess-then-FullAccess order. THE GAP:
 /// the paired package test verifies the separate generic package loop.
 #[test]
 fn native_conflicting_boundaries_refuse_independently_of_package_selection() {
@@ -139,7 +139,7 @@ fn headerless_source_never_erases_the_only_boundary() {
     for sources in [vec![bare.clone(), full()], vec![full(), bare.clone()]] {
         package(sources.clone()).expect("package with one headed source builds");
         let prepared = native(sources).expect("native with one headed source prepares");
-        assert_eq!(prepared.plan().authority_name(), "AFull");
+        assert_eq!(prepared.plan().authority_name(), "FullAccess");
         assert_eq!(prepared.plan().main(), &baseline_main);
     }
 }
@@ -155,6 +155,6 @@ fn example_only_header_is_not_a_second_package_boundary() {
     for sources in [vec![example.clone(), full()], vec![full(), example.clone()]] {
         package(sources.clone()).expect("checked example must not refuse package boundary");
         let prepared = native(sources).expect("checked example must not refuse native boundary");
-        assert_eq!(prepared.plan().authority_name(), "AFull");
+        assert_eq!(prepared.plan().authority_name(), "FullAccess");
     }
 }

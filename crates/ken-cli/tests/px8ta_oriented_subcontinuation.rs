@@ -5,17 +5,17 @@ fn output_dir(name: &str) -> tempfile::TempDir {
     tempfile::Builder::new().prefix(&prefix).tempdir().unwrap()
 }
 
-const PX8DS_SIBLING_RECURSION_PROGRAM: &str = r#"program capabilities FS APartial
+const PX8DS_SIBLING_RECURSION_PROGRAM: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (is_terminal)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 import Capability.System.Buffer (BufferHandle)
 import Capability.System.Resource (ResourceBodyOk, ResourceBodyResult, ResourceBracketOk, ResourceBracketResult, withBuffer)
 proc countdown (fuel : Nat)
-  : HostIO APartial (Result Int Bool) visits [Console] =
+  : HostIO ReadOnly (Result Int Bool) visits [Console] =
   match fuel {
-    Zero |-> host_pure APartial (Result Int Bool) (Ok Int Bool True);
-    Suc rest |-> host_bind APartial Bool (Result Int Bool)
-      (host_console APartial Bool (is_terminal ConsoleStream.Stdout))
+    Zero |-> host_pure ReadOnly (Result Int Bool) (Ok Int Bool True);
+    Suc rest |-> host_bind ReadOnly Bool (Result Int Bool)
+      (host_console ReadOnly Bool (is_terminal ConsoleStream.Stdout))
       (\terminal. match terminal {
         False |-> countdown rest;
         True |-> countdown rest
@@ -23,43 +23,43 @@ proc countdown (fuel : Nat)
   }
 
 fn after_countdown (_outcome : Result Int Bool)
-  : HostIO APartial (ResourceBodyResult Unit Unit) =
-  host_pure APartial (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
+  : HostIO ReadOnly (ResourceBodyResult Unit Unit) =
+  host_pure ReadOnly (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
 
 proc after_first_countdown (_outcome : Result Int Bool)
-  : HostIO APartial (ResourceBodyResult Unit Unit) visits [Console] =
-  host_bind APartial (Result Int Bool) (ResourceBodyResult Unit Unit)
+  : HostIO ReadOnly (ResourceBodyResult Unit Unit) visits [Console] =
+  host_bind ReadOnly (Result Int Bool) (ResourceBodyResult Unit Unit)
     (countdown (Suc Zero))
     (\outcome. after_countdown outcome)
 
 proc selected_buffer_body (terminal : Bool)
-  : HostIO APartial (ResourceBodyResult Unit Unit) visits [Console] =
+  : HostIO ReadOnly (ResourceBodyResult Unit Unit) visits [Console] =
   match terminal {
     False |-> after_countdown (Ok Int Bool False);
-    True |-> host_bind APartial (Result Int Bool) (ResourceBodyResult Unit Unit)
+    True |-> host_bind ReadOnly (Result Int Bool) (ResourceBodyResult Unit Unit)
       (countdown (Suc (Suc Zero)))
       (\outcome. after_first_countdown outcome)
   }
 
 proc buffer_body (_buffer : BufferHandle)
-  : HostIO APartial (ResourceBodyResult Unit Unit) visits [Console] =
-  host_bind APartial Bool (ResourceBodyResult Unit Unit)
-    (host_console APartial Bool (is_terminal ConsoleStream.Stdout))
+  : HostIO ReadOnly (ResourceBodyResult Unit Unit) visits [Console] =
+  host_bind ReadOnly Bool (ResourceBodyResult Unit Unit)
+    (host_console ReadOnly Bool (is_terminal ConsoleStream.Stdout))
     (\terminal. selected_buffer_body terminal)
 
 fn finish_buffer
   (outcome : Result ResourceError (ResourceBracketResult Unit Unit))
-  : HostIO APartial ExitCode =
+  : HostIO ReadOnly ExitCode =
   match outcome {
-    Err _ |-> host_pure APartial ExitCode (ExitCode.Failure 91);
-    Ok (ResourceBracketOk _) |-> host_pure APartial ExitCode ExitCode.Success;
-    Ok _ |-> host_pure APartial ExitCode (ExitCode.Failure 92)
+    Err _ |-> host_pure ReadOnly ExitCode (ExitCode.Failure 91);
+    Ok (ResourceBracketOk _) |-> host_pure ReadOnly ExitCode ExitCode.Success;
+    Ok _ |-> host_pure ReadOnly ExitCode (ExitCode.Failure 92)
   }
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [FS, Console] =
-  host_bind APartial (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
-    (withBuffer APartial Unit Unit (2 : Int) buffer_body)
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [FS, Console] =
+  host_bind ReadOnly (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
+    (withBuffer ReadOnly Unit Unit (2 : Int) buffer_body)
     (\outcome. finish_buffer outcome)
 "#;
 

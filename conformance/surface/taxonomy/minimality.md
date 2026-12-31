@@ -68,7 +68,7 @@ Neither arm is a catch-all (`64 §1`).
 
 | Floor identity | Membership witness | Derivation / identity witness |
 |---|---|---|
-| **`Auth`** | signature: `Cap : Auth → Type` | ordinary checked `data Auth = ANone \| APartial \| AFull`; the opaque primitive former needs this exact parameter identity. |
+| **`Auth`** | signature: `Cap : Auth → Type` | ordinary checked `data Auth = NoAccess \| ReadOnly \| FullAccess`; the opaque primitive former needs this exact parameter identity. |
 | **`Bool`** | signature: comparison result `A → A → Bool` | ordinary checked `data Bool = True \| False` — derivable, but signature-named ⇒ prelude (F1). |
 | **`Bottom`** | internal provision: the kernel's `Ω₀` falsity constant (`16 §1`) | exact checked proposition constant; a source-defined equivalent cannot replace the kernel identity. |
 | **`Equal`** | internal provision: the named source equality contract (`30-taxonomy §4`, `34`) | checked transparent alias to kernel `Eq`; it adds no postulate or kernel rule. |

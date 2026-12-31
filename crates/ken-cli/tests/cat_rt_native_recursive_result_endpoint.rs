@@ -50,22 +50,22 @@ const NATIVE_BUILD_STACK: usize = 32 * 1024 * 1024;
 
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
-const HEADER: &str = r#"program capabilities FS APartial
+const HEADER: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_bind, host_console, host_program, host_pure)
 "#;
 
 /// `keep` owns an oriented frame (the function in `f` binds its variable `h`).
 /// The function in `g` calls `keep` under its own type binder `t`, so that
-/// call's result `HostIO APartial t` mentions a call-local binder.
-const CALL_LOCAL: &str = r#"data Step (s : Type) : Type where { MkStep : (HostIO APartial s → HostIO APartial s) → Step s }
-data Any : Type 1 where { MkAny : ((t : Type) → t → HostIO APartial t) → Any }
+/// call's result `HostIO ReadOnly t` mentions a call-local binder.
+const CALL_LOCAL: &str = r#"data Step (s : Type) : Type where { MkStep : (HostIO ReadOnly s → HostIO ReadOnly s) → Step s }
+data Any : Type 1 where { MkAny : ((t : Type) → t → HostIO ReadOnly t) → Any }
 
-proc keep (s : Type) (x : s) (n : Nat) : HostIO APartial s visits [Console] =
+proc keep (s : Type) (x : s) (n : Nat) : HostIO ReadOnly s visits [Console] =
   match n {
-    Zero ↦ host_pure APartial s x ;
+    Zero ↦ host_pure ReadOnly s x ;
     Suc m ↦ let f : Step s = match m {
-        Zero ↦ MkStep s (\h. host_bind APartial s s h (\y. host_pure APartial s y)) ;
+        Zero ↦ MkStep s (\h. host_bind ReadOnly s s h (\y. host_pure ReadOnly s y)) ;
         Suc k ↦ MkStep s (\h. h)
       } in let g : Any = match m {
         Zero ↦ MkAny (\t. \y. keep t y m) ;
@@ -73,47 +73,47 @@ proc keep (s : Type) (x : s) (n : Nat) : HostIO APartial s visits [Console] =
       } in match f { MkStep step ↦ match g { MkAny any ↦ step (any s x) } }
   }
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial Unit ExitCode (keep Unit MkUnit (Suc (Suc Zero)))
-    (\done. host_program APartial (print_line "b"))
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly Unit ExitCode (keep Unit MkUnit (Suc (Suc Zero)))
+    (\done. host_program ReadOnly (print_line "b"))
 "#;
 
 /// `twice` owns an oriented frame and calls itself at `Bool` and at its own
 /// `s`: two owner-relative results that differ, for one shared endpoint.
-const DISAGREEING: &str = r#"data Step (s : Type) : Type where { MkStep : (HostIO APartial Bool → HostIO APartial s) → Step s }
+const DISAGREEING: &str = r#"data Step (s : Type) : Type where { MkStep : (HostIO ReadOnly Bool → HostIO ReadOnly s) → Step s }
 
-proc twice (s : Type) (x : s) (n : Nat) : HostIO APartial s visits [Console] =
+proc twice (s : Type) (x : s) (n : Nat) : HostIO ReadOnly s visits [Console] =
   match n {
-    Zero ↦ host_pure APartial s x ;
+    Zero ↦ host_pure ReadOnly s x ;
     Suc m ↦ let f : Step s = match m {
-        Zero ↦ MkStep s (\h. host_bind APartial Bool s h (\b. twice s x m)) ;
+        Zero ↦ MkStep s (\h. host_bind ReadOnly Bool s h (\b. twice s x m)) ;
         Suc k ↦ MkStep s (\h. twice s x k)
       } in match f { MkStep step ↦ step (twice Bool True m) }
   }
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial Unit ExitCode (twice Unit MkUnit (Suc (Suc Zero)))
-    (\done. host_program APartial (print_line "b"))
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly Unit ExitCode (twice Unit MkUnit (Suc (Suc Zero)))
+    (\done. host_program ReadOnly (print_line "b"))
 "#;
 
 /// The same calls, with `f` applied where it is chosen: `twice` owns no frame.
 /// Its `Zero` arm prints, so a lost or repeated call changes the output.
-const DISAGREEING_WITHOUT_A_FRAME: &str = r#"proc twice (s : Type) (x : s) (n : Nat) : HostIO APartial s visits [Console] =
+const DISAGREEING_WITHOUT_A_FRAME: &str = r#"proc twice (s : Type) (x : s) (n : Nat) : HostIO ReadOnly s visits [Console] =
   match n {
-    Zero ↦ host_bind APartial Unit s (host_console APartial Unit (print_line "z"))
-      (\u. host_pure APartial s x) ;
-    Suc m ↦ let f : HostIO APartial Bool → HostIO APartial s = match m {
-        Zero ↦ \h. host_bind APartial Bool s h (\b. twice s x m) ;
+    Zero ↦ host_bind ReadOnly Unit s (host_console ReadOnly Unit (print_line "z"))
+      (\u. host_pure ReadOnly s x) ;
+    Suc m ↦ let f : HostIO ReadOnly Bool → HostIO ReadOnly s = match m {
+        Zero ↦ \h. host_bind ReadOnly Bool s h (\b. twice s x m) ;
         Suc k ↦ \h. twice s x k
       } in f (twice Bool True m)
   }
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial Unit ExitCode (twice Unit MkUnit (Suc (Suc (Suc Zero))))
-    (\done. host_program APartial (print_line "b"))
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly Unit ExitCode (twice Unit MkUnit (Suc (Suc (Suc Zero))))
+    (\done. host_program ReadOnly (print_line "b"))
 "#;
 
 fn catalog_roots() -> [PathBuf; 1] {

@@ -1,4 +1,4 @@
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 import Protocol.Encoding.Varint (from_host, to_host)
 import Capability.Console.Text (print_line)
@@ -25,13 +25,13 @@ const bytes16 : Bytes = bytes_concat bytes15 bytes15
 fn round_trip (bytes : Bytes) : Option (List UInt8) =
   to_host (from_host (bytes_to_list bytes))
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode visits [Console] =
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode visits [Console] =
   match round_trip bytes16 {
-    None ↦ host_pure APartial ExitCode (ExitCode.Failure 1);
+    None ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 1);
     Some bytes ↦
       match bytes_decode (list_to_bytes bytes) {
-        Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 2);
-        Ok text ↦ host_program APartial (print_line text)
+        Err _ ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 2);
+        Ok text ↦ host_program ReadOnly (print_line text)
       }
   }

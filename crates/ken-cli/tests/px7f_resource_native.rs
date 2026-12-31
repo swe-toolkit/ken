@@ -91,69 +91,69 @@ fn assert_exact_operation_and_terminal_parity(
         "the terminal status must agree");
 }
 
-const ESCAPE_CLOSED: &str = r#"program capabilities FS AFull
+const ESCAPE_CLOSED: &str = r#"program capabilities FS FullAccess
 import Capability.Process.Exit (host_bind, host_pure)
 import Capability.System.Resource (ResourceBodyOk, ResourceBodyResult, ResourceBracketBodyAndReleaseError, ResourceBracketBodyError, ResourceBracketOk, ResourceBracketReleaseError, ResourceBracketResult, resourceMetadata, withResource)
 fn escape_body (resource : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult Unit (Resource ResourceKind.FsHandle)) =
-  host_pure AFull (ResourceBodyResult Unit (Resource ResourceKind.FsHandle))
+  : HostIO FullAccess (ResourceBodyResult Unit (Resource ResourceKind.FsHandle)) =
+  host_pure FullAccess (ResourceBodyResult Unit (Resource ResourceKind.FsHandle))
     (ResourceBodyOk Unit (Resource ResourceKind.FsHandle) resource)
 
 proc after_escape (bracket : ResourceBracketResult Unit (Resource ResourceKind.FsHandle))
-  : HostIO AFull ExitCode visits [FS] =
+  : HostIO FullAccess ExitCode visits [FS] =
   match bracket {
     ResourceBracketOk resource |->
-      host_bind AFull (Result ResourceError FileMetadata) ExitCode
-        (resourceMetadata AFull resource)
+      host_bind FullAccess (Result ResourceError FileMetadata) ExitCode
+        (resourceMetadata FullAccess resource)
         (\used. match used {
-          Err ResourceError.Closed |-> host_pure AFull ExitCode ExitCode.Success;
-          Err error |-> host_pure AFull ExitCode (ExitCode.Failure 91);
-          Ok metadata |-> host_pure AFull ExitCode (ExitCode.Failure 92)
+          Err ResourceError.Closed |-> host_pure FullAccess ExitCode ExitCode.Success;
+          Err error |-> host_pure FullAccess ExitCode (ExitCode.Failure 91);
+          Ok metadata |-> host_pure FullAccess ExitCode (ExitCode.Failure 92)
         });
-    ResourceBracketBodyError error |-> host_pure AFull ExitCode (ExitCode.Failure 93);
-    ResourceBracketReleaseError error |-> host_pure AFull ExitCode (ExitCode.Failure 94);
+    ResourceBracketBodyError error |-> host_pure FullAccess ExitCode (ExitCode.Failure 93);
+    ResourceBracketReleaseError error |-> host_pure FullAccess ExitCode (ExitCode.Failure 94);
     ResourceBracketBodyAndReleaseError body_error release_error |->
-      host_pure AFull ExitCode (ExitCode.Failure 95)
+      host_pure FullAccess ExitCode (ExitCode.Failure 95)
   }
 
 proc after_outer
   (outcome : Result FileError (ResourceBracketResult Unit (Resource ResourceKind.FsHandle)))
-  : HostIO AFull ExitCode visits [FS] =
+  : HostIO FullAccess ExitCode visits [FS] =
   match outcome {
-    Err open_error |-> host_pure AFull ExitCode (ExitCode.Failure 96);
+    Err open_error |-> host_pure FullAccess ExitCode (ExitCode.Failure 96);
     Ok bracket |-> after_escape bracket
   }
 
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
-      host_bind AFull (Result FileError (ResourceBracketResult Unit (Resource ResourceKind.FsHandle))) ExitCode
-        (withResource AFull Unit (Resource ResourceKind.FsHandle)
+      host_bind FullAccess (Result FileError (ResourceBracketResult Unit (Resource ResourceKind.FsHandle))) ExitCode
+        (withResource FullAccess Unit (Resource ResourceKind.FsHandle)
           cap (bytes_encode "held.bin") ResourceOpenMode.ResourceMetadata
-          (\resource. host_pure AFull (ResourceBodyResult Unit (Resource ResourceKind.FsHandle))
+          (\resource. host_pure FullAccess (ResourceBodyResult Unit (Resource ResourceKind.FsHandle))
             (ResourceBodyOk Unit (Resource ResourceKind.FsHandle) resource)))
         (\outcome. after_outer outcome)
   }
 "#;
 
-const RIGHT_NOT_HELD: &str = r#"program capabilities FS AFull
+const RIGHT_NOT_HELD: &str = r#"program capabilities FS FullAccess
 import Capability.Process.Exit (host_bind, host_pure)
 import Capability.System.IO (setLength)
 import Capability.System.Resource (ResourceBodyErr, ResourceBodyOk, ResourceBodyResult, ResourceBracketBodyAndReleaseError, ResourceBracketBodyError, ResourceBracketOk, ResourceBracketReleaseError, ResourceBracketResult, withResource)
 fn length_after (outcome : Result ResourceError Unit)
-  : HostIO AFull (ResourceBodyResult ResourceError Unit) =
+  : HostIO FullAccess (ResourceBodyResult ResourceError Unit) =
   match outcome {
-    Err error |-> host_pure AFull (ResourceBodyResult ResourceError Unit)
+    Err error |-> host_pure FullAccess (ResourceBodyResult ResourceError Unit)
       (ResourceBodyErr ResourceError Unit error);
-    Ok unit |-> host_pure AFull (ResourceBodyResult ResourceError Unit)
+    Ok unit |-> host_pure FullAccess (ResourceBodyResult ResourceError Unit)
       (ResourceBodyOk ResourceError Unit MkUnit)
   }
 
 proc length_body (resource : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult ResourceError Unit) visits [FS] =
-  host_bind AFull (Result ResourceError Unit) (ResourceBodyResult ResourceError Unit)
-    (setLength AFull resource 0) (\outcome. length_after outcome)
+  : HostIO FullAccess (ResourceBodyResult ResourceError Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError Unit) (ResourceBodyResult ResourceError Unit)
+    (setLength FullAccess resource 0) (\outcome. length_after outcome)
 
 fn right_masks (error : ResourceError) : Bool =
   match error {
@@ -185,46 +185,46 @@ fn bracket_has_right_denial (bracket : ResourceBracketResult ResourceError Unit)
 
 fn after_right_outer
   (outcome : Result FileError (ResourceBracketResult ResourceError Unit))
-  : HostIO AFull ExitCode =
+  : HostIO FullAccess ExitCode =
   match outcome {
-    Err open_error |-> host_pure AFull ExitCode (ExitCode.Failure 81);
+    Err open_error |-> host_pure FullAccess ExitCode (ExitCode.Failure 81);
     Ok bracket |-> match bracket_has_right_denial bracket {
-      True |-> host_pure AFull ExitCode ExitCode.Success;
-      False |-> host_pure AFull ExitCode (ExitCode.Failure 82)
+      True |-> host_pure FullAccess ExitCode ExitCode.Success;
+      False |-> host_pure FullAccess ExitCode (ExitCode.Failure 82)
     }
   }
 
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
-      host_bind AFull (Result FileError (ResourceBracketResult ResourceError Unit)) ExitCode
-        (withResource AFull ResourceError Unit
+      host_bind FullAccess (Result FileError (ResourceBracketResult ResourceError Unit)) ExitCode
+        (withResource FullAccess ResourceError Unit
           cap (bytes_encode "held.bin") ResourceOpenMode.ResourceRead length_body)
         (\outcome. after_right_outer outcome)
   }
 "#;
 
-const DOUBLE_RELEASE: &str = r#"program capabilities FS AFull
+const DOUBLE_RELEASE: &str = r#"program capabilities FS FullAccess
 import Capability.Process.Exit (host_bind, host_pure)
 import Capability.System.Resource (ResourceBodyErr, ResourceBodyOk, ResourceBodyResult, ResourceBracketOk, ResourceBracketResult, release, withResource)
 fn double_release_unexpected (error : ResourceError)
-  : HostIO AFull (ResourceBodyResult ResourceError Unit) =
-  host_pure AFull (ResourceBodyResult ResourceError Unit)
+  : HostIO FullAccess (ResourceBodyResult ResourceError Unit) =
+  host_pure FullAccess (ResourceBodyResult ResourceError Unit)
     (ResourceBodyErr ResourceError Unit error)
 
 fn double_release_second_error (error : ResourceError)
-  : HostIO AFull (ResourceBodyResult ResourceError Unit) =
+  : HostIO FullAccess (ResourceBodyResult ResourceError Unit) =
   match error {
-    ResourceError.Closed |-> host_pure AFull (ResourceBodyResult ResourceError Unit)
+    ResourceError.Closed |-> host_pure FullAccess (ResourceBodyResult ResourceError Unit)
       (ResourceBodyOk ResourceError Unit MkUnit);
-    ResourceError.ResourceHostIO io |-> host_pure AFull (ResourceBodyResult ResourceError Unit)
+    ResourceError.ResourceHostIO io |-> host_pure FullAccess (ResourceBodyResult ResourceError Unit)
       (ResourceBodyErr ResourceError Unit (ResourceError.ResourceHostIO io));
-    ResourceError.MalformedResource |-> host_pure AFull (ResourceBodyResult ResourceError Unit)
+    ResourceError.MalformedResource |-> host_pure FullAccess (ResourceBodyResult ResourceError Unit)
       (ResourceBodyErr ResourceError Unit ResourceError.MalformedResource);
-    ResourceError.RightNotHeld required held |-> host_pure AFull (ResourceBodyResult ResourceError Unit)
+    ResourceError.RightNotHeld required held |-> host_pure FullAccess (ResourceBodyResult ResourceError Unit)
       (ResourceBodyErr ResourceError Unit (ResourceError.RightNotHeld required held));
-    ResourceError.ReleaseFailed kind identity io |-> host_pure AFull (ResourceBodyResult ResourceError Unit)
+    ResourceError.ReleaseFailed kind identity io |-> host_pure FullAccess (ResourceBodyResult ResourceError Unit)
       (ResourceBodyErr ResourceError Unit (ResourceError.ReleaseFailed kind identity io));
     ResourceError.ResourceKindMismatch expected actual |->
       double_release_unexpected (ResourceError.ResourceKindMismatch expected actual);
@@ -237,39 +237,39 @@ fn double_release_second_error (error : ResourceError)
   }
 
 fn double_release_after_second (outcome : Result ResourceError Unit)
-  : HostIO AFull (ResourceBodyResult ResourceError Unit) =
+  : HostIO FullAccess (ResourceBodyResult ResourceError Unit) =
   match outcome {
     Err error |-> double_release_second_error error;
-    Ok unit |-> host_pure AFull (ResourceBodyResult ResourceError Unit)
+    Ok unit |-> host_pure FullAccess (ResourceBodyResult ResourceError Unit)
       (ResourceBodyErr ResourceError Unit ResourceError.MalformedResource)
   }
 
 proc double_release_after_first
   (resource : Resource ResourceKind.FsHandle) (first : Result ResourceError Unit)
-  : HostIO AFull (ResourceBodyResult ResourceError Unit) visits [FS] =
-  host_bind AFull (Result ResourceError Unit) (ResourceBodyResult ResourceError Unit)
-    (release AFull resource) (\second. double_release_after_second second)
+  : HostIO FullAccess (ResourceBodyResult ResourceError Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError Unit) (ResourceBodyResult ResourceError Unit)
+    (release FullAccess resource) (\second. double_release_after_second second)
 
 proc double_release_body (resource : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult ResourceError Unit) visits [FS] =
-  host_bind AFull (Result ResourceError Unit) (ResourceBodyResult ResourceError Unit)
-    (release AFull resource) (\first. double_release_after_first resource first)
+  : HostIO FullAccess (ResourceBodyResult ResourceError Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError Unit) (ResourceBodyResult ResourceError Unit)
+    (release FullAccess resource) (\first. double_release_after_first resource first)
 
 fn double_release_done
   (outcome : Result FileError (ResourceBracketResult ResourceError Unit))
-  : HostIO AFull ExitCode =
+  : HostIO FullAccess ExitCode =
   match outcome {
-    Ok (ResourceBracketOk unit) |-> host_pure AFull ExitCode ExitCode.Success;
-    Ok bracket |-> host_pure AFull ExitCode (ExitCode.Failure 74);
-    Err error |-> host_pure AFull ExitCode (ExitCode.Failure 75)
+    Ok (ResourceBracketOk unit) |-> host_pure FullAccess ExitCode ExitCode.Success;
+    Ok bracket |-> host_pure FullAccess ExitCode (ExitCode.Failure 74);
+    Err error |-> host_pure FullAccess ExitCode (ExitCode.Failure 75)
   }
 
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
-      host_bind AFull (Result FileError (ResourceBracketResult ResourceError Unit)) ExitCode
-        (withResource AFull ResourceError Unit cap (bytes_encode "held.bin")
+      host_bind FullAccess (Result FileError (ResourceBracketResult ResourceError Unit)) ExitCode
+        (withResource FullAccess ResourceError Unit cap (bytes_encode "held.bin")
           ResourceOpenMode.ResourceMetadata double_release_body)
         (\outcome. double_release_done outcome)
   }

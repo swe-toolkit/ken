@@ -26,8 +26,8 @@ fn smoke_performed_push_binds_lower_in_direct_style() {
         .stack_size(16 * 1024 * 1024)
         .spawn(|| {
             let source = SMOKE.replacen(
-                "program capabilities FS AFull, Process\n",
-                "program capabilities FS AFull, Process, RootExecution Allow\n",
+                "program capabilities FS FullAccess, Process\n",
+                "program capabilities FS FullAccess, Process, RootExecution Allow\n",
                 1,
             );
             assert_ne!(source, SMOKE, "the smoke fixture header moved");

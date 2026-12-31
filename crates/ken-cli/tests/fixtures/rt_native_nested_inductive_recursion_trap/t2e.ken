@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 import Capability.Process.Exit (host_pure)
 fn code (n : Nat) : UInt8 =
   match n {
@@ -42,6 +42,6 @@ fn leftmost (fuel : Nat) (t : Tree) : Nat =
       }
     }
   }
-proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
-  host_pure AFull ExitCode (ExitCode.Failure (code (leftmost (Suc (Suc (Suc (Suc (Suc Zero))))) (deepen (Suc (Suc Zero)) (deepen (Suc (Suc Zero)) (Node Zero (Nil Tree)))))))
+proc main (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
+  host_pure FullAccess ExitCode (ExitCode.Failure (code (leftmost (Suc (Suc (Suc (Suc (Suc Zero))))) (deepen (Suc (Suc Zero)) (deepen (Suc (Suc Zero)) (Node Zero (Nil Tree)))))))

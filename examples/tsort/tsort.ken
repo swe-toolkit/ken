@@ -1,4 +1,4 @@
-program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
+program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
 import Algorithm.Graphs.Dependency
   (Cycle,
@@ -72,8 +72,8 @@ import Data.Vector.Vector (Fin, FSuc, FZero)
 -- of the input graph less those loops' last edges. If a check fails, the tool
 -- prints nothing and reports an internal error.
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -107,11 +107,11 @@ fn invocation (argv : List Bytes) : Option Bytes =
   }
 
 proc tsort_file
-      (cap : Cap APartial) (path : Bytes)
-    : HostIO APartial ExitCode
+      (cap : Cap ReadOnly) (path : Bytes)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   host_bind
-    APartial
+    ReadOnly
     Outcome
     ExitCode
     (read_file cap path)
@@ -967,25 +967,25 @@ fn certify
 -- Output
 proc tsort_pairs
       (path : Bytes) (pairs : List Edge)
-    : HostIO APartial ExitCode
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   tsort_names path (distinct (edge_words pairs (Nil Bytes)) (Nil Bytes)) pairs
 
 proc tsort_names
       (path : Bytes) (names : List Bytes) (pairs : List Edge)
-    : HostIO APartial ExitCode
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   tsort_arcs path names (arcs names pairs)
 
 proc tsort_arcs
       (path : Bytes) (names : List Bytes) (all : List Arc)
-    : HostIO APartial ExitCode
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   tsort_run path names all (gnu_order names all)
 
 proc tsort_run
       (path : Bytes) (names : List Bytes) (all : List Arc) (outcome : Option Run)
-    : HostIO APartial ExitCode
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   match outcome {
     None ↦ uncertified;
@@ -1011,7 +1011,7 @@ proc tsort_vertices
       (table : List (List Int))
       (order : List Int)
       (blocks : List (List Int))
-    : HostIO APartial ExitCode
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   match fin_blocks n (fin_elements n) table {
     None ↦ uncertified;
@@ -1030,7 +1030,7 @@ proc tsort_vertices
       }
   }
 
-proc uncertified : HostIO APartial ExitCode visits [Console] =
+proc uncertified : HostIO ReadOnly ExitCode visits [Console] =
   complain (t "tsort: internal error: order not certified") (ExitCode.Failure 1)
 
 -- The loops go to stderr, then the order to stdout. The exit status is 1
@@ -1042,7 +1042,7 @@ proc emit
       (d : DecEq (Fin n))
       (table : List (List (Fin n)))
       (outcome : Certified n d (graph_from_successors (Fin n) d (successors n table)))
-    : HostIO APartial ExitCode
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   match outcome {
     MkCertified kept cycles topo ↦
@@ -1056,7 +1056,7 @@ proc emit
             n
             (ordered_vertices (Fin n) d (graph_from_successors (Fin n) d kept) topo))
           (host_pure
-            APartial
+            ReadOnly
             ExitCode
             (match cycles {
               Nil ↦ ExitCode.Success;
@@ -1102,20 +1102,20 @@ fn lines_of (names : List Bytes) (n : Nat) (order : List (Fin n)) : Bytes =
 -- Writes `text` unless it is empty, then runs `next`; exits with 3 if the
 -- write fails.
 proc write_then
-      (stream : ConsoleStream) (text : Bytes) (next : HostIO APartial ExitCode)
-    : HostIO APartial ExitCode
+      (stream : ConsoleStream) (text : Bytes) (next : HostIO ReadOnly ExitCode)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   match bytes_to_list text {
     Nil ↦ next;
     Cons _ _ ↦
       host_bind
-        APartial
+        ReadOnly
         (Result IOError Unit)
         ExitCode
-        (host_console APartial (Result IOError Unit) (write stream text))
+        (host_console ReadOnly (Result IOError Unit) (write stream text))
         (λwritten.
           match written {
-            Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+            Err _ ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 3);
             Ok _ ↦ next
           })
   }
@@ -1123,15 +1123,15 @@ proc write_then
 -- Reading
 data Outcome = Whole Bytes | Unreadable Bytes | Exceeded
 
-proc read_file (cap : Cap APartial) (path : Bytes) : HostIO APartial Outcome visits [FS] =
+proc read_file (cap : Cap ReadOnly) (path : Bytes) : HostIO ReadOnly Outcome visits [FS] =
   host_bind
-    APartial
+    ReadOnly
     (FileFold Bytes)
     Outcome
-    (foldFile APartial Bytes cap path (t "") (λseen octets. bytes_concat seen octets))
+    (foldFile ReadOnly Bytes cap path (t "") (λseen octets. bytes_concat seen octets))
     (λended.
       host_pure
-        APartial
+        ReadOnly
         Outcome
         (match ended {
           FileFolded contents ↦ Whole contents;
@@ -1205,18 +1205,18 @@ fn all_true (xs : List Bool) : Bool =
 
 -- Writes one line to stderr and exits with `code`, or with 3 if the write
 -- fails.
-proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode visits [Console] =
+proc complain (message : Bytes) (code : ExitCode) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
     (λwritten.
       host_pure
-        APartial
+        ReadOnly
         ExitCode
         (match written {
           Err _ ↦ ExitCode.Failure 3;

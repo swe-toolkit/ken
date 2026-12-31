@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_bind, host_pure)
 
@@ -35,13 +35,13 @@ fn args_of (input : ProcessInput) : List Bytes = match input { MkProcessInput ar
 
 fn twice (n : Nat) : Nat = match n { Zero ↦ Zero; Suc m ↦ Suc (Suc (twice m)) }
 
-fn turns (f : Nat → HostIO AFull Nat) (left : Nat) (input : ProcessInput) (acc : Nat) : HostIO AFull Nat =
+fn turns (f : Nat → HostIO FullAccess Nat) (left : Nat) (input : ProcessInput) (acc : Nat) : HostIO FullAccess Nat =
   match left {
     Zero ↦ match hold acc { Hold g ↦ f (total g (pick (several (args_of input)))) };
-    Suc m ↦ host_bind AFull Nat Nat (f acc) (λv. turns f m input v)
+    Suc m ↦ host_bind FullAccess Nat Nat (f acc) (λv. turns f m input v)
   }
 
-fn main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode =
-  host_bind AFull Nat ExitCode
-    (turns (λv. host_pure AFull Nat (twice v)) (Suc (Suc Zero)) input (count (args_of input)))
-    (λv. host_pure AFull ExitCode (status v))
+fn main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode =
+  host_bind FullAccess Nat ExitCode
+    (turns (λv. host_pure FullAccess Nat (twice v)) (Suc (Suc Zero)) input (count (args_of input)))
+    (λv. host_pure FullAccess ExitCode (status v))

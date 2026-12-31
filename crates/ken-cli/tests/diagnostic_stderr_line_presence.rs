@@ -27,27 +27,27 @@ fn write_source(dir: &Path, name: &str, source: &str) -> String {
 
 fn host_exit_source(bytes: &str, exit: &str) -> String {
     format!(
-        "program capabilities FS APartial\n\
+        "program capabilities FS ReadOnly\n\
          import Capability.Console.Text (write)\n\
          import Capability.Process.Exit (host_program_then)\n\
          proc act : Unit visits [Console] =\n\
            let _ = write ConsoleStream.Stderr (bytes_encode {bytes}) in MkUnit\n\
-         proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)\n\
-           : HostIO APartial ExitCode visits [Console] =\n\
-           host_program_then APartial act {exit}\n"
+         proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)\n\
+           : HostIO ReadOnly ExitCode visits [Console] =\n\
+           host_program_then ReadOnly act {exit}\n"
     )
 }
 
-const STUCK_TREE: &str = r#"program capabilities FS APartial
+const STUCK_TREE: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 import Data.Numeric.FixedWidth (intToInt8)
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial (Result IOError Unit) ExitCode
-    (host_console APartial (Result IOError Unit)
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) ExitCode
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stderr (bytes_encode "partial")))
-    (\_ . match (intToInt8 (sub_int 0 128)) { Some m |-> (match (eq_int (int8_to_int (neg_int8 m)) 0) { True |-> host_pure APartial ExitCode ExitCode.Success ; False |-> host_pure APartial ExitCode ExitCode.Success }) ; None |-> host_pure APartial ExitCode ExitCode.Success })
+    (\_ . match (intToInt8 (sub_int 0 128)) { Some m |-> (match (eq_int (int8_to_int (neg_int8 m)) 0) { True |-> host_pure ReadOnly ExitCode ExitCode.Success ; False |-> host_pure ReadOnly ExitCode ExitCode.Success }) ; None |-> host_pure ReadOnly ExitCode ExitCode.Success })
 "#;
 
 fn assert_whole_line_after_program_bytes(output: &Output, program_bytes: &[u8], code: &str) {

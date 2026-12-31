@@ -52,7 +52,7 @@ accepted. A lone dash and an empty argument are operands.
   long spellings below.
 - **3:** A console write failed.
 
-The entrypoint declares `program capabilities FS APartial`, as the other
+The entrypoint declares `program capabilities FS ReadOnly`, as the other
 examples do, but `main` visits only `Console` and never uses the capability.
 `RootExecution Allow` lets root run it. The tool runs on the interpreter and
 makes no native parity claim.

@@ -16,7 +16,7 @@ const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"
 
 /// The number of the arguments is `n`; `counting n` accepts a word whose letters and `n`
 /// have a sum of 7 or more.
-const HEAD: &str = "program capabilities FS AFull
+const HEAD: &str = "program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_pure)
 import Algorithm.FormalLanguages.Dfa (Dfa, MkDfa, run, accepts, complement, intersection, union)
@@ -29,9 +29,9 @@ fn weight (b : Bool) (w : Int) : Int = match b { True ↦ w; False ↦ 0 }
 ";
 
 const MAIN: &str = "
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   match input { MkProcessInput arguments _ _ ↦
-    host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (answer (count arguments)))) }
+    host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (answer (count arguments)))) }
 ";
 
 /// Both lanes end with `codes` for zero to three arguments.

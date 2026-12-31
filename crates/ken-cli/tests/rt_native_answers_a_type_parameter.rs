@@ -29,7 +29,7 @@ const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"
 
 /// `(numbers args)` is 1, 2, … for as many arguments as the program has, and `(sum …)` adds
 /// numbers up.
-const HEAD: &str = r#"program capabilities FS AFull
+const HEAD: &str = r#"program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 import Capability.Console.Text (print_line)
@@ -39,15 +39,15 @@ fn numbered (k : Int) (args : List Bytes) : List Int =
   match args { Nil ↦ Nil Int; Cons _ rest ↦ Cons Int k (numbered (add_int k 1) rest) }
 fn numbers (args : List Bytes) : List Int = numbered 1 args
 fn sum (xs : List Int) : Int = match xs { Nil ↦ 0; Cons h t ↦ add_int h (sum t) }
-proc say (text : String) : HostIO AFull Unit visits [Console] =
-  host_console AFull Unit (print_line text)
-fn ended (code : Int) : HostIO AFull ExitCode =
-  host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw code))
+proc say (text : String) : HostIO FullAccess Unit visits [Console] =
+  host_console FullAccess Unit (print_line text)
+fn ended (code : Int) : HostIO FullAccess ExitCode =
+  host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw code))
 "#;
 
 const MAIN: &str = r#"
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match input { MkProcessInput args _ _ ↦ ACTION }
 "#;
 
@@ -284,7 +284,7 @@ fn parts (n : Int) : Int =
             "{FROM_THE_LEFT}fn letters (args : List Bytes) : List Char =
   match args {{ Nil ↦ Nil Char; Cons _ rest ↦ Cons Char (match rest {{ Nil ↦ 'z'; Cons _ _ ↦ 'b' }}) (letters rest) }}\n"
         );
-        let action = "host_bind AFull Unit ExitCode (say (list_char_to_string (Cons Char (from_left Char Char (λs. λx. x) 'a' (letters args)) (Nil Char)))) (λ_. ended 3)";
+        let action = "host_bind FullAccess Unit ExitCode (say (list_char_to_string (Cons Char (from_left Char Char (λs. λx. x) 'a' (letters args)) (Nil Char)))) (λ_. ended 3)";
         assert_ends(&declarations, action, &[("a\n", 3), ("z\n", 3), ("z\n", 3)]);
     }
 
@@ -304,7 +304,7 @@ fn parts (n : Int) : Int =
     /// alone does not retire it, since that package may refuse such a program.
     #[test]
     fn an_action_is_refused() {
-        let action = r#"host_bind AFull Unit ExitCode (from_left Int (HostIO AFull Unit) (λbefore. λx. host_bind AFull Unit Unit before (λ_. say (match eq_int x 1 { True ↦ "first"; False ↦ "later" }))) (host_pure AFull Unit MkUnit) (numbers args)) (λ_. ended 7)"#;
+        let action = r#"host_bind FullAccess Unit ExitCode (from_left Int (HostIO FullAccess Unit) (λbefore. λx. host_bind FullAccess Unit Unit before (λ_. say (match eq_int x 1 { True ↦ "first"; False ↦ "later" }))) (host_pure FullAccess Unit MkUnit) (numbers args)) (λ_. ended 7)"#;
         assert_refused(
             FROM_THE_LEFT,
             action,

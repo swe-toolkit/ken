@@ -22,7 +22,7 @@ const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"
 
 /// The first argument is a name to look for in the others. Its first octet is looked for in
 /// the second argument, once as an octet and once as a number.
-const PROGRAM: &str = r#"program capabilities FS APartial
+const PROGRAM: &str = r#"program capabilities FS ReadOnly
 
 import Capability.Console.Text (print_line)
 
@@ -66,13 +66,13 @@ fn said (octet_is : Bool) (number_is : Bool) (name_is : Bool) : String =
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   match input {
     MkProcessInput arguments _ _ ↦
       host_program
-        APartial
+        ReadOnly
         (print_line (said (has_octet arguments) (has_number arguments) (has_name arguments)))
   }
 

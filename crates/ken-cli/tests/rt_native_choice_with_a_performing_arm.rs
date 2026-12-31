@@ -24,7 +24,7 @@ use std::process::{Command, Stdio};
 const KEN: &str = env!("CARGO_BIN_EXE_ken");
 const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
 
-const PRELUDE: &str = r#"program capabilities FS AFull
+const PRELUDE: &str = r#"program capabilities FS FullAccess
 
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
@@ -34,25 +34,25 @@ import Capability.System.Resource
 
 const Settled : Type = ResourceBracketResult Int Int
 
-proc pure (n : Int) : HostIO AFull Int visits [FS, Console] = host_pure AFull Int n
-proc then_int (m : HostIO AFull Int) (k : Int → HostIO AFull Int) : HostIO AFull Int
-    visits [FS, Console] = host_bind AFull Int Int m k
+proc pure (n : Int) : HostIO FullAccess Int visits [FS, Console] = host_pure FullAccess Int n
+proc then_int (m : HostIO FullAccess Int) (k : Int → HostIO FullAccess Int) : HostIO FullAccess Int
+    visits [FS, Console] = host_bind FullAccess Int Int m k
 -- Answers 1 if the text is written.
-proc say (text : Bytes) : HostIO AFull Int visits [Console] =
-  host_bind AFull (Result IOError Unit) Int
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
-    (λw. host_pure AFull Int (match w { Ok _ ↦ 1; Err _ ↦ 2 }))
+proc say (text : Bytes) : HostIO FullAccess Int visits [Console] =
+  host_bind FullAccess (Result IOError Unit) Int
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (λw. host_pure FullAccess Int (match w { Ok _ ↦ 1; Err _ ↦ 2 }))
 -- Writes `text` once for each name and answers `n` and their number.
-proc loop (text : Bytes) (names : List Bytes) (n : Int) : HostIO AFull Int visits [Console] =
+proc loop (text : Bytes) (names : List Bytes) (n : Int) : HostIO FullAccess Int visits [Console] =
   match names {
-    Nil ↦ host_pure AFull Int n;
-    Cons _ rest ↦ host_bind AFull Int Int (say text) (λk. loop text rest (add_int n k))
+    Nil ↦ host_pure FullAccess Int n;
+    Cons _ rest ↦ host_bind FullAccess Int Int (say text) (λk. loop text rest (add_int n k))
   }
-proc last (n : Int) : HostIO AFull ExitCode visits [Console] =
-  host_bind AFull Int ExitCode (say b"e")
-    (λ_. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw n)))
-proc ending (action : HostIO AFull Int) : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull Int ExitCode action last
+proc last (n : Int) : HostIO FullAccess ExitCode visits [Console] =
+  host_bind FullAccess Int ExitCode (say b"e")
+    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw n)))
+proc ending (action : HostIO FullAccess Int) : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess Int ExitCode action last
 const one : List Bytes = Cons Bytes b"x" (Nil Bytes)
 fn more (n : Int) (by : Int) : Int = add_int n by
 
@@ -62,15 +62,15 @@ fn ended (settled : Settled) : Int =
     ResourceNoValue _ ↦ 90;
     ResourceUnreleased _ _ ↦ 91
   }
-proc with_file (cap : Cap AFull) (body : HostIO AFull Int) : HostIO AFull Int visits [FS, Console] =
-  host_bind AFull (Result FileError Settled) Int
-    (withResource AFull Int Int cap b"file"
+proc with_file (cap : Cap FullAccess) (body : HostIO FullAccess Int) : HostIO FullAccess Int visits [FS, Console] =
+  host_bind FullAccess (Result FileError Settled) Int
+    (withResource FullAccess Int Int cap b"file"
       (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrTruncate)
-      (λfile. resource_as_error AFull Int body))
+      (λfile. resource_as_error FullAccess Int body))
     (λdone. match done { Err _ ↦ pure 92; Ok settled ↦ pure (ended settled) })
-proc with_buffer (body : HostIO AFull Int) : HostIO AFull Int visits [FS, Console] =
-  host_bind AFull (Result ResourceError Settled) Int
-    (withBuffer AFull Int Int 8 (λ_. resource_as_error AFull Int body))
+proc with_buffer (body : HostIO FullAccess Int) : HostIO FullAccess Int visits [FS, Console] =
+  host_bind FullAccess (Result ResourceError Settled) Int
+    (withBuffer FullAccess Int Int 8 (λ_. resource_as_error FullAccess Int body))
     (λdone. match done { Err _ ↦ pure 93; Ok settled ↦ pure (ended settled) })
 
 data Settings = MkSettings Bool (List Bytes)
@@ -87,8 +87,8 @@ fn program(more: &str, action: &str) -> String {
 fn program_of(more: &str, body: &str) -> String {
     format!(
         "{PRELUDE}{more}
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {{ MkProcessInput args _ _ ↦ match caps {{ ProgramCaps.MkProgramCaps cap ↦ {body} }} }}
 "
     )
@@ -198,8 +198,8 @@ fn the_choice_after_a_step_in_an_open_file() {
 fn the_choice_on_each_turn_of_a_loop() {
     check(
         &format!(
-            "proc turns (cap : Cap AFull) (args : List Bytes) (left : List Bytes) (n : Int)
-    : HostIO AFull Int visits [FS, Console] =
+            "proc turns (cap : Cap FullAccess) (args : List Bytes) (left : List Bytes) (n : Int)
+    : HostIO FullAccess Int visits [FS, Console] =
   match left {{
     Nil ↦ pure n;
     Cons _ rest ↦ then_int (with_file cap (then_int ({LOOP_OR_CHANGED}) (λv. pure (more v 1))))
@@ -242,14 +242,14 @@ const TWO_BUFFERS: &str = r#"match settings args { MkSettings none rest ↦ matc
     True ↦ then_int (said_in_buffer b"n") (λv. pure (more v 10));
     False ↦ then_int (said_in_buffer b"b") (λv. then_int (say b"k") (λ_. pure (more v 20))) } }"#;
 
-const LIST_OF_ACTIONS: &str = "const Act : Type = HostIO AFull Int
+const LIST_OF_ACTIONS: &str = "const Act : Type = HostIO FullAccess Int
 fn many (actions : List Act) : Int =
   match actions { Nil ↦ 0; Cons _ rest ↦ more (many rest) 1 }
 const Body : Type = ResourceBodyResult Int Int
-proc said_in_buffer (text : Bytes) : HostIO AFull Int visits [FS, Console] =
-  host_bind AFull (Result ResourceError Settled) Int
-    (withBuffer AFull Int Int 8
-      (λ_. host_bind AFull Int Body (say text) (λk. host_pure AFull Body (ResourceBodyOk Int Int k))))
+proc said_in_buffer (text : Bytes) : HostIO FullAccess Int visits [FS, Console] =
+  host_bind FullAccess (Result ResourceError Settled) Int
+    (withBuffer FullAccess Int Int 8
+      (λ_. host_bind FullAccess Int Body (say text) (λk. host_pure FullAccess Body (ResourceBodyOk Int Int k))))
     (λdone. match done { Err _ ↦ pure 93; Ok settled ↦ pure (ended settled) })\n";
 
 /// The action also stands in a list and is never performed there. Such a program builds
@@ -260,7 +260,7 @@ fn a_choice_that_also_stands_in_a_list() {
     for body in [
         format!("match {listed} {{ 0 ↦ last 9; _ ↦ ending ({TWO_BUFFERS}) }}"),
         format!(
-            "host_bind AFull Int ExitCode ({TWO_BUFFERS})
+            "host_bind FullAccess Int ExitCode ({TWO_BUFFERS})
               (λv. match {listed} {{ 0 ↦ last 9; _ ↦ last v }})"
         ),
     ] {

@@ -78,9 +78,9 @@ impl std::error::Error for HomeRootResolutionFailureV1 {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Authority(pub u8);
 
-pub const AUTH_NONE: Authority = Authority(0);
-pub const AUTH_PARTIAL: Authority = Authority(1);
-pub const AUTH_FULL: Authority = Authority(2);
+pub const AUTH_NO_ACCESS: Authority = Authority(0);
+pub const AUTH_READ_ONLY: Authority = Authority(1);
+pub const AUTH_FULL_ACCESS: Authority = Authority(2);
 
 pub const fn authority_meet(left: Authority, right: Authority) -> Authority {
     Authority(if left.0 < right.0 { left.0 } else { right.0 })
@@ -102,7 +102,7 @@ impl RightSet {
     pub const ENUMERATE: Self = Self(1 << 4);
     pub const METADATA: Self = Self(1 << 5);
     pub const CHANGE_MODE: Self = Self(1 << 6);
-    /// Process execution is never implied by filesystem AFull.
+    /// Process execution is never implied by filesystem FullAccess.
     pub const EXECUTE: Self = Self(1 << 7);
     /// Permission to ask for another owner or group. Whether the process may
     /// give an entry away is the host's decision.
@@ -247,9 +247,9 @@ impl FsScope {
 }
 
 pub const fn rights_for_authority(authority: Authority) -> RightSet {
-    if authority.0 == AUTH_FULL.0 {
+    if authority.0 == AUTH_FULL_ACCESS.0 {
         RightSet::ALL
-    } else if authority.0 == AUTH_PARTIAL.0 {
+    } else if authority.0 == AUTH_READ_ONLY.0 {
         RightSet::READ
             .union(RightSet::ENUMERATE)
             .union(RightSet::METADATA)
@@ -344,9 +344,9 @@ impl Cap {
         }
     }
     /// Called only after checked Program admission proved `Process` plus FS
-    /// `AFull`; existing AFull grants do not carry EXECUTE implicitly.
+    /// `FullAccess`; existing FullAccess grants do not carry EXECUTE implicitly.
     pub fn with_declared_process_grant(mut self) -> Self {
-        if self.authority == AUTH_FULL {
+        if self.authority == AUTH_FULL_ACCESS {
             self.scope.rights = self.scope.rights.union(RightSet::EXECUTE);
         }
         self

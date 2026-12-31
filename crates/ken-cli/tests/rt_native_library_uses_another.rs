@@ -359,10 +359,10 @@ pub proc twice (a : Auth) (n : Int) : HostIO a Int visits [Console] =
   host_bind a Int Int (say a n) (say a)\n";
     let program = "import U (twice)
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull Int ExitCode (twice AFull (40 : Int))
-    (λn. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw n)))
+proc main (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess Int ExitCode (twice FullAccess (40 : Int))
+    (λn. host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw n)))
 ";
     let sources: &[Source] = &[("L", &first, &["say"]), ("U", second, &["twice"])];
     let built = chain(sources, &[]);

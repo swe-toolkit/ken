@@ -195,17 +195,20 @@ Start with `no_report`, pass the record through each step, and end with
 `finish`.
 
 ```ken example
-proc greet_all (names : List Bytes) (report : Report) : HostIO ANone ExitCode visits [Console] =
+proc greet_all
+      (names : List Bytes) (report : Report)
+    : HostIO NoAccess ExitCode
+    visits [Console] =
   match names {
-    Nil ↦ finish ANone b"greet" report;
+    Nil ↦ finish NoAccess b"greet" report;
     Cons name rest ↦
       host_bind
-        ANone
+        NoAccess
         Report
         ExitCode
         (match name {
-          b"" ↦ complain ANone b"greet" b"a name is empty" report;
-          _ ↦ put_text ANone (bytes_concat name b"\n") report
+          b"" ↦ complain NoAccess b"greet" b"a name is empty" report;
+          _ ↦ put_text NoAccess (bytes_concat name b"\n") report
         })
         (λlater. greet_all rest later)
   }

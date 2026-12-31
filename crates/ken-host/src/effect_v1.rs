@@ -3843,67 +3843,67 @@ impl HostOpV1 {
         match self {
             Self::FsReadFile => CapabilityRequirementV1::Fixed(
                 crate::FsCapabilityOperation::Read,
-                crate::AUTH_PARTIAL,
+                crate::AUTH_READ_ONLY,
             ),
             Self::FsWriteFile => CapabilityRequirementV1::Fixed(
                 crate::FsCapabilityOperation::Write,
-                crate::AUTH_FULL,
+                crate::AUTH_FULL_ACCESS,
             ),
             Self::FsAppendFile => CapabilityRequirementV1::Fixed(
                 crate::FsCapabilityOperation::Append,
-                crate::AUTH_FULL,
+                crate::AUTH_FULL_ACCESS,
             ),
             Self::FsMetadata => CapabilityRequirementV1::Fixed(
                 crate::FsCapabilityOperation::Metadata,
-                crate::AUTH_PARTIAL,
+                crate::AUTH_READ_ONLY,
             ),
             Self::FsReadLink => CapabilityRequirementV1::Fixed(
                 crate::FsCapabilityOperation::ReadLink,
-                crate::AUTH_PARTIAL,
+                crate::AUTH_READ_ONLY,
             ),
             Self::FsOpenDirectory => CapabilityRequirementV1::Fixed(
                 crate::FsCapabilityOperation::Enumerate,
-                crate::AUTH_PARTIAL,
+                crate::AUTH_READ_ONLY,
             ),
             Self::FsEnterDirectory => CapabilityRequirementV1::Fixed(
                 crate::FsCapabilityOperation::Metadata,
-                crate::AUTH_PARTIAL,
+                crate::AUTH_READ_ONLY,
             ),
             Self::FsCreateDirectory => CapabilityRequirementV1::Fixed(
                 crate::FsCapabilityOperation::CreateDirectory,
-                crate::AUTH_FULL,
+                crate::AUTH_FULL_ACCESS,
             ),
             Self::FsRemoveFile => CapabilityRequirementV1::Fixed(
                 crate::FsCapabilityOperation::RemoveFile,
-                crate::AUTH_FULL,
+                crate::AUTH_FULL_ACCESS,
             ),
             Self::FsRemoveDirectory => CapabilityRequirementV1::Fixed(
                 crate::FsCapabilityOperation::RemoveDirectory,
-                crate::AUTH_FULL,
+                crate::AUTH_FULL_ACCESS,
             ),
             Self::FsRename => CapabilityRequirementV1::Fixed(
                 crate::FsCapabilityOperation::RenameSource,
-                crate::AUTH_FULL,
+                crate::AUTH_FULL_ACCESS,
             ),
             Self::FsCreateSymbolicLink => CapabilityRequirementV1::Fixed(
                 crate::FsCapabilityOperation::CreateSymbolicLink,
-                crate::AUTH_FULL,
+                crate::AUTH_FULL_ACCESS,
             ),
             Self::FsCreateHardLink => CapabilityRequirementV1::Fixed(
                 crate::FsCapabilityOperation::CreateHardLink,
-                crate::AUTH_FULL,
+                crate::AUTH_FULL_ACCESS,
             ),
             Self::FsSetTimes => CapabilityRequirementV1::Fixed(
                 crate::FsCapabilityOperation::SetTimes,
-                crate::AUTH_FULL,
+                crate::AUTH_FULL_ACCESS,
             ),
             Self::FsChangeOwner => CapabilityRequirementV1::Fixed(
                 crate::FsCapabilityOperation::ChangeOwner,
-                crate::AUTH_FULL,
+                crate::AUTH_FULL_ACCESS,
             ),
             Self::FsChangeMode => CapabilityRequirementV1::Fixed(
                 crate::FsCapabilityOperation::ChangeMode,
-                crate::AUTH_FULL,
+                crate::AUTH_FULL_ACCESS,
             ),
             Self::FsOpen => CapabilityRequirementV1::FsOpen,
             Self::NetListen | Self::NetConnect | Self::NetDatagramBind
@@ -3911,7 +3911,7 @@ impl HostOpV1 {
             Self::ResolveName => CapabilityRequirementV1::Resolve,
             Self::ProcessPlanOpen | Self::ProcessChangeNiceness => CapabilityRequirementV1::Fixed(
                 crate::FsCapabilityOperation::Spawn,
-                crate::AUTH_FULL,
+                crate::AUTH_FULL_ACCESS,
             ),
             Self::ConsoleRead
             | Self::ConsoleWrite
@@ -4203,8 +4203,8 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             Some((
                 mode.capability_operation(),
                 match mode {
-                    FsOpenModeV1::Read | FsOpenModeV1::Metadata => crate::AUTH_PARTIAL,
-                    FsOpenModeV1::WriteCreate(_) | FsOpenModeV1::WriteExisting => crate::AUTH_FULL,
+                    FsOpenModeV1::Read | FsOpenModeV1::Metadata => crate::AUTH_READ_ONLY,
+                    FsOpenModeV1::WriteCreate(_) | FsOpenModeV1::WriteExisting => crate::AUTH_FULL_ACCESS,
                 },
             ))
         }
@@ -7361,13 +7361,13 @@ mod tests {
         let mut revocation = RevocationDomain::default();
         let root = CapabilityGrantV1::mint_root(
             CapabilityTraceIdentity("root".to_string()),
-            crate::Cap::mint(crate::AUTH_FULL, "FS"),
+            crate::Cap::mint(crate::AUTH_FULL_ACCESS, "FS"),
             &mut revocation,
         );
         let child = root
             .attenuate(
                 CapabilityTraceIdentity("child".to_string()),
-                crate::Cap::mint(crate::AUTH_PARTIAL, "FS"),
+                crate::Cap::mint(crate::AUTH_READ_ONLY, "FS"),
                 &mut revocation,
             )
             .expect("a live root accepts attenuation");
@@ -7620,7 +7620,7 @@ mod tests {
     /// Promise class: durable capability invariant (spec 38 §1.12).
     ///
     /// MEASURED: at the dispatcher, under both symlink policies and with
-    /// `AUTH_PARTIAL`, the answer to `FsReadLink` and the calls that reach the
+    /// `AUTH_READ_ONLY`, the answer to `FsReadLink` and the calls that reach the
     /// backend, for a grant with the metadata right alone, with every right, and with
     /// every right but that one. CLAIMED: reading a link's text needs the metadata
     /// right and no other. THE GAP: the backend is a recorder;
@@ -7654,7 +7654,7 @@ mod tests {
                 let token = capabilities.insert(CapabilityGrantV1::mint_root(
                     CapabilityTraceIdentity("test:link-text".to_string()),
                     crate::Cap::mint_scoped(
-                        crate::AUTH_PARTIAL,
+                        crate::AUTH_READ_ONLY,
                         "FS",
                         crate::FsScope::root(
                             rights,
@@ -7721,34 +7721,34 @@ mod tests {
         let insufficient = CapabilityDeniedV1::AuthorityInsufficient;
         let invalid = FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput);
         for (rights, authority, times, answer) in [
-            (RightSet::WRITE, crate::AUTH_FULL, [given, Now], set.clone()),
+            (RightSet::WRITE, crate::AUTH_FULL_ACCESS, [given, Now], set.clone()),
             (
                 without(RightSet::CHANGE_MODE),
-                crate::AUTH_FULL,
+                crate::AUTH_FULL_ACCESS,
                 [Unchanged, given],
                 set,
             ),
             (
                 without(RightSet::WRITE),
-                crate::AUTH_FULL,
+                crate::AUTH_FULL_ACCESS,
                 [Now, Now],
                 not_held(without(RightSet::WRITE)),
             ),
             (
                 RightSet::ALL,
-                crate::AUTH_PARTIAL,
+                crate::AUTH_READ_ONLY,
                 [Now, Now],
                 refused(FileErrorCauseV1::Capability(insufficient)),
             ),
             (
                 RightSet::NONE,
-                crate::AUTH_FULL,
+                crate::AUTH_FULL_ACCESS,
                 [OutOfRange, Now],
                 refused(invalid.clone()),
             ),
             (
                 RightSet::NONE,
-                crate::AUTH_FULL,
+                crate::AUTH_FULL_ACCESS,
                 [Unchanged, OutOfRange],
                 refused(invalid),
             ),
@@ -7803,37 +7803,37 @@ mod tests {
         for (rights, authority, numbers, answer) in [
             (
                 RightSet::CHANGE_OWNER,
-                crate::AUTH_FULL,
+                crate::AUTH_FULL_ACCESS,
                 [one, Unchanged],
                 changed.clone(),
             ),
             (
                 RightSet::ALL,
-                crate::AUTH_FULL,
+                crate::AUTH_FULL_ACCESS,
                 [Unchanged, one],
                 changed,
             ),
             (
                 all_but_this,
-                crate::AUTH_FULL,
+                crate::AUTH_FULL_ACCESS,
                 [Unchanged, Unchanged],
                 not_held,
             ),
             (
                 RightSet::ALL,
-                crate::AUTH_PARTIAL,
+                crate::AUTH_READ_ONLY,
                 [Unchanged, Unchanged],
                 refused(FileErrorCauseV1::Capability(insufficient)),
             ),
             (
                 RightSet::NONE,
-                crate::AUTH_FULL,
+                crate::AUTH_FULL_ACCESS,
                 [OutOfRange, Unchanged],
                 invalid.clone(),
             ),
             (
                 RightSet::NONE,
-                crate::AUTH_FULL,
+                crate::AUTH_FULL_ACCESS,
                 [one, OutOfRange],
                 invalid,
             ),
@@ -7899,11 +7899,11 @@ mod tests {
                 .iter()
                 .fold(RightSet::NONE, |rights, right| rights.union(*right));
             let mut rows = vec![
-                (exactly, crate::AUTH_FULL, made.clone(), vec![operation]),
-                (RightSet::ALL, crate::AUTH_FULL, made.clone(), vec![operation]),
+                (exactly, crate::AUTH_FULL_ACCESS, made.clone(), vec![operation]),
+                (RightSet::ALL, crate::AUTH_FULL_ACCESS, made.clone(), vec![operation]),
                 (
                     RightSet::ALL,
-                    crate::AUTH_PARTIAL,
+                    crate::AUTH_READ_ONLY,
                     refused(CapabilityDeniedV1::AuthorityInsufficient),
                     vec![],
                 ),
@@ -7914,7 +7914,7 @@ mod tests {
                     operation: asked,
                     held_rights: rights.bits(),
                 };
-                rows.push((rights, crate::AUTH_FULL, refused(cause), vec![]));
+                rows.push((rights, crate::AUTH_FULL_ACCESS, refused(cause), vec![]));
             }
             for (rights, authority, expected, calls) in rows {
                 let (outcome, reached) = answer_of_a_grant(rights, authority, operation, &request);
@@ -7972,7 +7972,7 @@ mod tests {
     fn no_one_is_asked_for_an_account_that_cannot_be() {
         use crate::AccountKeyV1::{Name, Number};
         let ask = |request: CanonicalRequestV1, operation| {
-            answer_of_a_grant(crate::RightSet::NONE, crate::AUTH_NONE, operation, &request)
+            answer_of_a_grant(crate::RightSet::NONE, crate::AUTH_NO_ACCESS, operation, &request)
         };
         let none = |reply| CanonicalOutcomeV1::Success(reply);
         for account in [Number(1 << 32), Number(u64::MAX), Name(b"root\0".to_vec())] {
@@ -8023,7 +8023,7 @@ mod tests {
             ),
         ] {
             let (outcome, reached) =
-                answer_of_a_grant(rights, crate::AUTH_FULL, operation, &request);
+                answer_of_a_grant(rights, crate::AUTH_FULL_ACCESS, operation, &request);
             let refused = SemanticErrorV1::File(FileErrorIdentityV1 {
                 operation,
                 relative_path: b"new".to_vec(),
@@ -8048,7 +8048,7 @@ mod tests {
         };
 
         let (mut live_revocation, live_capabilities, live_token) =
-            read_grant_fixture(crate::AUTH_PARTIAL);
+            read_grant_fixture(crate::AUTH_READ_ONLY);
         let mut live_backend = AllOpsBackend::default();
         let live = dispatch_host_op_v1(
             &mut live_backend,
@@ -8076,7 +8076,7 @@ mod tests {
         // returns, then finish under the already-minted lease without a second
         // liveness check or result rewrite.
         let (mut admitted_domain, admitted_capabilities, admitted_token) =
-            read_grant_fixture(crate::AUTH_PARTIAL);
+            read_grant_fixture(crate::AUTH_READ_ONLY);
         let admitted_grant = admitted_capabilities.resolve(admitted_token).unwrap();
         let _lease = admitted_domain
             .admit(admitted_grant.revocation_node)
@@ -8090,7 +8090,7 @@ mod tests {
         assert_eq!(admitted_backend.0, vec![HostOpV1::FsReadFile]);
 
         let (mut revoked_domain, revoked_capabilities, revoked_token) =
-            read_grant_fixture(crate::AUTH_PARTIAL);
+            read_grant_fixture(crate::AUTH_READ_ONLY);
         assert!(revoked_capabilities
             .resolve(revoked_token)
             .unwrap()
@@ -8121,7 +8121,7 @@ mod tests {
         );
 
         let (insufficient_domain, insufficient_capabilities, insufficient_token) =
-            read_grant_fixture(crate::AUTH_NONE);
+            read_grant_fixture(crate::AUTH_NO_ACCESS);
         let insufficient = dispatch_host_op_v1(
             &mut AllOpsBackend::default(),
             &insufficient_capabilities,
@@ -8160,7 +8160,7 @@ mod tests {
             }))
         ));
 
-        let (io_domain, io_capabilities, io_token) = read_grant_fixture(crate::AUTH_PARTIAL);
+        let (io_domain, io_capabilities, io_token) = read_grant_fixture(crate::AUTH_READ_ONLY);
         let mut io_backend = ReadFailureBackend::default();
         let io_failure = dispatch_host_op_v1(
             &mut io_backend,
@@ -8190,7 +8190,7 @@ mod tests {
         let token = capabilities.insert(CapabilityGrantV1::mint_root(
             CapabilityTraceIdentity("test:all".to_string()),
             crate::Cap::mint_scoped(
-                crate::AUTH_FULL,
+                crate::AUTH_FULL_ACCESS,
                 "FS",
                 crate::FsScope::root(
                     crate::RightSet::ALL.union(crate::RightSet::EXECUTE),
@@ -8884,7 +8884,7 @@ mod tests {
                 let mut capabilities = CapabilityTableV1::default();
                 let grant = capabilities.insert(CapabilityGrantV1::mint_root(
                     CapabilityTraceIdentity("net:local-address".into()),
-                    crate::Cap::mint_scoped(crate::AUTH_FULL, "FS", scope).with_declared_net_grant(&[
+                    crate::Cap::mint_scoped(crate::AUTH_FULL_ACCESS, "FS", scope).with_declared_net_grant(&[
                         crate::NetClassV1::Unix,
                         crate::NetClassV1::Loopback,
                     ]),
@@ -9103,7 +9103,7 @@ mod tests {
         let mut capabilities = CapabilityTableV1::default();
         let grant = capabilities.insert(CapabilityGrantV1::mint_root(
             CapabilityTraceIdentity("px11:receive-grant".into()),
-            crate::Cap::mint(crate::AUTH_FULL, "Net")
+            crate::Cap::mint(crate::AUTH_FULL_ACCESS, "Net")
                 .with_declared_net_grant(&[crate::NetClassV1::Loopback]),
             &mut revocation,
         ));
@@ -9156,7 +9156,7 @@ mod tests {
         let mut capabilities = CapabilityTableV1::default();
         let token = capabilities.insert(CapabilityGrantV1::mint_root(
             CapabilityTraceIdentity("px11:net-grant".into()),
-            crate::Cap::mint(crate::AUTH_FULL, "Net")
+            crate::Cap::mint(crate::AUTH_FULL_ACCESS, "Net")
                 .with_declared_net_grant(&[crate::NetClassV1::Loopback]),
             &mut revocation,
         ));
@@ -9229,7 +9229,7 @@ mod tests {
             |classes, capabilities: &mut CapabilityTableV1, revocation: &mut RevocationDomain| {
                 capabilities.insert(CapabilityGrantV1::mint_root(
                     CapabilityTraceIdentity(format!("px11:{classes:?}:{operation:?}")),
-                    crate::Cap::mint(crate::AUTH_FULL, "Net").with_declared_net_grant(classes),
+                    crate::Cap::mint(crate::AUTH_FULL_ACCESS, "Net").with_declared_net_grant(classes),
                     revocation,
                 ))
             };
@@ -10828,7 +10828,7 @@ mod tests {
         let mut revocation = RevocationDomain::default();
         let grant = CapabilityGrantV1::mint_root(
             CapabilityTraceIdentity("multi-lease".to_string()),
-            crate::Cap::mint(crate::AUTH_FULL, "FS"),
+            crate::Cap::mint(crate::AUTH_FULL_ACCESS, "FS"),
             &mut revocation,
         );
         let mut table = ResourceTableV1::default();
@@ -11131,7 +11131,7 @@ mod tests {
             let rooted = crate::open_root(&crate::RootPath::new(&root).unwrap()).unwrap();
             let metadata = crate::metadata(&rooted).unwrap();
             let cap = crate::Cap::mint_scoped(
-                crate::AUTH_PARTIAL,
+                crate::AUTH_READ_ONLY,
                 "FS",
                 crate::FsScope::root(
                     crate::RightSet::READ.union(crate::RightSet::ENUMERATE),
@@ -11305,7 +11305,7 @@ mod tests {
         );
         let grant = CapabilityGrantV1::mint_root(
             CapabilityTraceIdentity("held-stream".to_string()),
-            crate::Cap::mint_scoped(crate::AUTH_PARTIAL, "FS", scope),
+            crate::Cap::mint_scoped(crate::AUTH_READ_ONLY, "FS", scope),
             &mut revocation,
         );
         let node = grant.revocation_node;
@@ -11418,7 +11418,7 @@ mod tests {
         let metadata = crate::metadata(&rooted).unwrap();
         let capability = || {
             crate::Cap::mint_scoped(
-                crate::AUTH_PARTIAL,
+                crate::AUTH_READ_ONLY,
                 "FS",
                 crate::FsScope::root(
                     crate::RightSet::READ.union(crate::RightSet::METADATA),
@@ -11684,7 +11684,7 @@ mod tests {
         let root_handle = crate::open_root(&root_path).unwrap();
         let metadata = crate::metadata(&root_handle).unwrap();
         let cap = crate::Cap::mint_scoped(
-            crate::AUTH_PARTIAL,
+            crate::AUTH_READ_ONLY,
             "FS",
             crate::FsScope::root(
                 crate::RightSet::METADATA,
@@ -11789,7 +11789,7 @@ mod tests {
         let mut capabilities = CapabilityTableV1::default();
         let capability = capabilities.insert(CapabilityGrantV1::mint_root(
             crate::program_caps_fs_trace_identity_v1(),
-            crate::Cap::mint(crate::AUTH_NONE, "FS"),
+            crate::Cap::mint(crate::AUTH_NO_ACCESS, "FS"),
             &mut revocation,
         ));
         let mut resources = ResourceTableV1::default();
@@ -11848,7 +11848,7 @@ mod tests {
             length: 4,
         };
         let with_metadata = RightSet::READ.union(RightSet::METADATA);
-        let (partial, full) = (crate::AUTH_PARTIAL, crate::AUTH_FULL);
+        let (partial, full) = (crate::AUTH_READ_ONLY, crate::AUTH_FULL_ACCESS);
         // The refusal, or the size in the record.
         for (authority, granted, mode, request, expected) in [
             (partial, RightSet::READ, read, &metadata, Err((32, 1))),
@@ -12351,7 +12351,7 @@ mod tests {
         std::fs::write(root.join("held.bin"), b"held").unwrap();
         let existing = FsOpenModeV1::WriteExisting;
         let creating = FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrKeep);
-        let (partial, full) = (crate::AUTH_PARTIAL, crate::AUTH_FULL);
+        let (partial, full) = (crate::AUTH_READ_ONLY, crate::AUTH_FULL_ACCESS);
         let both = RightSet::WRITE.union(RightSet::CREATE);
         for (authority, granted, mode, opens) in [
             (full, RightSet::WRITE, existing, true),
@@ -12444,7 +12444,7 @@ mod tests {
             let rooted = crate::open_root(&crate::RootPath::new(&root).unwrap()).unwrap();
             let metadata = crate::metadata(&rooted).unwrap();
             let cap = crate::Cap::mint_scoped(
-                crate::AUTH_FULL,
+                crate::AUTH_FULL_ACCESS,
                 "FS",
                 crate::FsScope::root(
                     crate::RightSet::ALL,
@@ -12772,7 +12772,7 @@ mod tests {
         let rooted = crate::open_root(&crate::RootPath::new(&root).unwrap()).unwrap();
         let metadata = crate::metadata(&rooted).unwrap();
         let cap = crate::Cap::mint_scoped(
-            crate::AUTH_FULL,
+            crate::AUTH_FULL_ACCESS,
             "FS",
             crate::FsScope::root(
                 crate::RightSet::ALL,
@@ -13253,7 +13253,7 @@ mod tests {
         let rooted = crate::open_root(&crate::RootPath::new(&root).unwrap()).unwrap();
         let metadata = crate::metadata(&rooted).unwrap();
         let cap = crate::Cap::mint_scoped(
-            crate::AUTH_FULL,
+            crate::AUTH_FULL_ACCESS,
             "FS",
             crate::FsScope::root(
                 crate::RightSet::ALL,
@@ -13478,7 +13478,7 @@ mod tests {
         let rooted = crate::open_root(&crate::RootPath::new(&root).unwrap()).unwrap();
         let metadata = crate::metadata(&rooted).unwrap();
         let cap = crate::Cap::mint_scoped(
-            crate::AUTH_FULL,
+            crate::AUTH_FULL_ACCESS,
             "FS",
             crate::FsScope::root(
                 crate::RightSet::ALL,

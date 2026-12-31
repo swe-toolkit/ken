@@ -55,7 +55,7 @@ The options may come in any order, before or after FILE. `-i` may repeat.
 value of at least 1 and below 2^63, and leading zeros are allowed. Exactly
 one `FILE` is required.
 
-The entrypoint declares `program capabilities FS APartial "/"
+The entrypoint declares `program capabilities FS ReadOnly "/"
 FollowWithinScope`, so it can read any file that its user can read and cannot
 write one, and it follows every symbolic link. `RootExecution Allow` lets root
 run it. It uses the interpreter and makes no native parity claim.

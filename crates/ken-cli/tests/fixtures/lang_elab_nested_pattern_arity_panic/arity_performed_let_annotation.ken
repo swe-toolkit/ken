@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
@@ -9,17 +9,17 @@ data Triple (s : Type) (f : Type) : Type where {
 }
 
 proc bad (p : Result (Triple Bool Bool) Int)
-    : HostIO AFull Int visits [Console] =
+    : HostIO FullAccess Int visits [Console] =
   let q : Result (Triple Bool) Int =
     host_bind
-      AFull
+      FullAccess
       (Result IOError Unit)
       (Result (Triple Bool Bool) Int)
-      (host_console AFull (Result IOError Unit)
+      (host_console FullAccess (Result IOError Unit)
         (write ConsoleStream.Stdout (bytes_encode ";")))
-      (λ_. host_pure AFull (Result (Triple Bool Bool) Int) p)
+      (λ_. host_pure FullAccess (Result (Triple Bool Bool) Int) p)
   in
-  host_pure AFull Int
+  host_pure FullAccess Int
     (match q {
       Err (MkTriple n _ _) ↦ n;
       Err (Other _) ↦ (1 : Int);

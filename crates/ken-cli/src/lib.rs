@@ -425,9 +425,9 @@ where
     let main_id = admitted.main;
     let declared_fs = DeclaredFsAuthority {
         name: match admitted.authority_name.as_str() {
-            "ANone" => "ANone",
-            "APartial" => "APartial",
-            "AFull" => "AFull",
+            "NoAccess" => "NoAccess",
+            "ReadOnly" => "ReadOnly",
+            "FullAccess" => "FullAccess",
             _ => unreachable!("admission returned an unknown authority"),
         },
         authority: admitted.authority,
@@ -593,9 +593,9 @@ fn map_program_admission_error(
         },
         ProgramAdmissionError::InvalidMainAbi { authority } => RunError::InvalidEntrypoint {
             authority: match authority.as_str() {
-                "ANone" => "ANone",
-                "APartial" => "APartial",
-                "AFull" => "AFull",
+                "NoAccess" => "NoAccess",
+                "ReadOnly" => "ReadOnly",
+                "FullAccess" => "FullAccess",
                 _ => "declared",
             },
         },
@@ -632,7 +632,7 @@ fn apply_entrypoint(
     tree = ken_interp::apply(tree, input, &elab_env.env, store);
 
     // SECURITY: the FS authority comes only from the parsed root declaration.
-    // AFull remains coarse and is not path-confined until CA4/I-5. Console is
+    // FullAccess remains coarse and is not path-confined until CA4/I-5. Console is
     // ambient process context (stdio), so ProgramCaps deliberately has no
     // Console field and the runner mints no Console capability.
     let mut caps = ken_interp::eval(
@@ -842,23 +842,23 @@ mod entrypoint_tests {
     #[test]
     fn declared_afull_mints_runner_caps_and_writes_through_capture_host() {
         let env = elaborate_program(
-            r#"program capabilities FS AFull
+            r#"program capabilities FS FullAccess
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
 import Capability.Filesystem.Authority (writeFile)
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
-      host_bind AFull (Result FileError Unit) ExitCode
-        (host_fs AFull (Result FileError Unit)
+      host_bind FullAccess (Result FileError Unit) ExitCode
+        (host_fs FullAccess (Result FileError Unit)
           (writeFile cap (bytes_encode "root/out") CreatePolicy.CreateNew (bytes_encode "lit")))
-        (\_. host_pure AFull ExitCode ExitCode.Success)
+        (\_. host_pure FullAccess ExitCode ExitCode.Success)
   }"#,
         );
         let admitted = ken_elaborator::program_admission::admit_checked_main(&env)
             .expect("checked main admitted");
         let declared = DeclaredFsAuthority {
-            name: "AFull",
+            name: "FullAccess",
             authority: admitted.authority,
             constructor_id: admitted.authority_constructor,
         };
@@ -882,7 +882,7 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
             &env.env,
             &mut store,
         )
-        .expect("declared AFull write runs");
+        .expect("declared FullAccess write runs");
         assert!(matches!(
             result,
             ken_interp::EvalVal::Ctor { id, .. }
@@ -903,14 +903,14 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
         let source = r#"program
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
 import Capability.Filesystem.Authority (readFile)
-proc main (_input : ProcessInput) (caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [FS] =
+proc main (_input : ProcessInput) (caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
-      host_bind APartial (Result FileError Bytes) ExitCode
-        (host_fs APartial (Result FileError Bytes)
-          (readFile APartial cap (bytes_encode "missing")))
-        (\_. host_pure APartial ExitCode ExitCode.Success)
+      host_bind ReadOnly (Result FileError Bytes) ExitCode
+        (host_fs ReadOnly (Result FileError Bytes)
+          (readFile ReadOnly cap (bytes_encode "missing")))
+        (\_. host_pure ReadOnly ExitCode ExitCode.Success)
   }"#;
         let mut env = ken_elaborator::ElabEnv::new().expect("prelude");
         env.set_catalog_roots_v1(&strict_roots())
@@ -951,13 +951,13 @@ proc main (_input : ProcessInput) (caps : ProgramCaps APartial)
 
     #[test]
     fn apartial_write_returns_named_denial_before_capture_host_syscall() {
-        let env = elaborate_program("program capabilities FS APartial\n");
+        let env = elaborate_program("program capabilities FS ReadOnly\n");
         let console = ken_interp::ConsoleIds::from_elab(&env.prelude_env).expect("Console ABI");
         let fs = ken_interp::FSIds::from_elab(&env.prelude_env).expect("FS ABI");
         let mut host = ken_interp::CaptureHost::new(Vec::new());
         host.insert_directory(b"root".to_vec());
         let cap =
-            ken_interp::EvalVal::Cap(host.mint_fs_cap(ken_elaborator::capabilities::AUTH_PARTIAL));
+            ken_interp::EvalVal::Cap(host.mint_fs_cap(ken_elaborator::capabilities::AUTH_READ_ONLY));
         let mut store = build_eval_store(&env);
         let mut tree = ken_interp::eval(
             &[],
@@ -969,7 +969,7 @@ proc main (_input : ProcessInput) (caps : ProgramCaps APartial)
             &mut store,
         );
         for argument in [
-            constructor_value(env.globals["APartial"], vec![]),
+            constructor_value(env.globals["ReadOnly"], vec![]),
             cap,
             ken_interp::EvalVal::Bytes(b"root/denied".to_vec()),
             constructor_value(fs.create_new_id, vec![]),
@@ -1011,14 +1011,14 @@ proc main (_input : ProcessInput) (caps : ProgramCaps APartial)
 
     #[test]
     fn anone_readfile_reaches_named_denial_before_capture_host_syscall() {
-        let env = elaborate_program("program capabilities FS ANone\n");
+        let env = elaborate_program("program capabilities FS NoAccess\n");
         let console = ken_interp::ConsoleIds::from_elab(&env.prelude_env).expect("Console ABI");
         let fs = ken_interp::FSIds::from_elab(&env.prelude_env).expect("FS ABI");
         let mut host = ken_interp::CaptureHost::new(Vec::new());
         host.insert_directory(b"root".to_vec());
         host.insert_file(b"root/input".to_vec(), b"secret".to_vec());
         let cap =
-            ken_interp::EvalVal::Cap(host.mint_fs_cap(ken_elaborator::capabilities::AUTH_NONE));
+            ken_interp::EvalVal::Cap(host.mint_fs_cap(ken_elaborator::capabilities::AUTH_NO_ACCESS));
         let mut store = build_eval_store(&env);
         let mut tree = ken_interp::eval(
             &[],
@@ -1030,7 +1030,7 @@ proc main (_input : ProcessInput) (caps : ProgramCaps APartial)
             &mut store,
         );
         for argument in [
-            constructor_value(env.globals["ANone"], vec![]),
+            constructor_value(env.globals["NoAccess"], vec![]),
             cap,
             ken_interp::EvalVal::Bytes(b"root/input".to_vec()),
         ] {
@@ -1046,7 +1046,7 @@ proc main (_input : ProcessInput) (caps : ProgramCaps APartial)
             &env.env,
             &mut store,
         )
-        .expect("ANone denial is a total FileError result");
+        .expect("NoAccess denial is a total FileError result");
         let kind = match result {
             ken_interp::EvalVal::Ctor { id, args, .. } if id == console.err_id => {
                 match args.get(2) {
@@ -1075,11 +1075,11 @@ proc main (_input : ProcessInput) (caps : ProgramCaps APartial)
         let error = env
             .elaborate_file(
                 r#"import Capability.Filesystem.Authority (FS, writeFile)
-proc rejected (cap : Cap APartial)
-  : FS AFull (Result FileError Unit) visits [FS] =
+proc rejected (cap : Cap ReadOnly)
+  : FS FullAccess (Result FileError Unit) visits [FS] =
   writeFile cap (bytes_encode "out") CreatePolicy.CreateNew (bytes_encode "no")"#,
             )
-            .expect_err("APartial must not satisfy writeFile's AFull argument");
+            .expect_err("ReadOnly must not satisfy writeFile's FullAccess argument");
         assert!(matches!(
             error,
             ken_elaborator::ElabError::KernelRejected {
@@ -1116,13 +1116,13 @@ proc rejected (cap : Cap APartial)
             ""
         };
         format!(
-            r#"program capabilities FS APartial{marker}
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial (Result IOError Unit) ExitCode
-       (host_console APartial (Result IOError Unit)
+            r#"program capabilities FS ReadOnly{marker}
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) ExitCode
+       (host_console ReadOnly (Result IOError Unit)
          (write ConsoleStream.Stdout (bytes_encode "admitted")))
-       (\_ . host_pure APartial ExitCode ExitCode.Success)
+       (\_ . host_pure ReadOnly ExitCode ExitCode.Success)
 "#
         )
     }
@@ -1221,8 +1221,8 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
     #[test]
     fn missing_effective_user_home_reports_h_code_and_status_one() {
         let source = strict_root_program(false).replacen(
-            "program capabilities FS APartial",
-            "program capabilities FS APartial \"~/unavailable\"",
+            "program capabilities FS ReadOnly",
+            "program capabilities FS ReadOnly \"~/unavailable\"",
             1,
         );
         let mut host = ken_interp::PosixHost::new();

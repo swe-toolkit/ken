@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const PRELUDE: &str = r#"program capabilities FS AFull, RootExecution Allow
+const PRELUDE: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write, read)
 
@@ -25,19 +25,19 @@ import Capability.System.Resource
   (ResourceBodyResult, ResourceBodyOk, ResourceBodyErr, ResourceBracketResult, ResourceBracketOk,
     withBuffer, withMapping)
 
-proc put (b : Bytes) : HostIO AFull (Result IOError Unit) visits [Console] =
-  host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout b)
+proc put (b : Bytes) : HostIO FullAccess (Result IOError Unit) visits [Console] =
+  host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout b)
 
-proc end (code : UInt8) : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS, Console] =
-  host_pure AFull (ResourceBodyResult Unit UInt8) (ResourceBodyOk Unit UInt8 code)
+proc end (code : UInt8) : HostIO FullAccess (ResourceBodyResult Unit UInt8) visits [FS, Console] =
+  host_pure FullAccess (ResourceBodyResult Unit UInt8) (ResourceBodyOk Unit UInt8 code)
 
 proc all (fuel : Nat) (left : Int) (total : Int)
-    : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS, Console] =
+    : HostIO FullAccess (ResourceBodyResult Unit UInt8) visits [FS, Console] =
   match fuel {
     Zero ↦ end (99 : UInt8);
     Suc less ↦
-      host_bind AFull (Result IOError ReadResult) (ResourceBodyResult Unit UInt8)
-        (host_console AFull (Result IOError ReadResult)
+      host_bind FullAccess (Result IOError ReadResult) (ResourceBodyResult Unit UInt8)
+        (host_console FullAccess (Result IOError ReadResult)
           (read ConsoleStream.Stdin (sub_int left total)))
         (λr. match r {
           Err _ ↦ end (98 : UInt8);
@@ -59,34 +59,34 @@ use Place::{Buffer, Mapping, Plain};
 
 /// `body` knows the arguments `first` and `second`; its answer is the status.
 fn program(place: Place, body: &str) -> String {
-    let answers = "HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS, Console]";
-    let takes = "(cap : Cap AFull) (first : Bytes) (second : Bytes)";
+    let answers = "HostIO FullAccess (ResourceBodyResult Unit UInt8) visits [FS, Console]";
+    let takes = "(cap : Cap FullAccess) (first : Bytes) (second : Bytes)";
     let resource = |handle: &str, open: &str| {
         (
             format!("proc body {takes} (_ : {handle}) : {answers} =\n  {body}\n"),
             format!(
-                "host_bind AFull (Result ResourceError (ResourceBracketResult Unit UInt8)) ExitCode
+                "host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit UInt8)) ExitCode
         ({open} (λh. body cap first second h))
         (λo. match o {{
-          Ok (ResourceBracketOk v) ↦ host_pure AFull ExitCode (ExitCode.Failure v);
-          Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (71 : UInt8));
-          Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (72 : UInt8))
+          Ok (ResourceBracketOk v) ↦ host_pure FullAccess ExitCode (ExitCode.Failure v);
+          Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (71 : UInt8));
+          Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (72 : UInt8))
         }})"
             ),
         )
     };
     let (declared, called) = match place {
-        Buffer => resource("BufferHandle", "withBuffer AFull Unit UInt8 (64 : Int)"),
+        Buffer => resource("BufferHandle", "withBuffer FullAccess Unit UInt8 (64 : Int)"),
         Mapping => resource(
             "MappingHandle",
-            "withMapping AFull Unit UInt8 (Anonymous (4096 : Int)) MappingProt.ReadWrite",
+            "withMapping FullAccess Unit UInt8 (Anonymous (4096 : Int)) MappingProt.ReadWrite",
         ),
         Plain => (
             format!("proc body {takes} : {answers} =\n  {body}\n"),
-            "host_bind AFull (ResourceBodyResult Unit UInt8) ExitCode (body cap first second)
+            "host_bind FullAccess (ResourceBodyResult Unit UInt8) ExitCode (body cap first second)
         (λo. match o {
-          ResourceBodyOk v ↦ host_pure AFull ExitCode (ExitCode.Failure v);
-          ResourceBodyErr _ ↦ host_pure AFull ExitCode (ExitCode.Failure (71 : UInt8))
+          ResourceBodyOk v ↦ host_pure FullAccess ExitCode (ExitCode.Failure v);
+          ResourceBodyErr _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (71 : UInt8))
         })"
             .to_owned(),
         ),
@@ -94,13 +94,13 @@ fn program(place: Place, body: &str) -> String {
     format!(
         "{PRELUDE}
 {declared}
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match caps {{ ProgramCaps.MkProgramCaps cap ↦ match input {{ MkProcessInput arguments _ _ ↦
     match arguments {{
-      Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (99 : UInt8));
+      Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure (99 : UInt8));
       Cons first later ↦ match later {{
-        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (98 : UInt8));
+        Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure (98 : UInt8));
         Cons second _ ↦ {called}
       }}
     }} }} }}
@@ -112,8 +112,8 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
 /// answer `r`.
 fn reads(stream: &str, next: &str) -> String {
     format!(
-        "host_bind AFull (Result IOError ReadResult) (ResourceBodyResult Unit UInt8)
-    (host_console AFull (Result IOError ReadResult) (read ({stream}) (16 : Int)))
+        "host_bind FullAccess (Result IOError ReadResult) (ResourceBodyResult Unit UInt8)
+    (host_console FullAccess (Result IOError ReadResult) (read ({stream}) (16 : Int)))
     (λr. {next})"
     )
 }
@@ -123,7 +123,7 @@ const SHOWN: &str = "match r {
       Err _ ↦ end (8 : UInt8);
       Ok ReadResult.Eof ↦ end (9 : UInt8);
       Ok (ReadResult.Chunk b) ↦
-        host_bind AFull (Result IOError Unit) (ResourceBodyResult Unit UInt8) (put b)
+        host_bind FullAccess (Result IOError Unit) (ResourceBodyResult Unit UInt8) (put b)
           (λ_. end (5 : UInt8))
     }";
 
@@ -131,8 +131,8 @@ const SHOWN: &str = "match r {
 /// answer `r`.
 fn removes(recursive: &str, next: &str) -> String {
     format!(
-        "host_bind AFull (Result FileError Unit) (ResourceBodyResult Unit UInt8)
-    (host_fs AFull (Result FileError Unit) (remove_directory AFull cap ({recursive}) first))
+        "host_bind FullAccess (Result FileError Unit) (ResourceBodyResult Unit UInt8)
+    (host_fs FullAccess (Result FileError Unit) (remove_directory FullAccess cap ({recursive}) first))
     (λr. {next})"
     )
 }

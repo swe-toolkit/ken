@@ -128,22 +128,22 @@ pub data CommandReply s = MkCommandReply s (List ChildSignal) (Option Int)
 export MkCommandReply
 
 pub proc run_command
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (environment : List (Prod Bytes Bytes))
       (name : Bytes)
       (arguments : List Bytes)
-    : HostIO AFull (CommandEnd ChildExit)
+    : HostIO FullAccess (CommandEnd ChildExit)
     visits [FS, Process, Clock] =
   host_bind
-    AFull
+    FullAccess
     (CommandEnd (Prod Unit ChildExit))
     (CommandEnd ChildExit)
     (run_watched Unit cap environment name arguments all_signals hand_on MkUnit (None Int))
-    (λend. host_pure AFull (CommandEnd ChildExit) (without_state end))
+    (λend. host_pure FullAccess (CommandEnd ChildExit) (without_state end))
 
 pub proc run_watched
       (s : Type)
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (environment : List (Prod Bytes Bytes))
       (name : Bytes)
       (arguments : List Bytes)
@@ -151,20 +151,20 @@ pub proc run_watched
       (react : s → CommandNews → CommandReply s)
       (start : s)
       (limit : Option Int)
-    : HostIO AFull (CommandEnd (Prod s ChildExit))
+    : HostIO FullAccess (CommandEnd (Prod s ChildExit))
     visits [FS, Process, Clock] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult ResourceError (CommandEnd (Prod s ChildExit))))
     (CommandEnd (Prod s ChildExit))
     (with_signal_claim
-      AFull
+      FullAccess
       ResourceError
       (CommandEnd (Prod s ChildExit))
       signals
       (with_claim s cap environment name arguments react start limit))
     (λanswer.
-      host_pure AFull (CommandEnd (Prod s ChildExit)) (end_of (Prod s ChildExit) answer))
+      host_pure FullAccess (CommandEnd (Prod s ChildExit)) (end_of (Prod s ChildExit) answer))
 
 -- The reply of a tool that only waits.
 
@@ -329,34 +329,38 @@ const nothing_tried : Tried = MkTried False (None IOError)
 
 proc try_each
       (r : Type)
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (environment : List (Prod Bytes Bytes))
       (name : Bytes)
       (arguments : List Bytes)
-      (body : Resource ResourceKind.ChildProcess → HostIO AFull (ResourceBodyResult Unit r))
+      (body : Resource
+        ResourceKind.ChildProcess
+        → HostIO
+        FullAccess
+        (ResourceBodyResult Unit r))
       (left : List Start)
       (tried : Tried)
-    : HostIO AFull (CommandEnd r)
+    : HostIO FullAccess (CommandEnd r)
     visits [Process] =
   match left {
-    Nil ↦ host_pure AFull (CommandEnd r) (CommandNotStarted r (answer_after name tried));
+    Nil ↦ host_pure FullAccess (CommandEnd r) (CommandNotStarted r (answer_after name tried));
     Cons start rest ↦
       match is_due start tried {
         False ↦ try_each r cap environment name arguments body rest tried;
         True ↦
           host_bind
-            AFull
+            FullAccess
             (CommandEnd r)
             (CommandEnd r)
             (try_one r cap (plan_of environment name arguments start) body)
             (λend.
               match end {
-                CommandEnded answer ↦ host_pure AFull (CommandEnd r) end;
-                CommandNotWatched _ ↦ host_pure AFull (CommandEnd r) end;
-                CommandLost ↦ host_pure AFull (CommandEnd r) end;
+                CommandEnded answer ↦ host_pure FullAccess (CommandEnd r) end;
+                CommandNotWatched _ ↦ host_pure FullAccess (CommandEnd r) end;
+                CommandLost ↦ host_pure FullAccess (CommandEnd r) end;
                 CommandNotStarted reason ↦
                   match goes_on reason {
-                    False ↦ host_pure AFull (CommandEnd r) end;
+                    False ↦ host_pure FullAccess (CommandEnd r) end;
                     True ↦
                       try_each
                         r
@@ -374,19 +378,23 @@ proc try_each
 
 proc try_one
       (r : Type)
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (plan : SpawnPlan)
-      (body : Resource ResourceKind.ChildProcess → HostIO AFull (ResourceBodyResult Unit r))
-    : HostIO AFull (CommandEnd r)
+      (body : Resource
+        ResourceKind.ChildProcess
+        → HostIO
+        FullAccess
+        (ResourceBodyResult Unit r))
+    : HostIO FullAccess (CommandEnd r)
     visits [Process] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult Unit r))
     (CommandEnd r)
-    (withChild AFull Unit r cap plan body)
+    (withChild FullAccess Unit r cap plan body)
     (λspawned.
       host_pure
-        AFull
+        FullAccess
         (CommandEnd r)
         (match spawned {
           Err failure ↦ CommandNotStarted r (resource_io_error failure);
@@ -477,7 +485,7 @@ from it.
 ```ken
 proc with_claim
       (s : Type)
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (environment : List (Prod Bytes Bytes))
       (name : Bytes)
       (arguments : List Bytes)
@@ -485,20 +493,20 @@ proc with_claim
       (start : s)
       (limit : Option Int)
       (claim : Resource ResourceKind.SignalClaim)
-    : HostIO AFull (ResourceBodyResult ResourceError (CommandEnd (Prod s ChildExit)))
+    : HostIO FullAccess (ResourceBodyResult ResourceError (CommandEnd (Prod s ChildExit)))
     visits [FS, Process, Clock] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult ResourceError (CommandEnd (Prod s ChildExit))))
     (ResourceBodyResult ResourceError (CommandEnd (Prod s ChildExit)))
     (with_readiness_set
-      AFull
+      FullAccess
       ResourceError
       (CommandEnd (Prod s ChildExit))
       (with_set s cap environment name arguments react start limit claim))
     (λanswer.
       host_pure
-        AFull
+        FullAccess
         (ResourceBodyResult ResourceError (CommandEnd (Prod s ChildExit)))
         (ResourceBodyOk
           ResourceError
@@ -507,7 +515,7 @@ proc with_claim
 
 proc with_set
       (s : Type)
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (environment : List (Prod Bytes Bytes))
       (name : Bytes)
       (arguments : List Bytes)
@@ -516,14 +524,14 @@ proc with_set
       (limit : Option Int)
       (claim : Resource ResourceKind.SignalClaim)
       (set : Resource ResourceKind.ReadinessSet)
-    : HostIO AFull (ResourceBodyResult ResourceError (CommandEnd (Prod s ChildExit)))
+    : HostIO FullAccess (ResourceBodyResult ResourceError (CommandEnd (Prod s ChildExit)))
     visits [FS, Process, Clock] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Unit)
     (ResourceBodyResult ResourceError (CommandEnd (Prod s ChildExit)))
     (readiness_register
-      AFull
+      FullAccess
       set
       ResourceKind.SignalClaim
       claim
@@ -534,12 +542,12 @@ proc with_set
       match registered {
         Err failure ↦
           host_pure
-            AFull
+            FullAccess
             (ResourceBodyResult ResourceError (CommandEnd (Prod s ChildExit)))
             (ResourceBodyErr ResourceError (CommandEnd (Prod s ChildExit)) failure);
         Ok _ ↦
           host_bind
-            AFull
+            FullAccess
             (CommandEnd (Prod s ChildExit))
             (ResourceBodyResult ResourceError (CommandEnd (Prod s ChildExit)))
             (try_each
@@ -553,7 +561,7 @@ proc with_set
               nothing_tried)
             (λend.
               host_pure
-                AFull
+                FullAccess
                 (ResourceBodyResult ResourceError (CommandEnd (Prod s ChildExit)))
                 (ResourceBodyOk ResourceError (CommandEnd (Prod s ChildExit)) end))
       })
@@ -605,14 +613,14 @@ proc watch_child
       (claim : Resource ResourceKind.SignalClaim)
       (set : Resource ResourceKind.ReadinessSet)
       (child : Resource ResourceKind.ChildProcess)
-    : HostIO AFull (ResourceBodyResult Unit (Prod s ChildExit))
+    : HostIO FullAccess (ResourceBodyResult Unit (Prod s ChildExit))
     visits [FS, Process, Clock] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Unit)
     (ResourceBodyResult Unit (Prod s ChildExit))
     (readiness_register
-      AFull
+      FullAccess
       set
       ResourceKind.ChildProcess
       child
@@ -623,22 +631,22 @@ proc watch_child
       match registered {
         Err _ ↦
           host_pure
-            AFull
+            FullAccess
             (ResourceBodyResult Unit (Prod s ChildExit))
             (ResourceBodyErr Unit (Prod s ChildExit) MkUnit);
         Ok _ ↦
           host_bind
-            AFull
+            FullAccess
             Int
             (ResourceBodyResult Unit (Prod s ChildExit))
             clock_reading
             (λnow.
               host_bind
-                AFull
+                FullAccess
                 (Turn (Watch s) (Option (Prod s ChildExit)))
                 (ResourceBodyResult Unit (Prod s ChildExit))
                 (repeat_turns
-                  AFull
+                  FullAccess
                   (Watch s)
                   (Option (Prod s ChildExit))
                   (watch_once s react claim set child)
@@ -646,7 +654,7 @@ proc watch_child
                   (MkWatch s start (nearer (None Int) now limit)))
                 (λturn.
                   host_pure
-                    AFull
+                    FullAccess
                     (ResourceBodyResult Unit (Prod s ChildExit))
                     (match turn {
                       Again _ ↦ ResourceBodyErr Unit (Prod s ChildExit) MkUnit;
@@ -665,34 +673,34 @@ proc watch_once
       (set : Resource ResourceKind.ReadinessSet)
       (child : Resource ResourceKind.ChildProcess)
       (watch : Watch s)
-    : HostIO AFull (Turn (Watch s) (Option (Prod s ChildExit)))
+    : HostIO FullAccess (Turn (Watch s) (Option (Prod s ChildExit)))
     visits [FS, Process, Clock] =
   match watch {
     MkWatch state up_at ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError ReadinessOutcome)
         (Turn (Watch s) (Option (Prod s ChildExit)))
-        (readiness_wait AFull set (deadline_of up_at))
+        (readiness_wait FullAccess set (deadline_of up_at))
         (λanswer.
           match seen_in answer {
             WaitFailed ↦ watch_ends s (None (Prod s ChildExit));
             CommandIsOver ↦
               host_bind
-                AFull
+                FullAccess
                 (Result ResourceError ChildExit)
                 (Turn (Watch s) (Option (Prod s ChildExit)))
-                (wait_child AFull child)
+                (wait_child FullAccess child)
                 (λended. watch_ends s (with_state s state ended));
             CommandRuns ↦
               host_bind
-                AFull
+                FullAccess
                 Int
                 (Turn (Watch s) (Option (Prod s ChildExit)))
                 clock_reading
                 (λnow.
                   host_bind
-                    AFull
+                    FullAccess
                     (Result ResourceError (Option CommandNews))
                     (Turn (Watch s) (Option (Prod s ChildExit)))
                     (next_news claim (is_up up_at now))
@@ -710,17 +718,17 @@ proc watch_once
 
 fn watch_ends
       (s : Type) (answer : Option (Prod s ChildExit))
-    : HostIO AFull (Turn (Watch s) (Option (Prod s ChildExit))) =
+    : HostIO FullAccess (Turn (Watch s) (Option (Prod s ChildExit))) =
   host_pure
-    AFull
+    FullAccess
     (Turn (Watch s) (Option (Prod s ChildExit)))
     (Done (Watch s) (Option (Prod s ChildExit)) answer)
 
 fn watch_goes_on
       (s : Type) (watch : Watch s)
-    : HostIO AFull (Turn (Watch s) (Option (Prod s ChildExit))) =
+    : HostIO FullAccess (Turn (Watch s) (Option (Prod s ChildExit))) =
   host_pure
-    AFull
+    FullAccess
     (Turn (Watch s) (Option (Prod s ChildExit)))
     (Again (Watch s) (Option (Prod s ChildExit)) watch)
 
@@ -758,23 +766,23 @@ fn seen_in (answer : Result ResourceError ReadinessOutcome) : Seen =
 -- `None` is a wait that ended for nothing.
 proc next_news
       (claim : Resource ResourceKind.SignalClaim) (time_is_up : Bool)
-    : HostIO AFull (Result ResourceError (Option CommandNews))
+    : HostIO FullAccess (Result ResourceError (Option CommandNews))
     visits [FS] =
   match time_is_up {
     True ↦
       host_pure
-        AFull
+        FullAccess
         (Result ResourceError (Option CommandNews))
         (Ok ResourceError (Option CommandNews) (Some CommandNews TimeIsUp));
     False ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError (Nonblocking Signal))
         (Result ResourceError (Option CommandNews))
-        (signal_claim_take AFull claim)
+        (signal_claim_take FullAccess claim)
         (λtaken.
           host_pure
-            AFull
+            FullAccess
             (Result ResourceError (Option CommandNews))
             (match taken {
               Err failure ↦ Err ResourceError (Option CommandNews) failure;
@@ -807,12 +815,12 @@ proc reply_to
       (now : Int)
       (news : CommandNews)
       (reply : CommandReply s)
-    : HostIO AFull (Turn (Watch s) (Option (Prod s ChildExit)))
+    : HostIO FullAccess (Turn (Watch s) (Option (Prod s ChildExit)))
     visits [Process] =
   match reply {
     MkCommandReply state signals more ↦
       host_bind
-        AFull
+        FullAccess
         Unit
         (Turn (Watch s) (Option (Prod s ChildExit)))
         (send_each child signals)
@@ -823,16 +831,16 @@ proc reply_to
 -- wait tells how.
 proc send_each
       (child : Resource ResourceKind.ChildProcess) (signals : List ChildSignal)
-    : HostIO AFull Unit
+    : HostIO FullAccess Unit
     visits [Process] =
   match signals {
-    Nil ↦ host_pure AFull Unit MkUnit;
+    Nil ↦ host_pure FullAccess Unit MkUnit;
     Cons signal rest ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError Unit)
         Unit
-        (signal_child AFull child signal)
+        (signal_child FullAccess child signal)
         (λ_. send_each child rest)
   }
 ```
@@ -842,15 +850,15 @@ years after the start of the clock, so a later one becomes the last that it
 takes.
 
 ```ken
-proc clock_reading : HostIO AFull Int visits [Clock] =
+proc clock_reading : HostIO FullAccess Int visits [Clock] =
   host_bind
-    AFull
+    FullAccess
     MonotonicInstant
     Int
-    (host_clock AFull MonotonicInstant monotonic_now)
+    (host_clock FullAccess MonotonicInstant monotonic_now)
     (λnow.
       match now {
-        MonotonicInstant.MkMonotonicInstant reading ↦ host_pure AFull Int reading
+        MonotonicInstant.MkMonotonicInstant reading ↦ host_pure FullAccess Int reading
       })
 
 fn is_up (up_at : Option Int) (now : Int) : Bool =
@@ -903,16 +911,16 @@ import Capability.Process.Environment (process_environment)
 import Capability.Process.Exit (exit_with_message)
 
 proc run_arguments
-      (cap : Cap AFull) (input : ProcessInput)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (input : ProcessInput)
+    : HostIO FullAccess ExitCode
     visits [FS, Process, Clock, Console] =
   match input {
     MkProcessInput argv _ _ ↦
       match argv {
-        Nil ↦ exit_with_message AFull b"run: no command\n" (ExitCode.Failure 125);
+        Nil ↦ exit_with_message FullAccess b"run: no command\n" (ExitCode.Failure 125);
         Cons name arguments ↦
           host_bind
-            AFull
+            FullAccess
             (CommandEnd ChildExit)
             ExitCode
             (run_command cap (process_environment input) name arguments)
@@ -922,23 +930,23 @@ proc run_arguments
 
 proc finished
       (name : Bytes) (end : CommandEnd ChildExit)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [Console] =
   match end {
-    CommandEnded status ↦ host_pure AFull ExitCode (command_exit_code status);
+    CommandEnded status ↦ host_pure FullAccess ExitCode (command_exit_code status);
     CommandNotStarted reason ↦
       exit_with_message
-        AFull
+        FullAccess
         (bytes_concat b"run: " (bytes_concat (not_started_text name reason) b"\n"))
         (ExitCode.Failure (not_started_code reason));
     CommandNotWatched reason ↦
       exit_with_message
-        AFull
+        FullAccess
         (bytes_concat
           b"run: cannot wait for "
           (bytes_concat (not_started_text name reason) b"\n"))
         (ExitCode.Failure 125);
-    CommandLost ↦ exit_with_message AFull b"run: lost the command\n" (ExitCode.Failure 125)
+    CommandLost ↦ exit_with_message FullAccess b"run: lost the command\n" (ExitCode.Failure 125)
   }
 ```
 

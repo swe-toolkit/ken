@@ -743,8 +743,8 @@ normalization**. The following are denotations, not new kernel forms:
   outer level returns a function, not a tree, so there is nothing to
   sequence it into, and moving it under a binder would change how many
   times it runs.
-  For example, a declared `Unit → HostIO APartial ExitCode` remains a
-  function returning `HostIO APartial ExitCode`, not a tree of functions.
+  For example, a declared `Unit → HostIO ReadOnly ExitCode` remains a
+  function returning `HostIO ReadOnly ExitCode`, not a tree of functions.
 - Otherwise, for a non-tree result `B`, the result denotes to one
   `ITree` over the applicable row signature with leaves of type `⟦B⟧`,
   as in §2.4. If that signature is empty, §2.4 collapses
@@ -755,7 +755,7 @@ For FS, the concrete prelude authority is `Cap a` indexed by `Auth`;
 the schematic `Cap E` above describes its role, not another parameter.
 For a non-tree result with an FS-family action, its tree's `Auth` index
 comes from a **written** parameter `c : Cap a`, where `a` is either a
-closed `Auth` such as `APartial` or `AFull`, or an earlier bound
+closed `Auth` such as `ReadOnly` or `FullAccess`, or an earlier bound
 `(a : Auth)`. For example:
 
 ```

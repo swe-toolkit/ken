@@ -358,15 +358,15 @@ required Ken statement; it is not an assumed theorem or a supplied proof:
 ```ken
 pub theorem cat_agrees
       (number : (k : ResourceKind) → Resource k → Nat)
-      (cap_number : Cap APartial → Nat)
-      (host : HostAnswers APartial World)
-      (agrees : HostAgrees APartial World number cap_number host says)
-      (input : ProcessInput) (caps : ProgramCaps APartial)
+      (cap_number : Cap ReadOnly → Nat)
+      (host : HostAnswers ReadOnly World)
+      (agrees : HostAgrees ReadOnly World number cap_number host says)
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
       (initial : World) (clean : Equal Bool (other_visited initial) False)
   : Equal CatObservation
       (cat_observe
         initial
-        (run_host APartial World ExitCode number cap_number host after
+        (run_host ReadOnly World ExitCode number cap_number host after
           initial (main input caps)))
       (cat_expected input (cat_cap_number cap_number caps) initial)
 ```

@@ -1032,18 +1032,18 @@ fn shape (replayed : Option Store) : Bytes =
 const logged : List Wire = ascending (add n64 (add n32 n4)) (299 : Int) (Nil Wire)
 
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
     (host_console
-      AFull
+      FullAccess
       (Result IOError Unit)
       (write ConsoleStream.Stdout (shape (replay logged no_entries))))
-    (λ_. host_pure AFull ExitCode ExitCode.Success)
+    (λ_. host_pure FullAccess ExitCode ExitCode.Success)
 ";
 
 /// Durable invariant (CAT-COLLECTIONS-BALANCED-MAP). MEASURED: the size and the

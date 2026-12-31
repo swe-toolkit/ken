@@ -40,39 +40,39 @@ fn profile(data: usize) -> String {
 const STARTER_DATA: usize = 1 << 20;
 
 /// Reads one block for each argument and keeps only how many octets there were.
-const DROP: &str = r#"program capabilities FS AFull, RootExecution Allow
+const DROP: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (read, write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-proc turns (rest : List Bytes) (total : Int) : HostIO AFull ExitCode visits [Console] =
+proc turns (rest : List Bytes) (total : Int) : HostIO FullAccess ExitCode visits [Console] =
   match rest {
     Nil ↦
       match eq_int (mod_int total (65536 : Int)) (0 : Int) {
-        True ↦ host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8));
-        False ↦ host_pure AFull ExitCode (ExitCode.Failure (9 : UInt8))
+        True ↦ host_pure FullAccess ExitCode (ExitCode.Failure (7 : UInt8));
+        False ↦ host_pure FullAccess ExitCode (ExitCode.Failure (9 : UInt8))
       };
     Cons _ more ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError ReadResult)
         ExitCode
         (host_console
-          AFull
+          FullAccess
           (Result IOError ReadResult)
           (read ConsoleStream.Stdin (65536 : Int)))
         (λanswer.
           match answer {
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (98 : UInt8));
-            Ok ReadResult.Eof ↦ host_pure AFull ExitCode (ExitCode.Failure (98 : UInt8));
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (98 : UInt8));
+            Ok ReadResult.Eof ↦ host_pure FullAccess ExitCode (ExitCode.Failure (98 : UInt8));
             Ok (ReadResult.Chunk octets) ↦ turns more (add_int total (bytes_length octets))
           })
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [Console] =
   match input {
     MkProcessInput arguments _ _ ↦ turns arguments (0 : Int)
@@ -81,7 +81,7 @@ proc main
 
 /// Reads 100 octets a turn and drops them. It takes as many turns as the square of the
 /// number of its arguments.
-const SIP: &str = r#"program capabilities FS AFull, RootExecution Allow
+const SIP: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (read)
 
@@ -89,34 +89,34 @@ import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 proc sip
       (rest : List Bytes) (rounds : List Bytes) (all : List Bytes)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [Console] =
   match rounds {
-    Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8));
+    Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure (7 : UInt8));
     Cons _ later ↦
       match rest {
         Nil ↦ sip all later all;
         Cons _ more ↦
           host_bind
-            AFull
+            FullAccess
             (Result IOError ReadResult)
             ExitCode
             (host_console
-              AFull
+              FullAccess
               (Result IOError ReadResult)
               (read ConsoleStream.Stdin (100 : Int)))
             (λanswer.
               match answer {
-                Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (98 : UInt8));
-                Ok ReadResult.Eof ↦ host_pure AFull ExitCode (ExitCode.Failure (98 : UInt8));
+                Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (98 : UInt8));
+                Ok ReadResult.Eof ↦ host_pure FullAccess ExitCode (ExitCode.Failure (98 : UInt8));
                 Ok (ReadResult.Chunk octets) ↦ sip more rounds all
               })
       }
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [Console] =
   match input {
     MkProcessInput arguments _ _ ↦ sip arguments arguments arguments
@@ -124,43 +124,43 @@ proc main
 "#;
 
 /// Keeps the first block and writes it when the input is read.
-const FIRST: &str = r#"program capabilities FS AFull, RootExecution Allow
+const FIRST: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (read, write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 proc put
-      (octets : Bytes) (next : HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (octets : Bytes) (next : HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout octets))
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout octets))
     (λ_. next)
 
-proc turns (rest : List Bytes) (kept : List Bytes) : HostIO AFull ExitCode visits [Console] =
+proc turns (rest : List Bytes) (kept : List Bytes) : HostIO FullAccess ExitCode visits [Console] =
   match rest {
     Nil ↦
       match kept {
-        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (97 : UInt8));
-        Cons octets _ ↦ put octets (host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8)))
+        Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure (97 : UInt8));
+        Cons octets _ ↦ put octets (host_pure FullAccess ExitCode (ExitCode.Failure (7 : UInt8)))
       };
     Cons _ more ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError ReadResult)
         ExitCode
         (host_console
-          AFull
+          FullAccess
           (Result IOError ReadResult)
           (read ConsoleStream.Stdin (65536 : Int)))
         (λanswer.
           match answer {
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (98 : UInt8));
-            Ok ReadResult.Eof ↦ host_pure AFull ExitCode (ExitCode.Failure (98 : UInt8));
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (98 : UInt8));
+            Ok ReadResult.Eof ↦ host_pure FullAccess ExitCode (ExitCode.Failure (98 : UInt8));
             Ok (ReadResult.Chunk octets) ↦
               match kept {
                 Nil ↦ turns more (Cons Bytes octets (Nil Bytes));
@@ -170,8 +170,8 @@ proc turns (rest : List Bytes) (kept : List Bytes) : HostIO AFull ExitCode visit
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [Console] =
   match input {
     MkProcessInput arguments _ _ ↦ turns arguments (Nil Bytes)
@@ -179,50 +179,50 @@ proc main
 "#;
 
 /// Keeps nine octets of every block, from the fourth on.
-const SLICE: &str = r#"program capabilities FS AFull, RootExecution Allow
+const SLICE: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (read, write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 proc put
-      (octets : Bytes) (next : HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (octets : Bytes) (next : HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout octets))
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout octets))
     (λ_. next)
 
-proc turns (rest : List Bytes) (kept : Bytes) : HostIO AFull ExitCode visits [Console] =
+proc turns (rest : List Bytes) (kept : Bytes) : HostIO FullAccess ExitCode visits [Console] =
   match rest {
-    Nil ↦ put kept (host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8)));
+    Nil ↦ put kept (host_pure FullAccess ExitCode (ExitCode.Failure (7 : UInt8)));
     Cons _ more ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError ReadResult)
         ExitCode
         (host_console
-          AFull
+          FullAccess
           (Result IOError ReadResult)
           (read ConsoleStream.Stdin (65536 : Int)))
         (λanswer.
           match answer {
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (98 : UInt8));
-            Ok ReadResult.Eof ↦ host_pure AFull ExitCode (ExitCode.Failure (98 : UInt8));
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (98 : UInt8));
+            Ok ReadResult.Eof ↦ host_pure FullAccess ExitCode (ExitCode.Failure (98 : UInt8));
             Ok (ReadResult.Chunk octets) ↦
               match bytes_slice octets (3 : Int) (9 : Int) {
-                None ↦ host_pure AFull ExitCode (ExitCode.Failure (96 : UInt8));
+                None ↦ host_pure FullAccess ExitCode (ExitCode.Failure (96 : UInt8));
                 Some part ↦ turns more (bytes_concat kept part)
               }
           })
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [Console] =
   match input {
     MkProcessInput arguments _ _ ↦ turns arguments (bytes_encode "")
@@ -230,52 +230,52 @@ proc main
 "#;
 
 /// Keeps every block in a list and writes them, the last one first.
-const LIST: &str = r#"program capabilities FS AFull, RootExecution Allow
+const LIST: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (read, write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 proc put
-      (octets : Bytes) (next : HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (octets : Bytes) (next : HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout octets))
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout octets))
     (λ_. next)
 
-proc pour (kept : List Bytes) : HostIO AFull ExitCode visits [Console] =
+proc pour (kept : List Bytes) : HostIO FullAccess ExitCode visits [Console] =
   match kept {
-    Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8));
+    Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure (7 : UInt8));
     Cons octets older ↦ put octets (pour older)
   }
 
-proc turns (rest : List Bytes) (kept : List Bytes) : HostIO AFull ExitCode visits [Console] =
+proc turns (rest : List Bytes) (kept : List Bytes) : HostIO FullAccess ExitCode visits [Console] =
   match rest {
     Nil ↦ pour kept;
     Cons _ more ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError ReadResult)
         ExitCode
         (host_console
-          AFull
+          FullAccess
           (Result IOError ReadResult)
           (read ConsoleStream.Stdin (65536 : Int)))
         (λanswer.
           match answer {
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (98 : UInt8));
-            Ok ReadResult.Eof ↦ host_pure AFull ExitCode (ExitCode.Failure (98 : UInt8));
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (98 : UInt8));
+            Ok ReadResult.Eof ↦ host_pure FullAccess ExitCode (ExitCode.Failure (98 : UInt8));
             Ok (ReadResult.Chunk octets) ↦ turns more (Cons Bytes octets kept)
           })
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [Console] =
   match input {
     MkProcessInput arguments _ _ ↦ turns arguments (Nil Bytes)
@@ -285,7 +285,7 @@ proc main
 /// Sends every piece that it reads through a buffer, takes it out of the bracket, and
 /// keeps the first one. A piece is 16 KiB: a native program needs a node for each
 /// octet that it puts into a buffer, and the starter profile has 65,536.
-const BODY: &str = r#"program capabilities FS AFull, RootExecution Allow
+const BODY: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (read, write)
 
@@ -305,45 +305,45 @@ import Capability.System.Resource
     withBuffer)
 
 proc put
-      (octets : Bytes) (next : HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (octets : Bytes) (next : HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout octets))
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout octets))
     (λ_. next)
 
 proc copied
       (octets : Bytes) (buffer : BufferHandle)
-    : HostIO AFull (ResourceBodyResult Unit Bytes)
+    : HostIO FullAccess (ResourceBodyResult Unit Bytes)
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError BufferSpan)
     (ResourceBodyResult Unit Bytes)
-    (thaw AFull buffer (0 : Int) octets)
+    (thaw FullAccess buffer (0 : Int) octets)
     (λanswer.
       match answer {
         Err _ ↦
-          host_pure AFull (ResourceBodyResult Unit Bytes) (ResourceBodyErr Unit Bytes MkUnit);
+          host_pure FullAccess (ResourceBodyResult Unit Bytes) (ResourceBodyErr Unit Bytes MkUnit);
         Ok span ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError Bytes)
             (ResourceBodyResult Unit Bytes)
-            (freeze AFull buffer span)
+            (freeze FullAccess buffer span)
             (λfrozen.
               match frozen {
                 Err _ ↦
                   host_pure
-                    AFull
+                    FullAccess
                     (ResourceBodyResult Unit Bytes)
                     (ResourceBodyErr Unit Bytes MkUnit);
                 Ok back ↦
                   host_pure
-                    AFull
+                    FullAccess
                     (ResourceBodyResult Unit Bytes)
                     (ResourceBodyOk Unit Bytes back)
               })
@@ -351,33 +351,33 @@ proc copied
 
 proc turns
       (rest : List Bytes) (kept : List Bytes)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match rest {
     Nil ↦
       match kept {
-        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (97 : UInt8));
-        Cons octets _ ↦ put octets (host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8)))
+        Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure (97 : UInt8));
+        Cons octets _ ↦ put octets (host_pure FullAccess ExitCode (ExitCode.Failure (7 : UInt8)))
       };
     Cons _ more ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError ReadResult)
         ExitCode
         (host_console
-          AFull
+          FullAccess
           (Result IOError ReadResult)
           (read ConsoleStream.Stdin (16384 : Int)))
         (λanswer.
           match answer {
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (98 : UInt8));
-            Ok ReadResult.Eof ↦ host_pure AFull ExitCode (ExitCode.Failure (98 : UInt8));
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (98 : UInt8));
+            Ok ReadResult.Eof ↦ host_pure FullAccess ExitCode (ExitCode.Failure (98 : UInt8));
             Ok (ReadResult.Chunk octets) ↦
               host_bind
-                AFull
+                FullAccess
                 (Result ResourceError (ResourceBracketResult Unit Bytes))
                 ExitCode
-                (withBuffer AFull Unit Bytes (16384 : Int) (copied octets))
+                (withBuffer FullAccess Unit Bytes (16384 : Int) (copied octets))
                 (λreturned.
                   match returned {
                     Ok (ResourceBracketOk back) ↦
@@ -386,19 +386,19 @@ proc turns
                         Cons _ _ ↦ turns more kept
                       };
                     Ok (ResourceBracketBodyError _) ↦
-                      host_pure AFull ExitCode (ExitCode.Failure (94 : UInt8));
+                      host_pure FullAccess ExitCode (ExitCode.Failure (94 : UInt8));
                     Ok (ResourceBracketReleaseError _) ↦
-                      host_pure AFull ExitCode (ExitCode.Failure (94 : UInt8));
+                      host_pure FullAccess ExitCode (ExitCode.Failure (94 : UInt8));
                     Ok (ResourceBracketBodyAndReleaseError _ _) ↦
-                      host_pure AFull ExitCode (ExitCode.Failure (94 : UInt8));
-                    Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (94 : UInt8))
+                      host_pure FullAccess ExitCode (ExitCode.Failure (94 : UInt8));
+                    Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (94 : UInt8))
                   })
           })
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match input {
     MkProcessInput arguments _ _ ↦ turns arguments (Nil Bytes)
@@ -408,71 +408,71 @@ proc main
 /// Reads a block, then the others in a loop of its own, and then writes the first
 /// block. No node and no input of the loop has it: the call around the loop reads
 /// it where the host put it.
-const HELD: &str = r#"program capabilities FS AFull, RootExecution Allow
+const HELD: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (read, write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 proc put
-      (octets : Bytes) (next : HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (octets : Bytes) (next : HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout octets))
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout octets))
     (λ_. next)
 
-proc skim (rest : List Bytes) (total : Int) : HostIO AFull Int visits [Console] =
+proc skim (rest : List Bytes) (total : Int) : HostIO FullAccess Int visits [Console] =
   match rest {
-    Nil ↦ host_pure AFull Int total;
+    Nil ↦ host_pure FullAccess Int total;
     Cons _ more ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError ReadResult)
         Int
         (host_console
-          AFull
+          FullAccess
           (Result IOError ReadResult)
           (read ConsoleStream.Stdin (65536 : Int)))
         (λanswer.
           match answer {
-            Err _ ↦ host_pure AFull Int (0 : Int);
-            Ok ReadResult.Eof ↦ host_pure AFull Int (0 : Int);
+            Err _ ↦ host_pure FullAccess Int (0 : Int);
+            Ok ReadResult.Eof ↦ host_pure FullAccess Int (0 : Int);
             Ok (ReadResult.Chunk octets) ↦ skim more (add_int total (bytes_length octets))
           })
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [Console] =
   match input {
     MkProcessInput arguments _ _ ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError ReadResult)
         ExitCode
         (host_console
-          AFull
+          FullAccess
           (Result IOError ReadResult)
           (read ConsoleStream.Stdin (65536 : Int)))
         (λanswer.
           match answer {
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (98 : UInt8));
-            Ok ReadResult.Eof ↦ host_pure AFull ExitCode (ExitCode.Failure (98 : UInt8));
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (98 : UInt8));
+            Ok ReadResult.Eof ↦ host_pure FullAccess ExitCode (ExitCode.Failure (98 : UInt8));
             Ok (ReadResult.Chunk octets) ↦
               host_bind
-                AFull
+                FullAccess
                 Int
                 ExitCode
                 (skim arguments (0 : Int))
                 (λtotal.
                   match eq_int total (0 : Int) {
-                    True ↦ host_pure AFull ExitCode (ExitCode.Failure (95 : UInt8));
-                    False ↦ put octets (host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8)))
+                    True ↦ host_pure FullAccess ExitCode (ExitCode.Failure (95 : UInt8));
+                    False ↦ put octets (host_pure FullAccess ExitCode (ExitCode.Failure (7 : UInt8)))
                   })
           })
   }

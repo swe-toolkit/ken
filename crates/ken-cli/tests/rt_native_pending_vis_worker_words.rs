@@ -25,7 +25,7 @@ use std::process::Command;
 
 const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
 
-const PRELUDE: &str = r#"program capabilities FS AFull, Process
+const PRELUDE: &str = r#"program capabilities FS FullAccess, Process
 
 import Capability.Process.Child (spawn_plan, wait_child, withChild)
 
@@ -43,11 +43,11 @@ import Capability.System.Resource
 
 const Body : Type = ResourceBodyResult Unit Unit
 
-const Next : Type = Int → HostIO AFull Body
+const Next : Type = Int → HostIO FullAccess Body
 
-const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+const passed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk Unit Unit MkUnit)
 
-const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+const failed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyErr Unit Unit MkUnit)
 
 const true_path : Bytes = bytes_encode "/bin/true"
 
@@ -59,10 +59,10 @@ fn score (left : Bytes) (right : Bytes) (count : Int) : Int =
     (mul_int (100 : Int) (bytes_length left))
     (add_int (mul_int (10 : Int) (bytes_length right)) count)
 
-fn expect (actual : Int) (expected : Int) : HostIO AFull Body =
+fn expect (actual : Int) (expected : Int) : HostIO FullAccess Body =
   match eq_int actual expected { True ↦ passed; False ↦ failed }
 
-fn settled (answer : Result ResourceError (ResourceBracketResult Unit Unit)) : HostIO AFull Body =
+fn settled (answer : Result ResourceError (ResourceBracketResult Unit Unit)) : HostIO FullAccess Body =
   match answer {
     Ok (ResourceBracketOk _) ↦ passed;
     Ok (ResourceBracketBodyError _) ↦ failed;
@@ -71,10 +71,10 @@ fn settled (answer : Result ResourceError (ResourceBracketResult Unit Unit)) : H
     Err _ ↦ failed
   }
 
-fn status (answer : Body) : HostIO AFull ExitCode =
+fn status (answer : Body) : HostIO FullAccess ExitCode =
   match answer {
-    ResourceBodyOk _ ↦ host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8));
-    ResourceBodyErr _ ↦ host_pure AFull ExitCode (ExitCode.Failure (9 : UInt8))
+    ResourceBodyOk _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (7 : UInt8));
+    ResourceBodyErr _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (9 : UInt8))
   }
 "#;
 
@@ -82,12 +82,12 @@ fn status (answer : Body) : HostIO AFull ExitCode =
 /// of the wait, then `after` over `answer`, the bracket's.
 fn child(inside: &str, after: &str) -> String {
     format!(
-        "host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) Body
-        (withChild AFull Unit Unit cap
+        "host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit)) Body
+        (withChild FullAccess Unit Unit cap
           (spawn_plan true_path (Cons Bytes true_path (Nil Bytes)))
           (λchild.
-            host_bind AFull (Result ResourceError ChildExit) Body
-              (wait_child AFull child)
+            host_bind FullAccess (Result ResourceError ChildExit) Body
+              (wait_child FullAccess child)
               (λended. {inside})))
         (λanswer. {after})"
     )
@@ -99,7 +99,7 @@ fn child(inside: &str, after: &str) -> String {
 fn program(formals: &str, last: &str, step: &str, actuals: &str) -> String {
     format!(
         "{PRELUDE}
-proc run (cap : Cap AFull) (actions : List Unit) (count : Int) {formals} : HostIO AFull Body
+proc run (cap : Cap FullAccess) (actions : List Unit) (count : Int) {formals} : HostIO FullAccess Body
     visits [FS, Process] =
   match actions {{
     Nil ↦ {last};
@@ -107,19 +107,19 @@ proc run (cap : Cap AFull) (actions : List Unit) (count : Int) {formals} : HostI
       {step}
   }}
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode
     visits [FS, Process] =
   match caps {{
     ProgramCaps.MkProgramCaps cap ↦
       match input {{
         MkProcessInput arguments _ _ ↦
           match arguments {{
-            Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (99 : UInt8));
+            Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure (99 : UInt8));
             Cons left more ↦
               match more {{
-                Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (98 : UInt8));
+                Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure (98 : UInt8));
                 Cons right rest ↦
-                  host_bind AFull Body ExitCode
+                  host_bind FullAccess Body ExitCode
                     (run cap (units rest) (0 : Int) {actuals})
                     (λanswer. status answer)
               }}

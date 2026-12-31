@@ -3,45 +3,45 @@ fn output_dir(name: &str) -> tempfile::TempDir {
     tempfile::Builder::new().prefix(&prefix).tempdir().unwrap()
 }
 
-const OK_PROGRAM: &str = r#"program capabilities FS APartial
+const OK_PROGRAM: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (flush, print_line, write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
-proc two_step (label : String) : HostIO APartial Unit visits [Console] =
-  host_bind APartial Unit Unit
-    (host_console APartial Unit (print_line label))
-    (\_. host_bind APartial (Result IOError Unit) Unit
-      (host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout))
-      (\_. host_pure APartial Unit MkUnit))
+proc two_step (label : String) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly Unit Unit
+    (host_console ReadOnly Unit (print_line label))
+    (\_. host_bind ReadOnly (Result IOError Unit) Unit
+      (host_console ReadOnly (Result IOError Unit) (flush ConsoleStream.Stdout))
+      (\_. host_pure ReadOnly Unit MkUnit))
 
 proc after_write (written : Result IOError Unit)
-  : HostIO APartial Unit visits [Console] =
+  : HostIO ReadOnly Unit visits [Console] =
   match written {
     Err _ |-> two_step "unexpected-error" ;
     Ok unit |-> match unit { MkUnit |-> two_step "ok-payload" }
   }
 
-proc inner : HostIO APartial Unit visits [Console] =
-  host_bind APartial (Result IOError Unit) Unit
-    (host_console APartial (Result IOError Unit)
+proc inner : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Unit
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "probe:")))
     after_write
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial Unit ExitCode inner (\_. host_pure APartial ExitCode ExitCode.Success)
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly Unit ExitCode inner (\_. host_pure ReadOnly ExitCode ExitCode.Success)
 "#;
 
-const ERR_PROGRAM: &str = r#"program capabilities FS APartial
+const ERR_PROGRAM: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line, write)
 import Capability.Filesystem.Authority (readFile)
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 proc write_bytes_then_line (bytes : Bytes) (label : String)
-  : HostIO APartial Unit visits [Console] =
-  host_bind APartial (Result IOError Unit) Unit
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout bytes))
-    (\_. host_bind APartial Unit Unit
-      (host_console APartial Unit (print_line label))
-      (\_. host_pure APartial Unit MkUnit))
+  : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Unit
+    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout bytes))
+    (\_. host_bind ReadOnly Unit Unit
+      (host_console ReadOnly Unit (print_line label))
+      (\_. host_pure ReadOnly Unit MkUnit))
 
 fn failed_path (error : FileError) : Bytes =
   match error {
@@ -52,23 +52,23 @@ fn failed_path (error : FileError) : Bytes =
   }
 
 proc after_read (read : Result FileError Bytes)
-  : HostIO APartial Unit visits [Console] =
+  : HostIO ReadOnly Unit visits [Console] =
   match read {
     Err error |-> write_bytes_then_line (failed_path error) "not-found" ;
     Ok bytes |-> write_bytes_then_line bytes "unexpected-ok"
   }
 
-proc inner (cap : Cap APartial) : HostIO APartial Unit visits [FS, Console] =
-  host_bind APartial (Result FileError Bytes) Unit
-    (host_fs APartial (Result FileError Bytes)
-      (readFile APartial cap (bytes_encode "missing.bin")))
+proc inner (cap : Cap ReadOnly) : HostIO ReadOnly Unit visits [FS, Console] =
+  host_bind ReadOnly (Result FileError Bytes) Unit
+    (host_fs ReadOnly (Result FileError Bytes)
+      (readFile ReadOnly cap (bytes_encode "missing.bin")))
     after_read
 
-proc main (_input : ProcessInput) (caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [FS, Console] =
+proc main (_input : ProcessInput) (caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
-      host_bind APartial Unit ExitCode (inner cap) (\_. host_pure APartial ExitCode ExitCode.Success)
+      host_bind ReadOnly Unit ExitCode (inner cap) (\_. host_pure ReadOnly ExitCode ExitCode.Success)
   }
 "#;
 
@@ -76,38 +76,38 @@ proc main (_input : ProcessInput) (caps : ProgramCaps APartial)
 /// the path, so the bind over it stays data and its producer needs a validated
 /// response owner. In the other programs the choice is performed where it stands.
 /// The arm that runs is the only one with a step after a step.
-const NESTED_PROGRAM: &str = r#"program capabilities FS APartial
+const NESTED_PROGRAM: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (flush, print_line, write)
 import Capability.Filesystem.Authority (readFile)
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
-proc report (bytes : Bytes) (label : String) : HostIO APartial Unit visits [Console] =
-  host_bind APartial (Result IOError Unit) Unit
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout bytes))
-    (\_. host_bind APartial Unit Unit
-      (host_console APartial Unit (print_line label))
-      (\_. host_bind APartial (Result IOError Unit) Unit
-        (host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout))
-        (\_. host_pure APartial Unit MkUnit)))
+proc report (bytes : Bytes) (label : String) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Unit
+    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout bytes))
+    (\_. host_bind ReadOnly Unit Unit
+      (host_console ReadOnly Unit (print_line label))
+      (\_. host_bind ReadOnly (Result IOError Unit) Unit
+        (host_console ReadOnly (Result IOError Unit) (flush ConsoleStream.Stdout))
+        (\_. host_pure ReadOnly Unit MkUnit)))
 
 proc after_read (read : Result FileError Bytes)
-  : HostIO APartial Unit visits [Console] =
+  : HostIO ReadOnly Unit visits [Console] =
   match read {
     Err (MkFileError _ (Some path) _) |-> report path "not-found" ;
-    Err (MkFileError _ None _) |-> host_console APartial Unit (print_line "no-path") ;
-    Ok _ |-> host_pure APartial Unit MkUnit
+    Err (MkFileError _ None _) |-> host_console ReadOnly Unit (print_line "no-path") ;
+    Ok _ |-> host_pure ReadOnly Unit MkUnit
   }
 
-proc inner (cap : Cap APartial) : HostIO APartial Unit visits [FS, Console] =
-  host_bind APartial (Result FileError Bytes) Unit
-    (host_fs APartial (Result FileError Bytes)
-      (readFile APartial cap (bytes_encode "missing.bin")))
+proc inner (cap : Cap ReadOnly) : HostIO ReadOnly Unit visits [FS, Console] =
+  host_bind ReadOnly (Result FileError Bytes) Unit
+    (host_fs ReadOnly (Result FileError Bytes)
+      (readFile ReadOnly cap (bytes_encode "missing.bin")))
     after_read
 
-proc main (_input : ProcessInput) (caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [FS, Console] =
+proc main (_input : ProcessInput) (caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
-      host_bind APartial Unit ExitCode (inner cap) (\_. host_pure APartial ExitCode ExitCode.Success)
+      host_bind ReadOnly Unit ExitCode (inner cap) (\_. host_pure ReadOnly ExitCode ExitCode.Success)
   }
 "#;
 

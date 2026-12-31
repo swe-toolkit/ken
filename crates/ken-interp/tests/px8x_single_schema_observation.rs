@@ -15,27 +15,27 @@ import Capability.System.Buffer (BufferHandle)
 import Capability.System.Resource (ResourceBodyResult, ResourceBodyOk, ResourceBracketResult, ResourceBracketOk, ResourceBracketBodyError, ResourceBracketReleaseError, ResourceBracketBodyAndReleaseError, withBuffer)
 import Capability.Process.Exit (host_pure, host_bind)
 fn px8x_body (_resource : BufferHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) =
-  host_pure AFull (ResourceBodyResult Unit Unit)
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) =
+  host_pure FullAccess (ResourceBodyResult Unit Unit)
     (ResourceBodyOk Unit Unit MkUnit)
 
 fn px8x_after
   (outcome : Result ResourceError (ResourceBracketResult Unit Unit))
-  : HostIO AFull ExitCode =
+  : HostIO FullAccess ExitCode =
   match outcome {
-    Err _ |-> host_pure AFull ExitCode (ExitCode.Failure 51);
+    Err _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 51);
     Ok bracket |-> match bracket {
-      ResourceBracketOk _ |-> host_pure AFull ExitCode ExitCode.Success;
-      ResourceBracketBodyError _ |-> host_pure AFull ExitCode (ExitCode.Failure 52);
-      ResourceBracketReleaseError _ |-> host_pure AFull ExitCode (ExitCode.Failure 53);
-      ResourceBracketBodyAndReleaseError _ _ |-> host_pure AFull ExitCode (ExitCode.Failure 54)
+      ResourceBracketOk _ |-> host_pure FullAccess ExitCode ExitCode.Success;
+      ResourceBracketBodyError _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 52);
+      ResourceBracketReleaseError _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 53);
+      ResourceBracketBodyAndReleaseError _ _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 54)
     }
   }
 
 proc px8x_observed (capacity : Int)
-  : HostIO AFull ExitCode visits [FS, BufferAllocate, ResourceRelease] =
-  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
-    (withBuffer AFull Unit Unit capacity px8x_body)
+  : HostIO FullAccess ExitCode visits [FS, BufferAllocate, ResourceRelease] =
+  host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
+    (withBuffer FullAccess Unit Unit capacity px8x_body)
     (\outcome. px8x_after outcome)
 "#,
     )

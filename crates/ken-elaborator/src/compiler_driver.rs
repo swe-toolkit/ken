@@ -4255,9 +4255,9 @@ fn emit_native_program_preparation(
             target_symbol: plan.main.to_string(),
             program_caps_constructor: plan.program_caps_constructor.to_string(),
             authority: match plan.authority_name.as_str() {
-                "ANone" => 0,
-                "APartial" => 1,
-                "AFull" => 2,
+                "NoAccess" => 0,
+                "ReadOnly" => 1,
+                "FullAccess" => 2,
                 _ => unreachable!("checked main authority is a known Auth constructor"),
             },
             fs_root_spec: plan.fs_root_spec.clone(),
@@ -8955,42 +8955,42 @@ mod tests {
         k2_assert_two_owners(&package, "Pick_instance_Foo", 1, 2);
     }
 
-    const CALLER_OPEN_SOURCE: &str = r#"program capabilities FS APartial
+    const CALLER_OPEN_SOURCE: &str = r#"program capabilities FS ReadOnly
 const ac0_need : String requires Equal Int 0 0 = "ac0-run"
 const ac0_use : String = ac0_need
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
-  host_program APartial (print_line ac0_use)
+  host_program ReadOnly (print_line ac0_use)
 "#;
 
-    const CALLER_REFINEMENT_SOURCE: &str = r#"program capabilities FS APartial
+    const CALLER_REFINEMENT_SOURCE: &str = r#"program capabilities FS ReadOnly
 const ac0_use : String = ("ac0-run" : { text : String | Equal Int 0 1 })
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
-  host_program APartial (print_line ac0_use)
+  host_program ReadOnly (print_line ac0_use)
 "#;
 
-    const CALLER_NONE_SOURCE: &str = r#"program capabilities FS APartial
+    const CALLER_NONE_SOURCE: &str = r#"program capabilities FS ReadOnly
 const ac0_use : String = "ac0-run"
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
-  host_program APartial (print_line ac0_use)
+  host_program ReadOnly (print_line ac0_use)
 "#;
 
-    const CALLER_DISCHARGED_SOURCE: &str = r#"program capabilities FS APartial
+    const CALLER_DISCHARGED_SOURCE: &str = r#"program capabilities FS ReadOnly
 const ac0_need : String requires Equal Int 0 0 = "ac0-run"
 fn ac0_use (p : Top) : String = ac0_need
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
-  host_program APartial (print_line (ac0_use Proved))
+  host_program ReadOnly (print_line (ac0_use Proved))
 "#;
 
     fn assert_one_unknown_obligation(
@@ -9494,12 +9494,12 @@ proc main
         }
     }
 
-    const GATE_4A_EQUALITY_SOURCE: &str = r#"program capabilities FS APartial
-fn walk (fuel : Nat) (state : Bool) : HostIO APartial ExitCode =
+    const GATE_4A_EQUALITY_SOURCE: &str = r#"program capabilities FS ReadOnly
+fn walk (fuel : Nat) (state : Bool) : HostIO ReadOnly ExitCode =
   match fuel {
     Zero |-> match state {
-      False |-> host_pure APartial ExitCode (ExitCode.Failure 7);
-      True |-> host_pure APartial ExitCode ExitCode.Success
+      False |-> host_pure ReadOnly ExitCode (ExitCode.Failure 7);
+      True |-> host_pure ReadOnly ExitCode ExitCode.Success
     };
     Suc smaller |-> walk smaller (match state {
       False |-> True;
@@ -9518,8 +9518,8 @@ fn seed (input : ProcessInput) : Nat =
     }
   }
 
-fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode =
+fn main (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode =
   walk (seed input) True
 "#;
 
@@ -11615,7 +11615,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             list_nil_constructor: symbol.clone(),
             list_cons_constructor: symbol.clone(),
             prod_constructor: symbol,
-            authority_name: "AFull".to_string(),
+            authority_name: "FullAccess".to_string(),
             fs_root_spec: ken_host::FsRootSpec::default(),
             symlink: ken_host::SymlinkPolicy::NoFollow,
             resolve_table: None,
@@ -11696,9 +11696,9 @@ mod d1b_role_c1_roster_identity {
                 "ProgramCaps.MkProgramCaps",
                 roles.program_caps_constructor,
             ),
-            ("authority_none", "ANone", roles.authority_none),
-            ("authority_partial", "APartial", roles.authority_partial),
-            ("authority_full", "AFull", roles.authority_full),
+            ("authority_no_access", "NoAccess", roles.authority_no_access),
+            ("authority_read_only", "ReadOnly", roles.authority_read_only),
+            ("authority_full_access", "FullAccess", roles.authority_full_access),
             ("host_io_type", "HostIO", roles.host_io_type),
             ("host_exit", "host_exit", roles.host_exit),
             ("exit_code_type", "ExitCode", roles.exit_code_type),
@@ -12500,9 +12500,9 @@ mod native_program_example_exclusion {
     const PLAIN: &str = "```ken\nconst base : Bool = True\n```\n";
     const WITH_EXAMPLE: &str = "```ken\nconst base : Bool = True\n```\n\
         ```ken example\nconst zz_ex : Bool = base\n```\n";
-    pub(super) const MAIN: &str = "program capabilities FS APartial\n\
-        fn main (_input : ProcessInput) (_caps : ProgramCaps APartial)\n\
-          : HostIO APartial ExitCode = host_pure APartial ExitCode ExitCode.Success\n";
+    pub(super) const MAIN: &str = "program capabilities FS ReadOnly\n\
+        fn main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)\n\
+          : HostIO ReadOnly ExitCode = host_pure ReadOnly ExitCode ExitCode.Success\n";
 
     fn sources(first: &str, main: &str) -> Vec<CompilerSource> {
         vec![
@@ -12574,8 +12574,8 @@ mod native_program_example_exclusion {
     fn native_main_referencing_example_refuses_before_emit() {
         on_native_stack(|| {
             let main = MAIN.replace(
-                "host_pure APartial ExitCode ExitCode.Success",
-                "host_pure APartial ExitCode (match zz_ex { True |-> ExitCode.Success; False |-> ExitCode.Failure 1 })",
+                "host_pure ReadOnly ExitCode ExitCode.Success",
+                "host_pure ReadOnly ExitCode (match zz_ex { True |-> ExitCode.Success; False |-> ExitCode.Failure 1 })",
             );
             assert_ne!(main, MAIN, "example-reference fixture must change main");
             let error = prepare_native_program_sources(PKG, sources(WITH_EXAMPLE, &main))

@@ -245,9 +245,9 @@ canonical_runtime_roles! {
     process_input_type => "ProcessInput",
     program_caps_type => "ProgramCaps",
     program_caps_constructor => "MkProgramCaps",
-    authority_none => "ANone",
-    authority_partial => "APartial",
-    authority_full => "AFull",
+    authority_no_access => "NoAccess",
+    authority_read_only => "ReadOnly",
+    authority_full_access => "FullAccess",
     host_io_type => "HostIO",
     host_exit => "host_exit",
     exit_code_type => "ExitCode",
@@ -2171,12 +2171,12 @@ fn register_prelude_resource_seed(elab: &mut ElabEnv, type0: &Term) -> Result<Pr
         "MappingProt",
     )?;
 
-    // `Auth = ANone | APartial | AFull` — the authority-level lattice
+    // `Auth = NoAccess | ReadOnly | FullAccess` — the authority-level lattice
     // (fs-read-file-lines-flip D2, operator-locked "type IS the manifest"
     // ruling). An ordinary checked inductive — data, not a proposition; the
-    // ordering `ANone ⊑ APartial ⊑ AFull` lives in Rust at the CLI + driver
+    // ordering `NoAccess ⊑ ReadOnly ⊑ FullAccess` lives in Rust at the CLI + driver
     // (`capabilities.rs`), never as a type-level order proof.
-    elab.elaborate_decl("data Auth = ANone | APartial | AFull")
+    elab.elaborate_decl("data Auth = NoAccess | ReadOnly | FullAccess")
         .map_err(|e| ElabError::Internal(format!("prelude Auth failed: {}", e)))?;
     let auth_id = elab
         .globals
@@ -2195,7 +2195,7 @@ fn register_prelude_resource_seed(elab: &mut ElabEnv, type0: &Term) -> Result<Pr
     // imposes no kind restriction (Architect's AC1 closure: zero kernel
     // delta, no new `Term`/`Decl`). `Cap` stays one opaque postulate; opaque
     // formers never δ-unfold (`conv.rs` never references `OpaqueType`), so
-    // `Cap APartial`/`Cap ANone` are genuinely distinct stuck-neutral types.
+    // `Cap ReadOnly`/`Cap NoAccess` are genuinely distinct stuck-neutral types.
     let cap_ty = Term::pi(auth_t.clone(), type0.clone());
     let cap_id = declare_primitive(&mut elab.env, vec![], cap_ty, PrimReduction::OpaqueType)
         .map_err(|e| ElabError::Internal(format!("prelude Cap failed: {}", e)))?;
@@ -3281,7 +3281,7 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
     //
     // α (fs-read-file-lines-flip D2, forced by locked AC4 + SEAM-A, settled
     // by citation): `read_bytes` is authority-POLYMORPHIC — no static
-    // sufficiency check. Sufficiency (`a ⊒ APartial`) is enforced ONLY at
+    // sufficiency check. Sufficiency (`a ⊒ ReadOnly`) is enforced ONLY at
     // the runtime driver `authorizes` gate (`ken-interp/src/eval.rs`).
     //
     // A **pure, total** constructor-application definition (D5/AC5): reduces
@@ -4119,7 +4119,7 @@ fn register_prelude_program(elab: &mut ElabEnv, auth_t: &Term, cap_id: GlobalId)
     // I-4 Option-(ii) program-facing wrappers. These are ordinary checked Ken
     // definitions over the unchanged authority-polymorphic I-3 producers.
     // Both only consume opaque capabilities. readFile remains polymorphic;
-    // writeFile's AFull argument is the security-critical static write gate.
+    // writeFile's FullAccess argument is the security-critical static write gate.
     // Only the directory brackets above give out a capability (spec 62 §3.3).
     elab.elaborate_decl(
         "proc readFile (a : Auth) (cap : Cap a) (path : Bytes) \
@@ -4128,10 +4128,10 @@ fn register_prelude_program(elab: &mut ElabEnv, auth_t: &Term, cap_id: GlobalId)
     )
     .map_err(|e| ElabError::Internal(format!("prelude readFile failed: {e}")))?;
     elab.elaborate_decl(
-        "proc writeFile (cap : Cap AFull) (path : Bytes) \
+        "proc writeFile (cap : Cap FullAccess) (path : Bytes) \
          (policy : CreatePolicy) (contents : Bytes) \
-         : FS AFull (Result FileError Unit) visits [FS] = \
-         write_file AFull cap path policy contents",
+         : FS FullAccess (Result FileError Unit) visits [FS] = \
+         write_file FullAccess cap path policy contents",
     )
     .map_err(|e| ElabError::Internal(format!("prelude writeFile failed: {e}")))?;
     Ok(())

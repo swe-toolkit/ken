@@ -17,7 +17,7 @@ const TWO_64: &str = "18446744073709551616";
 
 /// `row` is one of the four helpers below applied to operands and an expected
 /// answer. `zero` is computed from the argument, so no operand is a literal.
-const HELPERS: &str = "program capabilities FS APartial
+const HELPERS: &str = "program capabilities FS ReadOnly
 
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
@@ -68,15 +68,15 @@ fn run(helper: &str, rows: &[&str]) -> (bool, String, String) {
         "{HELPERS}
 fn verdicts (abc : Bytes) (zero : Int) : Bytes = {verdicts}
 
-proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [FS, Console] =
   match input {{ MkProcessInput arguments _ _ |-> match arguments {{
-    Nil |-> host_pure APartial ExitCode (ExitCode.Failure 3);
+    Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 3);
     Cons abc _ |->
-      host_bind APartial (Result IOError Unit) ExitCode
-        (host_console APartial (Result IOError Unit)
+      host_bind ReadOnly (Result IOError Unit) ExitCode
+        (host_console ReadOnly (Result IOError Unit)
           (write ConsoleStream.Stdout (verdicts abc (sub_int (bytes_length abc) 3))))
-        (\\_. host_pure APartial ExitCode ExitCode.Success)
+        (\\_. host_pure ReadOnly ExitCode ExitCode.Success)
   }} }}
 "
     );

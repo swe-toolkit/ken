@@ -35,7 +35,7 @@ the arguments, the zone and the clock.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial`, as the other
+The program declares `program capabilities FS ReadOnly`, as the other
 coreutils examples do, and never uses the filesystem. `RootExecution Allow`
 lets root run it. It uses the interpreter and makes no native parity claim.
 
@@ -45,7 +45,7 @@ there is no `-d`. Its `Instant` counts nanoseconds, and an operand of `-d` is
 read into the same unit, so both take one path from there.
 
 ```ken
-program capabilities FS APartial, RootExecution Allow
+program capabilities FS ReadOnly, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -64,8 +64,8 @@ import Data.Text.OperandQuote (quote_operand_bytes)
 import Data.Time.TimeFormat (Moment, format_moment, format_problems, moment, read_date_format)
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console, Clock] =
   match input {
     MkProcessInput argv environment _ ↦
@@ -78,10 +78,10 @@ proc main
               match chosen {
                 None ↦
                   host_bind
-                    APartial
+                    ReadOnly
                     Instant
                     ExitCode
-                    (host_clock APartial Instant wall_now)
+                    (host_clock ReadOnly Instant wall_now)
                     (λnow.
                       match now {
                         Instant.MkInstant nanos ↦ show form b"now" nanos
@@ -99,7 +99,7 @@ proc main
 -- `named` is what an out-of-range message calls the time.
 proc show
       (form : Form) (named : Bytes) (nanos : Int)
-    : HostIO APartial ExitCode
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   match moment nanos {
     None ↦ complain (about b"date: time " named b" is out of range\n");
@@ -108,7 +108,7 @@ proc show
 
 proc show_moment
       (form : Form) (at : Moment) (messages : Bytes)
-    : HostIO APartial ExitCode
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   match messages {
     b"" ↦ emit (bytes_concat (rendered form at) b"\n");
@@ -535,22 +535,22 @@ locale, with `\'` for an apostrophe and three octal digits for an octet outside
 ASCII.
 
 ```ken
-proc emit (text : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc emit (text : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     Report
     ExitCode
-    (put_text APartial text no_report)
-    (finish APartial b"date")
+    (put_text ReadOnly text no_report)
+    (finish ReadOnly b"date")
 
 -- Writes `message`, which can have several lines, to stderr and exits with 1.
-proc complain (message : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc complain (message : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stderr message))
-    (λ_. host_pure APartial ExitCode failure)
+    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stderr message))
+    (λ_. host_pure ReadOnly ExitCode failure)
 
 fn about (before : Bytes) (named : Bytes) (later : Bytes) : Bytes =
   bytes_concat before (bytes_concat (quote_operand_bytes named) later)

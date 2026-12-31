@@ -28,13 +28,13 @@ fn kind_text (kind : FileKind) : Bytes =
     FileKind.KCharDevice |-> bytes_encode "KCharDevice"
   }
 
-proc say (text : Bytes) : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial (Result IOError Unit) ExitCode
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout text))
-    (\_. host_pure APartial ExitCode ExitCode.Success)
+proc say (text : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) ExitCode
+    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (\_. host_pure ReadOnly ExitCode ExitCode.Success)
 
-proc main (input : ProcessInput) (caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
       match input {
@@ -48,7 +48,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps APartial)
 "#;
 
 /// Prints `describe` of what each metadata operation gives, one line each.
-const DESCRIBE: &str = r#"program capabilities FS APartial "/"
+const DESCRIBE: &str = r#"program capabilities FS ReadOnly "/"
 import Capability.Console.Text (write)
 import Capability.Filesystem.Authority (file_metadata)
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
@@ -89,14 +89,14 @@ fn spaced (first : Bytes) (rest : Bytes) : Bytes =
   bytes_concat first (bytes_concat (bytes_encode " ") rest)
 
 proc held (resource : Resource ResourceKind.FsHandle)
-  : HostIO APartial (ResourceBodyResult ResourceError FileMetadata) visits [FS] =
-  host_bind APartial (Result ResourceError FileMetadata)
+  : HostIO ReadOnly (ResourceBodyResult ResourceError FileMetadata) visits [FS] =
+  host_bind ReadOnly (Result ResourceError FileMetadata)
     (ResourceBodyResult ResourceError FileMetadata)
-    (resourceMetadata APartial resource)
+    (resourceMetadata ReadOnly resource)
     (\answer. match answer {
-      Err error |-> host_pure APartial (ResourceBodyResult ResourceError FileMetadata)
+      Err error |-> host_pure ReadOnly (ResourceBodyResult ResourceError FileMetadata)
         (ResourceBodyErr ResourceError FileMetadata error);
-      Ok metadata |-> host_pure APartial (ResourceBodyResult ResourceError FileMetadata)
+      Ok metadata |-> host_pure ReadOnly (ResourceBodyResult ResourceError FileMetadata)
         (ResourceBodyOk ResourceError FileMetadata metadata)
     })
 
@@ -115,14 +115,14 @@ fn handle_text
 fn path_text (answer : Result FileError FileMetadata) : Bytes =
   match answer { Err _ |-> bytes_encode "error"; Ok metadata |-> describe metadata }
 
-proc perform (cap : Cap APartial) (path : Bytes)
-  : HostIO APartial ExitCode visits [FS, Console] =
-  host_bind APartial (Result FileError FileMetadata) ExitCode
-    (host_fs APartial (Result FileError FileMetadata) (file_metadata APartial cap path))
+proc perform (cap : Cap ReadOnly) (path : Bytes)
+  : HostIO ReadOnly ExitCode visits [FS, Console] =
+  host_bind ReadOnly (Result FileError FileMetadata) ExitCode
+    (host_fs ReadOnly (Result FileError FileMetadata) (file_metadata ReadOnly cap path))
     (\by_path.
-      host_bind APartial (Result FileError (ResourceBracketResult ResourceError FileMetadata))
+      host_bind ReadOnly (Result FileError (ResourceBracketResult ResourceError FileMetadata))
         ExitCode
-        (withResource APartial ResourceError FileMetadata cap path
+        (withResource ReadOnly ResourceError FileMetadata cap path
           ResourceOpenMode.ResourceMetadata held)
         (\by_handle. say
           (bytes_concat (path_text by_path)
@@ -166,7 +166,7 @@ fn describe (metadata : FileMetadata) : Bytes =
   }
 "#;
 
-const LIST: &str = r#"program capabilities FS APartial "/"
+const LIST: &str = r#"program capabilities FS ReadOnly "/"
 import Capability.Console.Text (write)
 import Capability.Filesystem.Authority (withDirectory)
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
@@ -186,22 +186,22 @@ fn listed (entries : List DirEntry) : Bytes =
   }
 
 proc put_then
-  (text : Bytes) (next : HostIO APartial (ResourceBodyResult Unit Unit))
-  : HostIO APartial (ResourceBodyResult Unit Unit) visits [FS, Console] =
-  host_bind APartial (Result IOError Unit) (ResourceBodyResult Unit Unit)
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout text))
+  (text : Bytes) (next : HostIO ReadOnly (ResourceBodyResult Unit Unit))
+  : HostIO ReadOnly (ResourceBodyResult Unit Unit) visits [FS, Console] =
+  host_bind ReadOnly (Result IOError Unit) (ResourceBodyResult Unit Unit)
+    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout text))
     (\_. next)
 
-const finished : HostIO APartial (ResourceBodyResult Unit Unit) =
-  host_pure APartial (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
+const finished : HostIO ReadOnly (ResourceBodyResult Unit Unit) =
+  host_pure ReadOnly (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
 
 proc batches (dir : DirectoryHandle) (calls : Nat)
-  : HostIO APartial (ResourceBodyResult Unit Unit) visits [FS, Console] =
+  : HostIO ReadOnly (ResourceBodyResult Unit Unit) visits [FS, Console] =
   match calls {
     Zero |-> put_then (bytes_encode "too many batches") finished;
     Suc more |->
-      host_bind APartial (Result ResourceError DirectoryProgress) (ResourceBodyResult Unit Unit)
-        (readDirectoryBatch APartial dir)
+      host_bind ReadOnly (Result ResourceError DirectoryProgress) (ResourceBodyResult Unit Unit)
+        (readDirectoryBatch ReadOnly dir)
         (\answer. match answer {
           Err _ |-> put_then (bytes_encode "read error") finished;
           Ok progress |-> match progress {
@@ -223,15 +223,15 @@ fn outcome_text (outcome : Result FileError (ResourceBracketResult Unit Unit)) :
     }
   }
 
-proc perform (cap : Cap APartial) (path : Bytes)
-  : HostIO APartial ExitCode visits [FS, Console] =
-  host_bind APartial (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
-    (withDirectory APartial Unit Unit cap path (\dir. batches dir (Suc (Suc (Suc Zero)))))
+proc perform (cap : Cap ReadOnly) (path : Bytes)
+  : HostIO ReadOnly ExitCode visits [FS, Console] =
+  host_bind ReadOnly (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
+    (withDirectory ReadOnly Unit Unit cap path (\dir. batches dir (Suc (Suc (Suc Zero)))))
     (\outcome. say (outcome_text outcome))
 "#;
 
 /// Uses the size as an offset into ten digits.
-const SLICE: &str = r#"program capabilities FS APartial "/"
+const SLICE: &str = r#"program capabilities FS ReadOnly "/"
 import Capability.Console.Text (write)
 import Capability.Filesystem.Authority (file_metadata)
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
@@ -243,10 +243,10 @@ fn digit (value : Int) : Bytes =
     Some one |-> one
   }
 
-proc perform (cap : Cap APartial) (path : Bytes)
-  : HostIO APartial ExitCode visits [FS, Console] =
-  host_bind APartial (Result FileError FileMetadata) ExitCode
-    (host_fs APartial (Result FileError FileMetadata) (file_metadata APartial cap path))
+proc perform (cap : Cap ReadOnly) (path : Bytes)
+  : HostIO ReadOnly ExitCode visits [FS, Console] =
+  host_bind ReadOnly (Result FileError FileMetadata) ExitCode
+    (host_fs ReadOnly (Result FileError FileMetadata) (file_metadata ReadOnly cap path))
     (\answer. match answer {
       Err _ |-> say (bytes_encode "error");
       Ok metadata |-> say (digit (metadata_size metadata))

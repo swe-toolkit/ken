@@ -1,4 +1,4 @@
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (read, write)
 
@@ -25,16 +25,16 @@ const Bracket : Type = ResourceBracketResult UInt8 Unit
 
 const Written : Type = Result IOError Unit
 
-fn ended (code : UInt8) : HostIO AFull Body =
-  host_pure AFull Body (ResourceBodyErr UInt8 Unit code)
+fn ended (code : UInt8) : HostIO FullAccess Body =
+  host_pure FullAccess Body (ResourceBodyErr UInt8 Unit code)
 
 -- What a read of standard input answers: 10 for its end, 11 for octets.
-proc taken : HostIO AFull Body visits [Console] =
+proc taken : HostIO FullAccess Body visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError ReadResult)
     Body
-    (host_console AFull (Result IOError ReadResult) (read ConsoleStream.Stdin (64 : Int)))
+    (host_console FullAccess (Result IOError ReadResult) (read ConsoleStream.Stdin (64 : Int)))
     (λanswer.
       match answer {
         Err _ ↦ ended (12 : UInt8);
@@ -45,24 +45,24 @@ proc taken : HostIO AFull Body visits [Console] =
           }
       })
 
-proc complained : HostIO AFull Body visits [Console] =
+proc complained : HostIO FullAccess Body visits [Console] =
   host_bind
-    AFull
+    FullAccess
     Written
     Body
-    (host_console AFull Written (write ConsoleStream.Stderr (bytes_encode "text for errors\n")))
+    (host_console FullAccess Written (write ConsoleStream.Stderr (bytes_encode "text for errors\n")))
     (λanswer.
       match answer {
         Ok _ ↦ taken;
         Err _ ↦ ended (14 : UInt8)
       })
 
-proc answers : HostIO AFull Body visits [Console] =
+proc answers : HostIO FullAccess Body visits [Console] =
   host_bind
-    AFull
+    FullAccess
     Written
     Body
-    (host_console AFull Written (write ConsoleStream.Stdout (bytes_encode "text for output\n")))
+    (host_console FullAccess Written (write ConsoleStream.Stdout (bytes_encode "text for output\n")))
     (λanswer.
       match answer {
         Ok _ ↦ complained;
@@ -79,28 +79,28 @@ fn ending (answer : Result FileError Bracket) : ExitCode =
   }
 
 -- The program opens `kept` for writing and never writes to it.
-proc writing (cap : Cap AFull) : HostIO AFull ExitCode visits [Console, FS] =
+proc writing (cap : Cap FullAccess) : HostIO FullAccess ExitCode visits [Console, FS] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError Bracket)
     ExitCode
     (withResource
-      AFull
+      FullAccess
       UInt8
       Unit
       cap
       (bytes_encode "kept")
       ResourceOpenMode.ResourceWriteExisting
       (λ_. answers))
-    (λanswer. host_pure AFull ExitCode (ending answer))
+    (λanswer. host_pure FullAccess ExitCode (ending answer))
 
-proc sleeps : HostIO AFull Body visits [Clock] =
+proc sleeps : HostIO FullAccess Body visits [Clock] =
   host_bind
-    AFull
+    FullAccess
     Unit
     Body
     (host_clock
-      AFull
+      FullAccess
       Unit
       (sleep_until
         (Deadline.MkDeadline
@@ -108,24 +108,24 @@ proc sleeps : HostIO AFull Body visits [Clock] =
     (λ_. ended (15 : UInt8))
 
 -- The program holds `kept` until somebody ends it.
-proc waiting (cap : Cap AFull) : HostIO AFull ExitCode visits [Clock, FS] =
+proc waiting (cap : Cap FullAccess) : HostIO FullAccess ExitCode visits [Clock, FS] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError Bracket)
     ExitCode
     (withResource
-      AFull
+      FullAccess
       UInt8
       Unit
       cap
       (bytes_encode "kept")
       ResourceOpenMode.ResourceWriteExisting
       (λ_. sleeps))
-    (λanswer. host_pure AFull ExitCode (ending answer))
+    (λanswer. host_pure FullAccess ExitCode (ending answer))
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [Clock, Console, FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦

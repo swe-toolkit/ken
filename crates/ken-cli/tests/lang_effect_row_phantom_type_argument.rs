@@ -7,24 +7,24 @@
 
 use std::process::{Command, Output};
 
-const PREFIX: &str = r#"program capabilities FS APartial
+const PREFIX: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line, write)
 import Capability.Process.Exit (host_bind, host_console, host_program, host_pure)
-proc action (x : Unit) : HostIO APartial Unit visits [Console] =
-  host_bind APartial (Result IOError Unit) Unit
-    (host_console APartial (Result IOError Unit)
+proc action (x : Unit) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Unit
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "a")))
-    (\_. host_pure APartial Unit MkUnit)
-data Box = MkBox (Unit ->[Console] HostIO APartial Unit)
-data PBox = MkPBox (Unit -> HostIO APartial Unit)
+    (\_. host_pure ReadOnly Unit MkUnit)
+data Box = MkBox (Unit ->[Console] HostIO ReadOnly Unit)
+data PBox = MkPBox (Unit -> HostIO ReadOnly Unit)
 data Tag (a : Type) : Type where { MkTag : PBox -> Tag a }
 data HoldP (a : Type) : Type where { MkHoldP : a -> PBox -> HoldP a }
 data NestP (a : Type) : Type where { MkNestP : List a -> PBox -> NestP a }
-fn quiet (x : Unit) : HostIO APartial Unit = host_pure APartial Unit MkUnit
+fn quiet (x : Unit) : HostIO ReadOnly Unit = host_pure ReadOnly Unit MkUnit
 "#;
-const MAIN: &str = r#"proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_program APartial (print_line "b")
+const MAIN: &str = r#"proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_program ReadOnly (print_line "b")
 "#;
 
 fn cli(name: &str, source: &str) -> Output {

@@ -28,7 +28,7 @@ reports `'x'` and `'y'` and exits 1.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial`, as the other
+The program declares `program capabilities FS ReadOnly`, as the other
 coreutils examples do, and never uses the filesystem. `RootExecution
 Allow` lets root run it. The clock is not a filesystem authority:
 `monotonic_now` and `sleep_until` come from `Capability.Time.Monotonic`
@@ -40,7 +40,7 @@ operands. A refused option or operand ends the run before the clock is
 read.
 
 ```ken
-program capabilities FS APartial, RootExecution Allow
+program capabilities FS ReadOnly, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -53,8 +53,8 @@ import Data.Text.OperandQuote (quote_operand_list)
 import Data.Time.DurationText (DecimalSeconds, MkDecimalSeconds, parse_duration)
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console, Clock] =
   match input {
     MkProcessInput argv _ _ ↦
@@ -252,31 +252,31 @@ is, so only the upper end needs a check. With a total of zero the deadline
 has already been reached, and `sleep_until` returns at once.
 
 ```ken
-proc wait (total : DecimalSeconds) : HostIO APartial ExitCode visits [Console, Clock] =
+proc wait (total : DecimalSeconds) : HostIO ReadOnly ExitCode visits [Console, Clock] =
   host_bind
-    APartial
+    ReadOnly
     MonotonicInstant
     ExitCode
-    (host_clock APartial MonotonicInstant monotonic_now)
+    (host_clock ReadOnly MonotonicInstant monotonic_now)
     (λnow.
       match now {
         MonotonicInstant.MkMonotonicInstant reading ↦
           wait_until (add_int reading (nanoseconds total))
       })
 
-proc wait_until (deadline : Int) : HostIO APartial ExitCode visits [Console, Clock] =
+proc wait_until (deadline : Int) : HostIO ReadOnly ExitCode visits [Console, Clock] =
   match leq_int deadline last_deadline {
     False ↦ say (t "sleep: time interval too long for the clock\n") (ExitCode.Failure 1);
     True ↦
       host_bind
-        APartial
+        ReadOnly
         Unit
         ExitCode
         (host_clock
-          APartial
+          ReadOnly
           Unit
           (sleep_until (Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant deadline))))
-        (λ_. host_pure APartial ExitCode ExitCode.Success)
+        (λ_. host_pure ReadOnly ExitCode ExitCode.Success)
   }
 
 -- 2^64 − 1, the last deadline `sleep_until` admits.
@@ -312,20 +312,20 @@ fn invalid_lines (names : List (List UInt8)) : Bytes =
         (invalid_lines rest)
   }
 
-proc refuse (problem : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc refuse (problem : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   say
     (bytes_concat problem (t "Try 'sleep --help' for more information.\n"))
     (ExitCode.Failure 1)
 
 -- Writes `message` to stderr and exits with `code`. A failure to write it
 -- is not reported.
-proc say (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode visits [Console] =
+proc say (message : Bytes) (code : ExitCode) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stderr message))
-    (λ_. host_pure APartial ExitCode code)
+    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stderr message))
+    (λ_. host_pure ReadOnly ExitCode code)
 
 fn one_byte (octet : UInt8) : Bytes = list_to_bytes (Cons UInt8 octet (Nil UInt8))
 

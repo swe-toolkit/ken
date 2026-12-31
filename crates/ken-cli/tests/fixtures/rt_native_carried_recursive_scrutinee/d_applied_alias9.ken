@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 import Capability.Process.Exit (host_pure)
 data D : Type where { A : D; B : D }
 const A1 (a : Type) : Type = D
@@ -14,6 +14,6 @@ fn nargs (input : ProcessInput) : Nat = match input {
   MkProcessInput arguments _environment _cwd |-> match arguments { Nil |-> Zero; Cons _ _ |-> Suc Zero } }
 fn code (d : D) : UInt8 = match d { A |-> (7 : UInt8); B |-> (8 : UInt8) }
 fn flip (n : Nat) (d : D) : A9 Nat = match n { Zero |-> d; Suc k |-> match flip k d { A |-> B; B |-> A } }
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
-  host_pure AFull ExitCode (ExitCode.Failure (code (flip (Suc (nargs input)) A)))
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
+  host_pure FullAccess ExitCode (ExitCode.Failure (code (flip (Suc (nargs input)) A)))

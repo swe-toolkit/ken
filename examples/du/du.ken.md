@@ -35,13 +35,13 @@ and the order of the lines come from `Data.Filesystem.ApparentUsage`
 
 ## The entry point
 
-The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+The program declares `program capabilities FS ReadOnly "/" FollowWithinScope`:
 it can look at every name that its user can look at. `RootExecution Allow` lets
 root run it. `du` first walks every operand into one forest and then prints the
 forest's lines, so nothing is printed before the walk ends.
 
 ```ken
-program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
+program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -102,8 +102,8 @@ import Data.Text.HumanSize (HumanIec, human_size)
 import Data.Text.ShellEscape (shell_escape_always_bytes, shell_escape_bytes)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -121,23 +121,23 @@ proc main
   }
 
 proc du
-      (cap : Cap APartial) (options : Options) (operands : List Bytes)
-    : HostIO APartial ExitCode
+      (cap : Cap ReadOnly) (options : Options) (operands : List Bytes)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   host_bind
-    APartial
+    ReadOnly
     (List Visited)
     ExitCode
     (visit_operands cap operands (Nil Visited))
     (λfound. report options (forest found (WalkEnd Label FileKey)))
 
-proc refuse (message : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc refuse (message : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     Unit
     ExitCode
     (say_error message)
-    (λ_. host_pure APartial ExitCode (ExitCode.Failure 1))
+    (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 1))
 ```
 
 ## Options and operands
@@ -382,14 +382,14 @@ fn forest (newest : List Visited) (later : Walk Label FileKey) : Walk Label File
 fn absent (message : Bytes) : Visited = File (Absent message) BinZero (None FileKey)
 
 proc visit_operands
-      (cap : Cap APartial) (operands : List Bytes) (found : List Visited)
-    : HostIO APartial (List Visited)
+      (cap : Cap ReadOnly) (operands : List Bytes) (found : List Visited)
+    : HostIO ReadOnly (List Visited)
     visits [FS] =
   match operands {
-    Nil ↦ host_pure APartial (List Visited) found;
+    Nil ↦ host_pure ReadOnly (List Visited) found;
     Cons operand rest ↦
       host_bind
-        APartial
+        ReadOnly
         Visited
         (List Visited)
         (visit_operand cap operand)
@@ -403,11 +403,11 @@ the tool refuses it before looking at anything.
 
 ```ken
 proc visit_operand
-      (cap : Cap APartial) (operand : Bytes)
-    : HostIO APartial Visited
+      (cap : Cap ReadOnly) (operand : Bytes)
+    : HostIO ReadOnly Visited
     visits [FS] =
   match operand {
-    b"" ↦ host_pure APartial Visited (absent (t "du: invalid zero-length file name"));
+    b"" ↦ host_pure ReadOnly Visited (absent (t "du: invalid zero-length file name"));
     _ ↦ visit cap depth_bound (one_last_slash operand)
   }
 
@@ -438,17 +438,17 @@ the reason `File name too long`, and is not left out silently.
 const depth_bound : Nat = mul sixty_four sixty_four
 
 proc visit
-      (cap : Cap APartial) (levels : Nat) (path : Bytes)
-    : HostIO APartial Visited
+      (cap : Cap ReadOnly) (levels : Nat) (path : Bytes)
+    : HostIO ReadOnly Visited
     visits [FS] =
   host_bind
-    APartial
+    ReadOnly
     (Result FileError FileMetadata)
     Visited
-    (host_fs APartial (Result FileError FileMetadata) (file_metadata APartial cap path))
+    (host_fs ReadOnly (Result FileError FileMetadata) (file_metadata ReadOnly cap path))
     (λobserved.
       match observed {
-        Err failure ↦ host_pure APartial Visited (absent (cannot_access path (cause failure)));
+        Err failure ↦ host_pure ReadOnly Visited (absent (cannot_access path (cause failure)));
         Ok metadata ↦
           match metadata_kind metadata {
             FileKind.KDirectory ↦ visit_directory cap levels path (metadata_key metadata);
@@ -468,25 +468,25 @@ fn metadata_key (metadata : FileMetadata) : Option FileKey =
     (metadata_device_major metadata)
     (metadata_device_minor metadata)
 
-fn leaf (path : Bytes) (metadata : FileMetadata) : HostIO APartial Visited =
+fn leaf (path : Bytes) (metadata : FileMetadata) : HostIO ReadOnly Visited =
   host_pure
-    APartial
+    ReadOnly
     Visited
     (File (Plain path) (int_to_bin sixty_four (metadata_size metadata)) (metadata_key metadata))
 
 proc visit_directory
-      (cap : Cap APartial) (levels : Nat) (path : Bytes) (key : Option FileKey)
-    : HostIO APartial Visited
+      (cap : Cap ReadOnly) (levels : Nat) (path : Bytes) (key : Option FileKey)
+    : HostIO ReadOnly Visited
     visits [FS] =
   match levels {
     Zero ↦
       host_pure
-        APartial
+        ReadOnly
         Visited
         (directory path key (Some Bytes (cannot_read path name_too_long)) (Nil Visited));
     Suc fewer ↦
       host_bind
-        APartial
+        ReadOnly
         Listing
         Visited
         (list_directory cap path)
@@ -494,27 +494,27 @@ proc visit_directory
           match listing {
             MkListing names problem ↦
               host_bind
-                APartial
+                ReadOnly
                 (List Visited)
                 Visited
                 (visit_children cap fewer (child_prefix path) names (Nil Visited))
-                (λchildren. host_pure APartial Visited (directory path key problem children))
+                (λchildren. host_pure ReadOnly Visited (directory path key problem children))
           })
   }
 
 proc visit_children
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (levels : Nat)
       (prefix : Bytes)
       (names : List Bytes)
       (found : List Visited)
-    : HostIO APartial (List Visited)
+    : HostIO ReadOnly (List Visited)
     visits [FS] =
   match names {
-    Nil ↦ host_pure APartial (List Visited) found;
+    Nil ↦ host_pure ReadOnly (List Visited) found;
     Cons name rest ↦
       host_bind
-        APartial
+        ReadOnly
         Visited
         (List Visited)
         (visit cap levels (bytes_concat prefix name))
@@ -566,15 +566,15 @@ const sixty_four : Nat = mul four (mul four four)
 
 const batch_doublings : Nat = mul four four
 
-proc list_directory (cap : Cap APartial) (path : Bytes) : HostIO APartial Listing visits [FS] =
+proc list_directory (cap : Cap ReadOnly) (path : Bytes) : HostIO ReadOnly Listing visits [FS] =
   host_bind
-    APartial
+    ReadOnly
     (Result FileError (ResourceBracketResult Listing Listing))
     Listing
-    (withDirectory APartial Listing Listing cap path (λdir. read_names path dir))
+    (withDirectory ReadOnly Listing Listing cap path (λdir. read_names path dir))
     (λopened.
       host_pure
-        APartial
+        ReadOnly
         Listing
         (match opened {
           Err failure ↦ unlisted path (io_error_text (cause failure));
@@ -590,21 +590,21 @@ proc list_directory (cap : Cap APartial) (path : Bytes) : HostIO APartial Listin
 fn unlisted (path : Bytes) (why : Bytes) : Listing =
   MkListing (Nil Bytes) (Some Bytes (cannot_read path why))
 
-fn listed (listing : Listing) : HostIO APartial (ResourceBodyResult Listing Listing) =
+fn listed (listing : Listing) : HostIO ReadOnly (ResourceBodyResult Listing Listing) =
   host_pure
-    APartial
+    ReadOnly
     (ResourceBodyResult Listing Listing)
     (ResourceBodyErr Listing Listing listing)
 
 proc read_names
       (path : Bytes) (dir : DirectoryHandle)
-    : HostIO APartial (ResourceBodyResult Listing Listing)
+    : HostIO ReadOnly (ResourceBodyResult Listing Listing)
     visits [FS] =
   host_bind
-    APartial
+    ReadOnly
     DirectoryListing
     (ResourceBodyResult Listing Listing)
-    (readDirectoryEntries APartial dir batch_doublings)
+    (readDirectoryEntries ReadOnly dir batch_doublings)
     (λread.
       listed
         (match read {
@@ -1067,7 +1067,7 @@ the same place. A failed write ends the run.
 ```ken
 proc report
       (options : Options) (walked : Walk Label FileKey)
-    : HostIO APartial ExitCode
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   match options {
     MkOptions rows powers total links ↦
@@ -1079,7 +1079,7 @@ proc report
 
 proc report_walk
       (rows : Rows) (powers : Bool) (total : Bool) (counted : Walk Label FileKey)
-    : HostIO APartial ExitCode
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   print_lines
     rows
@@ -1100,7 +1100,7 @@ proc print_lines
       (lines : List (WalkLine Label))
       (pending : Bytes)
       (failed : Bool)
-    : HostIO APartial ExitCode
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   match lines {
     Nil ↦ put (bytes_concat pending last) (λ_. finish failed);
@@ -1121,7 +1121,7 @@ proc print_lines
                 pending
                 (λ_.
                   host_bind
-                    APartial
+                    ReadOnly
                     Unit
                     ExitCode
                     (say_error message)
@@ -1138,7 +1138,7 @@ proc print_lines
                 pending
                 (λ_.
                   host_bind
-                    APartial
+                    ReadOnly
                     Unit
                     ExitCode
                     (say_error message)
@@ -1183,17 +1183,17 @@ fn line (powers : Bool) (size : BinNat) (label : Bytes) : Bytes =
 -- Writes to stdout, then runs `next`. Empty output is not written. `next`
 -- is a function so that what follows is built only after the write.
 proc put
-      (output : Bytes) (next : Unit → HostIO APartial ExitCode)
-    : HostIO APartial ExitCode
+      (output : Bytes) (next : Unit → HostIO ReadOnly ExitCode)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   match eq_int (bytes_length output) (0 : Int) {
     True ↦ next MkUnit;
     False ↦
       host_bind
-        APartial
+        ReadOnly
         (Result IOError Unit)
         ExitCode
-        (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout output))
+        (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout output))
         (λwritten.
           match written {
             Err _ ↦ refuse (t "du: write error");
@@ -1202,20 +1202,20 @@ proc put
   }
 
 -- Writes one line to stderr. A failure to write it is not reported.
-proc say_error (message : Bytes) : HostIO APartial Unit visits [Console] =
+proc say_error (message : Bytes) : HostIO ReadOnly Unit visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     Unit
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
-    (λ_. host_pure APartial Unit MkUnit)
+    (λ_. host_pure ReadOnly Unit MkUnit)
 
-fn finish (failed : Bool) : HostIO APartial ExitCode =
+fn finish (failed : Bool) : HostIO ReadOnly ExitCode =
   host_pure
-    APartial
+    ReadOnly
     ExitCode
     (match failed {
       True ↦ ExitCode.Failure 1;

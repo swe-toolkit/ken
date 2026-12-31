@@ -153,8 +153,8 @@ pub proc serve
 `serve` is parametric in the authority index. It uses authority-parametric
 socket, buffer, readiness, signal, clock and console operations and adds
 no authority. The program's declaration fixes `a`: `kv_service` instantiates
-`AFull` (its Unix listener requires `FS AFull`), and `file_service`
-instantiates `APartial` with `Net Loopback`. Reading the monotonic clock
+`FullAccess` (its Unix listener requires `FS FullAccess`), and `file_service`
+instantiates `ReadOnly` with `Net Loopback`. Reading the monotonic clock
 requires no additional program capability.
 
 The caller supplies a nonnegative `idle_allowance` in nanoseconds. Each

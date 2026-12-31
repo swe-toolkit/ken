@@ -17,30 +17,30 @@ import Capability.System.Resource
   (ResourceBodyResult, ResourceBodyOk, ResourceBracketResult,
    resourceMetadata, withResource)
 fn px7f_after_metadata (outcome : Result ResourceError FileMetadata)
-  : HostIO AFull (ResourceBodyResult Unit Unit) =
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) =
   match outcome {
-    Err _ |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
-    Ok _ |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
+    Err _ |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+    Ok _ |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
   }
 
 proc px7f_export_body (resource : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit)
+  : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [FS, FsHandleMetadata] =
-  host_bind AFull (Result ResourceError FileMetadata) (ResourceBodyResult Unit Unit)
-    (resourceMetadata AFull resource) (\outcome. px7f_after_metadata outcome)
+  host_bind FullAccess (Result ResourceError FileMetadata) (ResourceBodyResult Unit Unit)
+    (resourceMetadata FullAccess resource) (\outcome. px7f_after_metadata outcome)
 
-proc px7f_export_resource (cap : Cap AFull) (path : Bytes)
-  : HostIO AFull (Result FileError (ResourceBracketResult Unit Unit))
+proc px7f_export_resource (cap : Cap FullAccess) (path : Bytes)
+  : HostIO FullAccess (Result FileError (ResourceBracketResult Unit Unit))
     visits [FS, FsOpen, FsHandleMetadata, ResourceRelease] =
-  withResource AFull Unit Unit cap path ResourceOpenMode.ResourceMetadata px7f_export_body
+  withResource FullAccess Unit Unit cap path ResourceOpenMode.ResourceMetadata px7f_export_body
 "#;
 
 const ORDINARY_PRODUCER: &str = r#"
 import Capability.Process.Exit (host_console)
 import Capability.Console.Text (flush)
 proc px7f_export_ordinary (_value : Unit)
-  : HostIO AFull (Result IOError Unit) visits [Console] =
-  host_console AFull (Result IOError Unit) (flush ConsoleStream.Stdout)
+  : HostIO FullAccess (Result IOError Unit) visits [Console] =
+  host_console FullAccess (Result IOError Unit) (flush ConsoleStream.Stdout)
 "#;
 
 fn checked_export(source: &str, target: &str, temporal: Vec<TEntry>) -> BehavioralExport {

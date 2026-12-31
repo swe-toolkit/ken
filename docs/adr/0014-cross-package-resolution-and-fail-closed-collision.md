@@ -417,9 +417,9 @@ Confirmed, not asserted:
 ##### I-4 §C amendment — the program capability manifest
 
 The anonymous `program` header may carry a `capabilities` clause alongside its
-`admits` clause. A declaration such as `capabilities FS AFull` records the
+`admits` clause. A declaration such as `capabilities FS FullAccess` records the
 authority level for one effect family. The program declaration is the source of
-that authority: the runner reads the clause and mints `ProgramCaps AFull`
+that authority: the runner reads the clause and mints `ProgramCaps FullAccess`
 exactly from it. There is no CLI launch grant or other external counterparty in
 this language-validity contract.
 

@@ -1,4 +1,4 @@
-program capabilities FS ANone, RootExecution Allow
+program capabilities FS NoAccess, RootExecution Allow
 
 import Capability.Console.Text (read, write)
 
@@ -127,8 +127,8 @@ fn description (found : FileMetadata) : Bytes =
               (decimal (metadata_device_minor found))
               (bytes_concat (t ":") (number_of (metadata_inode found))))))))
 
-fn found (text : Bytes) : HostIO ANone Body =
-  host_pure ANone Body (ResourceBodyOk Unit Bytes text)
+fn found (text : Bytes) : HostIO NoAccess Body =
+  host_pure NoAccess Body (ResourceBodyOk Unit Bytes text)
 
 fn held_text (answer : Held) : Bytes =
   match answer {
@@ -148,33 +148,33 @@ fn inner_text (answer : Result ResourceError Bracket) : Bytes =
     Err error ↦ refusal error
   }
 
-proc describes (file : File) : HostIO ANone Body visits [FS] =
+proc describes (file : File) : HostIO NoAccess Body visits [FS] =
   host_bind
-    ANone
+    NoAccess
     (Result ResourceError FileMetadata)
     Body
-    (resourceMetadata ANone file)
+    (resourceMetadata NoAccess file)
     (λanswer.
       match answer {
         Ok metadata ↦ found (description metadata);
         Err error ↦ found (refusal error)
       })
 
-proc described (stream : ConsoleStream) : HostIO ANone Bytes visits [Console, FS] =
+proc described (stream : ConsoleStream) : HostIO NoAccess Bytes visits [Console, FS] =
   host_bind
-    ANone
+    NoAccess
     Held
     Bytes
-    (withStandardStream ANone Unit Bytes stream (λfile. describes file))
-    (λanswer. host_pure ANone Bytes (held_text answer))
+    (withStandardStream NoAccess Unit Bytes stream (λfile. describes file))
+    (λanswer. host_pure NoAccess Bytes (held_text answer))
 
 -- Up to eight octets at the start of the file.
-proc reads (file : File) (buffer : BufferHandle) : HostIO ANone Body visits [FS] =
+proc reads (file : File) (buffer : BufferHandle) : HostIO NoAccess Body visits [FS] =
   host_bind
-    ANone
+    NoAccess
     (Result ResourceError ReadProgress)
     Body
-    (readAt ANone file (0 : Int) buffer (MkBufferWindow (0 : Int) (8 : Int)))
+    (readAt NoAccess file (0 : Int) buffer (MkBufferWindow (0 : Int) (8 : Int)))
     (λanswer.
       match answer {
         Err error ↦ found (refusal error);
@@ -183,10 +183,10 @@ proc reads (file : File) (buffer : BufferHandle) : HostIO ANone Body visits [FS]
             ReadProgress.ReadEof ↦ found (t "end");
             ReadProgress.ReadSome span _ ↦
               host_bind
-                ANone
+                NoAccess
                 (Result ResourceError Bytes)
                 Body
-                (spanBytes ANone buffer span)
+                (spanBytes NoAccess buffer span)
                 (λoctets.
                   match octets {
                     Ok bytes ↦ found bytes;
@@ -195,21 +195,21 @@ proc reads (file : File) (buffer : BufferHandle) : HostIO ANone Body visits [FS]
           }
       })
 
-proc reads_through (file : File) : HostIO ANone Body visits [FS] =
+proc reads_through (file : File) : HostIO NoAccess Body visits [FS] =
   host_bind
-    ANone
+    NoAccess
     (Result ResourceError Bracket)
     Body
-    (withBuffer ANone Unit Bytes (8 : Int) (λbuffer. reads file buffer))
+    (withBuffer NoAccess Unit Bytes (8 : Int) (λbuffer. reads file buffer))
     (λanswer. found (inner_text answer))
 
-proc read_at_start (stream : ConsoleStream) : HostIO ANone Bytes visits [Console, FS] =
+proc read_at_start (stream : ConsoleStream) : HostIO NoAccess Bytes visits [Console, FS] =
   host_bind
-    ANone
+    NoAccess
     Held
     Bytes
-    (withStandardStream ANone Unit Bytes stream (λfile. reads_through file))
-    (λanswer. host_pure ANone Bytes (held_text answer))
+    (withStandardStream NoAccess Unit Bytes stream (λfile. reads_through file))
+    (λanswer. host_pure NoAccess Bytes (held_text answer))
 
 const Range : Type = Result (ReadRangeError Bytes ResourceError) (ReadRangeEnd Bytes)
 
@@ -224,31 +224,31 @@ fn range_text (answer : Range) : Bytes =
 
 proc joined
       (buffer : BufferHandle) (before : Bytes) (span : BufferSpan)
-    : HostIO ANone (Result ResourceError Bytes)
+    : HostIO NoAccess (Result ResourceError Bytes)
     visits [FS] =
   host_bind
-    ANone
+    NoAccess
     (Result ResourceError Bytes)
     (Result ResourceError Bytes)
-    (spanBytes ANone buffer span)
+    (spanBytes NoAccess buffer span)
     (λoctets.
       match octets {
         Ok bytes ↦
           host_pure
-            ANone
+            NoAccess
             (Result ResourceError Bytes)
             (Ok ResourceError Bytes (bytes_concat before bytes));
-        Err error ↦ host_pure ANone (Result ResourceError Bytes) (Err ResourceError Bytes error)
+        Err error ↦ host_pure NoAccess (Result ResourceError Bytes) (Err ResourceError Bytes error)
       })
 
 -- The first six octets of the file, through a buffer of four.
-proc ranges (file : File) (buffer : BufferHandle) : HostIO ANone Body visits [FS] =
+proc ranges (file : File) (buffer : BufferHandle) : HostIO NoAccess Body visits [FS] =
   host_bind
-    ANone
+    NoAccess
     Range
     Body
     (readRange
-      ANone
+      NoAccess
       ResourceError
       Bytes
       file
@@ -259,37 +259,37 @@ proc ranges (file : File) (buffer : BufferHandle) : HostIO ANone Body visits [FS
       (λ_ before span. joined buffer before span))
     (λanswer. found (range_text answer))
 
-proc ranges_through (file : File) : HostIO ANone Body visits [FS] =
+proc ranges_through (file : File) : HostIO NoAccess Body visits [FS] =
   host_bind
-    ANone
+    NoAccess
     (Result ResourceError Bracket)
     Body
-    (withBuffer ANone Unit Bytes (4 : Int) (λbuffer. ranges file buffer))
+    (withBuffer NoAccess Unit Bytes (4 : Int) (λbuffer. ranges file buffer))
     (λanswer. found (inner_text answer))
 
-proc range_at_start (stream : ConsoleStream) : HostIO ANone Bytes visits [Console, FS] =
+proc range_at_start (stream : ConsoleStream) : HostIO NoAccess Bytes visits [Console, FS] =
   host_bind
-    ANone
+    NoAccess
     Held
     Bytes
-    (withStandardStream ANone Unit Bytes stream (λfile. ranges_through file))
-    (λanswer. host_pure ANone Bytes (held_text answer))
+    (withStandardStream NoAccess Unit Bytes stream (λfile. ranges_through file))
+    (λanswer. host_pure NoAccess Bytes (held_text answer))
 
-proc writes (file : File) (buffer : BufferHandle) : HostIO ANone Body visits [FS] =
+proc writes (file : File) (buffer : BufferHandle) : HostIO NoAccess Body visits [FS] =
   host_bind
-    ANone
+    NoAccess
     (Result ResourceError BufferSpan)
     Body
-    (thaw ANone buffer (0 : Int) (t "lost"))
+    (thaw NoAccess buffer (0 : Int) (t "lost"))
     (λthawed.
       match thawed {
         Err error ↦ found (refusal error);
         Ok span ↦
           host_bind
-            ANone
+            NoAccess
             (Result ResourceError WriteProgress)
             Body
-            (writeAt ANone file (0 : Int) buffer span)
+            (writeAt NoAccess file (0 : Int) buffer span)
             (λanswer.
               match answer {
                 Err error ↦ found (refusal error);
@@ -297,21 +297,21 @@ proc writes (file : File) (buffer : BufferHandle) : HostIO ANone Body visits [FS
               })
       })
 
-proc writes_through (file : File) : HostIO ANone Body visits [FS] =
+proc writes_through (file : File) : HostIO NoAccess Body visits [FS] =
   host_bind
-    ANone
+    NoAccess
     (Result ResourceError Bracket)
     Body
-    (withBuffer ANone Unit Bytes (8 : Int) (λbuffer. writes file buffer))
+    (withBuffer NoAccess Unit Bytes (8 : Int) (λbuffer. writes file buffer))
     (λanswer. found (inner_text answer))
 
-proc write_at_start (stream : ConsoleStream) : HostIO ANone Bytes visits [Console, FS] =
+proc write_at_start (stream : ConsoleStream) : HostIO NoAccess Bytes visits [Console, FS] =
   host_bind
-    ANone
+    NoAccess
     Held
     Bytes
-    (withStandardStream ANone Unit Bytes stream (λfile. writes_through file))
-    (λanswer. host_pure ANone Bytes (held_text answer))
+    (withStandardStream NoAccess Unit Bytes stream (λfile. writes_through file))
+    (λanswer. host_pure NoAccess Bytes (held_text answer))
 
 fn done_text (answer : Result ResourceError Unit) : Bytes =
   match answer {
@@ -319,54 +319,54 @@ fn done_text (answer : Result ResourceError Unit) : Bytes =
     Err error ↦ refusal error
   }
 
-proc cuts (file : File) : HostIO ANone Body visits [FS] =
+proc cuts (file : File) : HostIO NoAccess Body visits [FS] =
   host_bind
-    ANone
+    NoAccess
     (Result ResourceError Unit)
     Body
-    (setLength ANone file (3 : Int))
+    (setLength NoAccess file (3 : Int))
     (λanswer. found (done_text answer))
 
-proc cut_to_three (stream : ConsoleStream) : HostIO ANone Bytes visits [Console, FS] =
+proc cut_to_three (stream : ConsoleStream) : HostIO NoAccess Bytes visits [Console, FS] =
   host_bind
-    ANone
+    NoAccess
     Held
     Bytes
-    (withStandardStream ANone Unit Bytes stream (λfile. cuts file))
-    (λanswer. host_pure ANone Bytes (held_text answer))
+    (withStandardStream NoAccess Unit Bytes stream (λfile. cuts file))
+    (λanswer. host_pure NoAccess Bytes (held_text answer))
 
-proc syncs (file : File) : HostIO ANone Body visits [FS] =
+proc syncs (file : File) : HostIO NoAccess Body visits [FS] =
   host_bind
-    ANone
+    NoAccess
     (Result ResourceError Unit)
     Body
-    (sync ANone file)
+    (sync NoAccess file)
     (λanswer. found (done_text answer))
 
-proc synced (stream : ConsoleStream) : HostIO ANone Bytes visits [Console, FS] =
+proc synced (stream : ConsoleStream) : HostIO NoAccess Bytes visits [Console, FS] =
   host_bind
-    ANone
+    NoAccess
     Held
     Bytes
-    (withStandardStream ANone Unit Bytes stream (λfile. syncs file))
-    (λanswer. host_pure ANone Bytes (held_text answer))
+    (withStandardStream NoAccess Unit Bytes stream (λfile. syncs file))
+    (λanswer. host_pure NoAccess Bytes (held_text answer))
 
 -- Four octets of the file in memory, of which the second and third are changed.
-proc changes (mapping : MappingHandle) : HostIO ANone Body visits [FS] =
+proc changes (mapping : MappingHandle) : HostIO NoAccess Body visits [FS] =
   host_bind
-    ANone
+    NoAccess
     (Result ResourceError Unit)
     Body
-    (mapWrite ANone mapping (1 : Int) (t "--"))
+    (mapWrite NoAccess mapping (1 : Int) (t "--"))
     (λwritten.
       match written {
         Err error ↦ found (refusal error);
         Ok _ ↦
           host_bind
-            ANone
+            NoAccess
             (Result ResourceError Bytes)
             Body
-            (mapBytes ANone mapping (MkMappingWindow (0 : Int) (4 : Int)))
+            (mapBytes NoAccess mapping (MkMappingWindow (0 : Int) (4 : Int)))
             (λanswer.
               match answer {
                 Ok bytes ↦ found bytes;
@@ -374,77 +374,77 @@ proc changes (mapping : MappingHandle) : HostIO ANone Body visits [FS] =
               })
       })
 
-proc maps (file : File) : HostIO ANone Body visits [FS] =
+proc maps (file : File) : HostIO NoAccess Body visits [FS] =
   host_bind
-    ANone
+    NoAccess
     (Result ResourceError Bracket)
     Body
-    (withMapping ANone Unit Bytes (FileBacked file (4 : Int)) MappingProt.ReadWrite changes)
+    (withMapping NoAccess Unit Bytes (FileBacked file (4 : Int)) MappingProt.ReadWrite changes)
     (λanswer. found (inner_text answer))
 
-proc map_the_start (stream : ConsoleStream) : HostIO ANone Bytes visits [Console, FS] =
+proc map_the_start (stream : ConsoleStream) : HostIO NoAccess Bytes visits [Console, FS] =
   host_bind
-    ANone
+    NoAccess
     Held
     Bytes
-    (withStandardStream ANone Unit Bytes stream (λfile. maps file))
-    (λanswer. host_pure ANone Bytes (held_text answer))
+    (withStandardStream NoAccess Unit Bytes stream (λfile. maps file))
+    (λanswer. host_pure NoAccess Bytes (held_text answer))
 
-proc sees (mapping : MappingHandle) : HostIO ANone Body visits [FS] =
+proc sees (mapping : MappingHandle) : HostIO NoAccess Body visits [FS] =
   host_bind
-    ANone
+    NoAccess
     (Result ResourceError Bytes)
     Body
-    (mapBytes ANone mapping (MkMappingWindow (0 : Int) (4 : Int)))
+    (mapBytes NoAccess mapping (MkMappingWindow (0 : Int) (4 : Int)))
     (λanswer.
       match answer {
         Ok bytes ↦ found bytes;
         Err error ↦ found (refusal error)
       })
 
-proc views (file : File) : HostIO ANone Body visits [FS] =
+proc views (file : File) : HostIO NoAccess Body visits [FS] =
   host_bind
-    ANone
+    NoAccess
     (Result ResourceError Bracket)
     Body
-    (withMapping ANone Unit Bytes (FileBacked file (4 : Int)) MappingProt.ReadOnly sees)
+    (withMapping NoAccess Unit Bytes (FileBacked file (4 : Int)) MappingProt.ReadOnly sees)
     (λanswer. found (inner_text answer))
 
-proc view_the_start (stream : ConsoleStream) : HostIO ANone Bytes visits [Console, FS] =
+proc view_the_start (stream : ConsoleStream) : HostIO NoAccess Bytes visits [Console, FS] =
   host_bind
-    ANone
+    NoAccess
     Held
     Bytes
-    (withStandardStream ANone Unit Bytes stream (λfile. views file))
-    (λanswer. host_pure ANone Bytes (held_text answer))
+    (withStandardStream NoAccess Unit Bytes stream (λfile. views file))
+    (λanswer. host_pure NoAccess Bytes (held_text answer))
 
 -- The next two octets of standard input, in the ordinary way.
-proc take_two : HostIO ANone Bytes visits [Console] =
+proc take_two : HostIO NoAccess Bytes visits [Console] =
   host_bind
-    ANone
+    NoAccess
     (Result IOError ReadResult)
     Bytes
-    (host_console ANone (Result IOError ReadResult) (read ConsoleStream.Stdin (2 : Int)))
+    (host_console NoAccess (Result IOError ReadResult) (read ConsoleStream.Stdin (2 : Int)))
     (λanswer.
       match answer {
-        Err error ↦ host_pure ANone Bytes (reason error);
+        Err error ↦ host_pure NoAccess Bytes (reason error);
         Ok taken ↦
           match taken {
-            ReadResult.Eof ↦ host_pure ANone Bytes (t "end");
-            ReadResult.Chunk bytes ↦ host_pure ANone Bytes bytes
+            ReadResult.Eof ↦ host_pure NoAccess Bytes (t "end");
+            ReadResult.Chunk bytes ↦ host_pure NoAccess Bytes bytes
           }
       })
 
-proc say_more : HostIO ANone Bytes visits [Console] =
+proc say_more : HostIO NoAccess Bytes visits [Console] =
   host_bind
-    ANone
+    NoAccess
     (Result IOError Unit)
     Bytes
-    (host_console ANone (Result IOError Unit) (write ConsoleStream.Stdout (t "more")))
+    (host_console NoAccess (Result IOError Unit) (write ConsoleStream.Stdout (t "more")))
     (λanswer.
       match answer {
-        Ok _ ↦ host_pure ANone Bytes (t "said");
-        Err error ↦ host_pure ANone Bytes (reason error)
+        Ok _ ↦ host_pure NoAccess Bytes (t "said");
+        Err error ↦ host_pure NoAccess Bytes (reason error)
       })
 
 fn stream_named (name : Bytes) : ConsoleStream =
@@ -457,7 +457,7 @@ fn stream_named (name : Bytes) : ConsoleStream =
       }
   }
 
-proc perform (act : Bytes) (stream : ConsoleStream) : HostIO ANone Bytes visits [Console, FS] =
+proc perform (act : Bytes) (stream : ConsoleStream) : HostIO NoAccess Bytes visits [Console, FS] =
   match bytes_deceq_eq act (t "describe") {
     True ↦ described stream;
     False ↦
@@ -497,25 +497,25 @@ proc perform (act : Bytes) (stream : ConsoleStream) : HostIO ANone Bytes visits 
 
 -- Each pair of arguments is an act and a stream. What it found is a line on
 -- standard error.
-proc acts (arguments : List Bytes) : HostIO ANone ExitCode visits [Console, FS] =
+proc acts (arguments : List Bytes) : HostIO NoAccess ExitCode visits [Console, FS] =
   match arguments {
-    Nil ↦ host_pure ANone ExitCode ExitCode.Success;
+    Nil ↦ host_pure NoAccess ExitCode ExitCode.Success;
     Cons act rest ↦
       match rest {
-        Nil ↦ host_pure ANone ExitCode (ExitCode.Failure 2);
+        Nil ↦ host_pure NoAccess ExitCode (ExitCode.Failure 2);
         Cons name more ↦
           host_bind
-            ANone
+            NoAccess
             Bytes
             ExitCode
             (perform act (stream_named name))
             (λtext.
               host_bind
-                ANone
+                NoAccess
                 (Result IOError Unit)
                 ExitCode
                 (host_console
-                  ANone
+                  NoAccess
                   (Result IOError Unit)
                   (write ConsoleStream.Stderr (bytes_concat text (t "\n"))))
                 (λ_. acts more))
@@ -523,8 +523,8 @@ proc acts (arguments : List Bytes) : HostIO ANone ExitCode visits [Console, FS] 
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps ANone)
-    : HostIO ANone ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps NoAccess)
+    : HostIO NoAccess ExitCode
     visits [Console, FS] =
   match input {
     MkProcessInput arguments _ _ ↦ acts arguments

@@ -1,65 +1,65 @@
 // Checked-source admission and native artifact emission. The planner rows
 // below are not a proxy for execution or for consumption at the D2 gate.
 
-const PX7L: &str = r#"program capabilities FS APartial
+const PX7L: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (flush, is_terminal, print_line)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 proc selected_body (terminal : Bool) (message : String)
-  : Unit -> HostIO APartial Unit visits [Console] =
+  : Unit -> HostIO ReadOnly Unit visits [Console] =
   \_. match terminal {
-    False |-> host_console APartial Unit (print_line message) ;
-    True |-> host_bind APartial (Result IOError Unit) Unit
-      (host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout))
-      (\_. host_pure APartial Unit MkUnit)
+    False |-> host_console ReadOnly Unit (print_line message) ;
+    True |-> host_bind ReadOnly (Result IOError Unit) Unit
+      (host_console ReadOnly (Result IOError Unit) (flush ConsoleStream.Stdout))
+      (\_. host_pure ReadOnly Unit MkUnit)
   }
 
-proc delayed (body : Unit -> HostIO APartial Unit)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial Unit ExitCode
+proc delayed (body : Unit -> HostIO ReadOnly Unit)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly Unit ExitCode
     (body MkUnit)
-    (\_. host_bind APartial (Result IOError Unit) ExitCode
-      (host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout))
-      (\_. host_pure APartial ExitCode ExitCode.Success))
+    (\_. host_bind ReadOnly (Result IOError Unit) ExitCode
+      (host_console ReadOnly (Result IOError Unit) (flush ConsoleStream.Stdout))
+      (\_. host_pure ReadOnly ExitCode ExitCode.Success))
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial Bool ExitCode
-    (host_console APartial Bool (is_terminal ConsoleStream.Stdout))
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly Bool ExitCode
+    (host_console ReadOnly Bool (is_terminal ConsoleStream.Stdout))
     (\terminal. delayed (selected_body terminal "captured"))
 "#;
 
 /// The program that takes the route. Two arms of the choice share the outer
 /// constructor `MkFileError`, so an arm stops at the inner choice, and the bind
 /// over it stays data. A choice as in `PX7L` is performed where it stands.
-const NESTED: &str = r#"program capabilities FS APartial
+const NESTED: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (flush, print_line)
 import Capability.Filesystem.Authority (readFile)
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 proc selected_body (read : Result FileError Bytes) (message : String)
-  : Unit -> HostIO APartial Unit visits [Console] =
+  : Unit -> HostIO ReadOnly Unit visits [Console] =
   \_. match read {
-    Err (MkFileError _ (Some _) _) |-> host_console APartial Unit (print_line message) ;
-    Err (MkFileError _ None _) |-> host_pure APartial Unit MkUnit ;
-    Ok _ |-> host_bind APartial (Result IOError Unit) Unit
-      (host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout))
-      (\_. host_pure APartial Unit MkUnit)
+    Err (MkFileError _ (Some _) _) |-> host_console ReadOnly Unit (print_line message) ;
+    Err (MkFileError _ None _) |-> host_pure ReadOnly Unit MkUnit ;
+    Ok _ |-> host_bind ReadOnly (Result IOError Unit) Unit
+      (host_console ReadOnly (Result IOError Unit) (flush ConsoleStream.Stdout))
+      (\_. host_pure ReadOnly Unit MkUnit)
   }
 
-proc delayed (body : Unit -> HostIO APartial Unit)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial Unit ExitCode
+proc delayed (body : Unit -> HostIO ReadOnly Unit)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly Unit ExitCode
     (body MkUnit)
-    (\_. host_bind APartial (Result IOError Unit) ExitCode
-      (host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout))
-      (\_. host_pure APartial ExitCode ExitCode.Success))
+    (\_. host_bind ReadOnly (Result IOError Unit) ExitCode
+      (host_console ReadOnly (Result IOError Unit) (flush ConsoleStream.Stdout))
+      (\_. host_pure ReadOnly ExitCode ExitCode.Success))
 
-proc main (_input : ProcessInput) (caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [FS, Console] =
+proc main (_input : ProcessInput) (caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
-      host_bind APartial (Result FileError Bytes) ExitCode
-        (host_fs APartial (Result FileError Bytes)
-          (readFile APartial cap (bytes_encode "missing.bin")))
+      host_bind ReadOnly (Result FileError Bytes) ExitCode
+        (host_fs ReadOnly (Result FileError Bytes)
+          (readFile ReadOnly cap (bytes_encode "missing.bin")))
         (\read. delayed (selected_body read "captured"))
   }
 "#;
@@ -77,7 +77,7 @@ fn strict_pending_console_source_requires_each_operation_import() {
         .canonicalize()
         .expect("catalog root");
     let imported_body = PX7L
-        .strip_prefix("program capabilities FS APartial\n")
+        .strip_prefix("program capabilities FS ReadOnly\n")
         .expect("source program header");
     let body = imported_body
         .split_inclusive('\n')
@@ -91,7 +91,7 @@ fn strict_pending_console_source_requires_each_operation_import() {
     let process = "import Capability.Process.Exit (host_console, host_bind, host_pure)\n";
     let with_console = |members: &str| {
         format!(
-            "program capabilities FS APartial\n{process}\
+            "program capabilities FS ReadOnly\n{process}\
              import Capability.Console.Text ({members})\n{body}"
         )
     };
@@ -245,8 +245,8 @@ fn owner_vis_join_consumption_refuses_before_dead_subtree_disposition() {
 /// was reached, not that it executed correctly.
 #[test]
 fn checked_double_bind_admits_and_runs_with_native_parity() {
-    const ORIGINAL: &str = "  host_bind APartial Unit ExitCode\n    (body MkUnit)\n    (\\_. host_bind APartial (Result IOError Unit) ExitCode\n      (host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout))\n      (\\_. host_pure APartial ExitCode ExitCode.Success))";
-    const DOUBLE_BIND: &str = "  let p : HostIO APartial Unit = body MkUnit in\n  host_bind APartial Unit ExitCode\n    p\n    (\\_. host_bind APartial Unit ExitCode\n      p\n      (\\_. host_pure APartial ExitCode ExitCode.Success))";
+    const ORIGINAL: &str = "  host_bind ReadOnly Unit ExitCode\n    (body MkUnit)\n    (\\_. host_bind ReadOnly (Result IOError Unit) ExitCode\n      (host_console ReadOnly (Result IOError Unit) (flush ConsoleStream.Stdout))\n      (\\_. host_pure ReadOnly ExitCode ExitCode.Success))";
+    const DOUBLE_BIND: &str = "  let p : HostIO ReadOnly Unit = body MkUnit in\n  host_bind ReadOnly Unit ExitCode\n    p\n    (\\_. host_bind ReadOnly Unit ExitCode\n      p\n      (\\_. host_pure ReadOnly ExitCode ExitCode.Success))";
     let [performed, source] = [PX7L, NESTED].map(|program| {
         assert_eq!(program.matches(ORIGINAL).count(), 1);
         program.replacen(ORIGINAL, DOUBLE_BIND, 1)
@@ -322,10 +322,10 @@ fn with_selected_body(body: &str) -> String {
 }
 
 const F1_BODY: &str = r#"  \_. match terminal {
-    False |-> host_bind APartial (Result IOError Unit) Unit
-      (host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout))
-      (\_. host_console APartial Unit (print_line "after-flush")) ;
-    True |-> host_console APartial Unit (print_line message)
+    False |-> host_bind ReadOnly (Result IOError Unit) Unit
+      (host_console ReadOnly (Result IOError Unit) (flush ConsoleStream.Stdout))
+      (\_. host_console ReadOnly Unit (print_line "after-flush")) ;
+    True |-> host_console ReadOnly Unit (print_line message)
   }"#;
 
 fn assert_native_interpreted_route(
@@ -378,14 +378,14 @@ fn selected_pending_write_arm_runs_its_bind_continuation_natively() {
 // non-selected arm follows the already-lawful ordinary execution path.
 #[test]
 fn selected_pending_write_arm_controls_agree_across_executors() {
-    const NO_MATCH: &str = r#"  \_. host_bind APartial (Result IOError Unit) Unit
-      (host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout))
-      (\_. host_console APartial Unit (print_line "after-flush"))"#;
+    const NO_MATCH: &str = r#"  \_. host_bind ReadOnly (Result IOError Unit) Unit
+      (host_console ReadOnly (Result IOError Unit) (flush ConsoleStream.Stdout))
+      (\_. host_console ReadOnly Unit (print_line "after-flush"))"#;
     const UNSELECTED: &str = r#"  \_. match terminal {
-    False |-> host_console APartial Unit (print_line message) ;
-    True |-> host_bind APartial (Result IOError Unit) Unit
-      (host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout))
-      (\_. host_console APartial Unit (print_line "after-flush"))
+    False |-> host_console ReadOnly Unit (print_line message) ;
+    True |-> host_bind ReadOnly (Result IOError Unit) Unit
+      (host_console ReadOnly (Result IOError Unit) (flush ConsoleStream.Stdout))
+      (\_. host_console ReadOnly Unit (print_line "after-flush"))
   }"#;
     assert_native_interpreted_route(
         &with_selected_body(NO_MATCH), "rt-pending-no-match", b"after-flush\n",
@@ -407,10 +407,10 @@ fn selected_pending_write_arm_controls_agree_across_executors() {
 // prints must reach native and interpreter with the same effect sequence.
 #[test]
 fn selected_pending_two_print_route_has_native_interpreter_parity() {
-    const ONE_PRINT: &str = "|-> host_console APartial Unit (print_line message)";
-    const TWO_PRINTS: &str = r#"|-> host_bind APartial Unit Unit
-      (host_console APartial Unit (print_line message))
-      (\_. host_console APartial Unit (print_line "second"))"#;
+    const ONE_PRINT: &str = "|-> host_console ReadOnly Unit (print_line message)";
+    const TWO_PRINTS: &str = r#"|-> host_bind ReadOnly Unit Unit
+      (host_console ReadOnly Unit (print_line message))
+      (\_. host_console ReadOnly Unit (print_line "second"))"#;
     let [performed, source] = [PX7L, NESTED].map(|program| {
         assert_eq!(program.matches(ONE_PRINT).count(), 1);
         program.replacen(ONE_PRINT, TWO_PRINTS, 1)

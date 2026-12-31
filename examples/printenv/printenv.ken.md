@@ -25,12 +25,12 @@ are still printed.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial`, as the other
+The program declares `program capabilities FS ReadOnly`, as the other
 coreutils examples do, and never uses the filesystem. `RootExecution
 Allow` lets root run it.
 
 ```ken
-program capabilities FS APartial, RootExecution Allow
+program capabilities FS ReadOnly, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -49,8 +49,8 @@ import Data.Collections.Derived (list_append)
 const Env : Type = List (Prod Bytes Bytes)
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   match input {
     MkProcessInput argv _ _ ↦
@@ -203,11 +203,11 @@ All lines go to one write, after they are joined. With nothing to print there
 is no write, so a standard output that takes no data is not an error then.
 
 ```ken
-proc emit (found : Report) : HostIO APartial ExitCode visits [Console] =
+proc emit (found : Report) : HostIO ReadOnly ExitCode visits [Console] =
   match found {
     MkReport lines all_set ↦
       match lines {
-        Nil ↦ host_pure APartial ExitCode (exit_for all_set);
+        Nil ↦ host_pure ReadOnly ExitCode (exit_for all_set);
         Cons _ _ ↦ emit_text (bytes_join lines) all_set
       }
   }
@@ -226,31 +226,31 @@ the reason. A message that cannot be written is dropped, and the exit is the
 same.
 
 ```ken
-proc emit_text (text : Bytes) (all_set : Bool) : HostIO APartial ExitCode visits [Console] =
+proc emit_text (text : Bytes) (all_set : Bool) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout text))
     (λwritten.
       match write_error_text (after_write written NoneLost) {
-        None ↦ host_pure APartial ExitCode (exit_for all_set);
+        None ↦ host_pure ReadOnly ExitCode (exit_for all_set);
         Some problem ↦ complain problem
       })
 
-proc misuse (problem : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc misuse (problem : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   complain (bytes_concat problem b"\nTry 'printenv --help' for more information.")
 
-proc complain (problem : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc complain (problem : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stderr (bytes_concat b"printenv: " (bytes_concat problem b"\n"))))
-    (λ_. host_pure APartial ExitCode (ExitCode.Failure 2))
+    (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 2))
 ```
 
 ## Exit codes

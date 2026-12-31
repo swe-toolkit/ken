@@ -3,7 +3,7 @@
 //! program, as it does in the interpreter.
 //!
 //! In every row but `the_answer_of_the_recursive_call_is_used` and the one
-//! without a closure, a recursive function takes `k : Int → HostIO AFull
+//! without a closure, a recursive function takes `k : Int → HostIO FullAccess
 //! ExitCode` and calls it. The defect showed when the function's own call came
 //! first in a `host_bind` and passed a new closure for `k`: the native program
 //! printed only what the outermost `k` wrote and exited with the right status,
@@ -29,15 +29,15 @@ use std::process::Command;
 
 const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
 
-const PRELUDE: &str = r#"program capabilities FS AFull, RootExecution Allow
+const PRELUDE: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-proc say (text : Bytes) (code : Int) : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull (Result IOError Unit) ExitCode
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
-    (\w. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw code)))
+proc say (text : Bytes) (code : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result IOError Unit) ExitCode
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (\w. host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw code)))
 "#;
 
 /// `go` over `fuel`, which calls `k` at zero and runs `step` otherwise. The
@@ -45,8 +45,8 @@ proc say (text : Bytes) (code : Int) : HostIO AFull ExitCode visits [FS, Console
 fn go(step: &str) -> String {
     format!(
         r#"
-proc go (fuel : Nat) (n : Int) (k : Int → HostIO AFull ExitCode)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc go (fuel : Nat) (n : Int) (k : Int → HostIO FullAccess ExitCode)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match fuel {{ Zero ↦ k (2 : Int); Suc smaller ↦ {step} }}
 {}"#,
         main(
@@ -58,11 +58,11 @@ proc go (fuel : Nat) (n : Int) (k : Int → HostIO AFull ExitCode)
 fn main(body: &str) -> String {
     format!(
         r#"
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {{
     MkProcessInput arguments _environment _cwd ↦ match arguments {{
-      Nil ↦ host_pure AFull ExitCode ExitCode.Success;
+      Nil ↦ host_pure FullAccess ExitCode ExitCode.Success;
       Cons argv0 _rest ↦ {body}
     }}
   }}
@@ -135,7 +135,7 @@ fn assert_every_position(
     [tail, second]: [(i32, &str); 2],
 ) {
     let call = format!("go smaller n {argument}");
-    let bind = format!(r"host_bind AFull ExitCode ExitCode ({call}) (\w. k (5 : Int))");
+    let bind = format!(r"host_bind FullAccess ExitCode ExitCode ({call}) (\w. k (5 : Int))");
     let positions = [
         // The two positions that lost the writes.
         ("first in a bind", bind.clone(), (4, first)),
@@ -148,7 +148,7 @@ fn assert_every_position(
         ("tail", call.clone(), tail),
         (
             "in a continuation",
-            format!(r#"host_bind AFull ExitCode ExitCode (say (bytes_encode "p") n) (\w. {call})"#),
+            format!(r#"host_bind FullAccess ExitCode ExitCode (say (bytes_encode "p") n) (\w. {call})"#),
             second,
         ),
     ];
@@ -173,14 +173,14 @@ fn a_lambda() {
 
 #[test]
 fn a_let_bound_lambda() {
-    let before = r#"let f : Int → HostIO AFull ExitCode = \a. say (bytes_encode "x") a in "#;
+    let before = r#"let f : Int → HostIO FullAccess ExitCode = \a. say (bytes_encode "x") a in "#;
     assert_every_position(("", before, "f"), "xxend", [(2, "x"), (2, "ppx")]);
 }
 
 #[test]
 fn a_named_function() {
     let helpers = r#"
-proc sayx (a : Int) : HostIO AFull ExitCode visits [FS, Console] = say (bytes_encode "x") a
+proc sayx (a : Int) : HostIO FullAccess ExitCode visits [FS, Console] = say (bytes_encode "x") a
 "#;
     assert_every_position((helpers, "", "sayx"), "xxend", [(2, "x"), (2, "ppx")]);
 }
@@ -188,9 +188,9 @@ proc sayx (a : Int) : HostIO AFull ExitCode visits [FS, Console] = say (bytes_en
 #[test]
 fn a_partial_application_over_the_outer_closure() {
     let helpers = r#"
-proc wrap (j : Int → HostIO AFull ExitCode) (a : Int)
-  : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull ExitCode ExitCode (say (bytes_encode "w") a) (\q. j a)
+proc wrap (j : Int → HostIO FullAccess ExitCode) (a : Int)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess ExitCode ExitCode (say (bytes_encode "w") a) (\q. j a)
 "#;
     let row = (helpers, "", "(wrap k)");
     assert_every_position(row, "wwendwendend", [(4, "wwend"), (4, "ppwwend")]);
@@ -206,7 +206,7 @@ fn a_lambda_that_only_calls_the_outer_closure() {
 /// Control in every position: the closure writes nothing.
 #[test]
 fn a_lambda_that_writes_nothing() {
-    let argument = r"(\a. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw a)))";
+    let argument = r"(\a. host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw a)))";
     assert_every_position(("", "", argument), "end", [(2, ""), (2, "pp")]);
 }
 
@@ -214,9 +214,9 @@ fn a_lambda_that_writes_nothing() {
 #[test]
 fn a_lambda_that_calls_another_recursive_function() {
     let helpers = r#"
-proc rep (fuel : Nat) (a : Int) : HostIO AFull ExitCode visits [FS, Console] =
+proc rep (fuel : Nat) (a : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
   match fuel { Zero ↦ say (bytes_encode "r") a;
-    Suc m ↦ host_bind AFull ExitCode ExitCode (say (bytes_encode "r") a) (\w. rep m a) }
+    Suc m ↦ host_bind FullAccess ExitCode ExitCode (say (bytes_encode "r") a) (\w. rep m a) }
 "#;
     let row = (helpers, "", r"(\a. rep smaller a)");
     assert_every_position(row, "rrrend", [(2, "r"), (2, "ppr")]);
@@ -227,27 +227,27 @@ proc rep (fuel : Nat) (a : Int) : HostIO AFull ExitCode visits [FS, Console] =
 #[test]
 fn the_answer_of_the_recursive_call_is_used() {
     let procedures = r#"
-proc sayi (text : Bytes) (n : Int) : HostIO AFull Int visits [FS, Console] =
-  host_bind AFull (Result IOError Unit) Int
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
-    (\w. host_pure AFull Int (add_int n (1 : Int)))
+proc sayi (text : Bytes) (n : Int) : HostIO FullAccess Int visits [FS, Console] =
+  host_bind FullAccess (Result IOError Unit) Int
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (\w. host_pure FullAccess Int (add_int n (1 : Int)))
 
-proc go (fuel : Nat) (n : Int) (k : Int → HostIO AFull Int)
-  : HostIO AFull Int visits [FS, Console] =
+proc go (fuel : Nat) (n : Int) (k : Int → HostIO FullAccess Int)
+  : HostIO FullAccess Int visits [FS, Console] =
   match fuel { Zero ↦ k n;
-    Suc m ↦ host_bind AFull Int Int
+    Suc m ↦ host_bind FullAccess Int Int
       (go m n (\a. sayi (bytes_encode "x") a)) (\v. k (add_int v (10 : Int))) }
 "#;
-    let body = r#"host_bind AFull Int ExitCode
+    let body = r#"host_bind FullAccess Int ExitCode
         (go (Suc (Suc Zero)) (bytes_length argv0) (\a. sayi (bytes_encode "e") a))
-        (\v. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw v)))"#;
+        (\v. host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw v)))"#;
     assert_lanes_agree(&format!("{procedures}{}", main(body)), 24, "xxe");
 }
 
 /// `t1_say`: the continuation does not use `k` at all.
 #[test]
 fn a_new_closure_before_an_unrelated_write() {
-    let step = r#"host_bind AFull ExitCode ExitCode
+    let step = r#"host_bind FullAccess ExitCode ExitCode
     (go smaller n (\a. say (bytes_encode "x") a)) (\w. say (bytes_encode "s") (5 : Int))"#;
     assert_lanes_agree(&go(step), 5, "xss");
 }
@@ -256,7 +256,7 @@ fn a_new_closure_before_an_unrelated_write() {
 /// the `k` it closes over.
 #[test]
 fn a_new_closure_that_chooses_between_a_write_and_the_outer_closure() {
-    let step = r#"host_bind AFull ExitCode ExitCode
+    let step = r#"host_bind FullAccess ExitCode ExitCode
     (go smaller n
       (\a. match eq_int a (2 : Int) { True ↦ say (bytes_encode "2") a; False ↦ k a }))
     (\w. k (5 : Int))"#;
@@ -266,8 +266,8 @@ fn a_new_closure_that_chooses_between_a_write_and_the_outer_closure() {
 /// `a_deep`: the recursive call is first in a bind that is itself first.
 #[test]
 fn a_new_closure_under_two_binds() {
-    let step = r#"host_bind AFull ExitCode ExitCode
-    (host_bind AFull ExitCode ExitCode
+    let step = r#"host_bind FullAccess ExitCode ExitCode
+    (host_bind FullAccess ExitCode ExitCode
       (go smaller n (\a. say (bytes_encode "x") a)) (\w. say (bytes_encode "m") (1 : Int)))
     (\w. k (5 : Int))"#;
     assert_lanes_agree(&go(step), 4, "xmxmend");
@@ -278,13 +278,13 @@ fn a_new_closure_under_two_binds() {
 #[test]
 fn a_new_closure_in_a_recursive_function_called_by_another() {
     let inner = r#"
-proc inner (fuel : Nat) (k : Int → HostIO AFull ExitCode)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc inner (fuel : Nat) (k : Int → HostIO FullAccess ExitCode)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match fuel { Zero ↦ k (3 : Int);
-    Suc m ↦ host_bind AFull ExitCode ExitCode
+    Suc m ↦ host_bind FullAccess ExitCode ExitCode
       (inner m (\a. say (bytes_encode "i") a)) (\w. k (4 : Int)) }
 "#;
-    let step = r#"host_bind AFull ExitCode ExitCode
+    let step = r#"host_bind FullAccess ExitCode ExitCode
     (inner (Suc Zero) (\a. say (bytes_encode "x") a)) (\w. go smaller n k)"#;
     assert_lanes_agree(&format!("{inner}{}", go(step)), 4, "ixixend");
 }
@@ -292,7 +292,7 @@ proc inner (fuel : Nat) (k : Int → HostIO AFull ExitCode)
 /// `t1_unch`, control: `k` is passed on as it is.
 #[test]
 fn an_unchanged_closure_parameter() {
-    let step = "host_bind AFull ExitCode ExitCode (go smaller n k) (\\w. k (5 : Int))";
+    let step = "host_bind FullAccess ExitCode ExitCode (go smaller n k) (\\w. k (5 : Int))";
     assert_lanes_agree(&go(step), 4, "endendend");
 }
 
@@ -302,12 +302,12 @@ fn an_unchanged_closure_parameter() {
 #[test]
 fn an_unchanged_closure_parameter_between_two_recursive_functions() {
     let procedures = r#"
-proc ping (fuel : Nat) (k : Int → HostIO AFull ExitCode)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc ping (fuel : Nat) (k : Int → HostIO FullAccess ExitCode)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match fuel { Zero ↦ k (2 : Int); Suc m ↦ pong m k }
 
-proc pong (fuel : Nat) (k : Int → HostIO AFull ExitCode)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc pong (fuel : Nat) (k : Int → HostIO FullAccess ExitCode)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match fuel { Zero ↦ k (3 : Int); Suc m ↦ ping m k }
 "#;
     let body = r#"ping (Suc (Suc Zero)) (\a. say (bytes_encode "end") (4 : Int))"#;
@@ -319,9 +319,9 @@ proc pong (fuel : Nat) (k : Int → HostIO AFull ExitCode)
 fn a_recursive_call_without_a_closure() {
     let program = format!(
         r#"
-proc go (fuel : Nat) (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
+proc go (fuel : Nat) (n : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
   match fuel {{ Zero ↦ say (bytes_encode "x") n;
-    Suc smaller ↦ host_bind AFull ExitCode ExitCode
+    Suc smaller ↦ host_bind FullAccess ExitCode ExitCode
       (go smaller n) (\w. say (bytes_encode "s") (5 : Int)) }}
 {}"#,
         main("go (Suc (Suc Zero)) (bytes_length argv0)")

@@ -1,4 +1,4 @@
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_bind, host_pure)
 
@@ -27,18 +27,18 @@ const FF : Type = Result FileError (ResourceBracketResult Unit UInt8)
 fn ok (v : UInt8) : B = ResourceBodyOk Unit UInt8 v
 
 proc stage
-      (cap : Cap AFull) (n : Nat) (acc : UInt8) (f : UInt8 → UInt8)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (n : Nat) (acc : UInt8) (f : UInt8 → UInt8)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match n {
-    Zero ↦ host_pure AFull ExitCode (ExitCode.Failure (f acc));
+    Zero ↦ host_pure FullAccess ExitCode (ExitCode.Failure (f acc));
     Suc m ↦
       host_bind
-        AFull
+        FullAccess
         FF
         ExitCode
         (withResource
-          AFull
+          FullAccess
           Unit
           UInt8
           cap
@@ -46,37 +46,37 @@ proc stage
           ResourceOpenMode.ResourceRead
           (λfile.
             host_bind
-              AFull
+              FullAccess
               (Result ResourceError FileMetadata)
               B
-              (resourceMetadata AFull file)
+              (resourceMetadata FullAccess file)
               (λseen.
                 match seen {
-                  Err _ ↦ host_pure AFull B (ok (80 : UInt8));
+                  Err _ ↦ host_pure FullAccess B (ok (80 : UInt8));
                   Ok _ ↦
                     host_bind
-                      AFull
+                      FullAccess
                       BF
                       B
                       (withBuffer
-                        AFull
+                        FullAccess
                         Unit
                         UInt8
                         (16 : Int)
                         (λb1.
                           host_bind
-                            AFull
+                            FullAccess
                             RP
                             B
                             (readAt
-                              AFull
+                              FullAccess
                               file
                               (sub_int (uint8_to_int acc) (uint8_to_int acc))
                               b1
                               (MkBufferWindow (0 : Int) (5 : Int)))
                             (λa.
                               host_pure
-                                AFull
+                                FullAccess
                                 B
                                 (match a {
                                   Err _ ↦ ok (90 : UInt8);
@@ -85,7 +85,7 @@ proc stage
                                 }))))
                       (λo.
                         host_pure
-                          AFull
+                          FullAccess
                           B
                           (match o {
                             Ok (ResourceBracketOk v) ↦ ok (f v);
@@ -96,12 +96,12 @@ proc stage
         (λo.
           match o {
             Ok (ResourceBracketOk v) ↦ stage cap m v f;
-            Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (71 : UInt8));
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (72 : UInt8))
+            Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (71 : UInt8));
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (72 : UInt8))
           })
   }
 
-proc go2 (cap : Cap AFull) (p : Int) (q : Int) : HostIO AFull ExitCode visits [FS] =
+proc go2 (cap : Cap FullAccess) (p : Int) (q : Int) : HostIO FullAccess ExitCode visits [FS] =
   stage
     cap
     (Suc (Suc Zero))
@@ -109,8 +109,8 @@ proc go2 (cap : Cap AFull) (p : Int) (q : Int) : HostIO AFull ExitCode visits [F
     (λv. int_to_uint8_raw (sub_int (add_int (uint8_to_int v) (mul_int (2 : Int) q)) p))
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦

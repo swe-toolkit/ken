@@ -8,8 +8,8 @@ use std::process::{Command, Output};
 
 use tempfile::TempDir;
 
-const EXIT_MAIN: &str = "fn main (_input : ProcessInput) (_caps : ProgramCaps ANone) : HostIO ANone ExitCode = host_pure ANone ExitCode ExitCode.Success";
-const PRINT_MAIN: &str = "proc main (_input : ProcessInput) (_caps : ProgramCaps ANone) : HostIO ANone ExitCode visits [Console] = host_program ANone (print_line \"entered main\")";
+const EXIT_MAIN: &str = "fn main (_input : ProcessInput) (_caps : ProgramCaps NoAccess) : HostIO NoAccess ExitCode = host_pure NoAccess ExitCode ExitCode.Success";
+const PRINT_MAIN: &str = "proc main (_input : ProcessInput) (_caps : ProgramCaps NoAccess) : HostIO NoAccess ExitCode visits [Console] = host_program NoAccess (print_line \"entered main\")";
 const PROFILE: &str = "{\"runtime\":{\"invocation_epochs\":1024},\"call_events\":{\"event_generations\":2048,\"live_pending_slots\":1024},\"invocation\":{\"nodes\":100000,\"words\":100000,\"data_bytes\":1000000,\"native_int_limbs\":100000},\"persistent\":{\"nodes\":100000,\"words\":100000,\"data_bytes\":1000000,\"native_int_limbs\":100000}}";
 
 #[derive(Clone, Copy)]
@@ -37,9 +37,9 @@ fn fixture(main: &str, fence: Fence, name: &str) -> String {
     };
     match fence {
         Fence::Example => format!(
-            "```ken\nprogram capabilities FS ANone\n{imports}{main}\n```\n```ken example\n{shadow}```\n"
+            "```ken\nprogram capabilities FS NoAccess\n{imports}{main}\n```\n```ken example\n{shadow}```\n"
         ),
-        Fence::Plain => format!("```ken\nprogram capabilities FS ANone\n{imports}{main}\n{shadow}```\n"),
+        Fence::Plain => format!("```ken\nprogram capabilities FS NoAccess\n{imports}{main}\n{shadow}```\n"),
     }
 }
 

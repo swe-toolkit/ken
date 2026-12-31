@@ -393,10 +393,10 @@ fn a_directory_asks_for_the_same_rights_as_the_grant_that_opened_it() {
     for taken in RIGHTS.into_iter().chain([RightSet::NONE]) {
         for (outside, inside) in on_paths("d/").into_iter().zip(on_paths("")) {
             let needs_it = taken != RightSet::NONE && outside.2.contains(taken);
-            let mut world = World::new(AUTH_FULL, without(taken));
+            let mut world = World::new(AUTH_FULL_ACCESS, without(taken));
             let program = world.program;
             let by_path = world.ask(program, &(outside.0, outside.1.clone()));
-            let mut world = World::new(AUTH_FULL, without(taken));
+            let mut world = World::new(AUTH_FULL_ACCESS, without(taken));
             let opened = world.enter(world.program, "d");
             assert_eq!(lacks_a_right(&opened), taken == RightSet::METADATA);
             let answers = match opened.resource_token {
@@ -417,7 +417,7 @@ fn a_directory_asks_for_the_same_rights_as_the_grant_that_opened_it() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// Spec 38 §1.14.3 (`APartial` is enough to open) and 62 §3.1. Promise class: durable
+/// Spec 38 §1.14.3 (`ReadOnly` is enough to open) and 62 §3.1. Promise class: durable
 /// invariant.
 ///
 /// MEASURED: with every right, but no authority or a partial one, whether `d` is entered, and
@@ -427,10 +427,10 @@ fn a_directory_asks_for_the_same_rights_as_the_grant_that_opened_it() {
 #[test]
 fn a_directory_has_the_authority_of_the_grant_that_opened_it() {
     let insufficient = FileErrorCauseV1::Capability(CapabilityDeniedV1::AuthorityInsufficient);
-    let mut world = World::new(AUTH_NONE, EVERY_RIGHT);
+    let mut world = World::new(AUTH_NO_ACCESS, EVERY_RIGHT);
     let refused = world.enter(world.program, "d");
     assert_eq!(cause_of(&refused), Some(insufficient.clone()));
-    let mut world = World::new(AUTH_PARTIAL, EVERY_RIGHT);
+    let mut world = World::new(AUTH_READ_ONLY, EVERY_RIGHT);
     let (_, inner) = world.entered("d");
     let requests = on_paths("");
     let mut ask = |number: usize| {
@@ -452,7 +452,7 @@ fn a_directory_has_the_authority_of_the_grant_that_opened_it() {
 /// grant does. THE GAP: the other operations on a path take the same walk.
 #[test]
 fn a_directory_follows_no_link_under_a_grant_that_does() {
-    let mut world = World::new(AUTH_FULL, EVERY_RIGHT);
+    let mut world = World::new(AUTH_FULL_ACCESS, EVERY_RIGHT);
     let read = |path: &str| {
         let path = path.as_bytes().to_vec();
         (HostOpV1::FsReadFile, CanonicalRequestV1::FsReadFile { path })
@@ -477,7 +477,7 @@ fn a_directory_follows_no_link_under_a_grant_that_does() {
 /// GAP: of the classes of addresses only one is granted.
 #[test]
 fn a_directory_runs_no_program_and_opens_no_socket() {
-    let mut world = World::new(AUTH_FULL, EVERY_RIGHT);
+    let mut world = World::new(AUTH_FULL_ACCESS, EVERY_RIGHT);
     let (_, inner) = world.entered("d");
     let denied = Some(FileErrorCauseV1::Io(IoErrorIdentityV1::CapabilityDenied));
     for asked in on_no_path() {
@@ -503,7 +503,7 @@ fn a_directory_runs_no_program_and_opens_no_socket() {
 #[test]
 fn a_closed_directory_is_revoked_also_when_its_slot_is_reused() {
     // Without a right an operation would be refused for that.
-    let mut world = World::new(AUTH_FULL, RightSet::METADATA);
+    let mut world = World::new(AUTH_FULL_ACCESS, RightSet::METADATA);
     let (first, late) = world.entered("d");
     let metadata = (
         HostOpV1::FsMetadata,
@@ -545,7 +545,7 @@ fn a_closed_directory_is_revoked_also_when_its_slot_is_reused() {
         );
     }
     // An open file or a listed directory is no capability.
-    let mut world = World::new(AUTH_FULL, EVERY_RIGHT);
+    let mut world = World::new(AUTH_FULL_ACCESS, EVERY_RIGHT);
     for opens in [5, 16] {
         let (operation, request, _) = on_paths("d/").swap_remove(opens);
         let program = world.program;
@@ -567,7 +567,7 @@ fn a_closed_directory_is_revoked_also_when_its_slot_is_reused() {
 /// a reader of a trace can tell the capabilities apart. THE GAP: no program can revoke.
 #[test]
 fn revoking_the_grant_revokes_the_directories_under_it() {
-    let mut world = World::new(AUTH_FULL, EVERY_RIGHT);
+    let mut world = World::new(AUTH_FULL_ACCESS, EVERY_RIGHT);
     let nodes = world.revocation.node_count();
     let (outer, outer_capability) = world.entered("d");
     let reply = world.enter(outer_capability, "s");
@@ -614,7 +614,7 @@ fn only_the_table_holds_the_directory() {
             .filter(|target| *target == folder)
             .count()
     };
-    let mut world = World::new(AUTH_FULL, EVERY_RIGHT);
+    let mut world = World::new(AUTH_FULL_ACCESS, EVERY_RIGHT);
     assert_eq!(open(&world), 0);
     let (resource, capability) = world.entered("d");
     let metadata = (
@@ -642,7 +642,7 @@ fn only_the_table_holds_the_directory() {
 #[test]
 fn a_link_that_comes_after_the_walk_is_not_entered() {
     for entry in [false, true] {
-        let mut world = World::new(AUTH_FULL, EVERY_RIGHT);
+        let mut world = World::new(AUTH_FULL_ACCESS, EVERY_RIGHT);
         let folder = world.folder.clone();
         let change = move || {
             std::fs::rename(folder.join("d"), folder.join("was")).unwrap();

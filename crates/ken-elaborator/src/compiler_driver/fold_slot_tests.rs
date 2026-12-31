@@ -27,8 +27,8 @@ fn answer (n : List Bytes) : Int =
       in add_int (add_int (add_int k k) (b_sum (BNode (b_row n)))) (f (c_sum (CNode (c_row n))) (d_sum (DNode (d_row n))))
   }
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
-  match input { MkProcessInput words _ _ ↦ host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (answer words))) }
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS, Console] =
+  match input { MkProcessInput words _ _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (answer words))) }
 ";
 
 /// Promise class: durable invariant. MEASURED: `answer` of one prepared program, with a
@@ -46,7 +46,7 @@ fn a_match_finds_its_own_slots_in_any_order() {
             TREE.replace('X', name)
                 .replace("x_", &format!("{}_", name.to_lowercase()))
         });
-        let head = "program capabilities FS AFull\n\nimport Capability.Process.Exit (host_pure)\n";
+        let head = "program capabilities FS FullAccess\n\nimport Capability.Process.Exit (host_pure)\n";
         let text = [head, &trees.concat(), PROGRAM].concat();
         let packages = concat!(env!("CARGO_MANIFEST_DIR"), "/../../catalog/packages");
         let source = CompilerSource::new("src/main.ken", text).with_roots(vec![packages.into()]);

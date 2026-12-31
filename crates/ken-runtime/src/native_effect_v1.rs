@@ -205,7 +205,7 @@ mod tests {
         let token = capabilities.insert(CapabilityGrantV1::mint_root(
             CapabilityTraceIdentity("fsCap".to_string()),
             ken_host::Cap::mint_scoped(
-                ken_host::AUTH_FULL,
+                ken_host::AUTH_FULL_ACCESS,
                 "FS",
                 ken_host::FsScope::root(
                     ken_host::RightSet::from_bits(rights),

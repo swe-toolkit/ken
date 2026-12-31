@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 import Capability.Process.Exit (host_pure)
 fn code (n : Nat) : UInt8 =
   match n {
@@ -16,6 +16,6 @@ fn code (n : Nat) : UInt8 =
   }
 data M : Type where { Leaf : Nat -> M; Wrap : M -> M; Node : M -> List M -> M }
 fn f (m : M) : Nat = match m { Leaf n |-> n; Wrap u |-> f u; Node a _ks |-> Suc (Suc (f a)) }
-proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
-  host_pure AFull ExitCode (ExitCode.Failure (code (f (Wrap (Node (Leaf Zero) (Nil M))))))
+proc main (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
+  host_pure FullAccess ExitCode (ExitCode.Failure (code (f (Wrap (Node (Leaf Zero) (Nil M))))))

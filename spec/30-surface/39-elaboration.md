@@ -122,7 +122,7 @@ The loader proceeds as follows:
    `bind` binding. Bare `bind` may be introduced as a user name.
    Admit a floor constructor only at its exact checked parent and
    subject to its per-type scoped-constructors property and visibility. `Auth`'s
-   `ANone`/`APartial`/`AFull`, `Bool`'s `True`/`False`, `List`'s `Nil`/`Cons`,
+   `NoAccess`/`ReadOnly`/`FullAccess`, `Bool`'s `True`/`False`, `List`'s `Nil`/`Cons`,
    `Nat`'s `Zero`/`Suc`, `Option`'s `None`/`Some`, `Result`'s `Err`/`Ok`, and
    `Utf8Error`'s `InvalidUtf8` remain bare and reserved. `ProcessInput`,
    `Prod`, `Unit`, and `FileError` are also unscoped: `MkProcessInput`,

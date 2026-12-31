@@ -56,7 +56,7 @@ Options may come in any order and may repeat; the last `-w` wins, and `N`
 may be attached, as in `-w8`. `N` is one or more decimal digits with a value
 of at least 1, of any size. Exactly one `FILE` is required.
 
-The entrypoint declares `program capabilities FS APartial "/"
+The entrypoint declares `program capabilities FS ReadOnly "/"
 FollowWithinScope`, so it can read any file that its user can read and cannot
 write one, and it follows every symbolic link. `RootExecution Allow` lets root
 run it. It uses the interpreter and makes no native parity claim.

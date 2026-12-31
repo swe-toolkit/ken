@@ -3,13 +3,13 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const WITH_IMPORT: &str = "program capabilities FS ANone\n\
+const WITH_IMPORT: &str = "program capabilities FS NoAccess\n\
 import Capability.Process.Exit (host_pure)\n\
-fn main (_input : ProcessInput) (_caps : ProgramCaps ANone)\n\
-  : HostIO ANone ExitCode = host_pure ANone ExitCode ExitCode.Success\n";
-const WITHOUT_IMPORT: &str = "program capabilities FS ANone\n\
-fn main (_input : ProcessInput) (_caps : ProgramCaps ANone)\n\
-  : HostIO ANone ExitCode = host_pure ANone ExitCode ExitCode.Success\n";
+fn main (_input : ProcessInput) (_caps : ProgramCaps NoAccess)\n\
+  : HostIO NoAccess ExitCode = host_pure NoAccess ExitCode ExitCode.Success\n";
+const WITHOUT_IMPORT: &str = "program capabilities FS NoAccess\n\
+fn main (_input : ProcessInput) (_caps : ProgramCaps NoAccess)\n\
+  : HostIO NoAccess ExitCode = host_pure NoAccess ExitCode ExitCode.Success\n";
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":64},"invocation":{"nodes":64,"words":256,"data_bytes":512,"native_int_limbs":64},"persistent":{"nodes":64,"words":256,"data_bytes":512,"native_int_limbs":64}}"#;
 
 fn invoke(route: &str, source: &Path, dir: &Path) -> Output {

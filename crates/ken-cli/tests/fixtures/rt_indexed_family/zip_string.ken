@@ -1,4 +1,4 @@
-program capabilities FS APartial
+program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_program)
 
@@ -15,9 +15,9 @@ fn zipPrimitive (n : Nat) (v : Vec String n) (w : Vec String n) : Vec String n =
     }
   }
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_program APartial (print_line (match zipPrimitive (Suc Zero)
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_program ReadOnly (print_line (match zipPrimitive (Suc Zero)
     (VCons String Zero "seven" (VNil String))
     (VCons String Zero "eight" (VNil String)) {
     VCons _ head _ |-> head

@@ -545,26 +545,26 @@ changes nothing.
 import Capability.Process.Report (Report, complain, no_report, stop, warn)
 
 proc owner_or_stop
-      (word : Bytes) (go_on : NewOwner → HostIO ANone ExitCode)
-    : HostIO ANone ExitCode
+      (word : Bytes) (go_on : NewOwner → HostIO NoAccess ExitCode)
+    : HostIO NoAccess ExitCode
     visits [System, Console] =
   host_bind
-    ANone
+    NoAccess
     ReadOwner
     ExitCode
-    (read_owner ANone word)
+    (read_owner NoAccess word)
     (λanswer.
       match answer {
-        NoOwner problem ↦ stop ANone b"give" problem;
+        NoOwner problem ↦ stop NoAccess b"give" problem;
         OwnerIs warning owner ↦
           match warning {
             None ↦ go_on owner;
             Some text ↦
               host_bind
-                ANone
+                NoAccess
                 Report
                 ExitCode
-                (warn ANone b"give" text no_report)
+                (warn NoAccess b"give" text no_report)
                 (λ_. go_on owner)
           }
       })

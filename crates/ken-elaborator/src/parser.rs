@@ -2287,7 +2287,7 @@ enum TemporalFrame {
 }
 
 /// The words that a `capabilities` item takes after its family. A refusal names them.
-const FS_LEVELS: [&str; 3] = ["ANone", "APartial", "AFull"];
+const FS_LEVELS: [&str; 3] = ["NoAccess", "ReadOnly", "FullAccess"];
 const NET_CLASSES: [&str; 3] = ["Loopback", "Inet", "Unix"];
 const RESOLVE_SOURCES: [&str; 1] = ["Table"];
 

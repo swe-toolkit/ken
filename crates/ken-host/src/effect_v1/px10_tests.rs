@@ -23,7 +23,7 @@ impl HostEffectBackendV1 for ProcessBackend {
 // Promise class: durable invariant. MEASURED: the shared production dispatcher
 // rejects a full-FS token without EXECUTE and, with a declared grant, exposes
 // stdout bytes and a typed cached exit via its real glibc backend. CLAIMED:
-// Process declaration adds spawn authority without changing existing AFull.
+// Process declaration adds spawn authority without changing existing FullAccess.
 // THE GAP: the public Ken prelude and native C path need independent end-to-end
 // witnesses; this component test alone does not establish either one.
 #[test]
@@ -33,11 +33,11 @@ fn process_dispatch_requires_declared_execute_and_releases_child_pipes_before_wa
     let mut capabilities = CapabilityTableV1::default();
     let plain = capabilities.insert(CapabilityGrantV1::mint_root(
         program_caps_fs_trace_identity_v1(),
-        crate::Cap::mint(crate::AUTH_FULL, "FS"), &mut revocation,
+        crate::Cap::mint(crate::AUTH_FULL_ACCESS, "FS"), &mut revocation,
     ));
     let declared = capabilities.insert(CapabilityGrantV1::mint_root(
         program_caps_fs_trace_identity_v1(),
-        crate::Cap::mint(crate::AUTH_FULL, "FS").with_declared_process_grant(), &mut revocation,
+        crate::Cap::mint(crate::AUTH_FULL_ACCESS, "FS").with_declared_process_grant(), &mut revocation,
     ));
     let mut resources = ResourceTableV1::default();
     let open = CanonicalRequestV1::ProcessPlanOpen { program: b"/bin/echo".to_vec() };
@@ -403,7 +403,7 @@ impl HostEffectBackendV1 for NicenessBackend {
 fn a_change_of_the_niceness_needs_a_live_process_grant() {
     let mut revocation = crate::RevocationDomain::default();
     let mut capabilities = CapabilityTableV1::default();
-    let full = || crate::Cap::mint(crate::AUTH_FULL, "FS");
+    let full = || crate::Cap::mint(crate::AUTH_FULL_ACCESS, "FS");
     let identity = program_caps_fs_trace_identity_v1;
     let plain =
         capabilities.insert(CapabilityGrantV1::mint_root(identity(), full(), &mut revocation));

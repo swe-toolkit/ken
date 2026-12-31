@@ -1,44 +1,44 @@
-program capabilities FS APartial
+program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Filesystem.Authority (readFile)
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
-proc read_byte (cap : Cap APartial) (chosen : UInt8)
-  : HostIO APartial UInt8 visits [FS] =
-  host_bind APartial (Result FileError Bytes) UInt8
-    (host_fs APartial (Result FileError Bytes)
-      (readFile APartial cap (bytes_encode "ac0.bin")))
+proc read_byte (cap : Cap ReadOnly) (chosen : UInt8)
+  : HostIO ReadOnly UInt8 visits [FS] =
+  host_bind ReadOnly (Result FileError Bytes) UInt8
+    (host_fs ReadOnly (Result FileError Bytes)
+      (readFile ReadOnly cap (bytes_encode "ac0.bin")))
     (\read. match read {
-      Err _ |-> host_pure APartial UInt8 chosen;
+      Err _ |-> host_pure ReadOnly UInt8 chosen;
       Ok bytes |-> match bytes_at bytes 0 {
-        None |-> host_pure APartial UInt8 chosen;
-        Some byte |-> host_pure APartial UInt8 byte
+        None |-> host_pure ReadOnly UInt8 chosen;
+        Some byte |-> host_pure ReadOnly UInt8 byte
       }
     })
 
-proc decide (byte : UInt8) : HostIO APartial ExitCode visits [Console] =
+proc decide (byte : UInt8) : HostIO ReadOnly ExitCode visits [Console] =
   match (match eq_int (uint8_to_int byte) 1 {
     True |-> ExitCode.Success;
     False |-> ExitCode.Failure 7
   }) {
-    ExitCode.Success |-> host_bind APartial Unit ExitCode
-      (host_console APartial Unit (print_line "accepted"))
-      (\_. host_pure APartial ExitCode ExitCode.Success);
-    ExitCode.Failure code |-> host_bind APartial Unit ExitCode
-      (host_console APartial Unit (print_line "rejected"))
-      (\_. host_pure APartial ExitCode (ExitCode.Failure code))
+    ExitCode.Success |-> host_bind ReadOnly Unit ExitCode
+      (host_console ReadOnly Unit (print_line "accepted"))
+      (\_. host_pure ReadOnly ExitCode ExitCode.Success);
+    ExitCode.Failure code |-> host_bind ReadOnly Unit ExitCode
+      (host_console ReadOnly Unit (print_line "rejected"))
+      (\_. host_pure ReadOnly ExitCode (ExitCode.Failure code))
   }
 
-proc main (input : ProcessInput) (caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [FS, Console] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure APartial ExitCode (ExitCode.Failure 90);
+      Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 90);
       Cons _argv0 rest |-> match rest {
-        Nil |-> host_pure APartial ExitCode (ExitCode.Failure 91);
+        Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 91);
         Cons argument _more |-> match bytes_at argument 0 {
-          None |-> host_pure APartial ExitCode (ExitCode.Failure 92);
+          None |-> host_pure ReadOnly ExitCode (ExitCode.Failure 92);
           Some chosen |-> match caps {
-            ProgramCaps.MkProgramCaps cap |-> host_bind APartial UInt8 ExitCode (read_byte cap chosen) (\byte. decide byte)
+            ProgramCaps.MkProgramCaps cap |-> host_bind ReadOnly UInt8 ExitCode (read_byte cap chosen) (\byte. decide byte)
           }
         }
       }

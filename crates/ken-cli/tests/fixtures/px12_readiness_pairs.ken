@@ -1,4 +1,4 @@
-program capabilities FS AFull, Net Loopback, RootExecution Allow
+program capabilities FS FullAccess, Net Loopback, RootExecution Allow
 
 import Capability.Net.Stream
   (SocketAddress,
@@ -68,17 +68,17 @@ const address : SocketAddress =
     (VNil UInt8)))))
     (0 : UInt16)
 
-const pass : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk UInt8 Unit MkUnit)
+const pass : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk UInt8 Unit MkUnit)
 
-fn fail (code : UInt8) : HostIO AFull Body =
-  host_pure AFull Body (ResourceBodyErr UInt8 Unit code)
+fn fail (code : UInt8) : HostIO FullAccess Body =
+  host_pure FullAccess Body (ResourceBodyErr UInt8 Unit code)
 
 proc checked
-      (t : Type) (action : HostIO AFull (Result ResourceError t)) (next : t → HostIO AFull Body)
-    : HostIO AFull Body
+      (t : Type) (action : HostIO FullAccess (Result ResourceError t)) (next : t → HostIO FullAccess Body)
+    : HostIO FullAccess Body
     visits [FS, Net, Clock] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError t)
     Body
     action
@@ -89,8 +89,8 @@ proc checked
       })
 
 proc bracket
-      (action : HostIO AFull (Result ResourceError Bracket))
-    : HostIO AFull Body
+      (action : HostIO FullAccess (Result ResourceError Bracket))
+    : HostIO FullAccess Body
     visits [FS, Net, Clock] =
   checked
     Bracket
@@ -112,18 +112,18 @@ fn is_readable (interest : ReadinessInterest) : Bool =
   }
 
 proc expect
-      (set : Set) (tag : UInt16) (next : HostIO AFull Body)
-    : HostIO AFull Body
+      (set : Set) (tag : UInt16) (next : HostIO FullAccess Body)
+    : HostIO FullAccess Body
     visits [FS, Net, Clock] =
   host_bind
-    AFull
+    FullAccess
     MonotonicInstant
     Body
-    (host_clock AFull MonotonicInstant monotonic_now)
+    (host_clock FullAccess MonotonicInstant monotonic_now)
     (λnow.
       checked
         ReadinessOutcome
-        (readiness_wait AFull set (Deadline.MkDeadline now))
+        (readiness_wait FullAccess set (Deadline.MkDeadline now))
         (λoutcome.
           match outcome {
             ReadinessExpired ↦ fail (31 : UInt8);
@@ -153,12 +153,12 @@ proc observe_pairs
       (buffer : BufferHandle)
       (span : BufferSpan)
       (set : Set)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS, Net, Clock] =
   checked
     Unit
     (readiness_register
-      AFull
+      FullAccess
       set
       ResourceKind.SocketStream
       first
@@ -169,7 +169,7 @@ proc observe_pairs
       checked
         Unit
         (readiness_register
-          AFull
+          FullAccess
           set
           ResourceKind.SocketStream
           second
@@ -178,21 +178,21 @@ proc observe_pairs
           (2 : UInt16))
         (λ_.
           host_bind
-            AFull
+            FullAccess
             MonotonicInstant
             Body
-            (host_clock AFull MonotonicInstant monotonic_now)
+            (host_clock FullAccess MonotonicInstant monotonic_now)
             (λnow.
               checked
                 ReadinessOutcome
-                (readiness_wait AFull set (Deadline.MkDeadline now))
+                (readiness_wait FullAccess set (Deadline.MkDeadline now))
                 (λidle.
                   match idle {
                     ReadinessReady _ _ ↦ fail (36 : UInt8);
                     ReadinessExpired ↦
                       checked
                         WriteProgress
-                        (send_socket AFull peer buffer span)
+                        (send_socket FullAccess peer buffer span)
                         (λ_. expect set (2 : UInt16) pass)
                   }))))
 
@@ -202,32 +202,32 @@ proc second_connection
       (buffer : BufferHandle)
       (span : BufferSpan)
       (peer : Socket)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS, Net, Clock] =
   bracket
     (with_socket_accept
-      AFull
+      FullAccess
       UInt8
       Unit
       listener
       (λsecond.
         bracket
-          (with_readiness_set AFull UInt8 Unit (observe_pairs first second peer buffer span))))
+          (with_readiness_set FullAccess UInt8 Unit (observe_pairs first second peer buffer span))))
 
 proc first_connection
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (listener : Listener)
       (local : SocketAddress)
       (buffer : BufferHandle)
       (span : BufferSpan)
       (set : Set)
       (_peer : Socket)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS, Net, Clock] =
   checked
     Unit
     (readiness_register
-      AFull
+      FullAccess
       set
       ResourceKind.SocketListener
       listener
@@ -240,12 +240,12 @@ proc first_connection
         (7 : UInt16)
         (checked
           Unit
-          (readiness_deregister AFull set (7 : UInt16))
+          (readiness_deregister FullAccess set (7 : UInt16))
           (λ_.
             checked
               ReadinessOutcome
               (readiness_wait
-                AFull
+                FullAccess
                 set
                 (Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant (0 : Int))))
               (λpost_deregister.
@@ -254,14 +254,14 @@ proc first_connection
                   ReadinessExpired ↦
                     bracket
                       (with_socket_accept
-                        AFull
+                        FullAccess
                         UInt8
                         Unit
                         listener
                         (λfirst.
                           bracket
                             (with_socket_connection
-                              AFull
+                              FullAccess
                               UInt8
                               Unit
                               cap
@@ -270,22 +270,22 @@ proc first_connection
                 }))))
 
 proc listener_body
-      (cap : Cap AFull) (buffer : BufferHandle) (span : BufferSpan) (listener : Listener)
-    : HostIO AFull Body
+      (cap : Cap FullAccess) (buffer : BufferHandle) (span : BufferSpan) (listener : Listener)
+    : HostIO FullAccess Body
     visits [FS, Net, Clock] =
   checked
     SocketAddress
-    (socket_local_address AFull (ListeningSocket listener))
+    (socket_local_address FullAccess (ListeningSocket listener))
     (λlocal.
       bracket
         (with_readiness_set
-          AFull
+          FullAccess
           UInt8
           Unit
           (λset.
             bracket
               (with_socket_connection
-                AFull
+                FullAccess
                 UInt8
                 Unit
                 cap
@@ -293,41 +293,41 @@ proc listener_body
                 (first_connection cap listener local buffer span set)))))
 
 proc buffer_body
-      (cap : Cap AFull) (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
-    : HostIO AFull Body
+      (cap : Cap FullAccess) (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
+    : HostIO FullAccess Body
     visits [FS, Net, Clock] =
   checked
     ReadProgress
-    (readAt AFull file (0 : Int) buffer (MkBufferWindow (0 : Int) (1 : Int)))
+    (readAt FullAccess file (0 : Int) buffer (MkBufferWindow (0 : Int) (1 : Int)))
     (λprogress.
       match progress {
         ReadProgress.ReadEof ↦ fail (41 : UInt8);
         ReadProgress.ReadSome span _ ↦
           bracket
-            (with_socket_listener AFull UInt8 Unit cap address (listener_body cap buffer span))
+            (with_socket_listener FullAccess UInt8 Unit cap address (listener_body cap buffer span))
       })
 
 proc main
-      (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Net, Clock] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       host_bind
-        AFull
+        FullAccess
         (Result FileError Bracket)
         ExitCode
         (withResource
-          AFull
+          FullAccess
           UInt8
           Unit
           cap
           (bytes_encode "payload")
           ResourceOpenMode.ResourceRead
-          (λfile. bracket (withBuffer AFull UInt8 Unit (1 : Int) (buffer_body cap file))))
+          (λfile. bracket (withBuffer FullAccess UInt8 Unit (1 : Int) (buffer_body cap file))))
         (λobserved.
           host_pure
-            AFull
+            FullAccess
             ExitCode
             (match observed {
               Err _ ↦ ExitCode.Failure 42;

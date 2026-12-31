@@ -33,7 +33,7 @@ const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"
 /// A program that exits with `answer n`, where `n` is the length of its argument.
 fn program(declarations: &str, answer: &str) -> String {
     format!(
-        "program capabilities FS AFull
+        "program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_pure)
 
@@ -49,10 +49,10 @@ const three : List Int =
 
 fn answer (n : Int) : Int = {answer}
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   match input {{ MkProcessInput arguments _ _ ↦ match arguments {{
-    Nil ↦ host_pure AFull ExitCode ExitCode.Success;
-    Cons text _ ↦ host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (answer (bytes_length text)))) }} }}
+    Nil ↦ host_pure FullAccess ExitCode ExitCode.Success;
+    Cons text _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (answer (bytes_length text)))) }} }}
 "
     )
 }

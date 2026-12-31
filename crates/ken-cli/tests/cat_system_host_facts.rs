@@ -458,8 +458,8 @@ fn a_function_that_asks_shows_the_label() {
     ];
     let function = |(operation, operand, answer): (&str, &str, &str), row: &str| {
         format!(
-            "proc asks_{operation} : HostIO ANone (Result IOError {answer}) visits [{row}] =\n  \
-             {operation} ANone {operand}\n\n"
+            "proc asks_{operation} : HostIO NoAccess (Result IOError {answer}) visits [{row}] =\n  \
+             {operation} NoAccess {operand}\n\n"
         )
     };
     let check = |imported: &str, functions: &str| {

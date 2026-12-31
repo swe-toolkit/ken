@@ -25,7 +25,7 @@ const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
 /// `ken run` needs most of its time to load the catalog, a native program next to none.
 const SECONDS: libc::rlim_t = 60;
 
-const HEAD: &str = r#"program capabilities FS AFull
+const HEAD: &str = r#"program capabilities FS FullAccess
 
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_bind, host_pure, host_console)
@@ -40,10 +40,10 @@ fn first (q : (x : Int) × Int) : Int = q.1
 /// The length of the first argument chooses the fold, and the count of the others is the
 /// depth of its tree.
 const MAIN: &str = r#"
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   match input { MkProcessInput arguments _ _ ↦ match arguments {
-    Nil ↦ host_pure AFull ExitCode ExitCode.Success;
-    Cons which more ↦ host_pure AFull ExitCode
+    Nil ↦ host_pure FullAccess ExitCode ExitCode.Success;
+    Cons which more ↦ host_pure FullAccess ExitCode
       (ExitCode.Failure (int_to_uint8_raw (answer (bytes_length which) (count more)))) } }
 "#;
 
@@ -682,24 +682,24 @@ data T = Leaf Int | Node (List T)
 fn deep (n : Nat) : T = match n {{
   Zero ↦ Leaf 1; Suc m ↦ Node (Cons T (deep m) (Cons T (Leaf 0) (Nil T))) }}
 
-proc sum (t : T) : HostIO AFull Int visits [Console] = match t {{
+proc sum (t : T) : HostIO FullAccess Int visits [Console] = match t {{
   Leaf k ↦ match leq_int (div_int 12 k) 3 {{
-    True ↦ host_pure AFull Int 1; False ↦ host_pure AFull Int 2 }};
-  Node c ↦ match c {{ Nil ↦ host_pure AFull Int 0; Cons p more ↦ match more {{
-    Nil ↦ host_pure AFull Int 1; Cons b _ ↦ {read} }} }} }}
+    True ↦ host_pure FullAccess Int 1; False ↦ host_pure FullAccess Int 2 }};
+  Node c ↦ match c {{ Nil ↦ host_pure FullAccess Int 0; Cons p more ↦ match more {{
+    Nil ↦ host_pure FullAccess Int 1; Cons b _ ↦ {read} }} }} }}
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
-  match input {{ MkProcessInput arguments _ _ ↦ host_bind AFull Int ExitCode
-    (sum (deep (count arguments))) (λn. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw n))) }}
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS, Console] =
+  match input {{ MkProcessInput arguments _ _ ↦ host_bind FullAccess Int ExitCode
+    (sum (deep (count arguments))) (λn. host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw n))) }}
 "
         )
     };
-    let not_taken = "match b { Leaf _ ↦ host_pure AFull Int 5; Node _ ↦ recursive result for b }";
+    let not_taken = "match b { Leaf _ ↦ host_pure FullAccess Int 5; Node _ ↦ recursive result for b }";
     let built = Program::built(&program(not_taken));
     for (arguments, expected) in [(&[][..], 2), (&["x"], 5), (&["x", "x"], 5)] {
         built.ends("not taken", arguments, Some(expected));
     }
-    let printed = "host_bind AFull Unit Int (host_console AFull Unit (print_line \"N\"))
+    let printed = "host_bind FullAccess Unit Int (host_console FullAccess Unit (print_line \"N\"))
       (λ_. recursive result for b)";
     let after = Program::new(&program(printed)).interpreted(&["x"]);
     assert_eq!(after.status.code(), Some(101), "{after:?}");
@@ -712,7 +712,7 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull Exit
 #[test]
 fn the_work_follows_what_is_read() {
     let program = Program::built(
-        r#"program capabilities FS AFull
+        r#"program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_pure)
 
@@ -744,11 +744,11 @@ fn answer (which : Int) (text : Bytes) : Int =
   match eq_int which 2 { True ↦ head (Node (row (bytes_to_list text) (Nil T))); False ↦
     all (Node (row (bytes_to_list text) (Nil T))) } } }
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   match input { MkProcessInput arguments _ _ ↦ match arguments {
-    Nil ↦ host_pure AFull ExitCode ExitCode.Success;
-    Cons which more ↦ match more { Nil ↦ host_pure AFull ExitCode ExitCode.Success;
-      Cons text _ ↦ host_pure AFull ExitCode
+    Nil ↦ host_pure FullAccess ExitCode ExitCode.Success;
+    Cons which more ↦ match more { Nil ↦ host_pure FullAccess ExitCode ExitCode.Success;
+      Cons text _ ↦ host_pure FullAccess ExitCode
         (ExitCode.Failure (int_to_uint8_raw (answer (bytes_length which) text))) } } }
 "#,
     );

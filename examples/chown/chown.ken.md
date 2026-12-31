@@ -71,19 +71,19 @@ The tool may change what its user may, wherever that is. `FollowWithinScope`
 lets the host follow links, and `RootExecution Allow` lets root run the tool.
 
 ```ken
-program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
+program capabilities FS FullAccess "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Filesystem.OwnerChange (OwnerWord, MkTool, change_owners)
 
 import Data.Binary.BytesJoin (bytes_join)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, System, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
-      change_owners AFull cap (MkTool b"chown" help_text OwnerWord) input
+      change_owners FullAccess cap (MkTool b"chown" help_text OwnerWord) input
   }
 
 const help_text : Bytes =

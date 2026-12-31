@@ -533,9 +533,9 @@ fn answer (n : Int) : Int = add_int (b n) (add_int (point n).x (point n).y)
 
 const ACTS: &str = "import Capability.Console.Text (write)
 import Capability.Process.Exit (host_console)
-class Acts a { proc go : Int →[Console] HostIO AFull (Result IOError Unit) ; size : Int }
-proc say (n : Int) : HostIO AFull (Result IOError Unit) visits [Console] =
-  host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout b\"say\\n\")
+class Acts a { proc go : Int →[Console] HostIO FullAccess (Result IOError Unit) ; size : Int }
+proc say (n : Int) : HostIO FullAccess (Result IOError Unit) visits [Console] =
+  host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout b\"say\\n\")
 instance Acts Bool { go = say ; size = 7 }
 ";
 
@@ -568,7 +568,7 @@ pub fn big (n : Int) : Int = add_int n (size_of Bool Acts_instance_Bool)
 fn a_function_that_runs_an_acting_field_is_no_pure_export() {
     let library = format!(
         "{ACTS}const alias : Acts Bool = Acts_instance_Bool
-pub fn sly (n : Int) : HostIO AFull (Result IOError Unit) = (alias).go n
+pub fn sly (n : Int) : HostIO FullAccess (Result IOError Unit) = (alias).go n
 "
     );
     let built = Library::attempt(&Folder::new(&[]), "J", &library, &["sly"], &[]);
@@ -585,7 +585,7 @@ pub fn sly (n : Int) : HostIO AFull (Result IOError Unit) = (alias).go n
 /// can be one of the program.
 #[test]
 fn an_instance_behind_other_values_does_not_hide_what_it_does() {
-    let io = "HostIO AFull (Result IOError Unit)";
+    let io = "HostIO FullAccess (Result IOError Unit)";
     let refused = |declarations: &str| {
         let library = format!("{ACTS}{}", declarations.replace("IO", io));
         let built = Library::attempt(&Folder::new(&[]), "J", &library, &["sly"], &[]);
@@ -626,14 +626,14 @@ pub fn sly (n : Int) : IO = ((pair Acts_instance_Bool).2).go n
 fn an_instance_behind_another_value_acts_with_its_effect_stated() {
     let library = format!(
         "{ACTS}const both : (k : Int) × Acts Bool = (1, Acts_instance_Bool)
-pub proc sly (n : Int) : HostIO AFull (Result IOError Unit) visits [Console] = (both.2).go n
+pub proc sly (n : Int) : HostIO FullAccess (Result IOError Unit) visits [Console] = (both.2).go n
 "
     );
     let program = "import J (sly)
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [Console] =
-  host_bind AFull (Result IOError Unit) ExitCode (sly (1 : Int))
-    (λ_. host_pure AFull ExitCode ExitCode.Success)
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [Console] =
+  host_bind FullAccess (Result IOError Unit) ExitCode (sly (1 : Int))
+    (λ_. host_pure FullAccess ExitCode ExitCode.Success)
 ";
     let rows: &[(&[&str], &str)] = &[(&[], "say\n")];
     let (_, mut built) = both_answer(&[("J", &library, &["sly"])], &[], program, rows);
@@ -655,7 +655,7 @@ fn a_pure_field_of_an_instance_behind_another_value_is_read_without_an_effect() 
     let library = format!(
         "{ACTS}const both : (k : Int) × Acts Bool = (1, Acts_instance_Bool)
 fn of_pair (p : (k : Int) × Acts Bool) : Int = (p.2).size
-class Later a {{ size : Int ; proc go : Int →[Console] HostIO AFull (Result IOError Unit) }}
+class Later a {{ size : Int ; proc go : Int →[Console] HostIO FullAccess (Result IOError Unit) }}
 instance Later Bool {{ size = 100 ; go = say }}
 class Tag a {{ tag : a → Int }}
 instance Tag Int {{ tag = λn. n }}

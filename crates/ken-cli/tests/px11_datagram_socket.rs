@@ -364,7 +364,7 @@ fn px11_nested_datagram_receipt_matches_fit_and_later_sender() {
     assert_receipt_class(fixture, artifact, b"x", false, 80);
 }
 
-/// Run the rooted bind fixture: FS AFull "./jail", Net Unix.
+/// Run the rooted bind fixture: FS FullAccess "./jail", Net Unix.
 fn unix_root_bind(leaf_from_root: &str, native: Option<&Path>) -> (Output, PathBuf, tempfile::TempDir) {
     let root = temp_root();
     let canonical = std::fs::canonicalize(root.path()).unwrap();
@@ -380,7 +380,7 @@ fn unix_root_bind(leaf_from_root: &str, native: Option<&Path>) -> (Output, PathB
     (output, target, root)
 }
 
-/// Promise class: durable invariant. MEASURED: with FS AFull "./jail" and Net
+/// Promise class: durable invariant. MEASURED: with FS FullAccess "./jail" and Net
 /// Unix, a datagram bind beneath the jail exits 0 and leaves its socket
 /// pathname. CLAIMED: the root rule admits an in-root datagram bind. THE GAP:
 /// the control half of the outside-root row.

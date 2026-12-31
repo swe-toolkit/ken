@@ -1,4 +1,4 @@
-program capabilities FS AFull, Net Loopback, RootExecution Allow
+program capabilities FS FullAccess, Net Loopback, RootExecution Allow
 
 import Capability.Net.Stream (SocketAddress, socket_unix_path, with_socket_connection)
 
@@ -17,8 +17,8 @@ import Capability.System.Resource (ResourceBodyResult, ResourceBodyOk, ResourceB
 
 fn unexpected
       (_stream : Resource ResourceKind.SocketStream)
-    : HostIO AFull (ResourceBodyResult Unit Unit) =
-  host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit) =
+  host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
 
 data Triple = MkTriple IOError Bool Bool
 
@@ -39,33 +39,33 @@ fn last_argument (arguments : List Bytes) : Option Bytes =
   }
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [Net] =
   match input {
     MkProcessInput arguments _ _ ↦
       match last_argument arguments {
-        None ↦ host_pure AFull ExitCode (ExitCode.Failure 74);
+        None ↦ host_pure FullAccess ExitCode (ExitCode.Failure 74);
         Some path ↦
           match socket_unix_path path {
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 75);
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 75);
             Ok address ↦
               match caps {
                 ProgramCaps.MkProgramCaps cap ↦
                   host_bind
-                    AFull
+                    FullAccess
                     (Result ResourceError (ResourceBracketResult Unit Unit))
                     ExitCode
-                    (with_socket_connection AFull Unit Unit cap address unexpected)
+                    (with_socket_connection FullAccess Unit Unit cap address unexpected)
                     (λoutcome.
                       match outcome {
-                        Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure 76);
+                        Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 76);
                         Err (ResourceError.ResourceHostIO identity) ↦
                           match typed_denied_address address identity {
-                            True ↦ host_pure AFull ExitCode ExitCode.Success;
-                            False ↦ host_pure AFull ExitCode (ExitCode.Failure 77)
+                            True ↦ host_pure FullAccess ExitCode ExitCode.Success;
+                            False ↦ host_pure FullAccess ExitCode (ExitCode.Failure 77)
                           };
-                        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 78)
+                        Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 78)
                       })
               }
           }

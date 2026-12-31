@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 import Capability.Filesystem.Authority (withDirectory)
 
@@ -57,29 +57,29 @@ const twenty : Nat =
 -- blocks of twenty cover 400 entries, End, and one spare read.
 proc walk
       (blocks : Nat) (fuel : Nat) (dir : DirectoryHandle) (count : Int) (bytes : Int)
-    : HostIO AFull (ResourceBodyResult Unit ExitCode)
+    : HostIO FullAccess (ResourceBodyResult Unit ExitCode)
     visits [FS] =
   match fuel {
     Zero ↦
       match blocks {
         Zero ↦
           host_pure
-            AFull
+            FullAccess
             (ResourceBodyResult Unit ExitCode)
             (ResourceBodyOk Unit ExitCode (ExitCode.Failure 71));
         Suc remaining ↦ walk remaining twenty dir count bytes
       };
     Suc rest ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError DirectoryProgress)
         (ResourceBodyResult Unit ExitCode)
-        (readDirectoryBatch AFull dir)
+        (readDirectoryBatch FullAccess dir)
         (λbatch.
           match batch {
             Err error ↦
               host_pure
-                AFull
+                FullAccess
                 (ResourceBodyResult Unit ExitCode)
                 (ResourceBodyOk Unit ExitCode (ExitCode.Failure 72));
             Ok progress ↦
@@ -93,7 +93,7 @@ proc walk
                     (add_int bytes (name_bytes entries));
                 DirectoryProgress.DirectoryEnd ↦
                   host_pure
-                    AFull
+                    FullAccess
                     (ResourceBodyResult Unit ExitCode)
                     (ResourceBodyOk Unit ExitCode (listing_exit count bytes))
               }
@@ -101,17 +101,17 @@ proc walk
   }
 
 proc main
-      (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       host_bind
-        AFull
+        FullAccess
         (Result FileError (ResourceBracketResult Unit ExitCode))
         ExitCode
         (withDirectory
-          AFull
+          FullAccess
           Unit
           ExitCode
           cap
@@ -119,15 +119,15 @@ proc main
           (λdir. walk twenty (Suc (Suc Zero)) dir 0 0))
         (λoutcome.
           match outcome {
-            Err error ↦ host_pure AFull ExitCode (ExitCode.Failure 73);
+            Err error ↦ host_pure FullAccess ExitCode (ExitCode.Failure 73);
             Ok bracket ↦
               match bracket {
-                ResourceBracketOk code ↦ host_pure AFull ExitCode code;
-                ResourceBracketBodyError error ↦ host_pure AFull ExitCode (ExitCode.Failure 74);
+                ResourceBracketOk code ↦ host_pure FullAccess ExitCode code;
+                ResourceBracketBodyError error ↦ host_pure FullAccess ExitCode (ExitCode.Failure 74);
                 ResourceBracketReleaseError error ↦
-                  host_pure AFull ExitCode (ExitCode.Failure 75);
+                  host_pure FullAccess ExitCode (ExitCode.Failure 75);
                 ResourceBracketBodyAndReleaseError body_error release_error ↦
-                  host_pure AFull ExitCode (ExitCode.Failure 76)
+                  host_pure FullAccess ExitCode (ExitCode.Failure 76)
               }
           })
   }

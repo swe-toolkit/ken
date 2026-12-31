@@ -33,7 +33,7 @@ use std::process::{Command, Output, Stdio};
 const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
 
 /// `passed` and `failed` answer without a step, and `say` writes one text.
-const PRELUDE: &str = r#"program capabilities FS AFull, RootExecution Allow
+const PRELUDE: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -48,24 +48,24 @@ const Body : Type = ResourceBodyResult Unit Unit
 
 const Bracket : Type = Result ResourceError (ResourceBracketResult Unit Unit)
 
-const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+const passed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk Unit Unit MkUnit)
 
-const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+const failed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyErr Unit Unit MkUnit)
 
 fn size (text : Bytes) : Int = bytes_length text
 
-proc say (text : Bytes) (next : HostIO AFull Body) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Said Body (host_console AFull Said (write ConsoleStream.Stdout text)) (λ_. next)
+proc say (text : Bytes) (next : HostIO FullAccess Body) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Said Body (host_console FullAccess Said (write ConsoleStream.Stdout text)) (λ_. next)
 "#;
 
 /// Exits with 7 if `pick` passed, and with 8 if it failed.
-const MAIN: &str = r#"proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+const MAIN: &str = r#"proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match input { MkProcessInput words _ _ ↦
-    host_bind AFull Body ExitCode (pick words) (λseen.
-      host_bind AFull Said ExitCode
-        (host_console AFull Said (write ConsoleStream.Stdout b"."))
-        (λ_. host_pure AFull ExitCode (match seen {
+    host_bind FullAccess Body ExitCode (pick words) (λseen.
+      host_bind FullAccess Said ExitCode
+        (host_console FullAccess Said (write ConsoleStream.Stdout b"."))
+        (λ_. host_pure FullAccess ExitCode (match seen {
           ResourceBodyOk _ ↦ ExitCode.Failure 7;
           ResourceBodyErr _ ↦ ExitCode.Failure 8 }))) }
 "#;
@@ -189,17 +189,17 @@ impl Program {
 #[test]
 fn a_choice_on_the_answer_of_a_call_that_chooses() {
     Program::new(
-        r#"proc look (left : List Bytes) (text : Bytes) : HostIO AFull Body visits [FS, Console] =
+        r#"proc look (left : List Bytes) (text : Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match left {
     Nil ↦ say b"0" passed;
     Cons _ _ ↦ say text passed
   }
 
-proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+proc pick (words : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match words {
     Nil ↦ passed;
     Cons word rest ↦
-      host_bind AFull Body Body
+      host_bind FullAccess Body Body
         (look rest b"s")
         (λseen.
           match seen {
@@ -215,18 +215,18 @@ proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
 #[test]
 fn the_same_beneath_another_bind() {
     Program::new(
-        r#"proc look (left : List Bytes) (text : Bytes) : HostIO AFull Body visits [FS, Console] =
+        r#"proc look (left : List Bytes) (text : Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match left {
     Nil ↦ say b"0" passed;
     Cons _ _ ↦ say text passed
   }
 
-proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Body Body
+proc pick (words : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Body Body
     (match words {
       Nil ↦ passed;
       Cons word rest ↦
-        host_bind AFull Body Body
+        host_bind FullAccess Body Body
           (match rest {
             Nil ↦ say word passed;
             Cons _ more ↦ look more b"s"
@@ -255,22 +255,22 @@ proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
 #[test]
 fn a_plain_ending_beside_a_choice() {
     Program::new(
-        r#"proc look (left : List Bytes) (text : Bytes) : HostIO AFull Body visits [FS, Console] =
+        r#"proc look (left : List Bytes) (text : Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match left {
     Nil ↦ say b"0" passed;
     Cons _ _ ↦ say text passed
   }
 
-proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Body Body
+proc pick (words : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Body Body
     (match words {
       Nil ↦ passed;
       Cons word rest ↦
-        host_bind AFull Body Body
+        host_bind FullAccess Body Body
           (match rest {
             Nil ↦ say word passed;
             Cons _ more ↦
-              host_bind AFull Body Body (look more b"s") (λseen. host_pure AFull Body seen)
+              host_bind FullAccess Body Body (look more b"s") (λseen. host_pure FullAccess Body seen)
           })
           (λseen.
             match seen {
@@ -296,37 +296,37 @@ proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
 #[test]
 fn a_bracket_in_the_arm_beside_it() {
     Program::new(
-        r#"proc look (left : List Bytes) (text : Bytes) : HostIO AFull Body visits [FS, Console] =
+        r#"proc look (left : List Bytes) (text : Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match left {
     Nil ↦ say b"0" passed;
     Cons _ _ ↦ say text passed
   }
 
-proc turns (left : List Bytes) (text : Bytes) : HostIO AFull Body visits [FS, Console] =
+proc turns (left : List Bytes) (text : Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match left {
     Nil ↦ passed;
-    Cons _ more ↦ host_bind AFull Body Body (look left text) (λ_. turns more text)
+    Cons _ more ↦ host_bind FullAccess Body Body (look left text) (λ_. turns more text)
   }
 
-proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Body Body
+proc pick (words : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Body Body
     (match words {
       Nil ↦
-        host_bind AFull Body Body
+        host_bind FullAccess Body Body
           (match words {
             Nil ↦
-              host_bind AFull Bracket Body
-                (withBuffer AFull Unit Unit (1 : Int) (λ_. say b"i" passed))
+              host_bind FullAccess Bracket Body
+                (withBuffer FullAccess Unit Unit (1 : Int) (λ_. say b"i" passed))
                 (λ_. passed);
-            Cons _ _ ↦ host_bind AFull Body Body (turns words b"l") (λ_. passed)
+            Cons _ _ ↦ host_bind FullAccess Body Body (turns words b"l") (λ_. passed)
           })
           (λ_. say b"m" passed);
       Cons word rest ↦
-        host_bind AFull Body Body
+        host_bind FullAccess Body Body
           (match rest {
             Nil ↦ say word passed;
             Cons _ more ↦
-              host_bind AFull Body Body (look more b"s") (λseen. host_pure AFull Body seen)
+              host_bind FullAccess Body Body (look more b"s") (λseen. host_pure FullAccess Body seen)
           })
           (λseen.
             match seen {
@@ -352,17 +352,17 @@ proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
 #[test]
 fn a_step_that_is_performed_twice() {
     Program::new(
-        r#"const Act : Type = HostIO AFull Body
+        r#"const Act : Type = HostIO FullAccess Body
 
-proc twice (act : Act) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Body Body (say b"1" passed) (λ_. host_bind AFull Body Body act (λ_. act))
+proc twice (act : Act) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Body Body (say b"1" passed) (λ_. host_bind FullAccess Body Body act (λ_. act))
 
-proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+proc pick (words : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match words {
     Nil ↦ passed;
     Cons word rest ↦
       twice
-        (host_bind AFull Body Body
+        (host_bind FullAccess Body Body
           (match leq_int 2 (size word) {
             True ↦ say b"L" passed;
             False ↦ say b"S" failed
@@ -380,20 +380,20 @@ proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
 #[test]
 fn a_step_that_is_perhaps_never_performed() {
     Program::new(
-        r#"const Act : Type = HostIO AFull Body
+        r#"const Act : Type = HostIO FullAccess Body
 
-proc perhaps (act : Act) (rest : List Bytes) : HostIO AFull Body visits [FS, Console] =
+proc perhaps (act : Act) (rest : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match rest {
     Nil ↦ say b"1" passed;
     Cons _ _ ↦ act
   }
 
-proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+proc pick (words : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match words {
     Nil ↦ passed;
     Cons word rest ↦
       perhaps
-        (host_bind AFull Body Body
+        (host_bind FullAccess Body Body
           (match leq_int 2 (size word) {
             True ↦ say b"L" passed;
             False ↦ say b"S" failed
@@ -417,20 +417,20 @@ proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
 #[test]
 fn a_step_that_is_performed_in_each_turn() {
     Program::new(
-        r#"const Act : Type = HostIO AFull Body
+        r#"const Act : Type = HostIO FullAccess Body
 
-proc each (act : Act) (left : List Bytes) : HostIO AFull Body visits [FS, Console] =
+proc each (act : Act) (left : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match left {
     Nil ↦ say b"z" passed;
-    Cons _ more ↦ host_bind AFull Body Body act (λ_. each act more)
+    Cons _ more ↦ host_bind FullAccess Body Body act (λ_. each act more)
   }
 
-proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+proc pick (words : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match words {
     Nil ↦ passed;
     Cons word rest ↦
       each
-        (host_bind AFull Body Body
+        (host_bind FullAccess Body Body
           (match leq_int 2 (size word) {
             True ↦ say b"L" passed;
             False ↦ say b"S" failed
@@ -470,13 +470,13 @@ fn color (word : Bytes) : Color =
       }
   }
 
-proc walk (left : List Bytes) : HostIO AFull Body visits [FS, Console] =
+proc walk (left : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match left {
     Nil ↦ passed;
     Cons word more ↦
       match color word {
         Red ↦
-          host_bind AFull Body Body
+          host_bind FullAccess Body Body
             (match leq_int 3 (size word) {
               True ↦ say b"r" passed;
               False ↦ say b"u" passed
@@ -487,7 +487,7 @@ proc walk (left : List Bytes) : HostIO AFull Body visits [FS, Console] =
                 ResourceBodyErr _ ↦ failed
               });
         Green ↦
-          host_bind AFull Body Body
+          host_bind FullAccess Body Body
             (match leq_int 3 (size word) {
               True ↦ say b"g" passed;
               False ↦ say b"u" passed
@@ -500,7 +500,7 @@ proc walk (left : List Bytes) : HostIO AFull Body visits [FS, Console] =
         Blue n ↦
           match leq_int n 3 {
             True ↦
-              host_bind AFull Body Body
+              host_bind FullAccess Body Body
                 (match leq_int 3 (size word) {
                   True ↦ say b"b" passed;
                   False ↦ say b"u" passed
@@ -515,7 +515,7 @@ proc walk (left : List Bytes) : HostIO AFull Body visits [FS, Console] =
       }
   }
 
-proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] = walk words"#,
+proc pick (words : List Bytes) : HostIO FullAccess Body visits [FS, Console] = walk words"#,
     )
     .ends(&[
         (&[], ".", 7),
@@ -553,13 +553,13 @@ fn warm (word : Bytes) : Option Int =
     Blue n ↦ Some Int n
   }
 
-proc walk (left : List Bytes) : HostIO AFull Body visits [FS, Console] =
+proc walk (left : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match left {
     Nil ↦ passed;
     Cons word more ↦
       match warm word {
         None ↦
-          host_bind AFull Body Body
+          host_bind FullAccess Body Body
             (match leq_int 3 (size word) {
               True ↦ say b"0" passed;
               False ↦ say b"u" passed
@@ -572,7 +572,7 @@ proc walk (left : List Bytes) : HostIO AFull Body visits [FS, Console] =
         Some n ↦
           match leq_int n 2 {
             True ↦
-              host_bind AFull Body Body
+              host_bind FullAccess Body Body
                 (match leq_int 3 (size word) {
                   True ↦ say b"1" passed;
                   False ↦ say b"u" passed
@@ -583,7 +583,7 @@ proc walk (left : List Bytes) : HostIO AFull Body visits [FS, Console] =
                     ResourceBodyErr _ ↦ failed
                   });
             False ↦
-              host_bind AFull Body Body
+              host_bind FullAccess Body Body
                 (match leq_int 3 (size word) {
                   True ↦ say b"2" passed;
                   False ↦ say b"u" passed
@@ -597,7 +597,7 @@ proc walk (left : List Bytes) : HostIO AFull Body visits [FS, Console] =
       }
   }
 
-proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] = walk words"#,
+proc pick (words : List Bytes) : HostIO FullAccess Body visits [FS, Console] = walk words"#,
     )
     .ends(&[
         (&[], ".", 7),
@@ -626,13 +626,13 @@ fn an_exit_code() {
       }
   }
 
-proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+proc pick (words : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match words {
     Nil ↦ passed;
     Cons word rest ↦
       match code word {
         ExitCode.Success ↦
-          host_bind AFull Body Body
+          host_bind FullAccess Body Body
             (match leq_int 3 (size word) {
               True ↦ say b"3" passed;
               False ↦ say b"2" passed
@@ -667,14 +667,14 @@ fn a_list() {
       }
   }
 
-proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+proc pick (words : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match words {
     Nil ↦ passed;
     Cons word rest ↦
       match texts rest word {
         Nil ↦ say b"n" passed;
         Cons first more ↦
-          host_bind AFull Body Body
+          host_bind FullAccess Body Body
             (match leq_int 3 (size first) {
               True ↦ say first passed;
               False ↦ say b"s" passed
@@ -706,7 +706,7 @@ fn a_natural_number() {
     Cons _ rest ↦ Suc (count rest)
   }
 
-proc steps (left : Nat) : HostIO AFull Body visits [FS, Console] =
+proc steps (left : Nat) : HostIO FullAccess Body visits [FS, Console] =
   match left {
     Zero ↦ passed;
     Suc rest ↦ say b"s" (steps rest)
@@ -722,14 +722,14 @@ fn turns (words : List Bytes) (rest : List Bytes) (word : Bytes) : Nat =
       }
   }
 
-proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+proc pick (words : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match words {
     Nil ↦ passed;
     Cons word rest ↦
       match turns words rest word {
         Zero ↦ say b"0" passed;
         Suc n ↦
-          host_bind AFull Body Body
+          host_bind FullAccess Body Body
             (match n {
               Zero ↦ say b"1" passed;
               Suc _ ↦ say b"m" passed
@@ -759,17 +759,17 @@ fn the_answer_of_a_write() {
       }
   }
 
-proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+proc pick (words : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match words {
     Nil ↦ passed;
     Cons word rest ↦
-      host_bind AFull Said Body
-        (host_console AFull Said (write ConsoleStream.Stdout b"w"))
+      host_bind FullAccess Said Body
+        (host_console FullAccess Said (write ConsoleStream.Stdout b"w"))
         (λsaid.
           match judged word said {
             Err _ ↦ say b"r" failed;
             Ok _ ↦
-              host_bind AFull Body Body
+              host_bind FullAccess Body Body
                 (match rest {
                   Nil ↦ say b"1" passed;
                   Cons _ _ ↦ say b"m" passed
@@ -811,7 +811,7 @@ fn sum (word : Bytes) (left : List Bytes) : Int =
       }
   }
 
-proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+proc pick (words : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match words {
     Nil ↦ passed;
     Cons word rest ↦
@@ -844,16 +844,16 @@ fn chosen (word : Bytes) : Option F =
       }
   }
 
-proc go (left : List Bytes) (word : Bytes) : HostIO AFull Body visits [FS, Console] =
+proc go (left : List Bytes) (word : Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match left {
     Nil ↦ passed;
     Cons _ more ↦
       match chosen word {
         None ↦ failed;
         Some held ↦
-          host_bind AFull Said Body
+          host_bind FullAccess Said Body
             (host_console
-              AFull
+              FullAccess
               Said
               (write
                 ConsoleStream.Stdout
@@ -865,7 +865,7 @@ proc go (left : List Bytes) (word : Bytes) : HostIO AFull Body visits [FS, Conso
       }
   }
 
-proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+proc pick (words : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match words {
     Nil ↦ passed;
     Cons word rest ↦ go words word
@@ -896,16 +896,16 @@ fn chosen (word : Bytes) : Option F =
       }
   }
 
-proc go (left : List Bytes) (word : Bytes) : HostIO AFull Body visits [FS, Console] =
+proc go (left : List Bytes) (word : Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match left {
     Nil ↦ passed;
     Cons _ more ↦
       match chosen word {
         None ↦ failed;
         Some held ↦
-          host_bind AFull Said Body
+          host_bind FullAccess Said Body
             (host_console
-              AFull
+              FullAccess
               Said
               (write
                 ConsoleStream.Stdout
@@ -917,7 +917,7 @@ proc go (left : List Bytes) (word : Bytes) : HostIO AFull Body visits [FS, Conso
       }
   }
 
-proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+proc pick (words : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match words {
     Nil ↦ passed;
     Cons word rest ↦ go words word
@@ -956,16 +956,16 @@ fn chosen (word : Bytes) : Option Held =
       }
   }
 
-proc go (left : List Bytes) (word : Bytes) : HostIO AFull Body visits [FS, Console] =
+proc go (left : List Bytes) (word : Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match left {
     Nil ↦ passed;
     Cons _ more ↦
       match chosen word {
         None ↦ failed;
         Some held ↦
-          host_bind AFull Said Body
+          host_bind FullAccess Said Body
             (host_console
-              AFull
+              FullAccess
               Said
               (write
                 ConsoleStream.Stdout
@@ -977,7 +977,7 @@ proc go (left : List Bytes) (word : Bytes) : HostIO AFull Body visits [FS, Conso
       }
   }
 
-proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+proc pick (words : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match words {
     Nil ↦ passed;
     Cons word rest ↦ go words word
@@ -994,7 +994,7 @@ proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
 #[test]
 fn a_kept_write_behind_a_name() {
     Program::new(
-        r#"const Kept : Type = Option (HostIO AFull Said)
+        r#"const Kept : Type = Option (HostIO FullAccess Said)
 
 fn nat_of (octets : List UInt8) : Nat =
   match octets {
@@ -1002,30 +1002,30 @@ fn nat_of (octets : List UInt8) : Nat =
     Cons _ rest ↦ Suc (nat_of rest)
   }
 
-proc make (word : Bytes) (left : Nat) : HostIO AFull Kept visits [FS, Console] =
+proc make (word : Bytes) (left : Nat) : HostIO FullAccess Kept visits [FS, Console] =
   match left {
     Zero ↦
       let kept : Kept =
         match eq_int (div_int 8 (size word)) 8 {
           True ↦
             Some
-              (HostIO AFull Said)
-              (host_console AFull Said (write ConsoleStream.Stdout b"never"));
-          False ↦ None (HostIO AFull Said)
+              (HostIO FullAccess Said)
+              (host_console FullAccess Said (write ConsoleStream.Stdout b"never"));
+          False ↦ None (HostIO FullAccess Said)
         }
       in
-        host_pure AFull Kept kept;
+        host_pure FullAccess Kept kept;
     Suc more ↦
-      host_bind AFull Said Kept
-        (host_console AFull Said (write ConsoleStream.Stdout b"c"))
+      host_bind FullAccess Said Kept
+        (host_console FullAccess Said (write ConsoleStream.Stdout b"c"))
         (λ_. make word more)
   }
 
-proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+proc pick (words : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match words {
     Nil ↦ passed;
     Cons word rest ↦
-      host_bind AFull Kept Body
+      host_bind FullAccess Kept Body
         (make word (nat_of (bytes_to_list word)))
         (λheld.
           match held {
@@ -1044,7 +1044,7 @@ proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
 #[test]
 fn a_kept_write_in_one_arm() {
     Program::new(
-        r#"const Kept : Type = Option (HostIO AFull Said)
+        r#"const Kept : Type = Option (HostIO FullAccess Said)
 
 fn nat_of (octets : List UInt8) : Nat =
   match octets {
@@ -1052,36 +1052,36 @@ fn nat_of (octets : List UInt8) : Nat =
     Cons _ rest ↦ Suc (nat_of rest)
   }
 
-proc make (word : Bytes) (left : Nat) : HostIO AFull Kept visits [FS, Console] =
+proc make (word : Bytes) (left : Nat) : HostIO FullAccess Kept visits [FS, Console] =
   match left {
     Zero ↦
       let kept : Kept =
         match eq_int (div_int 8 (size word)) 8 {
           True ↦
             Some
-              (HostIO AFull Said)
-              (host_console AFull Said (write ConsoleStream.Stdout b"never"));
-          False ↦ None (HostIO AFull Said)
+              (HostIO FullAccess Said)
+              (host_console FullAccess Said (write ConsoleStream.Stdout b"never"));
+          False ↦ None (HostIO FullAccess Said)
         }
       in
         host_pure
-          AFull
+          FullAccess
           Kept
           (match leq_int (size word) 2 {
             True ↦ kept;
-            False ↦ None (HostIO AFull Said)
+            False ↦ None (HostIO FullAccess Said)
           });
     Suc more ↦
-      host_bind AFull Said Kept
-        (host_console AFull Said (write ConsoleStream.Stdout b"c"))
+      host_bind FullAccess Said Kept
+        (host_console FullAccess Said (write ConsoleStream.Stdout b"c"))
         (λ_. make word more)
   }
 
-proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+proc pick (words : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match words {
     Nil ↦ passed;
     Cons word rest ↦
-      host_bind AFull Kept Body
+      host_bind FullAccess Kept Body
         (make word (nat_of (bytes_to_list word)))
         (λheld.
           match held {
@@ -1100,7 +1100,7 @@ proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
 #[test]
 fn a_kept_write_behind_two_names() {
     Program::new(
-        r#"const Kept : Type = Option (HostIO AFull Said)
+        r#"const Kept : Type = Option (HostIO FullAccess Said)
 
 fn nat_of (octets : List UInt8) : Nat =
   match octets {
@@ -1108,7 +1108,7 @@ fn nat_of (octets : List UInt8) : Nat =
     Cons _ rest ↦ Suc (nat_of rest)
   }
 
-proc make (word : Bytes) (left : Nat) : HostIO AFull Kept visits [FS, Console] =
+proc make (word : Bytes) (left : Nat) : HostIO FullAccess Kept visits [FS, Console] =
   match left {
     Zero ↦
       let
@@ -1116,30 +1116,30 @@ proc make (word : Bytes) (left : Nat) : HostIO AFull Kept visits [FS, Console] =
           match eq_int (div_int 8 (size word)) 8 {
             True ↦
               Some
-                (HostIO AFull Said)
-                (host_console AFull Said (write ConsoleStream.Stdout b"never"));
-            False ↦ None (HostIO AFull Said)
+                (HostIO FullAccess Said)
+                (host_console FullAccess Said (write ConsoleStream.Stdout b"never"));
+            False ↦ None (HostIO FullAccess Said)
           };
         more : Int = div_int 9 (size word)
       in
         host_pure
-          AFull
+          FullAccess
           Kept
           (match leq_int 2 more {
             True ↦ kept;
-            False ↦ None (HostIO AFull Said)
+            False ↦ None (HostIO FullAccess Said)
           });
     Suc more ↦
-      host_bind AFull Said Kept
-        (host_console AFull Said (write ConsoleStream.Stdout b"c"))
+      host_bind FullAccess Said Kept
+        (host_console FullAccess Said (write ConsoleStream.Stdout b"c"))
         (λ_. make word more)
   }
 
-proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+proc pick (words : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match words {
     Nil ↦ passed;
     Cons word rest ↦
-      host_bind AFull Kept Body
+      host_bind FullAccess Kept Body
         (make word (nat_of (bytes_to_list word)))
         (λheld.
           match held {
@@ -1166,19 +1166,19 @@ fn walk_behind(leaves: usize) -> Program {
     Program::new(&format!(
         "fn hinder (word : Bytes) : Option Unit = {hinder}
 
-proc look (left : List Bytes) (text : Bytes) : HostIO AFull Body visits [FS, Console] =
+proc look (left : List Bytes) (text : Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match left {{ Nil ↦ say b\"0\" passed; Cons _ _ ↦ say text passed }}
 
-proc walk (left : List Bytes) : HostIO AFull Body visits [FS, Console] = match left {{
+proc walk (left : List Bytes) : HostIO FullAccess Body visits [FS, Console] = match left {{
   Nil ↦ passed;
   Cons word more ↦ match hinder word {{
     Some _ ↦ failed;
-    None ↦ host_bind AFull Body Body (look more word)
+    None ↦ host_bind FullAccess Body Body (look more word)
       (λseen. match seen {{ ResourceBodyOk _ ↦ walk more; ResourceBodyErr _ ↦ failed }})
   }}
 }}
 
-proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] = walk words"
+proc pick (words : List Bytes) : HostIO FullAccess Body visits [FS, Console] = walk words"
     ))
 }
 
@@ -1205,7 +1205,7 @@ fn what_follows_a_choice_is_there_once() {
 mod a_bracket_after_a_choice {
     use super::*;
 
-    const DEFINITIONS: &str = r#"program capabilities FS AFull, RootExecution Allow
+    const DEFINITIONS: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -1224,17 +1224,17 @@ fn many (words : List Bytes) : Int = match words { Nil ↦ 0; Cons _ rest ↦ ad
 
 fn code (n : Int) : ExitCode = ExitCode.Failure (int_to_uint8_raw (add_int n 3))
 
-proc say (text : Bytes) : HostIO AFull Said visits [Console] =
-  host_console AFull Said (write ConsoleStream.Stdout text)
+proc say (text : Bytes) : HostIO FullAccess Said visits [Console] =
+  host_console FullAccess Said (write ConsoleStream.Stdout text)
 
-proc says (text : Bytes) (n : Int) : HostIO AFull Int visits [Console] =
-  host_bind AFull Said Int (say text) (λ_. host_pure AFull Int n)
+proc says (text : Bytes) (n : Int) : HostIO FullAccess Int visits [Console] =
+  host_bind FullAccess Said Int (say text) (λ_. host_pure FullAccess Int n)
 
-proc writes (n : Int) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Said Body (say b"body,") (λ_. host_pure AFull Body (ResourceBodyOk Int Int n))
+proc writes (n : Int) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Said Body (say b"body,") (λ_. host_pure FullAccess Body (ResourceBodyOk Int Int n))
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match input { MkProcessInput words _ _ ↦ go (many words) }
 "#;
 
@@ -1251,16 +1251,16 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
     /// `choice` answers `k`, then a buffer is opened for `body`.
     fn then_a_buffer(choice: &str, body: &str) -> String {
         format!(
-            "proc go (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull Int ExitCode ({choice})
-    (λk. host_bind AFull Closed ExitCode (withBuffer AFull Int Int 8 (λ_. {body}))
-      (λ_. host_pure AFull ExitCode (code k)))"
+            "proc go (n : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess Int ExitCode ({choice})
+    (λk. host_bind FullAccess Closed ExitCode (withBuffer FullAccess Int Int 8 (λ_. {body}))
+      (λ_. host_pure FullAccess ExitCode (code k)))"
         )
     }
 
     /// Both arms answer `n`, so what follows holds one value under two names.
     const ANSWERS_N: &str =
-        r#"match leq_int n 1 { True ↦ says b"few," n; False ↦ host_pure AFull Int n }"#;
+        r#"match leq_int n 1 { True ↦ says b"few," n; False ↦ host_pure FullAccess Int n }"#;
 
     #[test]
     fn both_arms_answer_the_same_variable() {
@@ -1276,7 +1276,7 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
     /// The body uses both names, each in a step of its own.
     #[test]
     fn the_body_uses_both_names() {
-        let body = "host_bind AFull Body Body (writes n) (λ_. writes k)";
+        let body = "host_bind FullAccess Body Body (writes n) (λ_. writes k)";
         let expected = [
             ("few,body,body,", 3),
             ("few,body,body,", 4),
@@ -1289,18 +1289,18 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
     /// A text is owned in another way than a number.
     #[test]
     fn both_arms_answer_the_same_text() {
-        let go = r#"proc says_text (text : Bytes) (n : Bytes) : HostIO AFull Bytes visits [Console] =
-  host_bind AFull Said Bytes (say text) (λ_. host_pure AFull Bytes n)
+        let go = r#"proc says_text (text : Bytes) (n : Bytes) : HostIO FullAccess Bytes visits [Console] =
+  host_bind FullAccess Said Bytes (say text) (λ_. host_pure FullAccess Bytes n)
 
-proc with_text (m : Int) (n : Bytes) : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull Bytes ExitCode
-    (match leq_int m 1 { True ↦ says_text b"few," n; False ↦ host_pure AFull Bytes n })
-    (λk. host_bind AFull Closed ExitCode
-      (withBuffer AFull Int Int 8 (λ_. host_bind AFull Said Body (say n) (λ_. writes m)))
-      (λ_. host_bind AFull Said ExitCode (say k)
-        (λ_. host_pure AFull ExitCode (code (add_int (bytes_length k) (bytes_length n))))))
+proc with_text (m : Int) (n : Bytes) : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess Bytes ExitCode
+    (match leq_int m 1 { True ↦ says_text b"few," n; False ↦ host_pure FullAccess Bytes n })
+    (λk. host_bind FullAccess Closed ExitCode
+      (withBuffer FullAccess Int Int 8 (λ_. host_bind FullAccess Said Body (say n) (λ_. writes m)))
+      (λ_. host_bind FullAccess Said ExitCode (say k)
+        (λ_. host_pure FullAccess ExitCode (code (add_int (bytes_length k) (bytes_length n))))))
 
-proc go (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
+proc go (n : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
   with_text n (bytes_concat b"t" (match leq_int n 0 { True ↦ b"none,"; False ↦ b"some," }))"#;
         let expected = [
             ("few,tnone,body,tnone,", 15),
@@ -1316,7 +1316,7 @@ proc go (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
     #[test]
     fn the_arms_answer_different_values() {
         let choice =
-            r#"match leq_int n 1 { True ↦ says b"few," 1; False ↦ host_pure AFull Int n }"#;
+            r#"match leq_int n 1 { True ↦ says b"few," 1; False ↦ host_pure FullAccess Int n }"#;
         let expected = [
             ("few,body,", 4),
             ("few,body,", 4),
@@ -1329,24 +1329,24 @@ proc go (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
     /// The arm for few words is `few`, the other one writes.
     fn beside_a_write(few: &str) -> String {
         format!(
-            r#"proc go (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull Int ExitCode
+            r#"proc go (n : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess Int ExitCode
     (match leq_int n 1 {{ True ↦ {few}; False ↦ says b"many," n }})
-    (λk. host_pure AFull ExitCode (code k))"#
+    (λk. host_pure FullAccess ExitCode (code k))"#
         )
     }
 
     const PLAIN: &str =
-        "match eq_int n 0 { True ↦ host_pure AFull Int 1; False ↦ host_pure AFull Int 2 }";
+        "match eq_int n 0 { True ↦ host_pure FullAccess Int 1; False ↦ host_pure FullAccess Int 2 }";
     const QUIET: &str =
-        "withBuffer AFull Int Int 8 (λ_. host_pure AFull Body (ResourceBodyOk Int Int n))";
+        "withBuffer FullAccess Int Int 8 (λ_. host_pure FullAccess Body (ResourceBodyOk Int Int n))";
 
     /// The bracket ends a bind that is the scrutinee of another bind.
     #[test]
     fn a_bracket_at_the_end_of_an_inner_bind() {
         let few = format!(
-            "host_bind AFull Closed Int (host_bind AFull Int Closed ({PLAIN}) (λ_. {QUIET}))
-        (λ_. host_pure AFull Int n)"
+            "host_bind FullAccess Closed Int (host_bind FullAccess Int Closed ({PLAIN}) (λ_. {QUIET}))
+        (λ_. host_pure FullAccess Int n)"
         );
         ends(
             &beside_a_write(&few),
@@ -1357,12 +1357,12 @@ proc go (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
     /// The same in a function of its own, with a choice and a body that write.
     #[test]
     fn a_function_that_ends_in_a_bracket() {
-        let opens = r#"proc opens (n : Int) : HostIO AFull Closed visits [FS, Console] =
-  host_bind AFull Int Closed
-    (match eq_int n 0 { True ↦ says b"none," 1; False ↦ host_pure AFull Int 2 })
-    (λ_. withBuffer AFull Int Int 8 (λ_. writes n))
+        let opens = r#"proc opens (n : Int) : HostIO FullAccess Closed visits [FS, Console] =
+  host_bind FullAccess Int Closed
+    (match eq_int n 0 { True ↦ says b"none," 1; False ↦ host_pure FullAccess Int 2 })
+    (λ_. withBuffer FullAccess Int Int 8 (λ_. writes n))
 "#;
-        let go = beside_a_write("host_bind AFull Closed Int (opens n) (λ_. host_pure AFull Int n)");
+        let go = beside_a_write("host_bind FullAccess Closed Int (opens n) (λ_. host_pure FullAccess Int n)");
         let expected = [("none,body,", 3), ("body,", 4), ("many,", 5), ("many,", 6)];
         ends(&format!("{opens}\n{go}"), expected);
     }
@@ -1371,8 +1371,8 @@ proc go (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
     #[test]
     fn a_bracket_in_the_middle_of_an_arm() {
         let few = format!(
-            "host_bind AFull Int Int ({PLAIN})
-        (λ_. host_bind AFull Closed Int ({QUIET}) (λ_. host_pure AFull Int n))"
+            "host_bind FullAccess Int Int ({PLAIN})
+        (λ_. host_bind FullAccess Closed Int ({QUIET}) (λ_. host_pure FullAccess Int n))"
         );
         ends(
             &beside_a_write(&few),
@@ -1386,7 +1386,7 @@ proc go (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
 mod a_choice_that_answers_a_record {
     use super::*;
 
-    const DEFINITIONS: &str = r#"program capabilities FS AFull, RootExecution Allow
+    const DEFINITIONS: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -1409,18 +1409,18 @@ fn count (words : List Bytes) : Nat = match words { Nil ↦ Zero; Cons _ rest �
 
 fn code (n : Int) : ExitCode = ExitCode.Failure (int_to_uint8_raw (add_int n 3))
 
-proc say (text : Bytes) : HostIO AFull Said visits [Console] =
-  host_console AFull Said (write ConsoleStream.Stdout text)
+proc say (text : Bytes) : HostIO FullAccess Said visits [Console] =
+  host_console FullAccess Said (write ConsoleStream.Stdout text)
 
-proc writes (n : Int) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Said Body (say b"body,") (λ_. host_pure AFull Body (ResourceBodyOk Int Int n))
+proc writes (n : Int) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Said Body (say b"body,") (λ_. host_pure FullAccess Body (ResourceBodyOk Int Int n))
 
-proc buffer (n : Int) : HostIO AFull Closed visits [FS, Console] =
-  withBuffer AFull Int Int 8 (λ_. writes n)
+proc buffer (n : Int) : HostIO FullAccess Closed visits [FS, Console] =
+  withBuffer FullAccess Int Int 8 (λ_. writes n)
 "#;
 
-    const MAIN: &str = r#"proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+    const MAIN: &str = r#"proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match caps { ProgramCaps.MkProgramCaps cap ↦
     match input { MkProcessInput words _ _ ↦ go cap (count words) (many words) } }
 "#;
@@ -1432,7 +1432,7 @@ proc buffer (n : Int) : HostIO AFull Closed visits [FS, Console] =
             "{DEFINITIONS}
 {more}
 
-proc go (cap : Cap AFull) (i : Nat) (m : Int) : HostIO AFull ExitCode visits [FS, Console] =
+proc go (cap : Cap FullAccess) (i : Nat) (m : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
   {go}
 
 {MAIN}"
@@ -1453,8 +1453,8 @@ proc go (cap : Cap AFull) (i : Nat) (m : Int) : HostIO AFull ExitCode visits [FS
     fn choice(answer: &str, first: &str, second: &str) -> String {
         format!(
             r#"match leq_int m 1 {{
-      True ↦ host_bind AFull Said ({answer}) (say b"few,") (λ_. host_pure AFull ({answer}) ({first}));
-      False ↦ host_pure AFull ({answer}) ({second}) }}"#
+      True ↦ host_bind FullAccess Said ({answer}) (say b"few,") (λ_. host_pure FullAccess ({answer}) ({first}));
+      False ↦ host_pure FullAccess ({answer}) ({second}) }}"#
         )
     }
 
@@ -1466,9 +1466,9 @@ proc go (cap : Cap AFull) (i : Nat) (m : Int) : HostIO AFull ExitCode visits [FS
     /// The same with `bracket`, which answers a `closed`.
     fn then(closed: &str, bracket: &str, answer: &str, choice: &str, status: &str) -> String {
         format!(
-            "host_bind AFull ({answer}) ExitCode ({choice})
-    (λk. host_bind AFull ({closed}) ExitCode ({bracket})
-      (λ_. host_pure AFull ExitCode (code ({status}))))"
+            "host_bind FullAccess ({answer}) ExitCode ({choice})
+    (λk. host_bind FullAccess ({closed}) ExitCode ({bracket})
+      (λ_. host_pure FullAccess ExitCode (code ({status}))))"
         )
     }
 
@@ -1528,7 +1528,7 @@ proc go (cap : Cap AFull) (i : Nat) (m : Int) : HostIO AFull ExitCode visits [FS
     /// The file does not exist, so the body does not run.
     #[test]
     fn a_file_in_place_of_the_buffer() {
-        let file = r#"withResource AFull Int Int cap b"zz_absent" ResourceOpenMode.ResourceRead
+        let file = r#"withResource FullAccess Int Int cap b"zz_absent" ResourceOpenMode.ResourceRead
       (λ_. writes m)"#;
         let go = then(
             "Result FileError (ResourceBracketResult Int Int)",
@@ -1543,15 +1543,15 @@ proc go (cap : Cap AFull) (i : Nat) (m : Int) : HostIO AFull ExitCode visits [FS
     /// The program of the report: each turn hands on the record, changed in one arm.
     #[test]
     fn a_loop_that_hands_it_on() {
-        let rounds = r#"proc rounds (i : Nat) (n : Two) : HostIO AFull ExitCode visits [FS, Console] =
+        let rounds = r#"proc rounds (i : Nat) (n : Two) : HostIO FullAccess ExitCode visits [FS, Console] =
   match i {
-    Zero ↦ host_pure AFull ExitCode (code (add_int n.one n.other));
-    Suc r ↦ host_bind AFull Two ExitCode
+    Zero ↦ host_pure FullAccess ExitCode (code (add_int n.one n.other));
+    Suc r ↦ host_bind FullAccess Two ExitCode
       (match leq_int n.one 1 {
-        True ↦ host_bind AFull Said Two (say b"few,")
-          (λ_. host_pure AFull Two { n | one = add_int n.one 1 });
-        False ↦ host_pure AFull Two n })
-      (λk. host_bind AFull Closed ExitCode (buffer k.one) (λ_. rounds r k))
+        True ↦ host_bind FullAccess Said Two (say b"few,")
+          (λ_. host_pure FullAccess Two { n | one = add_int n.one 1 });
+        False ↦ host_pure FullAccess Two n })
+      (λk. host_bind FullAccess Closed ExitCode (buffer k.one) (λ_. rounds r k))
   }"#;
         let expected = [
             ("", 8),
@@ -1565,14 +1565,14 @@ proc go (cap : Cap AFull) (i : Nat) (m : Int) : HostIO AFull ExitCode visits [FS
     /// A `let` keeps the record, since one field calls a function that `on` receives.
     #[test]
     fn a_kept_record_with_a_call_in_a_field() {
-        let on = r#"proc on (i : Nat) (m : Int) (f : Int → Int) : HostIO AFull ExitCode visits [FS, Console] =
+        let on = r#"proc on (i : Nat) (m : Int) (f : Int → Int) : HostIO FullAccess ExitCode visits [FS, Console] =
   match i {
-    Zero ↦ host_pure AFull ExitCode (code m);
-    Suc r ↦ let k : Two = ({ one = m, other = f m } : Two) in host_bind AFull Two ExitCode
+    Zero ↦ host_pure FullAccess ExitCode (code m);
+    Suc r ↦ let k : Two = ({ one = m, other = f m } : Two) in host_bind FullAccess Two ExitCode
       (match leq_int m 1 {
-        True ↦ host_bind AFull Said Two (say b"few,") (λ_. host_pure AFull Two k);
-        False ↦ host_pure AFull Two k })
-      (λj. host_bind AFull Closed ExitCode (buffer m) (λ_. on r j.other f))
+        True ↦ host_bind FullAccess Said Two (say b"few,") (λ_. host_pure FullAccess Two k);
+        False ↦ host_pure FullAccess Two k })
+      (λj. host_bind FullAccess Closed ExitCode (buffer m) (λ_. on r j.other f))
   }"#;
         let expected = [
             ("", 3),
@@ -1586,13 +1586,13 @@ proc go (cap : Cap AFull) (i : Nat) (m : Int) : HostIO AFull ExitCode visits [FS
     /// No choice: a record that is built between two buffers is bound as it stands.
     #[test]
     fn a_record_built_between_two_buffers() {
-        let rounds = r#"proc rounds (i : Nat) (n : Two) : HostIO AFull ExitCode visits [FS, Console] =
+        let rounds = r#"proc rounds (i : Nat) (n : Two) : HostIO FullAccess ExitCode visits [FS, Console] =
   match i {
-    Zero ↦ host_pure AFull ExitCode (code n.one);
-    Suc r ↦ host_bind AFull Two ExitCode
-      (host_bind AFull Closed Two (buffer n.one)
-        (λ_. host_pure AFull Two { one = n.other, other = n.one }))
-      (λk. host_bind AFull Closed ExitCode (buffer k.one) (λ_. rounds r k))
+    Zero ↦ host_pure FullAccess ExitCode (code n.one);
+    Suc r ↦ host_bind FullAccess Two ExitCode
+      (host_bind FullAccess Closed Two (buffer n.one)
+        (λ_. host_pure FullAccess Two { one = n.other, other = n.one }))
+      (λk. host_bind FullAccess Closed ExitCode (buffer k.one) (λ_. rounds r k))
   }"#;
         let expected = [
             ("", 3),
@@ -1606,17 +1606,17 @@ proc go (cap : Cap AFull) (i : Nat) (m : Int) : HostIO AFull ExitCode visits [FS
     /// A second choice answers what the first one answered, or what stood before both.
     #[test]
     fn two_choices() {
-        let on = r#"proc on (m : Int) (n : Two) : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull Two ExitCode
+        let on = r#"proc on (m : Int) (n : Two) : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess Two ExitCode
     (match leq_int m 1 {
-      True ↦ host_bind AFull Closed Two (buffer m) (λ_. host_pure AFull Two n);
-      False ↦ host_pure AFull Two n })
-    (λk. host_bind AFull Two ExitCode
+      True ↦ host_bind FullAccess Closed Two (buffer m) (λ_. host_pure FullAccess Two n);
+      False ↦ host_pure FullAccess Two n })
+    (λk. host_bind FullAccess Two ExitCode
       (match leq_int m 2 {
-        True ↦ host_bind AFull Said Two (say b"again,") (λ_. host_pure AFull Two k);
-        False ↦ host_pure AFull Two n })
-      (λj. host_bind AFull Closed ExitCode (buffer m)
-        (λ_. host_pure AFull ExitCode (code j.one))))"#;
+        True ↦ host_bind FullAccess Said Two (say b"again,") (λ_. host_pure FullAccess Two k);
+        False ↦ host_pure FullAccess Two n })
+      (λj. host_bind FullAccess Closed ExitCode (buffer m)
+        (λ_. host_pure FullAccess ExitCode (code j.one))))"#;
         let expected = [
             ("body,again,body,", 3),
             ("body,again,body,", 4),
@@ -1648,8 +1648,8 @@ proc go (cap : Cap AFull) (i : Nat) (m : Int) : HostIO AFull ExitCode visits [FS
             }
         };
         let go = format!(
-            "host_bind AFull Held ExitCode ({})
-    (λk. host_bind AFull Closed ExitCode (buffer m) (λ_. {}))",
+            "host_bind FullAccess Held ExitCode ({})
+    (λk. host_bind FullAccess Closed ExitCode (buffer m) (λ_. {}))",
             choice("Held", &of(first), &of(second)),
             after.replace("FIELD", field),
         );
@@ -1690,7 +1690,7 @@ proc go (cap : Cap AFull) (i : Nat) (m : Int) : HostIO AFull ExitCode visits [FS
 
     #[test]
     fn a_field_that_holds_a_function() {
-        let after = "host_pure AFull ExitCode (code (FIELD 1))";
+        let after = "host_pure FullAccess ExitCode (code (FIELD 1))";
         let rows = [
             ("few,body,", 4),
             ("few,body,", 5),
@@ -1702,7 +1702,7 @@ proc go (cap : Cap AFull) (i : Nat) (m : Int) : HostIO AFull ExitCode visits [FS
 
     #[test]
     fn a_field_that_holds_an_action() {
-        let after = "host_bind AFull Said ExitCode FIELD (λ_. host_pure AFull ExitCode (code m))";
+        let after = "host_bind FullAccess Said ExitCode FIELD (λ_. host_pure FullAccess ExitCode (code m))";
         let rows = [
             ("few,body,A", 3),
             ("few,body,A", 4),
@@ -1710,7 +1710,7 @@ proc go (cap : Cap AFull) (i : Nat) (m : Int) : HostIO AFull ExitCode visits [FS
             ("body,B", 6),
         ];
         is_judged_as_a_constructor(
-            "HostIO AFull Said",
+            "HostIO FullAccess Said",
             [r#"say b"A""#, r#"say b"B""#],
             after,
             rows,
@@ -1841,8 +1841,8 @@ fn later (i : Nat) (value : {kind}) (n : Int) : Held =
             reads.map(|read| {
                 let answer = if read.ends_with(".held") { kind } else { "Int" };
                 let go = format!(
-                    "host_bind AFull ({answer}) ExitCode ({})
-    (λk. host_bind AFull Closed ExitCode (buffer m) (λ_. {after}))",
+                    "host_bind FullAccess ({answer}) ExitCode ({})
+    (λk. host_bind FullAccess Closed ExitCode (buffer m) (λ_. {after}))",
                     choice(answer, read, read),
                 );
                 let program = program(&held, &go);
@@ -1874,7 +1874,7 @@ fn later (i : Nat) (value : {kind}) (n : Int) : Held =
                 "(match leq_int m 0 { True ↦ holds (λx. add_int x 1) m; False ↦ holds (λx. x) m }).held",
                 "(if leq_int m 0 then holds (λx. add_int x 1) m else holds (λx. x) m).held",
             ];
-            let after = "host_pure AFull ExitCode (code (k 1))";
+            let after = "host_pure FullAccess ExitCode (code (k 1))";
             let rows = [
                 ("few,body,", 5),
                 ("few,body,", 4),
@@ -1887,7 +1887,7 @@ fn later (i : Nat) (value : {kind}) (n : Int) : Held =
         #[test]
         fn a_function_read_from_the_result_of_a_call() {
             let reads = ["(later i (λx. add_int x 1) m).held"];
-            let after = "host_pure AFull ExitCode (code (k m))";
+            let after = "host_pure FullAccess ExitCode (code (k m))";
             let rows = [
                 ("few,body,", 4),
                 ("few,body,", 5),
@@ -1904,7 +1904,7 @@ fn later (i : Nat) (value : {kind}) (n : Int) : Held =
                 "(match leq_int m 0 { True ↦ holds (λx. add_int x 1) m; False ↦ holds (λx. x) 4 }).size",
                 "(if leq_int m 0 then holds (λx. add_int x 1) m else holds (λx. x) 4).size",
             ];
-            let after = "host_pure AFull ExitCode (code k)";
+            let after = "host_pure FullAccess ExitCode (code k)";
             let rows = [
                 ("few,body,", 3),
                 ("few,body,", 7),
@@ -1927,14 +1927,14 @@ fn later (i : Nat) (value : {kind}) (n : Int) : Held =
                 r#"(match leq_int m 0 { True ↦ holds (say b"A") m; False ↦ holds (say b"B") m }).held"#,
                 r#"(if leq_int m 0 then holds (say b"A") m else holds (say b"B") m).held"#,
             ];
-            let after = "host_bind AFull Said ExitCode k (λ_. host_pure AFull ExitCode (code m))";
+            let after = "host_bind FullAccess Said ExitCode k (λ_. host_pure FullAccess ExitCode (code m))";
             let rows = [
                 ("few,body,A", 3),
                 ("few,body,B", 4),
                 ("body,B", 5),
                 ("body,B", 6),
             ];
-            are_refused(runs("HostIO AFull Said", reads, after, rows));
+            are_refused(runs("HostIO FullAccess Said", reads, after, rows));
         }
     }
 }
@@ -1946,34 +1946,34 @@ mod a_loop_that_reads_twice {
     use super::*;
 
     /// `get` reads up to three octets, and `get_or_keep` only if there is a word.
-    const DEFINITIONS: &str = r#"program capabilities FS AFull, RootExecution Allow
+    const DEFINITIONS: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (read, write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-proc get : HostIO AFull Bytes visits [Console] =
-  host_bind AFull (Result IOError ReadResult) Bytes
-    (host_console AFull (Result IOError ReadResult) (read ConsoleStream.Stdin 3))
+proc get : HostIO FullAccess Bytes visits [Console] =
+  host_bind FullAccess (Result IOError ReadResult) Bytes
+    (host_console FullAccess (Result IOError ReadResult) (read ConsoleStream.Stdin 3))
     (λanswer. match answer {
-      Err _ ↦ host_pure AFull Bytes b"E";
-      Ok ReadResult.Eof ↦ host_pure AFull Bytes b"F";
-      Ok (ReadResult.Chunk octets) ↦ host_pure AFull Bytes octets
+      Err _ ↦ host_pure FullAccess Bytes b"E";
+      Ok ReadResult.Eof ↦ host_pure FullAccess Bytes b"F";
+      Ok (ReadResult.Chunk octets) ↦ host_pure FullAccess Bytes octets
     })
 
-proc get_or_keep (words : List Bytes) (kept : Bytes) : HostIO AFull Bytes visits [Console] =
+proc get_or_keep (words : List Bytes) (kept : Bytes) : HostIO FullAccess Bytes visits [Console] =
   match words {
-    Nil ↦ host_pure AFull Bytes kept;
-    Cons _ _ ↦ host_bind AFull Bytes Bytes get (λoctets. host_pure AFull Bytes octets)
+    Nil ↦ host_pure FullAccess Bytes kept;
+    Cons _ _ ↦ host_bind FullAccess Bytes Bytes get (λoctets. host_pure FullAccess Bytes octets)
   }
 
-proc end (last : Bytes) : HostIO AFull ExitCode visits [Console] =
-  host_bind AFull (Result IOError Unit) ExitCode
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout last))
-    (λ_. host_pure AFull ExitCode (ExitCode.Failure 7))
+proc end (last : Bytes) : HostIO FullAccess ExitCode visits [Console] =
+  host_bind FullAccess (Result IOError Unit) ExitCode
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout last))
+    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure 7))
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [Console] =
   match input { MkProcessInput words _ _ ↦ go words b"start" }
 "#;
 
@@ -1993,22 +1993,22 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
     /// `go` performs `turn` for each word, which ends in a call of `go`.
     fn go(turn: &str) -> String {
         format!(
-            "proc go (words : List Bytes) (last : Bytes) : HostIO AFull ExitCode visits [Console] =
+            "proc go (words : List Bytes) (last : Bytes) : HostIO FullAccess ExitCode visits [Console] =
   match words {{ Nil ↦ end last; Cons _ more ↦ {turn} }}"
         )
     }
 
     #[test]
     fn a_choice_and_a_match() {
-        let turn = "host_bind AFull Bytes ExitCode (get_or_keep more last)
-    (λa. host_bind AFull Bytes ExitCode get (λb. go more (bytes_concat a b)))";
+        let turn = "host_bind FullAccess Bytes ExitCode (get_or_keep more last)
+    (λa. host_bind FullAccess Bytes ExitCode get (λb. go more (bytes_concat a b)))";
         ends(&go(turn), ["start", "startabc", "abcdefghi", "ghijklmno"]);
     }
 
     #[test]
     fn two_choices() {
-        let turn = "host_bind AFull Bytes ExitCode (get_or_keep more last)
-    (λa. host_bind AFull Bytes ExitCode (get_or_keep more last)
+        let turn = "host_bind FullAccess Bytes ExitCode (get_or_keep more last)
+    (λa. host_bind FullAccess Bytes ExitCode (get_or_keep more last)
       (λb. go more (bytes_concat a b)))";
         ends(
             &go(turn),
@@ -2018,9 +2018,9 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
 
     #[test]
     fn three_choices() {
-        let turn = "host_bind AFull Bytes ExitCode (get_or_keep more last)
-    (λa. host_bind AFull Bytes ExitCode (get_or_keep more last)
-      (λb. host_bind AFull Bytes ExitCode (get_or_keep more last)
+        let turn = "host_bind FullAccess Bytes ExitCode (get_or_keep more last)
+    (λa. host_bind FullAccess Bytes ExitCode (get_or_keep more last)
+      (λb. host_bind FullAccess Bytes ExitCode (get_or_keep more last)
         (λc. go more (bytes_concat a (bytes_concat b c)))))";
         let outputs = [
             "start",
@@ -2035,30 +2035,30 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
     #[test]
     fn two_in_each_of_two_arms() {
         let turn = r#"match last {
-    b"start" ↦ host_bind AFull Bytes ExitCode (get_or_keep more last)
-      (λa. host_bind AFull Bytes ExitCode get (λb. go more (bytes_concat a b)));
-    _ ↦ host_bind AFull Bytes ExitCode (get_or_keep more b"z")
-      (λa. host_bind AFull Bytes ExitCode get (λb. go more (bytes_concat b a)))
+    b"start" ↦ host_bind FullAccess Bytes ExitCode (get_or_keep more last)
+      (λa. host_bind FullAccess Bytes ExitCode get (λb. go more (bytes_concat a b)));
+    _ ↦ host_bind FullAccess Bytes ExitCode (get_or_keep more b"z")
+      (λa. host_bind FullAccess Bytes ExitCode get (λb. go more (bytes_concat b a)))
   }"#;
         ends(&go(turn), ["start", "startabc", "ghiz", "mnoz"]);
     }
 
     /// One arm is `get` itself and holds no match of its own.
     const OR_GET: &str =
-        "proc or_get (words : List Bytes) (kept : Bytes) : HostIO AFull Bytes visits [Console] =
-  match words { Nil ↦ host_pure AFull Bytes kept; Cons _ _ ↦ get }";
+        "proc or_get (words : List Bytes) (kept : Bytes) : HostIO FullAccess Bytes visits [Console] =
+  match words { Nil ↦ host_pure FullAccess Bytes kept; Cons _ _ ↦ get }";
 
     /// A bind around a bind.
     const MARKED: &str =
-        r#"host_bind AFull Bytes Bytes get (λv. host_pure AFull Bytes (bytes_concat v b"-"))"#;
+        r#"host_bind FullAccess Bytes Bytes get (λv. host_pure FullAccess Bytes (bytes_concat v b"-"))"#;
 
     /// Both matches come after the choice.
     #[test]
     fn two_after_a_choice() {
         let turn = format!(
-            "host_bind AFull Bytes ExitCode (or_get more last)
-    (λa. host_bind AFull Bytes ExitCode ({MARKED})
-      (λb. host_bind AFull Bytes ExitCode get
+            "host_bind FullAccess Bytes ExitCode (or_get more last)
+    (λa. host_bind FullAccess Bytes ExitCode ({MARKED})
+      (λb. host_bind FullAccess Bytes ExitCode get
         (λc. go more (bytes_concat a (bytes_concat b c)))))"
         );
         ends(
@@ -2075,9 +2075,9 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
     #[test]
     fn two_binds_around_binds_after_a_choice() {
         let turn = format!(
-            "host_bind AFull Bytes ExitCode (or_get more last)
-    (λa. host_bind AFull Bytes ExitCode ({MARKED})
-      (λb. host_bind AFull Bytes ExitCode ({MARKED})
+            "host_bind FullAccess Bytes ExitCode (or_get more last)
+    (λa. host_bind FullAccess Bytes ExitCode ({MARKED})
+      (λb. host_bind FullAccess Bytes ExitCode ({MARKED})
         (λc. go more (bytes_concat a (bytes_concat b c)))))"
         );
         ends(
@@ -2095,10 +2095,10 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
     #[test]
     fn two_in_a_choice() {
         let turn = format!(
-            "host_bind AFull Bytes ExitCode (match more {{
-      Nil ↦ host_pure AFull Bytes last;
-      Cons _ _ ↦ host_bind AFull Bytes Bytes ({MARKED})
-        (λx. host_bind AFull Bytes Bytes get (λy. host_pure AFull Bytes (bytes_concat x y)))
+            "host_bind FullAccess Bytes ExitCode (match more {{
+      Nil ↦ host_pure FullAccess Bytes last;
+      Cons _ _ ↦ host_bind FullAccess Bytes Bytes ({MARKED})
+        (λx. host_bind FullAccess Bytes Bytes get (λy. host_pure FullAccess Bytes (bytes_concat x y)))
     }})
     (λa. go more (bytes_concat last a))"
         );
@@ -2116,8 +2116,8 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
     #[test]
     fn a_let_before_them() {
         let turn = r#"let kept : Bytes = bytes_concat last b"-" in
-    host_bind AFull Bytes ExitCode (get_or_keep more kept)
-      (λa. host_bind AFull Bytes ExitCode get (λb. go more (bytes_concat a b)))"#;
+    host_bind FullAccess Bytes ExitCode (get_or_keep more kept)
+      (λa. host_bind FullAccess Bytes ExitCode get (λb. go more (bytes_concat a b)))"#;
         ends(
             &go(turn),
             ["start", "start-abc", "abcdef-ghi", "ghijkl-mno"],
@@ -2126,13 +2126,13 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
 
     #[test]
     fn two_procedures_that_call_each_other() {
-        let back = "proc back (words : List Bytes) (last : Bytes) : HostIO AFull ExitCode visits [Console] =
+        let back = "proc back (words : List Bytes) (last : Bytes) : HostIO FullAccess ExitCode visits [Console] =
   match words {
     Nil ↦ end last;
-    Cons _ more ↦ host_bind AFull Bytes ExitCode get (λa. go more (bytes_concat last a))
+    Cons _ more ↦ host_bind FullAccess Bytes ExitCode get (λa. go more (bytes_concat last a))
   }";
-        let turn = "host_bind AFull Bytes ExitCode (get_or_keep more last)
-    (λa. host_bind AFull Bytes ExitCode get (λb. back more (bytes_concat a b)))";
+        let turn = "host_bind FullAccess Bytes ExitCode (get_or_keep more last)
+    (λa. host_bind FullAccess Bytes ExitCode get (λb. back more (bytes_concat a b)))";
         ends(
             &format!("{back}\n\n{}", go(turn)),
             ["start", "startabc", "abcdefghi", "abcdefghijkl"],

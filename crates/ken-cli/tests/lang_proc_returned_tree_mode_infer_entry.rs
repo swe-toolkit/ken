@@ -28,12 +28,12 @@ fn cli(name: &str, command: &str, source: &str) -> Output {
 
 fn source(declarations: &str) -> String {
     format!(
-        "program capabilities FS APartial\n\
+        "program capabilities FS ReadOnly\n\
          import Capability.Console.Text (IO, print_line)\n\
          import Capability.Process.Exit (host_program)\n{declarations}\n\
-         proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)\n\
-           : HostIO APartial ExitCode visits [Console] =\n\
-           host_program APartial (print_line \"done\")\n"
+         proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)\n\
+           : HostIO ReadOnly ExitCode visits [Console] =\n\
+           host_program ReadOnly (print_line \"done\")\n"
     )
 }
 
@@ -120,15 +120,15 @@ fn if_condition_does_not_inherit_returned_tree_mode() {
 
 fn run_form(choice: &str) -> String {
     format!(
-        "program capabilities FS APartial\n\
+        "program capabilities FS ReadOnly\n\
          import Capability.Console.Text (IO, print_line)\n\
          import Capability.Process.Exit (host_program)\n\
          proc p (b : Bool) : String visits [Console] =\n\
            let r = match b {{ True ↦ (print_line \"t\" : IO Unit); \
            False ↦ MkUnit }} in \"done\"\n\
-         proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)\n\
-           : HostIO APartial ExitCode visits [Console] =\n\
-           let s : String = p {choice} in host_program APartial (print_line s)\n"
+         proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)\n\
+           : HostIO ReadOnly ExitCode visits [Console] =\n\
+           let s : String = p {choice} in host_program ReadOnly (print_line s)\n"
     )
 }
 

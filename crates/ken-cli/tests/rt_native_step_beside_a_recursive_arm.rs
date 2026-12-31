@@ -29,7 +29,7 @@ const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
 
 /// `turns` writes `first` and then every operand but the last, and ends with
 /// `q`. `steps` writes one `s` for each unit of its number.
-const HEAD: &str = r#"program capabilities FS AFull, RootExecution Allow
+const HEAD: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (flush, read, write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
@@ -43,27 +43,27 @@ const Taken : Type = Result IOError ReadResult
 const Body : Type = ResourceBodyResult Unit Unit
 const Bracket : Type = Result ResourceError (ResourceBracketResult Unit Unit)
 
-const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
-const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+const passed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk Unit Unit MkUnit)
+const failed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyErr Unit Unit MkUnit)
 
 fn count (l : List Bytes) : Nat = match l { Nil ↦ Zero; Cons _ rest ↦ Suc (count rest) }
 fn size (b : Bytes) : Int = bytes_length b
 
-proc say (text : Bytes) (next : HostIO AFull Body) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Said Body (host_console AFull Said (write ConsoleStream.Stdout text)) (λ_. next)
+proc say (text : Bytes) (next : HostIO FullAccess Body) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Said Body (host_console FullAccess Said (write ConsoleStream.Stdout text)) (λ_. next)
 
-proc finish (text : Bytes) (code : ExitCode) : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull Said ExitCode
-    (host_console AFull Said (write ConsoleStream.Stdout text)) (λ_. host_pure AFull ExitCode code)
+proc finish (text : Bytes) (code : ExitCode) : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess Said ExitCode
+    (host_console FullAccess Said (write ConsoleStream.Stdout text)) (λ_. host_pure FullAccess ExitCode code)
 
-proc steps (left : Nat) : HostIO AFull Body visits [FS, Console] =
+proc steps (left : Nat) : HostIO FullAccess Body visits [FS, Console] =
   match left { Zero ↦ passed; Suc rest ↦ say b"s" (steps rest) }
 
-proc turns (l : List Bytes) (first : Bytes) : HostIO AFull Body visits [FS, Console] =
+proc turns (l : List Bytes) (first : Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match l {
     Nil ↦ say b"q" passed;
-    Cons b more ↦ host_bind AFull Said Body
-      (host_console AFull Said (write ConsoleStream.Stdout first))
+    Cons b more ↦ host_bind FullAccess Said Body
+      (host_console FullAccess Said (write ConsoleStream.Stdout first))
       (λdone. match done { Err _ ↦ failed; Ok _ ↦ turns more b })
   }
 "#;
@@ -91,13 +91,13 @@ fn split(none: &str, some: &str) -> String {
 }
 
 fn bind(action: &str, then: &str) -> String {
-    format!("host_bind AFull Body ExitCode ({action}) {then}")
+    format!("host_bind FullAccess Body ExitCode ({action}) {then}")
 }
 
 /// Performs `action`, then writes `w`.
 fn then_w(action: &str) -> String {
     format!(
-        "host_bind AFull Body Body ({action}) (λseen. match seen {{
+        "host_bind FullAccess Body Body ({action}) (λseen. match seen {{
           ResourceBodyOk _ ↦ say b\"w\" passed; ResourceBodyErr _ ↦ failed }})"
     )
 }
@@ -107,7 +107,7 @@ fn program(helpers: &str, body: &str) -> String {
     format!(
         "{HEAD}
 {helpers}
-proc main (input : ProcessInput) (_ : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_ : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {{ MkProcessInput args _ _ ↦ {body} }}
 "
     )
@@ -217,7 +217,7 @@ fn the_match_on_the_input_under_the_bind() {
     );
     let source = format!(
         "{HEAD}
-proc main (input : ProcessInput) (_ : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_ : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS, Console] =
   {}
 ",
         bind(&action, END)
@@ -235,8 +235,8 @@ fn a_write_beside_a_recursion_over_a_number() {
 
 #[test]
 fn a_flush_beside_a_recursive_call() {
-    let flush = "host_bind AFull Said Body
-      (host_console AFull Said (flush ConsoleStream.Stdout)) (λ_. passed)";
+    let flush = "host_bind FullAccess Said Body
+      (host_console FullAccess Said (flush ConsoleStream.Stdout)) (λ_. passed)";
     agrees(
         ending(&split(flush, CALL)),
         &[(&[], "k", 7), (&["a"], "qk", 7), (THREE, "abcqk", 7)],
@@ -325,7 +325,7 @@ fn a_write_beside_a_bind_of_a_recursive_call() {
 #[test]
 fn in_a_function_that_does_not_recurse() {
     let pick = format!(
-        "proc pick (args : List Bytes) : HostIO AFull Body visits [FS, Console] =
+        "proc pick (args : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   {}
 ",
         then_w(&split(STEP, CALL))
@@ -337,8 +337,8 @@ fn in_a_function_that_does_not_recurse() {
 #[test]
 fn in_the_body_of_a_bracket() {
     let body = format!(
-        "host_bind AFull Bracket ExitCode
-      (withBuffer AFull Unit Unit 8 (λ_. {})) {AFTER}",
+        "host_bind FullAccess Bracket ExitCode
+      (withBuffer FullAccess Unit Unit 8 (λ_. {})) {AFTER}",
         then_w(&split(STEP, CALL))
     );
     agrees(program("", &body), &THEN_W);
@@ -357,11 +357,11 @@ fn a_bind_of_a_bind() {
 
 #[test]
 fn in_a_function_given_to_another() {
-    let over = "proc over (l : List Bytes) (act : Bytes → HostIO AFull Body)
-    : HostIO AFull Body visits [FS, Console] =
-  match l { Nil ↦ passed; Cons b more ↦ host_bind AFull Body Body (act b) (λ_. over more act) }
+    let over = "proc over (l : List Bytes) (act : Bytes → HostIO FullAccess Body)
+    : HostIO FullAccess Body visits [FS, Console] =
+  match l { Nil ↦ passed; Cons b more ↦ host_bind FullAccess Body Body (act b) (λ_. over more act) }
 ";
-    let act = "over args (λb. host_bind AFull Body Body
+    let act = "over args (λb. host_bind FullAccess Body Body
       (match eq_int (size b) 1 { True ↦ say b passed; False ↦ steps (Suc Zero) })
       (λ_. say b\"/\" passed))";
     agrees(
@@ -374,24 +374,24 @@ fn in_a_function_given_to_another() {
 /// with `answer`, seen as `v` in `rest`.
 fn answers(answer: &str, step: &str, first: &str, last: &str, rest: &str) -> String {
     let walk = format!(
-        "proc walk (l : List Bytes) (held : {answer}) : HostIO AFull {answer} visits [FS, Console] =
+        "proc walk (l : List Bytes) (held : {answer}) : HostIO FullAccess {answer} visits [FS, Console] =
   match l {{
-    Nil ↦ host_pure AFull {answer} held;
-    Cons b more ↦ host_bind AFull Said {answer}
-      (host_console AFull Said (write ConsoleStream.Stdout b)) (λ_. walk more ({last}))
+    Nil ↦ host_pure FullAccess {answer} held;
+    Cons b more ↦ host_bind FullAccess Said {answer}
+      (host_console FullAccess Said (write ConsoleStream.Stdout b)) (λ_. walk more ({last}))
   }}
 "
     );
     let choice = split(step, &format!("walk rest ({first})"));
     program(
         &walk,
-        &format!("host_bind AFull {answer} ExitCode ({choice}) (λv. {rest})"),
+        &format!("host_bind FullAccess {answer} ExitCode ({choice}) (λv. {rest})"),
     )
 }
 
 #[test]
 fn a_choice_that_answers_with_what_was_read() {
-    let read = "host_console AFull Taken (read ConsoleStream.Stdin 16)";
+    let read = "host_console FullAccess Taken (read ConsoleStream.Stdin 16)";
     let chunk = |octets: &str| format!("Ok IOError ReadResult (ReadResult.Chunk {octets})");
     let rest = "match v {
       Err _ ↦ finish b\"E\" (ExitCode.Failure 8);
@@ -405,9 +405,9 @@ fn a_choice_that_answers_with_what_was_read() {
 
 #[test]
 fn a_choice_that_answers_with_octets() {
-    let step = "host_bind AFull Said Bytes
-      (host_console AFull Said (write ConsoleStream.Stdout b\"n\"))
-      (λr. match r { Ok _ ↦ host_pure AFull Bytes b\"ok\"; Err _ ↦ host_pure AFull Bytes b\"er\" })";
+    let step = "host_bind FullAccess Said Bytes
+      (host_console FullAccess Said (write ConsoleStream.Stdout b\"n\"))
+      (λr. match r { Ok _ ↦ host_pure FullAccess Bytes b\"ok\"; Err _ ↦ host_pure FullAccess Bytes b\"er\" })";
     agrees(
         answers("Bytes", step, "a", "b", "finish v (ExitCode.Failure 7)"),
         &[(&[], "nok", 7), (&["a"], "a", 7), (THREE, "bcdefdef", 7)],
@@ -432,7 +432,7 @@ fn a_step_whose_operand_may_fault() {
 }
 
 /// Writes its operand twice.
-const TWICE: &str = "proc twice_said (x : Bytes) : HostIO AFull Body visits [FS, Console] =
+const TWICE: &str = "proc twice_said (x : Bytes) : HostIO FullAccess Body visits [FS, Console] =
   say x (say x passed)
 ";
 /// The operand is computed once, in a `let` before the two steps.
@@ -461,8 +461,8 @@ fn a_choice_of_steps_under_lets_in_a_bracket() {
         "match eq_int (size a) 1 {{ True ↦ {COMPUTED_TWICE}; False ↦ say {MAY_FAULT} passed }}"
     );
     let body = format!(
-        "host_bind AFull Bracket ExitCode
-      (withBuffer AFull Unit Unit 8 (λ_. {})) {AFTER}",
+        "host_bind FullAccess Bracket ExitCode
+      (withBuffer FullAccess Unit Unit 8 (λ_. {})) {AFTER}",
         then_w(&split("passed", &choice))
     );
     agrees(
@@ -527,9 +527,9 @@ fn recursive_calls_after_the_step() {
 /// The inner choice stands under the match on what the step answered.
 #[test]
 fn a_choice_after_a_read_in_an_arm() {
-    let arm = "host_bind AFull Taken Body
-      (host_console AFull Taken (read ConsoleStream.Stdin 16)) (λr. match r {
-        Ok (ReadResult.Chunk c) ↦ host_bind AFull Body Body
+    let arm = "host_bind FullAccess Taken Body
+      (host_console FullAccess Taken (read ConsoleStream.Stdin 16)) (λr. match r {
+        Ok (ReadResult.Chunk c) ↦ host_bind FullAccess Body Body
           (match eq_int (size a) 1 { True ↦ say c passed; False ↦ turns rest c })
           (λ_. turns (Cons Bytes c (Nil Bytes)) c);
         Ok ReadResult.Eof ↦ failed;
@@ -548,12 +548,12 @@ fn a_choice_after_a_read_in_an_arm() {
 /// the program is built, and its call of `turns` is never made. Built before.
 #[test]
 fn a_step_whose_outcome_is_known() {
-    let step = "host_bind AFull (Result ResourceError BufferSpan) Body
-      (thaw AFull buffer 64 b\"yo\")
+    let step = "host_bind FullAccess (Result ResourceError BufferSpan) Body
+      (thaw FullAccess buffer 64 b\"yo\")
       (λr. match r { Ok _ ↦ turns args b\"g\"; Err _ ↦ say b\"b\" passed })";
     let body = format!(
-        "host_bind AFull Bracket ExitCode
-      (withBuffer AFull Unit Unit 8 (λbuffer. {})) {AFTER}",
+        "host_bind FullAccess Bracket ExitCode
+      (withBuffer FullAccess Unit Unit 8 (λbuffer. {})) {AFTER}",
         then_w(&split(step, CALL))
     );
     agrees(

@@ -1,4 +1,4 @@
-program capabilities FS APartial
+program capabilities FS ReadOnly
 import Capability.Process.Exit (host_pure)
 
 fn choose (arguments : List Bytes) : (Bool -> ExitCode) =
@@ -19,9 +19,9 @@ fn has_argument (arguments : List Bytes) : Bool =
     Cons _ _ |-> True
   }
 
-fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode =
+fn main (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode =
   match input {
     MkProcessInput arguments _environment _cwd |->
-      host_pure APartial ExitCode (choose arguments (has_argument arguments))
+      host_pure ReadOnly ExitCode (choose arguments (has_argument arguments))
   }

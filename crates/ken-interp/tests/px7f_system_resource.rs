@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use ken_elaborator::capabilities::{Cap, RightSet, SymlinkPolicy, AUTH_FULL};
+use ken_elaborator::capabilities::{Cap, RightSet, SymlinkPolicy, AUTH_FULL_ACCESS};
 use ken_interp::{apply, eval, ConsoleIds, CoproductIds, EvalStore, EvalVal, FSIds, PosixHost};
 use ken_kernel::{Decl, Term};
 
@@ -19,70 +19,70 @@ fn env() -> ken_elaborator::ElabEnv {
         import Capability.System.Resource (ResourceBodyResult, ResourceBodyOk, ResourceBodyErr, ResourceBracketResult, ResourceBracketOk, ResourceBracketBodyError, ResourceBracketReleaseError, ResourceBracketBodyAndReleaseError, resourceMetadata, withResource, release)
         import Capability.Process.Exit (host_pure, host_bind)
         fn px7f_escape_body (resource : Resource ResourceKind.FsHandle)
-          : HostIO AFull (ResourceBodyResult Unit (Resource ResourceKind.FsHandle)) =
-          host_pure AFull (ResourceBodyResult Unit (Resource ResourceKind.FsHandle))
+          : HostIO FullAccess (ResourceBodyResult Unit (Resource ResourceKind.FsHandle)) =
+          host_pure FullAccess (ResourceBodyResult Unit (Resource ResourceKind.FsHandle))
             (ResourceBodyOk Unit (Resource ResourceKind.FsHandle) resource)
 
         fn px7f_metadata_after (outcome : Result ResourceError FileMetadata)
-          : HostIO AFull (ResourceBodyResult ResourceError Unit) =
+          : HostIO FullAccess (ResourceBodyResult ResourceError Unit) =
           match outcome {
-            Err error |-> host_pure AFull (ResourceBodyResult ResourceError Unit)
+            Err error |-> host_pure FullAccess (ResourceBodyResult ResourceError Unit)
               (ResourceBodyErr ResourceError Unit error);
-            Ok metadata |-> host_pure AFull (ResourceBodyResult ResourceError Unit)
+            Ok metadata |-> host_pure FullAccess (ResourceBodyResult ResourceError Unit)
               (ResourceBodyOk ResourceError Unit MkUnit)
           }
 
         proc px7f_metadata_body (resource : Resource ResourceKind.FsHandle)
-          : HostIO AFull (ResourceBodyResult ResourceError Unit) visits [FS] =
-          host_bind AFull (Result ResourceError FileMetadata)
+          : HostIO FullAccess (ResourceBodyResult ResourceError Unit) visits [FS] =
+          host_bind FullAccess (Result ResourceError FileMetadata)
             (ResourceBodyResult ResourceError Unit)
-            (resourceMetadata AFull resource)
+            (resourceMetadata FullAccess resource)
             (\outcome. px7f_metadata_after outcome)
 
         fn px7f_release_after (outcome : Result ResourceError Unit)
-          : HostIO AFull (ResourceBodyResult ResourceError Unit) =
+          : HostIO FullAccess (ResourceBodyResult ResourceError Unit) =
           match outcome {
-            Err error |-> host_pure AFull (ResourceBodyResult ResourceError Unit)
+            Err error |-> host_pure FullAccess (ResourceBodyResult ResourceError Unit)
               (ResourceBodyErr ResourceError Unit error);
-            Ok unit |-> host_pure AFull (ResourceBodyResult ResourceError Unit)
+            Ok unit |-> host_pure FullAccess (ResourceBodyResult ResourceError Unit)
               (ResourceBodyOk ResourceError Unit MkUnit)
           }
 
         proc px7f_early_release_body (resource : Resource ResourceKind.FsHandle)
-          : HostIO AFull (ResourceBodyResult ResourceError Unit) visits [FS] =
-          host_bind AFull (Result ResourceError Unit)
+          : HostIO FullAccess (ResourceBodyResult ResourceError Unit) visits [FS] =
+          host_bind FullAccess (Result ResourceError Unit)
             (ResourceBodyResult ResourceError Unit)
-            (release AFull resource)
+            (release FullAccess resource)
             (\outcome. px7f_release_after outcome)
 
         proc px7f_after_escaped_bracket
           (bracket : ResourceBracketResult Unit (Resource ResourceKind.FsHandle))
-          : HostIO AFull (Result ResourceError FileMetadata) visits [FS] =
+          : HostIO FullAccess (Result ResourceError FileMetadata) visits [FS] =
           match bracket {
-            ResourceBracketOk resource |-> resourceMetadata AFull resource;
-            ResourceBracketBodyError error |-> host_pure AFull (Result ResourceError FileMetadata)
+            ResourceBracketOk resource |-> resourceMetadata FullAccess resource;
+            ResourceBracketBodyError error |-> host_pure FullAccess (Result ResourceError FileMetadata)
               (Err ResourceError FileMetadata ResourceError.MalformedResource);
-            ResourceBracketReleaseError error |-> host_pure AFull (Result ResourceError FileMetadata)
+            ResourceBracketReleaseError error |-> host_pure FullAccess (Result ResourceError FileMetadata)
               (Err ResourceError FileMetadata error);
             ResourceBracketBodyAndReleaseError body_error release_error |->
-              host_pure AFull (Result ResourceError FileMetadata)
+              host_pure FullAccess (Result ResourceError FileMetadata)
                 (Err ResourceError FileMetadata release_error)
           }
 
         proc px7f_after_escaped_outer
           (outcome : Result FileError (ResourceBracketResult Unit (Resource ResourceKind.FsHandle)))
-          : HostIO AFull (Result ResourceError FileMetadata) visits [FS] =
+          : HostIO FullAccess (Result ResourceError FileMetadata) visits [FS] =
           match outcome {
-            Err open_error |-> host_pure AFull (Result ResourceError FileMetadata)
+            Err open_error |-> host_pure FullAccess (Result ResourceError FileMetadata)
               (Err ResourceError FileMetadata ResourceError.MalformedResource);
             Ok bracket |-> px7f_after_escaped_bracket bracket
           }
 
-        proc px7f_escape_then_use (cap : Cap AFull) (path : Bytes)
-          : HostIO AFull (Result ResourceError FileMetadata) visits [FS] =
-          host_bind AFull (Result FileError (ResourceBracketResult Unit (Resource ResourceKind.FsHandle)))
+        proc px7f_escape_then_use (cap : Cap FullAccess) (path : Bytes)
+          : HostIO FullAccess (Result ResourceError FileMetadata) visits [FS] =
+          host_bind FullAccess (Result FileError (ResourceBracketResult Unit (Resource ResourceKind.FsHandle)))
             (Result ResourceError FileMetadata)
-            (withResource AFull Unit (Resource ResourceKind.FsHandle)
+            (withResource FullAccess Unit (Resource ResourceKind.FsHandle)
               cap path ResourceOpenMode.ResourceMetadata px7f_escape_body)
             (\outcome. px7f_after_escaped_outer outcome)
         "#,
@@ -114,7 +114,7 @@ fn with_resource(
     mode: &str,
     body: &str,
 ) -> EvalVal {
-    let cap = PosixHost::new_at(repo_root()).mint_fs_cap(AUTH_FULL);
+    let cap = PosixHost::new_at(repo_root()).mint_fs_cap(AUTH_FULL_ACCESS);
     with_resource_under(env, store, cap, mode, body)
 }
 
@@ -126,7 +126,7 @@ fn with_resource_under(
     body: &str,
 ) -> EvalVal {
     let mut function = eval_global(env, store, "withResource");
-    function = apply(function, ctor(env, store, "AFull"), &env.env, store);
+    function = apply(function, ctor(env, store, "FullAccess"), &env.env, store);
     let unit_type = eval(
         &[],
         &Term::indformer(env.globals["Unit"], vec![]),
@@ -297,7 +297,7 @@ fn metadata_of_a_file_opened_to_read(
     rights: RightSet,
 ) -> EvalVal {
     let cap = PosixHost::new_at(repo_root())
-        .mint_scoped_fs_cap(AUTH_FULL, b"", rights, SymlinkPolicy::NoFollow)
+        .mint_scoped_fs_cap(AUTH_FULL_ACCESS, b"", rights, SymlinkPolicy::NoFollow)
         .expect("the repository root opens");
     let tree = with_resource_under(
         env,
@@ -364,7 +364,7 @@ fn escaped_copy_is_legal_but_every_later_use_is_closed() {
     let env = env();
     let mut store = EvalStore::for_prelude(&env.prelude_env);
     let mut action = eval_global(&env, &mut store, "px7f_escape_then_use");
-    let cap = PosixHost::new_at(repo_root()).mint_fs_cap(AUTH_FULL);
+    let cap = PosixHost::new_at(repo_root()).mint_fs_cap(AUTH_FULL_ACCESS);
     action = apply(action, EvalVal::Cap(cap), &env.env, &mut store);
     action = apply(
         action,

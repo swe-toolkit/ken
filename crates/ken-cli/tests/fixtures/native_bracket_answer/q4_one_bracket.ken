@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 import Capability.Filesystem.Authority (FS, create_directory)
 
@@ -31,46 +31,46 @@ fn yes (n : Int) : R = Ok Bytes Int n
 fn no (s : String) : R = Err Bytes Int (t s)
 
 -- A handle that is open to read refuses the first call, so `copy` takes its error arm.
-proc loop (file : File) (n : Nat) (acc : Int) : HostIO AFull R visits [FS] =
+proc loop (file : File) (n : Nat) (acc : Int) : HostIO FullAccess R visits [FS] =
   match n {
-    Zero ↦ host_pure AFull R (yes acc);
+    Zero ↦ host_pure FullAccess R (yes acc);
     Suc m ↦
       host_bind
-        AFull
+        FullAccess
         M
         R
-        (setLength AFull file (0 : Int))
+        (setLength FullAccess file (0 : Int))
         (λo.
           match o {
-            Err _ ↦ host_pure AFull R (no "m");
+            Err _ ↦ host_pure FullAccess R (no "m");
             Ok _ ↦ loop file m (add_int acc (1 : Int))
           })
   }
 
-proc copy (file : File) (size : Int) : HostIO AFull B visits [FS] =
+proc copy (file : File) (size : Int) : HostIO FullAccess B visits [FS] =
   host_bind
-    AFull
+    FullAccess
     R
     B
     (loop file (Suc (Suc (Suc Zero))) (0 : Int))
     (λc.
       match c {
-        Err e ↦ host_pure AFull B (ResourceBodyOk Bytes Int size);
-        Ok s ↦ host_pure AFull B (ResourceBodyOk Bytes Int s)
+        Err e ↦ host_pure FullAccess B (ResourceBodyOk Bytes Int size);
+        Ok s ↦ host_pure FullAccess B (ResourceBodyOk Bytes Int s)
       })
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       host_bind
-        AFull
+        FullAccess
         (Result FileError BB)
         ExitCode
         (withResource
-          AFull
+          FullAccess
           Bytes
           Int
           cap
@@ -80,8 +80,8 @@ proc main
         (λo.
           match o {
             Ok (ResourceBracketOk v) ↦
-              host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw v));
-            Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (71 : UInt8));
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (72 : UInt8))
+              host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw v));
+            Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (71 : UInt8));
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (72 : UInt8))
           })
   }

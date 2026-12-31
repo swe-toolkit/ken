@@ -1,4 +1,4 @@
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Filesystem.Authority
   (append_file,
@@ -33,15 +33,15 @@ const Done : Type = Result FileError Unit
 
 fn t (text : String) : Bytes = bytes_encode text
 
-fn leave (code : UInt8) : HostIO AFull ExitCode =
-  host_pure AFull ExitCode (ExitCode.Failure code)
+fn leave (code : UInt8) : HostIO FullAccess ExitCode =
+  host_pure FullAccess ExitCode (ExitCode.Failure code)
 
 proc and_then
-      (action : HostIO AFull Done) (code : UInt8) (next : Unit → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (action : HostIO FullAccess Done) (code : UInt8) (next : Unit → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     Done
     ExitCode
     action
@@ -82,41 +82,41 @@ fn is_described (found : FileMetadata) : Bool =
   }
 
 -- The two new entries are removed again, so each was made at its own name.
-proc linked (cap : Cap AFull) : HostIO AFull ExitCode visits [FS] =
+proc linked (cap : Cap FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   and_then
-    (host_fs AFull Done (create_symbolic_link AFull cap (t "nothing") (t "made/link")))
+    (host_fs FullAccess Done (create_symbolic_link FullAccess cap (t "nothing") (t "made/link")))
     (11 : UInt8)
     (λ_.
       and_then
-        (host_fs AFull Done (create_hard_link AFull cap (t "made/moved") (t "made/twin")))
+        (host_fs FullAccess Done (create_hard_link FullAccess cap (t "made/moved") (t "made/twin")))
         (12 : UInt8)
         (λ_.
           and_then
-            (host_fs AFull Done (remove_file AFull cap (t "made/link")))
+            (host_fs FullAccess Done (remove_file FullAccess cap (t "made/link")))
             (13 : UInt8)
             (λ_.
               and_then
-                (host_fs AFull Done (remove_file AFull cap (t "made/twin")))
+                (host_fs FullAccess Done (remove_file FullAccess cap (t "made/twin")))
                 (14 : UInt8)
                 (λ_. cleaned cap))))
 
-proc cleaned (cap : Cap AFull) : HostIO AFull ExitCode visits [FS] =
+proc cleaned (cap : Cap FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   and_then
-    (host_fs AFull Done (remove_file AFull cap (t "made/moved")))
+    (host_fs FullAccess Done (remove_file FullAccess cap (t "made/moved")))
     (8 : UInt8)
     (λ_.
       and_then
-        (host_fs AFull Done (remove_directory AFull cap False (t "made")))
+        (host_fs FullAccess Done (remove_directory FullAccess cap False (t "made")))
         (9 : UInt8)
-        (λ_. host_pure AFull ExitCode ExitCode.Success))
+        (λ_. host_pure FullAccess ExitCode ExitCode.Success))
 
 -- The link points at nothing, so only its own text can be the answer.
-proc link_read (cap : Cap AFull) : HostIO AFull ExitCode visits [FS] =
+proc link_read (cap : Cap FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError Bytes)
     ExitCode
-    (host_fs AFull (Result FileError Bytes) (read_link AFull cap (t "link")))
+    (host_fs FullAccess (Result FileError Bytes) (read_link FullAccess cap (t "link")))
     (λanswer.
       match answer {
         Err _ ↦ leave (10 : UInt8);
@@ -127,12 +127,12 @@ proc link_read (cap : Cap AFull) : HostIO AFull ExitCode visits [FS] =
           }
       })
 
-proc described (cap : Cap AFull) : HostIO AFull ExitCode visits [FS] =
+proc described (cap : Cap FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError FileMetadata)
     ExitCode
-    (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap (t "made/moved")))
+    (host_fs FullAccess (Result FileError FileMetadata) (file_metadata FullAccess cap (t "made/moved")))
     (λanswer.
       match answer {
         Err _ ↦ leave (7 : UInt8);
@@ -143,12 +143,12 @@ proc described (cap : Cap AFull) : HostIO AFull ExitCode visits [FS] =
           }
       })
 
-proc read_back (cap : Cap AFull) : HostIO AFull ExitCode visits [FS] =
+proc read_back (cap : Cap FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError Bytes)
     ExitCode
-    (host_fs AFull (Result FileError Bytes) (read_bytes AFull cap (t "made/moved")))
+    (host_fs FullAccess (Result FileError Bytes) (read_bytes FullAccess cap (t "made/moved")))
     (λanswer.
       match answer {
         Err _ ↦ leave (6 : UInt8);
@@ -160,29 +160,29 @@ proc read_back (cap : Cap AFull) : HostIO AFull ExitCode visits [FS] =
       })
 
 -- The mode goes to the entry `moved` of the folder that the capability is at.
-proc entered (cap : Cap AFull) : HostIO AFull ExitCode visits [FS] =
+proc entered (cap : Cap FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError (ResourceBracketResult Done Done))
     ExitCode
     (withCapabilityAt
-      AFull
+      FullAccess
       Done
       Done
       cap
       (t "made")
       (λinner.
         resource_as_error
-          AFull
+          FullAccess
           Done
-          (host_fs AFull Done (change_mode AFull inner (t "moved") (384 : Int)))))
+          (host_fs FullAccess Done (change_mode FullAccess inner (t "moved") (384 : Int)))))
     (λanswer.
       match answer {
         Err _ ↦ leave (42 : UInt8);
         Ok bracket ↦
           match bracket {
             ResourceBracketBodyError done ↦
-              and_then (host_pure AFull Done done) (43 : UInt8) (λ_. read_back cap);
+              and_then (host_pure FullAccess Done done) (43 : UInt8) (λ_. read_back cap);
             ResourceBracketOk _ ↦ leave (44 : UInt8);
             ResourceBracketReleaseError _ ↦ leave (44 : UInt8);
             ResourceBracketBodyAndReleaseError _ _ ↦ leave (44 : UInt8)
@@ -190,43 +190,43 @@ proc entered (cap : Cap AFull) : HostIO AFull ExitCode visits [FS] =
       })
 
 proc main
-      (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       and_then
-        (host_fs AFull Done (create_directory AFull cap (t "made")))
+        (host_fs FullAccess Done (create_directory FullAccess cap (t "made")))
         (1 : UInt8)
         (λ_.
           and_then
             (host_fs
-              AFull
+              FullAccess
               Done
-              (write_file AFull cap (t "made/file") CreatePolicy.CreateNew (t "one ")))
+              (write_file FullAccess cap (t "made/file") CreatePolicy.CreateNew (t "one ")))
             (2 : UInt8)
             (λ_.
               and_then
-                (host_fs AFull Done (append_file AFull cap (t "made/file") (t "two")))
+                (host_fs FullAccess Done (append_file FullAccess cap (t "made/file") (t "two")))
                 (3 : UInt8)
                 (λ_.
                   and_then
-                    (host_fs AFull Done (change_mode AFull cap (t "made/file") (384 : Int)))
+                    (host_fs FullAccess Done (change_mode FullAccess cap (t "made/file") (384 : Int)))
                     (4 : UInt8)
                     (λ_.
                       and_then
                         (host_fs
-                          AFull
+                          FullAccess
                           Done
-                          (rename_file AFull cap (t "made/file") (t "made/moved")))
+                          (rename_file FullAccess cap (t "made/file") (t "made/moved")))
                         (5 : UInt8)
                         (λ_.
                           and_then
                             (host_fs
-                              AFull
+                              FullAccess
                               Done
                               (set_times
-                                AFull
+                                FullAccess
                                 cap
                                 (t "made/moved")
                                 FileTime.Now
@@ -235,10 +235,10 @@ proc main
                             (λ_.
                               and_then
                                 (host_fs
-                                  AFull
+                                  FullAccess
                                   Done
                                   (change_owner
-                                    AFull
+                                    FullAccess
                                     cap
                                     (t "made/moved")
                                     (None Int)

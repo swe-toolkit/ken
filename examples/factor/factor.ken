@@ -1,4 +1,4 @@
-program capabilities FS APartial, RootExecution Allow
+program capabilities FS ReadOnly, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -16,8 +16,8 @@ import Algorithm.Numeric.Factor (factors)
 -- a string of decimal digits is named on stderr, the later operands are still
 -- factored, and the exit is 1.
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   match input {
     MkProcessInput argv _ _ ↦
@@ -31,7 +31,7 @@ proc main
       }
   }
 
-proc usage : HostIO APartial ExitCode visits [Console] =
+proc usage : HostIO ReadOnly ExitCode visits [Console] =
   complain (t "usage: factor NUMBER...") (ExitCode.Failure 2)
 
 -- An argument of two or more octets that starts with a dash is an option, and
@@ -65,12 +65,12 @@ fn is_option (raw : List UInt8) : Bool =
 -- ones are still factored, and the exit is 1.
 proc factor_each
       (failed : Bool) (operands : List Bytes)
-    : HostIO APartial ExitCode
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   match operands {
     Nil ↦
       host_pure
-        APartial
+        ReadOnly
         ExitCode
         (match failed {
           False ↦ ExitCode.Success;
@@ -147,17 +147,17 @@ fn decimal (n : Nat) : Bytes =
 -- the write: a `HostIO` argument is evaluated where it is passed, which would
 -- factor every later operand before this line is written.
 proc report
-      (text : Bytes) (next : Unit → HostIO APartial ExitCode)
-    : HostIO APartial ExitCode
+      (text : Bytes) (next : Unit → HostIO ReadOnly ExitCode)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout text))
     (λwritten.
       match written {
-        Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+        Err _ ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 3);
         Ok _ ↦ next MkUnit
       })
 
@@ -166,37 +166,37 @@ proc report
 -- the write: a `HostIO` argument is evaluated where it is passed, which would
 -- factor every later operand before this line is written.
 proc warn
-      (message : Bytes) (next : Unit → HostIO APartial ExitCode)
-    : HostIO APartial ExitCode
+      (message : Bytes) (next : Unit → HostIO ReadOnly ExitCode)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
     (λwritten.
       match written {
-        Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+        Err _ ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 3);
         Ok _ ↦ next MkUnit
       })
 
 -- Writes one line to stderr and exits with `code`, or with 3 if the write
 -- fails.
-proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode visits [Console] =
+proc complain (message : Bytes) (code : ExitCode) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
     (λwritten.
       host_pure
-        APartial
+        ReadOnly
         ExitCode
         (match written {
           Err _ ↦ ExitCode.Failure 3;

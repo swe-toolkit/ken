@@ -11,7 +11,7 @@ use crate::resolve::RType;
 use crate::ElabEnv;
 use ken_kernel::{declare_postulate, Decl, Level, Term};
 
-const PREFIX: &str = "data Box = MkBox (Unit ->[Console] HostIO APartial Unit)\n\
+const PREFIX: &str = "data Box = MkBox (Unit ->[Console] HostIO ReadOnly Unit)\n\
     data PBox = MkPBox Unit\n\
     data Tag (a : Type) : Type where { MkTag : PBox -> Tag a }\n";
 

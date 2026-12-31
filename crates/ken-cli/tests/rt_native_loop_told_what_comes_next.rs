@@ -77,7 +77,7 @@ fn assert_always(source: &str, stdout: &str, status: i32) {
     assert_ends(source, [(stdout, status); 3]);
 }
 
-const PRELUDE: &str = r#"program capabilities FS AFull, RootExecution Allow
+const PRELUDE: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -97,43 +97,43 @@ const one : Nat = Suc Zero
 
 const two : Nat = Suc one
 
-const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+const passed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk Unit Unit MkUnit)
 
-proc say (text : String) : HostIO AFull Said visits [Console] =
-  host_console AFull Said (write ConsoleStream.Stdout (bytes_encode text))
+proc say (text : String) : HostIO FullAccess Said visits [Console] =
+  host_console FullAccess Said (write ConsoleStream.Stdout (bytes_encode text))
 
 fn digit (n : Nat) : String =
   match n { Zero ↦ "0\n"; Suc m ↦ match m { Zero ↦ "1\n"; Suc _ ↦ "2\n" } }
 
-fn done_with (code : UInt8) : HostIO AFull ExitCode = host_pure AFull ExitCode (ExitCode.Failure code)
+fn done_with (code : UInt8) : HostIO FullAccess ExitCode = host_pure FullAccess ExitCode (ExitCode.Failure code)
 "#;
 
 /// The bracket's body writes the first of the handles.
 const HELD: &str = "match handles { MkHandles first _ ↦ \
-                    host_bind AFull Said Body (say (digit first)) (λ_. passed) }";
+                    host_bind FullAccess Said Body (say (digit first)) (λ_. passed) }";
 
 /// Opens a bracket and then takes the next turn.
-const TURN_THEN_REST: &str = "host_bind AFull Outcome ExitCode \
-     (withBuffer AFull Unit Unit (8 : Int) (λ_. held handles)) (λ_. turns handles rest next)";
+const TURN_THEN_REST: &str = "host_bind FullAccess Outcome ExitCode \
+     (withBuffer FullAccess Unit Unit (8 : Int) (λ_. held handles)) (λ_. turns handles rest next)";
 
 /// Takes the other turns first and opens the bracket when they are done.
-const REST_THEN_TURN: &str = "host_bind AFull ExitCode ExitCode (turns handles rest next) \
-     (λcode. host_bind AFull Outcome ExitCode \
-     (withBuffer AFull Unit Unit (8 : Int) (λ_. held handles)) (λ_. host_pure AFull ExitCode code))";
+const REST_THEN_TURN: &str = "host_bind FullAccess ExitCode ExitCode (turns handles rest next) \
+     (λcode. host_bind FullAccess Outcome ExitCode \
+     (withBuffer FullAccess Unit Unit (8 : Int) (λ_. held handles)) (λ_. host_pure FullAccess ExitCode code))";
 
 /// `held` is the bracket's body, `turns` the loop, and `rest` runs after "one".
 fn program(held: &str, turns: &str, rest: &str) -> String {
     format!(
         "{PRELUDE}
-proc held (handles : Handles) : HostIO AFull Body visits [Console] =
+proc held (handles : Handles) : HostIO FullAccess Body visits [Console] =
   {held}
 
 {turns}
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {{
-    MkProcessInput arguments _ _ ↦ host_bind AFull Said ExitCode (say \"one\\n\") (λsaid. {rest})
+    MkProcessInput arguments _ _ ↦ host_bind FullAccess Said ExitCode (say \"one\\n\") (λsaid. {rest})
   }}
 "
     )
@@ -142,8 +142,8 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
 /// The loop, which does `turn` while turns are left and then calls `next`.
 fn looping(turn: &str) -> String {
     format!(
-        "proc turns (handles : Handles) (left : Nat) (next : Nat → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode visits [FS, Console] =
+        "proc turns (handles : Handles) (left : Nat) (next : Nat → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match left {{ Zero ↦ next Zero; Suc rest ↦ {turn} }}"
     )
 }
@@ -155,7 +155,7 @@ fn call(first: &str, left: &str, next: &str) -> String {
 
 /// Writes `text` and ends with `code`.
 fn end(text: &str, code: u8) -> String {
-    format!("host_bind AFull Said ExitCode (say \"{text}\\n\") (λ_. done_with ({code} : UInt8))")
+    format!("host_bind FullAccess Said ExitCode (say \"{text}\\n\") (λ_. done_with ({code} : UInt8))")
 }
 
 fn call_a() -> String {
@@ -176,7 +176,7 @@ fn by_outcome(failed: &str, worked: &str) -> String {
     format!("match said {{ Err _ ↦ {failed}; Ok _ ↦ {worked} }}")
 }
 
-const SUCCESS: &str = "host_pure AFull ExitCode ExitCode.Success";
+const SUCCESS: &str = "host_pure FullAccess ExitCode ExitCode.Success";
 
 #[test]
 fn the_arms_of_a_step_pass_different_functions() {
@@ -233,7 +233,7 @@ fn the_second_caller_is_the_next_of_the_first() {
 #[test]
 fn the_second_caller_runs_after_the_first() {
     let rest = format!(
-        "host_bind AFull ExitCode ExitCode ({}) (λ_. {})",
+        "host_bind FullAccess ExitCode ExitCode ({}) (λ_. {})",
         call_a(),
         call_b()
     );
@@ -290,9 +290,9 @@ fn neighbour_whose_other_arm_stops() {
 
 #[test]
 fn neighbour_that_is_no_loop() {
-    let once = "proc turns (handles : Handles) (left : Nat) (next : Nat → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull Outcome ExitCode (withBuffer AFull Unit Unit (8 : Int) (λ_. held handles)) (λ_. next left)";
+    let once = "proc turns (handles : Handles) (left : Nat) (next : Nat → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess Outcome ExitCode (withBuffer FullAccess Unit Unit (8 : Int) (λ_. held handles)) (λ_. next left)";
     let rest = by_argument(&call_a(), &call_b());
     assert_ends(
         &program(HELD, once, &rest),
@@ -302,7 +302,7 @@ fn neighbour_that_is_no_loop() {
 
 #[test]
 fn neighbour_whose_body_takes_a_step_without_a_match() {
-    let held = "host_bind AFull Said Body (say \"body\\n\") (λ_. passed)";
+    let held = "host_bind FullAccess Said Body (say \"body\\n\") (λ_. passed)";
     let rest = by_argument(&call_a(), &call_b());
     assert_ends(
         &program(held, &looping(TURN_THEN_REST), &rest),
@@ -326,9 +326,9 @@ fn neighbour_whose_body_matches_and_takes_no_step() {
 
 #[test]
 fn neighbour_that_is_not_told_what_comes_next() {
-    let turns = "proc turns (handles : Handles) (left : Nat) : HostIO AFull ExitCode visits [FS, Console] =
-  match left { Zero ↦ host_pure AFull ExitCode ExitCode.Success; Suc rest ↦ host_bind AFull Outcome ExitCode
-    (withBuffer AFull Unit Unit (8 : Int) (λ_. held handles)) (λ_. turns handles rest) }";
+    let turns = "proc turns (handles : Handles) (left : Nat) : HostIO FullAccess ExitCode visits [FS, Console] =
+  match left { Zero ↦ host_pure FullAccess ExitCode ExitCode.Success; Suc rest ↦ host_bind FullAccess Outcome ExitCode
+    (withBuffer FullAccess Unit Unit (8 : Int) (λ_. held handles)) (λ_. turns handles rest) }";
     let rest = by_argument(
         "turns (MkHandles Zero Zero) two",
         "turns (MkHandles one Zero) one",

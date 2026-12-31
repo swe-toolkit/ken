@@ -34,7 +34,7 @@ use ken_runtime::boundary_resource_profile::{
 const ROOT: &str = include_str!("fixtures/rt_escape_buffer_then_readat.ken");
 
 /// What opens before the brackets of `BRACKETS`; `brackets` adds them.
-const BRACKETS: &str = r#"program capabilities FS AFull
+const BRACKETS: &str = r#"program capabilities FS FullAccess
 
 import Capability.Console.Text (write)
 
@@ -52,19 +52,19 @@ const Out : Type = Result ResourceError (ResourceBracketResult Int Int)
 
 const Written : Type = Result IOError Unit
 
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match caps { ProgramCaps.MkProgramCaps _ ↦ "#;
 
 /// `count` brackets one after another, then `end` on stdout and exit code 7.
 fn brackets(count: usize) -> String {
-    let end = "(host_bind AFull Written ExitCode (host_console AFull Written \
+    let end = "(host_bind FullAccess Written ExitCode (host_console FullAccess Written \
                (write ConsoleStream.Stdout (bytes_encode \"end\\n\"))) \
-               (λ_. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (7 : Int)))))";
+               (λ_. host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (7 : Int)))))";
     let main = (1..=count).rev().fold(end.to_owned(), |rest, index| {
         format!(
-            "(host_bind AFull Out ExitCode (withBuffer AFull Int Int (8 : Int) \
-             (λ_. host_pure AFull Body (ResourceBodyOk Int Int (1 : Int)))) (λo{index}. {rest}))"
+            "(host_bind FullAccess Out ExitCode (withBuffer FullAccess Int Int (8 : Int) \
+             (λ_. host_pure FullAccess Body (ResourceBodyOk Int Int (1 : Int)))) (λo{index}. {rest}))"
         )
     });
     format!("{BRACKETS}{main} }}\n")

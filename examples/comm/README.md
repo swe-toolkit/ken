@@ -39,7 +39,7 @@ two reads is one record. `FILE1` is read before `FILE2`.
   digits 1, 2 and 3 after a dash.
 - **3:** A console write failed.
 
-The entrypoint declares `program capabilities FS APartial "/"
+The entrypoint declares `program capabilities FS ReadOnly "/"
 FollowWithinScope`, so it can read any file that its user can read and cannot
 write one, and it follows every symbolic link. `RootExecution Allow` lets root
 run it. It uses the interpreter and makes no native parity claim. Standard input

@@ -1,4 +1,4 @@
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 import Capability.Console.Text (print_line)
 
@@ -146,7 +146,7 @@ fn natToDecimal (n : Nat) : String =
 -- main: A(3, 2) = 29 (A(3,4) = 125 needs far more recursive calls at
 -- runtime; A(3,2) is the feasible pinned oracle).
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
-  host_program APartial (print_line (natToDecimal (ack three two)))
+  host_program ReadOnly (print_line (natToDecimal (ack three two)))

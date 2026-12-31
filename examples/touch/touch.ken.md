@@ -54,7 +54,7 @@ without one. It does not give the time "now": that is left to the host, as
 [Which time to set](#which-time-to-set) explains.
 
 ```ken
-program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
+program capabilities FS FullAccess "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -115,18 +115,18 @@ import Data.Time.CivilDate
     utc_from_unix)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Clock] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput argv env _ ↦
           host_bind
-            AFull
+            FullAccess
             Instant
             ExitCode
-            (host_clock AFull Instant wall_now)
+            (host_clock FullAccess Instant wall_now)
             (λnow.
               match read_options
                 (is_some Bytes (environment_value b"POSIXLY_CORRECT" env))
@@ -138,8 +138,8 @@ proc main
   }
 
 proc run_settings
-      (cap : Cap AFull) (zone : Bytes) (settings : Settings)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (zone : Bytes) (settings : Settings)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match settings {
     MkSettings switches sources operands ↦
@@ -147,7 +147,7 @@ proc run_settings
         Err ending ↦ finish_early ending;
         Ok wanted ↦
           host_bind
-            AFull
+            FullAccess
             (Result Ending Times)
             ExitCode
             (times_wanted cap switches wanted)
@@ -164,17 +164,17 @@ proc run_settings
   }
 
 proc touch_all
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (switches : Switches)
       (times : Times)
       (failed : Bool)
       (paths : List Bytes)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match paths {
     Nil ↦
       host_pure
-        AFull
+        FullAccess
         ExitCode
         (match failed {
           True ↦ ExitCode.Failure 1;
@@ -182,7 +182,7 @@ proc touch_all
         });
     Cons path rest ↦
       host_bind
-        AFull
+        FullAccess
         (Option Bytes)
         ExitCode
         (touch cap switches times path)
@@ -191,7 +191,7 @@ proc touch_all
             None ↦ touch_all cap switches times failed rest;
             Some message ↦
               host_bind
-                AFull
+                FullAccess
                 Unit
                 ExitCode
                 (complain message)
@@ -662,29 +662,29 @@ fn in_utc (zone : Bytes) (instant : Instant) : Result Ending Wanted =
 data Times = MkTimes FileTime FileTime
 
 proc times_wanted
-      (cap : Cap AFull) (switches : Switches) (wanted : Wanted)
-    : HostIO AFull (Result Ending Times)
+      (cap : Cap FullAccess) (switches : Switches) (wanted : Wanted)
+    : HostIO FullAccess (Result Ending Times)
     visits [FS] =
   match wanted {
     WantNow ↦
       host_pure
-        AFull
+        FullAccess
         (Result Ending Times)
         (Ok Ending Times (selected switches FileTime.Now FileTime.Now));
     WantTime instant ↦
       host_pure
-        AFull
+        FullAccess
         (Result Ending Times)
         (Ok Ending Times (selected switches (FileTime.At instant) (FileTime.At instant)));
     WantTimesOf name ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError FileMetadata)
         (Result Ending Times)
         (attributes cap (acts_on_entry switches) name)
         (λfound.
           host_pure
-            AFull
+            FullAccess
             (Result Ending Times)
             (match found {
               Err cause ↦ Err Ending Times (no_attributes name cause);
@@ -736,29 +736,32 @@ tool opens the name for metadata, which needs no permission on the file.
 
 ```ken
 proc attributes
-      (cap : Cap AFull) (of_entry : Bool) (name : Bytes)
-    : HostIO AFull (Result IOError FileMetadata)
+      (cap : Cap FullAccess) (of_entry : Bool) (name : Bytes)
+    : HostIO FullAccess (Result IOError FileMetadata)
     visits [FS] =
   match name {
     b"" ↦
-      host_pure AFull (Result IOError FileMetadata) (Err IOError FileMetadata IOError.NotFound);
+      host_pure
+        FullAccess
+        (Result IOError FileMetadata)
+        (Err IOError FileMetadata IOError.NotFound);
     _ ↦ attributes_of cap of_entry name
   }
 
 proc attributes_of
-      (cap : Cap AFull) (of_entry : Bool) (name : Bytes)
-    : HostIO AFull (Result IOError FileMetadata)
+      (cap : Cap FullAccess) (of_entry : Bool) (name : Bytes)
+    : HostIO FullAccess (Result IOError FileMetadata)
     visits [FS] =
   match of_entry {
     True ↦
       host_bind
-        AFull
+        FullAccess
         (Result FileError FileMetadata)
         (Result IOError FileMetadata)
-        (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap name))
+        (host_fs FullAccess (Result FileError FileMetadata) (file_metadata FullAccess cap name))
         (λfound.
           host_pure
-            AFull
+            FullAccess
             (Result IOError FileMetadata)
             (match found {
               Err problem ↦ Err IOError FileMetadata (cause_of problem);
@@ -776,16 +779,16 @@ proc attributes_of
 
 proc describe
       (file : Resource ResourceKind.FsHandle)
-    : HostIO AFull (Result IOError FileMetadata)
+    : HostIO FullAccess (Result IOError FileMetadata)
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError FileMetadata)
     (Result IOError FileMetadata)
-    (resourceMetadata AFull file)
+    (resourceMetadata FullAccess file)
     (λfound.
       host_pure
-        AFull
+        FullAccess
         (Result IOError FileMetadata)
         (match found {
           Ok metadata ↦ Ok IOError FileMetadata metadata;
@@ -802,19 +805,19 @@ proc describe
 -- Opens a file, uses it and closes it. `unopened` is the answer if it does not open.
 proc with_file
       (r : Type)
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (name : Bytes)
       (mode : ResourceOpenMode)
       (unopened : IOError → r)
-      (body : Resource ResourceKind.FsHandle → HostIO AFull r)
-    : HostIO AFull r
+      (body : Resource ResourceKind.FsHandle → HostIO FullAccess r)
+    : HostIO FullAccess r
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError (ResourceBracketResult r r))
     r
     (withResource
-      AFull
+      FullAccess
       r
       r
       cap
@@ -822,14 +825,14 @@ proc with_file
       mode
       (λfile.
         host_bind
-          AFull
+          FullAccess
           r
           (ResourceBodyResult r r)
           (body file)
-          (λvalue. host_pure AFull (ResourceBodyResult r r) (ResourceBodyErr r r value))))
+          (λvalue. host_pure FullAccess (ResourceBodyResult r r) (ResourceBodyErr r r value))))
     (λdone.
       host_pure
-        AFull
+        FullAccess
         r
         (match done {
           Err problem ↦ unopened (cause_of problem);
@@ -1549,28 +1552,31 @@ the path the kernel looks through the link all the same, and so does the tool.
 ```ken
 -- What went wrong, or `None`.
 proc touch
-      (cap : Cap AFull) (switches : Switches) (times : Times) (path : Bytes)
-    : HostIO AFull (Option Bytes)
+      (cap : Cap FullAccess) (switches : Switches) (times : Times) (path : Bytes)
+    : HostIO FullAccess (Option Bytes)
     visits [FS] =
   match path {
     b"-" ↦
-      host_pure AFull (Option Bytes) (Some Bytes b"cannot set the times of standard output");
-    b"" ↦ host_pure AFull (Option Bytes) (no_name switches);
+      host_pure
+        FullAccess
+        (Option Bytes)
+        (Some Bytes b"cannot set the times of standard output");
+    b"" ↦ host_pure FullAccess (Option Bytes) (no_name switches);
     _ ↦
       match switches {
         MkSwitches no_create entry _ _ ↦
           match bool_or no_create entry {
             True ↦
               host_bind
-                AFull
+                FullAccess
                 (Result FileError Unit)
                 (Option Bytes)
                 (host_fs
-                  AFull
+                  FullAccess
                   (Result FileError Unit)
                   (set_both cap (bool_and entry (bool_not (names_directory path))) times path))
                 (λchanged.
-                  host_pure AFull (Option Bytes) (after_change no_create path changed));
+                  host_pure FullAccess (Option Bytes) (after_change no_create path changed));
             False ↦ make_and_set cap times path
           }
       }
@@ -1592,14 +1598,14 @@ fn no_name (switches : Switches) : Option Bytes =
   }
 
 proc set_both
-      (cap : Cap AFull) (entry : Bool) (times : Times) (path : Bytes)
-    : FS AFull (Result FileError Unit)
+      (cap : Cap FullAccess) (entry : Bool) (times : Times) (path : Bytes)
+    : FS FullAccess (Result FileError Unit)
     visits [FS] =
   match times {
     MkTimes accessed modified ↦
       match entry {
-        True ↦ set_entry_times AFull cap path accessed modified;
-        False ↦ set_times AFull cap path accessed modified
+        True ↦ set_entry_times FullAccess cap path accessed modified;
+        False ↦ set_times FullAccess cap path accessed modified
       }
   }
 
@@ -1617,23 +1623,26 @@ fn after_change
   }
 
 proc make_and_set
-      (cap : Cap AFull) (times : Times) (path : Bytes)
-    : HostIO AFull (Option Bytes)
+      (cap : Cap FullAccess) (times : Times) (path : Bytes)
+    : HostIO FullAccess (Option Bytes)
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError Unit)
     (Option Bytes)
-    (host_fs AFull (Result FileError Unit) (writeFile cap path CreatePolicy.CreateOrKeep b""))
+    (host_fs
+      FullAccess
+      (Result FileError Unit)
+      (writeFile cap path CreatePolicy.CreateOrKeep b""))
     (λmade.
       host_bind
-        AFull
+        FullAccess
         (Result FileError Unit)
         (Option Bytes)
-        (host_fs AFull (Result FileError Unit) (set_both cap False times path))
+        (host_fs FullAccess (Result FileError Unit) (set_both cap False times path))
         (λchanged.
           match changed {
-            Ok _ ↦ host_pure AFull (Option Bytes) (None Bytes);
+            Ok _ ↦ host_pure FullAccess (Option Bytes) (None Bytes);
             Err problem ↦ explain cap path made (cause_of problem)
           }))
 ```
@@ -1655,24 +1664,24 @@ host has another reason there, so the tool looks at that directory itself.
 
 ```ken
 proc explain
-      (cap : Cap AFull) (path : Bytes) (made : Result FileError Unit) (unset : IOError)
-    : HostIO AFull (Option Bytes)
+      (cap : Cap FullAccess) (path : Bytes) (made : Result FileError Unit) (unset : IOError)
+    : HostIO FullAccess (Option Bytes)
     visits [FS] =
   match made {
     Err problem ↦
       match ends_in_slash path {
         True ↦
           host_bind
-            AFull
+            FullAccess
             (Result FileError FileMetadata)
             (Option Bytes)
             (host_fs
-              AFull
+              FullAccess
               (Result FileError FileMetadata)
-              (file_metadata AFull cap (bytes_concat (dir_name path) b"/.")))
+              (file_metadata FullAccess cap (bytes_concat (dir_name path) b"/.")))
             (λfound.
               host_pure
-                AFull
+                FullAccess
                 (Option Bytes)
                 (match found {
                   Err unreachable ↦ Some Bytes (not_opened path (cause_of unreachable));
@@ -1680,7 +1689,7 @@ proc explain
                 }));
         False ↦
           host_pure
-            AFull
+            FullAccess
             (Option Bytes)
             (match is_errno 21 (cause_of problem) {
               True ↦ Some Bytes (not_set path unset);
@@ -1694,7 +1703,7 @@ proc explain
         path
         ResourceOpenMode.ResourceWriteExisting
         (λcause. Some Bytes (not_opened path cause))
-        (λ_. host_pure AFull (Option Bytes) (Some Bytes (not_set path unset)))
+        (λ_. host_pure FullAccess (Option Bytes) (Some Bytes (not_set path unset)))
   }
 
 fn is_errno (number : Int) (cause : IOError) : Bool =
@@ -1743,41 +1752,41 @@ These are GNU's codes. A message quotes the name of a file as a shell word, and 
 date or a WORD as GNU quotes an operand.
 
 ```ken
-proc finish_early (ending : Ending) : HostIO AFull ExitCode visits [Console] =
+proc finish_early (ending : Ending) : HostIO FullAccess ExitCode visits [Console] =
   match ending {
     Refusal problem ↦ complain_and_fail problem;
     OwnText text ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError Unit)
         ExitCode
-        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
+        (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
         (λwritten.
           match written {
-            Ok _ ↦ host_pure AFull ExitCode ExitCode.Success;
+            Ok _ ↦ host_pure FullAccess ExitCode ExitCode.Success;
             Err cause ↦ complain_and_fail (bytes_concat b"write error: " (io_error_text cause))
           })
   }
 
-proc complain_and_fail (message : Bytes) : HostIO AFull ExitCode visits [Console] =
+proc complain_and_fail (message : Bytes) : HostIO FullAccess ExitCode visits [Console] =
   host_bind
-    AFull
+    FullAccess
     Unit
     ExitCode
     (complain message)
-    (λ_. host_pure AFull ExitCode (ExitCode.Failure 1))
+    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure 1))
 
 -- The exit code does not depend on whether the message could be written.
-proc complain (message : Bytes) : HostIO AFull Unit visits [Console] =
+proc complain (message : Bytes) : HostIO FullAccess Unit visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     Unit
     (host_console
-      AFull
+      FullAccess
       (Result IOError Unit)
       (write ConsoleStream.Stderr (around b"touch: " message b"\n")))
-    (λ_. host_pure AFull Unit MkUnit)
+    (λ_. host_pure FullAccess Unit MkUnit)
 
 fn file_problem (what : Bytes) (path : Bytes) (cause : IOError) : Bytes =
   bytes_concat what (around (shell_escape_always_bytes path) b": " (io_error_text cause))

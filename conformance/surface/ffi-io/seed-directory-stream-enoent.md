@@ -14,7 +14,7 @@ status errors remain errors.
 
 - promise class: durable host-behavior invariant.
 - spec: §1.14.2.
-- given: In each lane, create a directory under an `FS APartial` with
+- given: In each lane, create a directory under an `FS ReadOnly` with
   `Enumerate` authority. Put 400 regular files with distinct 200-byte ASCII
   names in it. Open it with `withDirectory`; call `readDirectoryBatch` once.
   The program reports that result and waits at a harness gate while its

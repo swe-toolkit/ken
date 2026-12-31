@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 import Capability.Console.Text (read)
 
@@ -11,27 +11,27 @@ import Data.Numeric.Nat.Arithmetic (add)
 -- Reads standard input in blocks of 64 KiB, and drops them. It exits 2 if there
 -- are 2^n blocks or more, where n is the number of arguments.
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [Console] =
   read_blocks (turns (process_arguments input))
 
-proc read_blocks (left : Nat) : HostIO AFull ExitCode visits [Console] =
+proc read_blocks (left : Nat) : HostIO FullAccess ExitCode visits [Console] =
   match left {
-    Zero ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
+    Zero ↦ host_pure FullAccess ExitCode (ExitCode.Failure 2);
     Suc fewer ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError ReadResult)
         ExitCode
         (host_console
-          AFull
+          FullAccess
           (Result IOError ReadResult)
           (read ConsoleStream.Stdin (65536 : Int)))
         (λanswer.
           match answer {
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 1);
-            Ok ReadResult.Eof ↦ host_pure AFull ExitCode ExitCode.Success;
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 1);
+            Ok ReadResult.Eof ↦ host_pure FullAccess ExitCode ExitCode.Success;
             Ok (ReadResult.Chunk _) ↦ read_blocks fewer
           })
   }

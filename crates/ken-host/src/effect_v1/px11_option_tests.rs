@@ -87,13 +87,13 @@ impl Options {
         let mut capabilities = CapabilityTableV1::default();
         let loopback = capabilities.insert(CapabilityGrantV1::mint_root(
             CapabilityTraceIdentity("net:option-loopback".into()),
-            crate::Cap::mint(crate::AUTH_FULL, "FS")
+            crate::Cap::mint(crate::AUTH_FULL_ACCESS, "FS")
                 .with_declared_net_grant(&[crate::NetClassV1::Loopback]),
             &mut revocation,
         ));
         let unix = capabilities.insert(CapabilityGrantV1::mint_root(
             CapabilityTraceIdentity("net:option-unix".into()),
-            crate::Cap::mint(crate::AUTH_FULL, "FS")
+            crate::Cap::mint(crate::AUTH_FULL_ACCESS, "FS")
                 .with_declared_net_grant(&[crate::NetClassV1::Unix]),
             &mut revocation,
         ));

@@ -157,11 +157,11 @@ repeatable design rule.
   no separate kind of declaration) is `spec/50-stdlib/51-lawful-classes.md`.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
-  host_program APartial (print_line "decomposition guide ok")
+  host_program ReadOnly (print_line "decomposition guide ok")
 ```

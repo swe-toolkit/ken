@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 import Capability.Console.Text (write)
 
@@ -18,22 +18,22 @@ const Bracket : Type = Result ResourceError (ResourceBracketResult Unit Unit)
 
 const Said : Type = Result IOError Unit
 
-const Act : Type = HostIO AFull Said
+const Act : Type = HostIO FullAccess Said
 
-const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+const passed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk Unit Unit MkUnit)
 
-const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+const failed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyErr Unit Unit MkUnit)
 
 proc say (text : String) : Act visits [Console] =
-  host_console AFull Said (write ConsoleStream.Stdout (bytes_encode text))
+  host_console FullAccess Said (write ConsoleStream.Stdout (bytes_encode text))
 
-proc ticks (left : Nat) : HostIO AFull Unit visits [Console] =
+proc ticks (left : Nat) : HostIO FullAccess Unit visits [Console] =
   match left {
-    Zero ↦ host_pure AFull Unit MkUnit;
-    Suc rest ↦ host_bind AFull Said Unit (say "t\n") (λ_. ticks rest)
+    Zero ↦ host_pure FullAccess Unit MkUnit;
+    Suc rest ↦ host_bind FullAccess Said Unit (say "t\n") (λ_. ticks rest)
   }
 
-proc once_or_twice (name : Bytes) : HostIO AFull Unit visits [Console] =
+proc once_or_twice (name : Bytes) : HostIO FullAccess Unit visits [Console] =
   match eq_int (bytes_length name) (1 : Int) {
     True ↦ ticks (Suc Zero);
     False ↦ ticks (Suc (Suc Zero))
@@ -53,20 +53,20 @@ fn status (outcome : Bracket) : ExitCode =
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match input {
     MkProcessInput arguments _ _ ↦
       match arguments {
-        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (99 : UInt8));
+        Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure (99 : UInt8));
         Cons name _ ↦
           host_bind
-            AFull
+            FullAccess
             Bracket
             ExitCode
             (withBuffer
-              AFull
+              FullAccess
               Unit
               Unit
               (8 : Int)
@@ -74,11 +74,11 @@ proc main
                 match count
                   (Cons
                     Act
-                    (host_bind AFull Unit Said (once_or_twice name) (λ_.say "after\n"))
+                    (host_bind FullAccess Unit Said (once_or_twice name) (λ_.say "after\n"))
                     (Nil Act)) {
                   Zero ↦ failed;
                   Suc _ ↦ passed
                 }))
-            (λoutcome. host_pure AFull ExitCode (status outcome))
+            (λoutcome. host_pure FullAccess ExitCode (status outcome))
       }
   }

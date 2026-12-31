@@ -109,7 +109,7 @@ fn refused(source: &str, stdout: &str, reason: &str) {
 /// `answer`. It answers `early` where the first step fails, and ends with `end`.
 fn program(definitions: &str, answer: &str, early: &str, next: &str, end: &str) -> String {
     format!(
-        r#"program capabilities FS AFull, RootExecution Allow
+        r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -121,20 +121,20 @@ const Outcome : Type = Result ResourceError (ResourceBracketResult Unit Unit)
 
 const Said : Type = Result IOError Unit
 
-proc say (text : String) : HostIO AFull Said visits [FS, Console] =
-  host_console AFull Said (write ConsoleStream.Stdout (bytes_encode text))
+proc say (text : String) : HostIO FullAccess Said visits [FS, Console] =
+  host_console FullAccess Said (write ConsoleStream.Stdout (bytes_encode text))
 
 {definitions}
 
-proc run : HostIO AFull {answer} visits [FS, Console] =
-  host_bind AFull Said {answer} (say "one\n") (λdone. match done {{
-    Err _ ↦ host_pure AFull {answer} ({early});
-    Ok _ ↦ host_bind AFull Said {answer} (say "two\n") ({next})
+proc run : HostIO FullAccess {answer} visits [FS, Console] =
+  host_bind FullAccess Said {answer} (say "one\n") (λdone. match done {{
+    Err _ ↦ host_pure FullAccess {answer} ({early});
+    Ok _ ↦ host_bind FullAccess Said {answer} (say "two\n") ({next})
   }})
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull {answer} ExitCode run (λanswer. {end})
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess {answer} ExitCode run (λanswer. {end})
 "#
     )
 }
@@ -143,7 +143,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
 /// hands on `next` in place of its parameter `n`.
 fn turns(answer: &str, n: &str, last: &str, step: &str, next: &str) -> String {
     format!(
-        "proc turns (left : Nat) (n : {n}) : HostIO AFull {answer} visits [FS, Console] =\n  \
+        "proc turns (left : Nat) (n : {n}) : HostIO FullAccess {answer} visits [FS, Console] =\n  \
            match left {{ Zero ↦ {last}; Suc rest ↦ {step} (λ_. turns rest {next}) }}\n"
     )
 }
@@ -152,19 +152,19 @@ const TWO: &str = "(Suc (Suc Zero))";
 const SAID: &str = "one\ntwo\nw\nw\n";
 
 /// Ends with 7 where the answer is 5, and with 9 otherwise.
-const IS_FIVE: &str = "host_pure AFull ExitCode (match eq_int answer (5 : Int) \
+const IS_FIVE: &str = "host_pure FullAccess ExitCode (match eq_int answer (5 : Int) \
      { True ↦ ExitCode.Failure (7 : UInt8); False ↦ ExitCode.Failure (9 : UInt8) })";
-const IS_THE_CODE: &str = "host_pure AFull ExitCode (ExitCode.Failure answer)";
+const IS_THE_CODE: &str = "host_pure FullAccess ExitCode (ExitCode.Failure answer)";
 
 fn prints(answer: &str) -> String {
     format!(
-        "host_bind AFull Said ExitCode (host_console AFull Said (write ConsoleStream.Stdout \
-         ({answer}))) (λ_. host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8)))"
+        "host_bind FullAccess Said ExitCode (host_console FullAccess Said (write ConsoleStream.Stdout \
+         ({answer}))) (λ_. host_pure FullAccess ExitCode (ExitCode.Failure (7 : UInt8)))"
     )
 }
 
 fn say(text: &str, answer: &str) -> String {
-    format!("host_bind AFull Said {answer} (say \"{text}\\n\")")
+    format!("host_bind FullAccess Said {answer} (say \"{text}\\n\")")
 }
 
 /// A loop whose parameter `n` starts at 3 and is counted up, and which answers
@@ -188,7 +188,7 @@ fn counts(last: &str) -> String {
 
 #[test]
 fn a_loop_answers_a_uint8() {
-    let last = "host_pure AFull UInt8 (5 : UInt8)";
+    let last = "host_pure FullAccess UInt8 (5 : UInt8)";
     let turns = turns("UInt8", "Unit", last, &say("w", "UInt8"), "n");
     let next = format!("λ_. turns {TWO} MkUnit");
     runs(
@@ -201,12 +201,12 @@ fn a_loop_answers_a_uint8() {
 
 #[test]
 fn a_loop_answers_an_int() {
-    runs(&counts("host_pure AFull Int (5 : Int)"), SAID, 7, 9);
+    runs(&counts("host_pure FullAccess Int (5 : Int)"), SAID, 7, 9);
 }
 
 #[test]
 fn a_loop_answers_a_string() {
-    let last = "host_pure AFull String \"five\\n\"";
+    let last = "host_pure FullAccess String \"five\\n\"";
     let turns = turns("String", "Unit", last, &say("w", "String"), "n");
     let next = format!("λ_. turns {TWO} MkUnit");
     let end = prints("bytes_encode answer");
@@ -220,9 +220,9 @@ fn a_loop_answers_a_string() {
 
 #[test]
 fn a_loop_with_a_bracket_answers_a_uint8() {
-    let bracket = "host_bind AFull Outcome UInt8 (withBuffer AFull Unit Unit (8 : Int) \
-         (λ_. host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)))";
-    let last = "host_pure AFull UInt8 (5 : UInt8)";
+    let bracket = "host_bind FullAccess Outcome UInt8 (withBuffer FullAccess Unit Unit (8 : Int) \
+         (λ_. host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)))";
+    let last = "host_pure FullAccess UInt8 (5 : UInt8)";
     let turns = turns("UInt8", "Unit", last, bracket, "n");
     let next = format!("λ_. turns {TWO} MkUnit");
     runs(
@@ -235,12 +235,12 @@ fn a_loop_with_a_bracket_answers_a_uint8() {
 
 #[test]
 fn a_loop_answers_its_parameter() {
-    runs(&counts("host_pure AFull Int n"), SAID, 7, 9);
+    runs(&counts("host_pure FullAccess Int n"), SAID, 7, 9);
 }
 
 #[test]
 fn a_loop_answers_what_it_computes_from_its_parameter() {
-    let last = "host_pure AFull Int (sub_int (mul_int n (2 : Int)) (5 : Int))";
+    let last = "host_pure FullAccess Int (sub_int (mul_int n (2 : Int)) (5 : Int))";
     runs(&counts(last), SAID, 7, 9);
 }
 
@@ -250,7 +250,7 @@ fn a_loop_answers_the_bytes_it_was_given() {
     let turns = turns(
         "Bytes",
         "Bytes",
-        "host_pure AFull Bytes n",
+        "host_pure FullAccess Bytes n",
         &say("w", "Bytes"),
         next,
     );
@@ -267,7 +267,7 @@ fn a_loop_answers_the_bytes_it_was_given() {
 
 #[test]
 fn a_loop_answers_a_field_of_its_parameter() {
-    let last = "host_pure AFull Int (match n { MkTwo _ b ↦ b })";
+    let last = "host_pure FullAccess Int (match n { MkTwo _ b ↦ b })";
     let turns = turns("Int", "Two", last, &say("w", "Int"), "n");
     let next = format!("λ_. turns {TWO} (MkTwo (2 : Int) (5 : Int))");
     let definitions = format!("data Two = MkTwo Int Int\n\n{turns}");
@@ -281,13 +281,13 @@ fn a_loop_answers_a_field_of_its_parameter() {
 
 /// A computation that says `last` and answers 5.
 const LAST: &str =
-    "(host_bind AFull Said Int (say \"last\\n\") (λ_. host_pure AFull Int (5 : Int)))";
+    "(host_bind FullAccess Said Int (say \"last\\n\") (λ_. host_pure FullAccess Int (5 : Int)))";
 
 /// A variable that is a computation, in the place where the rows above answer
 /// with one that is a number: the loop performs it.
 #[test]
 fn a_loop_ends_with_a_computation_it_was_given() {
-    let turns = turns("Int", "HostIO AFull Int", "n", &say("w", "Int"), "n");
+    let turns = turns("Int", "HostIO FullAccess Int", "n", &say("w", "Int"), "n");
     let next = format!("λ_. turns {TWO} {LAST}");
     let source = program(&turns, "Int", "4 : Int", &next, IS_FIVE);
     runs(&source, "one\ntwo\nw\nw\nlast\n", 7, 9);
@@ -295,8 +295,8 @@ fn a_loop_ends_with_a_computation_it_was_given() {
 
 #[test]
 fn a_loop_ends_with_a_computation_in_two_arms() {
-    let turns = "proc turns (left : Nat) (t : HostIO AFull Int) : HostIO AFull Int visits [FS, Console] =\n  \
-         match left { Zero ↦ t; Suc rest ↦ host_bind AFull Said Int (say \"w\\n\") \
+    let turns = "proc turns (left : Nat) (t : HostIO FullAccess Int) : HostIO FullAccess Int visits [FS, Console] =\n  \
+         match left { Zero ↦ t; Suc rest ↦ host_bind FullAccess Said Int (say \"w\\n\") \
          (λdone. match done { Err _ ↦ t; Ok _ ↦ turns rest t }) }\n";
     let next = format!("λ_. turns {TWO} {LAST}");
     let source = program(turns, "Int", "4 : Int", &next, IS_FIVE);
@@ -305,8 +305,8 @@ fn a_loop_ends_with_a_computation_in_two_arms() {
 
 /// `unbox` takes a computation out of a data value and returns it unperformed.
 /// Its caller would read it as an answer.
-const UNBOX: &str = "data Box = MkBox (HostIO AFull Int)\n\n\
-     proc unbox (left : Nat) (b : Box) : HostIO AFull Int visits [FS, Console] =\n  \
+const UNBOX: &str = "data Box = MkBox (HostIO FullAccess Int)\n\n\
+     proc unbox (left : Nat) (b : Box) : HostIO FullAccess Int visits [FS, Console] =\n  \
        match left { Zero ↦ match b { MkBox t ↦ t }; Suc rest ↦ unbox rest b }\n";
 
 #[track_caller]
@@ -330,11 +330,11 @@ fn refused_a_computation_from_a_data_value() {
 
 #[test]
 fn refused_a_computation_from_a_list() {
-    let nth = "proc nth (left : Nat) (all : List (HostIO AFull Int)) : HostIO AFull Int visits [FS, Console] =\n  \
-         match all { Nil ↦ host_pure AFull Int (9 : Int); \
+    let nth = "proc nth (left : Nat) (all : List (HostIO FullAccess Int)) : HostIO FullAccess Int visits [FS, Console] =\n  \
+         match all { Nil ↦ host_pure FullAccess Int (9 : Int); \
          Cons t others ↦ match left { Zero ↦ t; Suc rest ↦ nth rest others } }\n";
     let two = format!(
-        "(Cons (HostIO AFull Int) {LAST} (Cons (HostIO AFull Int) {LAST} (Nil (HostIO AFull Int))))"
+        "(Cons (HostIO FullAccess Int) {LAST} (Cons (HostIO FullAccess Int) {LAST} (Nil (HostIO FullAccess Int))))"
     );
     refused_as_unperformed(
         nth,
@@ -357,9 +357,9 @@ fn refused_a_computation_from_a_data_value_in_an_arm() {
 #[test]
 fn refused_a_computation_from_a_data_value_inside_a_unit() {
     let outer = format!(
-        "{UNBOX}\nproc outer (left : Nat) (b : Box) : HostIO AFull Int visits [FS, Console] =\n  \
+        "{UNBOX}\nproc outer (left : Nat) (b : Box) : HostIO FullAccess Int visits [FS, Console] =\n  \
          match left {{ Zero ↦ unbox (Suc Zero) b; \
-         Suc rest ↦ host_bind AFull Said Int (say \"m\\n\") (λ_. outer rest b) }}\n"
+         Suc rest ↦ host_bind FullAccess Said Int (say \"m\\n\") (λ_. outer rest b) }}\n"
     );
     let next = format!("λ_. outer {TWO} (MkBox {LAST})");
     refused_as_unperformed(&outer, &next, "one\ntwo\nm\nm\nlast\n", "unbox");
@@ -368,9 +368,9 @@ fn refused_a_computation_from_a_data_value_inside_a_unit() {
 /// A loop that performs two steps and answers with `answer`.
 fn hand(ty: &str, answer: &str) -> String {
     format!(
-        "proc hand (left : Nat) : HostIO AFull ({ty}) visits [FS, Console] =\n  \
-         match left {{ Zero ↦ host_pure AFull ({ty}) {answer}; \
-         Suc rest ↦ host_bind AFull Said ({ty}) (say \"h\\n\") (λ_. hand rest) }}\n"
+        "proc hand (left : Nat) : HostIO FullAccess ({ty}) visits [FS, Console] =\n  \
+         match left {{ Zero ↦ host_pure FullAccess ({ty}) {answer}; \
+         Suc rest ↦ host_bind FullAccess Said ({ty}) (say \"h\\n\") (λ_. hand rest) }}\n"
     )
 }
 
@@ -378,10 +378,10 @@ fn hand(ty: &str, answer: &str) -> String {
 /// returns the variable that holds it.
 #[test]
 fn refused_a_function_that_answers_with_a_computation() {
-    let next = format!("λ_. host_bind AFull (HostIO AFull Int) Int (hand {TWO}) (λt. t)");
+    let next = format!("λ_. host_bind FullAccess (HostIO FullAccess Int) Int (hand {TWO}) (λt. t)");
     refused(
         &program(
-            &hand("HostIO AFull Int", LAST),
+            &hand("HostIO FullAccess Int", LAST),
             "Int",
             "4 : Int",
             &next,
@@ -398,8 +398,8 @@ fn refused_a_function_that_answers_with_a_computation() {
 #[test]
 fn refused_a_variable_that_holds_a_computation() {
     let hand = hand("Box", &format!("(MkBox {LAST})"));
-    let definitions = format!("data Box = MkBox (HostIO AFull Int)\n\n{hand}");
-    let next = format!("λ_. host_bind AFull Box Int (hand {TWO}) (λb. match b {{ MkBox t ↦ t }})");
+    let definitions = format!("data Box = MkBox (HostIO FullAccess Int)\n\n{hand}");
+    let next = format!("λ_. host_bind FullAccess Box Int (hand {TWO}) (λb. match b {{ MkBox t ↦ t }})");
     refused(
         &program(&definitions, "Int", "4 : Int", &next, IS_FIVE),
         "one\ntwo\nh\nh\nlast\n",

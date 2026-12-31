@@ -11,9 +11,9 @@ native parity and trusted-base measurement are not claimed by this seed.
 
 The root-scope rows follow the ruled RT-NET-UNIX-PATH-FS-ROOT-SCOPE AC-0.
 For existing valid Unix addresses, the harness uses a fresh short canonical
-scratch CWD `D` and its spelling `R` as the default `FS AFull` root, keeping
+scratch CWD `D` and its spelling `R` as the default `FS FullAccess` root, keeping
 valid path spellings within 2–107 bytes. For the confinement fixture, use
-canonical CWD `D`, `FS AFull "./jail"`, and
+canonical CWD `D`, `FS FullAccess "./jail"`, and
 `R = canonicalize(D/jail)`, with a pre-created sibling `D/outside`. The
 abstract namespace remains unchanged and is not used in these rows.
 
@@ -71,7 +71,7 @@ abstract namespace remains unchanged and is not used in these rows.
 - given: at the host-operation boundary, submit otherwise well-formed
   `NetListen` and `NetConnect` requests whose decoded Unix address bypasses
   `socket_unix_path`, exercising each invalid path property from the preceding
-  case. Give each request the same `FS AFull` root `R` and `Net Unix` authority.
+  case. Give each request the same `FS FullAccess` root `R` and `Net Unix` authority.
   Pair each with the same operation using the valid absolute address `R/x`.
   Record socket-backend calls.
 - expect: each invalid decoded address returns exactly
@@ -91,11 +91,11 @@ abstract namespace remains unchanged and is not used in these rows.
   the upper edge of `127.0.0.0/8`, under `Loopback` and `Inet`. Use the same
   non-loopback controls `192.0.2.1:4242` and IPv6 `2001:db8::1:4242` under both
   grants; also try the same absolute Unix path `R/class.sock` beneath the
-  supplied `FS AFull` root under `Loopback` and `Unix`. Use a backend spy for
+  supplied `FS FullAccess` root under `Loopback` and `Unix`. Use a backend spy for
   the address-class boundary.
   Separately, test `Net Unix` admission at the same in-root path `R/class.sock`
-  with `FS AFull`, `FS APartial` and `FS ANone`, keeping the path and Net class
-  fixed. `Net AFull` is an invented class
+  with `FS FullAccess`, `FS ReadOnly` and `FS NoAccess`, keeping the path and Net class
+  fixed. `Net FullAccess` is an invented class
   control.
 - expect: for each in-range loopback address, including `127.1.2.3:4243`,
   both listen and connect reach the backend under `Loopback` and `Inet`, with
@@ -105,8 +105,8 @@ abstract namespace remains unchanged and is not used in these rows.
   IP addresses have the same refusal/reachability split. A Unix address
   returns exactly `ResourceHostIO IOError.CapabilityDenied` under `Loopback`,
   with zero backend calls, and reaches the backend under `Unix` with `FS
-  AFull`. `FS APartial` and `FS ANone` with `Net Unix` are refused at
-  admission; `Net AFull` is rejected as an invalid header. No diagnostic
+  FullAccess`. `FS ReadOnly` and `FS NoAccess` with `Net Unix` are refused at
+  admission; `Net FullAccess` is rejected as an invalid header. No diagnostic
   spelling is pinned where §1.13 does not specify one.
 - why: `127.1.2.3` distinguishes the specified `/8` membership from an
   implementation special-cased to `127.0.0.1`. The boundary address is
@@ -180,7 +180,7 @@ abstract namespace remains unchanged and is not used in these rows.
   `NetShutdown` and `NetLocalAddress` on a stream. A test harness revokes the
   originating grant out of band before admission; no Ken-callable revoke term
   is used. Compare with a separately acquired resource of the same kind under
-  the same live Net class and, for Unix, `FS AFull` with its socket path beneath
+  the same live Net class and, for Unix, `FS FullAccess` with its socket path beneath
   root `R`. Keep buffer bounds, rights and resource kind valid. Record guarded
   host-leaf calls and bracket `ResourceRelease` calls.
 - expect: each revoked held-resource operation returns exactly
@@ -204,7 +204,7 @@ abstract namespace remains unchanged and is not used in these rows.
   `NetShutdown` and `NetLocalAddress` on a stream. A test harness revokes the
   originating grant out of band before admission; no Ken-callable revoke term
   is used. Compare with a separately acquired resource of the same kind under
-  the same live Net class and, for Unix, `FS AFull` with its socket path beneath
+  the same live Net class and, for Unix, `FS FullAccess` with its socket path beneath
   root `R`. Keep buffer bounds, rights and resource kind valid. Record guarded
   host-leaf calls and bracket `ResourceRelease` calls.
 - expect: after unification, each revoked held-resource operation returns
@@ -219,7 +219,7 @@ abstract namespace remains unchanged and is not used in these rows.
 The eight AC-1 confinement rows below use fresh runs of the ruled fixture.
 Let canonical CWD be `D`; create real directories `D/jail` and writable
 `D/outside`. Choose `D` so the valid and adversarial pathname spellings are
-2–107 bytes. The host harness supplies `FS AFull` rooted at `./jail`,
+2–107 bytes. The host harness supplies `FS FullAccess` rooted at `./jail`,
 so `R=canonicalize(D/jail)`, and the program declares `Net Unix`. Keep listeners
 at `R/svc.sock` and
 `D/outside/svc.sock` live for the connect and guard rows. Keep
@@ -325,7 +325,7 @@ They do not change AC-2's two outside rows or four guard rows.
 - spec: `33 §3.2.1` and `38 §1.13` Unix acquisition.
 - given: use the AC-1 fixture with `R = D/jail`, a live listener at
   `D/outside/svc.sock`, and `D/jail/link -> ../outside`. The source header
-  declares `FS AFull "./jail" FollowWithinScope, Net Unix`. Connect to
+  declares `FS FullAccess "./jail" FollowWithinScope, Net Unix`. Connect to
   `D/jail/link/svc.sock`.
 - expect: return `ResourceHostIO IOError.CapabilityDenied` before any socket
   syscall; the outside listener receives no connection. In a paired fresh run
@@ -368,7 +368,7 @@ bound.
 - promise class: durable invariant.
 - spec: §1.13 Unix acquisition and FS authority.
 - given: create canonical CWD `D` with `jail/`, set the host root to
-  `FS AFull "./jail"`, and define `R=canonicalize(D/jail)`. Create
+  `FS FullAccess "./jail"`, and define `R=canonicalize(D/jail)`. Create
   `D/alias -> D`; construct `R/svc.sock`, `D/alias/jail/svc.sock`,
   `R/made.sock` and `D/alias/jail/made.sock` with
   `socket_unix_path`; all four constructors succeed.
@@ -417,7 +417,7 @@ bound.
   at most 23 bytes, so the 83-byte leaf keeps the absolute path within 107.
   Construct both addresses with
   `socket_unix_path`, keep both leaves absent, then listen under the same
-  `FS AFull` root and `Net Unix` grant.
+  `FS FullAccess` root and `Net Unix` grant.
 - expect: the 82-byte leaf is accepted and creates a listener. The 83-byte
   leaf returns exactly `ResourceHostIO IOError.InvalidInput`.
 - controls: the two requests use the same operation, root, parent and path
@@ -431,7 +431,7 @@ bound.
 - spec: §1.13 Unix parent errors.
 - given: in a fresh AC-1 fixture, leave `R/parent` absent and request
   `R/parent/made.sock` with `NetListen` and `R/parent/svc.sock` with
-  `NetConnect`, under the same `FS AFull` root and `Net Unix` grant. Construct
+  `NetConnect`, under the same `FS FullAccess` root and `Net Unix` grant. Construct
   both addresses with `socket_unix_path`. In paired fresh runs, make the same
   `R/parent` an existing directory; keep `made.sock` absent and the `svc.sock`
   listener live.
@@ -449,7 +449,7 @@ bound.
 - spec: §1.13 Unix parent errors.
 - given: in a fresh AC-1 fixture, make `R/parent` a regular file and request
   `R/parent/made.sock` with `NetListen` and `R/parent/svc.sock` with
-  `NetConnect`, under the same `FS AFull` root and `Net Unix` grant. Construct
+  `NetConnect`, under the same `FS FullAccess` root and `Net Unix` grant. Construct
   both addresses with `socket_unix_path`. In paired fresh runs, make the same
   `R/parent` a directory; keep `made.sock` absent and the `svc.sock` listener
   live.
@@ -466,7 +466,7 @@ bound.
 - promise class: durable invariant.
 - spec: §1.13 Unix root errors.
 - given: construct `SocketAddress` values for `R/made.sock` and
-  `R/svc.sock` with `socket_unix_path`; mint `FS AFull` for root `R` of mode
+  `R/svc.sock` with `socket_unix_path`; mint `FS FullAccess` for root `R` of mode
   0700 with `Net Unix`, as a user whom permission bits bind. Bind
   `R/svc.sock` and keep its listener descriptor open. In fresh runs, after
   minting the capability, do one of: nothing; set `R` to mode 0311; set `R`
@@ -490,7 +490,7 @@ bound.
 
 - promise class: durable invariant.
 - spec: §1.13 Unix root errors.
-- given: mint `FS AFull` for root `R` of mode 0700 with `Net Unix`, as a user
+- given: mint `FS FullAccess` for root `R` of mode 0700 with `Net Unix`, as a user
   whom permission bits bind. `R` holds directory `d`, which holds directory
   `e`; both have mode 0700. Bind `R/d/svc.sock` and `R/d/e/svc.sock` and keep
   both listener descriptors open. In fresh runs, set `d` to mode 0700, 0311,
@@ -515,7 +515,7 @@ bound.
   explicit FS root and execution-start CWD
   `/`, then connect to `D/svc.sock`. Pair with
   a fresh run using the same address and listener but execution-start CWD
-  `D/sub`; both programs declare `FS AFull` and `Net Unix`.
+  `D/sub`; both programs declare `FS FullAccess` and `Net Unix`.
 - expect: the CWD `/` run connects successfully. The `D/sub` run returns
   exactly `ResourceHostIO IOError.CapabilityDenied` before any socket
   syscall; the live outside listener receives no connection.
@@ -529,7 +529,7 @@ bound.
 - promise class: durable invariant.
 - spec: §1.13.
 - given: for each of IPv4 `127.0.0.1`, IPv6 `::1` and the Unix path
-  `R/exchange.sock` beneath its default `FS AFull` root, listen and connect to
+  `R/exchange.sock` beneath its default `FS FullAccess` root, listen and connect to
   the resulting listener; read the OS-assigned IP port with
   `socket_local_address`. For Unix, compare the returned `SocketAddress`
   with the requested address and use it to connect. Accept through a bracket.

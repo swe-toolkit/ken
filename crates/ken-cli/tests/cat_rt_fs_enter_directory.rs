@@ -26,7 +26,7 @@ const RESOURCE_PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709
 /// A step is four words, `WHO WHAT PATH OTHER`, and prints a line. `outer` is the
 /// capability of the program, and after `after` that of the second bracket. `inner` is
 /// always that of the first bracket. `POLICY` is what the grant does with links.
-const PROGRAM: &str = r#"program capabilities FS AFull POLICY, Net Loopback, Process
+const PROGRAM: &str = r#"program capabilities FS FullAccess POLICY, Net Loopback, Process
 import Capability.Console.Text (write)
 import Capability.Filesystem.Authority
   (FS, change_mode, create_symbolic_link, file_metadata, read_bytes, rename_file, withCapabilityAt,
@@ -43,15 +43,15 @@ import Core.Classes.LawfulClasses (bytes_deceq_eq)
 import Data.Filesystem.Metadata (metadata_kind)
 import Data.Vector.Vector (VCons, VNil)
 
-data Kept = MkKept (Cap AFull) (List Bytes)
+data Kept = MkKept (Cap FullAccess) (List Bytes)
 
-const Answer : Type = HostIO AFull Bytes
+const Answer : Type = HostIO FullAccess Bytes
 
 fn t (text : String) : Bytes = bytes_encode text
 
 fn is (word : Bytes) (name : String) : Bool = bytes_deceq_eq word (t name)
 
-fn say (text : Bytes) : Answer = host_pure AFull Bytes text
+fn say (text : Bytes) : Answer = host_pure FullAccess Bytes text
 
 fn cause_text (cause : IOError) : Bytes =
   match cause {
@@ -100,14 +100,14 @@ fn kind_text (kind : FileKind) : Bytes =
     FileKind.KCharDevice |-> t "other"
   }
 
-proc read_it (cap : Cap AFull) (path : Bytes) : Answer visits [FS] =
-  host_bind AFull (Result FileError Bytes) Bytes
-    (host_fs AFull (Result FileError Bytes) (read_bytes AFull cap path))
+proc read_it (cap : Cap FullAccess) (path : Bytes) : Answer visits [FS] =
+  host_bind FullAccess (Result FileError Bytes) Bytes
+    (host_fs FullAccess (Result FileError Bytes) (read_bytes FullAccess cap path))
     (\answer. say (match answer { Ok text |-> text; Err problem |-> refusal path problem }))
 
-proc kind_of (cap : Cap AFull) (path : Bytes) : Answer visits [FS] =
-  host_bind AFull (Result FileError FileMetadata) Bytes
-    (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap path))
+proc kind_of (cap : Cap FullAccess) (path : Bytes) : Answer visits [FS] =
+  host_bind FullAccess (Result FileError FileMetadata) Bytes
+    (host_fs FullAccess (Result FileError FileMetadata) (file_metadata FullAccess cap path))
     (\answer. say (match answer {
       Ok metadata |-> kind_text (metadata_kind metadata);
       Err problem |-> refusal path problem
@@ -138,59 +138,59 @@ fn bracket_text (bracket : ResourceBracketResult Bytes Bytes) : Bytes =
     ResourceBracketBodyAndReleaseError _ _ |-> t "not released"
   }
 
-proc list_it (cap : Cap AFull) (path : Bytes) : Answer visits [FS] =
-  host_bind AFull (Result FileError (ResourceBracketResult Bytes Bytes)) Bytes
-    (withDirectory AFull Bytes Bytes cap path
-      (\folder. resource_as_error AFull Bytes
-        (host_bind AFull (Result ResourceError DirectoryProgress) Bytes
-          (readDirectoryBatch AFull folder)
+proc list_it (cap : Cap FullAccess) (path : Bytes) : Answer visits [FS] =
+  host_bind FullAccess (Result FileError (ResourceBracketResult Bytes Bytes)) Bytes
+    (withDirectory FullAccess Bytes Bytes cap path
+      (\folder. resource_as_error FullAccess Bytes
+        (host_bind FullAccess (Result ResourceError DirectoryProgress) Bytes
+          (readDirectoryBatch FullAccess folder)
           (\batch. say (batch_text batch)))))
     (\answer. say (match answer {
       Ok bracket |-> bracket_text bracket;
       Err problem |-> refusal path problem
     }))
 
-proc unit_it (path : Bytes) (action : FS AFull (Result FileError Unit)) : Answer visits [FS] =
-  host_bind AFull (Result FileError Unit) Bytes
-    (host_fs AFull (Result FileError Unit) action)
+proc unit_it (path : Bytes) (action : FS FullAccess (Result FileError Unit)) : Answer visits [FS] =
+  host_bind FullAccess (Result FileError Unit) Bytes
+    (host_fs FullAccess (Result FileError Unit) action)
     (\answer. say (done path answer))
 
-proc nice (cap : Cap AFull) : Answer visits [Process] =
-  host_bind AFull (Result ResourceError Unit) Bytes
-    (change_niceness AFull cap (0 : Int))
+proc nice (cap : Cap FullAccess) : Answer visits [Process] =
+  host_bind FullAccess (Result ResourceError Unit) Bytes
+    (change_niceness FullAccess cap (0 : Int))
     (\answer. say (match answer {
       Ok _ |-> t "done";
       Err problem |-> resource_refusal problem
     }))
 
-proc listen (cap : Cap AFull) : Answer visits [Net] =
-  host_bind AFull (Result ResourceError (ResourceBracketResult Bytes Bytes)) Bytes
-    (with_socket_listener AFull Bytes Bytes cap
+proc listen (cap : Cap FullAccess) : Answer visits [Net] =
+  host_bind FullAccess (Result ResourceError (ResourceBracketResult Bytes Bytes)) Bytes
+    (with_socket_listener FullAccess Bytes Bytes cap
       (socket_ipv4
         (VCons UInt8 (Suc (Suc (Suc Zero))) (127 : UInt8)
           (VCons UInt8 (Suc (Suc Zero)) (0 : UInt8)
             (VCons UInt8 (Suc Zero) (0 : UInt8)
               (VCons UInt8 Zero (1 : UInt8) (VNil UInt8)))))
         (0 : UInt16))
-      (\_. resource_as_error AFull Bytes (say (t "done"))))
+      (\_. resource_as_error FullAccess Bytes (say (t "done"))))
     (\answer. say (match answer {
       Ok bracket |-> bracket_text bracket;
       Err problem |-> resource_refusal problem
     }))
 
 -- A bracket inside the bracket. Its capability is used in it and after it.
-proc nest (cap : Cap AFull) (path : Bytes) (name : Bytes) : Answer visits [FS] =
-  host_bind AFull (Result FileError (ResourceBracketResult Kept Kept)) Bytes
-    (withCapabilityAt AFull Kept Kept cap path
-      (\deep. resource_as_error AFull Kept
-        (host_bind AFull Bytes Kept (read_it deep name)
-          (\text. host_pure AFull Kept (MkKept deep (Cons Bytes text (Nil Bytes)))))))
+proc nest (cap : Cap FullAccess) (path : Bytes) (name : Bytes) : Answer visits [FS] =
+  host_bind FullAccess (Result FileError (ResourceBracketResult Kept Kept)) Bytes
+    (withCapabilityAt FullAccess Kept Kept cap path
+      (\deep. resource_as_error FullAccess Kept
+        (host_bind FullAccess Bytes Kept (read_it deep name)
+          (\text. host_pure FullAccess Kept (MkKept deep (Cons Bytes text (Nil Bytes)))))))
     (\answer. match answer {
       Err problem |-> say (refusal path problem);
       Ok bracket |-> match bracket {
         ResourceBracketBodyError kept |-> match kept {
           MkKept deep texts |->
-            host_bind AFull Bytes Bytes (read_it deep name)
+            host_bind FullAccess Bytes Bytes (read_it deep name)
               (\late. say (match texts {
                 Nil |-> t "nothing";
                 Cons text _ |-> bytes_concat text (bytes_concat (t ", then ") late)
@@ -202,7 +202,7 @@ proc nest (cap : Cap AFull) (path : Bytes) (name : Bytes) : Answer visits [FS] =
       }
     })
 
-proc act (cap : Cap AFull) (what : Bytes) (path : Bytes) (other : Bytes)
+proc act (cap : Cap FullAccess) (what : Bytes) (path : Bytes) (other : Bytes)
   : Answer visits [FS, Net, Process] =
   match is what "read" {
     True |-> read_it cap path;
@@ -224,43 +224,43 @@ proc act (cap : Cap AFull) (what : Bytes) (path : Bytes) (other : Bytes)
     }
   }
 
-proc change (cap : Cap AFull) (what : Bytes) (path : Bytes) (other : Bytes)
+proc change (cap : Cap FullAccess) (what : Bytes) (path : Bytes) (other : Bytes)
   : Answer visits [FS] =
   match is what "open_up" {
-    True |-> unit_it path (change_mode AFull cap path (448 : Int));
+    True |-> unit_it path (change_mode FullAccess cap path (448 : Int));
     False |-> match is what "move" {
-      True |-> unit_it path (rename_file AFull cap path other);
+      True |-> unit_it path (rename_file FullAccess cap path other);
       False |-> match is what "link" {
-        True |-> unit_it path (create_symbolic_link AFull cap other path);
-        False |-> unit_it path (write_file AFull cap path CreatePolicy.CreateNew other)
+        True |-> unit_it path (create_symbolic_link FullAccess cap other path);
+        False |-> unit_it path (write_file FullAccess cap path CreatePolicy.CreateNew other)
       }
     }
   }
 
-proc print (text : Bytes) : HostIO AFull (Result IOError Unit) visits [Console] =
-  host_console AFull (Result IOError Unit)
+proc print (text : Bytes) : HostIO FullAccess (Result IOError Unit) visits [Console] =
+  host_console FullAccess (Result IOError Unit)
     (write ConsoleStream.Stdout (bytes_concat text (t "\n")))
 
 -- Up to `after`, whose own four words are left.
-proc steps (outer : Cap AFull) (inner : Cap AFull) (arguments : List Bytes)
-  : HostIO AFull (List Bytes) visits [FS, Net, Process, Console] =
+proc steps (outer : Cap FullAccess) (inner : Cap FullAccess) (arguments : List Bytes)
+  : HostIO FullAccess (List Bytes) visits [FS, Net, Process, Console] =
   match arguments {
-    Nil |-> host_pure AFull (List Bytes) (Nil Bytes);
+    Nil |-> host_pure FullAccess (List Bytes) (Nil Bytes);
     Cons who rest |-> match is who "after" {
-      True |-> host_pure AFull (List Bytes) rest;
+      True |-> host_pure FullAccess (List Bytes) rest;
       False |-> match rest {
-        Nil |-> host_pure AFull (List Bytes) (Nil Bytes);
+        Nil |-> host_pure FullAccess (List Bytes) (Nil Bytes);
         Cons what rest |-> match rest {
-          Nil |-> host_pure AFull (List Bytes) (Nil Bytes);
+          Nil |-> host_pure FullAccess (List Bytes) (Nil Bytes);
           Cons path rest |-> match rest {
-            Nil |-> host_pure AFull (List Bytes) (Nil Bytes);
+            Nil |-> host_pure FullAccess (List Bytes) (Nil Bytes);
             Cons other rest |->
-              host_bind AFull Bytes (List Bytes)
+              host_bind FullAccess Bytes (List Bytes)
                 (match is who "outer" {
                   True |-> act outer what path other;
                   False |-> act inner what path other
                 })
-                (\text. host_bind AFull (Result IOError Unit) (List Bytes) (print text)
+                (\text. host_bind FullAccess (Result IOError Unit) (List Bytes) (print text)
                   (\_. steps outer inner rest))
           }
         }
@@ -268,19 +268,19 @@ proc steps (outer : Cap AFull) (inner : Cap AFull) (arguments : List Bytes)
     }
   }
 
-proc first (cap : Cap AFull) (form : Bytes) (folder : Bytes) (rest : List Bytes)
-  : HostIO AFull (Result FileError (ResourceBracketResult Kept Kept))
+proc first (cap : Cap FullAccess) (form : Bytes) (folder : Bytes) (rest : List Bytes)
+  : HostIO FullAccess (Result FileError (ResourceBracketResult Kept Kept))
   visits [FS, Net, Process, Console] =
   match is form "follow" {
-    True |-> withCapabilityAt AFull Kept Kept cap folder (\inner. body cap inner rest);
-    False |-> withEntryCapabilityAt AFull Kept Kept cap folder (\inner. body cap inner rest)
+    True |-> withCapabilityAt FullAccess Kept Kept cap folder (\inner. body cap inner rest);
+    False |-> withEntryCapabilityAt FullAccess Kept Kept cap folder (\inner. body cap inner rest)
   }
 
-proc body (cap : Cap AFull) (inner : Cap AFull) (rest : List Bytes)
-  : HostIO AFull (ResourceBodyResult Kept Kept) visits [FS, Net, Process, Console] =
-  resource_as_error AFull Kept
-    (host_bind AFull (List Bytes) Kept (steps cap inner rest)
-      (\left. host_pure AFull Kept (MkKept inner left)))
+proc body (cap : Cap FullAccess) (inner : Cap FullAccess) (rest : List Bytes)
+  : HostIO FullAccess (ResourceBodyResult Kept Kept) visits [FS, Net, Process, Console] =
+  resource_as_error FullAccess Kept
+    (host_bind FullAccess (List Bytes) Kept (steps cap inner rest)
+      (\left. host_pure FullAccess Kept (MkKept inner left)))
 
 -- The operation of an error of the bracket is that of reading a folder.
 fn opening_refusal (path : Bytes) (problem : FileError) : Bytes =
@@ -304,47 +304,47 @@ fn opening_refusal (path : Bytes) (problem : FileError) : Bytes =
     }
   }
 
-fn ended (_result : Result IOError Unit) : HostIO AFull ExitCode =
-  host_pure AFull ExitCode ExitCode.Success
+fn ended (_result : Result IOError Unit) : HostIO FullAccess ExitCode =
+  host_pure FullAccess ExitCode ExitCode.Success
 
-proc second (cap : Cap AFull) (folder : Bytes) (kept : Kept)
-  : HostIO AFull ExitCode visits [FS, Net, Process, Console] =
+proc second (cap : Cap FullAccess) (folder : Bytes) (kept : Kept)
+  : HostIO FullAccess ExitCode visits [FS, Net, Process, Console] =
   match kept {
     MkKept inner left |->
-      host_bind AFull (Result FileError (ResourceBracketResult Kept Kept)) ExitCode
-        (withCapabilityAt AFull Kept Kept cap folder (\other. body other inner left))
+      host_bind FullAccess (Result FileError (ResourceBracketResult Kept Kept)) ExitCode
+        (withCapabilityAt FullAccess Kept Kept cap folder (\other. body other inner left))
         (\answer. match answer {
-          Ok _ |-> host_pure AFull ExitCode ExitCode.Success;
+          Ok _ |-> host_pure FullAccess ExitCode ExitCode.Success;
           Err problem |->
-            host_bind AFull (Result IOError Unit) ExitCode
+            host_bind FullAccess (Result IOError Unit) ExitCode
               (print (opening_refusal folder problem)) ended
         })
   }
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Net, Process, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Net, Process, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap |-> match input {
       MkProcessInput argv _ _ |-> match argv {
-        Nil |-> host_pure AFull ExitCode (ExitCode.Failure 2);
+        Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 2);
         Cons form rest |-> match rest {
-          Nil |-> host_pure AFull ExitCode (ExitCode.Failure 2);
+          Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 2);
           Cons folder rest |-> match rest {
-            Nil |-> host_pure AFull ExitCode (ExitCode.Failure 2);
+            Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 2);
             Cons other rest |->
-              host_bind AFull (Result FileError (ResourceBracketResult Kept Kept)) ExitCode
+              host_bind FullAccess (Result FileError (ResourceBracketResult Kept Kept)) ExitCode
                 (first cap form folder rest)
                 (\answer. match answer {
                   Err problem |->
-                    host_bind AFull (Result IOError Unit) ExitCode
+                    host_bind FullAccess (Result IOError Unit) ExitCode
                       (print (opening_refusal folder problem)) ended;
                   Ok bracket |-> match bracket {
                     ResourceBracketBodyError kept |-> second cap other kept;
-                    ResourceBracketOk _ |-> host_pure AFull ExitCode (ExitCode.Failure 3);
+                    ResourceBracketOk _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 3);
                     ResourceBracketReleaseError _ |->
-                      host_pure AFull ExitCode (ExitCode.Failure 3);
+                      host_pure FullAccess ExitCode (ExitCode.Failure 3);
                     ResourceBracketBodyAndReleaseError _ _ |->
-                      host_pure AFull ExitCode (ExitCode.Failure 3)
+                      host_pure FullAccess ExitCode (ExitCode.Failure 3)
                   }
                 })
           }
@@ -778,7 +778,7 @@ fn a_bracket_in_a_bracket_starts_from_its_directory() {
 /// Opens and closes a bracket at `d` as often as the program's one argument is long, times a
 /// hundred. Every body reads a file, and every other one then ends with an error. The exit
 /// code is 0 if exactly the others ended well.
-const MANY: &str = r#"program capabilities FS AFull
+const MANY: &str = r#"program capabilities FS FullAccess
 import Capability.Filesystem.Authority (read_bytes, withCapabilityAt)
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
 import Capability.System.IO (Again, Done, Turn, loop_doublings, repeat_turns)
@@ -811,35 +811,35 @@ fn counted (left : Int) (good : Int)
     }
   }
 
-proc turn (cap : Cap AFull) (count : Count) : HostIO AFull (Turn Count Int) visits [FS] =
+proc turn (cap : Cap FullAccess) (count : Count) : HostIO FullAccess (Turn Count Int) visits [FS] =
   match count {
     MkCount left good |-> match eq_int left (0 : Int) {
-      True |-> host_pure AFull (Turn Count Int) (Done Count Int good);
+      True |-> host_pure FullAccess (Turn Count Int) (Done Count Int good);
       False |->
-        host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) (Turn Count Int)
-          (withCapabilityAt AFull Unit Unit cap (bytes_encode "d")
-            (\inner. host_bind AFull (Result FileError Bytes) (ResourceBodyResult Unit Unit)
-              (host_fs AFull (Result FileError Bytes)
-                (read_bytes AFull inner (bytes_encode "f")))
-              (\read. host_pure AFull (ResourceBodyResult Unit Unit) (ending left read))))
-          (\opened. host_pure AFull (Turn Count Int) (counted left good opened))
+        host_bind FullAccess (Result FileError (ResourceBracketResult Unit Unit)) (Turn Count Int)
+          (withCapabilityAt FullAccess Unit Unit cap (bytes_encode "d")
+            (\inner. host_bind FullAccess (Result FileError Bytes) (ResourceBodyResult Unit Unit)
+              (host_fs FullAccess (Result FileError Bytes)
+                (read_bytes FullAccess inner (bytes_encode "f")))
+              (\read. host_pure FullAccess (ResourceBodyResult Unit Unit) (ending left read))))
+          (\opened. host_pure FullAccess (Turn Count Int) (counted left good opened))
     }
   }
 
 fn good_ones (turn : Turn Count Int) : Int =
   match turn { Done good |-> good; Again _ |-> (0 : Int) }
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap |-> match input {
       MkProcessInput argv _ _ |-> match argv {
-        Nil |-> host_pure AFull ExitCode (ExitCode.Failure 2);
+        Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 2);
         Cons word _ |->
-          host_bind AFull (Turn Count Int) ExitCode
-            (repeat_turns AFull Count Int (turn cap) loop_doublings
+          host_bind FullAccess (Turn Count Int) ExitCode
+            (repeat_turns FullAccess Count Int (turn cap) loop_doublings
               (MkCount (mul_int (bytes_length word) (100 : Int)) (0 : Int)))
-            (\end. host_pure AFull ExitCode
+            (\end. host_pure FullAccess ExitCode
               (match eq_int (good_ones end) (mul_int (bytes_length word) (50 : Int)) {
                 True |-> ExitCode.Success;
                 False |-> ExitCode.Failure 1

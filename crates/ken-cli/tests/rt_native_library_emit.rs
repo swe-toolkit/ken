@@ -1203,13 +1203,13 @@ fn an_export_of_another_shape_is_refused_and_nothing_is_written() {
     // Under the workspace, so that the program finds the catalog.
     let program = source_in(
         tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap(),
-        "program capabilities FS AFull
+        "program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_pure)
 
 pub fn f (n : Int) : Int = n
-proc main (_input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
-  host_pure AFull ExitCode ExitCode.Success
+proc main (_input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
+  host_pure FullAccess ExitCode ExitCode.Success
 ",
     );
     refused_in(program, &["f"], "its source is a program, not a library");

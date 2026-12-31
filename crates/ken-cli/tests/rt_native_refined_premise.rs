@@ -8,7 +8,7 @@
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
 const HEADER: &str = "\
-program capabilities FS APartial
+program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_bind, host_console, host_program_then, host_pure)
 fn Holds (b : Bool) : Prop = Equal Bool b True
@@ -16,13 +16,13 @@ fn Holds (b : Bool) : Prop = Equal Bool b True
 
 /// Prints one `tick` for each `Suc` of `answer`, then `end`.
 const MAIN: &str = "
-proc ticks (n : Nat) : HostIO APartial Unit visits [Console] =
+proc ticks (n : Nat) : HostIO ReadOnly Unit visits [Console] =
   match n {
-    Zero ↦ host_pure APartial Unit MkUnit;
-    Suc m ↦ host_bind APartial Unit Unit (host_console APartial Unit (print_line \"tick\")) (λ_. ticks m)
+    Zero ↦ host_pure ReadOnly Unit MkUnit;
+    Suc m ↦ host_bind ReadOnly Unit Unit (host_console ReadOnly Unit (print_line \"tick\")) (λ_. ticks m)
   }
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial Unit ExitCode (ticks answer) (λ_. host_program_then APartial (print_line \"end\") ExitCode.Success)
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly) : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly Unit ExitCode (ticks answer) (λ_. host_program_then ReadOnly (print_line \"end\") ExitCode.Success)
 ";
 
 /// `small k` and `small (Suc k)` agree by unfolding `small`. `t` is recursive

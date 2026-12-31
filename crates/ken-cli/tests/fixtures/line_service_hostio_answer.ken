@@ -1,33 +1,33 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 import Capability.Console.Text (print_line)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 proc run_actions
-      (actions : List Unit) (next : Unit → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (actions : List Unit) (next : Unit → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [Console] =
   match actions {
     Nil ↦ next MkUnit;
     Cons _ rest ↦
       host_bind
-        AFull
+        FullAccess
         Unit
         ExitCode
-        (host_console AFull Unit (print_line "action"))
+        (host_console FullAccess Unit (print_line "action"))
         (λ_. run_actions rest next)
   }
 
-proc serve_loop (fuel : Nat) : HostIO AFull ExitCode visits [Console] =
+proc serve_loop (fuel : Nat) : HostIO FullAccess ExitCode visits [Console] =
   match fuel {
-    Zero ↦ host_pure AFull ExitCode ExitCode.Success;
+    Zero ↦ host_pure FullAccess ExitCode ExitCode.Success;
     Suc rest ↦ run_actions (Cons Unit MkUnit (Nil Unit)) (λ_. serve_loop rest)
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match input {
     MkProcessInput arguments _ _ ↦

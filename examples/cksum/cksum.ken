@@ -1,4 +1,4 @@
-program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
+program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -23,8 +23,8 @@ import Protocol.Encoding.Varint (from_host)
 -- crc32_update from the register the chunk before left, and crc32_final is
 -- applied once, after the last chunk.
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -107,13 +107,13 @@ fn is_crc32b (value : Bytes) : Bool = bytes_deceq_eq value (t "crc32b")
 -- Files are summed in order. A file that cannot be read is named on stderr,
 -- the later files are still summed, and the exit is 1.
 proc cksum_each
-      (cap : Cap APartial) (failed : Bool) (paths : List Bytes)
-    : HostIO APartial ExitCode
+      (cap : Cap ReadOnly) (failed : Bool) (paths : List Bytes)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match paths {
     Nil ↦
       host_pure
-        APartial
+        ReadOnly
         ExitCode
         (match failed {
           False ↦ ExitCode.Success;
@@ -121,7 +121,7 @@ proc cksum_each
         });
     Cons path rest ↦
       host_bind
-        APartial
+        ReadOnly
         Outcome
         ExitCode
         (sum_file cap path)
@@ -140,15 +140,15 @@ proc cksum_each
 -- Writes `crc size name` to stdout, then runs `next`; exits with 3 if the
 -- write fails.
 proc report
-      (crc : Crc32) (size : Int) (name : Bytes) (next : HostIO APartial ExitCode)
-    : HostIO APartial ExitCode
+      (crc : Crc32) (size : Int) (name : Bytes) (next : HostIO ReadOnly ExitCode)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write
         ConsoleStream.Stdout
@@ -161,7 +161,7 @@ proc report
               (bytes_concat (t " ") (bytes_concat name (t "\n"))))))))
     (λwritten.
       match written {
-        Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+        Err _ ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 3);
         Ok _ ↦ next
       })
 
@@ -171,13 +171,13 @@ data Sum = MkSum Crc32 Int
 -- A summed file holds its finished CRC and its size.
 data Outcome = Summed Crc32 Int | Unreadable | Exceeded
 
-proc sum_file (cap : Cap APartial) (path : Bytes) : HostIO APartial Outcome visits [FS] =
+proc sum_file (cap : Cap ReadOnly) (path : Bytes) : HostIO ReadOnly Outcome visits [FS] =
   host_bind
-    APartial
+    ReadOnly
     (FileFold Sum)
     Outcome
     (foldFile
-      APartial
+      ReadOnly
       Sum
       cap
       path
@@ -185,7 +185,7 @@ proc sum_file (cap : Cap APartial) (path : Bytes) : HostIO APartial Outcome visi
       (λseen octets. fed seen octets))
     (λended.
       host_pure
-        APartial
+        ReadOnly
         Outcome
         (match ended {
           -- The register is finished at the end of the file, once.
@@ -206,37 +206,37 @@ fn fed (seen : Sum) (octets : Bytes) : Sum =
 -- Writes one line to stderr, then runs `next`; exits with 3 if the write
 -- fails.
 proc warn
-      (message : Bytes) (next : HostIO APartial ExitCode)
-    : HostIO APartial ExitCode
+      (message : Bytes) (next : HostIO ReadOnly ExitCode)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
     (λwritten.
       match written {
-        Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+        Err _ ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 3);
         Ok _ ↦ next
       })
 
 -- Writes one line to stderr and exits with `code`, or with 3 if the write
 -- fails.
-proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode visits [Console] =
+proc complain (message : Bytes) (code : ExitCode) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
     (λwritten.
       host_pure
-        APartial
+        ReadOnly
         ExitCode
         (match written {
           Err _ ↦ ExitCode.Failure 3;

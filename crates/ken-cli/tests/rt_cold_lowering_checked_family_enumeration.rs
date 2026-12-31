@@ -14,7 +14,7 @@
 //!
 //! So admissibility is defined differently, and the population is bounded by a
 //! different fact: the source contains exactly ONE declaration bearing the
-//! entry signature `proc <name> (cap : Cap AFull)` -- the shape `main`'s
+//! entry signature `proc <name> (cap : Cap FullAccess)` -- the shape `main`'s
 //! `MkProgramCaps cap |-> <entry> cap` position requires. Every other
 //! declaration takes a resource, a buffer or an outcome, so none is admissible
 //! at that site. One admissible entry and no placeholder to vary means one
@@ -43,58 +43,58 @@
 
 #![cfg(target_os = "linux")]
 
-const CHECKED_FAMILY_SOURCE: &str = r#"program capabilities FS AFull
+const CHECKED_FAMILY_SOURCE: &str = r#"program capabilities FS FullAccess
 import Capability.Process.Exit (host_bind, host_pure)
 import Capability.System.Buffer (BufferHandle, MkBufferWindow)
 import Capability.System.IO (readAt)
 import Capability.System.Resource (ResourceBodyErr, ResourceBodyOk, ResourceBodyResult, ResourceBracketResult, withBuffer, withResource)
 fn rt_branched_body (_buffer : BufferHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) =
-  host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) =
+  host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
 
 proc rt_branched_endpoint_buffer
   (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
-  host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
-    (readAt AFull file (0 : Int) buffer
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
+    (readAt FullAccess file (0 : Int) buffer
       (MkBufferWindow (8 : Int) (4 : Int)))
     (\outcome. match outcome {
-      Err error |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
-      Ok progress |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
+      Err error |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+      Ok progress |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
     })
 
 proc rt_branched_after_buffer
   (outcome : Result ResourceError (ResourceBracketResult Unit Unit))
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
   match outcome {
-    Err error |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
-    Ok bracket |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+    Err error |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+    Ok bracket |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
   }
 
 proc rt_branched_file (file : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
-  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit))
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit))
     (ResourceBodyResult Unit Unit)
-    (withBuffer AFull Unit Unit (8 : Int) (rt_branched_endpoint_buffer file))
+    (withBuffer FullAccess Unit Unit (8 : Int) (rt_branched_endpoint_buffer file))
     (\outcome. rt_branched_after_buffer outcome)
 
 proc rt_branched_done
   (outcome : Result FileError (ResourceBracketResult Unit Unit))
-  : HostIO AFull ExitCode visits [FS] =
+  : HostIO FullAccess ExitCode visits [FS] =
   match outcome {
-    Err error |-> host_pure AFull ExitCode (ExitCode.Failure 71);
-    Ok bracket |-> host_pure AFull ExitCode (ExitCode.Failure 72)
+    Err error |-> host_pure FullAccess ExitCode (ExitCode.Failure 71);
+    Ok bracket |-> host_pure FullAccess ExitCode (ExitCode.Failure 72)
   }
 
-proc rt_branched_stage (cap : Cap AFull)
-  : HostIO AFull ExitCode visits [FS] =
-  host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
-    (withResource AFull Unit Unit cap (bytes_encode "source")
+proc rt_branched_stage (cap : Cap FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
+  host_bind FullAccess (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
+    (withResource FullAccess Unit Unit cap (bytes_encode "source")
       ResourceOpenMode.ResourceRead rt_branched_file)
     (\outcome. rt_branched_done outcome)
 
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap |-> rt_branched_stage cap
   }

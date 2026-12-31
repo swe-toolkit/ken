@@ -1,4 +1,4 @@
-program capabilities FS AFull, Process, RootExecution Allow
+program capabilities FS FullAccess, Process, RootExecution Allow
 
 -- Reads and changes the niceness of the program, as its arguments say, in their
 -- order. The word `read` gives one line with the niceness, or with the error. Every
@@ -88,39 +88,39 @@ fn change_named (word : Bytes) : Int =
       }
   }
 
-proc say (text : Bytes) : HostIO AFull Unit visits [Console] =
+proc say (text : Bytes) : HostIO FullAccess Unit visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     Unit
     (host_console
-      AFull
+      FullAccess
       (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_concat text (t "\n"))))
-    (λ_. host_pure AFull Unit MkUnit)
+    (λ_. host_pure FullAccess Unit MkUnit)
 
-proc read_and_say : HostIO AFull Unit visits [Console, System] =
+proc read_and_say : HostIO FullAccess Unit visits [Console, System] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Int)
     Unit
-    (niceness AFull)
+    (niceness FullAccess)
     (λanswer. say (niceness_text answer))
 
 proc change_and_say
-      (cap : Cap AFull) (change : Int)
-    : HostIO AFull Unit
+      (cap : Cap FullAccess) (change : Int)
+    : HostIO FullAccess Unit
     visits [Console, Process] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Unit)
     Unit
-    (change_niceness AFull cap change)
+    (change_niceness FullAccess cap change)
     (λanswer. say (change_text answer))
 
 proc step
-      (cap : Cap AFull) (word : Bytes)
-    : HostIO AFull Unit
+      (cap : Cap FullAccess) (word : Bytes)
+    : HostIO FullAccess Unit
     visits [Console, Process, System] =
   match is word "read" {
     True ↦ read_and_say;
@@ -128,17 +128,17 @@ proc step
   }
 
 proc steps
-      (cap : Cap AFull) (words : List Bytes)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (words : List Bytes)
+    : HostIO FullAccess ExitCode
     visits [Console, Process, System] =
   match words {
-    Nil ↦ host_pure AFull ExitCode ExitCode.Success;
-    Cons word rest ↦ host_bind AFull Unit ExitCode (step cap word) (λ_. steps cap rest)
+    Nil ↦ host_pure FullAccess ExitCode ExitCode.Success;
+    Cons word rest ↦ host_bind FullAccess Unit ExitCode (step cap word) (λ_. steps cap rest)
   }
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [Console, Process, System] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦

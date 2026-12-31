@@ -28,7 +28,7 @@ fn fixture(name: &str, source: &str) -> PathBuf {
     path
 }
 
-const RUN_FIXTURE: &str = r#"program capabilities FS APartial
+const RUN_FIXTURE: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_program)
 
@@ -47,9 +47,9 @@ fn reparse (t : String) : String =
 
 const huge : Float = mul_float 1.0e308 10.0
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_program APartial (print_line
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_program ReadOnly (print_line
     (join (reparse "0.1") (join (reparse "1e400") (join (reparse "-0")
     (join (reparse " 1") (join (shown (float_to_string 2.5))
     (join (reparse "1e21") (join (reparse "3e-324")
@@ -85,21 +85,21 @@ fn interpreter_runs_both_conversions_end_to_end() {
     );
 }
 
-const NATIVE_FIXTURE: &str = r#"program capabilities FS AFull, RootExecution Allow
+const NATIVE_FIXTURE: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_pure)
 
-fn rendered (x : Float) : HostIO AFull ExitCode =
+fn rendered (x : Float) : HostIO FullAccess ExitCode =
   match float_to_string x {
-    None ↦ host_pure AFull ExitCode (ExitCode.Failure 76);
-    Some _ ↦ host_pure AFull ExitCode ExitCode.Success
+    None ↦ host_pure FullAccess ExitCode (ExitCode.Failure 76);
+    Some _ ↦ host_pure FullAccess ExitCode ExitCode.Success
   }
 
 fn main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode =
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode =
   match string_to_float "2.5" {
-    None ↦ host_pure AFull ExitCode (ExitCode.Failure 75);
+    None ↦ host_pure FullAccess ExitCode (ExitCode.Failure 75);
     Some x ↦ rendered x
   }
 "#;

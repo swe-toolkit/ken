@@ -39,7 +39,7 @@ A program that starts others declares `Process` and all of the file system
 what Ken controls.
 
 ```ken
-program capabilities FS AFull, Process, RootExecution Allow
+program capabilities FS FullAccess, Process, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -98,8 +98,8 @@ import Data.Binary.BytesJoin (bytes_join)
 import Data.Text.OperandQuote (quote_operand_bytes)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [System, FS, Process, Clock, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -162,30 +162,30 @@ it if the message cannot be written.
 
 ```ken
 proc run_with
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (environment : List (Prod Bytes Bytes))
       (added : Int)
       (name : Bytes)
       (arguments : List Bytes)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [System, FS, Process, Clock, Console] =
   host_bind
-    AFull
+    FullAccess
     Bool
     ExitCode
     (may_run_after_change cap added)
     (λmay_run.
       match may_run {
-        False ↦ host_pure AFull ExitCode tool_failed;
+        False ↦ host_pure FullAccess ExitCode tool_failed;
         True ↦
           host_bind
-            AFull
+            FullAccess
             (CommandEnd ChildExit)
             ExitCode
             (run_command cap environment name arguments)
             (λend.
               match end {
-                CommandEnded status ↦ host_pure AFull ExitCode (command_exit_code status);
+                CommandEnded status ↦ host_pure FullAccess ExitCode (command_exit_code status);
                 CommandNotStarted reason ↦
                   stop
                     (not_started_text (quote_operand_bytes name) reason)
@@ -204,26 +204,26 @@ proc run_with
 -- Changes the niceness, and says whether the command is to run. Says why not, or that the
 -- niceness is the old one.
 proc may_run_after_change
-      (cap : Cap AFull) (added : Int)
-    : HostIO AFull Bool
+      (cap : Cap FullAccess) (added : Int)
+    : HostIO FullAccess Bool
     visits [System, Process, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Int)
     Bool
-    (niceness AFull)
+    (niceness FullAccess)
     (λbefore.
       match before {
         Err cause ↦ after_message False (no_niceness cause);
         Ok _ ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError Unit)
             Bool
-            (change_niceness AFull cap added)
+            (change_niceness FullAccess cap added)
             (λchanged.
               match changed {
-                Ok _ ↦ host_pure AFull Bool True;
+                Ok _ ↦ host_pure FullAccess Bool True;
                 Err failure ↦
                   after_message
                     (lacks_permission (resource_io_error failure))
@@ -234,16 +234,19 @@ proc may_run_after_change
       })
 
 -- Writes the message. The answer is `goes_on`, or no if the message cannot be written.
-proc after_message (goes_on : Bool) (message : Bytes) : HostIO AFull Bool visits [Console] =
+proc after_message
+      (goes_on : Bool) (message : Bytes)
+    : HostIO FullAccess Bool
+    visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     Bool
     (put_message message)
     (λwritten.
       match written {
-        Err _ ↦ host_pure AFull Bool False;
-        Ok _ ↦ host_pure AFull Bool goes_on
+        Err _ ↦ host_pure FullAccess Bool False;
+        Ok _ ↦ host_pure FullAccess Bool goes_on
       })
 
 -- By number: operation not permitted, and permission denied.
@@ -271,12 +274,12 @@ fn reason_text (reason : Option IOError) : Bytes =
     Some cause ↦ bytes_concat b": " (io_error_text cause)
   }
 
-proc print_niceness : HostIO AFull ExitCode visits [System, Console] =
+proc print_niceness : HostIO FullAccess ExitCode visits [System, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Int)
     ExitCode
-    (niceness AFull)
+    (niceness FullAccess)
     (λanswer.
       match answer {
         Err cause ↦ stop (no_niceness cause) tool_failed;
@@ -470,38 +473,38 @@ fn parsed_by (parse : String → Result Diagnostic Int) (octets : List UInt8) : 
 ```ken
 const tool_failed : ExitCode = ExitCode.Failure 125
 
-proc put_message (message : Bytes) : HostIO AFull (Result IOError Unit) visits [Console] =
+proc put_message (message : Bytes) : HostIO FullAccess (Result IOError Unit) visits [Console] =
   host_console
-    AFull
+    FullAccess
     (Result IOError Unit)
     (write ConsoleStream.Stderr (bytes_concat b"nice: " (bytes_concat message b"\n")))
 
 -- Ends the run with a message, and with 125 if it cannot be written.
-proc stop (message : Bytes) (code : ExitCode) : HostIO AFull ExitCode visits [Console] =
+proc stop (message : Bytes) (code : ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   host_bind
-    AFull
+    FullAccess
     Bool
     ExitCode
     (after_message True message)
     (λwritten.
       match written {
-        True ↦ host_pure AFull ExitCode code;
-        False ↦ host_pure AFull ExitCode tool_failed
+        True ↦ host_pure FullAccess ExitCode code;
+        False ↦ host_pure FullAccess ExitCode tool_failed
       })
 
-proc print_text (text : Bytes) : HostIO AFull ExitCode visits [Console] =
+proc print_text (text : Bytes) : HostIO FullAccess ExitCode visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
     (λwritten.
       match written {
-        Ok _ ↦ host_pure AFull ExitCode ExitCode.Success;
+        Ok _ ↦ host_pure FullAccess ExitCode ExitCode.Success;
         Err cause ↦ stop (bytes_concat b"write error: " (io_error_text cause)) tool_failed
       })
 
-proc end_early (ending : Ending) : HostIO AFull ExitCode visits [Console] =
+proc end_early (ending : Ending) : HostIO FullAccess ExitCode visits [Console] =
   match ending {
     Refusal problem ↦ stop problem tool_failed;
     RefusalWith code problem ↦ stop problem code;

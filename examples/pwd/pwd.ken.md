@@ -27,7 +27,7 @@ An ARG is ignored, with a warning.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial "/" FollowWithinScope`.
+The program declares `program capabilities FS ReadOnly "/" FollowWithinScope`.
 It uses the file system only to see what `PWD` leads to. `RootExecution Allow`
 lets root run it. The path of the working directory comes with the arguments and
 the environment.
@@ -36,7 +36,7 @@ If `POSIXLY_CORRECT` is in the environment, even empty, `-L` is what happens
 without an option.
 
 ```ken
-program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
+program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -59,8 +59,8 @@ import Core.Classes.LawfulClasses (bool_not, bool_or)
 import Data.Sums.Combinators (is_some)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   let
     env : List (Prod Bytes Bytes) = process_environment input;
@@ -74,13 +74,13 @@ proc main
             match options {
               MkOptions logical ignored ↦
                 host_bind
-                  APartial
+                  ReadOnly
                   Unit
                   ExitCode
                   (warn_if ignored)
                   (λ_.
                     host_bind
-                      APartial
+                      ReadOnly
                       Bytes
                       ExitCode
                       (path_to_print
@@ -212,20 +212,20 @@ fn path_to_look_up (logical : Bool) (pwd : Option Bytes) : Option Bytes =
   }
 
 proc path_to_print
-      (cap : Cap APartial) (pwd : Option Bytes) (directory : Bytes)
-    : HostIO APartial Bytes
+      (cap : Cap ReadOnly) (pwd : Option Bytes) (directory : Bytes)
+    : HostIO ReadOnly Bytes
     visits [FS] =
   match pwd {
-    None ↦ host_pure APartial Bytes directory;
+    None ↦ host_pure ReadOnly Bytes directory;
     Some path ↦
       host_bind
-        APartial
+        ReadOnly
         Bool
         Bytes
         (leads_here cap path)
         (λhere.
           host_pure
-            APartial
+            ReadOnly
             Bytes
             (match here {
               True ↦ path;
@@ -234,24 +234,24 @@ proc path_to_print
   }
 
 -- With `/.` at its end a path names what a link leads to, if that is a directory.
-proc leads_here (cap : Cap APartial) (path : Bytes) : HostIO APartial Bool visits [FS] =
+proc leads_here (cap : Cap ReadOnly) (path : Bytes) : HostIO ReadOnly Bool visits [FS] =
   host_bind
-    APartial
+    ReadOnly
     (Result FileError FileMetadata)
     Bool
     (host_fs
-      APartial
+      ReadOnly
       (Result FileError FileMetadata)
-      (file_metadata APartial cap (bytes_concat path b"/.")))
+      (file_metadata ReadOnly cap (bytes_concat path b"/.")))
     (λthere.
       host_bind
-        APartial
+        ReadOnly
         (Result FileError FileMetadata)
         Bool
-        (host_fs APartial (Result FileError FileMetadata) (file_metadata APartial cap b"."))
+        (host_fs ReadOnly (Result FileError FileMetadata) (file_metadata ReadOnly cap b"."))
         (λhere.
           host_pure
-            APartial
+            ReadOnly
             Bool
             (match there {
               Err _ ↦ False;
@@ -327,48 +327,48 @@ and the report, so the report always has the reason. A message that cannot be
 written is dropped, and the exit is the same.
 
 ```ken
-proc warn_if (ignored : Bool) : HostIO APartial Unit visits [Console] =
+proc warn_if (ignored : Bool) : HostIO ReadOnly Unit visits [Console] =
   match ignored {
-    False ↦ host_pure APartial Unit MkUnit;
+    False ↦ host_pure ReadOnly Unit MkUnit;
     True ↦ say b"ignoring non-option arguments"
   }
 
-proc answer (path : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc answer (path : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_concat path b"\n")))
     (λwritten.
       match write_error_text (after_write written NoneLost) {
-        None ↦ host_pure APartial ExitCode ExitCode.Success;
+        None ↦ host_pure ReadOnly ExitCode ExitCode.Success;
         Some problem ↦ complain problem
       })
 
-proc misuse (problem : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc misuse (problem : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   complain (bytes_concat problem b"\nTry 'pwd --help' for more information.")
 
-proc complain (problem : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc complain (problem : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     Unit
     ExitCode
     (say problem)
-    (λ_. host_pure APartial ExitCode (ExitCode.Failure 1))
+    (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 1))
 
-proc say (text : Bytes) : HostIO APartial Unit visits [Console] =
+proc say (text : Bytes) : HostIO ReadOnly Unit visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     Unit
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stderr (bytes_concat b"pwd: " (bytes_concat text b"\n"))))
-    (λ_. host_pure APartial Unit MkUnit)
+    (λ_. host_pure ReadOnly Unit MkUnit)
 ```
 
 ## Exit codes

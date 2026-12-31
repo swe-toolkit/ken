@@ -22,7 +22,7 @@ CI, publication, or landing is claimed.
   exactly once, with an explicit sticky end marker
 - spec: ABI-S2 directory-stream contract in `spec/30-surface/38-ffi-io.md`
 - given: a runtime fixture creates an unmodified directory beneath a real
-  `Cap APartial` with `Enumerate` authority. It contains 400 regular files
+  `Cap ReadOnly` with `Enumerate` authority. It contains 400 regular files
   with distinct 200-byte ASCII names. A client opens the directory with
   `withDirectory`, calls `readDirectoryBatch` until the first
   `DirectoryProgress.DirectoryEnd`, then calls it once more. The consumer
@@ -59,7 +59,7 @@ CI, publication, or landing is claimed.
   the explicit end variant, not an empty data batch
 - spec: ABI-S2 directory-stream contract in `spec/30-surface/38-ffi-io.md`
 - given: a separate empty directory beneath the same kind of real
-  `Cap APartial` with `Enumerate` authority. The client opens it with
+  `Cap ReadOnly` with `Enumerate` authority. The client opens it with
   `withDirectory` and calls `readDirectoryBatch` twice on the returned handle.
 - measured: the two public `DirectoryProgress` results.
 - claimed: an empty directory produces `DirectoryEnd` immediately, and
@@ -82,7 +82,7 @@ CI, publication, or landing is claimed.
 - spec: ABI-S2 directory acquisition in
   `spec/30-surface/38-ffi-io.md`; I-5 path-resolution and confinement pairs
   in `conformance/security/capabilities/seed-capabilities.md`
-- given: one real runner-minted `Cap AFull` rooted at `dir1/sub`, an
+- given: one real runner-minted `Cap FullAccess` rooted at `dir1/sub`, an
   in-root directory at `dir1/sub/ok`, and an outside sibling directory at
   `dir1/outside`. Make two fresh `withDirectory` calls with the same cap and
   bracket body, changing only the path between `dir1/sub/ok` and

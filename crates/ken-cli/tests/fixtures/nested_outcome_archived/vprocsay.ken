@@ -1,4 +1,4 @@
-program capabilities FS AFull, Process
+program capabilities FS FullAccess, Process
 
 import Capability.Console.Text (write)
 
@@ -17,8 +17,8 @@ import Capability.System.Resource
 
 fn t (text : String) : Bytes = bytes_encode text
 
-proc say (text : Bytes) : HostIO AFull Unit visits [Console] =
-  host_bind AFull (Result IOError Unit) Unit (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_concat text (t "\n")))) (λ_. host_pure AFull Unit MkUnit)
+proc say (text : Bytes) : HostIO FullAccess Unit visits [Console] =
+  host_bind FullAccess (Result IOError Unit) Unit (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (bytes_concat text (t "\n")))) (λ_. host_pure FullAccess Unit MkUnit)
 
 fn tag (outcome : Result ResourceError (ResourceBracketResult Unit Unit)) : Bytes =
   match outcome {
@@ -32,10 +32,10 @@ fn tag (outcome : Result ResourceError (ResourceBracketResult Unit Unit)) : Byte
       }
   }
 
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [Process, Console] =
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [Process, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
-      host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
-        (withChild AFull Unit Unit cap (spawn_plan (bytes_encode "/bin/true") (Cons Bytes (bytes_encode "zero") (Nil Bytes))) (λchild. host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)))
-        (λoutcome. host_bind AFull Unit ExitCode (say (bytes_concat (t "proc bracket ") (tag outcome))) (λ_. host_pure AFull ExitCode ExitCode.Success))
+      host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
+        (withChild FullAccess Unit Unit cap (spawn_plan (bytes_encode "/bin/true") (Cons Bytes (bytes_encode "zero") (Nil Bytes))) (λchild. host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)))
+        (λoutcome. host_bind FullAccess Unit ExitCode (say (bytes_concat (t "proc bracket ") (tag outcome))) (λ_. host_pure FullAccess ExitCode ExitCode.Success))
   }

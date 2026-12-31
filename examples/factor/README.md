@@ -37,7 +37,7 @@ The line format and the parsing are the tool's own definitions.
   octets that starts with `-`. Stderr shows `usage: factor NUMBER...`.
 - **3:** A console write failed.
 
-The entrypoint declares `program capabilities FS APartial`, as the other
+The entrypoint declares `program capabilities FS ReadOnly`, as the other
 example tools do, but reads no file. `RootExecution Allow` lets root run
 it. It uses the interpreter and makes no native parity claim.
 

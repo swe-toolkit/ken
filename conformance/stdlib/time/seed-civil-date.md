@@ -57,7 +57,7 @@ operation.
 
 
 ```ken
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 import Capability.Console.Text (write)
 
@@ -243,18 +243,18 @@ const seed : Bytes =
                             (bytes_concat direct_inverse refuse_century_leap)))))))))))))
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout seed))
+    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout seed))
     (λwritten.
       match written {
-        Ok done ↦ host_pure APartial ExitCode ExitCode.Success;
-        Err reason ↦ host_pure APartial ExitCode (ExitCode.Failure 3)
+        Ok done ↦ host_pure ReadOnly ExitCode ExitCode.Success;
+        Err reason ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 3)
       })
 ```
 

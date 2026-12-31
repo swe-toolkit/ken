@@ -1,4 +1,4 @@
-program capabilities FS AFull, Process, RootExecution Allow
+program capabilities FS FullAccess, Process, RootExecution Allow
 
 import Capability.Process.Child
   (ChildPipe,
@@ -25,16 +25,16 @@ import Capability.System.Resource
     ResourceBracketResult,
     withBuffer)
 
-const failed : HostIO AFull (ResourceBodyResult Unit Unit) =
-  host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+const failed : HostIO FullAccess (ResourceBodyResult Unit Unit) =
+  host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
 
 fn after_wait
       (outcome : Result ResourceError ChildExit)
-    : HostIO AFull (ResourceBodyResult Unit Unit) =
+    : HostIO FullAccess (ResourceBodyResult Unit Unit) =
   match outcome {
     Ok (ChildExit.Exited code) ↦
       match code {
-        0 ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+        0 ↦ host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
         _ ↦ failed
       };
     Ok _ ↦ failed;
@@ -43,15 +43,15 @@ fn after_wait
 
 proc after_close
       (child : Resource ResourceKind.ChildProcess) (outcome : Result ResourceError Unit)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [Process] =
   match outcome {
     Ok _ ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError ChildExit)
         (ResourceBodyResult Unit Unit)
-        (wait_child AFull child)
+        (wait_child FullAccess child)
         (λwaited. after_wait waited);
     Err _ ↦ failed
   }
@@ -62,15 +62,15 @@ proc after_write_1
       (writable : Resource ResourceKind.PipeWrite)
       (child : Resource ResourceKind.ChildProcess)
       (outcome : Result ResourceError WriteProgress)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [Process] =
   match outcome {
     Ok (WriteProgress.Wrote _) ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError WriteProgress)
         (ResourceBodyResult Unit Unit)
-        (write_pipe AFull writable buffer span)
+        (write_pipe FullAccess writable buffer span)
         (λwritten. after_write_2 buffer span writable child written);
     Err _ ↦ failed
   }
@@ -81,15 +81,15 @@ proc after_write_2
       (writable : Resource ResourceKind.PipeWrite)
       (child : Resource ResourceKind.ChildProcess)
       (outcome : Result ResourceError WriteProgress)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [Process] =
   match outcome {
     Ok (WriteProgress.Wrote _) ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError WriteProgress)
         (ResourceBodyResult Unit Unit)
-        (write_pipe AFull writable buffer span)
+        (write_pipe FullAccess writable buffer span)
         (λwritten. after_write_3 buffer span writable child written);
     Err _ ↦ failed
   }
@@ -100,15 +100,15 @@ proc after_write_3
       (writable : Resource ResourceKind.PipeWrite)
       (child : Resource ResourceKind.ChildProcess)
       (outcome : Result ResourceError WriteProgress)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [Process] =
   match outcome {
     Ok (WriteProgress.Wrote _) ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError WriteProgress)
         (ResourceBodyResult Unit Unit)
-        (write_pipe AFull writable buffer span)
+        (write_pipe FullAccess writable buffer span)
         (λwritten. after_write_last writable child written);
     Err _ ↦ failed
   }
@@ -117,15 +117,15 @@ proc after_write_last
       (writable : Resource ResourceKind.PipeWrite)
       (child : Resource ResourceKind.ChildProcess)
       (outcome : Result ResourceError WriteProgress)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [Process] =
   match outcome {
     Ok (WriteProgress.Wrote _) ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError Unit)
         (ResourceBodyResult Unit Unit)
-        (close_pipe_write AFull writable)
+        (close_pipe_write FullAccess writable)
         (λclosed. after_close child closed);
     Err _ ↦ failed
   }
@@ -135,42 +135,42 @@ proc write_to_child
       (child : Resource ResourceKind.ChildProcess)
       (readable : Resource ResourceKind.PipeRead)
       (span : BufferSpan)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [Process] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (Resource ResourceKind.PipeWrite))
     (ResourceBodyResult Unit Unit)
-    (take_stdin AFull child)
+    (take_stdin FullAccess child)
     (λtaken.
       match taken {
         Ok writable ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError WriteProgress)
             (ResourceBodyResult Unit Unit)
-            (write_pipe AFull writable buffer span)
+            (write_pipe FullAccess writable buffer span)
             (λwritten. after_write_last writable child written);
         Err _ ↦ failed
       })
 
 proc read_from_child
       (buffer : BufferHandle) (child : Resource ResourceKind.ChildProcess)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [Process] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (Resource ResourceKind.PipeRead))
     (ResourceBodyResult Unit Unit)
-    (take_stdout AFull child)
+    (take_stdout FullAccess child)
     (λtaken.
       match taken {
         Ok readable ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError ReadProgress)
             (ResourceBodyResult Unit Unit)
-            (read_pipe AFull readable buffer (MkBufferWindow (0 : Int) (7 : Int)))
+            (read_pipe FullAccess readable buffer (MkBufferWindow (0 : Int) (7 : Int)))
             (λread_result.
               match read_result {
                 Ok (ReadProgress.ReadSome span _) ↦ write_to_child buffer child readable span;
@@ -181,15 +181,15 @@ proc read_from_child
       })
 
 proc buffer_body
-      (cap : Cap AFull) (buffer : BufferHandle)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+      (cap : Cap FullAccess) (buffer : BufferHandle)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [FS, Process] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult Unit Unit))
     (ResourceBodyResult Unit Unit)
     (withChild
-      AFull
+      FullAccess
       Unit
       Unit
       cap
@@ -207,26 +207,26 @@ proc buffer_body
     (λoutcome.
       match outcome {
         Ok (ResourceBracketOk _) ↦
-          host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+          host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
         Ok _ ↦ failed;
         Err _ ↦ failed
       })
 
 proc main
-      (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Process] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError (ResourceBracketResult Unit Unit))
         ExitCode
-        (withBuffer AFull Unit Unit (7 : Int) (buffer_body cap))
+        (withBuffer FullAccess Unit Unit (7 : Int) (buffer_body cap))
         (λoutcome.
           match outcome {
-            Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
-            Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure 73);
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 74)
+            Ok (ResourceBracketOk _) ↦ host_pure FullAccess ExitCode ExitCode.Success;
+            Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 73);
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 74)
           })
   }

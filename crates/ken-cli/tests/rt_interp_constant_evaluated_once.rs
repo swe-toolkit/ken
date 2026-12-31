@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 fn program(writes: usize) -> String {
     let count = "Suc (".repeat(writes) + "Zero" + &")".repeat(writes);
     format!(
-        "program capabilities FS APartial
+        "program capabilities FS ReadOnly
 
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
@@ -22,18 +22,18 @@ const large : Nat = mul (mul eight (mul eight eight)) (mul eight eight)
 fn octet (n : Nat) : Bytes =
   match n {{ Zero |-> bytes_encode \"0\"; Suc _ |-> bytes_encode \"+\" }}
 
-proc writes (n : Nat) : HostIO APartial ExitCode visits [Console] =
+proc writes (n : Nat) : HostIO ReadOnly ExitCode visits [Console] =
   match n {{
-    Zero |-> host_pure APartial ExitCode ExitCode.Success;
+    Zero |-> host_pure ReadOnly ExitCode ExitCode.Success;
     Suc m |->
-      host_bind APartial (Result IOError Unit) ExitCode
-        (host_console APartial (Result IOError Unit)
+      host_bind ReadOnly (Result IOError Unit) ExitCode
+        (host_console ReadOnly (Result IOError Unit)
           (write ConsoleStream.Stdout (octet large)))
         (\\_. writes m)
   }}
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   writes ({count})
 "
     )

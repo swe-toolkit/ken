@@ -57,7 +57,7 @@ boundary.
 - promise class: durable type-and-authority invariant.
 - spec: §1.16.6 and `36 §1.4`.
 - given: in a fresh Strict client, import all four timer operations from
-  `Capability.System.Readiness`. Use `ANone`, call Open through
+  `Capability.System.Readiness`. Use `NoAccess`, call Open through
   `with_monotonic_timer`, then Arm with `period = None` and `first` equal to
   the expression below, followed by Disarm and Take on its timer.
 

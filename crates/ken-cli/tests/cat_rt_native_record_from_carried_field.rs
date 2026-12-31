@@ -16,16 +16,16 @@
 use std::path::Path;
 use std::process::Command;
 
-const HEAD: &str = "program capabilities FS AFull, RootExecution Allow\n";
+const HEAD: &str = "program capabilities FS FullAccess, RootExecution Allow\n";
 
 /// Exits with 3 where `answer`, a `Bool` over `arguments`, holds, or else 4.
 fn on_arguments(answer: &str) -> String {
     format!(
         r#"
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   match input {{ MkProcessInput arguments _ _ ↦ match {answer} {{
-    True ↦ host_pure AFull ExitCode (ExitCode.Failure (3 : UInt8));
-    False ↦ host_pure AFull ExitCode (ExitCode.Failure (4 : UInt8))
+    True ↦ host_pure FullAccess ExitCode (ExitCode.Failure (3 : UInt8));
+    False ↦ host_pure FullAccess ExitCode (ExitCode.Failure (4 : UInt8))
   }} }}
 "#
     )
@@ -35,12 +35,12 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull Exit
 fn on_first(answer: &str) -> String {
     format!(
         r#"
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   match input {{ MkProcessInput arguments _ _ ↦ match arguments {{
-    Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (99 : UInt8));
+    Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure (99 : UInt8));
     Cons first _ ↦ match {answer} {{
-      True ↦ host_pure AFull ExitCode (ExitCode.Failure (3 : UInt8));
-      False ↦ host_pure AFull ExitCode (ExitCode.Failure (4 : UInt8))
+      True ↦ host_pure FullAccess ExitCode (ExitCode.Failure (3 : UInt8));
+      False ↦ host_pure FullAccess ExitCode (ExitCode.Failure (4 : UInt8))
     }} }} }}
 "#
     )
@@ -343,15 +343,15 @@ fn held (xs : List Bytes) (b : BufferHandle) (k : Int) : List (Pair BufferHandle
 fn total (ps : List (Pair BufferHandle Int)) (t : Int) : Int =
   match ps { Nil ↦ t; Cons p r ↦ total r (add_int t (pair_snd BufferHandle Int p)) }
 
-fn fail_with (code : UInt8) : HostIO AFull (ResourceBodyResult UInt8 Unit) =
-  host_pure AFull (ResourceBodyResult UInt8 Unit) (ResourceBodyErr UInt8 Unit code)
+fn fail_with (code : UInt8) : HostIO FullAccess (ResourceBodyResult UInt8 Unit) =
+  host_pure FullAccess (ResourceBodyResult UInt8 Unit) (ResourceBodyErr UInt8 Unit code)
 
-proc body (xs : List Bytes) (buffer : BufferHandle) : HostIO AFull (ResourceBodyResult UInt8 Unit) visits [FS] =
+proc body (xs : List Bytes) (buffer : BufferHandle) : HostIO FullAccess (ResourceBodyResult UInt8 Unit) visits [FS] =
   match held xs buffer (2 : Int) {
     Nil ↦ fail_with (11 : UInt8);
     Cons p rest ↦
-      host_bind AFull (Result ResourceError BufferSpan) (ResourceBodyResult UInt8 Unit)
-        (thaw AFull (pair_fst BufferHandle Int p) (total rest (pair_snd BufferHandle Int p)) (bytes_encode "hi"))
+      host_bind FullAccess (Result ResourceError BufferSpan) (ResourceBodyResult UInt8 Unit)
+        (thaw FullAccess (pair_fst BufferHandle Int p) (total rest (pair_snd BufferHandle Int p)) (bytes_encode "hi"))
         (λanswer.
           match answer {
             Err ResourceError.InvalidBounds ↦ fail_with (12 : UInt8);
@@ -360,15 +360,15 @@ proc body (xs : List Bytes) (buffer : BufferHandle) : HostIO AFull (ResourceBody
           })
   }
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   match input { MkProcessInput arguments _ _ ↦
-    host_bind AFull (Result ResourceError (ResourceBracketResult UInt8 Unit)) ExitCode
-      (withBuffer AFull UInt8 Unit (16 : Int) (body arguments))
+    host_bind FullAccess (Result ResourceError (ResourceBracketResult UInt8 Unit)) ExitCode
+      (withBuffer FullAccess UInt8 Unit (16 : Int) (body arguments))
       (λanswer.
         match answer {
-          Ok (ResourceBracketBodyError code) ↦ host_pure AFull ExitCode (ExitCode.Failure code);
-          Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (61 : UInt8));
-          Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (62 : UInt8))
+          Ok (ResourceBracketBodyError code) ↦ host_pure FullAccess ExitCode (ExitCode.Failure code);
+          Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (61 : UInt8));
+          Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (62 : UInt8))
         })
   }
 "#;

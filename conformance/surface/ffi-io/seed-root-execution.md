@@ -10,12 +10,12 @@ that these Markdown cases were executed by the conformance runner.
 - promise class: normative compatibility vector.
 - spec: `spec/30-surface/32-grammar.md` §1.
 - given: Parse these `program` headers:
-  - `program capabilities FS AFull`
-  - `program capabilities FS AFull, RootExecution Allow`
-  - `program capabilities FS AFull, RootExecution Deny`
-  - `program capabilities RootExecution Allow, FS AFull`
+  - `program capabilities FS FullAccess`
+  - `program capabilities FS FullAccess, RootExecution Allow`
+  - `program capabilities FS FullAccess, RootExecution Deny`
+  - `program capabilities RootExecution Allow, FS FullAccess`
   - `program capabilities RootExecution Allow`
-  - `program capabilities FS AFull, RootExecution Allow, RootExecution Allow`
+  - `program capabilities FS FullAccess, RootExecution Allow, RootExecution Allow`
 - expect: the first header is accepted without root allowance; the second is
   accepted with allowance. The third is a syntax error whose diagnostic
   expects `Allow` after `RootExecution`. The fourth and fifth reject with
@@ -25,7 +25,7 @@ that these Markdown cases were executed by the conformance runner.
   `i4d_boundary_header_parser.rs` parses the exact first form but does not
   assert its allowance bit.
   `boundary_keywords_are_reserved_and_four_program_shapes_are_independent`
-  checks the omitted-marker bit with `FS APartial`. The same parser file's
+  checks the omitted-marker bit with `FS ReadOnly`. The same parser file's
   `root_execution_marker_is_checked_header_metadata` parses the exact second
   and third forms, but checks only the `expected 'Allow'` diagnostic
   substring. No existing test found for the fourth, fifth, or sixth forms.
@@ -37,7 +37,7 @@ that these Markdown cases were executed by the conformance runner.
 - promise class: durable invariant.
 - spec: `spec/30-surface/38-ffi-io.md` §1.10.1.
 - given: Keep one checked program and its fixture fixed. Its `main` performs a
-  single read of a known file under its separately declared `FS AFull`
+  single read of a known file under its separately declared `FS FullAccess`
   authority, returns success only when the bytes match, and writes no output
   or files. Run it through interpreter and native startup with each pair:
   effective UID zero / marker omitted; effective UID zero / marker present;
@@ -77,7 +77,7 @@ that these Markdown cases were executed by the conformance runner.
   `spec/30-surface/38-ffi-io.md` §1.10.1.
 - given: Compare the same checked program with and without the marker, keeping
   the `ProgramCaps` type and all capability declarations fixed. Include a
-  program with `FS APartial "./scope"` that attempts to read `../outside`.
+  program with `FS ReadOnly "./scope"` that attempts to read `../outside`.
   Separately invoke a program without the marker as effective UID
   zero while supplying an argument `--allow-root` and environment entry
   `KEN_ALLOW_ROOT_EXECUTION=1`.

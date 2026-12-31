@@ -58,7 +58,7 @@ It touches no file, so it declares no right to any. Nothing it does is dangerous
 as root, and `RootExecution Allow` lets root run it.
 
 ```ken
-program capabilities FS ANone, RootExecution Allow
+program capabilities FS NoAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_bind, host_pure)
 
@@ -117,18 +117,18 @@ import Data.Binary.BytesJoin (bytes_join)
 import Data.Collections.Derived (list_append, reverse)
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps ANone)
-    : HostIO ANone ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps NoAccess)
+    : HostIO NoAccess ExitCode
     visits [System, Console] =
   match input {
     MkProcessInput argv env _ ↦
       match read_arguments LongKind Settings b"id" long_names
         (first_operand_ends env)
         settings_after no_settings argv {
-        Err ending ↦ finish_early ANone b"id" ending;
+        Err ending ↦ finish_early NoAccess b"id" ending;
         Ok settings ↦
           match plan_of settings {
-            Err ending ↦ finish_early ANone b"id" ending;
+            Err ending ↦ finish_early NoAccess b"id" ending;
             Ok plan ↦
               match plan {
                 MkPlan manner users ↦
@@ -333,11 +333,11 @@ answered that there is none.
 ```ken
 data Found = FoundUser UserAccount | NotFound Bytes
 
-proc find_user (operand : Bytes) : HostIO ANone Found visits [System] =
+proc find_user (operand : Bytes) : HostIO NoAccess Found visits [System] =
   match bytes_to_list operand {
     Nil ↦
       host_pure
-        ANone
+        NoAccess
         Found
         (NotFound (bytes_concat (no_such_user operand) b": No such file or directory"));
     Cons first _ ↦
@@ -345,39 +345,39 @@ proc find_user (operand : Bytes) : HostIO ANone Found visits [System] =
         43 ↦ find_by_number operand;
         _ ↦
           host_bind
-            ANone
+            NoAccess
             (Result Bytes (Option UserAccount))
             Found
-            (user_named ANone operand)
+            (user_named NoAccess operand)
             (λanswer.
               match answer {
-                Err problem ↦ host_pure ANone Found (NotFound problem);
+                Err problem ↦ host_pure NoAccess Found (NotFound problem);
                 Ok found ↦
                   match found {
-                    Some user ↦ host_pure ANone Found (FoundUser user);
+                    Some user ↦ host_pure NoAccess Found (FoundUser user);
                     None ↦ find_by_number operand
                   }
               })
       }
   }
 
-proc find_by_number (operand : Bytes) : HostIO ANone Found visits [System] =
+proc find_by_number (operand : Bytes) : HostIO NoAccess Found visits [System] =
   match number_in (bytes_to_list operand) {
-    NoNumber ↦ host_pure ANone Found (NotFound (no_such_user operand));
+    NoNumber ↦ host_pure NoAccess Found (NotFound (no_such_user operand));
     TooLong ↦
       host_pure
-        ANone
+        NoAccess
         Found
         (NotFound (bytes_concat (no_such_user operand) b": Numerical result out of range"));
     Number number ↦
       host_bind
-        ANone
+        NoAccess
         (Result IOError (Option UserAccount))
         Found
-        (user_by_number ANone number)
+        (user_by_number NoAccess number)
         (λanswer.
           host_pure
-            ANone
+            NoAccess
             Found
             (match user_or_problem operand answer {
               Err problem ↦ NotFound problem;
@@ -401,13 +401,13 @@ A user who cannot be found does not stop the others.
 ```ken
 proc of_users
       (manner : Manner) (operands : List Bytes) (report : Report)
-    : HostIO ANone ExitCode
+    : HostIO NoAccess ExitCode
     visits [System, Console] =
   match operands {
-    Nil ↦ finish ANone b"id" report;
+    Nil ↦ finish NoAccess b"id" report;
     Cons operand rest ↦
       host_bind
-        ANone
+        NoAccess
         Report
         ExitCode
         (of_user manner operand report)
@@ -416,30 +416,30 @@ proc of_users
 
 proc of_user
       (manner : Manner) (operand : Bytes) (report : Report)
-    : HostIO ANone Report
+    : HostIO NoAccess Report
     visits [System, Console] =
   host_bind
-    ANone
+    NoAccess
     Found
     Report
     (find_user operand)
     (λfound.
       match found {
-        NotFound problem ↦ complain ANone b"id" problem report;
+        NotFound problem ↦ complain NoAccess b"id" problem report;
         FoundUser user ↦
           match needs_groups manner {
-            False ↦ put_line ANone b"id" (line_of manner (subject_of user (Nil Int))) report;
+            False ↦ put_line NoAccess b"id" (line_of manner (subject_of user (Nil Int))) report;
             True ↦
               host_bind
-                ANone
+                NoAccess
                 (Result Bytes (List Int))
                 Report
-                (groups_of_user ANone operand user)
+                (groups_of_user NoAccess operand user)
                 (λanswer.
                   match answer {
-                    Err problem ↦ complain ANone b"id" problem report;
+                    Err problem ↦ complain NoAccess b"id" problem report;
                     Ok groups ↦
-                      put_line ANone b"id" (line_of manner (subject_of user groups)) report
+                      put_line NoAccess b"id" (line_of manner (subject_of user groups)) report
                   })
           }
       })
@@ -464,22 +464,22 @@ fn subject_of (user : UserAccount) (groups : List Int) : Subject =
 One call gives all numbers of the process.
 
 ```ken
-proc of_process (manner : Manner) : HostIO ANone ExitCode visits [System, Console] =
+proc of_process (manner : Manner) : HostIO NoAccess ExitCode visits [System, Console] =
   host_bind
-    ANone
+    NoAccess
     (Result Bytes ProcessIdentity)
     ExitCode
-    (this_process ANone)
+    (this_process NoAccess)
     (λanswer.
       match answer {
-        Err problem ↦ stop ANone b"id" problem;
+        Err problem ↦ stop NoAccess b"id" problem;
         Ok identity ↦
           host_bind
-            ANone
+            NoAccess
             Report
             ExitCode
-            (put_line ANone b"id" (line_of manner (subject_of_process identity)) no_report)
-            (finish ANone b"id")
+            (put_line NoAccess b"id" (line_of manner (subject_of_process identity)) no_report)
+            (finish NoAccess b"id")
       })
 
 fn subject_of_process (identity : ProcessIdentity) : Subject =

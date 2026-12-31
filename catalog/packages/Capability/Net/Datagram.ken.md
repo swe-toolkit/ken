@@ -61,7 +61,7 @@ Construct an address with `socket_ipv4`, `socket_ipv6` or `socket_unix_path`,
 then bind it with `with_datagram_socket`. Bind is the only acquisition, so
 every datagram socket is bound; the bracket settles it when the body returns.
 A Unix bind must lie beneath the capability's FS root and also needs FS
-`AFull`; a refused bind leaves no inode, and release does not unlink the
+`FullAccess`; a refused bind leaves no inode, and release does not unlink the
 pathname. Use `datagram_local_address` on a socket bound to port zero to learn
 the assigned port.
 

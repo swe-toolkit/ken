@@ -26,13 +26,13 @@ and writes the result.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+The program declares `program capabilities FS ReadOnly "/" FollowWithinScope`:
 it can read any file that its user can read and cannot write one, and it follows
 every symbolic link. `RootExecution Allow` lets root run it. `main` reads the
 options, then expands the file.
 
 ```ken
-program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
+program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -74,8 +74,8 @@ import Data.Text.Expand (ExpandState, MkExpandStep, expand_start, expand_step)
 import Data.Text.ShellEscape (shell_escape_bytes)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -293,15 +293,15 @@ data Outcome = Printed | Unreadable Bytes | WriteFailed IOError
 const chunk_capacity : Int = 4096
 
 proc expand_file
-      (cap : Cap APartial) (initial : Bool) (size : Nat) (path : Bytes)
-    : HostIO APartial ExitCode
+      (cap : Cap ReadOnly) (initial : Bool) (size : Nat) (path : Bytes)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result FileError (ResourceBracketResult Outcome Outcome))
     ExitCode
     (withResource
-      APartial
+      ReadOnly
       Outcome
       Outcome
       cap
@@ -318,24 +318,24 @@ proc expand_file
 -- body gives its `Outcome` as its error, and a failed write is not forgotten.
 proc expand_open
       (initial : Bool) (size : Nat) (file : Resource ResourceKind.FsHandle)
-    : HostIO APartial (ResourceBodyResult Outcome Outcome)
+    : HostIO ReadOnly (ResourceBodyResult Outcome Outcome)
     visits [FS, Console] =
   resource_as_error
-    APartial
+    ReadOnly
     Outcome
     (host_bind
-      APartial
+      ReadOnly
       (Result ResourceError (ResourceBracketResult Outcome Outcome))
       Outcome
       (withBuffer
-        APartial
+        ReadOnly
         Outcome
         Outcome
         chunk_capacity
-        (λbuffer. resource_as_error APartial Outcome (expand_read initial size file buffer)))
+        (λbuffer. resource_as_error ReadOnly Outcome (expand_read initial size file buffer)))
       (λbuffered.
         host_pure
-          APartial
+          ReadOnly
           Outcome
           (match buffered {
             Err e ↦ Unreadable (resource_reason e);
@@ -347,22 +347,22 @@ proc expand_read
       (size : Nat)
       (file : Resource ResourceKind.FsHandle)
       (buffer : BufferHandle)
-    : HostIO APartial Outcome
+    : HostIO ReadOnly Outcome
     visits [FS, Console] =
   host_bind
-    APartial
+    ReadOnly
     (Turn ExpandState Outcome)
     Outcome
     (repeat_turns
-      APartial
+      ReadOnly
       ExpandState
       Outcome
-      (expand_chunk initial size (readNextChunk APartial file buffer))
+      (expand_chunk initial size (readNextChunk ReadOnly file buffer))
       loop_doublings
       expand_start)
     (λturn.
       host_pure
-        APartial
+        ReadOnly
         Outcome
         (match turn {
           Done outcome ↦ outcome;
@@ -371,11 +371,11 @@ proc expand_read
 
 -- Writes what the next chunk gives, then carries the state on.
 proc expand_chunk
-      (initial : Bool) (size : Nat) (source : HostIO APartial InputChunk) (state : ExpandState)
-    : HostIO APartial (Turn ExpandState Outcome)
+      (initial : Bool) (size : Nat) (source : HostIO ReadOnly InputChunk) (state : ExpandState)
+    : HostIO ReadOnly (Turn ExpandState Outcome)
     visits [FS, Console] =
   host_bind
-    APartial
+    ReadOnly
     InputChunk
     (Turn ExpandState Outcome)
     source
@@ -387,11 +387,11 @@ proc expand_chunk
           match expand_step initial size state (bytes_to_list octets) {
             MkExpandStep emitted next ↦
               host_bind
-                APartial
+                ReadOnly
                 (Result IOError Unit)
                 (Turn ExpandState Outcome)
                 (host_console
-                  APartial
+                  ReadOnly
                   (Result IOError Unit)
                   (write ConsoleStream.Stdout (list_to_bytes emitted)))
                 (λwritten.
@@ -399,15 +399,15 @@ proc expand_chunk
                     Err cause ↦ done (WriteFailed cause);
                     Ok _ ↦
                       host_pure
-                        APartial
+                        ReadOnly
                         (Turn ExpandState Outcome)
                         (Again ExpandState Outcome next)
                   })
           }
       })
 
-fn done (outcome : Outcome) : HostIO APartial (Turn ExpandState Outcome) =
-  host_pure APartial (Turn ExpandState Outcome) (Done ExpandState Outcome outcome)
+fn done (outcome : Outcome) : HostIO ReadOnly (Turn ExpandState Outcome) =
+  host_pure ReadOnly (Turn ExpandState Outcome) (Done ExpandState Outcome outcome)
 
 fn bracket_outcome (bracket : ResourceBracketResult Outcome Outcome) : Outcome =
   match resource_bracket_end Outcome bracket {
@@ -425,12 +425,12 @@ fn unreleased (outcome : Outcome) (why : Bytes) : Outcome =
     WriteFailed cause ↦ WriteFailed cause
   }
 
-proc answer (path : Bytes) (outcome : Outcome) : HostIO APartial ExitCode visits [Console] =
+proc answer (path : Bytes) (outcome : Outcome) : HostIO ReadOnly ExitCode visits [Console] =
   match outcome {
-    Printed ↦ host_pure APartial ExitCode ExitCode.Success;
+    Printed ↦ host_pure ReadOnly ExitCode ExitCode.Success;
     WriteFailed cause ↦
-      finish APartial b"expand" (report_write (Err IOError Unit cause) no_report);
-    Unreadable why ↦ stop APartial b"expand" (cannot_read path why)
+      finish ReadOnly b"expand" (report_write (Err IOError Unit cause) no_report);
+    Unreadable why ↦ stop ReadOnly b"expand" (cannot_read path why)
   }
 ```
 
@@ -467,16 +467,16 @@ fn resource_reason (failure : ResourceError) : Bytes =
   }
 
 -- Writes the usage line to stderr and exits with 2.
-proc usage : HostIO APartial ExitCode visits [Console] =
+proc usage : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stderr b"usage: expand [-i] [-t N] FILE\n"))
-    (λ_. host_pure APartial ExitCode (ExitCode.Failure 2))
+    (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 2))
 
 fn is_byte (octet : UInt8) (code : Int) : Bool = eq_int (uint8_to_int octet) code
 

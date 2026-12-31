@@ -7,33 +7,33 @@ fn output_dir() -> tempfile::TempDir {
         .unwrap()
 }
 
-const RESOURCE_PROGRAM: &str = r#"program capabilities FS AFull
+const RESOURCE_PROGRAM: &str = r#"program capabilities FS FullAccess
 import Capability.Process.Exit (host_bind, host_pure)
 import Capability.System.Resource (ResourceBodyOk, ResourceBodyResult, ResourceBracketBodyAndReleaseError, ResourceBracketBodyError, ResourceBracketOk, ResourceBracketReleaseError, ResourceBracketResult, withResource)
 fn px8x_body (_resource : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) =
-  host_pure AFull (ResourceBodyResult Unit Unit)
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) =
+  host_pure FullAccess (ResourceBodyResult Unit Unit)
     (ResourceBodyOk Unit Unit MkUnit)
 
 fn px8x_after
   (outcome : Result FileError (ResourceBracketResult Unit Unit))
-  : HostIO AFull ExitCode =
+  : HostIO FullAccess ExitCode =
   match outcome {
-    Err _ |-> host_pure AFull ExitCode (ExitCode.Failure 41);
+    Err _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 41);
     Ok bracket |-> match bracket {
-      ResourceBracketOk _ |-> host_pure AFull ExitCode ExitCode.Success;
-      ResourceBracketBodyError _ |-> host_pure AFull ExitCode (ExitCode.Failure 42);
-      ResourceBracketReleaseError _ |-> host_pure AFull ExitCode (ExitCode.Failure 43);
-      ResourceBracketBodyAndReleaseError _ _ |-> host_pure AFull ExitCode (ExitCode.Failure 44)
+      ResourceBracketOk _ |-> host_pure FullAccess ExitCode ExitCode.Success;
+      ResourceBracketBodyError _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 42);
+      ResourceBracketReleaseError _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 43);
+      ResourceBracketBodyAndReleaseError _ _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 44)
     }
   }
 
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
-      host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
-        (withResource AFull Unit Unit cap (bytes_encode "held.bin")
+      host_bind FullAccess (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
+        (withResource FullAccess Unit Unit cap (bytes_encode "held.bin")
           ResourceOpenMode.ResourceMetadata px8x_body)
         (\outcome. px8x_after outcome)
   }

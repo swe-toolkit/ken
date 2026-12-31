@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_pure)
 
@@ -19,16 +19,16 @@ fn score (r : Rec) : Int =
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match input {
     MkProcessInput arguments _environment _cwd ↦
       match arguments {
-        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 9);
+        Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 9);
         Cons argv0 _rest ↦
           host_pure
-            AFull
+            FullAccess
             ExitCode
             (ExitCode.Failure (int_to_uint8_raw (score (pick (bytes_length argv0)))))
       }

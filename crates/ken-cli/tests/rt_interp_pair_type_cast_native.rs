@@ -10,7 +10,7 @@ use std::process::{Command, Output};
 
 const KEN: &str = env!("CARGO_BIN_EXE_ken");
 const HEADER: &str = "\
-program capabilities FS APartial
+program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_bind, host_console, host_program_then, host_pure)
 ";
@@ -18,18 +18,18 @@ const CASTS: &str = include_str!("fixtures/rt_interp_pair_type_cast.ken");
 const LISTS: &str = include_str!("fixtures/rt_interp_pair_type_agreement.ken");
 const COMPARISONS: &str = include_str!("fixtures/rt_interp_type_comparison.ken");
 const PRINTER: &str = r#"
-proc ticks (n : Nat) : HostIO APartial Unit visits [Console] =
+proc ticks (n : Nat) : HostIO ReadOnly Unit visits [Console] =
   match n {
-    Zero ↦ host_pure APartial Unit MkUnit;
+    Zero ↦ host_pure ReadOnly Unit MkUnit;
     Suc m ↦
-      host_bind APartial Unit Unit
-        (host_console APartial Unit (print_line "tick"))
+      host_bind ReadOnly Unit Unit
+        (host_console ReadOnly Unit (print_line "tick"))
         (λ_. ticks m)
   }
-proc show (name : String) (n : Nat) : HostIO APartial Unit visits [Console] =
-  host_bind APartial Unit Unit (host_console APartial Unit (print_line name)) (λ_. ticks n)
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode visits [Console] =
+proc show (name : String) (n : Nat) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly Unit Unit (host_console ReadOnly Unit (print_line name)) (λ_. ticks n)
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode visits [Console] =
 "#;
 const PROFILE: &str = concat!(
     r#"{"runtime":{"invocation_epochs":18446744073709551615},"#,
@@ -90,10 +90,10 @@ fn prints_the_kernels_values(fixture: &str, answers: &[(&str, usize)]) {
     let mut main = String::new();
     let mut expected = String::new();
     for (name, count) in answers {
-        main += &format!("  host_bind APartial Unit ExitCode (show \"{name}\" {name}) (λ_.\n");
+        main += &format!("  host_bind ReadOnly Unit ExitCode (show \"{name}\" {name}) (λ_.\n");
         expected += &format!("{name}\n{}", "tick\n".repeat(*count));
     }
-    main += "  host_program_then APartial (print_line \"end\") ExitCode.Success";
+    main += "  host_program_then ReadOnly (print_line \"end\") ExitCode.Success";
     main += &")".repeat(answers.len());
     expected += "end\n";
     let program = format!("{HEADER}\n{fixture}{PRINTER}{main}\n");

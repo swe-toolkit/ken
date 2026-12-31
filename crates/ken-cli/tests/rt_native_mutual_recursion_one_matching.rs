@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const PRELUDE: &str = r#"program capabilities FS AFull, RootExecution Allow
+const PRELUDE: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -21,21 +21,21 @@ fn count (xs : List Bytes) : Nat = match xs { Nil ↦ Zero; Cons _x r ↦ Suc (c
 
 fn empty (xs : List Bytes) : Bool = match xs { Nil ↦ True; Cons _x _r ↦ False }
 
-proc end (code : UInt8) : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS, Console] =
-  host_pure AFull (ResourceBodyResult Unit UInt8) (ResourceBodyOk Unit UInt8 code)
+proc end (code : UInt8) : HostIO FullAccess (ResourceBodyResult Unit UInt8) visits [FS, Console] =
+  host_pure FullAccess (ResourceBodyResult Unit UInt8) (ResourceBodyOk Unit UInt8 code)
 "#;
 
 const MAIN: &str = r#"
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match input { MkProcessInput arguments _ _ ↦
-    host_bind AFull (Result ResourceError (ResourceBracketResult Unit UInt8)) ExitCode
-      (withBuffer AFull Unit UInt8 (16 : Int)
+    host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit UInt8)) ExitCode
+      (withBuffer FullAccess Unit UInt8 (16 : Int)
         (λbuffer. ping buffer (empty arguments) (Suc (Suc (count arguments))) (7 : UInt8)))
       (λanswer. match answer {
-        Ok (ResourceBracketOk v) ↦ host_pure AFull ExitCode (ExitCode.Failure v);
-        Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (71 : UInt8));
-        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (72 : UInt8))
+        Ok (ResourceBracketOk v) ↦ host_pure FullAccess ExitCode (ExitCode.Failure v);
+        Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (71 : UInt8));
+        Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (72 : UInt8))
       })
   }
 "#;
@@ -43,8 +43,8 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
 /// Writes `mark` and goes on with `next`.
 fn writes(mark: &str, next: &str) -> String {
     format!(
-        "host_bind AFull (Result IOError Unit) (ResourceBodyResult Unit UInt8)
-    (host_console AFull (Result IOError Unit)
+        "host_bind FullAccess (Result IOError Unit) (ResourceBodyResult Unit UInt8)
+    (host_console FullAccess (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode \"{mark}\")))
     (λ_. {next})"
     )
@@ -54,8 +54,8 @@ fn writes(mark: &str, next: &str) -> String {
 /// `next`, or takes `failed`, which these programs never do.
 fn matches(mark: &str, next: &str, failed: &str) -> String {
     format!(
-        "host_bind AFull (Result ResourceError BufferSpan) (ResourceBodyResult Unit UInt8)
-    (thaw AFull buffer (2 : Int) (bytes_encode \"hello\"))
+        "host_bind FullAccess (Result ResourceError BufferSpan) (ResourceBodyResult Unit UInt8)
+    (thaw FullAccess buffer (2 : Int) (bytes_encode \"hello\"))
     (λanswer. match answer {{ Ok _ ↦ {}; Err _ ↦ {failed} }})",
         writes(mark, next)
     )
@@ -75,7 +75,7 @@ fn agrees(ping: &str, pong: &str, rows: &[Row]) {
     let [ping, pong] = [("ping", ping), ("pong", pong)].map(|(name, body)| {
         format!(
             "proc {name} (buffer : BufferHandle) (flag : Bool) (n : Nat) (acc : UInt8)
-    : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS, Console] =\n  {body}\n"
+    : HostIO FullAccess (ResourceBodyResult Unit UInt8) visits [FS, Console] =\n  {body}\n"
         )
     });
     // Under the workspace, so the program finds `catalog/packages` above it.

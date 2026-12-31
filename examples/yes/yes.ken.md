@@ -25,12 +25,12 @@ interpreter and as a native program.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial`, as the other coreutils
+The program declares `program capabilities FS ReadOnly`, as the other coreutils
 examples do, and never uses the filesystem. `RootExecution Allow` lets root run
 it. All that it will write is known before the first write.
 
 ```ken
-program capabilities FS APartial, RootExecution Allow
+program capabilities FS ReadOnly, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -49,8 +49,8 @@ import Data.Binary.BytesJoin (bytes_join)
 import Data.Sums.Combinators (is_some)
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   let posix : Bool =
     is_some Bytes (environment_value b"POSIXLY_CORRECT" (process_environment input))
@@ -174,12 +174,12 @@ The loop makes at most 2^54 writes. Past that the run would end with
 turns a second, so the bound is over 700,000 years away.
 
 ```ken
-proc write_on (block : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc write_on (block : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Turn Unit IOError)
     ExitCode
-    (repeat_turns APartial Unit IOError (write_block block) loop_doublings MkUnit)
+    (repeat_turns ReadOnly Unit IOError (write_block block) loop_doublings MkUnit)
     (λturn.
       match turn {
         Done cause ↦ complain (bytes_concat b"standard output: " (io_error_text cause));
@@ -188,32 +188,32 @@ proc write_on (block : Bytes) : HostIO APartial ExitCode visits [Console] =
 
 proc write_block
       (block : Bytes) (_none : Unit)
-    : HostIO APartial (Turn Unit IOError)
+    : HostIO ReadOnly (Turn Unit IOError)
     visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     (Turn Unit IOError)
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout block))
+    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout block))
     (λwritten.
       match written {
-        Ok _ ↦ host_pure APartial (Turn Unit IOError) (Again Unit IOError MkUnit);
-        Err cause ↦ host_pure APartial (Turn Unit IOError) (Done Unit IOError cause)
+        Ok _ ↦ host_pure ReadOnly (Turn Unit IOError) (Again Unit IOError MkUnit);
+        Err cause ↦ host_pure ReadOnly (Turn Unit IOError) (Done Unit IOError cause)
       })
 
-proc misuse (problem : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc misuse (problem : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   complain (bytes_concat problem b"\nTry 'yes --help' for more information.")
 
-proc complain (problem : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc complain (problem : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stderr (bytes_concat b"yes: " (bytes_concat problem b"\n"))))
-    (λ_. host_pure APartial ExitCode (ExitCode.Failure 1))
+    (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 1))
 ```
 
 ## Exit codes

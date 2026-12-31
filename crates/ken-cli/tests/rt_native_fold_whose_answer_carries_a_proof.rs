@@ -18,7 +18,7 @@ use std::process::{Command, Output};
 
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":64},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
-const HEAD: &str = r#"program capabilities FS AFull
+const HEAD: &str = r#"program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_bind, host_pure)
 import Core.Classes.LawfulClasses (charToInt, intToChar)
@@ -33,8 +33,8 @@ fn deep (n : Nat) : T = match n { Zero ↦ Leaf 7; Suc m ↦ Node (Cons T (deep 
 "#;
 
 const MAIN: &str = r#"
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
-  match input { MkProcessInput args _ _ ↦ host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (ANSWER))) }
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
+  match input { MkProcessInput args _ _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (ANSWER))) }
 "#;
 
 /// The program in a directory inside the checkout, so it finds the catalog.
@@ -313,17 +313,17 @@ fn box (k : Int) : Box = {{ {value} }}\n"
     /// The child's action is performed after another one.
     #[test]
     fn an_action_with_a_proof() {
-        let ty = "(act : HostIO AFull Int) × ((z : Int) → Equal Int z z)";
+        let ty = "(act : HostIO FullAccess Int) × ((z : Int) → Equal Int z z)";
         let helper = format!(
-            "fn answer (n : Int) : {ty} = (host_pure AFull Int n, λz. Refl)
-fn act_of (r : {ty}) : HostIO AFull Int = r.1\n"
+            "fn answer (n : Int) : {ty} = (host_pure FullAccess Int n, λz. Refl)
+fn act_of (r : {ty}) : HostIO FullAccess Int = r.1\n"
         );
-        let some = "(host_bind AFull Int Int (host_pure AFull Int 0) (λ_. act_of (recursive result for p)), λz. Refl)";
+        let some = "(host_bind FullAccess Int Int (host_pure FullAccess Int 0) (λ_. act_of (recursive result for p)), λz. Refl)";
         let fold = over_a_list(&helper, ty, "answer k", "answer 2", some);
         let main = MAIN.replace(
-            "host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (ANSWER)))",
-            "host_bind AFull Int ExitCode (act_of (sum (deep (count args))))
-    (λn. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw n)))",
+            "host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (ANSWER)))",
+            "host_bind FullAccess Int ExitCode (act_of (sum (deep (count args))))
+    (λn. host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw n)))",
         );
         assert_exits(&format!("{HEAD}{fold}{main}"), [7, 7, 7, 7]);
     }

@@ -22,7 +22,7 @@ const RESOURCE_PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709
 /// where the kind is written out in the program, and by `chosen-private` and `chosen-new`,
 /// where the program picks the policy when it runs. `IMPORTS` and `POLICY`, what is done with
 /// links, are filled in.
-const START: &str = r#"program capabilities FS AFull POLICY
+const START: &str = r#"program capabilities FS FullAccess POLICY
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 import Core.Classes.LawfulClasses (bytes_deceq_eq)
@@ -69,11 +69,11 @@ fn file_text (failure : FileError) : Bytes =
 fn mode_text (found : FileMetadata) : Bytes =
   match metadata_mode found { None |-> t "no mode"; Some mode |-> number mode }
 
-proc say (text : Bytes) : HostIO AFull Unit visits [Console] =
-  host_bind AFull (Result IOError Unit) Unit
-    (host_console AFull (Result IOError Unit)
+proc say (text : Bytes) : HostIO FullAccess Unit visits [Console] =
+  host_bind FullAccess (Result IOError Unit) Unit
+    (host_console FullAccess (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_concat text (t "\n"))))
-    (\_. host_pure AFull Unit MkUnit)
+    (\_. host_pure FullAccess Unit MkUnit)
 
 fn chosen (step : Bytes) : CreatePolicy =
   match is step "chosen-private" {
@@ -85,57 +85,57 @@ fn chosen (step : Bytes) : CreatePolicy =
 /// Makes files with `writeFile` and, for a word with `directory-`, directories. `mode` prints
 /// the mode of an entry, and `content` a file's octets.
 const NAMES: &str = r#"
-proc making (cap : Cap AFull) (step : Bytes) (path : Bytes)
-  : FS AFull (Result FileError Unit) visits [FS] =
+proc making (cap : Cap FullAccess) (step : Bytes) (path : Bytes)
+  : FS FullAccess (Result FileError Unit) visits [FS] =
   match is step "private" {
     True |-> writeFile cap path CreatePolicy.CreateNewPrivate (t "octets");
     False |-> match is step "new" {
       True |-> writeFile cap path CreatePolicy.CreateNew (t "octets");
       False |-> match is step "directory-private" {
-        True |-> create_private_directory AFull cap path;
+        True |-> create_private_directory FullAccess cap path;
         False |-> match is step "directory-new" {
-          True |-> create_directory AFull cap path;
+          True |-> create_directory FullAccess cap path;
           False |-> writeFile cap path (chosen step) (t "octets")
         }
       }
     }
   }
 
-proc act (cap : Cap AFull) (step : Bytes) (path : Bytes)
-  : HostIO AFull Unit visits [FS, Console] =
+proc act (cap : Cap FullAccess) (step : Bytes) (path : Bytes)
+  : HostIO FullAccess Unit visits [FS, Console] =
   match is step "mode" {
     True |->
-      host_bind AFull (Result FileError FileMetadata) Unit
-        (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap path))
+      host_bind FullAccess (Result FileError FileMetadata) Unit
+        (host_fs FullAccess (Result FileError FileMetadata) (file_metadata FullAccess cap path))
         (\found. say (match found {
           Err failure |-> file_text failure;
           Ok metadata |-> mode_text metadata
         }));
     False |-> match is step "content" {
       True |->
-        host_bind AFull (Result FileError Bytes) Unit
-          (host_fs AFull (Result FileError Bytes) (readFile AFull cap path))
+        host_bind FullAccess (Result FileError Bytes) Unit
+          (host_fs FullAccess (Result FileError Bytes) (readFile FullAccess cap path))
           (\found. say (match found { Err failure |-> file_text failure; Ok text |-> text }));
       False |->
-        host_bind AFull (Result FileError Unit) Unit
-          (host_fs AFull (Result FileError Unit) (making cap step path))
+        host_bind FullAccess (Result FileError Unit) Unit
+          (host_fs FullAccess (Result FileError Unit) (making cap step path))
           (\made. say (match made { Err failure |-> file_text failure; Ok _ |-> t "done" }))
     }
   }
 
-proc steps (cap : Cap AFull) (arguments : List Bytes)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc steps (cap : Cap FullAccess) (arguments : List Bytes)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match arguments {
-    Nil |-> host_pure AFull ExitCode ExitCode.Success;
+    Nil |-> host_pure FullAccess ExitCode ExitCode.Success;
     Cons step operands |-> match operands {
-      Nil |-> host_pure AFull ExitCode (ExitCode.Failure 2);
+      Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 2);
       Cons path rest |->
-        host_bind AFull Unit ExitCode (act cap step path) (\_. steps cap rest)
+        host_bind FullAccess Unit ExitCode (act cap step path) (\_. steps cap rest)
     }
   }
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
       match input { MkProcessInput argv _ _ |-> steps cap argv }
@@ -146,41 +146,41 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
 /// that the handle's metadata gives.
 const HANDLES: &str = r#"
 proc described (file : Resource ResourceKind.FsHandle) (written : Result ResourceError Unit)
-  : HostIO AFull Bytes visits [FS] =
+  : HostIO FullAccess Bytes visits [FS] =
   match written {
-    Err _ |-> host_pure AFull Bytes (t "not written");
+    Err _ |-> host_pure FullAccess Bytes (t "not written");
     Ok _ |->
-      host_bind AFull (Result ResourceError FileMetadata) Bytes (resourceMetadata AFull file)
-        (\found. host_pure AFull Bytes
+      host_bind FullAccess (Result ResourceError FileMetadata) Bytes (resourceMetadata FullAccess file)
+        (\found. host_pure FullAccess Bytes
           (match found { Err _ |-> t "not described"; Ok metadata |-> mode_text metadata }))
   }
 
 proc fill (buffer : BufferHandle) (file : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult Unit Bytes) visits [FS] =
-  host_bind AFull (Result ResourceError Unit) (ResourceBodyResult Unit Bytes)
-    (writeBytesAt AFull file (0 : Int) buffer (t "octets"))
-    (\written. host_bind AFull Bytes (ResourceBodyResult Unit Bytes) (described file written)
-      (\text. host_pure AFull (ResourceBodyResult Unit Bytes) (ResourceBodyOk Unit Bytes text)))
+  : HostIO FullAccess (ResourceBodyResult Unit Bytes) visits [FS] =
+  host_bind FullAccess (Result ResourceError Unit) (ResourceBodyResult Unit Bytes)
+    (writeBytesAt FullAccess file (0 : Int) buffer (t "octets"))
+    (\written. host_bind FullAccess Bytes (ResourceBodyResult Unit Bytes) (described file written)
+      (\text. host_pure FullAccess (ResourceBodyResult Unit Bytes) (ResourceBodyOk Unit Bytes text)))
 
-proc opened (cap : Cap AFull) (buffer : BufferHandle) (step : Bytes) (path : Bytes)
-  : HostIO AFull (Result FileError (ResourceBracketResult Unit Bytes)) visits [FS] =
+proc opened (cap : Cap FullAccess) (buffer : BufferHandle) (step : Bytes) (path : Bytes)
+  : HostIO FullAccess (Result FileError (ResourceBracketResult Unit Bytes)) visits [FS] =
   match is step "private" {
-    True |-> withResource AFull Unit Bytes cap path
+    True |-> withResource FullAccess Unit Bytes cap path
       (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateNewPrivate) (fill buffer);
-    False |-> withResource AFull Unit Bytes cap path
+    False |-> withResource FullAccess Unit Bytes cap path
       (ResourceOpenMode.ResourceWriteCreate (chosen step)) (fill buffer)
   }
 
-proc steps (cap : Cap AFull) (buffer : BufferHandle) (arguments : List Bytes)
-  : HostIO AFull Unit visits [FS, Console] =
+proc steps (cap : Cap FullAccess) (buffer : BufferHandle) (arguments : List Bytes)
+  : HostIO FullAccess Unit visits [FS, Console] =
   match arguments {
-    Nil |-> host_pure AFull Unit MkUnit;
+    Nil |-> host_pure FullAccess Unit MkUnit;
     Cons step operands |-> match operands {
-      Nil |-> host_pure AFull Unit MkUnit;
+      Nil |-> host_pure FullAccess Unit MkUnit;
       Cons path rest |->
-        host_bind AFull (Result FileError (ResourceBracketResult Unit Bytes)) Unit
+        host_bind FullAccess (Result FileError (ResourceBracketResult Unit Bytes)) Unit
           (opened cap buffer step path)
-          (\outcome. host_bind AFull Unit Unit
+          (\outcome. host_bind FullAccess Unit Unit
             (say (match outcome {
               Err failure |-> file_text failure;
               Ok (ResourceBracketOk text) |-> text;
@@ -190,20 +190,20 @@ proc steps (cap : Cap AFull) (buffer : BufferHandle) (arguments : List Bytes)
     }
   }
 
-proc in_buffer (cap : Cap AFull) (arguments : List Bytes) (buffer : BufferHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS, Console] =
-  host_bind AFull Unit (ResourceBodyResult Unit Unit) (steps cap buffer arguments)
-    (\done. host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit done))
+proc in_buffer (cap : Cap FullAccess) (arguments : List Bytes) (buffer : BufferHandle)
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS, Console] =
+  host_bind FullAccess Unit (ResourceBodyResult Unit Unit) (steps cap buffer arguments)
+    (\done. host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit done))
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
       match input {
         MkProcessInput argv _ _ |->
-          host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
-            (withBuffer AFull Unit Unit (64 : Int) (in_buffer cap argv))
-            (\_. host_pure AFull ExitCode ExitCode.Success)
+          host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
+            (withBuffer FullAccess Unit Unit (64 : Int) (in_buffer cap argv))
+            (\_. host_pure FullAccess ExitCode ExitCode.Success)
       }
   }
 "#;

@@ -1,4 +1,4 @@
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 import Capability.Console.Text (print_line)
 
@@ -13,7 +13,7 @@ import Capability.Process.Exit (host_program)
 -- (`36 §2.1`) are both declared; `ken run` drives the Console effect
 -- end-to-end (`42 §6`, wp/console-harvest-fix).
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
-  host_program APartial (print_line "Hello, World!")
+  host_program ReadOnly (print_line "Hello, World!")

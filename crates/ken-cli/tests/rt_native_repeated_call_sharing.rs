@@ -36,7 +36,7 @@ use ken_runtime::{RuntimeDeclarationKind, RuntimeProgram};
 const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
 const DEEP: usize = 19;
 
-const PRELUDE: &str = r#"program capabilities FS AFull
+const PRELUDE: &str = r#"program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_pure)
 
@@ -56,12 +56,12 @@ fn second (o : Out) : List Unit = match o { MkOut _ b ↦ b }
 
 fn keep (x : Unit) (o : Out) : Out = MkOut (Cons Unit x (first o)) (second o)
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   match input {
     MkProcessInput arguments _ _ ↦
       match walk (units arguments) {
         MkOut a b ↦
-          host_pure AFull ExitCode
+          host_pure FullAccess ExitCode
             (ExitCode.Failure
               (int_to_uint8_raw
                 (add_int (20 : Int) (add_int (size a) (mul_int (10 : Int) (size b))))))

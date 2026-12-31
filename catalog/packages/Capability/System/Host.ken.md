@@ -178,16 +178,16 @@ say what the program does with the answer.
 ```ken example
 import Capability.Process.Exit (host_bind, host_pure)
 
-proc worker_count : HostIO ANone Int visits [System] =
+proc worker_count : HostIO NoAccess Int visits [System] =
   host_bind
-    ANone
+    NoAccess
     (Result IOError SystemProcessors)
     Int
-    (system_processors ANone)
+    (system_processors NoAccess)
     (λanswer.
       match answer {
-        Ok processors ↦ host_pure ANone Int (processors_usable processors);
-        Err _ ↦ host_pure ANone Int (1 : Int)
+        Ok processors ↦ host_pure NoAccess Int (processors_usable processors);
+        Err _ ↦ host_pure NoAccess Int (1 : Int)
       })
 ```
 
@@ -216,16 +216,16 @@ program that starts it.
 ```ken example
 import Capability.Process.Exit (host_bind, host_pure)
 
-proc gives_way : HostIO ANone Bool visits [System] =
+proc gives_way : HostIO NoAccess Bool visits [System] =
   host_bind
-    ANone
+    NoAccess
     (Result IOError Int)
     Bool
-    (niceness ANone)
+    (niceness NoAccess)
     (λanswer.
       match answer {
-        Err _ ↦ host_pure ANone Bool False;
-        Ok number ↦ host_pure ANone Bool (leq_int (1 : Int) number)
+        Err _ ↦ host_pure NoAccess Bool False;
+        Ok number ↦ host_pure NoAccess Bool (leq_int (1 : Int) number)
       })
 ```
 
@@ -250,19 +250,19 @@ import Capability.Parsing.Numeric (render_decimal)
 fn number_text (number : Int) : Bytes =
   bytes_encode (list_char_to_string (render_decimal number))
 
-proc owner_text (owner : Int) : HostIO ANone Bytes visits [System] =
+proc owner_text (owner : Int) : HostIO NoAccess Bytes visits [System] =
   host_bind
-    ANone
+    NoAccess
     (Result IOError (Option UserAccount))
     Bytes
-    (user_by_number ANone owner)
+    (user_by_number NoAccess owner)
     (λanswer.
       match answer {
-        Err _ ↦ host_pure ANone Bytes (number_text owner);
+        Err _ ↦ host_pure NoAccess Bytes (number_text owner);
         Ok found ↦
           match found {
-            None ↦ host_pure ANone Bytes (number_text owner);
-            Some user ↦ host_pure ANone Bytes (user_name user)
+            None ↦ host_pure NoAccess Bytes (number_text owner);
+            Some user ↦ host_pure NoAccess Bytes (user_name user)
           }
       })
 ```

@@ -47,15 +47,15 @@ fn output (words : List Bytes) : Bytes = texts words
 
 /// Prints `output` of the program's arguments.
 const MAIN: &str = r#"
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match input { MkProcessInput words _ _ ↦
-    host_bind AFull (Result IOError Unit) ExitCode
-      (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (output words)))
-      (λ_. host_pure AFull ExitCode ExitCode.Success) }
+    host_bind FullAccess (Result IOError Unit) ExitCode
+      (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (output words)))
+      (λ_. host_pure FullAccess ExitCode ExitCode.Success) }
 "#;
 
-const HEAD: &str = "program capabilities FS AFull, RootExecution Allow
+const HEAD: &str = "program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 

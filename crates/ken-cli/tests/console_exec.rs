@@ -48,31 +48,31 @@ fn closed_stdout_is_an_io_failure_not_sigpipe_termination() {
     let program = tmp_dir.join("broken-pipe.ken");
     let payload = "x".repeat(256 * 1024);
     let source = format!(
-        "program capabilities FS APartial\n\
+        "program capabilities FS ReadOnly\n\
          import Capability.Console.Text (write)\n\
          import Capability.Process.Exit (host_bind, host_console, host_pure)\n\
-         proc main (_input : ProcessInput) (_caps : ProgramCaps APartial) \
-           : HostIO APartial ExitCode visits [Console] = \
-           host_bind APartial (Result IOError Unit) ExitCode \
-             (host_console APartial (Result IOError Unit) \
+         proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly) \
+           : HostIO ReadOnly ExitCode visits [Console] = \
+           host_bind ReadOnly (Result IOError Unit) ExitCode \
+             (host_console ReadOnly (Result IOError Unit) \
                (write ConsoleStream.Stdout (bytes_encode \"{payload}\"))) \
              (\\r. match r {{ \
                Err e |-> match e {{ \
-                 IOError.BrokenPipe |-> host_pure APartial ExitCode (ExitCode.Failure 17); \
-                 IOError.NotFound |-> host_pure APartial ExitCode (ExitCode.Failure 18); \
-                 IOError.PermissionDenied |-> host_pure APartial ExitCode (ExitCode.Failure 18); \
-                 IOError.CapabilityDenied |-> host_pure APartial ExitCode (ExitCode.Failure 18); \
-                 IOError.Interrupted |-> host_pure APartial ExitCode (ExitCode.Failure 18); \
-                 IOError.AlreadyExists |-> host_pure APartial ExitCode (ExitCode.Failure 18); \
-                 IOError.InvalidInput |-> host_pure APartial ExitCode (ExitCode.Failure 18); \
-                 IOError.IsDirectory |-> host_pure APartial ExitCode (ExitCode.Failure 18); \
-                 IOError.NotDirectory |-> host_pure APartial ExitCode (ExitCode.Failure 18); \
-                 IOError.NotEmpty |-> host_pure APartial ExitCode (ExitCode.Failure 18); \
-                 IOError.Unsupported |-> host_pure APartial ExitCode (ExitCode.Failure 18); \
-                 IOError.Revoked |-> host_pure APartial ExitCode (ExitCode.Failure 18); \
-                 IOError.Other errno |-> host_pure APartial ExitCode (ExitCode.Failure 18) \
+                 IOError.BrokenPipe |-> host_pure ReadOnly ExitCode (ExitCode.Failure 17); \
+                 IOError.NotFound |-> host_pure ReadOnly ExitCode (ExitCode.Failure 18); \
+                 IOError.PermissionDenied |-> host_pure ReadOnly ExitCode (ExitCode.Failure 18); \
+                 IOError.CapabilityDenied |-> host_pure ReadOnly ExitCode (ExitCode.Failure 18); \
+                 IOError.Interrupted |-> host_pure ReadOnly ExitCode (ExitCode.Failure 18); \
+                 IOError.AlreadyExists |-> host_pure ReadOnly ExitCode (ExitCode.Failure 18); \
+                 IOError.InvalidInput |-> host_pure ReadOnly ExitCode (ExitCode.Failure 18); \
+                 IOError.IsDirectory |-> host_pure ReadOnly ExitCode (ExitCode.Failure 18); \
+                 IOError.NotDirectory |-> host_pure ReadOnly ExitCode (ExitCode.Failure 18); \
+                 IOError.NotEmpty |-> host_pure ReadOnly ExitCode (ExitCode.Failure 18); \
+                 IOError.Unsupported |-> host_pure ReadOnly ExitCode (ExitCode.Failure 18); \
+                 IOError.Revoked |-> host_pure ReadOnly ExitCode (ExitCode.Failure 18); \
+                 IOError.Other errno |-> host_pure ReadOnly ExitCode (ExitCode.Failure 18) \
                }}; \
-               Ok _ |-> host_pure APartial ExitCode ExitCode.Success \
+               Ok _ |-> host_pure ReadOnly ExitCode ExitCode.Success \
              }})\n"
     );
     std::fs::write(&program, source).expect("write broken-pipe Ken program");

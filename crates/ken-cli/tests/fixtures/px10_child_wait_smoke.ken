@@ -1,25 +1,25 @@
-program capabilities FS AFull, Process
+program capabilities FS FullAccess, Process
 import Capability.Process.Child (spawn_plan, wait_child, withChild)
 import Capability.Process.Exit (host_bind, host_pure)
 import Capability.System.Resource (ResourceBodyErr, ResourceBodyOk, ResourceBodyResult, ResourceBracketOk, ResourceBracketResult)
 
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [Process] =
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [Process] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
-      host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
-        (withChild AFull Unit Unit cap
+      host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
+        (withChild FullAccess Unit Unit cap
           (spawn_plan (bytes_encode "/bin/true")
             (Cons Bytes (bytes_encode "caller-zero") (Nil Bytes)))
-          (\child. host_bind AFull (Result ResourceError ChildExit) (ResourceBodyResult Unit Unit)
-            (wait_child AFull child)
+          (\child. host_bind FullAccess (Result ResourceError ChildExit) (ResourceBodyResult Unit Unit)
+            (wait_child FullAccess child)
             (\waited. match waited {
-              Ok _ |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
-              Err _ |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+              Ok _ |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+              Err _ |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
             })))
         (\outcome. match outcome {
-          Ok (ResourceBracketOk _) |-> host_pure AFull ExitCode ExitCode.Success;
-          Ok _ |-> host_pure AFull ExitCode (ExitCode.Failure 71);
-          Err _ |-> host_pure AFull ExitCode (ExitCode.Failure 72)
+          Ok (ResourceBracketOk _) |-> host_pure FullAccess ExitCode ExitCode.Success;
+          Ok _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 71);
+          Err _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 72)
         })
   }

@@ -5,32 +5,32 @@ use ken_interp::{
     CaptureHost, ConsoleStream, ConsoleTrace, FsTrace, HostCreatePolicy, VirtualFsNode,
 };
 
-const APP: &str = r#"program capabilities FS AFull
+const APP: &str = r#"program capabilities FS FullAccess
 import Capability.Console.Text (write)
 import Capability.Filesystem.Authority (writeFile)
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {
     MkProcessInput arguments environment cwd |->
       match arguments {
-        Nil |-> host_pure AFull ExitCode (ExitCode.Failure 2) ;
+        Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 2) ;
         Cons argument _ |->
           match environment {
-            Nil |-> host_pure AFull ExitCode (ExitCode.Failure 3) ;
+            Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 3) ;
             Cons entry _ |->
               match entry {
                 MkProd _ value |->
                   match caps {
                     ProgramCaps.MkProgramCaps cap |->
-                      host_bind AFull (Result FileError Unit) ExitCode
-                        (host_fs AFull (Result FileError Unit)
+                      host_bind FullAccess (Result FileError Unit) ExitCode
+                        (host_fs FullAccess (Result FileError Unit)
                           (writeFile cap cwd CreatePolicy.CreateNew value))
                         (\_ .
-                          host_bind AFull (Result IOError Unit) ExitCode
-                            (host_console AFull (Result IOError Unit)
+                          host_bind FullAccess (Result IOError Unit) ExitCode
+                            (host_console FullAccess (Result IOError Unit)
                               (write ConsoleStream.Stdout argument))
-                            (\_ . host_pure AFull ExitCode ExitCode.Success))
+                            (\_ . host_pure FullAccess ExitCode ExitCode.Success))
                   }
               }
           }

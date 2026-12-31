@@ -31,7 +31,7 @@ const RESOURCE_PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709
 /// stream for `flush`. After each it says what the host answered, on standard
 /// error for `stdout` and on standard output for the others, and waits for an
 /// octet of standard input or its end. It compares arguments by their length.
-const PROGRAM: &str = r#"program capabilities FS AFull
+const PROGRAM: &str = r#"program capabilities FS FullAccess
 
 import Capability.Console.Text (flush, read, write)
 
@@ -60,40 +60,40 @@ fn answer_text (answer : Result IOError Unit) : Bytes =
 
 proc act
       (target : ConsoleStream) (text : Bytes)
-    : HostIO AFull (Result IOError Unit)
+    : HostIO FullAccess (Result IOError Unit)
     visits [Console] =
   match eq_int (bytes_length text) (bytes_length (bytes_encode "flush")) {
-    True ↦ host_console AFull (Result IOError Unit) (flush target);
-    False ↦ host_console AFull (Result IOError Unit) (write target text)
+    True ↦ host_console FullAccess (Result IOError Unit) (flush target);
+    False ↦ host_console FullAccess (Result IOError Unit) (write target text)
   }
 
 proc writes
       (target : ConsoleStream) (other : ConsoleStream) (arguments : List Bytes)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [Console] =
   match arguments {
-    Nil ↦ host_pure AFull ExitCode ExitCode.Success;
+    Nil ↦ host_pure FullAccess ExitCode ExitCode.Success;
     Cons text rest ↦
-      host_bind AFull (Result IOError Unit) ExitCode
+      host_bind FullAccess (Result IOError Unit) ExitCode
         (act target text)
         (λanswer.
-          host_bind AFull (Result IOError Unit) ExitCode
-            (host_console AFull (Result IOError Unit) (write other (answer_text answer)))
+          host_bind FullAccess (Result IOError Unit) ExitCode
+            (host_console FullAccess (Result IOError Unit) (write other (answer_text answer)))
             (λ_.
-              host_bind AFull (Result IOError ReadResult) ExitCode
-                (host_console AFull (Result IOError ReadResult)
+              host_bind FullAccess (Result IOError ReadResult) ExitCode
+                (host_console FullAccess (Result IOError ReadResult)
                   (read ConsoleStream.Stdin (1 : Int)))
                 (λ_. writes target other rest)))
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [Console] =
   match input {
     MkProcessInput arguments _ _ ↦
       match arguments {
-        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
+        Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 2);
         Cons stream rest ↦
           match eq_int (bytes_length stream) (bytes_length (bytes_encode "stdout")) {
             True ↦ writes ConsoleStream.Stdout ConsoleStream.Stderr rest;

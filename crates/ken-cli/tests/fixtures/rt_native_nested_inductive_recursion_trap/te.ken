@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 import Capability.Process.Exit (host_pure)
 fn code (n : Nat) : UInt8 =
   match n {
@@ -47,6 +47,6 @@ fn first_kid_count (t : Tree) : Nat =
   match t { Node c kids |-> match kids { Nil |-> c; Cons k _r |-> root_count k } }
 fn len_nat (fuel : Nat) (xs : List Nat) : Nat =
   match fuel { Zero |-> Zero; Suc f |-> match xs { Nil |-> Zero; Cons _x r |-> Suc (len_nat f r) } }
-proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
-  host_pure AFull ExitCode (ExitCode.Failure (code (first_kid_count (Node Zero (Cons Tree (Node (Suc (Suc Zero)) (Nil Tree)) (Nil Tree))))))
+proc main (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
+  host_pure FullAccess ExitCode (ExitCode.Failure (code (first_kid_count (Node Zero (Cons Tree (Node (Suc (Suc Zero)) (Nil Tree)) (Nil Tree))))))

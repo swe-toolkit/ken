@@ -47,7 +47,7 @@ written a piece at a time, so it need not fit in memory, and neither need a line
 
 ## The entry point
 
-The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+The program declares `program capabilities FS ReadOnly "/" FollowWithinScope`:
 it can read any file that its user can read and cannot write one, and it follows
 every symbolic link. `RootExecution Allow` lets root run it.
 
@@ -55,7 +55,7 @@ All arguments are read before the first file is opened, so a wrong one leaves
 nothing written.
 
 ```ken
-program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
+program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -130,8 +130,8 @@ import Data.Time.CivilDate
   (UtcDateTime, utc_clock, utc_clock_text, utc_date, utc_date_text, utc_from_unix)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console, Clock] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -1354,21 +1354,21 @@ data Progress = MkProgress (List Piece) LostOutput Bool
 data Outcome = GoOn Progress | EndNow Progress
 
 proc run
-      (cap : Cap APartial) (options : Options) (posix : Bool)
-    : HostIO APartial ExitCode
+      (cap : Cap ReadOnly) (options : Options) (posix : Bool)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console, Clock] =
   host_bind
-    APartial
+    ReadOnly
     (Result ResourceError (ResourceBracketResult Unit ExitCode))
     ExitCode
     (withBuffer
-      APartial
+      ReadOnly
       Unit
       ExitCode
       4096
       (λbuffer.
         host_bind
-          APartial
+          ReadOnly
           ExitCode
           (ResourceBodyResult Unit ExitCode)
           (each_file
@@ -1380,7 +1380,7 @@ proc run
             (MkProgress (Nil Piece) NoneLost False))
           (λcode.
             host_pure
-              APartial
+              ReadOnly
               (ResourceBodyResult Unit ExitCode)
               (ResourceBodyOk Unit ExitCode code))))
     (λdone.
@@ -1388,8 +1388,8 @@ proc run
         Err e ↦ refuse (resource_reason e);
         Ok bracket ↦
           match bracket {
-            ResourceBracketOk code ↦ host_pure APartial ExitCode code;
-            ResourceBracketBodyError _ ↦ host_pure APartial ExitCode (ExitCode.Failure 1);
+            ResourceBracketOk code ↦ host_pure ReadOnly ExitCode code;
+            ResourceBracketBodyError _ ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 1);
             ResourceBracketReleaseError e ↦ refuse (resource_reason e);
             ResourceBracketBodyAndReleaseError _ e ↦ refuse (resource_reason e)
           }
@@ -1405,19 +1405,19 @@ fn files_of (options : Options) : List Bytes =
   }
 
 proc each_file
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (buffer : BufferHandle)
       (options : Options)
       (posix : Bool)
       (files : List Bytes)
       (progress : Progress)
-    : HostIO APartial ExitCode
+    : HostIO ReadOnly ExitCode
     visits [FS, Console, Clock] =
   match files {
     Nil ↦ finish progress;
     Cons name rest ↦
       host_bind
-        APartial
+        ReadOnly
         Outcome
         ExitCode
         (match name {
@@ -1431,14 +1431,14 @@ proc each_file
           })
   }
 
-proc finish (progress : Progress) : HostIO APartial ExitCode visits [Console] =
+proc finish (progress : Progress) : HostIO ReadOnly ExitCode visits [Console] =
   match progress {
     MkProgress _ lost failed ↦
       match write_error_text lost {
         Some problem ↦ refuse problem;
         None ↦
           host_pure
-            APartial
+            ReadOnly
             ExitCode
             (match failed {
               True ↦ ExitCode.Failure 1;
@@ -1449,16 +1449,16 @@ proc finish (progress : Progress) : HostIO APartial ExitCode visits [Console] =
 
 proc standard_input
       (options : Options) (posix : Bool) (progress : Progress)
-    : HostIO APartial Outcome
+    : HostIO ReadOnly Outcome
     visits [FS, Console, Clock] =
   match has_header (layout_of (look_of options)) {
     False ↦ standard_pages options b"" progress;
     True ↦
       host_bind
-        APartial
+        ReadOnly
         Instant
         Outcome
-        (host_clock APartial Instant wall_now)
+        (host_clock ReadOnly Instant wall_now)
         (λnow.
           match time_text posix now {
             None ↦ unreadable b"-" out_of_range progress;
@@ -1468,26 +1468,26 @@ proc standard_input
 
 proc standard_pages
       (options : Options) (time : Bytes) (progress : Progress)
-    : HostIO APartial Outcome
+    : HostIO ReadOnly Outcome
     visits [FS, Console] =
   match progress {
     MkProgress unread lost failed ↦
       host_bind
-        APartial
+        ReadOnly
         Reached
         Outcome
-        (write_pages (sheet_of options time b"") (readStdinChunk APartial) unread lost)
+        (write_pages (sheet_of options time b"") (readStdinChunk ReadOnly) unread lost)
         (outcome_of b"-" failed)
   }
 
 proc named_file
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (buffer : BufferHandle)
       (options : Options)
       (posix : Bool)
       (name : Bytes)
       (progress : Progress)
-    : HostIO APartial Outcome
+    : HostIO ReadOnly Outcome
     visits [FS, Console] =
   match name {
     b"" ↦ unopenable options name IOError.NotFound progress;
@@ -1496,7 +1496,7 @@ proc named_file
         False ↦ file_pages cap buffer options b"" name progress;
         True ↦
           host_bind
-            APartial
+            ReadOnly
             (Result IOError (Option Instant))
             Outcome
             (last_change cap name)
@@ -1521,22 +1521,22 @@ fn file_time (posix : Bool) (changed : Option Instant) : Option Bytes =
 const out_of_range : Bytes = b"its time cannot be written"
 
 proc file_pages
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (buffer : BufferHandle)
       (options : Options)
       (time : Bytes)
       (name : Bytes)
       (progress : Progress)
-    : HostIO APartial Outcome
+    : HostIO ReadOnly Outcome
     visits [FS, Console] =
   match progress {
     MkProgress unread lost failed ↦
       host_bind
-        APartial
+        ReadOnly
         (Result FileError (ResourceBracketResult Reached Reached))
         Outcome
         (withResource
-          APartial
+          ReadOnly
           Reached
           Reached
           cap
@@ -1544,11 +1544,11 @@ proc file_pages
           ResourceOpenMode.ResourceRead
           (λfile.
             resource_as_error
-              APartial
+              ReadOnly
               Reached
               (write_pages
                 (sheet_of options time name)
-                (readNextChunk APartial file buffer)
+                (readNextChunk ReadOnly file buffer)
                 (Nil Piece)
                 lost)))
         (λopened.
@@ -1569,48 +1569,48 @@ proc file_pages
 
 proc outcome_of
       (name : Bytes) (failed : Bool) (reached : Reached)
-    : HostIO APartial Outcome
+    : HostIO ReadOnly Outcome
     visits [Console] =
   match reached {
     MkReached how unread lost ↦
       match how {
-        AllWritten ↦ host_pure APartial Outcome (GoOn (MkProgress unread lost failed));
-        ReaderGone ↦ host_pure APartial Outcome (EndNow (MkProgress unread lost True));
+        AllWritten ↦ host_pure ReadOnly Outcome (GoOn (MkProgress unread lost failed));
+        ReaderGone ↦ host_pure ReadOnly Outcome (EndNow (MkProgress unread lost True));
         ReadFailed why ↦ unreadable name why (MkProgress unread lost failed)
       }
   }
 
 proc unopenable
       (options : Options) (name : Bytes) (cause : IOError) (progress : Progress)
-    : HostIO APartial Outcome
+    : HostIO ReadOnly Outcome
     visits [Console] =
   match progress {
     MkProgress unread lost _ ↦
       match is_quiet options {
-        True ↦ host_pure APartial Outcome (GoOn (MkProgress unread lost True));
+        True ↦ host_pure ReadOnly Outcome (GoOn (MkProgress unread lost True));
         False ↦
           host_bind
-            APartial
+            ReadOnly
             Unit
             Outcome
             (say (about name (io_error_text cause)))
             (λ_.
-              host_pure APartial Outcome (GoOn (MkProgress unread (after_message lost) True)))
+              host_pure ReadOnly Outcome (GoOn (MkProgress unread (after_message lost) True)))
       }
   }
 
 proc unreadable
       (name : Bytes) (why : Bytes) (progress : Progress)
-    : HostIO APartial Outcome
+    : HostIO ReadOnly Outcome
     visits [Console] =
   match progress {
     MkProgress unread lost _ ↦
       host_bind
-        APartial
+        ReadOnly
         Unit
         Outcome
         (say (about name why))
-        (λ_. host_pure APartial Outcome (EndNow (MkProgress unread (after_message lost) True)))
+        (λ_. host_pure ReadOnly Outcome (EndNow (MkProgress unread (after_message lost) True)))
   }
 
 fn is_quiet (options : Options) : Bool =
@@ -1623,15 +1623,15 @@ The time is that of the file itself, also when `name` is a link to it.
 
 ```ken
 proc last_change
-      (cap : Cap APartial) (name : Bytes)
-    : HostIO APartial (Result IOError (Option Instant))
+      (cap : Cap ReadOnly) (name : Bytes)
+    : HostIO ReadOnly (Result IOError (Option Instant))
     visits [FS] =
   host_bind
-    APartial
+    ReadOnly
     (Result FileError (ResourceBracketResult ResourceError (Option Instant)))
     (Result IOError (Option Instant))
     (withResource
-      APartial
+      ReadOnly
       ResourceError
       (Option Instant)
       cap
@@ -1639,13 +1639,13 @@ proc last_change
       ResourceOpenMode.ResourceMetadata
       (λfile.
         host_bind
-          APartial
+          ReadOnly
           (Result ResourceError FileMetadata)
           (ResourceBodyResult ResourceError (Option Instant))
-          (resourceMetadata APartial file)
+          (resourceMetadata ReadOnly file)
           (λanswer.
             host_pure
-              APartial
+              ReadOnly
               (ResourceBodyResult ResourceError (Option Instant))
               (match answer {
                 Err e ↦ ResourceBodyErr ResourceError (Option Instant) e;
@@ -1654,7 +1654,7 @@ proc last_change
               }))))
     (λopened.
       host_pure
-        APartial
+        ReadOnly
         (Result IOError (Option Instant))
         (match opened {
           Err (MkFileError _ _ cause) ↦ Err IOError (Option Instant) cause;
@@ -1696,17 +1696,17 @@ data Reading = MkReading Spot (List Piece) LostOutput
 
 proc write_pages
       (sheet : Sheet)
-      (source : HostIO APartial InputChunk)
+      (source : HostIO ReadOnly InputChunk)
       (unread : List Piece)
       (lost : LostOutput)
-    : HostIO APartial Reached
+    : HostIO ReadOnly Reached
     visits [FS, Console] =
   host_bind
-    APartial
+    ReadOnly
     (Turn Reading Reached)
     Reached
     (repeat_turns
-      APartial
+      ReadOnly
       Reading
       Reached
       (write_chunk sheet source)
@@ -1714,7 +1714,7 @@ proc write_pages
       (MkReading at_the_start unread lost))
     (λturn.
       host_pure
-        APartial
+        ReadOnly
         Reached
         (match turn {
           Done reached ↦ reached;
@@ -1722,8 +1722,8 @@ proc write_pages
         }))
 
 proc write_chunk
-      (sheet : Sheet) (source : HostIO APartial InputChunk) (reading : Reading)
-    : HostIO APartial (Turn Reading Reached)
+      (sheet : Sheet) (source : HostIO ReadOnly InputChunk) (reading : Reading)
+    : HostIO ReadOnly (Turn Reading Reached)
     visits [FS, Console] =
   match reading {
     MkReading spot unread lost ↦
@@ -1731,7 +1731,7 @@ proc write_chunk
         Cons _ _ ↦ write_paged lost (page_pieces sheet spot b"" unread);
         Nil ↦
           host_bind
-            APartial
+            ReadOnly
             InputChunk
             (Turn Reading Reached)
             source
@@ -1742,7 +1742,7 @@ proc write_chunk
                 InputEnd ↦ write_end (input_ended sheet spot) lost;
                 InputFailed e ↦
                   host_pure
-                    APartial
+                    ReadOnly
                     (Turn Reading Reached)
                     (Done
                       Reading
@@ -1754,18 +1754,18 @@ proc write_chunk
 
 proc write_paged
       (lost : LostOutput) (paged : Paged)
-    : HostIO APartial (Turn Reading Reached)
+    : HostIO ReadOnly (Turn Reading Reached)
     visits [Console] =
   match paged {
     Going output spot ↦
       host_bind
-        APartial
+        ReadOnly
         Written
         (Turn Reading Reached)
         (put output lost)
         (λwritten.
           host_pure
-            APartial
+            ReadOnly
             (Turn Reading Reached)
             (match written {
               MkWritten now gone ↦
@@ -1776,13 +1776,13 @@ proc write_paged
             }));
     Finished output left ↦
       host_bind
-        APartial
+        ReadOnly
         Written
         (Turn Reading Reached)
         (put output lost)
         (λwritten.
           host_pure
-            APartial
+            ReadOnly
             (Turn Reading Reached)
             (Done Reading Reached (after_last_page left written)))
   }
@@ -1798,7 +1798,7 @@ fn after_last_page (left : List Piece) (written : Written) : Reached =
 
 proc write_end
       (ending : Ending) (lost : LostOutput)
-    : HostIO APartial (Turn Reading Reached)
+    : HostIO ReadOnly (Turn Reading Reached)
     visits [Console] =
   match ending {
     MkEnding output report ↦
@@ -1806,13 +1806,13 @@ proc write_end
         None ↦ write_paged lost (Finished output (Nil Piece));
         Some problem ↦
           host_bind
-            APartial
+            ReadOnly
             Unit
             (Turn Reading Reached)
             (say problem)
             (λ_.
               host_pure
-                APartial
+                ReadOnly
                 (Turn Reading Reached)
                 (Done Reading Reached (MkReached AllWritten (Nil Piece) (after_message lost))))
       }
@@ -1821,18 +1821,18 @@ proc write_end
 -- What became of the output after a write, and whether its reader has gone.
 data Written = MkWritten LostOutput Bool
 
-proc put (output : Bytes) (lost : LostOutput) : HostIO APartial Written visits [Console] =
+proc put (output : Bytes) (lost : LostOutput) : HostIO ReadOnly Written visits [Console] =
   match bytes_length output {
-    0 ↦ host_pure APartial Written (MkWritten lost False);
+    0 ↦ host_pure ReadOnly Written (MkWritten lost False);
     _ ↦
       host_bind
-        APartial
+        ReadOnly
         (Result IOError Unit)
         Written
-        (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout output))
+        (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout output))
         (λwritten.
           host_pure
-            APartial
+            ReadOnly
             Written
             (MkWritten (after_write written lost) (is_broken_pipe written)))
   }
@@ -1896,24 +1896,24 @@ bare if it needs no quotes. A wrong number is quoted by
 is. A message that cannot be written is dropped, and the exit is the same.
 
 ```ken
-proc say (message : Bytes) : HostIO APartial Unit visits [Console] =
+proc say (message : Bytes) : HostIO ReadOnly Unit visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     Unit
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stderr (bytes_concat b"pr: " (bytes_concat message b"\n"))))
-    (λ_. host_pure APartial Unit MkUnit)
+    (λ_. host_pure ReadOnly Unit MkUnit)
 
-proc refuse (problem : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc refuse (problem : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     Unit
     ExitCode
     (say problem)
-    (λ_. host_pure APartial ExitCode (ExitCode.Failure 1))
+    (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 1))
 
 fn about (name : Bytes) (why : Bytes) : Bytes =
   bytes_concat

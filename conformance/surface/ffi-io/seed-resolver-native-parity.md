@@ -106,7 +106,7 @@ measurements. The resolver cases use a fixed table, not DNS.
 - spec: `33 §3.2.1` and `38 §1.13.3`.
 - given: create a real directory `./data`, place a valid one-entry table
   `127.0.0.3 svc` at `./real.hosts`, and make `./hosts-link` a symlink to it.
-  Run a program that declares `FS AFull "./data" FollowWithinScope` and
+  Run a program that declares `FS FullAccess "./data" FollowWithinScope` and
   `Resolve Table
   "./hosts-link"`, then queries `svc`. Run the same program with
   `Resolve Table "./real.hosts"` as the control.
@@ -167,7 +167,7 @@ measurements. The resolver cases use a fixed table, not DNS.
 - spec: §1.13.3 grant time and resolution check 4.
 - given: for the loaded-table case, start with the one-entry table
   `127.0.0.3 svc`. Declare `Resolve Table "./px11-resolver.hosts"`,
-  `Net Loopback`, and `FS AFull` rooted at the same execution-start
+  `Net Loopback`, and `FS FullAccess` rooted at the same execution-start
   directory. Bind a local listener at `127.0.0.3:p` in both lanes; use `p` as
   a `UInt16` literal in the source. After `main` begins, the source replaces
   the table with valid contents that do not carry `svc`, then calls

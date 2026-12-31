@@ -21,9 +21,9 @@ verifier neither accepts a source tree nor compares sizes.
   line is reported by its 1-based line number, with the header at line 1.
 - **3:** A console write failed.
 
-The entrypoint declares `program capabilities FS APartial` and receives
-`ProgramCaps APartial`. It can read with the supplied capability but cannot
-pass it to a filesystem writer requiring `Cap AFull`. The verifier uses the
+The entrypoint declares `program capabilities FS ReadOnly` and receives
+`ProgramCaps ReadOnly`. It can read with the supplied capability but cannot
+pass it to a filesystem writer requiring `Cap FullAccess`. The verifier uses the
 interpreter; it makes no native parity claim.
 
 The verifier checks the copies listed in a finished, stable mirror. It does

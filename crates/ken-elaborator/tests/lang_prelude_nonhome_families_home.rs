@@ -104,7 +104,7 @@ fn clock_io_alias_homes_only_its_existing_checked_type() {
     }
 
     let lifted = "proc lift_clock (r : Type) (action : ClockIO r) \
-                  : HostIO AFull r visits [Clock] = host_clock AFull r action\n";
+                  : HostIO FullAccess r visits [Clock] = host_clock FullAccess r action\n";
     let lift_source = format!("import {owner} (ClockIO)\n\
         import Capability.Process.Exit (host_clock)\n{lifted}");
     let lifted_env = strict(&lift_source).expect("selected ClockIO in host_clock argument");
@@ -157,22 +157,22 @@ fn monotonic_and_entropy_homes_use_old_ids_and_require_imports() {
 /// without opening the constructor namespace. THE GAP: D0 does not run I/O.
 #[test]
 fn clock_floor_checks_the_strict_two_reading_program() {
-    let source = r#"program capabilities FS AFull
+    let source = r#"program capabilities FS FullAccess
 import Capability.Process.Exit (host_bind, host_clock, host_pure)
 import Capability.Time.Monotonic (monotonic_now)
-proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [Clock] =
-  host_bind AFull MonotonicInstant ExitCode
-    (host_clock AFull MonotonicInstant monotonic_now)
+proc main (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [Clock] =
+  host_bind FullAccess MonotonicInstant ExitCode
+    (host_clock FullAccess MonotonicInstant monotonic_now)
     (\first. match first {
       MonotonicInstant.MkMonotonicInstant a |->
-        host_bind AFull MonotonicInstant ExitCode
-          (host_clock AFull MonotonicInstant monotonic_now)
+        host_bind FullAccess MonotonicInstant ExitCode
+          (host_clock FullAccess MonotonicInstant monotonic_now)
           (\second. match second {
             MonotonicInstant.MkMonotonicInstant b |->
               match leq_int a b {
-                False |-> host_pure AFull ExitCode (ExitCode.Failure 32);
-                True |-> host_pure AFull ExitCode ExitCode.Success
+                False |-> host_pure FullAccess ExitCode (ExitCode.Failure 32);
+                True |-> host_pure FullAccess ExitCode ExitCode.Success
               }
           })
     })
@@ -210,7 +210,7 @@ fn all_hostio_reachers_leave_fs_and_ambient_representation_private() {
         "Capability.System.IO", "Capability.System.Mapping",
         "Capability.System.Resource", "Capability.Time.WallClock",
     ].into_iter().map(|owner| format!("import {owner}\n")).collect::<String>();
-    let positive = format!("{imports}const writable : Type = HostIO APartial Unit\n");
+    let positive = format!("{imports}const writable : Type = HostIO ReadOnly Unit\n");
     strict(&positive).expect("all public reachers load while HostIO remains writable");
     for representation in ["FSOp", "AmbientOp"] {
         unbound(&format!("{positive}const escaped = {representation}\n"), representation);

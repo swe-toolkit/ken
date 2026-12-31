@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 import Capability.Console.Text (write)
 
@@ -20,9 +20,9 @@ const Body : Type = ResourceBodyResult Bytes Bytes
 
 const Bracket : Type = Result ResourceError (ResourceBracketResult Bytes Bytes)
 
-fn ok (v : Bytes) : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Bytes Bytes v)
+fn ok (v : Bytes) : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk Bytes Bytes v)
 
-fn bad (v : Bytes) : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Bytes Bytes v)
+fn bad (v : Bytes) : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyErr Bytes Bytes v)
 
 fn tally (l : List Bytes) : Int =
   match l {
@@ -36,28 +36,28 @@ fn last (d : Bytes) (l : List Bytes) : Bytes =
     Cons a r ↦ last a r
   }
 
-proc say (text : Bytes) (next : HostIO AFull Body) : HostIO AFull Body visits [FS, Console] =
+proc say (text : Bytes) (next : HostIO FullAccess Body) : HostIO FullAccess Body visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     Body
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
     (λ_. next)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match input {
     MkProcessInput args _ _ ↦
       match caps {
         ProgramCaps.MkProgramCaps cap ↦
           host_bind
-            AFull
+            FullAccess
             (Result FileError (ResourceBracketResult Bytes Bytes))
             ExitCode
             (withResource
-              AFull
+              FullAccess
               Bytes
               Bytes
               cap
@@ -65,10 +65,10 @@ proc main
               ResourceOpenMode.ResourceRead
               (λ_.
                 host_bind
-                  AFull
+                  FullAccess
                   Bracket
                   Body
-                  (withBuffer AFull Bytes Bytes (8 : Int) (λ_. ok (last b"-" args)))
+                  (withBuffer FullAccess Bytes Bytes (8 : Int) (λ_. ok (last b"-" args)))
                   (λo.
                     match o {
                       Ok (ResourceBracketOk _) ↦ ok b"a";
@@ -77,9 +77,9 @@ proc main
                     })))
             (λo.
               match o {
-                Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
-                Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (19 : UInt8));
-                Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (20 : UInt8))
+                Ok (ResourceBracketOk _) ↦ host_pure FullAccess ExitCode ExitCode.Success;
+                Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (19 : UInt8));
+                Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (20 : UInt8))
               })
       }
   }

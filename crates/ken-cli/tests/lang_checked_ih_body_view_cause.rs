@@ -33,7 +33,7 @@
 // The inorder body arm is substituted for `__ARM__`; `classify` maps the small
 // Nat sums this test produces (2..6) to `Failure <n>`, so the exit code equals
 // the observed sum and discriminates every recursive position.
-const D5_TEMPLATE: &str = r#"program capabilities FS APartial
+const D5_TEMPLATE: &str = r#"program capabilities FS ReadOnly
 import Capability.Process.Exit (host_pure)
 
 data D5Tree : Type where { D5Leaf : D5Tree ; D5Node : D5Tree -> Nat -> D5Tree -> D5Tree }
@@ -72,9 +72,9 @@ const d5_tree : D5Tree =
   D5Node (D5Node D5Leaf (Suc Zero) D5Leaf) (Suc (Suc Zero))
     (D5Node D5Leaf (Suc (Suc (Suc Zero))) D5Leaf)
 
-fn main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode =
-  host_pure APartial ExitCode (classify (inorder d5_tree))
+fn main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode =
+  host_pure ReadOnly ExitCode (classify (inorder d5_tree))
 "#;
 
 fn d5_source(inorder_arm: &str) -> String {

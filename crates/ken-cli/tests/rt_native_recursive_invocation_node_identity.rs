@@ -77,57 +77,57 @@ const PREPARATION_STACK: usize = 32 * 1024 * 1024;
 
 const RESOURCE_PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":64},"invocation":{"nodes":64,"words":256,"data_bytes":512,"native_int_limbs":64},"persistent":{"nodes":64,"words":256,"data_bytes":512,"native_int_limbs":64}}"#;
 
-const HEADER: &str = r#"program capabilities FS APartial
+const HEADER: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_bind, host_console, host_program, host_pure)
-data Step = MkStep (HostIO APartial Unit → HostIO APartial Unit)
+data Step = MkStep (HostIO ReadOnly Unit → HostIO ReadOnly Unit)
 "#;
 
 /// The plain `pong` of repro c prints only when `ping` starts at an odd depth.
-const MAIN: &str = r#"proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial Unit ExitCode (ping (Suc (Suc (Suc (Suc (Suc Zero))))))
-    (\done. host_program APartial (print_line "b"))
+const MAIN: &str = r#"proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly Unit ExitCode (ping (Suc (Suc (Suc (Suc (Suc Zero))))))
+    (\done. host_program ReadOnly (print_line "b"))
 "#;
 
 /// `pong` with one host-bind site of its own, so calls to `pong` own an
 /// oriented frame and carry a Runtime marker.
-const PONG_WITH_FRAME: &str = r#"proc pong (n : Nat) : HostIO APartial Unit visits [Console] =
+const PONG_WITH_FRAME: &str = r#"proc pong (n : Nat) : HostIO ReadOnly Unit visits [Console] =
   match n {
-    Zero ↦ host_console APartial Unit (print_line "pong") ;
+    Zero ↦ host_console ReadOnly Unit (print_line "pong") ;
     Suc m ↦ let f : Step = match m {
         Zero ↦ MkStep (\h. h) ;
-        Suc k ↦ MkStep (\h. host_bind APartial Unit Unit h (\done. ping k))
+        Suc k ↦ MkStep (\h. host_bind ReadOnly Unit Unit h (\done. ping k))
       } in match f { MkStep g ↦ g (ping m) }
   }
 "#;
 
-const PLAIN_PONG: &str = r#"proc pong (n : Nat) : HostIO APartial Unit visits [Console] =
+const PLAIN_PONG: &str = r#"proc pong (n : Nat) : HostIO ReadOnly Unit visits [Console] =
   match n {
-    Zero ↦ host_console APartial Unit (print_line "pong") ;
+    Zero ↦ host_console ReadOnly Unit (print_line "pong") ;
     Suc m ↦ ping m
   }
 "#;
 
 /// Adversary repro c: `f`'s operand is lowered before `f` itself.
-const REPRO_C_PING: &str = r#"proc ping (n : Nat) : HostIO APartial Unit visits [Console] =
+const REPRO_C_PING: &str = r#"proc ping (n : Nat) : HostIO ReadOnly Unit visits [Console] =
   match n {
-    Zero ↦ host_pure APartial Unit MkUnit ;
-    Suc m ↦ let f : HostIO APartial Unit → HostIO APartial Unit = match m {
+    Zero ↦ host_pure ReadOnly Unit MkUnit ;
+    Suc m ↦ let f : HostIO ReadOnly Unit → HostIO ReadOnly Unit = match m {
         Zero ↦ \h. h ;
-        Suc k ↦ \h. host_bind APartial Unit Unit h (\done. ping k)
+        Suc k ↦ \h. host_bind ReadOnly Unit Unit h (\done. ping k)
       } in f (pong m)
   }
 "#;
 
 /// Repro c with its function kept in a constructor: `g`'s operand is lowered
 /// before `g` itself.
-const KEPT_REPRO_C_PING: &str = r#"proc ping (n : Nat) : HostIO APartial Unit visits [Console] =
+const KEPT_REPRO_C_PING: &str = r#"proc ping (n : Nat) : HostIO ReadOnly Unit visits [Console] =
   match n {
-    Zero ↦ host_pure APartial Unit MkUnit ;
+    Zero ↦ host_pure ReadOnly Unit MkUnit ;
     Suc m ↦ let f : Step = match m {
         Zero ↦ MkStep (\h. h) ;
-        Suc k ↦ MkStep (\h. host_bind APartial Unit Unit h (\done. ping k))
+        Suc k ↦ MkStep (\h. host_bind ReadOnly Unit Unit h (\done. ping k))
       } in match f { MkStep g ↦ g (pong m) }
   }
 "#;
@@ -135,29 +135,29 @@ const KEPT_REPRO_C_PING: &str = r#"proc ping (n : Nat) : HostIO APartial Unit vi
 /// `join` is a field of the stuck `g`, so `join (ping m) (ping k)` takes the
 /// generic application arm. The `Zero` arm of `g` gives `ping` its oriented
 /// frame.
-const TWIN_PING: &str = r#"data Join = MkJoin (HostIO APartial Unit → HostIO APartial Unit → HostIO APartial Unit)
-proc ping (n : Nat) : HostIO APartial Unit visits [Console] =
+const TWIN_PING: &str = r#"data Join = MkJoin (HostIO ReadOnly Unit → HostIO ReadOnly Unit → HostIO ReadOnly Unit)
+proc ping (n : Nat) : HostIO ReadOnly Unit visits [Console] =
   match n {
-    Zero ↦ host_pure APartial Unit MkUnit ;
+    Zero ↦ host_pure ReadOnly Unit MkUnit ;
     Suc m ↦ match m {
       Zero ↦ pong m ;
       Suc k ↦ let g : Join = match k {
-          Zero ↦ MkJoin (\x. \y. host_bind APartial Unit Unit x (\done. y)) ;
+          Zero ↦ MkJoin (\x. \y. host_bind ReadOnly Unit Unit x (\done. y)) ;
           Suc j ↦ MkJoin (\x. \y. y)
         } in match g { MkJoin join ↦ join (ping m) (ping k) }
     }
   }
 "#;
 
-const CONSTRUCTOR_PING: &str = r#"data Two = MkTwo (HostIO APartial Unit) (HostIO APartial Unit)
-data Use = MkUse (Two → HostIO APartial Unit)
-proc ping (n : Nat) : HostIO APartial Unit visits [Console] =
+const CONSTRUCTOR_PING: &str = r#"data Two = MkTwo (HostIO ReadOnly Unit) (HostIO ReadOnly Unit)
+data Use = MkUse (Two → HostIO ReadOnly Unit)
+proc ping (n : Nat) : HostIO ReadOnly Unit visits [Console] =
   match n {
-    Zero ↦ host_pure APartial Unit MkUnit ;
+    Zero ↦ host_pure ReadOnly Unit MkUnit ;
     Suc m ↦ match m {
       Zero ↦ pong m ;
       Suc k ↦ let g : Use = match k {
-          Zero ↦ MkUse (\t. match t { MkTwo x y ↦ host_bind APartial Unit Unit x (\done. y) }) ;
+          Zero ↦ MkUse (\t. match t { MkTwo x y ↦ host_bind ReadOnly Unit Unit x (\done. y) }) ;
           Suc j ↦ MkUse (\t. match t { MkTwo x y ↦ y })
         } in match g { MkUse use_two ↦ use_two (MkTwo (ping m) (pong k)) }
     }

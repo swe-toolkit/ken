@@ -49,7 +49,7 @@ of the text. Every file check but `-h` and `-L` follows symbolic links.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+The program declares `program capabilities FS ReadOnly "/" FollowWithinScope`:
 it can look at every name that its user can look at, and it follows every
 symbolic link. It opens a file only to describe it, which needs no permission to
 read it. `RootExecution Allow` lets root run it.
@@ -60,7 +60,7 @@ reported, whether it is a number, a file or the grammar. As in GNU, both sides
 of `-a` and `-o` are always asked: `test a -o x -eq 1` exits 2.
 
 ```ken
-program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
+program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (is_terminal, write)
 
@@ -103,41 +103,41 @@ import Data.Text.Lines (is_ascii_space)
 import Data.Text.OperandQuote (quote_operand_bytes)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput argv _ _ ↦
-          host_bind APartial Verdict ExitCode (evaluate cap argv) (λverdict. finish verdict)
+          host_bind ReadOnly Verdict ExitCode (evaluate cap argv) (λverdict. finish verdict)
       }
   }
 
 data Verdict = Affirmed | Denied | Problem Bytes
 
-proc finish (verdict : Verdict) : HostIO APartial ExitCode visits [Console] =
+proc finish (verdict : Verdict) : HostIO ReadOnly ExitCode visits [Console] =
   match verdict {
-    Affirmed ↦ host_pure APartial ExitCode (exit_code verdict);
-    Denied ↦ host_pure APartial ExitCode (exit_code verdict);
+    Affirmed ↦ host_pure ReadOnly ExitCode (exit_code verdict);
+    Denied ↦ host_pure ReadOnly ExitCode (exit_code verdict);
     Problem text ↦
       host_bind
-        APartial
+        ReadOnly
         (Result IOError Unit)
         ExitCode
         (host_console
-          APartial
+          ReadOnly
           (Result IOError Unit)
           (write ConsoleStream.Stderr (around b"test: " text b"\n")))
-        (λ_. host_pure APartial ExitCode (exit_code verdict))
+        (λ_. host_pure ReadOnly ExitCode (exit_code verdict))
   }
 
 proc evaluate
-      (cap : Cap APartial) (arguments : List Bytes)
-    : HostIO APartial Verdict
+      (cap : Cap ReadOnly) (arguments : List Bytes)
+    : HostIO ReadOnly Verdict
     visits [FS, Console] =
   match arguments {
-    Nil ↦ host_pure APartial Verdict Denied;
+    Nil ↦ host_pure ReadOnly Verdict Denied;
     Cons first more ↦ region cap (last_of first more) (Nil Frame) (how_many arguments) arguments
   }
 
@@ -174,12 +174,12 @@ is too short are never reached; they refuse.
 
 ```ken
 proc region
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (last : Bytes)
       (stack : List Frame)
       (count : Int)
       (arguments : List Bytes)
-    : HostIO APartial Verdict
+    : HostIO ReadOnly Verdict
     visits [FS, Console] =
   match count {
     1 ↦
@@ -202,8 +202,8 @@ proc region
   }
 
 proc region_of_three
-      (cap : Cap APartial) (last : Bytes) (stack : List Frame) (arguments : List Bytes)
-    : HostIO APartial Verdict
+      (cap : Cap ReadOnly) (last : Bytes) (stack : List Frame) (arguments : List Bytes)
+    : HostIO ReadOnly Verdict
     visits [FS, Console] =
   match arguments {
     Nil ↦ stop (missing_argument last);
@@ -241,8 +241,8 @@ proc region_of_three
   }
 
 proc region_of_four
-      (cap : Cap APartial) (last : Bytes) (stack : List Frame) (arguments : List Bytes)
-    : HostIO APartial Verdict
+      (cap : Cap ReadOnly) (last : Bytes) (stack : List Frame) (arguments : List Bytes)
+    : HostIO ReadOnly Verdict
     visits [FS, Console] =
   match arguments {
     Nil ↦ stop (missing_argument last);
@@ -317,8 +317,8 @@ of a comparison takes the length.
 
 ```ken
 proc term
-      (cap : Cap APartial) (last : Bytes) (stack : List Frame) (arguments : List Bytes)
-    : HostIO APartial Verdict
+      (cap : Cap ReadOnly) (last : Bytes) (stack : List Frame) (arguments : List Bytes)
+    : HostIO ReadOnly Verdict
     visits [FS, Console] =
   match arguments {
     Nil ↦ stop (missing_argument last);
@@ -361,8 +361,8 @@ fn length_relation (x : Bytes) (z : Bytes) (rest : List Bytes) : Option Relation
   }
 
 proc single
-      (cap : Cap APartial) (last : Bytes) (stack : List Frame) (x : Bytes) (more : List Bytes)
-    : HostIO APartial Verdict
+      (cap : Cap ReadOnly) (last : Bytes) (stack : List Frame) (x : Bytes) (more : List Bytes)
+    : HostIO ReadOnly Verdict
     visits [FS, Console] =
   match is_flag x {
     False ↦ after cap last stack more (is_text x);
@@ -378,7 +378,7 @@ proc single
   }
 
 proc compare
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (last : Bytes)
       (place : Place)
       (stack : List Frame)
@@ -388,7 +388,7 @@ proc compare
       (relation : Relation)
       (b : Bytes)
       (rest : List Bytes)
-    : HostIO APartial Verdict
+    : HostIO ReadOnly Verdict
     visits [FS, Console] =
   match rest {
     Nil ↦ decide cap last place stack rest (related left_length False a name relation b);
@@ -402,20 +402,20 @@ proc compare
 data Place = Within | Alone
 
 proc decide
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (last : Bytes)
       (place : Place)
       (stack : List Frame)
       (rest : List Bytes)
       (judged : Judged)
-    : HostIO APartial Verdict
+    : HostIO ReadOnly Verdict
     visits [FS, Console] =
   match judged {
     Settled value ↦ go_on cap last place stack rest value;
     Refused text ↦ stop text;
     Asked asked ↦
       host_bind
-        APartial
+        ReadOnly
         (Result Bytes Bool)
         Verdict
         (ask cap asked)
@@ -427,13 +427,13 @@ proc decide
   }
 
 proc go_on
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (last : Bytes)
       (place : Place)
       (stack : List Frame)
       (rest : List Bytes)
       (value : Bool)
-    : HostIO APartial Verdict
+    : HostIO ReadOnly Verdict
     visits [FS, Console] =
   match place {
     Within ↦ after cap last stack rest value;
@@ -458,12 +458,12 @@ ends.
 data Frame = Opened | Whole | Flipped | Both Bool | Either Bool
 
 proc after
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (last : Bytes)
       (stack : List Frame)
       (rest : List Bytes)
       (value : Bool)
-    : HostIO APartial Verdict
+    : HostIO ReadOnly Verdict
     visits [FS, Console] =
   match rest {
     Nil ↦ close cap last stack rest value;
@@ -500,17 +500,17 @@ fn applied (with_either : Bool) (stack : List Frame) (value : Bool) : Applied =
   }
 
 proc close
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (last : Bytes)
       (stack : List Frame)
       (rest : List Bytes)
       (value : Bool)
-    : HostIO APartial Verdict
+    : HostIO ReadOnly Verdict
     visits [FS, Console] =
   match stack {
     Nil ↦
       match rest {
-        Nil ↦ host_pure APartial Verdict (verdict_of value);
+        Nil ↦ host_pure ReadOnly Verdict (verdict_of value);
         Cons x _ ↦ stop (bytes_concat b"extra argument " (quote_operand_bytes x))
       };
     Cons frame outer ↦
@@ -537,7 +537,7 @@ fn verdict_of (value : Bool) : Verdict =
     False ↦ Denied
   }
 
-fn stop (text : Bytes) : HostIO APartial Verdict = host_pure APartial Verdict (Problem text)
+fn stop (text : Bytes) : HostIO ReadOnly Verdict = host_pure ReadOnly Verdict (Problem text)
 ```
 
 ## Questions
@@ -798,38 +798,38 @@ name, so the tool does not ask.
 
 ```ken
 proc ask
-      (cap : Cap APartial) (asked : Question)
-    : HostIO APartial (Result Bytes Bool)
+      (cap : Cap ReadOnly) (asked : Question)
+    : HostIO ReadOnly (Result Bytes Bool)
     visits [FS, Console] =
   match asked {
     OfTerminal stream ↦
       host_bind
-        APartial
+        ReadOnly
         Bool
         (Result Bytes Bool)
-        (host_console APartial Bool (is_terminal stream))
-        (λanswer. host_pure APartial (Result Bytes Bool) (Ok Bytes Bool answer));
+        (host_console ReadOnly Bool (is_terminal stream))
+        (λanswer. host_pure ReadOnly (Result Bytes Bool) (Ok Bytes Bool answer));
     OfFile check path ↦
       host_bind
-        APartial
+        ReadOnly
         Seen
         (Result Bytes Bool)
         (look cap (follows check) path)
-        (λseen. host_pure APartial (Result Bytes Bool) (checked check path seen));
+        (λseen. host_pure ReadOnly (Result Bytes Bool) (checked check path seen));
     OfFiles relation a b ↦
       host_bind
-        APartial
+        ReadOnly
         Seen
         (Result Bytes Bool)
         (look cap True a)
         (λfirst.
           host_bind
-            APartial
+            ReadOnly
             Seen
             (Result Bytes Bool)
             (look cap True b)
             (λsecond.
-              host_pure APartial (Result Bytes Bool) (files_related relation a first b second)))
+              host_pure ReadOnly (Result Bytes Bool) (files_related relation a first b second)))
   }
 
 -- What the host says about a path.
@@ -846,22 +846,22 @@ fn follows (check : Check) : Bool =
   }
 
 proc look
-      (cap : Cap APartial) (follow : Bool) (path : Bytes)
-    : HostIO APartial Seen
+      (cap : Cap ReadOnly) (follow : Bool) (path : Bytes)
+    : HostIO ReadOnly Seen
     visits [FS] =
   match is_text path {
-    False ↦ host_pure APartial Seen Absent;
+    False ↦ host_pure ReadOnly Seen Absent;
     True ↦
       match follow {
         False ↦
           host_bind
-            APartial
+            ReadOnly
             (Result FileError FileMetadata)
             Seen
-            (host_fs APartial (Result FileError FileMetadata) (file_metadata APartial cap path))
+            (host_fs ReadOnly (Result FileError FileMetadata) (file_metadata ReadOnly cap path))
             (λfound.
               host_pure
-                APartial
+                ReadOnly
                 Seen
                 (match found {
                   Err problem ↦ not_described (cause problem);
@@ -869,11 +869,11 @@ proc look
                 }));
         True ↦
           host_bind
-            APartial
+            ReadOnly
             (Result FileError (ResourceBracketResult Seen Seen))
             Seen
             (withResource
-              APartial
+              ReadOnly
               Seen
               Seen
               cap
@@ -882,7 +882,7 @@ proc look
               describe)
             (λfound.
               host_pure
-                APartial
+                ReadOnly
                 Seen
                 (match found {
                   Err problem ↦ not_described (cause problem);
@@ -899,16 +899,16 @@ proc look
 
 proc describe
       (file : Resource ResourceKind.FsHandle)
-    : HostIO APartial (ResourceBodyResult Seen Seen)
+    : HostIO ReadOnly (ResourceBodyResult Seen Seen)
     visits [FS] =
   host_bind
-    APartial
+    ReadOnly
     (Result ResourceError FileMetadata)
     (ResourceBodyResult Seen Seen)
-    (resourceMetadata APartial file)
+    (resourceMetadata ReadOnly file)
     (λfound.
       host_pure
-        APartial
+        ReadOnly
         (ResourceBodyResult Seen Seen)
         (ResourceBodyErr
           Seen

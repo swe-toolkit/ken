@@ -5,7 +5,7 @@
 
 use std::process::Command;
 
-const SOURCE: &str = r#"program capabilities FS APartial
+const SOURCE: &str = r#"program capabilities FS ReadOnly
 import Capability.Process.Exit (host_pure)
 def AnyNat = { x : Nat | Top }
 fn classify (n : Nat) : ExitCode = match n {
@@ -25,9 +25,9 @@ fn classify (n : Nat) : ExitCode = match n {
   }
 }
 fn refined_step (n : AnyNat) : Nat = match n { Zero |-> Zero ; Suc m |-> Suc (Suc (refined_step m)) }
-fn main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode =
-  host_pure APartial ExitCode (classify (refined_step (Suc (Suc Zero))))
+fn main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode =
+  host_pure ReadOnly ExitCode (classify (refined_step (Suc (Suc Zero))))
 "#;
 
 /// Promise class: durable reference-execution observation. MEASURED: `ken run`

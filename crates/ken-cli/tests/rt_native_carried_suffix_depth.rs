@@ -28,14 +28,14 @@ fn nested(inner: &str) -> String {
     let open: String = (0..DEPTH)
         .map(|index| format!("match has letters ({} : Int) {{ True ↦ ", 97 + index))
         .collect();
-    let close = "; False ↦ host_pure AFull Answer Absent }".repeat(DEPTH);
+    let close = "; False ↦ host_pure FullAccess Answer Absent }".repeat(DEPTH);
     format!("{open}{inner}{close}")
 }
 
 fn program(imports: &str, declarations: &str, inner: &str) -> String {
     let nested = nested(inner);
     format!(
-        "program capabilities FS AFull, RootExecution Allow
+        "program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_bind, host_pure)
 
@@ -53,25 +53,25 @@ fn has (letters : List Char) (wanted : Int) : Bool =
       }}
   }}
 {declarations}
-proc step (letters : List Char) (length : Int) : HostIO AFull Answer visits [FS] =
+proc step (letters : List Char) (length : Int) : HostIO FullAccess Answer visits [FS] =
   {nested}
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   match input {{
     MkProcessInput arguments _ _ ↦
       match arguments {{
-        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (3 : UInt8));
+        Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure (3 : UInt8));
         Cons word _ ↦
           host_bind
-            AFull
+            FullAccess
             Answer
             ExitCode
             (step (string_to_list_char \"abcdefghijklmnopqrstuvwxyz\") (bytes_length word))
             (λanswer.
               match answer {{
                 Found value ↦
-                  host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw value));
-                Absent ↦ host_pure AFull ExitCode ExitCode.Success
+                  host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw value));
+                Absent ↦ host_pure FullAccess ExitCode ExitCode.Success
               }})
       }}
   }}
@@ -121,7 +121,7 @@ fn assert_builds_and_matches(source: &str) {
 /// The innermost arm answers at once.
 #[test]
 fn seventeen_matches_around_an_answer() {
-    assert_builds_and_matches(&program("", "", "host_pure AFull Answer (Found length)"));
+    assert_builds_and_matches(&program("", "", "host_pure FullAccess Answer (Found length)"));
 }
 
 /// The innermost arm opens a bracket, and its answer is matched on in turn.
@@ -142,27 +142,27 @@ import Capability.System.Resource
 ";
     let held = "
 proc held
-      (body : BufferHandle → HostIO AFull (ResourceBodyResult UInt8 Int))
-    : HostIO AFull Answer
+      (body : BufferHandle → HostIO FullAccess (ResourceBodyResult UInt8 Int))
+    : HostIO FullAccess Answer
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult UInt8 Int))
     Answer
-    (withBuffer AFull UInt8 Int (64 : Int) body)
+    (withBuffer FullAccess UInt8 Int (64 : Int) body)
     (λoutcome.
       match outcome {
-        Err _ ↦ host_pure AFull Answer Absent;
+        Err _ ↦ host_pure FullAccess Answer Absent;
         Ok bracket ↦
           match bracket {
-            ResourceBracketOk value ↦ host_pure AFull Answer (Found value);
-            ResourceBracketBodyError _ ↦ host_pure AFull Answer Absent;
-            ResourceBracketReleaseError _ ↦ host_pure AFull Answer Absent;
-            ResourceBracketBodyAndReleaseError _ _ ↦ host_pure AFull Answer Absent
+            ResourceBracketOk value ↦ host_pure FullAccess Answer (Found value);
+            ResourceBracketBodyError _ ↦ host_pure FullAccess Answer Absent;
+            ResourceBracketReleaseError _ ↦ host_pure FullAccess Answer Absent;
+            ResourceBracketBodyAndReleaseError _ _ ↦ host_pure FullAccess Answer Absent
           }
       })
 ";
-    let inner = "held (λ_. host_pure AFull (ResourceBodyResult UInt8 Int) \
+    let inner = "held (λ_. host_pure FullAccess (ResourceBodyResult UInt8 Int) \
                  (ResourceBodyOk UInt8 Int length))";
     assert_builds_and_matches(&program(imports, held, inner));
 }

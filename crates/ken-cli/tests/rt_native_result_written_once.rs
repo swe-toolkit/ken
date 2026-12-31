@@ -28,7 +28,7 @@ const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
 /// The largest build here takes about 10 s in an unoptimized `ken`.
 const SECONDS: libc::rlim_t = 120;
 
-const HEAD: &str = "program capabilities FS AFull
+const HEAD: &str = "program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_pure)
 
@@ -85,8 +85,8 @@ fn whole(functions: &str) -> String {
         "{HEAD}
 {functions}
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
-  match input {{ MkProcessInput operands _ _ ↦ host_pure AFull ExitCode
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
+  match input {{ MkProcessInput operands _ _ ↦ host_pure FullAccess ExitCode
     (ExitCode.Failure (int_to_uint8_raw (add_int 100 (answer (count operands))))) }}
 "
     )

@@ -1,4 +1,4 @@
-program capabilities FS AFull, Process, RootExecution Allow
+program capabilities FS FullAccess, Process, RootExecution Allow
 
 import Capability.Console.Text (read, write)
 
@@ -24,25 +24,25 @@ fn answer_text (answer : Result IOError ReadResult) : Bytes =
     Err _ ↦ bytes_encode "error|"
   }
 
-proc say (text : Bytes) : HostIO AFull (Result IOError Unit) visits [Console] =
-  host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text)
+proc say (text : Bytes) : HostIO FullAccess (Result IOError Unit) visits [Console] =
+  host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text)
 
 -- One read for each argument, of as many octets as the argument has.
-proc reads (limits : List Bytes) : HostIO AFull Unit visits [Console] =
+proc reads (limits : List Bytes) : HostIO FullAccess Unit visits [Console] =
   match limits {
-    Nil ↦ host_pure AFull Unit MkUnit;
+    Nil ↦ host_pure FullAccess Unit MkUnit;
     Cons limit rest ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError ReadResult)
         Unit
         (host_console
-          AFull
+          FullAccess
           (Result IOError ReadResult)
           (read ConsoleStream.Stdin (bytes_length limit)))
         (λanswer.
           host_bind
-            AFull
+            FullAccess
             (Result IOError Unit)
             Unit
             (say (answer_text answer))
@@ -50,13 +50,13 @@ proc reads (limits : List Bytes) : HostIO AFull Unit visits [Console] =
   }
 
 -- A child that copies the rest of the input to the output.
-proc copies_the_rest (cap : Cap AFull) : HostIO AFull ExitCode visits [FS, Process] =
+proc copies_the_rest (cap : Cap FullAccess) : HostIO FullAccess ExitCode visits [FS, Process] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult Unit Unit))
     ExitCode
     (withChild
-      AFull
+      FullAccess
       Unit
       Unit
       cap
@@ -67,13 +67,13 @@ proc copies_the_rest (cap : Cap AFull) : HostIO AFull ExitCode visits [FS, Proce
         (ChildInherit ConsoleStream.Stdout))
       (λchild.
         host_bind
-          AFull
+          FullAccess
           (Result ResourceError ChildExit)
           (ResourceBodyResult Unit Unit)
-          (wait_child AFull child)
+          (wait_child FullAccess child)
           (λwaited.
             host_pure
-              AFull
+              FullAccess
               (ResourceBodyResult Unit Unit)
               (match waited {
                 Ok _ ↦ ResourceBodyOk Unit Unit MkUnit;
@@ -81,26 +81,26 @@ proc copies_the_rest (cap : Cap AFull) : HostIO AFull ExitCode visits [FS, Proce
               }))))
     (λoutcome.
       match outcome {
-        Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
-        Ok (ResourceBracketBodyError _) ↦ host_pure AFull ExitCode (ExitCode.Failure 1);
-        Ok (ResourceBracketReleaseError _) ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
+        Ok (ResourceBracketOk _) ↦ host_pure FullAccess ExitCode ExitCode.Success;
+        Ok (ResourceBracketBodyError _) ↦ host_pure FullAccess ExitCode (ExitCode.Failure 1);
+        Ok (ResourceBracketReleaseError _) ↦ host_pure FullAccess ExitCode (ExitCode.Failure 2);
         Ok (ResourceBracketBodyAndReleaseError _ _) ↦
-          host_pure AFull ExitCode (ExitCode.Failure 2);
-        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 3)
+          host_pure FullAccess ExitCode (ExitCode.Failure 2);
+        Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 3)
       })
 
 -- The first argument is one octet long to only read, and longer to start the child then.
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Process] =
   match input {
     MkProcessInput arguments _ _ ↦
       match arguments {
-        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 4);
+        Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 4);
         Cons kind limits ↦
           host_bind
-            AFull
+            FullAccess
             Unit
             ExitCode
             (reads limits)
@@ -108,7 +108,7 @@ proc main
               match caps {
                 ProgramCaps.MkProgramCaps cap ↦
                   match leq_int (bytes_length kind) (1 : Int) {
-                    True ↦ host_pure AFull ExitCode ExitCode.Success;
+                    True ↦ host_pure FullAccess ExitCode ExitCode.Success;
                     False ↦ copies_the_rest cap
                   }
               })

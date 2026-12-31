@@ -1,4 +1,4 @@
-program capabilities FS AFull, Process
+program capabilities FS FullAccess, Process
 import Capability.Process.Child (ChildPipe, read_pipe, spawn_plan, take_stdout, wait_child, withChild, with_environment, with_stdout)
 import Capability.Process.Exit (host_bind, host_pure)
 import Capability.System.Buffer (BufferHandle, MkBufferWindow)
@@ -7,32 +7,32 @@ import Capability.System.Resource (ResourceBodyErr, ResourceBodyOk, ResourceBody
 
 proc drain_pipe
       (fuel : Nat) (pipe : Resource ResourceKind.PipeRead) (buffer : BufferHandle)
-    : HostIO AFull (Result ResourceError Unit)
+    : HostIO FullAccess (Result ResourceError Unit)
     visits [FS, Process] =
   match fuel {
     Zero ↦
-      host_pure AFull (Result ResourceError Unit)
+      host_pure FullAccess (Result ResourceError Unit)
         (Err ResourceError Unit ResourceError.InvalidBounds);
     Suc rest ↦
-      host_bind AFull (Result ResourceError ReadProgress)
+      host_bind FullAccess (Result ResourceError ReadProgress)
         (Result ResourceError Unit)
-        (read_pipe AFull pipe buffer (MkBufferWindow (0 : Int) (256 : Int)))
+        (read_pipe FullAccess pipe buffer (MkBufferWindow (0 : Int) (256 : Int)))
         (λread_result.
           match read_result {
             Err error ↦
-              host_pure AFull (Result ResourceError Unit)
+              host_pure FullAccess (Result ResourceError Unit)
                 (Err ResourceError Unit error);
             Ok ReadProgress.ReadEof ↦
-              host_pure AFull (Result ResourceError Unit)
+              host_pure FullAccess (Result ResourceError Unit)
                 (Ok ResourceError Unit MkUnit);
             Ok (ReadProgress.ReadSome span count) ↦
-              host_bind AFull (Result ResourceError Bytes)
+              host_bind FullAccess (Result ResourceError Bytes)
                 (Result ResourceError Unit)
-                (spanBytes AFull buffer span)
+                (spanBytes FullAccess buffer span)
                 (λfrozen.
                   match frozen {
                     Err error ↦
-                      host_pure AFull (Result ResourceError Unit)
+                      host_pure FullAccess (Result ResourceError Unit)
                         (Err ResourceError Unit error);
                     Ok _ ↦ drain_pipe rest pipe buffer
                   })
@@ -41,49 +41,49 @@ proc drain_pipe
 
 proc child_body
       (buffer : BufferHandle) (child : Resource ResourceKind.ChildProcess)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [FS, Process] =
-  host_bind AFull (Result ResourceError (Resource ResourceKind.PipeRead))
+  host_bind FullAccess (Result ResourceError (Resource ResourceKind.PipeRead))
     (ResourceBodyResult Unit Unit)
-    (take_stdout AFull child)
+    (take_stdout FullAccess child)
     (λtaken.
       match taken {
         Err _ ↦
-          host_pure AFull (ResourceBodyResult Unit Unit)
+          host_pure FullAccess (ResourceBodyResult Unit Unit)
             (ResourceBodyErr Unit Unit MkUnit);
         Ok pipe ↦
-          host_bind AFull (Result ResourceError Unit)
+          host_bind FullAccess (Result ResourceError Unit)
             (ResourceBodyResult Unit Unit)
             (drain_pipe (Suc (Suc (Suc (Suc Zero)))) pipe buffer)
             (λdrained.
               match drained {
                 Err _ ↦
-                  host_pure AFull (ResourceBodyResult Unit Unit)
+                  host_pure FullAccess (ResourceBodyResult Unit Unit)
                     (ResourceBodyErr Unit Unit MkUnit);
                 Ok _ ↦
-                  host_bind AFull (Result ResourceError ChildExit)
+                  host_bind FullAccess (Result ResourceError ChildExit)
                     (ResourceBodyResult Unit Unit)
-                    (wait_child AFull child)
+                    (wait_child FullAccess child)
                     (λwaited.
                       match waited {
                         Err _ ↦
-                          host_pure AFull (ResourceBodyResult Unit Unit)
+                          host_pure FullAccess (ResourceBodyResult Unit Unit)
                             (ResourceBodyErr Unit Unit MkUnit);
                         Ok _ ↦
-                          host_pure AFull (ResourceBodyResult Unit Unit)
+                          host_pure FullAccess (ResourceBodyResult Unit Unit)
                             (ResourceBodyOk Unit Unit MkUnit)
                       })
               })
       })
 
 proc buffer_body
-      (cap : Cap AFull) (buffer : BufferHandle)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+      (cap : Cap FullAccess) (buffer : BufferHandle)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [FS, Process] =
-  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit))
+  host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit))
     (ResourceBodyResult Unit Unit)
     (withChild
-      AFull
+      FullAccess
       Unit
       Unit
       cap
@@ -112,29 +112,29 @@ proc buffer_body
     (λoutcome.
       match outcome {
         Ok (ResourceBracketOk _) ↦
-          host_pure AFull (ResourceBodyResult Unit Unit)
+          host_pure FullAccess (ResourceBodyResult Unit Unit)
             (ResourceBodyOk Unit Unit MkUnit);
         Ok _ ↦
-          host_pure AFull (ResourceBodyResult Unit Unit)
+          host_pure FullAccess (ResourceBodyResult Unit Unit)
             (ResourceBodyErr Unit Unit MkUnit);
         Err _ ↦
-          host_pure AFull (ResourceBodyResult Unit Unit)
+          host_pure FullAccess (ResourceBodyResult Unit Unit)
             (ResourceBodyErr Unit Unit MkUnit)
       })
 
 proc main
-      (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Process] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
-      host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit))
+      host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit))
         ExitCode
-        (withBuffer AFull Unit Unit (256 : Int) (buffer_body cap))
+        (withBuffer FullAccess Unit Unit (256 : Int) (buffer_body cap))
         (λoutcome.
           match outcome {
-            Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
-            Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure 73);
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 74)
+            Ok (ResourceBracketOk _) ↦ host_pure FullAccess ExitCode ExitCode.Success;
+            Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 73);
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 74)
           })
   }

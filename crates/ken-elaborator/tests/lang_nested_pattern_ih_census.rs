@@ -14,7 +14,7 @@ use ken_runtime::{OrientedSubcontinuationPlanV1, ORIENTED_SUBCONTINUATION_PLAN_V
 
 /// `main` builds its input from the process arguments, which no normalizer can
 /// evaluate, so the matches under test survive to the census.
-const PRELUDE: &str = "program capabilities FS AFull
+const PRELUDE: &str = "program capabilities FS FullAccess
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 data Reply = MkReply Int Int
@@ -52,11 +52,11 @@ fn prepare_value(
     body: &str,
 ) -> Result<NativeProgramPreparationV1, NativeProgramBuildError> {
     prepare(&format!(
-        "{body}proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+        "{body}proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match input {{
     MkProcessInput arguments _ _ ↦
-      host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw ({answer})))
+      host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw ({answer})))
   }}
 "
     ))
@@ -118,30 +118,30 @@ fn unread_ih_behind_a_nested_head_pattern_prepares() {
 /// `choose` binds `pick`'s answer inside an arm, and `main` binds `choose`'s.
 fn prepare_bind_over(pick: &str) -> Result<NativeProgramPreparationV1, NativeProgramBuildError> {
     prepare(&format!(
-        "proc put (text : Bytes) (code : Int) : HostIO AFull Int visits [Console] =
-  host_bind AFull (Result IOError Unit) Int
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
-    (λ_. host_pure AFull Int code)
-proc send (items : List Bytes) (code : Int) : HostIO AFull Int visits [Console] =
+        "proc put (text : Bytes) (code : Int) : HostIO FullAccess Int visits [Console] =
+  host_bind FullAccess (Result IOError Unit) Int
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (λ_. host_pure FullAccess Int code)
+proc send (items : List Bytes) (code : Int) : HostIO FullAccess Int visits [Console] =
   match items {{
-    Nil ↦ host_pure AFull Int code;
+    Nil ↦ host_pure FullAccess Int code;
     Cons text rest ↦
-      host_bind AFull Int Int (put text code) (λnext. send rest next)
+      host_bind FullAccess Int Int (put text code) (λnext. send rest next)
   }}
-proc pick (words : List Bytes) : HostIO AFull Int visits [Console] =
-  match words {{ Nil ↦ host_pure AFull Int (40 : Int); {pick} }}
-proc choose (words : List Bytes) : HostIO AFull Int visits [Console] =
+proc pick (words : List Bytes) : HostIO FullAccess Int visits [Console] =
+  match words {{ Nil ↦ host_pure FullAccess Int (40 : Int); {pick} }}
+proc choose (words : List Bytes) : HostIO FullAccess Int visits [Console] =
   match words {{
-    Nil ↦ host_pure AFull Int (9 : Int);
+    Nil ↦ host_pure FullAccess Int (9 : Int);
     Cons _ rest ↦
-      host_bind AFull Int Int (pick rest) (λcode. host_pure AFull Int (add_int code (1 : Int)))
+      host_bind FullAccess Int Int (pick rest) (λcode. host_pure FullAccess Int (add_int code (1 : Int)))
   }}
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {{
     MkProcessInput arguments _ _ ↦
-      host_bind AFull Int ExitCode (choose arguments)
-        (λcode. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw code)))
+      host_bind FullAccess Int ExitCode (choose arguments)
+        (λcode. host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw code)))
   }}
 "
     ))
@@ -160,7 +160,7 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
 fn bind_over_a_nested_pattern_match_prepares() {
     prepare_bind_over(
         "Cons first (Cons second _) ↦ put second (bytes_length first);
-         Cons _ Nil ↦ host_pure AFull Int (30 : Int)",
+         Cons _ Nil ↦ host_pure FullAccess Int (30 : Int)",
     )
     .unwrap_or_else(|error| panic!("the nested arm is only not direct: {error:?}"));
 }
@@ -179,7 +179,7 @@ fn performing_call_in_a_nested_arm_under_a_bind_is_refused_by_name() {
         .unwrap_or_else(|error| panic!("a flat performing arm is direct: {error:?}"));
     match prepare_bind_over(
         "Cons _ (Cons _ rest) ↦ send rest (20 : Int);
-         Cons _ Nil ↦ host_pure AFull Int (30 : Int)",
+         Cons _ Nil ↦ host_pure FullAccess Int (30 : Int)",
     ) {
         Err(NativeProgramBuildError::Erasure(ErasureError::ExpressionLowering {
             lane: "host_computation_as_data",
@@ -200,11 +200,11 @@ fn fold_bag(arms: &str) -> Result<NativeProgramPreparationV1, NativeProgramBuild
   }}
 fn classify (codes : List Int) : ExitCode =
   match codes {{ Nil ↦ ExitCode.Failure 41; Cons _ _ ↦ ExitCode.Failure 12 }}
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match input {{
     MkProcessInput arguments _ _ ↦
-      host_pure AFull ExitCode (classify (fold (grow arguments)))
+      host_pure FullAccess ExitCode (classify (fold (grow arguments)))
   }}
 "
     ))

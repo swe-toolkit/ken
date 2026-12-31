@@ -1,4 +1,4 @@
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 -- Reads the directory named by the first argument with
 -- System.IO.readDirectoryEntries. The bound's doublings are the number of
@@ -31,8 +31,8 @@ import Capability.System.Resource
     ResourceBracketResult)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -54,28 +54,28 @@ proc main
   }
 
 proc read_open
-      (cap : Cap APartial) (path : Bytes) (doublings : Nat)
-    : HostIO APartial ExitCode
+      (cap : Cap ReadOnly) (path : Bytes) (doublings : Nat)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result FileError (ResourceBracketResult Unit DirectoryListing))
     ExitCode
     (withDirectory
-      APartial
+      ReadOnly
       Unit
       DirectoryListing
       cap
       path
       (λdir.
         host_bind
-          APartial
+          ReadOnly
           DirectoryListing
           (ResourceBodyResult Unit DirectoryListing)
-          (readDirectoryEntries APartial dir doublings)
+          (readDirectoryEntries ReadOnly dir doublings)
           (λlisting.
             host_pure
-              APartial
+              ReadOnly
               (ResourceBodyResult Unit DirectoryListing)
               (ResourceBodyOk Unit DirectoryListing listing))))
     (λopened.
@@ -91,22 +91,22 @@ proc read_open
       })
 
 proc read_closed
-      (cap : Cap APartial) (path : Bytes) (doublings : Nat)
-    : HostIO APartial ExitCode
+      (cap : Cap ReadOnly) (path : Bytes) (doublings : Nat)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result FileError (ResourceBracketResult Unit DirectoryHandle))
     ExitCode
     (withDirectory
-      APartial
+      ReadOnly
       Unit
       DirectoryHandle
       cap
       path
       (λdir.
         host_pure
-          APartial
+          ReadOnly
           (ResourceBodyResult Unit DirectoryHandle)
           (ResourceBodyOk Unit DirectoryHandle dir)))
     (λopened.
@@ -116,10 +116,10 @@ proc read_closed
           match bracket {
             ResourceBracketOk dir ↦
               host_bind
-                APartial
+                ReadOnly
                 DirectoryListing
                 ExitCode
-                (readDirectoryEntries APartial dir doublings)
+                (readDirectoryEntries ReadOnly dir doublings)
                 (λlisting. say listing);
             ResourceBracketBodyError _ ↦ stop 5;
             ResourceBracketReleaseError _ ↦ stop 6;
@@ -127,18 +127,18 @@ proc read_closed
           }
       })
 
-proc say (listing : DirectoryListing) : HostIO APartial ExitCode visits [Console] =
+proc say (listing : DirectoryListing) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stdout (list_to_bytes (described listing))))
     (λwritten.
       host_pure
-        APartial
+        ReadOnly
         ExitCode
         (match written {
           Err _ ↦ ExitCode.Failure 3;
@@ -193,5 +193,5 @@ fn octets (counted : List UInt8) : Nat =
     Cons _ rest ↦ Suc (octets rest)
   }
 
-fn stop (code : UInt8) : HostIO APartial ExitCode =
-  host_pure APartial ExitCode (ExitCode.Failure code)
+fn stop (code : UInt8) : HostIO ReadOnly ExitCode =
+  host_pure ReadOnly ExitCode (ExitCode.Failure code)

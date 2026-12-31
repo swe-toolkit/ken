@@ -77,17 +77,21 @@ import Capability.Process.Exit (host_bind)
 import Capability.System.Resource (ResourceBodyResult, ResourceBracketResult)
 
 proc with_nicer_child
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (plan : SpawnPlan)
-      (body : Resource ResourceKind.ChildProcess → HostIO AFull (ResourceBodyResult Unit Unit))
-    : HostIO AFull (Result ResourceError (ResourceBracketResult Unit Unit))
+      (body : Resource
+        ResourceKind.ChildProcess
+        → HostIO
+        FullAccess
+        (ResourceBodyResult Unit Unit))
+    : HostIO FullAccess (Result ResourceError (ResourceBracketResult Unit Unit))
     visits [Process] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Unit)
     (Result ResourceError (ResourceBracketResult Unit Unit))
-    (change_niceness AFull cap (10 : Int))
-    (λ_. withChild AFull Unit Unit cap plan body)
+    (change_niceness FullAccess cap (10 : Int))
+    (λ_. withChild FullAccess Unit Unit cap plan body)
 ```
 
 This example starts the child also if the change is refused. A program that

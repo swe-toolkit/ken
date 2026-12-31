@@ -63,7 +63,7 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
 - spec: §1.16.1, §1.16.5; `36 §1.4`, `§2.5`.
 - given: for each of the five readiness-set operations and three
   `EventCounter` operations, call each in a client with its required resources.
-  For `EventCounter`, use `ANone` and no resource grant. Compare a client
+  For `EventCounter`, use `NoAccess` and no resource grant. Compare a client
   with `visits [FS]` to the otherwise identical client with only `FS`
   removed. Keep socket acquisition in a separate `Net` operation.
 - expect: the `[FS]` clients accept; each omission is rejected by the

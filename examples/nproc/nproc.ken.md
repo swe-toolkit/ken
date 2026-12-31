@@ -41,7 +41,7 @@ The tool touches no file, so it declares no right to any. Nothing it does is
 dangerous as root, and `RootExecution Allow` lets root run it.
 
 ```ken
-program capabilities FS ANone, RootExecution Allow
+program capabilities FS NoAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -68,8 +68,8 @@ import Data.Text.OperandQuote (quote_operand_bytes)
 import Data.Text.Translate (byte_member)
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps ANone)
-    : HostIO ANone ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps NoAccess)
+    : HostIO NoAccess ExitCode
     visits [System, Console] =
   match input {
     MkProcessInput argv env _ ↦
@@ -100,13 +100,13 @@ proc main
 
 proc print_answer
       (answer_for : SystemProcessors → Int)
-    : HostIO ANone ExitCode
+    : HostIO NoAccess ExitCode
     visits [System, Console] =
   host_bind
-    ANone
+    NoAccess
     (Result IOError SystemProcessors)
     ExitCode
-    (system_processors ANone)
+    (system_processors NoAccess)
     (λtold.
       match told {
         Err reason ↦
@@ -569,34 +569,34 @@ const help_text : Bytes =
 The number goes out in one write, and a failed write is reported.
 
 ```ken
-proc print_text (text : Bytes) : HostIO ANone ExitCode visits [Console] =
+proc print_text (text : Bytes) : HostIO NoAccess ExitCode visits [Console] =
   host_bind
-    ANone
+    NoAccess
     (Result IOError Unit)
     ExitCode
-    (host_console ANone (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (host_console NoAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
     (λwritten.
       match write_error_text (after_write written NoneLost) {
-        None ↦ host_pure ANone ExitCode ExitCode.Success;
+        None ↦ host_pure NoAccess ExitCode ExitCode.Success;
         Some problem ↦ stop problem
       })
 
-proc finish_early (ending : Ending) : HostIO ANone ExitCode visits [Console] =
+proc finish_early (ending : Ending) : HostIO NoAccess ExitCode visits [Console] =
   match ending {
     Refusal text ↦ stop text;
     OwnText text ↦ print_text text
   }
 
-proc stop (message : Bytes) : HostIO ANone ExitCode visits [Console] =
+proc stop (message : Bytes) : HostIO NoAccess ExitCode visits [Console] =
   host_bind
-    ANone
+    NoAccess
     (Result IOError Unit)
     ExitCode
     (host_console
-      ANone
+      NoAccess
       (Result IOError Unit)
       (write ConsoleStream.Stderr (around b"nproc: " message b"\n")))
-    (λ_. host_pure ANone ExitCode (ExitCode.Failure 1))
+    (λ_. host_pure NoAccess ExitCode (ExitCode.Failure 1))
 ```
 
 ## Exit codes

@@ -2,7 +2,7 @@
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
 
-use ken_elaborator::{capabilities::AUTH_PARTIAL, program_admission::admit_checked_main, ElabEnv};
+use ken_elaborator::{capabilities::AUTH_READ_ONLY, program_admission::admit_checked_main, ElabEnv};
 use ken_host::CanonicalRequestV1 as Request;
 use ken_interp::eval::PosixHost;
 use ken_runtime::EffectObservation;
@@ -201,7 +201,7 @@ fn verifier_capability_cannot_be_passed_to_write_file() {
                 VERIFY,
             )
             .expect("elaborate the actual verifier");
-            assert_eq!(admit_checked_main(&env).unwrap().authority, AUTH_PARTIAL);
+            assert_eq!(admit_checked_main(&env).unwrap().authority, AUTH_READ_ONLY);
         })
         .unwrap()
         .join()
@@ -215,15 +215,15 @@ fn verifier_capability_cannot_be_passed_to_write_file() {
     )
     .unwrap();
     let source = fixture.path().join("authority.ken");
-    for authority in ["AFull", "APartial"] {
+    for authority in ["FullAccess", "ReadOnly"] {
         fs::write(
             &source,
             format!(
                 "import Capability.Filesystem.Authority (FS, write_file)\n\
                  proc attempt_write (cap : Cap {authority}) (path : Bytes) \
                    (policy : CreatePolicy) (contents : Bytes)\n\
-                 : FS AFull (Result FileError Unit) visits [FS] =\n\
-                 write_file AFull cap path policy contents\n"
+                 : FS FullAccess (Result FileError Unit) visits [FS] =\n\
+                 write_file FullAccess cap path policy contents\n"
             ),
         )
         .unwrap();
@@ -233,8 +233,8 @@ fn verifier_capability_cannot_be_passed_to_write_file() {
             .arg(&source)
             .output()
             .unwrap();
-        assert_eq!(output.status.success(), authority == "AFull", "{output:?}");
-        if authority == "APartial" {
+        assert_eq!(output.status.success(), authority == "FullAccess", "{output:?}");
+        if authority == "ReadOnly" {
             let error = String::from_utf8_lossy(&output.stderr);
             assert!(
                 error.contains("KernelRejected { error: TypeMismatch"),

@@ -47,7 +47,7 @@ ken run examples/csplit/csplit.ken.md -- [OPTION]... FILE PATTERN...
 
 ## The entry point
 
-The program declares `program capabilities FS AFull "/" FollowWithinScope`: it
+The program declares `program capabilities FS FullAccess "/" FollowWithinScope`: it
 reads, writes and removes files wherever its user may, and it follows every
 symbolic link. `RootExecution Allow` lets root run it. It reads the options,
 opens FILE, reads the patterns, and only then makes the first piece. So a
@@ -58,7 +58,7 @@ proved to find a match exactly when there is one. This file has no matching code
 of its own.
 
 ```ken
-program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
+program capabilities FS FullAccess "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -125,8 +125,8 @@ import Data.Text.ShellEscape (shell_escape_always_bytes, shell_escape_bytes)
 import Data.Text.Translate (byte_member)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -801,7 +801,7 @@ lines that it has read and not passed.
 const chunk_capacity : Int = 8192
 
 -- Reads the next chunk.
-const Source : Type = HostIO AFull InputChunk
+const Source : Type = HostIO FullAccess InputChunk
 
 -- The start of a line whose end has not been read, and whether the input has ended.
 data Supply = MkSupply Bytes Bool
@@ -815,17 +815,17 @@ const at_the_start : Text = MkText (Nil Bytes) (Nil Bytes) 0 (MkSupply b"" False
 -- Makes sure that there is a line ahead, unless the input has no more.
 proc ready
       (source : Source) (text : Text)
-    : HostIO AFull (Result Bytes Text)
+    : HostIO FullAccess (Result Bytes Text)
     visits [FS, Console] =
   match text {
     MkText behind ahead passed supply ↦
       match ahead {
-        Cons _ _ ↦ host_pure AFull (Result Bytes Text) (Ok Bytes Text text);
+        Cons _ _ ↦ host_pure FullAccess (Result Bytes Text) (Ok Bytes Text text);
         Nil ↦
           match supply {
             MkSupply _ ended ↦
               match ended {
-                True ↦ host_pure AFull (Result Bytes Text) (Ok Bytes Text text);
+                True ↦ host_pure FullAccess (Result Bytes Text) (Ok Bytes Text text);
                 False ↦
                   repeat
                     Supply
@@ -835,7 +835,7 @@ proc ready
                     supply
                     (λ_.
                       host_pure
-                        AFull
+                        FullAccess
                         (Result Bytes Text)
                         (Err Bytes Text (read_error (errno_text 27))))
               }
@@ -845,18 +845,18 @@ proc ready
 
 proc read_more
       (source : Source) (behind : List Bytes) (passed : Int) (supply : Supply)
-    : HostIO AFull (Turn Supply (Result Bytes Text))
+    : HostIO FullAccess (Turn Supply (Result Bytes Text))
     visits [FS, Console] =
   match supply {
     MkSupply started _ ↦
       host_bind
-        AFull
+        FullAccess
         InputChunk
         (Turn Supply (Result Bytes Text))
         source
         (λobserved.
           host_pure
-            AFull
+            FullAccess
             (Turn Supply (Result Bytes Text))
             (match observed {
               InputFailed e ↦
@@ -956,7 +956,7 @@ if it fails. The lines that `%REGEXP%` skips go to a writer that drops them.
 ```ken
 data Moment = Cutting | Closing
 
-const Writer : Type = Moment → Bytes → HostIO AFull (Option Bytes)
+const Writer : Type = Moment → Bytes → HostIO FullAccess (Option Bytes)
 
 const block : Int = 4096
 
@@ -972,7 +972,7 @@ fn out_size (out : Out) : Int =
 
 proc add
       (writer : Writer) (out : Out) (line : Bytes)
-    : HostIO AFull (Result Bytes Out)
+    : HostIO FullAccess (Result Bytes Out)
     visits [FS, Console] =
   match out {
     MkOut waiting written ↦
@@ -980,7 +980,7 @@ proc add
         MkOut (bytes_concat waiting line) written
       in
         match waits (add_int written (bytes_length waiting)) more {
-          True ↦ host_pure AFull (Result Bytes Out) (Ok Bytes Out more);
+          True ↦ host_pure FullAccess (Result Bytes Out) (Ok Bytes Out more);
           False ↦
             repeat
               Out
@@ -988,7 +988,7 @@ proc add
               (write_full writer)
               loop_doublings
               more
-              (λ_. host_pure AFull (Result Bytes Out) (Err Bytes Out (errno_text 27)))
+              (λ_. host_pure FullAccess (Result Bytes Out) (Err Bytes Out (errno_text 27)))
         }
   }
 
@@ -1005,7 +1005,7 @@ fn waits (before : Int) (gathered : Out) : Bool =
 
 proc write_full
       (writer : Writer) (out : Out)
-    : HostIO AFull (Turn Out (Result Bytes Out))
+    : HostIO FullAccess (Turn Out (Result Bytes Out))
     visits [FS, Console] =
   match out {
     MkOut waiting written ↦
@@ -1016,13 +1016,13 @@ proc write_full
           False ↦ done Out (Result Bytes Out) (Ok Bytes Out out);
           True ↦
             host_bind
-              AFull
+              FullAccess
               (Option Bytes)
               (Turn Out (Result Bytes Out))
               (writer Cutting (part waiting 0 block))
               (λfailed.
                 host_pure
-                  AFull
+                  FullAccess
                   (Turn Out (Result Bytes Out))
                   (match failed {
                     Some why ↦ Done Out (Result Bytes Out) (Err Bytes Out why);
@@ -1037,25 +1037,25 @@ proc write_full
 
 proc add_all
       (writer : Writer) (out : Out) (lines : List Bytes)
-    : HostIO AFull (Result Bytes Out)
+    : HostIO FullAccess (Result Bytes Out)
     visits [FS, Console] =
   match lines {
-    Nil ↦ host_pure AFull (Result Bytes Out) (Ok Bytes Out out);
+    Nil ↦ host_pure FullAccess (Result Bytes Out) (Ok Bytes Out out);
     Cons line more ↦
       host_bind
-        AFull
+        FullAccess
         (Result Bytes Out)
         (Result Bytes Out)
         (add writer out line)
         (λadded.
           match added {
-            Err why ↦ host_pure AFull (Result Bytes Out) (Err Bytes Out why);
+            Err why ↦ host_pure FullAccess (Result Bytes Out) (Err Bytes Out why);
             Ok grown ↦ add_all writer grown more
           })
   }
 
-fn drop_octets (_moment : Moment) (_octets : Bytes) : HostIO AFull (Option Bytes) =
-  host_pure AFull (Option Bytes) (None Bytes)
+fn drop_octets (_moment : Moment) (_octets : Bytes) : HostIO FullAccess (Option Bytes) =
+  host_pure FullAccess (Option Bytes) (None Bytes)
 ```
 
 ## Cutting
@@ -1096,7 +1096,7 @@ proc make_cut
       (repetition : Int)
       (text : Text)
       (writer : Writer)
-    : HostIO AFull Passage
+    : HostIO FullAccess Passage
     visits [FS, Console] =
   match pattern {
     MkPattern name place times ↦
@@ -1138,9 +1138,9 @@ proc cut_at_line
       (line : Int)
       (text : Text)
       (writer : Writer)
-    : HostIO AFull Passage
+    : HostIO FullAccess Passage
     visits [FS, Console] =
-  let cut : Text → HostIO AFull Passage =
+  let cut : Text → HostIO FullAccess Passage =
     λstart. write_lines source writer start nothing_out (sub_int line (first_unwritten start))
   in
     match suppress {
@@ -1177,13 +1177,13 @@ fn if_late (text : Text) (missing : Trouble) : Trouble =
 -- Goes on after a cut that was made. If the input ended before it, there is no
 -- line to cut at, and `missing` says so.
 proc and_then
-      (first : HostIO AFull Passage)
+      (first : HostIO FullAccess Passage)
       (missing : Trouble)
-      (next : Text → Out → HostIO AFull Passage)
-    : HostIO AFull Passage
+      (next : Text → Out → HostIO FullAccess Passage)
+    : HostIO FullAccess Passage
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     Passage
     Passage
     first
@@ -1192,8 +1192,8 @@ proc and_then
         MkPassage text out move ↦
           match move {
             Moved ↦ next text out;
-            AllWritten ↦ host_pure AFull Passage (MkPassage text out (Halted missing));
-            Halted _ ↦ host_pure AFull Passage passage
+            AllWritten ↦ host_pure FullAccess Passage (MkPassage text out (Halted missing));
+            Halted _ ↦ host_pure FullAccess Passage passage
           }
       })
 
@@ -1211,16 +1211,16 @@ fn count_of (lines : List Bytes) : Int =
 -- Asks for a line ahead.
 proc with_line
       (source : Source) (missing : Trouble) (text : Text) (out : Out)
-    : HostIO AFull Passage
+    : HostIO FullAccess Passage
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result Bytes Text)
     Passage
     (ready source text)
     (λobserved.
       host_pure
-        AFull
+        FullAccess
         Passage
         (match observed {
           Err why ↦ MkPassage text out (Halted (Unreadable why));
@@ -1255,16 +1255,16 @@ fn next_line (text : Text) : Option Next =
 -- Passes the line at the cut, if there is one, and keeps it.
 proc pass_line
       (source : Source) (text : Text) (out : Out)
-    : HostIO AFull Passage
+    : HostIO FullAccess Passage
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result Bytes Text)
     Passage
     (ready source text)
     (λobserved.
       host_pure
-        AFull
+        FullAccess
         Passage
         (match observed {
           Err why ↦ MkPassage text out (Halted (Unreadable why));
@@ -1281,21 +1281,21 @@ proc pass_line
 -- Leaves out the first line that is not written yet.
 proc without_first
       (source : Source) (text : Text) (out : Out)
-    : HostIO AFull Passage
+    : HostIO FullAccess Passage
     visits [FS, Console] =
   match text {
     MkText behind _ _ _ ↦
       match behind {
-        Cons _ _ ↦ host_pure AFull Passage (MkPassage (forget_oldest text) out Moved);
+        Cons _ _ ↦ host_pure FullAccess Passage (MkPassage (forget_oldest text) out Moved);
         Nil ↦
           host_bind
-            AFull
+            FullAccess
             Passage
             Passage
             (pass_line source text out)
             (λpassage.
               host_pure
-                AFull
+                FullAccess
                 Passage
                 (match passage {
                   MkPassage reached kept move ↦ MkPassage (forget_oldest reached) kept move
@@ -1337,20 +1337,21 @@ fn take_first (count : Int) (lines : List Bytes) : Taken =
 -- ends. A negative number is taken as 0.
 proc write_lines
       (source : Source) (writer : Writer) (text : Text) (out : Out) (count : Int)
-    : HostIO AFull Passage
+    : HostIO FullAccess Passage
     visits [FS, Console] =
   match text {
     MkText behind ahead passed supply ↦
       match take_oldest count behind {
         MkTaken lines left ↦
           host_bind
-            AFull
+            FullAccess
             (Result Bytes Out)
             Passage
             (add_all writer out lines)
             (λadded.
               match added {
-                Err why ↦ host_pure AFull Passage (MkPassage text out (Halted (Unwritten why)));
+                Err why ↦
+                  host_pure FullAccess Passage (MkPassage text out (Halted (Unwritten why)));
                 Ok grown ↦
                   copy_lines
                     source
@@ -1365,7 +1366,7 @@ proc write_lines
 -- Writes this many of the lines ahead, or all of them.
 proc copy_lines
       (source : Source) (writer : Writer) (text : Text) (out : Out) (count : Option Int)
-    : HostIO AFull Passage
+    : HostIO FullAccess Passage
     visits [FS, Console] =
   repeat
     Copying
@@ -1373,13 +1374,14 @@ proc copy_lines
     (copy_line source writer)
     loop_doublings
     (MkCopying count text out)
-    (λ_. host_pure AFull Passage (MkPassage text out (Halted (Unreadable (errno_text 27)))))
+    (λ_.
+      host_pure FullAccess Passage (MkPassage text out (Halted (Unreadable (errno_text 27)))))
 
 data Copying = MkCopying (Option Int) Text Out
 
 proc copy_line
       (source : Source) (writer : Writer) (copying : Copying)
-    : HostIO AFull (Turn Copying Passage)
+    : HostIO FullAccess (Turn Copying Passage)
     visits [FS, Console] =
   match copying {
     MkCopying count text out ↦
@@ -1387,7 +1389,7 @@ proc copy_line
         True ↦ done Copying Passage (MkPassage text out Moved);
         False ↦
           host_bind
-            AFull
+            FullAccess
             (Result Bytes Text)
             (Turn Copying Passage)
             (ready source text)
@@ -1401,13 +1403,13 @@ proc copy_line
                       match next {
                         MkNext line past ↦
                           host_bind
-                            AFull
+                            FullAccess
                             (Result Bytes Out)
                             (Turn Copying Passage)
                             (add writer out line)
                             (λadded.
                               host_pure
-                                AFull
+                                FullAccess
                                 (Turn Copying Passage)
                                 (match added {
                                   Err why ↦
@@ -1441,19 +1443,22 @@ fn one_less (count : Option Int) : Option Int =
 
 proc write_rest
       (source : Source) (text : Text) (writer : Writer)
-    : HostIO AFull Passage
+    : HostIO FullAccess Passage
     visits [FS, Console] =
   match text {
     MkText behind ahead passed supply ↦
       host_bind
-        AFull
+        FullAccess
         (Result Bytes Out)
         Passage
         (add_all writer nothing_out (reverse Bytes behind))
         (λadded.
           match added {
             Err why ↦
-              host_pure AFull Passage (MkPassage text nothing_out (Halted (Unwritten why)));
+              host_pure
+                FullAccess
+                Passage
+                (MkPassage text nothing_out (Halted (Unwritten why)));
             Ok grown ↦
               copy_lines source writer (MkText (Nil Bytes) ahead passed supply) grown (None Int)
           })
@@ -1474,7 +1479,7 @@ proc cut_at_match
       (missing : Trouble)
       (text : Text)
       (writer : Writer)
-    : HostIO AFull Passage
+    : HostIO FullAccess Passage
     visits [FS, Console] =
   let hold : Bool =
     match leq_int 0 offset {
@@ -1483,7 +1488,7 @@ proc cut_at_match
     }
   in
     host_bind
-      AFull
+      FullAccess
       Passage
       Passage
       (search source writer expression hold text)
@@ -1491,7 +1496,7 @@ proc cut_at_match
         match found {
           MkPassage reached out move ↦
             match move {
-              Halted _ ↦ host_pure AFull Passage found;
+              Halted _ ↦ host_pure FullAccess Passage found;
               AllWritten ↦ not_found writer unmatched reached out;
               Moved ↦
                 match reached {
@@ -1501,7 +1506,7 @@ proc cut_at_match
                     in
                       match leq_int 0 count {
                         False ↦
-                          host_pure AFull Passage (MkPassage reached out (Halted missing));
+                          host_pure FullAccess Passage (MkPassage reached out (Halted missing));
                         True ↦
                           and_then
                             (write_lines source writer reached out count)
@@ -1514,16 +1519,16 @@ proc cut_at_match
 
 proc after_match
       (source : Source) (suppress : Bool) (text : Text) (out : Out)
-    : HostIO AFull Passage
+    : HostIO FullAccess Passage
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     Passage
     Passage
     (pass_line source text out)
     (λpassage.
       host_pure
-        AFull
+        FullAccess
         Passage
         (match suppress {
           False ↦ passage;
@@ -1537,18 +1542,18 @@ proc after_match
 -- this piece.
 proc not_found
       (writer : Writer) (unmatched : Move) (text : Text) (out : Out)
-    : HostIO AFull Passage
+    : HostIO FullAccess Passage
     visits [FS, Console] =
   match text {
     MkText behind ahead passed supply ↦
       host_bind
-        AFull
+        FullAccess
         (Result Bytes Out)
         Passage
         (add_all writer out (reverse Bytes behind))
         (λadded.
           host_pure
-            AFull
+            FullAccess
             Passage
             (match added {
               Err why ↦ MkPassage text out (Halted (Unwritten why));
@@ -1563,9 +1568,9 @@ proc search
       (expression : Regex (Item ByteClass))
       (hold : Bool)
       (text : Text)
-    : HostIO AFull Passage
+    : HostIO FullAccess Passage
     visits [FS, Console] =
-  let go : Text → Out → HostIO AFull Passage =
+  let go : Text → Out → HostIO FullAccess Passage =
     λstart out.
       repeat
         Copying
@@ -1574,7 +1579,10 @@ proc search
         loop_doublings
         (MkCopying (None Int) start out)
         (λ_.
-          host_pure AFull Passage (MkPassage start out (Halted (Unreadable (errno_text 27)))))
+          host_pure
+            FullAccess
+            Passage
+            (MkPassage start out (Halted (Unreadable (errno_text 27)))))
   in
     match hold {
       True ↦ go text nothing_out;
@@ -1596,12 +1604,12 @@ proc search_line
       (expression : Regex (Item ByteClass))
       (hold : Bool)
       (copying : Copying)
-    : HostIO AFull (Turn Copying Passage)
+    : HostIO FullAccess (Turn Copying Passage)
     visits [FS, Console] =
   match copying {
     MkCopying count text out ↦
       host_bind
-        AFull
+        FullAccess
         (Result Bytes Text)
         (Turn Copying Passage)
         (ready source text)
@@ -1620,18 +1628,18 @@ proc search_line
                           match hold {
                             True ↦
                               host_pure
-                                AFull
+                                FullAccess
                                 (Turn Copying Passage)
                                 (Again Copying Passage (MkCopying count (past True) out));
                             False ↦
                               host_bind
-                                AFull
+                                FullAccess
                                 (Result Bytes Out)
                                 (Turn Copying Passage)
                                 (add writer out line)
                                 (λadded.
                                   host_pure
-                                    AFull
+                                    FullAccess
                                     (Turn Copying Passage)
                                     (match added {
                                       Err why ↦
@@ -1686,8 +1694,8 @@ data Manner = MkManner Bytes Int Bool Bool Bool Bool
 data Run = MkRun (List Pattern) Int (List Bytes) Int LostOutput Text
 
 proc csplit_settled
-      (cap : Cap AFull) (settings : Settings)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (settings : Settings)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match settings {
     MkSettings prefix digits keep quiet elide suppress operands ↦
@@ -1714,17 +1722,17 @@ proc csplit_settled
   }
 
 proc read_and_cut
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (buffer : BufferHandle)
       (manner : Manner)
       (arguments : List Bytes)
       (source : Source)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match read_patterns 0 arguments {
     MkReading warnings outcome ↦
       host_bind
-        AFull
+        FullAccess
         Unit
         ExitCode
         (report_all warnings)
@@ -1743,8 +1751,12 @@ proc read_and_cut
   }
 
 proc next_piece
-      (cap : Cap AFull) (buffer : BufferHandle) (manner : Manner) (source : Source) (run : Run)
-    : HostIO AFull (Turn Run ExitCode)
+      (cap : Cap FullAccess)
+      (buffer : BufferHandle)
+      (manner : Manner)
+      (source : Source)
+      (run : Run)
+    : HostIO FullAccess (Turn Run ExitCode)
     visits [FS, Console] =
   match manner {
     MkManner prefix digits _ _ _ suppress ↦
@@ -1756,7 +1768,7 @@ proc next_piece
             match patterns {
               Nil ↦
                 host_bind
-                  AFull
+                  FullAccess
                   Opened
                   (Turn Run ExitCode)
                   (in_file cap buffer name (write_rest source text))
@@ -1765,7 +1777,7 @@ proc next_piece
                 match keeps_lines pattern {
                   True ↦
                     host_bind
-                      AFull
+                      FullAccess
                       Opened
                       (Turn Run ExitCode)
                       (in_file
@@ -1776,7 +1788,7 @@ proc next_piece
                       (λopened. after_piece cap manner run name opened);
                   False ↦
                     host_bind
-                      AFull
+                      FullAccess
                       Passage
                       (Turn Run ExitCode)
                       (make_cut source suppress pattern repetition text drop_octets)
@@ -1802,8 +1814,8 @@ fn piece_name (prefix : Bytes) (digits : Int) (count : Int) : Bytes =
 -- which the run stops is removed after the reason is reported, or before a `Late`
 -- one, also under `-k`.
 proc after_piece
-      (cap : Cap AFull) (manner : Manner) (run : Run) (name : Bytes) (opened : Opened)
-    : HostIO AFull (Turn Run ExitCode)
+      (cap : Cap FullAccess) (manner : Manner) (run : Run) (name : Bytes) (opened : Opened)
+    : HostIO FullAccess (Turn Run ExitCode)
     visits [FS, Console] =
   match opened {
     NotOpened why ↦ stop_run cap manner (with_message run) (Nil Bytes) why;
@@ -1827,7 +1839,7 @@ proc after_piece
                             why;
                         None ↦
                           host_bind
-                            AFull
+                            FullAccess
                             Run
                             (Turn Run ExitCode)
                             (remove_all cap (Cons Bytes name (Nil Bytes)) run)
@@ -1835,7 +1847,7 @@ proc after_piece
                       };
                     False ↦
                       host_bind
-                        AFull
+                        FullAccess
                         (Result IOError Unit)
                         (Turn Run ExitCode)
                         (print_size quiet (out_size out))
@@ -1886,10 +1898,10 @@ fn elided (elide : Bool) (size : Int) : Bool =
 
 proc print_size
       (quiet : Bool) (size : Int)
-    : HostIO AFull (Result IOError Unit)
+    : HostIO FullAccess (Result IOError Unit)
     visits [Console] =
   match quiet {
-    True ↦ host_pure AFull (Result IOError Unit) (Ok IOError Unit MkUnit);
+    True ↦ host_pure FullAccess (Result IOError Unit) (Ok IOError Unit MkUnit);
     False ↦ put (bytes_concat (decimal size) b"\n")
   }
 
@@ -1929,14 +1941,15 @@ fn with_read_error (passage : Passage) (run : Run) : Run =
   }
 
 proc after_move
-      (cap : Cap AFull) (manner : Manner) (run : Run) (passage : Passage)
-    : HostIO AFull (Turn Run ExitCode)
+      (cap : Cap FullAccess) (manner : Manner) (run : Run) (passage : Passage)
+    : HostIO FullAccess (Turn Run ExitCode)
     visits [FS, Console] =
   match passage {
     MkPassage text _ move ↦
       match move {
         AllWritten ↦ ended False run;
-        Moved ↦ host_pure AFull (Turn Run ExitCode) (Again Run ExitCode (next_use text run));
+        Moved ↦
+          host_pure FullAccess (Turn Run ExitCode) (Again Run ExitCode (next_use text run));
         Halted trouble ↦
           match trouble {
             Refused why ↦ stop_run cap manner run (Nil Bytes) why;
@@ -1972,21 +1985,21 @@ fn is_repeated (pattern : Pattern) (repetition : Int) : Bool =
 -- Reports why, and removes the empty piece and, without `-k`, the others. `run`
 -- already tells what the report does to the reason for a lost size.
 proc stop_run
-      (cap : Cap AFull) (manner : Manner) (run : Run) (empty : List Bytes) (why : Bytes)
-    : HostIO AFull (Turn Run ExitCode)
+      (cap : Cap FullAccess) (manner : Manner) (run : Run) (empty : List Bytes) (why : Bytes)
+    : HostIO FullAccess (Turn Run ExitCode)
     visits [FS, Console] =
   match manner {
     MkManner _ _ keep _ _ _ ↦
       match run {
         MkRun _ _ made _ _ _ ↦
           host_bind
-            AFull
+            FullAccess
             (Result IOError Unit)
             (Turn Run ExitCode)
             (report why)
             (λ_.
               host_bind
-                AFull
+                FullAccess
                 Run
                 (Turn Run ExitCode)
                 (remove_all cap empty run)
@@ -1995,7 +2008,7 @@ proc stop_run
                     True ↦ ended True reached;
                     False ↦
                       host_bind
-                        AFull
+                        FullAccess
                         Run
                         (Turn Run ExitCode)
                         (remove_all cap made reached)
@@ -2004,11 +2017,14 @@ proc stop_run
       }
   }
 
-proc ended (failed : Bool) (run : Run) : HostIO AFull (Turn Run ExitCode) visits [Console] =
+proc ended
+      (failed : Bool) (run : Run)
+    : HostIO FullAccess (Turn Run ExitCode)
+    visits [Console] =
   match run {
     MkRun _ _ _ _ output _ ↦
       host_bind
-        AFull
+        FullAccess
         ExitCode
         (Turn Run ExitCode)
         (finish failed output)
@@ -2016,15 +2032,18 @@ proc ended (failed : Bool) (run : Run) : HostIO AFull (Turn Run ExitCode) visits
   }
 
 -- Why the file is still there, if it is.
-proc remove (cap : Cap AFull) (name : Bytes) : HostIO AFull (Option Bytes) visits [FS] =
+proc remove
+      (cap : Cap FullAccess) (name : Bytes)
+    : HostIO FullAccess (Option Bytes)
+    visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError Unit)
     (Option Bytes)
-    (host_fs AFull (Result FileError Unit) (remove_file AFull cap name))
+    (host_fs FullAccess (Result FileError Unit) (remove_file FullAccess cap name))
     (λremoved.
       host_pure
-        AFull
+        FullAccess
         (Option Bytes)
         (match removed {
           Ok _ ↦ None Bytes;
@@ -2053,14 +2072,14 @@ fn is_missing (cause : IOError) : Bool =
   }
 
 proc remove_all
-      (cap : Cap AFull) (names : List Bytes) (run : Run)
-    : HostIO AFull Run
+      (cap : Cap FullAccess) (names : List Bytes) (run : Run)
+    : HostIO FullAccess Run
     visits [FS, Console] =
   match names {
-    Nil ↦ host_pure AFull Run run;
+    Nil ↦ host_pure FullAccess Run run;
     Cons name more ↦
       host_bind
-        AFull
+        FullAccess
         (Option Bytes)
         Run
         (remove cap name)
@@ -2069,7 +2088,7 @@ proc remove_all
             None ↦ remove_all cap more run;
             Some why ↦
               host_bind
-                AFull
+                FullAccess
                 (Result IOError Unit)
                 Run
                 (report why)
@@ -2101,19 +2120,22 @@ host refuses to open one, so the tool goes on with an input that cannot be read.
 
 ```ken
 proc with_input
-      (cap : Cap AFull) (file : Bytes) (body : BufferHandle → Source → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess)
+      (file : Bytes)
+      (body : BufferHandle → Source → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult ExitCode ExitCode))
     ExitCode
     (withBuffer
-      AFull
+      FullAccess
       ExitCode
       ExitCode
       chunk_capacity
-      (λbuffer. resource_as_error AFull ExitCode (open_input cap file buffer (body buffer))))
+      (λbuffer.
+        resource_as_error FullAccess ExitCode (open_input cap file buffer (body buffer))))
     (λreleased.
       match released {
         Err e ↦ complain (resource_reason e);
@@ -2121,29 +2143,32 @@ proc with_input
       })
 
 proc open_input
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (file : Bytes)
       (buffer : BufferHandle)
-      (body : Source → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (body : Source → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match file {
-    b"-" ↦ body (readStdinChunk AFull);
+    b"-" ↦ body (readStdinChunk FullAccess);
     b"" ↦ complain (cannot_open file IOError.NotFound);
     _ ↦
       host_bind
-        AFull
+        FullAccess
         (Result FileError (ResourceBracketResult ExitCode ExitCode))
         ExitCode
         (withResource
-          AFull
+          FullAccess
           ExitCode
           ExitCode
           cap
           file
           ResourceOpenMode.ResourceRead
           (λopened.
-            resource_as_error AFull ExitCode (body (readNextChunk AFull opened buffer))))
+            resource_as_error
+              FullAccess
+              ExitCode
+              (body (readNextChunk FullAccess opened buffer))))
         (λreleased.
           match released {
             Ok bracket ↦ input_closed (resource_bracket_end ExitCode bracket);
@@ -2155,8 +2180,8 @@ proc open_input
           })
   }
 
-fn unreadable (cause : IOError) : HostIO AFull InputChunk =
-  host_pure AFull InputChunk (InputFailed (ResourceError.ResourceHostIO cause))
+fn unreadable (cause : IOError) : HostIO FullAccess InputChunk =
+  host_pure FullAccess InputChunk (InputFailed (ResourceError.ResourceHostIO cause))
 
 fn is_directory (cause : IOError) : Bool =
   match cause {
@@ -2175,9 +2200,12 @@ fn is_directory (cause : IOError) : Bool =
     IOError.Other _ ↦ False
   }
 
-proc input_closed (closed : ResourceEnd ExitCode) : HostIO AFull ExitCode visits [Console] =
+proc input_closed
+      (closed : ResourceEnd ExitCode)
+    : HostIO FullAccess ExitCode
+    visits [Console] =
   match closed {
-    ResourceReleased code ↦ host_pure AFull ExitCode code;
+    ResourceReleased code ↦ host_pure FullAccess ExitCode code;
     ResourceUnreleased _ e ↦ complain (read_error (resource_reason e));
     ResourceNoValue e ↦ complain (read_error (resource_reason e))
   }
@@ -2186,28 +2214,28 @@ data Opened = NotOpened Bytes | WasOpened Passage
 
 -- Makes the file, lets the body write its piece, and writes what still waits.
 proc in_file
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (buffer : BufferHandle)
       (name : Bytes)
-      (body : Writer → HostIO AFull Passage)
-    : HostIO AFull Opened
+      (body : Writer → HostIO FullAccess Passage)
+    : HostIO FullAccess Opened
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError (ResourceBracketResult Passage Passage))
     Opened
     (withResource
-      AFull
+      FullAccess
       Passage
       Passage
       cap
       name
       (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrTruncate)
       (λfile.
-        resource_as_error AFull Passage (write_whole (file_writer name buffer file) body)))
+        resource_as_error FullAccess Passage (write_whole (file_writer name buffer file) body)))
     (λreleased.
       host_pure
-        AFull
+        FullAccess
         Opened
         (match released {
           Err (MkFileError _ _ cause) ↦ NotOpened (about name (io_error_text cause));
@@ -2215,11 +2243,11 @@ proc in_file
         }))
 
 proc write_whole
-      (writer : Writer) (body : Writer → HostIO AFull Passage)
-    : HostIO AFull Passage
+      (writer : Writer) (body : Writer → HostIO FullAccess Passage)
+    : HostIO FullAccess Passage
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     Passage
     Passage
     (body writer)
@@ -2227,18 +2255,18 @@ proc write_whole
       match passage {
         MkPassage text out move ↦
           match is_unwritten move {
-            True ↦ host_pure AFull Passage passage;
+            True ↦ host_pure FullAccess Passage passage;
             False ↦
               match out {
                 MkOut waiting _ ↦
                   host_bind
-                    AFull
+                    FullAccess
                     (Option Bytes)
                     Passage
                     (writer Closing waiting)
                     (λfailed.
                       host_pure
-                        AFull
+                        FullAccess
                         Passage
                         (match failed {
                           None ↦ passage;
@@ -2264,16 +2292,16 @@ proc file_writer
       (file : Resource ResourceKind.FsHandle)
       (moment : Moment)
       (octets : Bytes)
-    : HostIO AFull (Option Bytes)
+    : HostIO FullAccess (Option Bytes)
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Unit)
     (Option Bytes)
-    (writeNextBytes AFull file buffer octets)
+    (writeNextBytes FullAccess file buffer octets)
     (λwritten.
       host_pure
-        AFull
+        FullAccess
         (Option Bytes)
         (match written {
           Err e ↦ Some Bytes (not_written moment name (resource_reason e));
@@ -2300,25 +2328,25 @@ uses a pattern, so no real run gets there.
 proc repeat
       (s : Type)
       (r : Type)
-      (step : s → HostIO AFull (Turn s r))
+      (step : s → HostIO FullAccess (Turn s r))
       (doublings : Nat)
       (state : s)
-      (otherwise : s → HostIO AFull r)
-    : HostIO AFull r
+      (otherwise : s → HostIO FullAccess r)
+    : HostIO FullAccess r
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Turn s r)
     r
-    (repeat_turns AFull s r step doublings state)
+    (repeat_turns FullAccess s r step doublings state)
     (λturn.
       match turn {
-        Done value ↦ host_pure AFull r value;
+        Done value ↦ host_pure FullAccess r value;
         Again reached ↦ otherwise reached
       })
 
-fn done (s : Type) (r : Type) (value : r) : HostIO AFull (Turn s r) =
-  host_pure AFull (Turn s r) (Done s r value)
+fn done (s : Type) (r : Type) (value : r) : HostIO FullAccess (Turn s r) =
+  host_pure FullAccess (Turn s r) (Done s r value)
 
 const eight : Nat = Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero)))))))
 ```
@@ -2336,12 +2364,15 @@ sizes after its message for a pattern that finds no place, so that message leave
 the reason in.
 
 ```ken
-proc finish (failed : Bool) (output : LostOutput) : HostIO AFull ExitCode visits [Console] =
+proc finish
+      (failed : Bool) (output : LostOutput)
+    : HostIO FullAccess ExitCode
+    visits [Console] =
   match write_error_text output {
     Some problem ↦ complain problem;
     None ↦
       host_pure
-        AFull
+        FullAccess
         ExitCode
         (match failed {
           True ↦ ExitCode.Failure 1;
@@ -2349,12 +2380,12 @@ proc finish (failed : Bool) (output : LostOutput) : HostIO AFull ExitCode visits
         })
   }
 
-proc finish_early (ending : Ending) : HostIO AFull ExitCode visits [Console] =
+proc finish_early (ending : Ending) : HostIO FullAccess ExitCode visits [Console] =
   match ending {
     Refusal problem ↦ complain problem;
     OwnText text ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError Unit)
         ExitCode
         (put text)
@@ -2362,29 +2393,29 @@ proc finish_early (ending : Ending) : HostIO AFull ExitCode visits [Console] =
   }
 
 -- Reports the message and exits with 1, whether or not it could be written.
-proc complain (text : Bytes) : HostIO AFull ExitCode visits [Console] =
+proc complain (text : Bytes) : HostIO FullAccess ExitCode visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
     (report text)
-    (λ_. host_pure AFull ExitCode (ExitCode.Failure 1))
+    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure 1))
 
-proc report_all (messages : List Bytes) : HostIO AFull Unit visits [Console] =
+proc report_all (messages : List Bytes) : HostIO FullAccess Unit visits [Console] =
   match messages {
-    Nil ↦ host_pure AFull Unit MkUnit;
+    Nil ↦ host_pure FullAccess Unit MkUnit;
     Cons first more ↦
-      host_bind AFull (Result IOError Unit) Unit (report first) (λ_. report_all more)
+      host_bind FullAccess (Result IOError Unit) Unit (report first) (λ_. report_all more)
   }
 
-proc report (text : Bytes) : HostIO AFull (Result IOError Unit) visits [Console] =
+proc report (text : Bytes) : HostIO FullAccess (Result IOError Unit) visits [Console] =
   host_console
-    AFull
+    FullAccess
     (Result IOError Unit)
     (write ConsoleStream.Stderr (around b"csplit: " text b"\n"))
 
-proc put (text : Bytes) : HostIO AFull (Result IOError Unit) visits [Console] =
-  host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text)
+proc put (text : Bytes) : HostIO FullAccess (Result IOError Unit) visits [Console] =
+  host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text)
 
 fn misuse (problem : Bytes) : Ending =
   Refusal (bytes_concat problem b"\nTry 'csplit --help' for more information.")

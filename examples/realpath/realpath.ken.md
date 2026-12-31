@@ -42,7 +42,7 @@ resolved next, by the same rules as a FILE, and a failure there ends the run. Ea
 FILE then gets its line or its message, and the run goes on with the next one.
 
 ```ken
-program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
+program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -94,8 +94,8 @@ import Data.Collections.Derived (filter, reverse, reverse_onto)
 import Data.Text.ShellEscape (shell_escape_bytes)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -108,7 +108,7 @@ proc main
                 Nil ↦ finish_early (misuse b"missing operand");
                 Cons first more ↦
                   with_shape
-                    (job_in APartial cap (presence_of settings) directory)
+                    (job_in ReadOnly cap (presence_of settings) directory)
                     settings
                     (Cons Bytes first more)
               }
@@ -117,8 +117,8 @@ proc main
   }
 
 proc with_shape
-      (job : Job APartial) (settings : Settings) (files : List Bytes)
-    : HostIO APartial ExitCode
+      (job : Job ReadOnly) (settings : Settings) (files : List Bytes)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match settings {
     MkSettings _ links _ _ to base _ ↦
@@ -133,7 +133,7 @@ proc with_shape
             base
             (λbase_names.
               host_bind
-                APartial
+                ReadOnly
                 Status
                 ExitCode
                 (print_paths
@@ -147,22 +147,22 @@ proc with_shape
 
 -- The names of DIR, if it was given.
 proc with_directory_of
-      (job : Job APartial)
+      (job : Job ReadOnly)
       (links : Links)
       (given : Option Bytes)
-      (next : Option (List Name) → HostIO APartial ExitCode)
-    : HostIO APartial ExitCode
+      (next : Option (List Name) → HostIO ReadOnly ExitCode)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match given {
     None ↦ next (None (List Name));
     Some directory ↦
       host_bind
-        APartial
+        ReadOnly
         Answer
         ExitCode
-        (resolve APartial job links directory)
+        (resolve ReadOnly job links directory)
         (λanswer.
-          match must_be_directory APartial job answer {
+          match must_be_directory ReadOnly job answer {
             Resolved place _ ↦ next (Some (List Name) (reverse Name place));
             Fails reason ↦ stop (failure_text directory reason);
             CannotTell ↦ stop (failure_text directory IOError.CapabilityDenied)
@@ -173,32 +173,32 @@ proc with_directory_of
 data Status = MkStatus Bool LostOutput
 
 proc print_paths
-      (job : Job APartial)
+      (job : Job ReadOnly)
       (settings : Settings)
       (shape : Shape)
       (files : List Bytes)
       (status : Status)
-    : HostIO APartial Status
+    : HostIO ReadOnly Status
     visits [FS, Console] =
   match files {
-    Nil ↦ host_pure APartial Status status;
+    Nil ↦ host_pure ReadOnly Status status;
     Cons file rest ↦
       host_bind
-        APartial
+        ReadOnly
         Status
         Status
         (host_bind
-          APartial
+          ReadOnly
           Answer
           Status
-          (resolve APartial job (links_of settings) file)
+          (resolve ReadOnly job (links_of settings) file)
           (λanswer. print_answer settings shape file answer status))
         (λnext. print_paths job settings shape rest next)
   }
 
 proc print_answer
       (settings : Settings) (shape : Shape) (file : Bytes) (answer : Answer) (status : Status)
-    : HostIO APartial Status
+    : HostIO ReadOnly Status
     visits [Console] =
   match answer {
     Resolved place _ ↦
@@ -206,7 +206,7 @@ proc print_answer
     CannotTell ↦ warn (failure_text file IOError.CapabilityDenied) status;
     Fails reason ↦
       match quiet settings {
-        True ↦ host_pure APartial Status (failed status);
+        True ↦ host_pure ReadOnly Status (failed status);
         False ↦ warn (failure_text file reason) status
       }
   }
@@ -855,15 +855,15 @@ fn failure_text (path : Bytes) (reason : IOError) : Bytes =
 fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
   bytes_concat before (bytes_concat text after)
 
-proc announce (line : Bytes) (status : Status) : HostIO APartial Status visits [Console] =
+proc announce (line : Bytes) (status : Status) : HostIO ReadOnly Status visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     Status
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout line))
+    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout line))
     (λwritten.
       host_pure
-        APartial
+        ReadOnly
         Status
         (match status {
           MkStatus bad output ↦ MkStatus bad (after_write written output)
@@ -874,23 +874,23 @@ fn failed (status : Status) : Status =
     MkStatus _ output ↦ MkStatus True output
   }
 
-proc warn (message : Bytes) (status : Status) : HostIO APartial Status visits [Console] =
+proc warn (message : Bytes) (status : Status) : HostIO ReadOnly Status visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     Status
     (report message)
     (λ_.
       host_pure
-        APartial
+        ReadOnly
         Status
         (match status {
           MkStatus _ output ↦ MkStatus True (after_message output)
         }))
 
-proc report (message : Bytes) : HostIO APartial (Result IOError Unit) visits [Console] =
+proc report (message : Bytes) : HostIO ReadOnly (Result IOError Unit) visits [Console] =
   host_console
-    APartial
+    ReadOnly
     (Result IOError Unit)
     (write ConsoleStream.Stderr (around b"realpath: " message b"\n"))
 ```
@@ -903,14 +903,14 @@ proc report (message : Bytes) : HostIO APartial (Result IOError Unit) visits [Co
   what `-q` leaves out.
 
 ```ken
-proc finish (status : Status) : HostIO APartial ExitCode visits [Console] =
+proc finish (status : Status) : HostIO ReadOnly ExitCode visits [Console] =
   match status {
     MkStatus bad output ↦
       match write_error_text output {
         Some problem ↦ stop problem;
         None ↦
           host_pure
-            APartial
+            ReadOnly
             ExitCode
             (match bad {
               True ↦ ExitCode.Failure 1;
@@ -919,20 +919,20 @@ proc finish (status : Status) : HostIO APartial ExitCode visits [Console] =
       }
   }
 
-proc finish_early (ending : Ending) : HostIO APartial ExitCode visits [Console] =
+proc finish_early (ending : Ending) : HostIO ReadOnly ExitCode visits [Console] =
   match ending {
     Refusal text ↦ stop text;
     OwnText text ↦
-      host_bind APartial Status ExitCode (announce text (MkStatus False NoneLost)) finish
+      host_bind ReadOnly Status ExitCode (announce text (MkStatus False NoneLost)) finish
   }
 
-proc stop (message : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc stop (message : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (report message)
-    (λ_. host_pure APartial ExitCode (ExitCode.Failure 1))
+    (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 1))
 ```
 
 ## Divergences from GNU

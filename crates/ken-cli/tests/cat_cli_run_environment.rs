@@ -11,7 +11,7 @@ use std::process::Command;
 
 /// Prints every pair of its environment as `<name><value>`, on a line of its
 /// own.
-const PROGRAM: &str = r#"program capabilities FS APartial
+const PROGRAM: &str = r#"program capabilities FS ReadOnly
 
 import Capability.Console.Text (write)
 
@@ -31,18 +31,18 @@ fn lines (entries : List (Prod Bytes Bytes)) : Bytes =
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stdout (lines (process_environment input))))
-    (λ_. host_pure APartial ExitCode ExitCode.Success)
+    (λ_. host_pure ReadOnly ExitCode ExitCode.Success)
 "#;
 
 /// The entries that a program is started with, and what `PROGRAM` prints.

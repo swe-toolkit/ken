@@ -1,4 +1,4 @@
-program capabilities FS APartial, Net Loopback, Resolve Table "./px11-resolver.hosts"
+program capabilities FS ReadOnly, Net Loopback, Resolve Table "./px11-resolver.hosts"
 
 import Capability.Net.Stream (SocketAddress, with_socket_connection)
 
@@ -20,8 +20,8 @@ import Data.Numeric.FixedWidth (intToUInt16)
 -- port.
 fn connected_body
       (_stream : Resource ResourceKind.SocketStream)
-    : HostIO APartial (ResourceBodyResult Unit Unit) =
-  host_pure APartial (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
+    : HostIO ReadOnly (ResourceBodyResult Unit Unit) =
+  host_pure ReadOnly (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
 
 fn decimal (digits : List UInt8) (acc : Int) : Int =
   match digits {
@@ -40,29 +40,29 @@ fn connected_exit
   }
 
 proc resolve_then_connect
-      (cap : Cap APartial) (name : Bytes) (port : UInt16)
-    : HostIO APartial ExitCode
+      (cap : Cap ReadOnly) (name : Bytes) (port : UInt16)
+    : HostIO ReadOnly ExitCode
     visits [Net, Resolve] =
   host_bind
-    APartial
+    ReadOnly
     (Result ResourceError (List SocketAddress))
     ExitCode
-    (resolve_name APartial cap name port)
+    (resolve_name ReadOnly cap name port)
     (λresolved.
       match resolved {
         Err (ResourceError.ResourceHostIO IOError.NotFound) ↦
-          host_pure APartial ExitCode (ExitCode.Failure 40);
+          host_pure ReadOnly ExitCode (ExitCode.Failure 40);
         Err (ResourceError.ResourceHostIO IOError.InvalidInput) ↦
-          host_pure APartial ExitCode (ExitCode.Failure 45);
-        Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 41);
-        Ok Nil ↦ host_pure APartial ExitCode (ExitCode.Failure 42);
+          host_pure ReadOnly ExitCode (ExitCode.Failure 45);
+        Err _ ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 41);
+        Ok Nil ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 42);
         Ok (Cons address _) ↦
           host_bind
-            APartial
+            ReadOnly
             (Result ResourceError (ResourceBracketResult Unit Unit))
             ExitCode
-            (with_socket_connection APartial Unit Unit cap address connected_body)
-            (λoutcome. host_pure APartial ExitCode (connected_exit outcome))
+            (with_socket_connection ReadOnly Unit Unit cap address connected_body)
+            (λoutcome. host_pure ReadOnly ExitCode (connected_exit outcome))
       })
 
 fn joined (name : Bytes) (more : List Bytes) : Bytes =
@@ -72,19 +72,19 @@ fn joined (name : Bytes) (more : List Bytes) : Bytes =
   }
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Net, Resolve] =
   match input {
     MkProcessInput arguments _ _ ↦
       match arguments {
-        Nil ↦ host_pure APartial ExitCode (ExitCode.Failure 73);
+        Nil ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 73);
         Cons name rest ↦
           match rest {
-            Nil ↦ host_pure APartial ExitCode (ExitCode.Failure 74);
+            Nil ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 74);
             Cons digits more ↦
               match intToUInt16 (decimal (bytes_to_list digits) (0 : Int)) {
-                None ↦ host_pure APartial ExitCode (ExitCode.Failure 76);
+                None ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 76);
                 Some port ↦
                   match caps {
                     ProgramCaps.MkProgramCaps cap ↦

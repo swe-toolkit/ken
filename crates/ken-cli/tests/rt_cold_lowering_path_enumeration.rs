@@ -26,9 +26,9 @@
 //!    `MkProgramCaps cap |-> __RT_PARITY_ENTRY__ cap` -- so a program over this
 //!    source is determined by that one name and nothing else. The plan space is
 //!    therefore exactly one plan per admissible entry.
-//! 2. That site fixes the entry's type: it is applied to `cap : Cap AFull` in
-//!    `main`'s `HostIO AFull ExitCode` position, so an admissible entry is
-//!    exactly a declaration of the form `proc <name> (cap : Cap AFull)`. A
+//! 2. That site fixes the entry's type: it is applied to `cap : Cap FullAccess` in
+//!    `main`'s `HostIO FullAccess ExitCode` position, so an admissible entry is
+//!    exactly a declaration of the form `proc <name> (cap : Cap FullAccess)`. A
 //!    declaration of any other shape does not typecheck there, so it is not in
 //!    the space -- it is excluded by the language, not by this list.
 //! 3. `ENTRIES` below is that set, enumerated from the source.
@@ -65,327 +65,327 @@
 use ken_elaborator::{ElabEnv, ElabError};
 use ken_kernel::KernelError;
 
-const RT_PARITY_SOURCE: &str = r#"program capabilities FS AFull
+const RT_PARITY_SOURCE: &str = r#"program capabilities FS FullAccess
 import Capability.Process.Exit (host_bind, host_pure)
 import Capability.System.Buffer (BufferHandle, MkBufferWindow)
 import Capability.System.IO (readAt, writeAt)
 import Capability.System.Resource (ResourceBodyErr, ResourceBodyOk, ResourceBodyResult, ResourceBracketOk, ResourceBracketResult, withBuffer, withResource)
 import Data.Numeric.FixedWidth (intToUInt64)
 fn rt_body_ok (_buffer : BufferHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) =
-  host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) =
+  host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
 
 fn rt_expect_invalid_offset (outcome : Result ResourceError ReadProgress)
-  : HostIO AFull (ResourceBodyResult Unit Unit) =
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) =
   match outcome {
-Err ResourceError.InvalidOffset |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
-Err error |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
-Ok progress |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+Err ResourceError.InvalidOffset |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+Err error |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+Ok progress |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
   }
 
 fn rt_expect_invalid_bounds (outcome : Result ResourceError ReadProgress)
-  : HostIO AFull (ResourceBodyResult Unit Unit) =
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) =
   match outcome {
-Err ResourceError.InvalidBounds |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
-Err error |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
-Ok progress |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+Err ResourceError.InvalidBounds |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+Err error |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+Ok progress |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
   }
 
 fn rt_expect_write_invalid_offset (outcome : Result ResourceError WriteProgress)
-  : HostIO AFull (ResourceBodyResult Unit Unit) =
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) =
   match outcome {
-Err ResourceError.InvalidOffset |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
-Err error |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
-Ok progress |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+Err ResourceError.InvalidOffset |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+Err error |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+Ok progress |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
   }
 
 fn rt_bracket_done
   (outcome : Result FileError (ResourceBracketResult Unit Unit))
-  : HostIO AFull ExitCode =
+  : HostIO FullAccess ExitCode =
   match outcome {
-Ok (ResourceBracketOk unit) |-> host_pure AFull ExitCode ExitCode.Success;
-Ok bracket |-> host_pure AFull ExitCode (ExitCode.Failure 51);
-Err error |-> host_pure AFull ExitCode (ExitCode.Failure 52)
+Ok (ResourceBracketOk unit) |-> host_pure FullAccess ExitCode ExitCode.Success;
+Ok bracket |-> host_pure FullAccess ExitCode (ExitCode.Failure 51);
+Err error |-> host_pure FullAccess ExitCode (ExitCode.Failure 52)
   }
 
 fn rt_buffer_bracket_done
   (outcome : Result ResourceError (ResourceBracketResult Unit Unit))
-  : HostIO AFull ExitCode =
+  : HostIO FullAccess ExitCode =
   match outcome {
-Ok (ResourceBracketOk unit) |-> host_pure AFull ExitCode ExitCode.Success;
-Ok bracket |-> host_pure AFull ExitCode (ExitCode.Failure 53);
-Err error |-> host_pure AFull ExitCode (ExitCode.Failure 54)
+Ok (ResourceBracketOk unit) |-> host_pure FullAccess ExitCode ExitCode.Success;
+Ok bracket |-> host_pure FullAccess ExitCode (ExitCode.Failure 53);
+Err error |-> host_pure FullAccess ExitCode (ExitCode.Failure 54)
   }
 
 fn rt_inner_bracket_result
   (outcome : Result ResourceError (ResourceBracketResult Unit Unit))
-  : HostIO AFull (ResourceBodyResult Unit Unit) =
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) =
   match outcome {
-Ok (ResourceBracketOk unit) |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
-Ok bracket |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
-Err error |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+Ok (ResourceBracketOk unit) |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+Ok bracket |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+Err error |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
   }
 
 fn rt_allocate_done
   (outcome : Result ResourceError (ResourceBracketResult Unit Unit))
-  : HostIO AFull ExitCode =
+  : HostIO FullAccess ExitCode =
   match outcome {
-Err ResourceError.InvalidBounds |-> host_pure AFull ExitCode ExitCode.Success;
-Err error |-> host_pure AFull ExitCode (ExitCode.Failure 41);
-Ok bracket |-> host_pure AFull ExitCode (ExitCode.Failure 42)
+Err ResourceError.InvalidBounds |-> host_pure FullAccess ExitCode ExitCode.Success;
+Err error |-> host_pure FullAccess ExitCode (ExitCode.Failure 41);
+Ok bracket |-> host_pure FullAccess ExitCode (ExitCode.Failure 42)
   }
 
-proc rt_allocate_stage (cap : Cap AFull)
-  : HostIO AFull ExitCode visits [FS] =
-  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
-(withBuffer AFull Unit Unit (sub_int 0 1) rt_body_ok)
+proc rt_allocate_stage (cap : Cap FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
+  host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
+(withBuffer FullAccess Unit Unit (sub_int 0 1) rt_body_ok)
 (\outcome. rt_allocate_done outcome)
 
 proc rt_read_offset_body (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
-  host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
-(readAt AFull file (sub_int 0 1) buffer (MkBufferWindow (0 : Int) (1 : Int)))
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
+(readAt FullAccess file (sub_int 0 1) buffer (MkBufferWindow (0 : Int) (1 : Int)))
 (\outcome. rt_expect_invalid_offset outcome)
 
 proc rt_read_offset_file (file : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
-  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit))
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit))
 (ResourceBodyResult Unit Unit)
-(withBuffer AFull Unit Unit (1 : Int) (rt_read_offset_body file))
+(withBuffer FullAccess Unit Unit (1 : Int) (rt_read_offset_body file))
 (\outcome. rt_inner_bracket_result outcome)
 
-proc rt_read_offset_stage (cap : Cap AFull)
-  : HostIO AFull ExitCode visits [FS] =
-  host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
-(withResource AFull Unit Unit cap (bytes_encode "source")
+proc rt_read_offset_stage (cap : Cap FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
+  host_bind FullAccess (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
+(withResource FullAccess Unit Unit cap (bytes_encode "source")
   ResourceOpenMode.ResourceRead rt_read_offset_file)
 (\outcome. rt_bracket_done outcome)
 
 proc rt_read_window_body (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
-  host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
-(readAt AFull file (0 : Int) buffer
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
+(readAt FullAccess file (0 : Int) buffer
   (MkBufferWindow (sub_int 0 1) (1 : Int)))
 (\outcome. rt_expect_invalid_bounds outcome)
 
 proc rt_read_window_file (file : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
-  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit))
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit))
 (ResourceBodyResult Unit Unit)
-(withBuffer AFull Unit Unit (1 : Int) (rt_read_window_body file))
+(withBuffer FullAccess Unit Unit (1 : Int) (rt_read_window_body file))
 (\outcome. rt_inner_bracket_result outcome)
 
-proc rt_read_window_stage (cap : Cap AFull)
-  : HostIO AFull ExitCode visits [FS] =
-  host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
-(withResource AFull Unit Unit cap (bytes_encode "source")
+proc rt_read_window_stage (cap : Cap FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
+  host_bind FullAccess (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
+(withResource FullAccess Unit Unit cap (bytes_encode "source")
   ResourceOpenMode.ResourceRead rt_read_window_file)
 (\outcome. rt_bracket_done outcome)
 
-proc rt_read_norights_stage (cap : Cap AFull)
-  : HostIO AFull ExitCode visits [FS] =
-  host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
-(withResource AFull Unit Unit cap (bytes_encode "sink")
+proc rt_read_norights_stage (cap : Cap FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
+  host_bind FullAccess (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
+(withResource FullAccess Unit Unit cap (bytes_encode "sink")
   (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrTruncate) rt_read_offset_file)
 (\outcome. rt_bracket_done outcome)
 
 proc rt_write_after_read
   (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
   (outcome : Result ResourceError ReadProgress)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
   match outcome {
-Ok (ReadProgress.ReadSome span count) |-> host_bind AFull (Result ResourceError WriteProgress) (ResourceBodyResult Unit Unit)
-  (writeAt AFull file (sub_int 0 1) buffer span)
+Ok (ReadProgress.ReadSome span count) |-> host_bind FullAccess (Result ResourceError WriteProgress) (ResourceBodyResult Unit Unit)
+  (writeAt FullAccess file (sub_int 0 1) buffer span)
   (\written. rt_expect_write_invalid_offset written);
-Ok ReadProgress.ReadEof |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
-Err error |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+Ok ReadProgress.ReadEof |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+Err error |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
   }
 
 proc rt_write_body (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
-  host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
-(readAt AFull file (0 : Int) buffer (MkBufferWindow (0 : Int) (1 : Int)))
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
+(readAt FullAccess file (0 : Int) buffer (MkBufferWindow (0 : Int) (1 : Int)))
 (\outcome. rt_write_after_read file buffer outcome)
 
 proc rt_write_file (file : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
-  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit))
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit))
 (ResourceBodyResult Unit Unit)
-(withBuffer AFull Unit Unit (1 : Int) (rt_write_body file))
+(withBuffer FullAccess Unit Unit (1 : Int) (rt_write_body file))
 (\outcome. rt_inner_bracket_result outcome)
 
-proc rt_write_readonly_stage (cap : Cap AFull)
-  : HostIO AFull ExitCode visits [FS] =
-  host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
-(withResource AFull Unit Unit cap (bytes_encode "source")
+proc rt_write_readonly_stage (cap : Cap FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
+  host_bind FullAccess (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
+(withResource FullAccess Unit Unit cap (bytes_encode "source")
   ResourceOpenMode.ResourceRead rt_write_file)
 (\outcome. rt_bracket_done outcome)
 
 fn rt_file_bracket_result
   (outcome : Result FileError (ResourceBracketResult Unit Unit))
-  : HostIO AFull (ResourceBodyResult Unit Unit) =
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) =
   match outcome {
-Ok (ResourceBracketOk unit) |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
-Ok bracket |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
-Err error |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+Ok (ResourceBracketOk unit) |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+Ok bracket |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+Err error |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
   }
 
 proc rt_write_pair_after
   (sink : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
   (outcome : Result ResourceError ReadProgress)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
   match outcome {
-Ok (ReadProgress.ReadSome span count) |-> host_bind AFull (Result ResourceError WriteProgress) (ResourceBodyResult Unit Unit)
-  (writeAt AFull sink (sub_int 0 1) buffer span)
+Ok (ReadProgress.ReadSome span count) |-> host_bind FullAccess (Result ResourceError WriteProgress) (ResourceBodyResult Unit Unit)
+  (writeAt FullAccess sink (sub_int 0 1) buffer span)
   (\written. rt_expect_write_invalid_offset written);
-Ok ReadProgress.ReadEof |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
-Err error |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+Ok ReadProgress.ReadEof |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+Err error |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
   }
 
 proc rt_write_pair_buffer
   (source : Resource ResourceKind.FsHandle) (sink : Resource ResourceKind.FsHandle)
   (buffer : BufferHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
-  host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
-(readAt AFull source (0 : Int) buffer (MkBufferWindow (0 : Int) (1 : Int)))
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
+(readAt FullAccess source (0 : Int) buffer (MkBufferWindow (0 : Int) (1 : Int)))
 (\outcome. rt_write_pair_after sink buffer outcome)
 
 proc rt_write_pair_sink
   (source : Resource ResourceKind.FsHandle) (sink : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
-  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit))
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit))
 (ResourceBodyResult Unit Unit)
-(withBuffer AFull Unit Unit (1 : Int) (rt_write_pair_buffer source sink))
+(withBuffer FullAccess Unit Unit (1 : Int) (rt_write_pair_buffer source sink))
 (\outcome. rt_inner_bracket_result outcome)
 
-proc rt_write_pair_source (cap : Cap AFull) (source : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
-  host_bind AFull (Result FileError (ResourceBracketResult Unit Unit))
+proc rt_write_pair_source (cap : Cap FullAccess) (source : Resource ResourceKind.FsHandle)
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind FullAccess (Result FileError (ResourceBracketResult Unit Unit))
 (ResourceBodyResult Unit Unit)
-(withResource AFull Unit Unit cap (bytes_encode "sink")
+(withResource FullAccess Unit Unit cap (bytes_encode "sink")
   (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrTruncate) (rt_write_pair_sink source))
 (\outcome. rt_file_bracket_result outcome)
 
-proc rt_write_writable_stage (cap : Cap AFull)
-  : HostIO AFull ExitCode visits [FS] =
-  host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
-(withResource AFull Unit Unit cap (bytes_encode "source")
+proc rt_write_writable_stage (cap : Cap FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
+  host_bind FullAccess (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
+(withResource FullAccess Unit Unit cap (bytes_encode "source")
   ResourceOpenMode.ResourceRead (rt_write_pair_source cap))
 (\outcome. rt_bracket_done outcome)
 
 fn rt_cap41_expect_eof (outcome : Result ResourceError ReadProgress)
-  : HostIO AFull (ResourceBodyResult Unit Unit) =
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) =
   match outcome {
-  Ok ReadProgress.ReadEof |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
-  Ok progress |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
-  Err error |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+  Ok ReadProgress.ReadEof |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+  Ok progress |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+  Err error |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
   }
 
 proc rt_cap41_endpoint_buffer
   (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
-  host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
-    (readAt AFull file (0 : Int) buffer
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
+    (readAt FullAccess file (0 : Int) buffer
       (MkBufferWindow (8 : Int) (4 : Int)))
     (\outcome. rt_cap41_expect_eof outcome)
 
 proc rt_cap41_out_of_range_buffer
   (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
-  host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
-    (readAt AFull file (0 : Int) buffer
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
+    (readAt FullAccess file (0 : Int) buffer
       (MkBufferWindow (9 : Int) (4 : Int)))
     (\outcome. rt_expect_invalid_bounds outcome)
 
 proc rt_cap41_offset_endpoint_buffer
   (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
-  host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
-    (readAt AFull file (sub_int 0 1) buffer
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
+    (readAt FullAccess file (sub_int 0 1) buffer
       (MkBufferWindow (8 : Int) (4 : Int)))
     (\outcome. rt_expect_invalid_offset outcome)
 
 proc rt_cap41_offset_out_of_range_buffer
   (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
-  host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
-    (readAt AFull file (sub_int 0 1) buffer
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
+    (readAt FullAccess file (sub_int 0 1) buffer
       (MkBufferWindow (9 : Int) (4 : Int)))
     (\outcome. rt_expect_invalid_offset outcome)
 
 proc rt_cap41_endpoint_file (file : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
-  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit))
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit))
     (ResourceBodyResult Unit Unit)
-    (withBuffer AFull Unit Unit (8 : Int) (rt_cap41_endpoint_buffer file))
+    (withBuffer FullAccess Unit Unit (8 : Int) (rt_cap41_endpoint_buffer file))
     (\outcome. rt_inner_bracket_result outcome)
 
 proc rt_cap41_out_of_range_file (file : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
-  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit))
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit))
     (ResourceBodyResult Unit Unit)
-    (withBuffer AFull Unit Unit (8 : Int) (rt_cap41_out_of_range_buffer file))
+    (withBuffer FullAccess Unit Unit (8 : Int) (rt_cap41_out_of_range_buffer file))
     (\outcome. rt_inner_bracket_result outcome)
 
 proc rt_cap41_offset_endpoint_file (file : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
-  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit))
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit))
     (ResourceBodyResult Unit Unit)
-    (withBuffer AFull Unit Unit (8 : Int) (rt_cap41_offset_endpoint_buffer file))
+    (withBuffer FullAccess Unit Unit (8 : Int) (rt_cap41_offset_endpoint_buffer file))
     (\outcome. rt_inner_bracket_result outcome)
 
 proc rt_cap41_offset_out_of_range_file (file : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
-  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit))
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit))
     (ResourceBodyResult Unit Unit)
-    (withBuffer AFull Unit Unit (8 : Int)
+    (withBuffer FullAccess Unit Unit (8 : Int)
       (rt_cap41_offset_out_of_range_buffer file))
     (\outcome. rt_inner_bracket_result outcome)
 
-proc rt_cap41_endpoint_stage (cap : Cap AFull)
-  : HostIO AFull ExitCode visits [FS] =
-  host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
-    (withResource AFull Unit Unit cap (bytes_encode "source")
+proc rt_cap41_endpoint_stage (cap : Cap FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
+  host_bind FullAccess (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
+    (withResource FullAccess Unit Unit cap (bytes_encode "source")
       ResourceOpenMode.ResourceRead rt_cap41_endpoint_file)
     (\outcome. rt_bracket_done outcome)
 
-proc rt_cap41_out_of_range_stage (cap : Cap AFull)
-  : HostIO AFull ExitCode visits [FS] =
-  host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
-    (withResource AFull Unit Unit cap (bytes_encode "source")
+proc rt_cap41_out_of_range_stage (cap : Cap FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
+  host_bind FullAccess (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
+    (withResource FullAccess Unit Unit cap (bytes_encode "source")
       ResourceOpenMode.ResourceRead rt_cap41_out_of_range_file)
     (\outcome. rt_bracket_done outcome)
 
-proc rt_cap41_offset_endpoint_stage (cap : Cap AFull)
-  : HostIO AFull ExitCode visits [FS] =
-  host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
-    (withResource AFull Unit Unit cap (bytes_encode "source")
+proc rt_cap41_offset_endpoint_stage (cap : Cap FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
+  host_bind FullAccess (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
+    (withResource FullAccess Unit Unit cap (bytes_encode "source")
       ResourceOpenMode.ResourceRead rt_cap41_offset_endpoint_file)
     (\outcome. rt_bracket_done outcome)
 
-proc rt_cap41_offset_out_of_range_stage (cap : Cap AFull)
-  : HostIO AFull ExitCode visits [FS] =
-  host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
-    (withResource AFull Unit Unit cap (bytes_encode "source")
+proc rt_cap41_offset_out_of_range_stage (cap : Cap FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
+  host_bind FullAccess (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
+    (withResource FullAccess Unit Unit cap (bytes_encode "source")
       ResourceOpenMode.ResourceRead rt_cap41_offset_out_of_range_file)
     (\outcome. rt_bracket_done outcome)
 
-fn rt_uint64_checked_bounds_stage (_cap : Cap AFull)
-  : HostIO AFull ExitCode =
+fn rt_uint64_checked_bounds_stage (_cap : Cap FullAccess)
+  : HostIO FullAccess ExitCode =
   match intToUInt64 18446744073709551615 {
-  None |-> host_pure AFull ExitCode (ExitCode.Failure 61);
+  None |-> host_pure FullAccess ExitCode (ExitCode.Failure 61);
   Some bounded |-> match intToUInt64
       (add_int 18446744073709551615 1) {
-    Some overflow |-> host_pure AFull ExitCode (ExitCode.Failure 62);
+    Some overflow |-> host_pure FullAccess ExitCode (ExitCode.Failure 62);
     None |-> match intToUInt64 (sub_int 0 1) {
-      Some negative |-> host_pure AFull ExitCode (ExitCode.Failure 63);
-      None |-> host_pure AFull ExitCode ExitCode.Success
+      Some negative |-> host_pure FullAccess ExitCode (ExitCode.Failure 63);
+      None |-> host_pure FullAccess ExitCode ExitCode.Success
       }
     }
   }
 
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match caps {
 ProgramCaps.MkProgramCaps cap |-> __RT_PARITY_ENTRY__ cap
   }
@@ -428,10 +428,10 @@ fn strict_rechecks_every_generated_cold_entry_after_r_template_rewrite() {
                       ResourceBracketResult, ResourceBracketOk, withResource, withBuffer)\n\
                    import Data.Numeric.FixedWidth (intToUInt64)\n";
     let body = RT_PARITY_SOURCE
-        .strip_prefix("program capabilities FS AFull\n")
+        .strip_prefix("program capabilities FS FullAccess\n")
         .expect("cold parity template header");
     for entry in ENTRIES {
-        let source = format!("program capabilities FS AFull\n{imports}{body}")
+        let source = format!("program capabilities FS FullAccess\n{imports}{body}")
             .replace("__RT_PARITY_ENTRY__", entry);
         let mut strict = ElabEnv::new().expect("prelude");
         match strict.elaborate_isolated_file_strict_v1(&[catalog.clone()], &source) {
@@ -444,7 +444,7 @@ fn strict_rechecks_every_generated_cold_entry_after_r_template_rewrite() {
             Err(error) => panic!("{entry}: strict verdict shifted: {error:?}"),
         }
     }
-    let with_wrappers = format!("program capabilities FS AFull\n{imports}{body}")
+    let with_wrappers = format!("program capabilities FS FullAccess\n{imports}{body}")
         .replace("__RT_PARITY_ENTRY__", ENTRIES[0]);
     let without_wrappers = with_wrappers
         .replace(

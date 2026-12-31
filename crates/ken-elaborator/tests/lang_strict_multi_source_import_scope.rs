@@ -41,9 +41,9 @@ fn assert_unbound(result: Result<impl std::fmt::Debug, NativeProgramBuildError>,
     }
 }
 
-const EXIT_MAIN: &str = "program capabilities FS APartial\n\
-    fn main (_input : ProcessInput) (_caps : ProgramCaps APartial)\n\
-    : HostIO APartial ExitCode = host_pure APartial ExitCode ExitCode.Success\n";
+const EXIT_MAIN: &str = "program capabilities FS ReadOnly\n\
+    fn main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)\n\
+    : HostIO ReadOnly ExitCode = host_pure ReadOnly ExitCode ExitCode.Success\n";
 
 /// MEASURED: the second source cannot use host_pure imported only by the
 /// first. Importing it in the second source makes the same program prepare.
@@ -75,8 +75,8 @@ fn ac1_second_source_requires_its_own_exit_import() {
             "host_pure",
         );
         let own_import = EXIT_MAIN.replacen(
-            "program capabilities FS APartial\n",
-            "program capabilities FS APartial\nimport Capability.Process.Exit (host_pure)\n",
+            "program capabilities FS ReadOnly\n",
+            "program capabilities FS ReadOnly\nimport Capability.Process.Exit (host_pure)\n",
             1,
         );
         assert_ne!(
@@ -103,11 +103,11 @@ fn ac2_same_roots_do_not_share_console_import() {
             "import Capability.Console.Text (print_line)\nconst dep : Bool = True\n",
             &roots,
         );
-        let main = "program capabilities FS APartial\n\
+        let main = "program capabilities FS ReadOnly\n\
             import Capability.Process.Exit (host_program)\n\
-            proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)\n\
-            : HostIO APartial ExitCode visits [Console] =\n\
-            host_program APartial (print_line \"isolated\")\n";
+            proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)\n\
+            : HostIO ReadOnly ExitCode visits [Console] =\n\
+            host_program ReadOnly (print_line \"isolated\")\n";
         assert!(
             !main
                 .lines()

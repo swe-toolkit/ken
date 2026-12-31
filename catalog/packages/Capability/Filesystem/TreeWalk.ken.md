@@ -871,14 +871,15 @@ import Capability.Process.Report (Report, complain, no_report)
 data Counted = MkCounted Int Report
 
 proc count_one
-      (_place : Place AFull) (meeting : Meeting) (counted : Counted)
-    : HostIO AFull Counted
+      (_place : Place FullAccess) (meeting : Meeting) (counted : Counted)
+    : HostIO FullAccess Counted
     visits [Console] =
   match counted {
     MkCounted number report ↦
       match meeting {
-        Met _ _ ↦ host_pure AFull Counted (MkCounted (add_int number 1) report);
-        MetLeadingNowhere _ _ ↦ host_pure AFull Counted (MkCounted (add_int number 1) report);
+        Met _ _ ↦ host_pure FullAccess Counted (MkCounted (add_int number 1) report);
+        MetLeadingNowhere _ _ ↦
+          host_pure FullAccess Counted (MkCounted (add_int number 1) report);
         NotSeen name _ _ ↦ not_counted number name report;
         NotRead name _ ↦ not_counted number name report;
         NotEntered name ↦ not_counted number name report
@@ -887,20 +888,20 @@ proc count_one
 
 proc not_counted
       (number : Int) (name : Bytes) (report : Report)
-    : HostIO AFull Counted
+    : HostIO FullAccess Counted
     visits [Console] =
   host_bind
-    AFull
+    FullAccess
     Report
     Counted
-    (complain AFull b"count" (bytes_concat b"cannot count " name) report)
-    (λlater. host_pure AFull Counted (MkCounted number later))
+    (complain FullAccess b"count" (bytes_concat b"cannot count " name) report)
+    (λlater. host_pure FullAccess Counted (MkCounted number later))
 
 proc count_tree
-      (cap : Cap AFull) (operand : Bytes)
-    : HostIO AFull (Walked Counted)
+      (cap : Cap FullAccess) (operand : Bytes)
+    : HostIO FullAccess (Walked Counted)
     visits [FS, Console] =
-  walk_tree AFull Counted cap NoLinks (λ_. GoIn) count_one operand (MkCounted 0 no_report)
+  walk_tree FullAccess Counted cap NoLinks (λ_. GoIn) count_one operand (MkCounted 0 no_report)
 ```
 
 ## Laws & proofs

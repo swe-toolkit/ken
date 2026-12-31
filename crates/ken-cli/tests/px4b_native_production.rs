@@ -1,10 +1,10 @@
 use std::process::Command;
 
-const PURE_PROGRAM: &str = r#"program capabilities FS APartial
+const PURE_PROGRAM: &str = r#"program capabilities FS ReadOnly
 import Capability.Process.Exit (host_pure)
 fn unused_sibling (_input : ProcessInput) : ExitCode = ExitCode.Success
-fn main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode = host_pure APartial ExitCode ExitCode.Success
+fn main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode = host_pure ReadOnly ExitCode ExitCode.Success
 "#;
 
 const PROCESS_BYTES_PROGRAM: &str = include_str!("fixtures/px4b_process_bytes.ken");
@@ -40,10 +40,10 @@ fn output_dir(name: &str) -> ScratchDir {
 #[test]
 fn linked_home_root_uses_only_production_account_database_boundary() {
     let dir = output_dir("px16-home-root");
-    let source = r#"program capabilities FS APartial "~/", RootExecution Allow
+    let source = r#"program capabilities FS ReadOnly "~/", RootExecution Allow
 import Capability.Process.Exit (host_pure)
-fn main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode = host_pure APartial ExitCode ExitCode.Success
+fn main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode = host_pure ReadOnly ExitCode ExitCode.Success
 "#;
     let output = ken_cli::build_native_program_with_roots(
         source,
@@ -239,7 +239,7 @@ fn public_source_observes_raw_argv_environment_cwd_bytes_in_field_order() {
 #[test]
 fn authority_mismatch_fails_before_any_artifact_is_written() {
     let dir = output_dir("mismatch");
-    let source = PURE_PROGRAM.replace("ProgramCaps APartial", "ProgramCaps AFull");
+    let source = PURE_PROGRAM.replace("ProgramCaps ReadOnly", "ProgramCaps FullAccess");
     let error = ken_cli::build_native_program_with_roots(
         &source,
         ken_cli::SourceFormat::Ken,
@@ -261,12 +261,12 @@ fn authority_mismatch_fails_before_any_artifact_is_written() {
 #[test]
 fn one_vis_reaches_the_px5_native_host_dispatch() {
     let dir = output_dir("vis");
-    let source = r#"program capabilities FS APartial
+    let source = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_program)
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_program APartial (print_line "px5")
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_program ReadOnly (print_line "px5")
 "#;
     let output = ken_cli::build_native_program_with_roots(
         source,
@@ -294,30 +294,30 @@ fn unterminated_console_bytes_reach_native_stdout() {
     // CLAIMED: a console write needs no flush operation and no finish step to
     // deliver its bytes. THE GAP: this covers stdout on normal termination.
     let dir = output_dir("unterminated-console");
-    let source = r#"program capabilities FS APartial
+    let source = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 proc console_then
-    (action : HostIO APartial (Result IOError Unit))
-    (next : Unit -> HostIO APartial ExitCode)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial (Result IOError Unit) ExitCode action
+    (action : HostIO ReadOnly (Result IOError Unit))
+    (next : Unit -> HostIO ReadOnly ExitCode)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) ExitCode action
     (\response. match response {
-      Err _ |-> host_pure APartial ExitCode (ExitCode.Failure 73);
+      Err _ |-> host_pure ReadOnly ExitCode (ExitCode.Failure 73);
       Ok _ |-> next MkUnit
     })
 
 proc console_write (label : String)
-  : HostIO APartial (Result IOError Unit) visits [Console] =
-  host_console APartial (Result IOError Unit)
+  : HostIO ReadOnly (Result IOError Unit) visits [Console] =
+  host_console ReadOnly (Result IOError Unit)
     (write ConsoleStream.Stdout (bytes_encode label))
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   console_then (console_write "open")
     (\_. console_then (console_write "next")
-      (\_. host_pure APartial ExitCode ExitCode.Success))
+      (\_. host_pure ReadOnly ExitCode ExitCode.Success))
 "#;
     let output = ken_cli::build_native_program_with_roots(
         source,
@@ -338,12 +338,12 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
 #[test]
 fn two_vis_nodes_resume_once_in_source_order() {
     let dir = output_dir("two-vis");
-    let source = r#"program capabilities FS APartial
+    let source = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_program_then)
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_program_then APartial
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_program_then ReadOnly
     (itree_bind ConsoleOp console_resp Unit Unit
       (print_line "one")
       (\_. print_line "two"))
@@ -443,16 +443,16 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
 #[test]
 fn host_reply_selects_the_continuation_outcome() {
     let dir = output_dir("reply-dependent");
-    let source = r#"program capabilities FS APartial
+    let source = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (is_terminal)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial Bool ExitCode
-    (host_console APartial Bool (is_terminal ConsoleStream.Stdout))
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly Bool ExitCode
+    (host_console ReadOnly Bool (is_terminal ConsoleStream.Stdout))
     (\terminal. match terminal {
-      False |-> host_pure APartial ExitCode (ExitCode.Failure 23) ;
-      True |-> host_pure APartial ExitCode (ExitCode.Failure 24)
+      False |-> host_pure ReadOnly ExitCode (ExitCode.Failure 23) ;
+      True |-> host_pure ReadOnly ExitCode (ExitCode.Failure 24)
     })
 "#;
     let output = ken_cli::build_native_program_with_roots(
@@ -485,35 +485,35 @@ fn linked_console_broken_pipe_reaches_ken_instead_of_signal_termination() {
     use std::os::unix::ffi::OsStringExt;
 
     let dir = output_dir("broken-pipe");
-    let source = r#"program capabilities FS APartial
+    let source = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
-proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure APartial ExitCode (ExitCode.Failure 60) ;
+      Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 60) ;
       Cons _argv0 rest |-> match rest {
-        Nil |-> host_pure APartial ExitCode (ExitCode.Failure 60) ;
+        Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 60) ;
         Cons payload _ |->
-          host_bind APartial (Result IOError Unit) ExitCode
-            (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout payload))
+          host_bind ReadOnly (Result IOError Unit) ExitCode
+            (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout payload))
             (\written. match written {
-              Ok _ |-> host_pure APartial ExitCode (ExitCode.Failure 62) ;
+              Ok _ |-> host_pure ReadOnly ExitCode (ExitCode.Failure 62) ;
               Err error |-> match error {
-                IOError.CapabilityDenied |-> host_pure APartial ExitCode (ExitCode.Failure 63) ;
-                IOError.BrokenPipe |-> host_pure APartial ExitCode (ExitCode.Failure 61) ;
-                IOError.NotFound |-> host_pure APartial ExitCode (ExitCode.Failure 63) ;
-                IOError.PermissionDenied |-> host_pure APartial ExitCode (ExitCode.Failure 63) ;
-                IOError.Interrupted |-> host_pure APartial ExitCode (ExitCode.Failure 63) ;
-                IOError.AlreadyExists |-> host_pure APartial ExitCode (ExitCode.Failure 63) ;
-                IOError.InvalidInput |-> host_pure APartial ExitCode (ExitCode.Failure 63) ;
-                IOError.IsDirectory |-> host_pure APartial ExitCode (ExitCode.Failure 63) ;
-                IOError.NotDirectory |-> host_pure APartial ExitCode (ExitCode.Failure 63) ;
-                IOError.NotEmpty |-> host_pure APartial ExitCode (ExitCode.Failure 63) ;
-                IOError.Unsupported |-> host_pure APartial ExitCode (ExitCode.Failure 63) ;
-                IOError.Revoked |-> host_pure APartial ExitCode (ExitCode.Failure 63) ;
-                IOError.Other _ |-> host_pure APartial ExitCode (ExitCode.Failure 63)
+                IOError.CapabilityDenied |-> host_pure ReadOnly ExitCode (ExitCode.Failure 63) ;
+                IOError.BrokenPipe |-> host_pure ReadOnly ExitCode (ExitCode.Failure 61) ;
+                IOError.NotFound |-> host_pure ReadOnly ExitCode (ExitCode.Failure 63) ;
+                IOError.PermissionDenied |-> host_pure ReadOnly ExitCode (ExitCode.Failure 63) ;
+                IOError.Interrupted |-> host_pure ReadOnly ExitCode (ExitCode.Failure 63) ;
+                IOError.AlreadyExists |-> host_pure ReadOnly ExitCode (ExitCode.Failure 63) ;
+                IOError.InvalidInput |-> host_pure ReadOnly ExitCode (ExitCode.Failure 63) ;
+                IOError.IsDirectory |-> host_pure ReadOnly ExitCode (ExitCode.Failure 63) ;
+                IOError.NotDirectory |-> host_pure ReadOnly ExitCode (ExitCode.Failure 63) ;
+                IOError.NotEmpty |-> host_pure ReadOnly ExitCode (ExitCode.Failure 63) ;
+                IOError.Unsupported |-> host_pure ReadOnly ExitCode (ExitCode.Failure 63) ;
+                IOError.Revoked |-> host_pure ReadOnly ExitCode (ExitCode.Failure 63) ;
+                IOError.Other _ |-> host_pure ReadOnly ExitCode (ExitCode.Failure 63)
               }
             })
       }
@@ -569,37 +569,37 @@ proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
 // observation was not the blocker; D2 supplies the exact emitted-helper port.
 fn fs_write_and_read_resume_through_the_native_capability() {
     let dir = output_dir("fs-roundtrip");
-    let source = r#"program capabilities FS AFull
+    let source = r#"program capabilities FS FullAccess
 import Capability.Console.Text (flush)
 import Capability.Filesystem.Authority (readFile, writeFile)
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure AFull ExitCode (ExitCode.Failure 30) ;
+      Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 30) ;
       Cons _argv0 rest |-> match rest {
-        Nil |-> host_pure AFull ExitCode (ExitCode.Failure 31) ;
+        Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 31) ;
         Cons path more |-> match more {
-          Nil |-> host_pure AFull ExitCode (ExitCode.Failure 32) ;
+          Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 32) ;
           Cons contents _ |-> match caps {
             ProgramCaps.MkProgramCaps cap |->
-              host_bind AFull (Result FileError Unit) ExitCode
-                (host_fs AFull (Result FileError Unit)
+              host_bind FullAccess (Result FileError Unit) ExitCode
+                (host_fs FullAccess (Result FileError Unit)
                   (writeFile cap path CreatePolicy.CreateNew contents))
                 (\written. match written {
-                  Err _ |-> host_pure AFull ExitCode (ExitCode.Failure 34) ;
+                  Err _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 34) ;
                   Ok _ |->
-                    host_bind AFull (Result FileError Bytes) ExitCode
-                      (host_fs AFull (Result FileError Bytes) (readFile AFull cap path))
+                    host_bind FullAccess (Result FileError Bytes) ExitCode
+                      (host_fs FullAccess (Result FileError Bytes) (readFile FullAccess cap path))
                       (\read. match read {
-                        Err _ |-> host_pure AFull ExitCode (ExitCode.Failure 35) ;
+                        Err _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 35) ;
                         Ok bytes |->
-                          host_bind AFull (Result IOError Unit) ExitCode
-                            (host_console AFull (Result IOError Unit) (flush ConsoleStream.Stdout))
+                          host_bind FullAccess (Result IOError Unit) ExitCode
+                            (host_console FullAccess (Result IOError Unit) (flush ConsoleStream.Stdout))
                             (\_. match bytes_at bytes 0 {
-                              None |-> host_pure AFull ExitCode (ExitCode.Failure 36) ;
-                              Some byte |-> host_pure AFull ExitCode (ExitCode.Failure byte)
+                              None |-> host_pure FullAccess ExitCode (ExitCode.Failure 36) ;
+                              Some byte |-> host_pure FullAccess ExitCode (ExitCode.Failure byte)
                             })
                       })
                 })
@@ -678,25 +678,25 @@ fn canonical_fs_identity_exactly_matches_across_real_producers_and_drift_fails()
     let path = b"shared.bin";
     let contents = vec![17, 0xff, 0];
     std::fs::write(dir.join("shared.bin"), &contents).unwrap();
-    let source = r#"program capabilities FS APartial
+    let source = r#"program capabilities FS ReadOnly
 import Capability.Filesystem.Authority (readFile)
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
-proc main (input : ProcessInput) (caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [FS, Console] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure APartial ExitCode (ExitCode.Failure 40) ;
+      Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 40) ;
       Cons _argv0 rest |-> match rest {
-        Nil |-> host_pure APartial ExitCode (ExitCode.Failure 41) ;
+        Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 41) ;
         Cons path _ |-> match caps {
           ProgramCaps.MkProgramCaps cap |->
-            host_bind APartial (Result FileError Bytes) ExitCode
-              (host_fs APartial (Result FileError Bytes) (readFile APartial cap path))
+            host_bind ReadOnly (Result FileError Bytes) ExitCode
+              (host_fs ReadOnly (Result FileError Bytes) (readFile ReadOnly cap path))
               (\read. match read {
-                Err _ |-> host_pure APartial ExitCode (ExitCode.Failure 42) ;
+                Err _ |-> host_pure ReadOnly ExitCode (ExitCode.Failure 42) ;
                 Ok bytes |-> match bytes_at bytes 0 {
-                  None |-> host_pure APartial ExitCode (ExitCode.Failure 43) ;
-                  Some byte |-> host_pure APartial ExitCode (ExitCode.Failure byte)
+                  None |-> host_pure ReadOnly ExitCode (ExitCode.Failure 43) ;
+                  Some byte |-> host_pure ReadOnly ExitCode (ExitCode.Failure byte)
                 }
               })
         }
@@ -785,37 +785,37 @@ proc main (input : ProcessInput) (caps : ProgramCaps APartial)
 // observation was not the blocker; D2 supplies the exact emitted-helper port.
 fn fs_scope_denial_reaches_ken_as_the_named_error() {
     let dir = output_dir("fs-denial");
-    let source = r#"program capabilities FS AFull
+    let source = r#"program capabilities FS FullAccess
 import Capability.Filesystem.Authority (writeFile)
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure AFull ExitCode (ExitCode.Failure 40) ;
+      Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 40) ;
       Cons _argv0 rest |-> match rest {
-        Nil |-> host_pure AFull ExitCode (ExitCode.Failure 41) ;
+        Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 41) ;
         Cons path _ |-> match caps {
           ProgramCaps.MkProgramCaps cap |->
-            host_bind AFull (Result FileError Unit) ExitCode
-              (host_fs AFull (Result FileError Unit) (writeFile cap path CreatePolicy.CreateNew path))
+            host_bind FullAccess (Result FileError Unit) ExitCode
+              (host_fs FullAccess (Result FileError Unit) (writeFile cap path CreatePolicy.CreateNew path))
               (\written. match written {
-                Ok _ |-> host_pure AFull ExitCode (ExitCode.Failure 43) ;
+                Ok _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 43) ;
                 Err error |-> match error {
                   MkFileError _operation _path cause |-> match cause {
-                    IOError.CapabilityDenied |-> host_pure AFull ExitCode (ExitCode.Failure 44) ;
-                    IOError.NotFound |-> host_pure AFull ExitCode (ExitCode.Failure 45) ;
-                    IOError.PermissionDenied |-> host_pure AFull ExitCode (ExitCode.Failure 46) ;
-                    IOError.BrokenPipe |-> host_pure AFull ExitCode (ExitCode.Failure 47) ;
-                    IOError.Interrupted |-> host_pure AFull ExitCode (ExitCode.Failure 48) ;
-                    IOError.AlreadyExists |-> host_pure AFull ExitCode (ExitCode.Failure 49) ;
-                    IOError.InvalidInput |-> host_pure AFull ExitCode (ExitCode.Failure 50) ;
-                    IOError.IsDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 51) ;
-                    IOError.NotDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 52) ;
-                    IOError.NotEmpty |-> host_pure AFull ExitCode (ExitCode.Failure 53) ;
-                    IOError.Unsupported |-> host_pure AFull ExitCode (ExitCode.Failure 54) ;
-                    IOError.Revoked |-> host_pure AFull ExitCode (ExitCode.Failure 54) ;
-                    IOError.Other _ |-> host_pure AFull ExitCode (ExitCode.Failure 55)
+                    IOError.CapabilityDenied |-> host_pure FullAccess ExitCode (ExitCode.Failure 44) ;
+                    IOError.NotFound |-> host_pure FullAccess ExitCode (ExitCode.Failure 45) ;
+                    IOError.PermissionDenied |-> host_pure FullAccess ExitCode (ExitCode.Failure 46) ;
+                    IOError.BrokenPipe |-> host_pure FullAccess ExitCode (ExitCode.Failure 47) ;
+                    IOError.Interrupted |-> host_pure FullAccess ExitCode (ExitCode.Failure 48) ;
+                    IOError.AlreadyExists |-> host_pure FullAccess ExitCode (ExitCode.Failure 49) ;
+                    IOError.InvalidInput |-> host_pure FullAccess ExitCode (ExitCode.Failure 50) ;
+                    IOError.IsDirectory |-> host_pure FullAccess ExitCode (ExitCode.Failure 51) ;
+                    IOError.NotDirectory |-> host_pure FullAccess ExitCode (ExitCode.Failure 52) ;
+                    IOError.NotEmpty |-> host_pure FullAccess ExitCode (ExitCode.Failure 53) ;
+                    IOError.Unsupported |-> host_pure FullAccess ExitCode (ExitCode.Failure 54) ;
+                    IOError.Revoked |-> host_pure FullAccess ExitCode (ExitCode.Failure 54) ;
+                    IOError.Other _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 55)
                   }
                 }
               })

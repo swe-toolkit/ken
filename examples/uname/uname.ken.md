@@ -43,7 +43,7 @@ The tool touches no file, so it declares no right to any. Nothing it does is
 dangerous as root, and `RootExecution Allow` lets root run it.
 
 ```ken
-program capabilities FS ANone, RootExecution Allow
+program capabilities FS NoAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -67,8 +67,8 @@ import Data.Collections.Derived (filter, list_all, map)
 import Data.Text.OperandQuote (quote_operand_bytes)
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps ANone)
-    : HostIO ANone ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps NoAccess)
+    : HostIO NoAccess ExitCode
     visits [System, Console] =
   match input {
     MkProcessInput argv env _ ↦
@@ -255,15 +255,15 @@ GNU: `uname -p` works also where the system refuses the call.
 The texts are octets, and they are written as they are.
 
 ```ken
-proc print_words (wanted : List Word) : HostIO ANone ExitCode visits [System, Console] =
+proc print_words (wanted : List Word) : HostIO NoAccess ExitCode visits [System, Console] =
   match fixed_texts wanted {
     Some texts ↦ print_line texts;
     None ↦
       host_bind
-        ANone
+        NoAccess
         (Result IOError SystemNames)
         ExitCode
-        (system_names ANone)
+        (system_names NoAccess)
         (λanswer.
           match answer {
             Err reason ↦ stop (bytes_concat b"cannot get system name: " (io_error_text reason));
@@ -640,7 +640,7 @@ The words stand on one line with a space between them. The line goes out in one
 write, and a failed write is reported.
 
 ```ken
-proc print_line (texts : List Bytes) : HostIO ANone ExitCode visits [Console] =
+proc print_line (texts : List Bytes) : HostIO NoAccess ExitCode visits [Console] =
   print_text (bytes_concat (spaced texts) b"\n")
 
 fn spaced (texts : List Bytes) : Bytes =
@@ -653,34 +653,34 @@ fn spaced (texts : List Bytes) : Bytes =
       }
   }
 
-proc print_text (text : Bytes) : HostIO ANone ExitCode visits [Console] =
+proc print_text (text : Bytes) : HostIO NoAccess ExitCode visits [Console] =
   host_bind
-    ANone
+    NoAccess
     (Result IOError Unit)
     ExitCode
-    (host_console ANone (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (host_console NoAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
     (λwritten.
       match write_error_text (after_write written NoneLost) {
-        None ↦ host_pure ANone ExitCode ExitCode.Success;
+        None ↦ host_pure NoAccess ExitCode ExitCode.Success;
         Some problem ↦ stop problem
       })
 
-proc finish_early (ending : Ending) : HostIO ANone ExitCode visits [Console] =
+proc finish_early (ending : Ending) : HostIO NoAccess ExitCode visits [Console] =
   match ending {
     Refusal text ↦ stop text;
     OwnText text ↦ print_text text
   }
 
-proc stop (message : Bytes) : HostIO ANone ExitCode visits [Console] =
+proc stop (message : Bytes) : HostIO NoAccess ExitCode visits [Console] =
   host_bind
-    ANone
+    NoAccess
     (Result IOError Unit)
     ExitCode
     (host_console
-      ANone
+      NoAccess
       (Result IOError Unit)
       (write ConsoleStream.Stderr (around b"uname: " message b"\n")))
-    (λ_. host_pure ANone ExitCode (ExitCode.Failure 1))
+    (λ_. host_pure NoAccess ExitCode (ExitCode.Failure 1))
 ```
 
 ## Exit codes

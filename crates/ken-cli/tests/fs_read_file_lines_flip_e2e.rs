@@ -1,9 +1,9 @@
 //! fs-read-file-lines-flip D5 — end-to-end acceptance driving the REAL
 //! `ken` CLI binary (subprocess) against a real ABI-shaped program. No test in
 //! this file hand-constructs a cap value at any `EvalVal`/`apply` site — the
-//! cap originates inside `ken-cli`'s `ProgramCaps APartial` mint-and-bind path.
+//! cap originates inside `ken-cli`'s `ProgramCaps ReadOnly` mint-and-bind path.
 //!
-//! The declared `ProgramCaps APartial` carries `Cap APartial`; a missing-file arm
+//! The declared `ProgramCaps ReadOnly` carries `Cap ReadOnly`; a missing-file arm
 //! surfaces a total `Err(NotFound)`, never a panic.
 //!
 //! **effect-composition update (AC6 asterisk retirement):** `main` now
@@ -28,10 +28,10 @@ fn workspace_root() -> PathBuf {
 }
 
 /// The D1 `lines` helper + an ABI-shaped `main` reading `path` through the
-/// declaration-minted `ProgramCaps APartial`.
+/// declaration-minted `ProgramCaps ReadOnly`.
 fn program_src(path: &str) -> String {
     format!(
-        r#"program capabilities FS APartial
+        r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Filesystem.Authority (read_bytes)
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_program_then, host_pure)
@@ -107,35 +107,35 @@ proc app (cap : Cap {auth}) : Compose (Result IOError Unit) visits [FS, Console]
           }}
       }})
 
-proc main (_input : ProcessInput) (caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [FS, Console] =
+proc main (_input : ProcessInput) (caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [FS, Console] =
   match caps {{
     ProgramCaps.MkProgramCaps cap |->
-      host_bind APartial (Result IOError Unit) ExitCode
+      host_bind ReadOnly (Result IOError Unit) ExitCode
         (app cap)
         (\r .
           match r {{
             Err e |->
               match e {{
-                IOError.NotFound |-> host_program_then APartial (print_line "NotFound") (ExitCode.Failure 1) ;
-                IOError.PermissionDenied |-> host_program_then APartial (print_line "PermissionDenied") (ExitCode.Failure 1) ;
-                IOError.CapabilityDenied |-> host_program_then APartial (print_line "CapabilityDenied") (ExitCode.Failure 1) ;
-                IOError.BrokenPipe |-> host_program_then APartial (print_line "BrokenPipe") (ExitCode.Failure 1) ;
-                IOError.Interrupted |-> host_program_then APartial (print_line "Interrupted") (ExitCode.Failure 1) ;
-                IOError.AlreadyExists |-> host_program_then APartial (print_line "AlreadyExists") (ExitCode.Failure 1) ;
-                IOError.InvalidInput |-> host_program_then APartial (print_line "InvalidInput") (ExitCode.Failure 1) ;
-                IOError.IsDirectory |-> host_program_then APartial (print_line "IsDirectory") (ExitCode.Failure 1) ;
-                IOError.NotDirectory |-> host_program_then APartial (print_line "NotDirectory") (ExitCode.Failure 1) ;
-                IOError.NotEmpty |-> host_program_then APartial (print_line "NotEmpty") (ExitCode.Failure 1) ;
-                IOError.Unsupported |-> host_program_then APartial (print_line "Unsupported") (ExitCode.Failure 1) ;
-                IOError.Revoked |-> host_program_then APartial (print_line "Revoked") (ExitCode.Failure 1) ;
-                IOError.Other errno |-> host_program_then APartial (print_line "Other") (ExitCode.Failure 1)
+                IOError.NotFound |-> host_program_then ReadOnly (print_line "NotFound") (ExitCode.Failure 1) ;
+                IOError.PermissionDenied |-> host_program_then ReadOnly (print_line "PermissionDenied") (ExitCode.Failure 1) ;
+                IOError.CapabilityDenied |-> host_program_then ReadOnly (print_line "CapabilityDenied") (ExitCode.Failure 1) ;
+                IOError.BrokenPipe |-> host_program_then ReadOnly (print_line "BrokenPipe") (ExitCode.Failure 1) ;
+                IOError.Interrupted |-> host_program_then ReadOnly (print_line "Interrupted") (ExitCode.Failure 1) ;
+                IOError.AlreadyExists |-> host_program_then ReadOnly (print_line "AlreadyExists") (ExitCode.Failure 1) ;
+                IOError.InvalidInput |-> host_program_then ReadOnly (print_line "InvalidInput") (ExitCode.Failure 1) ;
+                IOError.IsDirectory |-> host_program_then ReadOnly (print_line "IsDirectory") (ExitCode.Failure 1) ;
+                IOError.NotDirectory |-> host_program_then ReadOnly (print_line "NotDirectory") (ExitCode.Failure 1) ;
+                IOError.NotEmpty |-> host_program_then ReadOnly (print_line "NotEmpty") (ExitCode.Failure 1) ;
+                IOError.Unsupported |-> host_program_then ReadOnly (print_line "Unsupported") (ExitCode.Failure 1) ;
+                IOError.Revoked |-> host_program_then ReadOnly (print_line "Revoked") (ExitCode.Failure 1) ;
+                IOError.Other errno |-> host_program_then ReadOnly (print_line "Other") (ExitCode.Failure 1)
               }} ;
-            Ok _ |-> host_pure APartial ExitCode ExitCode.Success
+            Ok _ |-> host_pure ReadOnly ExitCode ExitCode.Success
           }})
   }}
 "#,
-        auth = "APartial",
+        auth = "ReadOnly",
         path = path,
     )
 }
@@ -163,7 +163,7 @@ fn run(name: &str, src: &str) -> (String, String, bool) {
     )
 }
 
-/// The declared `ProgramCaps APartial` is sufficient for `ReadFile`, so the driver
+/// The declared `ProgramCaps ReadOnly` is sufficient for `ReadFile`, so the driver
 /// reaches the fixture and the application prints its lines.
 #[test]
 fn m_suff_apartial_reads_fixture() {

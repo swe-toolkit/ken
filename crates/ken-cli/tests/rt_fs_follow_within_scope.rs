@@ -23,8 +23,8 @@ const NATIVE: Duration = Duration::from_secs(20);
 
 const RESOURCE_PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
-const ASKS: &str = "program capabilities FS AFull FollowWithinScope\n";
-const DOES_NOT_ASK: &str = "program capabilities FS AFull\n";
+const ASKS: &str = "program capabilities FS FullAccess FollowWithinScope\n";
+const DOES_NOT_ASK: &str = "program capabilities FS FullAccess\n";
 
 /// What every program shares: its imports, how it prints an answer, and the
 /// `main` that runs its own `perform` on the first argument.
@@ -63,13 +63,13 @@ fn cause_text (error : IOError) : String =
 fn error_text (error : FileError) : Bytes =
   match error { MkFileError _ _ cause |-> bytes_encode (cause_text cause) }
 
-proc say (text : Bytes) : HostIO AFull ExitCode visits [Console] =
-  host_bind AFull (Result IOError Unit) ExitCode
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
-    (\_. host_pure AFull ExitCode ExitCode.Success)
+proc say (text : Bytes) : HostIO FullAccess ExitCode visits [Console] =
+  host_bind FullAccess (Result IOError Unit) ExitCode
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (\_. host_pure FullAccess ExitCode ExitCode.Success)
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
       match input {
@@ -89,9 +89,9 @@ fn performing(import: &str, reply: &str, operation: &str, shown: &str) -> String
         r#"
 import {import}
 
-proc perform (cap : Cap AFull) (path : Bytes)
-  : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull (Result FileError {reply}) ExitCode
+proc perform (cap : Cap FullAccess) (path : Bytes)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result FileError {reply}) ExitCode
     ({operation})
     (\answer. match answer {{
       Err error |-> say (error_text error);
@@ -102,14 +102,14 @@ proc perform (cap : Cap AFull) (path : Bytes)
 }
 
 fn on_fs(reply: &str, operation: &str) -> String {
-    format!("host_fs AFull (Result FileError {reply}) ({operation})")
+    format!("host_fs FullAccess (Result FileError {reply}) ({operation})")
 }
 
 fn unit(name: &str, arguments: &str) -> String {
     performing(
         &format!("Capability.Filesystem.Authority ({name})"),
         "Unit",
-        &on_fs("Unit", &format!("{name} AFull cap path {arguments}")),
+        &on_fs("Unit", &format!("{name} FullAccess cap path {arguments}")),
         r#"bytes_encode "done""#,
     )
 }
@@ -372,7 +372,7 @@ fn read() -> String {
     performing(
         "Capability.Filesystem.Authority (read_bytes)",
         "Bytes",
-        &on_fs("Bytes", "read_bytes AFull cap path"),
+        &on_fs("Bytes", "read_bytes FullAccess cap path"),
         "found",
     )
 }
@@ -438,7 +438,7 @@ fn describe() -> String {
     let perform = performing(
         "Capability.Filesystem.Authority (file_metadata)",
         "FileMetadata",
-        &on_fs("FileMetadata", "file_metadata AFull cap path"),
+        &on_fs("FileMetadata", "file_metadata FullAccess cap path"),
         "metadata_text found",
     );
     [KINDS, &perform].concat()
@@ -449,21 +449,21 @@ fn open_describe() -> String {
     let body = r#"
 
 proc held (resource : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult ResourceError Bytes) visits [FS] =
-  host_bind AFull (Result ResourceError FileMetadata) (ResourceBodyResult ResourceError Bytes)
-    (resourceMetadata AFull resource)
+  : HostIO FullAccess (ResourceBodyResult ResourceError Bytes) visits [FS] =
+  host_bind FullAccess (Result ResourceError FileMetadata) (ResourceBodyResult ResourceError Bytes)
+    (resourceMetadata FullAccess resource)
     (\answer. match answer {
-      Err error |-> host_pure AFull (ResourceBodyResult ResourceError Bytes)
+      Err error |-> host_pure FullAccess (ResourceBodyResult ResourceError Bytes)
         (ResourceBodyErr ResourceError Bytes error);
-      Ok metadata |-> host_pure AFull (ResourceBodyResult ResourceError Bytes)
+      Ok metadata |-> host_pure FullAccess (ResourceBodyResult ResourceError Bytes)
         (ResourceBodyOk ResourceError Bytes (metadata_text metadata))
     })
 "#;
     let perform = r#"
-proc perform (cap : Cap AFull) (path : Bytes)
-  : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull (Result FileError (ResourceBracketResult ResourceError Bytes)) ExitCode
-    (withResource AFull ResourceError Bytes cap path ResourceOpenMode.ResourceMetadata held)
+proc perform (cap : Cap FullAccess) (path : Bytes)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result FileError (ResourceBracketResult ResourceError Bytes)) ExitCode
+    (withResource FullAccess ResourceError Bytes cap path ResourceOpenMode.ResourceMetadata held)
     (\answer. match answer {
       Err error |-> say (error_text error);
       Ok found |-> say (bracket_text found)
@@ -654,15 +654,15 @@ fn shown (answer : Result FileError Unit) : Bytes =
     Ok _ |-> bytes_encode "done "
   }
 
-proc perform (cap : Cap AFull) (path : Bytes)
-  : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull (Result FileError Unit) ExitCode
-    (host_fs AFull (Result FileError Unit)
-      (write_file AFull cap path CreatePolicy.CreateOrTruncate (bytes_encode "new")))
-    (\written. host_bind AFull (Result FileError Unit) ExitCode
-      (host_fs AFull (Result FileError Unit) (append_file AFull cap path (bytes_encode "new")))
-      (\appended. host_bind AFull (Result FileError Unit) ExitCode
-        (host_fs AFull (Result FileError Unit) (remove_file AFull cap path))
+proc perform (cap : Cap FullAccess) (path : Bytes)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result FileError Unit) ExitCode
+    (host_fs FullAccess (Result FileError Unit)
+      (write_file FullAccess cap path CreatePolicy.CreateOrTruncate (bytes_encode "new")))
+    (\written. host_bind FullAccess (Result FileError Unit) ExitCode
+      (host_fs FullAccess (Result FileError Unit) (append_file FullAccess cap path (bytes_encode "new")))
+      (\appended. host_bind FullAccess (Result FileError Unit) ExitCode
+        (host_fs FullAccess (Result FileError Unit) (remove_file FullAccess cap path))
         (\removed. say
           (bytes_concat (shown written) (bytes_concat (shown appended) (shown removed))))))
 "#
@@ -973,7 +973,7 @@ fn link_text() -> String {
     performing(
         "Capability.Filesystem.Authority (read_link)",
         "Bytes",
-        &on_fs("Bytes", "read_link AFull cap path"),
+        &on_fs("Bytes", "read_link FullAccess cap path"),
         "found",
     )
 }
@@ -1200,10 +1200,10 @@ fn a_deep_path_needs_few_descriptors() {
 import Capability.Filesystem.Authority (read_bytes)
 
 proc held (resource : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult ResourceError Bytes) visits [FS] =
-  host_bind AFull (Result ResourceError FileMetadata) (ResourceBodyResult ResourceError Bytes)
-    (resourceMetadata AFull resource)
-    (\answer. host_pure AFull (ResourceBodyResult ResourceError Bytes)
+  : HostIO FullAccess (ResourceBodyResult ResourceError Bytes) visits [FS] =
+  host_bind FullAccess (Result ResourceError FileMetadata) (ResourceBodyResult ResourceError Bytes)
+    (resourceMetadata FullAccess resource)
+    (\answer. host_pure FullAccess (ResourceBodyResult ResourceError Bytes)
       (match answer {
         Err error |-> ResourceBodyErr ResourceError Bytes error;
         Ok metadata |-> ResourceBodyOk ResourceError Bytes (metadata_text metadata)
@@ -1216,13 +1216,13 @@ fn both (read : Result FileError Bytes)
     (bytes_concat (bytes_encode " ")
       (match opened { Err error |-> error_text error; Ok found |-> bracket_text found }))
 
-proc perform (cap : Cap AFull) (path : Bytes)
-  : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull (Result FileError Bytes) ExitCode
-    (host_fs AFull (Result FileError Bytes) (read_bytes AFull cap path))
+proc perform (cap : Cap FullAccess) (path : Bytes)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result FileError Bytes) ExitCode
+    (host_fs FullAccess (Result FileError Bytes) (read_bytes FullAccess cap path))
     (\read.
-      host_bind AFull (Result FileError (ResourceBracketResult ResourceError Bytes)) ExitCode
-        (withResource AFull ResourceError Bytes cap path ResourceOpenMode.ResourceMetadata held)
+      host_bind FullAccess (Result FileError (ResourceBracketResult ResourceError Bytes)) ExitCode
+        (withResource FullAccess ResourceError Bytes cap path ResourceOpenMode.ResourceMetadata held)
         (\opened. say (both read opened)))
 "#;
     let program = [BRACKETS, KINDS, program].concat();
@@ -1285,14 +1285,14 @@ fn a_directory_open_follows_a_link_to_a_directory() {
 import Capability.Filesystem.Authority (withDirectory)
 
 proc held (_directory : DirectoryHandle)
-  : HostIO AFull (ResourceBodyResult ResourceError Bytes) visits [FS] =
-  host_pure AFull (ResourceBodyResult ResourceError Bytes)
+  : HostIO FullAccess (ResourceBodyResult ResourceError Bytes) visits [FS] =
+  host_pure FullAccess (ResourceBodyResult ResourceError Bytes)
     (ResourceBodyOk ResourceError Bytes (bytes_encode "opened"))
 
-proc perform (cap : Cap AFull) (path : Bytes)
-  : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull (Result FileError (ResourceBracketResult ResourceError Bytes)) ExitCode
-    (withDirectory AFull ResourceError Bytes cap path held)
+proc perform (cap : Cap FullAccess) (path : Bytes)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result FileError (ResourceBracketResult ResourceError Bytes)) ExitCode
+    (withDirectory FullAccess ResourceError Bytes cap path held)
     (\answer. match answer {
       Err error |-> say (error_text error);
       Ok found |-> say (bracket_text found)
@@ -1327,7 +1327,7 @@ fn a_write_goes_through_a_link_and_a_create_new_does_not() {
             &on_fs(
                 "Unit",
                 &format!(
-                    "write_file AFull cap path CreatePolicy.{policy} (bytes_encode \"new\")"
+                    "write_file FullAccess cap path CreatePolicy.{policy} (bytes_encode \"new\")"
                 ),
             ),
             r#"bytes_encode "done""#,
@@ -1388,14 +1388,14 @@ fn a_resource_open_to_write_follows_and_a_create_new_does_not() {
             r#"
 
 proc held (_resource : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult ResourceError Bytes) visits [FS] =
-  host_pure AFull (ResourceBodyResult ResourceError Bytes)
+  : HostIO FullAccess (ResourceBodyResult ResourceError Bytes) visits [FS] =
+  host_pure FullAccess (ResourceBodyResult ResourceError Bytes)
     (ResourceBodyOk ResourceError Bytes (bytes_encode "opened"))
 
-proc perform (cap : Cap AFull) (path : Bytes)
-  : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull (Result FileError (ResourceBracketResult ResourceError Bytes)) ExitCode
-    (withResource AFull ResourceError Bytes cap path
+proc perform (cap : Cap FullAccess) (path : Bytes)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result FileError (ResourceBracketResult ResourceError Bytes)) ExitCode
+    (withResource FullAccess ResourceError Bytes cap path
       (ResourceOpenMode.ResourceWriteCreate CreatePolicy.{policy}) held)
     (\answer. match answer {{
       Err error |-> say (error_text error);

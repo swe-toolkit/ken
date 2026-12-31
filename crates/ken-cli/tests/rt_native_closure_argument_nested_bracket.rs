@@ -58,7 +58,7 @@ fn at_a_run_time_offset(name: &str) -> String {
 /// build reads captured words there.
 fn beside_a_bracket(name: &str) -> String {
     let mut computed = at_a_run_time_offset(name);
-    let read = "(readAt AFull file (sub_int (uint8_to_int acc) (uint8_to_int acc)) buffer \
+    let read = "(readAt FullAccess file (sub_int (uint8_to_int acc) (uint8_to_int acc)) buffer \
                 (MkBufferWindow (0 : Int) (5 : Int)))";
     for buffer in ["buffer", "b1"] {
         let read = read.replace("buffer (Mk", &format!("{buffer} (Mk"));
@@ -68,10 +68,10 @@ fn beside_a_bracket(name: &str) -> String {
                 "(match leq_int (uint8_to_int acc) (200 : Int) {{
                       True ↦ {read};
                       False ↦
-                        host_bind AFull (Result ResourceError (ResourceBracketResult Unit UInt8)) RP
-                          (withBuffer AFull Unit UInt8 (8 : Int)
-                            (λ_. host_pure AFull B (ok (1 : UInt8))))
-                          (λ_. host_pure AFull RP
+                        host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit UInt8)) RP
+                          (withBuffer FullAccess Unit UInt8 (8 : Int)
+                            (λ_. host_pure FullAccess B (ok (1 : UInt8))))
+                          (λ_. host_pure FullAccess RP
                             (Ok ResourceError ReadProgress ReadProgress.ReadEof))
                     }})"
             ),

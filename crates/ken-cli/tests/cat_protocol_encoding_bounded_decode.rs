@@ -86,10 +86,10 @@ fn uncapped (r : VarintResult) : String =
 /// between the four runs.
 fn program(label: &str) -> String {
     format!(
-        "program capabilities FS APartial\n{COMMON}\n\
-         proc main\n      (_input : ProcessInput) (_caps : ProgramCaps APartial)\n    \
-         : HostIO APartial ExitCode\n    visits [Console] =\n  \
-         host_program APartial (print_line ({label}))\n"
+        "program capabilities FS ReadOnly\n{COMMON}\n\
+         proc main\n      (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)\n    \
+         : HostIO ReadOnly ExitCode\n    visits [Console] =\n  \
+         host_program ReadOnly (print_line ({label}))\n"
     )
 }
 

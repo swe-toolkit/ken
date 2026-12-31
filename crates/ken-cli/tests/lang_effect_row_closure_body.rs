@@ -12,14 +12,14 @@ use std::process::{Command, Output};
 
 use ken_elaborator::{ElabEnv, ElabError};
 
-const ACTION: &str = r#"program capabilities FS APartial
+const ACTION: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line, write)
 import Capability.Process.Exit (host_bind, host_console, host_program, host_pure)
-proc action (x : Unit) : HostIO APartial Unit visits [Console] =
-  host_bind APartial (Result IOError Unit) Unit
-    (host_console APartial (Result IOError Unit)
+proc action (x : Unit) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Unit
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "a")))
-    (\_. host_pure APartial Unit MkUnit)
+    (\_. host_pure ReadOnly Unit MkUnit)
 "#;
 
 fn with_action(tail: &str) -> String {
@@ -114,37 +114,37 @@ fn assert_run(name: &str, source: &str, output: &[u8]) {
     }
 }
 
-const P5: &str = r#"fn sneaky (u : Unit) : HostIO APartial Unit =
-  host_bind APartial Unit Unit (host_pure APartial Unit MkUnit) (\_. action MkUnit)
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [FS] =
-  host_bind APartial Unit ExitCode (sneaky MkUnit)
-    (\_. host_pure APartial ExitCode ExitCode.Success)
+const P5: &str = r#"fn sneaky (u : Unit) : HostIO ReadOnly Unit =
+  host_bind ReadOnly Unit Unit (host_pure ReadOnly Unit MkUnit) (\_. action MkUnit)
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [FS] =
+  host_bind ReadOnly Unit ExitCode (sneaky MkUnit)
+    (\_. host_pure ReadOnly ExitCode ExitCode.Success)
 "#;
 
 #[test]
 fn p5_closure_body_cannot_escape_pure_sneaky() {
     assert_escape("p5", &with_action(P5), "sneaky", "Console");
     let declared = with_action(
-        r#"proc sneaky (u : Unit) : HostIO APartial Unit visits [Console] =
-  host_bind APartial Unit Unit (host_pure APartial Unit MkUnit)
+        r#"proc sneaky (u : Unit) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly Unit Unit (host_pure ReadOnly Unit MkUnit)
     (\_. action MkUnit)
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial Unit ExitCode (sneaky MkUnit)
-    (\_. host_pure APartial ExitCode ExitCode.Success)
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly Unit ExitCode (sneaky MkUnit)
+    (\_. host_pure ReadOnly ExitCode ExitCode.Success)
 "#,
     );
     assert_accept("p5-declared", &declared);
     assert_run("p5-declared", &declared, b"a");
     let pure = with_action(
-        r#"fn quiet (u : Unit) : HostIO APartial Unit =
-  host_bind APartial Unit Unit (host_pure APartial Unit MkUnit)
-    (\_. host_pure APartial Unit MkUnit)
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial Unit ExitCode (quiet MkUnit)
-    (\_. host_program APartial (print_line "b"))
+        r#"fn quiet (u : Unit) : HostIO ReadOnly Unit =
+  host_bind ReadOnly Unit Unit (host_pure ReadOnly Unit MkUnit)
+    (\_. host_pure ReadOnly Unit MkUnit)
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly Unit ExitCode (quiet MkUnit)
+    (\_. host_program ReadOnly (print_line "b"))
 "#,
     );
     assert_accept("p5-pure", &pure);
@@ -156,13 +156,13 @@ fn nonleading_let_bound_closure_cannot_escape_pure_sneaky2() {
     assert_escape(
         "nonleading",
         &with_action(
-            r#"fn sneaky2 (u : Unit) : HostIO APartial Unit =
-  let k : Unit -> HostIO APartial Unit = \x. action x in
-  host_bind APartial Unit Unit (host_pure APartial Unit MkUnit) k
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial Unit ExitCode (sneaky2 MkUnit)
-    (\_. host_program APartial (print_line "b"))
+            r#"fn sneaky2 (u : Unit) : HostIO ReadOnly Unit =
+  let k : Unit -> HostIO ReadOnly Unit = \x. action x in
+  host_bind ReadOnly Unit Unit (host_pure ReadOnly Unit MkUnit) k
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly Unit ExitCode (sneaky2 MkUnit)
+    (\_. host_program ReadOnly (print_line "b"))
 "#,
         ),
         "sneaky2",
@@ -171,12 +171,12 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
 }
 
 const LET_LAMBDA: &str = r#"proc run_with (u : Unit)
-  : HostIO APartial ExitCode visits [Console] =
-  let k : Unit -> HostIO APartial Unit = \x. action x in
+  : HostIO ReadOnly ExitCode visits [Console] =
+  let k : Unit -> HostIO ReadOnly Unit = \x. action x in
   let ignored = k MkUnit in
-    host_program APartial (print_line "b")
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+    host_program ReadOnly (print_line "b")
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   run_with MkUnit
 "#;
 
@@ -191,12 +191,12 @@ fn inline_let_bound_continuation_performs_before_continuation() {
         "let-bind-lambda",
         &with_action(
             r#"proc run_with (u : Unit)
-  : HostIO APartial ExitCode visits [Console] =
-  let ignored = host_bind APartial Unit Unit (host_pure APartial Unit MkUnit)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  let ignored = host_bind ReadOnly Unit Unit (host_pure ReadOnly Unit MkUnit)
     (\_. action MkUnit) in
-    host_program APartial (print_line "b")
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+    host_program ReadOnly (print_line "b")
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   run_with MkUnit
 "#,
         ),
@@ -216,13 +216,13 @@ fn a_let_lambda_is_still_a_value_not_a_performed_rhs() {
 fn ascribed_let_lambda_releases_body_where_named() {
     let source = with_action(
         r#"proc run_with (u : Unit)
-  : HostIO APartial ExitCode visits [Console] =
-  let k : Unit -> HostIO APartial Unit =
-    ((\x. action x) : Unit -> HostIO APartial Unit) in
+  : HostIO ReadOnly ExitCode visits [Console] =
+  let k : Unit -> HostIO ReadOnly Unit =
+    ((\x. action x) : Unit -> HostIO ReadOnly Unit) in
   let ignored = k MkUnit in
-    host_program APartial (print_line "b")
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+    host_program ReadOnly (print_line "b")
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   run_with MkUnit
 "#,
     );
@@ -235,12 +235,12 @@ fn alias_headed_result_spine_releases_callback_row() {
     assert_escape(
         "alias-spine",
         &with_action(
-            r#"def Runner = (Unit ->[Console] HostIO APartial Unit) -> HostIO APartial Unit
+            r#"def Runner = (Unit ->[Console] HostIO ReadOnly Unit) -> HostIO ReadOnly Unit
 fn run_with (u : Unit) : Runner = \f. f MkUnit
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial Unit ExitCode (run_with MkUnit action)
-    (\_. host_program APartial (print_line "b"))
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly Unit ExitCode (run_with MkUnit action)
+    (\_. host_program ReadOnly (print_line "b"))
 "#,
         ),
         "run_with",
@@ -252,8 +252,8 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
 fn alias_whole_result_type_releases_callback_row() {
     assert_escape(
         "alias-whole",
-        r#"program capabilities FS APartial
-def Runner = (Unit ->[Console] HostIO APartial Unit) -> HostIO APartial Unit
+        r#"program capabilities FS ReadOnly
+def Runner = (Unit ->[Console] HostIO ReadOnly Unit) -> HostIO ReadOnly Unit
 fn run_with : Runner = \f. f MkUnit
 "#,
         "run_with",
@@ -266,11 +266,11 @@ fn pure_alias_headed_spine_remains_accepted() {
     assert_accept(
         "alias-pure",
         &with_action(
-            r#"def Runner0 = (Unit -> HostIO APartial Unit) -> HostIO APartial Unit
+            r#"def Runner0 = (Unit -> HostIO ReadOnly Unit) -> HostIO ReadOnly Unit
 fn run_with (u : Unit) : Runner0 = \f. f MkUnit
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_program APartial (print_line "b")
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_program ReadOnly (print_line "b")
 "#,
         ),
     );
@@ -281,8 +281,8 @@ fn returned_closure_releases_its_body_row() {
     assert_escape(
         "returned-closure",
         &with_action(
-            r#"fn mk (u : Unit) : Unit ->[Console] HostIO APartial Unit =
-  let h : Unit -> HostIO APartial Unit = \x. action x in h
+            r#"fn mk (u : Unit) : Unit ->[Console] HostIO ReadOnly Unit =
+  let h : Unit -> HostIO ReadOnly Unit = \x. action x in h
 "#,
         ),
         "mk",
@@ -295,7 +295,7 @@ fn named_proc_return_is_still_charged_at_the_pure_boundary() {
     assert_escape(
         "returned-global",
         &with_action(
-            r#"fn mk2 (u : Unit) : Unit ->[Console] HostIO APartial Unit = action
+            r#"fn mk2 (u : Unit) : Unit ->[Console] HostIO ReadOnly Unit = action
 "#,
         ),
         "mk2",
@@ -305,7 +305,7 @@ fn named_proc_return_is_still_charged_at_the_pure_boundary() {
 
 // The original effect-composition program, before its declaration names the
 // closure body's Console row. A tree-typed result is not an exemption.
-const P8_TREE_VALUE: &str = r#"program capabilities FS APartial
+const P8_TREE_VALUE: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 import Core.Effect.Coproduct (inject_r)
@@ -315,11 +315,11 @@ const prog : ITree ConsoleOp console_resp (Pair Unit Nat) =
       (state_get Nat ConsoleOp console_resp MkUnit)
       (\n . inject_r (StateOp Nat) ConsoleOp (resp_state Nat) console_resp Unit (print_line "state-console-pairing")))
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial (Pair Unit Nat) ExitCode
-    (host_console APartial (Pair Unit Nat) prog)
-    (\_ . host_pure APartial ExitCode ExitCode.Success)
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly (Pair Unit Nat) ExitCode
+    (host_console ReadOnly (Pair Unit Nat) prog)
+    (\_ . host_pure ReadOnly ExitCode ExitCode.Success)
 "#;
 
 /// Promise class: durable invariant. MEASURED: the actual P8 source keeps
@@ -336,8 +336,8 @@ fn tree_typed_value_closure_requires_a_declared_row() {
                    import Core.Effect.Coproduct (inject_r)\n";
     let with_imports = |source: &str| {
         source.replacen(
-            "program capabilities FS APartial\n",
-            &format!("program capabilities FS APartial\n{imports}"),
+            "program capabilities FS ReadOnly\n",
+            &format!("program capabilities FS ReadOnly\n{imports}"),
             1,
         )
     };

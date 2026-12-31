@@ -1,4 +1,4 @@
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_bind, host_clock, host_pure)
 import Capability.System.Readiness (with_event_counter)
@@ -13,14 +13,14 @@ const Bracket : Type = ResourceBracketResult UInt8 Unit
 const Counter : Type = Resource ResourceKind.EventCounter
 
 
-proc body (t : Bytes) (_counter : Counter) : HostIO AFull Body visits [Clock] =
-  host_bind AFull MonotonicInstant Body (host_clock AFull MonotonicInstant monotonic_now)
-    (λ_. host_pure AFull Body (match bytes_to_list t { Nil ↦ ResourceBodyErr UInt8 Unit 4; Cons o _ ↦ match eq_int (uint8_to_int o) (97 : Int) { True ↦ ResourceBodyOk UInt8 Unit MkUnit; False ↦ ResourceBodyErr UInt8 Unit 5 } }))
+proc body (t : Bytes) (_counter : Counter) : HostIO FullAccess Body visits [Clock] =
+  host_bind FullAccess MonotonicInstant Body (host_clock FullAccess MonotonicInstant monotonic_now)
+    (λ_. host_pure FullAccess Body (match bytes_to_list t { Nil ↦ ResourceBodyErr UInt8 Unit 4; Cons o _ ↦ match eq_int (uint8_to_int o) (97 : Int) { True ↦ ResourceBodyOk UInt8 Unit MkUnit; False ↦ ResourceBodyErr UInt8 Unit 5 } }))
 
-proc go (t : Bytes) : HostIO AFull ExitCode visits [FS, Clock] =
-  host_bind AFull (Result ResourceError Bracket) ExitCode
-    (with_event_counter AFull UInt8 Unit (body t))
-    (λobserved. host_pure AFull ExitCode
+proc go (t : Bytes) : HostIO FullAccess ExitCode visits [FS, Clock] =
+  host_bind FullAccess (Result ResourceError Bracket) ExitCode
+    (with_event_counter FullAccess UInt8 Unit (body t))
+    (λobserved. host_pure FullAccess ExitCode
       (match observed {
         Ok bracket ↦
           match bracket {
@@ -32,7 +32,7 @@ proc go (t : Bytes) : HostIO AFull ExitCode visits [FS, Clock] =
         Err _ ↦ ExitCode.Failure 23
       }))
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Clock] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Clock] =
   match input { MkProcessInput arguments _ _ ↦
-    match arguments { Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 9); Cons t _ ↦ go t } }
+    match arguments { Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 9); Cons t _ ↦ go t } }

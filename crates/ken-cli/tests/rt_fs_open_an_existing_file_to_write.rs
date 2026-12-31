@@ -25,7 +25,7 @@ const RESOURCE_PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709
 /// Arguments are pairs of an operation and a path, and each pair prints a line.
 /// `open` opens the file that is there, `cut` also sets its length to 3, and
 /// `create` opens it with `CreateOrKeep`. Each name has its own length.
-const PROGRAM: &str = r#"program capabilities FS AFull FollowWithinScope
+const PROGRAM: &str = r#"program capabilities FS FullAccess FollowWithinScope
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 import Capability.System.IO (setLength)
@@ -79,48 +79,48 @@ fn answer_text (outcome : Result FileError (ResourceBracketResult Unit String)) 
   }
 
 proc opened (file : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult Unit String) visits [FS] =
-  host_pure AFull (ResourceBodyResult Unit String) (ResourceBodyOk Unit String "opened\n")
+  : HostIO FullAccess (ResourceBodyResult Unit String) visits [FS] =
+  host_pure FullAccess (ResourceBodyResult Unit String) (ResourceBodyOk Unit String "opened\n")
 
 proc cut (file : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult Unit String) visits [FS] =
-  host_bind AFull (Result ResourceError Unit) (ResourceBodyResult Unit String)
-    (setLength AFull file (3 : Int))
-    (\done. host_pure AFull (ResourceBodyResult Unit String)
+  : HostIO FullAccess (ResourceBodyResult Unit String) visits [FS] =
+  host_bind FullAccess (Result ResourceError Unit) (ResourceBodyResult Unit String)
+    (setLength FullAccess file (3 : Int))
+    (\done. host_pure FullAccess (ResourceBodyResult Unit String)
       (ResourceBodyOk Unit String
         (match done { Ok _ |-> "cut\n"; Err error |-> resource_text error })))
 
-proc act (cap : Cap AFull) (operation : Bytes) (path : Bytes)
-  : HostIO AFull (Result FileError (ResourceBracketResult Unit String)) visits [FS] =
+proc act (cap : Cap FullAccess) (operation : Bytes) (path : Bytes)
+  : HostIO FullAccess (Result FileError (ResourceBracketResult Unit String)) visits [FS] =
   match eq_int (bytes_length operation) (3 : Int) {
-    True |-> withResource AFull Unit String cap path ResourceOpenMode.ResourceWriteExisting cut;
+    True |-> withResource FullAccess Unit String cap path ResourceOpenMode.ResourceWriteExisting cut;
     False |-> match eq_int (bytes_length operation) (4 : Int) {
       True |->
-        withResource AFull Unit String cap path ResourceOpenMode.ResourceWriteExisting opened;
+        withResource FullAccess Unit String cap path ResourceOpenMode.ResourceWriteExisting opened;
       False |->
-        withResource AFull Unit String cap path
+        withResource FullAccess Unit String cap path
           (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrKeep) opened
     }
   }
 
-proc rows (cap : Cap AFull) (arguments : List Bytes)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc rows (cap : Cap FullAccess) (arguments : List Bytes)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match arguments {
-    Nil |-> host_pure AFull ExitCode ExitCode.Success;
+    Nil |-> host_pure FullAccess ExitCode ExitCode.Success;
     Cons operation rest |-> match rest {
-      Nil |-> host_pure AFull ExitCode ExitCode.Success;
+      Nil |-> host_pure FullAccess ExitCode ExitCode.Success;
       Cons path more |->
-        host_bind AFull (Result FileError (ResourceBracketResult Unit String)) ExitCode
+        host_bind FullAccess (Result FileError (ResourceBracketResult Unit String)) ExitCode
           (act cap operation path)
-          (\outcome. host_bind AFull (Result IOError Unit) ExitCode
-            (host_console AFull (Result IOError Unit)
+          (\outcome. host_bind FullAccess (Result IOError Unit) ExitCode
+            (host_console FullAccess (Result IOError Unit)
               (write ConsoleStream.Stdout (bytes_encode (answer_text outcome))))
             (\_. rows cap more))
     }
   }
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
       match input { MkProcessInput argv _ _ |-> rows cap argv }

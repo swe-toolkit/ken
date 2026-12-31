@@ -23,17 +23,17 @@ row isolates one invalid condition; no operand-error precedence is specified.
   tracking is `36 §1.4`.
 - given: explicitly import `create_symbolic_link` and `create_hard_link` from
   `Capability.Filesystem.Authority`. Use a program with an `FS` capability and
-  `AFull` authority; its procedure takes `Cap AFull` and calls each wrapper.
+  `FullAccess` authority; its procedure takes `Cap FullAccess` and calls each wrapper.
   Check an otherwise-identical
   client for each operation whose procedure declares `visits []` instead of
   `visits [FS]`. Also try each operation from a program whose capability is
-  `APartial`, with both operands inside its root and the required rights
+  `ReadOnly`, with both operands inside its root and the required rights
   present, plus a complete `[FS]` row. This keeps path and right failures from
   being the refusal reason.
-- expect: the `AFull` clients with `[FS]` accept. The empty-row clients refuse
-  with `EFFECT-ESCAPE` naming `FS`. An `APartial` client cannot create the
+- expect: the `FullAccess` clients with `[FS]` accept. The empty-row clients refuse
+  with `EFFECT-ESCAPE` naming `FS`. An `ReadOnly` client cannot create the
   entry; do not pin a failure code not specified by §1.12.
-- controls: each `[FS]` `AFull` client is the positive control for its
+- controls: each `[FS]` `FullAccess` client is the positive control for its
   empty-row pair. A valid parent and absent destination keep path errors from
   standing in for the authority boundary.
 - why: the operations need full filesystem authority and the `FS` effect;

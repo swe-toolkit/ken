@@ -4,39 +4,39 @@
 //! their green result is a positive control on direct emission, not an AC-1
 //! red/green witness. The response and gather consumers are pinned separately.
 
-const SAME_TYPE: &str = r#"program capabilities FS APartial
+const SAME_TYPE: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 proc send_pair (left : Bytes) (right : Bytes)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial (Result IOError Unit) ExitCode
-    (host_console APartial (Result IOError Unit)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) ExitCode
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "begin:")))
-    (\_. host_bind APartial (Result IOError Unit) ExitCode
-      (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout left))
-      (\_. host_bind APartial (Result IOError Unit) ExitCode
-        (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout right))
-        (\_. host_pure APartial ExitCode ExitCode.Success)))
+    (\_. host_bind ReadOnly (Result IOError Unit) ExitCode
+      (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout left))
+      (\_. host_bind ReadOnly (Result IOError Unit) ExitCode
+        (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout right))
+        (\_. host_pure ReadOnly ExitCode ExitCode.Success)))
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   send_pair (bytes_encode "left/") (bytes_encode "right")
 "#;
 
-const MIXED_TYPE: &str = r#"program capabilities FS APartial
+const MIXED_TYPE: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 proc send_and_exit (bytes : Bytes) (code : ExitCode)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial (Result IOError Unit) ExitCode
-    (host_console APartial (Result IOError Unit)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) ExitCode
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "begin:")))
-    (\_. host_bind APartial (Result IOError Unit) ExitCode
-      (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout bytes))
-      (\_. host_pure APartial ExitCode code))
+    (\_. host_bind ReadOnly (Result IOError Unit) ExitCode
+      (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout bytes))
+      (\_. host_pure ReadOnly ExitCode code))
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   send_and_exit (bytes_encode "mixed") (ExitCode.Failure 47)
 "#;
 

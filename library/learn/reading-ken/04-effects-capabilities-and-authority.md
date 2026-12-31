@@ -97,7 +97,7 @@ trusted host/runner management complement that Ken code cannot call.
   privileged route
   ([§2.2](../../../spec/60-security/62-authority.md#22-unforgeability-the-abstraction-boundary)):
   the current filesystem surface takes exact authority-indexed tokens such as
-  `Cap AFull` and `Cap APartial`. It cannot yet state a lower-bounded
+  `Cap FullAccess` and `Cap ReadOnly`. It cannot yet state a lower-bounded
   capability parameter or emit a use-site sufficiency obligation, and that is the
   committed `AUTH-BOUNDED-SINK` target, not current Ken source.
 - **No amplifying or attenuating operation is bound in Ken at all.**
@@ -116,7 +116,7 @@ trusted host/runner management complement that Ken code cannot call.
   [`cat_capex_authority.rs`](../../../crates/ken-elaborator/tests/cat_capex_authority.rs)
   check the fragment and its missing-capability boundary. §7's worked spec
   examples separate the current and target forms: `use_child` receives an
-  exact `Cap APartial` and calls the current filesystem surface, while
+  exact `Cap ReadOnly` and calls the current filesystem surface, while
   `sandbox` is metatheoretic `AUTH-BOUNDED-SINK` notation because bounded
   authority quantification is not in v1. The management name `attenuate`
   remains rejected as `UnboundName`
@@ -134,8 +134,8 @@ runner/host outside Ken, and Ken code only ever *receives* the narrowed result.
 The checked
 [filesystem authority fragment](../../../catalog/packages/Capability/Filesystem/Authority.ken.md)
 speaks to authority through capability-typed declarations. It exhibits an
-explicit `Cap a` parameter beside `[FS]`, distinguishes `Cap AFull` from
-`Cap APartial`, and has paired controls showing that a program without the
+explicit `Cap a` parameter beside `[FS]`, distinguishes `Cap FullAccess` from
+`Cap ReadOnly`, and has paired controls showing that a program without the
 declared filesystem capability is rejected while its otherwise identical
 capability-bearing twin elaborates. It accepts capabilities as inputs, and it
 does not define a constructor, producer, wrapper, or management binding for

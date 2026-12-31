@@ -30,12 +30,12 @@ fn r1_program(depth: usize, with_main: bool) -> String {
     if with_main {
         source.insert_str(
             0,
-            "program capabilities FS APartial\n\
+            "program capabilities FS ReadOnly\n\
              import Capability.Console.Text (print_line)\n\
              import Capability.Process.Exit (host_program)\n",
         );
         source.push_str(
-            "proc main (_input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial ExitCode visits [Console] = host_program APartial (print_line \"stack worker reached main\")\n",
+            "proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly) : HostIO ReadOnly ExitCode visits [Console] = host_program ReadOnly (print_line \"stack worker reached main\")\n",
         );
     }
     source

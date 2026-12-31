@@ -186,11 +186,11 @@ fn all (input : ProcessInput) : Bytes = match input { MkProcessInput words varia
       (bytes_concat (match eq_int (count input) (3 : Int) { True ↦ b\"three \"; False ↦ b\"\" })
         (match value b\"KEN_LIBRARY_ROW\" variables { None ↦ b\"none\"; Some set ↦ set })))) }
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull (Result IOError Unit) ExitCode
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (all input)))
-    (λ_. host_pure AFull ExitCode ExitCode.Success)
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result IOError Unit) ExitCode
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (all input)))
+    (λ_. host_pure FullAccess ExitCode ExitCode.Success)
 ";
     all_answer(
         &[("L", library, &["joined", "after", "value", "count"])],

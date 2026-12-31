@@ -235,7 +235,7 @@ fn assert_nested_packaged_nat_parity(
     // Distinguish 0 through 4 from any other Nat, and avoid exit statuses
     // reserved for successful completion or native traps.
     let process_source = format!(
-        r#"program capabilities FS AFull
+        r#"program capabilities FS FullAccess
 import Capability.Process.Exit (host_pure)
 fn code (n : Nat) : UInt8 =
   match n {{
@@ -252,9 +252,9 @@ fn code (n : Nat) : UInt8 =
     }}
   }}
 {source}
-proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
-  host_pure AFull ExitCode (ExitCode.Failure (code {target}))
+proc main (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
+  host_pure FullAccess ExitCode (ExitCode.Failure (code {target}))
 "#
     );
     let output_dir = tempfile::tempdir().expect("private native package output directory");

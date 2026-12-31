@@ -1,4 +1,4 @@
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -71,43 +71,43 @@ fn told (error : SystemError) : Bytes =
   }
 
 proc say
-      (text : Bytes) (next : Unit → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (text : Bytes) (next : Unit → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
     (λanswer.
       match answer {
         Ok _ ↦ next MkUnit;
-        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 1)
+        Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 1)
       })
 
 proc refused
-      (cap : Cap AFull) (path : String) (next : Unit → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (path : String) (next : Unit → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError Bytes)
     ExitCode
-    (host_fs AFull (Result FileError Bytes) (read_bytes AFull cap (t path)))
+    (host_fs FullAccess (Result FileError Bytes) (read_bytes FullAccess cap (t path)))
     (λanswer.
       match answer {
-        Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
+        Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 2);
         Err error ↦ say (told (file_error_to_system error)) next
       })
 
 proc main
-      (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       refused
         cap
         "missing"
-        (λ_. refused cap "folder" (λ_. host_pure AFull ExitCode ExitCode.Success))
+        (λ_. refused cap "folder" (λ_. host_pure FullAccess ExitCode ExitCode.Success))
   }

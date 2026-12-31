@@ -13,7 +13,7 @@ mod catalog_roots;
 use ken_elaborator::{render_open_obligations, ElabEnv, Span};
 use ken_kernel::{Decl, Term};
 
-const PRE: &str = r#"program capabilities FS APartial
+const PRE: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line, write)
 import Capability.Process.Exit (host_console)
 const first : String = "1"
@@ -75,12 +75,12 @@ proc explicit (u : Unit) : Unit visits [Console] =
 fn held_tree_first_and_performed_value_second_have_exact_let_core() {
     compare_bodies(
         "held tree, performed value",
-        r#"fn take (tree : HostIO APartial (Result IOError Unit)) (unit : Unit) : Unit = unit
+        r#"fn take (tree : HostIO ReadOnly (Result IOError Unit)) (unit : Unit) : Unit = unit
 proc direct (u : Unit) : Unit visits [Console] =
-  take (host_console APartial (Result IOError Unit)
+  take (host_console ReadOnly (Result IOError Unit)
     (write ConsoleStream.Stdout (bytes_encode held))) (emit first)
 proc explicit (u : Unit) : Unit visits [Console] =
-  let x = emit first in take (host_console APartial (Result IOError Unit)
+  let x = emit first in take (host_console ReadOnly (Result IOError Unit)
     (write ConsoleStream.Stdout (bytes_encode held))) x
 "#,
     );
@@ -133,16 +133,16 @@ fn prefix_probe_discards_earlier_argument_obligation() {
     assert_eq!(direct_core, explicit_core, "direct and let checked bodies");
 }
 
-const COST_PRE: &str = r#"program capabilities FS APartial
+const COST_PRE: &str = r#"program capabilities FS ReadOnly
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 import Capability.Console.Text (write)
-proc action (x : Unit) : HostIO APartial Unit visits [Console] =
-  host_bind APartial (Result IOError Unit) Unit
-    (host_console APartial (Result IOError Unit)
+proc action (x : Unit) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Unit
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "a")))
-    (\_. host_pure APartial Unit MkUnit)
-fn seq2 (a : HostIO APartial Unit) (b : HostIO APartial Unit) : HostIO APartial Unit = a
-fn sink (t : HostIO APartial Unit) : Unit = MkUnit
+    (\_. host_pure ReadOnly Unit MkUnit)
+fn seq2 (a : HostIO ReadOnly Unit) (b : HostIO ReadOnly Unit) : HostIO ReadOnly Unit = a
+fn sink (t : HostIO ReadOnly Unit) : Unit = MkUnit
 "#;
 
 /// Promise class: durable invariant.
@@ -175,12 +175,12 @@ fn held_tree_arguments_elaborate_in_linear_time() {
         dependent_tree = format!("(seqd {dependent_tree} (action MkUnit))");
     }
     let dependent = elapsed(&format!(
-        "fn Same (t : HostIO APartial Unit) : Type = HostIO APartial Unit\n\
-         fn seqd (a : HostIO APartial Unit) (b : HostIO APartial Unit) : Same a = a\n\
+        "fn Same (t : HostIO ReadOnly Unit) : Type = HostIO ReadOnly Unit\n\
+         fn seqd (a : HostIO ReadOnly Unit) (b : HostIO ReadOnly Unit) : Same a = a\n\
          proc use_dep (u : Unit) : Unit visits [Console] =\n  sink {dependent_tree}\n"
     ));
     let params: String = (0..12)
-        .map(|i| format!(" (a{i} : HostIO APartial Unit)"))
+        .map(|i| format!(" (a{i} : HostIO ReadOnly Unit)"))
         .collect();
     let args: String = (0..12).map(|_| " (action MkUnit)").collect();
     let flat = elapsed(&format!(
@@ -244,7 +244,7 @@ fn dependent_domain_tree_argument_remains_held_under_fallback() {
     env.elaborate_file(&format!(
         "{COST_PRE}fn hd (T : Type) (x : T) : Unit = MkUnit\n\
          proc direct (u : Unit) : Unit visits [Console] =\n\
-           hd (HostIO APartial Unit) (action MkUnit)\n"
+           hd (HostIO ReadOnly Unit) (action MkUnit)\n"
     ))
     .expect("dependent-domain tree argument stays held");
 }

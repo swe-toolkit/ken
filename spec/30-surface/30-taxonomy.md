@@ -763,8 +763,8 @@ tree; the checked `write` body and `bind` Vis equation justify the
 rewrite. The observable program result, not the presence of a source
 constructor spelling, is the pin. Non-equivalent recursion or
 non-Console shapes remain Q to Architect. The example block calling
-`host_exit ANone ExitCode.Success` takes the already ruled R form
-`host_pure ANone ExitCode ExitCode.Success`, imported from
+`host_exit NoAccess ExitCode.Success` takes the already ruled R form
+`host_pure NoAccess ExitCode ExitCode.Success`, imported from
 `Capability.Process.Exit`; its static-main-not-entrypoint assertion
 must remain unchanged.
 
