@@ -225,9 +225,9 @@ pub(super) fn compare_taken(
             (Ok(_), _) => true,
             (Err(_), _) => false,
         };
-        let same = DeclaredClass::of(env, there.id).as_ref() == classes.get(symbol).copied()
-            && same_instance()
-            && (!is_described || same_type());
+        let same_class = DeclaredClass::of(env, there.id)
+            .is_ok_and(|there| there.as_ref() == classes.get(symbol).copied());
+        let same = same_class && same_instance() && (!is_described || same_type());
         if !same {
             let has = |export: &&GlobalId| {
                 names

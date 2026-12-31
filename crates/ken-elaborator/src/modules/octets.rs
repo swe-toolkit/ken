@@ -13,7 +13,9 @@ use ken_kernel::{CtorSpec, GlobalId, InductiveSpec, Level, LevelVar, Term};
 use num_bigint::BigInt;
 
 use crate::ast::{DefKeyword, EffectRowSyntax, Fixity, FixityAssoc};
-use crate::classes::{InstanceConstraintInfo, InstanceHeadKey, InstanceInfo, InstanceResolution};
+use crate::classes::{
+    FieldRelease, InstanceConstraintInfo, InstanceHeadKey, InstanceInfo, InstanceResolution,
+};
 use crate::effects::{EffectRow, RowType, RowVar};
 use crate::elab::{ElabResult, Obligation, ObligationKind};
 use crate::error::Span;
@@ -523,6 +525,7 @@ impl Octets for RExpr {
     }
 }
 
+octets_enum!(FieldRelease { 0 Row(a), 1 OwnLabel });
 octets_enum!(InstanceHeadKey { 0 Global(a), 1 Parameter(a), 2 Structural(a) });
 octets_struct!(InstanceConstraintInfo {
     class_name,

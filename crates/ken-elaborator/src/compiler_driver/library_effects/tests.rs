@@ -246,7 +246,7 @@ instance Acts Bool { size = 7 ; go = add_int }";
 #[test]
 fn a_class_and_an_instance_have_the_octets_of_the_chapter() {
     use crate::ast::DefKeyword;
-    use crate::compiler_driver::InstanceHead;
+    use crate::compiler_driver::{DeclaredField, InstanceHead};
 
     fn number(value: u64) -> Vec<u8> {
         value.to_be_bytes().to_vec()
@@ -254,15 +254,26 @@ fn a_class_and_an_instance_have_the_octets_of_the_chapter() {
     fn text(value: &str) -> Vec<u8> {
         [number(value.len() as u64), value.as_bytes().to_vec()].concat()
     }
-    let fields = [("go", Some(DefKeyword::Proc)), ("size", None)];
+    let console = Labels::from(["Console".to_string()]);
+    let field = |name: &str, mark, releases| DeclaredField {
+        name: name.to_string(),
+        mark,
+        releases,
+    };
     let class = DeclaredFact::Class(DeclaredClass {
-        fields: fields.map(|(name, mark)| (name.to_string(), mark)).to_vec(),
+        fields: vec![
+            field("go", Some(DefKeyword::Proc), Some(console.clone())),
+            field("size", None, Some(Labels::new())),
+            field("walk", Some(DefKeyword::Proc), None),
+        ],
     });
-    let octets = [number(2), text("go"), number(3), text("size"), number(0)].concat();
+    let go = [text("go"), number(3), number(0), number(1), text("Console")].concat();
+    let size = [text("size"), number(0), number(0), number(0)].concat();
+    let walk = [text("walk"), number(3), number(1)].concat();
+    let octets = [number(3), go, size, walk].concat();
     assert_eq!((class.kind(), class.content()), ("class", octets.clone()));
     assert_eq!(DeclaredFact::of_kind("class", &octets), Ok(class));
 
-    let console = Labels::from(["Console".to_string()]);
     let instance = |parameters, head| {
         DeclaredFact::Instance(DeclaredInstance {
             parameters,

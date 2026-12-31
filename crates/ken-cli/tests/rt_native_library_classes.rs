@@ -183,7 +183,8 @@ pub fn seven (n : Int) : Int = marked Int Marks_instance_Int n
     let mut fields = 3u64.to_be_bytes().to_vec();
     for (name, mark) in [("size", 1u64), ("mark", 2), ("plain", 0)] {
         put(&mut fields, name);
-        fields.extend(mark.to_be_bytes());
+        // The mark, and a row without a label.
+        fields.extend([mark, 0, 0].map(u64::to_be_bytes).concat());
     }
     assert_eq!(entry("class").content, fields);
     // No parameter, a head that the type states, and three empty rows.
@@ -560,34 +561,91 @@ pub fn big (n : Int) : Int = add_int n (size_of Bool Acts_instance_Bool)
     put(&mut rows, "Console");
     rows.extend(0u64.to_be_bytes());
     assert_eq!(instance.unwrap().content, rows);
+    // The class says it of the field: its mark and a row of one label. The other has neither.
+    let mut class = 2u64.to_be_bytes().to_vec();
+    put(&mut class, "go");
+    class.extend([3u64, 0, 1].map(u64::to_be_bytes).concat());
+    put(&mut class, "Console");
+    put(&mut class, "size");
+    class.extend([0u64, 0, 0].map(u64::to_be_bytes).concat());
+    let entry = companion
+        .declarations
+        .iter()
+        .find(|entry| entry.kind == "class");
+    assert_eq!(entry.unwrap().content, class);
 }
 
-/// The other half: the same instance behind a name whose field `go` is run. The source
-/// takes that function for a pure one, and the walk through its body does not.
+/// A class of a library releases in the program what it releases in the source: a `fn` that
+/// reads the field is refused, and a `proc` that states the effect is not, whether the field
+/// is marked or not.
+#[test]
+fn a_librarys_class_releases_the_row_of_a_field_in_the_program() {
+    for mark in ["proc ", ""] {
+        let library = format!(
+            "pub class Acts a {{ {mark}go : Int →[Console] Int ; size : Int }}
+pub fn size_of (a : Type) (d : Acts a) : Int = d.size
+"
+        );
+        let library = Library::new("J", &library, &["Acts", "size_of"], &[]);
+        let program = |head: &str, visits: &str, body: &str| {
+            format!(
+                "import J (Acts, size_of)
+{head} reads (t : Acts Bool) (n : Int) : Int{visits} = {body}
+fn answer (n : Int) : Int = n
+"
+            )
+        };
+        let folder = Folder::new(&[]);
+        for body in ["t.go n", "t.1 n"] {
+            let error = refusal(&folder, &program("fn", "", body), &[library.pinned()]);
+            has(&error, &["E0038", "EffectEscapes in 'reads': Console"]);
+            let paid = program("proc", " visits [Console]", body);
+            answers(&Folder::new(&[]), &paid, &[library.pinned()], "3\n8\n");
+        }
+        let pure = program("fn", "", "size_of Bool t");
+        answers(&Folder::new(&[]), &pure, &[library.pinned()], "3\n8\n");
+    }
+}
+
+/// A class of the same shape that says nothing of an effect. The kernel takes an instance of
+/// `Acts` for one of it, so a function that reads `go` from it passes for a pure one in the
+/// source. Only the walk through the body sees what it runs.
+const QUIET: &str =
+    "class Quiet a { fn go : Int → HostIO FullAccess (Result IOError Unit) ; size : Int }
+";
+
+/// The other half: the same instance behind a name whose field `go` is run. The source check
+/// refuses it by the class, and the walk through the body if the class does not say it.
 #[test]
 fn a_function_that_runs_an_acting_field_is_no_pure_export() {
-    let library = format!(
-        "{ACTS}const alias : Acts Bool = Acts_instance_Bool
+    let refused = |class: &str| {
+        let library = format!(
+            "{ACTS}{QUIET}const alias : {class} Bool = Acts_instance_Bool
 pub fn sly (n : Int) : HostIO FullAccess (Result IOError Unit) = (alias).go n
 "
+        );
+        let built = Library::attempt(&Folder::new(&[]), "J", &library, &["sly"], &[]);
+        assert_eq!(built.status.code(), Some(1), "{built:?}");
+        String::from_utf8(built.stderr).unwrap()
+    };
+    has(
+        &refused("Acts"),
+        &["E0038", "EffectEscapes in 'sly': Console"],
     );
-    let built = Library::attempt(&Folder::new(&[]), "J", &library, &["sly"], &[]);
-    let error = String::from_utf8(built.stderr).unwrap();
-    assert_eq!(built.status.code(), Some(1), "{error}");
     let reason = "library export sly: its body reaches the effect Console, which its row does \
                   not state";
-    has(&error, &["E0092", reason]);
+    has(&refused("Quiet"), &["E0092", reason]);
 }
 
 /// LANG-NATIVE-LIBRARY-EFFECT-CHECK-MISSES-A-DICTIONARY-IN-A-PAIR. The instance stands
 /// behind other values in a pair, so its first field has a later place there: as a constant,
 /// as an argument, behind two and three values, and in a pair that a function makes, which
-/// can be one of the program.
+/// can be one of the program. The class says nothing of the effect, so the source passes.
 #[test]
 fn an_instance_behind_other_values_does_not_hide_what_it_does() {
     let io = "HostIO FullAccess (Result IOError Unit)";
     let refused = |declarations: &str| {
-        let library = format!("{ACTS}{}", declarations.replace("IO", io));
+        let library = format!("{ACTS}{QUIET}{}", declarations.replace("IO", io));
         let built = Library::attempt(&Folder::new(&[]), "J", &library, &["sly"], &[]);
         let error = String::from_utf8(built.stderr).unwrap();
         assert_eq!(built.status.code(), Some(1), "{declarations}: {error}");
@@ -596,23 +654,23 @@ fn an_instance_behind_other_values_does_not_hide_what_it_does() {
         has(&error, &["E0092", reason]);
     };
     for declarations in [
-        "const both : (k : Int) × Acts Bool = (1, Acts_instance_Bool)
+        "const both : (k : Int) × Quiet Bool = (1, Acts_instance_Bool)
 pub fn sly (n : Int) : IO = (both.2).go n
 ",
-        "fn run (p : (k : Int) × Acts Bool) (n : Int) : IO = (p.2).go n
+        "fn run (p : (k : Int) × Quiet Bool) (n : Int) : IO = (p.2).go n
 pub fn sly (n : Int) : IO = run (1, Acts_instance_Bool) n
 ",
-        "const both : (j : Int) × ((k : Int) × Acts Bool) = (0, (1, Acts_instance_Bool))
+        "const both : (j : Int) × ((k : Int) × Quiet Bool) = (0, (1, Acts_instance_Bool))
 pub fn sly (n : Int) : IO = ((both.2).2).go n
 ",
-        "fn run (p : (i : Int) × ((j : Int) × ((k : Int) × Acts Bool))) (n : Int) : IO =
+        "fn run (p : (i : Int) × ((j : Int) × ((k : Int) × Quiet Bool))) (n : Int) : IO =
   (((p.2).2).2).go n
 pub fn sly (n : Int) : IO = run (0, (1, (2, Acts_instance_Bool))) n
 ",
-        "fn pair (d : Acts Bool) : (k : Int) × Acts Bool = (1, d)
+        "fn pair (d : Quiet Bool) : (k : Int) × Quiet Bool = (1, d)
 pub fn sly (n : Int) : IO = ((pair Acts_instance_Bool).2).go n
 ",
-        "pub fn sly (h : Acts Bool → (k : Int) × Acts Bool) (n : Int) : IO =
+        "pub fn sly (h : Quiet Bool → (k : Int) × Quiet Bool) (n : Int) : IO =
   ((h Acts_instance_Bool).2).go n
 ",
     ] {
@@ -786,11 +844,12 @@ fn entry<'c>(companion: &'c mut Companion, kind: &str, name: &str) -> &'c mut De
     entries.find(|entry| is_it(entry)).unwrap()
 }
 
+/// The content of a class whose fields release nothing.
 fn class(fields: &[(&str, u64)]) -> Vec<u8> {
     let mut out = (fields.len() as u64).to_be_bytes().to_vec();
     for (name, mark) in fields {
         put(&mut out, name);
-        out.extend(mark.to_be_bytes());
+        out.extend([*mark, 0, 0].map(u64::to_be_bytes).concat());
     }
     out
 }
@@ -808,6 +867,18 @@ pub fn f (a : Type) (d : Two a) (x : a) : Int = both a d x
     let mut library = Library::new("T", text, &["f"], &[("Some/Two", module)]);
     let set = |fields: &'static [(&'static str, u64)]| -> Change {
         Box::new(move |companion| entry(companion, "class", "Two").content = class(fields))
+    };
+    // The first field as it is, and the second with another release, up to a label.
+    let releasing = |release: &'static [u64], label: &'static str| -> Change {
+        Box::new(move |companion| {
+            let mut content = class(&[("one", 2), ("other", 0)]);
+            content.truncate(content.len() - 16);
+            content.extend(release.iter().copied().flat_map(u64::to_be_bytes));
+            if !label.is_empty() {
+                put(&mut content, label);
+            }
+            entry(companion, "class", "Two").content = content;
+        })
     };
     let as_record: Change = Box::new(|companion| {
         let symbol = entry(companion, "class", "Two").symbol.clone();
@@ -851,6 +922,15 @@ fn answer (n : Int) : Int = f Int Two_instance_Int n
                 set(&[("other", 2), ("one", 0)]),
                 "the library was built with another Some.Two.Two than this program has",
             ),
+            (
+                releasing(&[0, 1], "Console"),
+                "the library was built with another Some.Two.Two than this program has",
+            ),
+            (
+                releasing(&[1], ""),
+                "the library was built with another Some.Two.Two than this program has",
+            ),
+            (releasing(&[2], ""), "2 is no release of a field"),
             (as_record, "it is a class and stands in the field table"),
             (on_a_function, "it is no class"),
             (elsewhere, "no export of the library holds it"),

@@ -6,6 +6,7 @@
 //! populates and `ElabEnv` carries.
 
 use crate::ast::DefKeyword;
+use crate::effects::RowType;
 use crate::error::Span;
 use crate::resolve::RType;
 use ken_kernel::{GlobalId, Term};
@@ -24,6 +25,16 @@ pub enum ClassKind {
     /// content. Exactly one canonical instance per `(class, head-type)` key is
     /// enforced by the overlap check.
     Structure,
+}
+
+/// What a read of a class field releases (`33 §5.2`), whatever the keyword of the field.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FieldRelease {
+    /// The effect row that the type of the field writes.
+    Row(RowType),
+    /// A label of its own, which no `visits` covers: the type writes a row variable, or the
+    /// field is a `proc` and its type writes no row.
+    OwnLabel,
 }
 
 /// Per-class metadata registered at declaration time.
@@ -46,6 +57,8 @@ pub struct ClassInfo {
     /// Optional SURF-2 purity marker per field. This metadata is erased before
     /// kernel admission; it must stay parallel to `field_names`/`field_types`.
     pub field_purities: Vec<Option<DefKeyword>>,
+    /// What a read of each field releases (`33 §5.2`).
+    pub field_releases: Vec<FieldRelease>,
     /// Kernel `GlobalId` of the class's Σ-record type (`C : Type → sort`).
     pub type_id: GlobalId,
     /// Whether this is a property or structure class (`33 §5.1`).
@@ -68,8 +81,26 @@ pub struct ClassView<'a> {
     pub projection: ProjectionView<'a>,
     pub param_kind: Option<&'a Term>,
     pub field_purities: &'a [Option<DefKeyword>],
+    pub field_releases: &'a [FieldRelease],
     pub kind: &'a ClassKind,
     pub module_id: u32,
+}
+
+impl ClassView<'_> {
+    /// What a read of field `i` releases, as a row.
+    pub fn released_row(&self, i: usize) -> RowType {
+        match &self.field_releases[i] {
+            FieldRelease::Row(row) => row.clone(),
+            FieldRelease::OwnLabel => {
+                let mark = match self.field_purities[i] {
+                    Some(DefKeyword::Proc) => "proc class field",
+                    Some(DefKeyword::Const | DefKeyword::Fn) | None => "class field",
+                };
+                let (class, field) = (self.projection.owner_name, &self.projection.field_names[i]);
+                RowType::singleton(format!("projected {mark} `{class}.{field}`"))
+            }
+        }
+    }
 }
 
 impl ClassInfo {
@@ -85,6 +116,7 @@ impl ClassInfo {
             kind: NamedFieldKind::Class(ClassOnlyInfo {
                 param_kind: self.param_kind,
                 field_purities: self.field_purities,
+                field_releases: self.field_releases,
                 kind: self.kind,
                 module_id: self.module_id,
             }),
@@ -118,6 +150,7 @@ impl ProjectionInfo {
 struct ClassOnlyInfo {
     param_kind: Option<Term>,
     field_purities: Vec<Option<DefKeyword>>,
+    field_releases: Vec<FieldRelease>,
     kind: ClassKind,
     module_id: u32,
 }
@@ -128,6 +161,7 @@ impl ClassOnlyInfo {
             projection,
             param_kind: self.param_kind.as_ref(),
             field_purities: &self.field_purities,
+            field_releases: &self.field_releases,
             kind: &self.kind,
             module_id: self.module_id,
         }
@@ -168,7 +202,7 @@ pub(crate) struct InstanceInfo {
     /// The checked class declaration selected when the instance was admitted.
     pub class_id: GlobalId,
     /// Inferred effect row for each instance field, in class-field order.
-    pub field_effect_rows: Vec<crate::effects::RowType>,
+    pub field_effect_rows: Vec<RowType>,
     /// Module where this instance was declared (for orphan check).
     pub module_id: u32,
     /// Type parameters abstracted by the instance head, in source order.
@@ -345,6 +379,22 @@ impl ClassEnv {
             }
             NamedFieldKind::Record => None,
         }
+    }
+
+    /// The classes that have a field whose read releases something.
+    pub(crate) fn classes_that_release(&self) -> Vec<GlobalId> {
+        let releases = |info: &&NamedFieldInfo| match &info.kind {
+            NamedFieldKind::Class(class) => {
+                let nothing = FieldRelease::Row(RowType::empty());
+                class
+                    .field_releases
+                    .iter()
+                    .any(|release| *release != nothing)
+            }
+            NamedFieldKind::Record => false,
+        };
+        let acting = self.named_field_owners.values().filter(releases);
+        acting.map(|info| info.projection.type_id).collect()
     }
 
     pub fn projection_by_type_id(&self, id: GlobalId) -> Option<ProjectionView<'_>> {
