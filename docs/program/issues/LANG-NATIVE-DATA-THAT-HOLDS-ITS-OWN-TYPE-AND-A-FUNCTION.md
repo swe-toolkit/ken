@@ -19,9 +19,14 @@ origin: "foundation-implementer proposed the narrower rule in the handoff of LAN
 A recursive function that is handed such a value builds natively and equals `ken
 run`:
 
-```text data Chain = MkChain (List Chain) (Int → Int) fn run (b : Chain) (s :
-Int) (w : List Int) : Int = match w { Nil ↦ s; Cons x r ↦ match b { MkChain _ f
-↦ run b (add_int x (f s)) r } } ```
+```text
+data Chain = MkChain (List Chain) (Int → Int)
+
+fn run (b : Chain) (s : Int) (w : List Int) : Int = match w {
+  Nil ↦ s;
+  Cons x r ↦ match b { MkChain _ f ↦ run b (add_int x (f s)) r }
+}
+```
 
 ## Fixed inputs
 
