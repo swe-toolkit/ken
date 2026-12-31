@@ -918,20 +918,33 @@ ascriptions and applied arguments to the head of `root`.
 | Head of `root` | With `Proj1` | Without `Proj1` |
 |---|---|---|
 | A listed instance | Follow field `k` of that instance | Record that the instance is passed on from field `k` |
-| Anything else | Record that place `k` is read | If `k ≥ 1`, record that a rest is passed on |
+| Anything else | Record a read of place `k`, with the length of `root`'s chain if it has one | If `k ≥ 1`, record that a rest is passed on |
 
-For each instance passed on from field `k`, follow field `k + j` for
-each recorded read of place `j`. If a rest is passed on anywhere, follow
-all that instance's fields from `k`. This includes passing on the rest
-of an unknown dictionary, for example `f (Proj2 d)`. Continue the walk
-and these implications until no new visits, passed-on entries, or
-reads are added. Visit a constant body or an instance field at most
-once per walk. Walk the root and all arguments as in the ordinary
-walk; a listed dictionary is not thereby a visit to all its fields.
-If the instance body is not a chain of pairs under its lambdas, follow
-the whole body. Compare places without types: a pure export can still
-be refused if it passes an instance on and reads place zero of an
-unrelated pair. This can refuse, but does not admit an unrecorded effect.
+The length of a read comes from the checked type of `root` in its context.
+Take its weak-head normal form. While that is a dependent pair type, count
+one field and continue in the same way with its second component, under the
+binder. If this ends at the prelude's `RecordNil` and the count is greater
+than `k`, the count is the length `r`. In every other case, also when no
+type is found, the read has no length.
+
+Let an instance with `n` fields be passed on from field `f`. For each
+recorded read of place `k` with length `r`, let `m = r − (n − f)`: so many
+values stand in front of what is left of the instance. If `0 ≤ m ≤ k`,
+follow field `f + k − m`; otherwise the read is not of that instance. For
+each recorded read of place `k` without a length, follow every field from
+`f` to `f + k` that the instance has. If a rest is passed on anywhere, follow
+all that instance's fields from `f`.
+
+This includes passing on the rest of an unknown dictionary, for example
+`f (Proj2 d)`. Continue the walk and these implications until no new
+visits, passed-on entries, or reads are added. Visit a constant body or
+an instance field at most once per walk. Walk the root and all arguments
+as in the ordinary walk; a listed dictionary is not thereby a visit to
+all its fields. If the instance body is not a chain of pairs under its
+lambdas, follow the whole body. The comparison uses lengths and not the
+types of fields: a pure export can still be refused if it passes an
+instance on and reads an unrelated record that is as long or longer.
+This can refuse, but does not admit an unrecorded effect.
 
 The producer uses the same validation before writing the companion. The
 consumer cannot recover a type's carried row from checked terms. The
