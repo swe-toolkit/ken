@@ -1,11 +1,11 @@
 # Native-library records and type names — seed cases
 
 Format: `../README.md`.
-Spec: Chapters 33 §3.3; 36 §§1.1, 1.4; 46 §§3.1, 3.2, 5.1, 7; and
+Spec: Chapter 33 §§3.3, 5.2; 36 §§1.1, 1.4; 46 §§3.1, 3.2, 5.1, 7; and
 49 §§2–3, 4.1, 6, 7.2 at exact Spec tip
-`7d270be4e4bf0b9cd84631377d6381181a37fa6e`.
+`a145116f25a271ee291c6b9d9e99ede211090dc0`.
 
-These are contract expectations. Every valid v7 fixture carries the
+These are contract expectations. Every valid v8 fixture carries the
 complete declaration table required by §49 §§2.2–2.3, including required
 class and instance entries, except where a case explicitly mutates a table.
 No product tests, native-library build, official conformance runner, or CI
@@ -104,17 +104,17 @@ run was done for this seed.
   constructor, an unreached public type definition `Step`, and a public
   class `Tagged` reached through a constant in an exported type index.
   `Tagged` has no instance in this fixture. Keep a reached non-class type
-  and record as positive controls. Build a v7 library.
-- expect: the build succeeds. The type table includes `Tagged`; its v7
-  `class` entry carries the class fields and marks, and the record field
-  table has no `Tagged` entry. The producer output contains one stderr line
-  and one returned omission entry per omitted public type name, including
+  and record as positive controls. Build a v8 library.
+- expect: the build succeeds. The type table includes `Tagged`; its v8
+  `class` entry carries the field names, marks, and released rows, and the
+  record field table has no `Tagged` entry. The producer output contains one
+  stderr line and one returned omission entry per omitted public type name, including
   `Dormant` and `Step`, but not `Tagged`. Each line has a reason, but its
   literal spelling and line order are not pinned. No constructor is
   reported separately, unselected functions are not reported, and reached
   names are not reported as omitted.
-- why: a reached public class is a type-table name with class metadata,
-  not an omitted type or a record-field-table entry.
+- why: a reached public class is a type-table name with its v8 class
+  metadata, not an omitted type or a record-field-table entry.
 
 ### runtime/native-library/records-effect-row-types-are-listed-with-metadata
 
@@ -128,7 +128,7 @@ run was done for this seed.
   `never_X : X → Int → Int` and `past_X : (X → Int → Int) → Int → Int`.
   An exported result index uses `At (past_X never_X n)`; no export takes or
   returns `X`. Keep `Run`'s field names, count, and order fixed. All fixtures
-  have valid v7 declaration entries for their exports and reached types.
+  have valid v8 declaration entries for their exports and reached types.
 - expect: all six provider builds succeed. Each reached public type name is
   in the type table whether its carried row is empty or nonempty; the data
   family also contributes its exported constructor. For each nonempty-row
@@ -136,9 +136,9 @@ run was done for this seed.
   the checked declaration identity. The field table lists the reached record
   in both fixtures with the same ordered fields. No row-bearing type is
   reported as omitted; standard output is unchanged.
-- why: effect-row types are eligible for the type table because v7 binds
-  their carried rows in the declaration table; field-name registration
-  remains an independent contract.
+- why: effect-row types are eligible for the type table because v8 binds
+  their carried rows in the declaration table; class-field released rows
+  remain independent metadata.
 
 ### runtime/native-library/records-effect-row-import-preserves-effects
 
@@ -150,7 +150,7 @@ run was done for this seed.
   through private pure helpers `never_X : X → Int → Int` and
   `past_X : (X → Int → Int) → Int → Int`, used by an exported result index
   `At (past_X never_X n)`; no export takes or returns `Act` or `Box`. The
-  v7 declaration table has the complete `effects` population, including
+  v8 declaration table has the complete `effects` population, including
   each carried `Console` row. Compare builds with L's source and compiled
   library: one pure function takes `k : Act` and applies it; another takes
   `b : Box`, matches `MkBox k`, and applies `k`. Keep an empty-row version
@@ -160,7 +160,7 @@ run was done for this seed.
   library-consumer programs refuse the pure call by effect escape, not
   `UnboundName`. Both empty-row controls build from source and from the
   library with matching behavior.
-- why: the type table publishes row-bearing declarations only with the v7
+- why: the type table publishes row-bearing declarations only with the v8
   metadata that keeps their carried effect from becoming pure.
 
 ### runtime/native-library/effect-row-type-argument-keeps-wrapper-name
@@ -228,9 +228,10 @@ run was done for this seed.
   `label` and update the class projection. Keep package identity fixed.
   Independently derive both checked-package preimages and provider hashes.
 - expect: each `CheckedFieldNamesV1` includes the `Tagged` class row.
-  The v7 type table binds `Tagged`, the `class` declaration entry carries
-  its ordered names and marks, and the record field table has no `Tagged`
-  entry. The consumer registers `Tagged` as a class. Both builds succeed;
+  The v8 type table binds `Tagged`, the `class` declaration entry carries
+  its ordered names, mark, and empty released row, and the record field
+  table has no `Tagged` entry. The consumer registers `Tagged` as a class.
+  Both builds succeed;
   each provider hash and `bump` native name matches an independent
   derivation, and the two derived names differ.
 - why: class fields are checked class metadata, distinct from record field
@@ -275,7 +276,7 @@ run was done for this seed.
 
 - promise class: normative compatibility vector.
 - spec: §49 §§2.1, 2.2, 3.
-- given: use a version-7 companion with two reached records whose stable
+- given: use a version-8 companion with two reached records whose stable
   symbols sort in the opposite order from their source declarations. Derive
   the field-table bytes and the native-name preimage independently.
 - expect: the field table begins with its `u64be` entry count and entries
@@ -291,7 +292,7 @@ run was done for this seed.
 
 - promise class: normative compatibility vector.
 - spec: §49 §§2.1, 2.2, 3, 6, 7.2.
-- given: start from an accepted version-7 fixture with reached records
+- given: start from an accepted version-8 fixture with reached records
   `Point { x : Int, y : Int }` and `Meter { value : Int }`. Keep the
   archive and saved exports fixed. For each mutation below, recompute the
   companion hash and use it as the request pin; keep earlier checks valid.
@@ -311,7 +312,7 @@ run was done for this seed.
 
 - promise class: durable invariant.
 - spec: §49 §§2.2, 6, 7.2.
-- given: start from a valid version-7 companion and pin. For each row,
+- given: start from a valid version-8 companion and pin. For each row,
   make only the stated field-table change, recompute the companion hash,
   and use that value as the pin. Keep preceding checks valid.
 - expect: each independent fixture refuses at step 4:
@@ -349,9 +350,9 @@ First-party provenance is the frame
 `docs/program/issues/LANG-NATIVE-LIBRARY-RECORDS-AND-TYPE-NAMES.md` at
 `622b0699e7bf66506087b7a315ece4906371566d`, the complete AC-0 ruling
 `evt_7dbyssz5crmnx`, the prior class-exclusion refinement
-`evt_19c8eakqdmpj7` (superseded by v7), the effect-row ruling
+`evt_19c8eakqdmpj7` (superseded by v7; v8 adds released rows), the effect-row ruling
 `evt_2mqa4dhjyhztv`, the current class/instance contract at exact Spec tip
-`7d270be4e4bf0b9cd84631377d6381181a37fa6e`, and the earlier
+`a145116f25a271ee291c6b9d9e99ede211090dc0`, and the earlier
 version-6 declaration-table ruling `evt_2v992m3g4ewy`. No external
 references, `local/refs`, or copyleft material were consulted.
 

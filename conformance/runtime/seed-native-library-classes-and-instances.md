@@ -1,24 +1,25 @@
 # Native-library classes and instances — seed cases
 
 Format: `../README.md`.
-Spec: Chapter 49 §§2.2, 2.3, 4.1, 6, and 7.2 at exact Spec tips
-`0d694832bba80f374105b2314039f87c69a07137` and
-`f5d29bc80407511ee1b74538cad2bf8b60ea3281`; Chapter 33 §§3.2, 4, 5.3,
-5.5.1; Chapter 39 §6.7.
+Spec: Chapter 49 §§2.2, 2.3, 4.1, 6, and 7.2 at exact Spec tip
+`a145116f25a271ee291c6b9d9e99ede211090dc0`; Chapter 33 §§3.2, 4, 5.2,
+5.3, 5.5.1; Chapter 39 §6.0, §6.7.
 Architect rulings: `evt_79p35a9mm2x6c`, `evt_1bfc07wey9bva`,
-`evt_4ek9yjhjecebv`, `evt_6xhteqpycaadv`, and `evt_2myjzknj7604h`.
+`evt_4ek9yjhjecebv`, `evt_6xhteqpycaadv`, `evt_2myjzknj7604h`,
+`evt_1072026xyynj7`, and `evt_8gz0xzty31f4`.
 Spec-author handoffs: `evt_ajxrvy3dktd9`, `evt_6s3j05xbnjnza`,
 `evt_5ek9fgts7nbac`, and `evt_5df8pd0a4k2jb`.
 Spec-leader handoffs: `evt_7c8za35gncbb9` and `evt_d0kc5bbve86k`.
 
 These are authored acceptance expectations, not execution evidence. The
-live companion version is 7; version refusal is in
-`seed-native-library-data-values.md`. Library fixtures carry complete v7
+live companion version is 8; versions 0 through 7 are refused in
+`seed-native-library-data-values.md`. Library fixtures carry complete v8
 entry populations and matching hashes and request pins. The rows tagged
 `(gated: LANG-NATIVE-LIBRARY-INSTANCES)` depend on automatic export of a
 library's own instances. Other rows are complete in package A.
 
-First-party provenance is the exact Spec tips and the cited rulings and
+First-party provenance is exact Spec tip
+`a145116f25a271ee291c6b9d9e99ede211090dc0` and the cited rulings and
 handoffs. No external references, `local/refs`, or copyleft material were
 consulted. No tests, builds, official conformance-runner result, CI, or
 landing is claimed.
@@ -32,23 +33,24 @@ landing is claimed.
 - given: L declares public class `Acts a` with fields `go` marked `proc`
   and `size` with no mark. The `go` field has effect row `[Console]`;
   `size` is pure. Request `Acts` with `--library`, and include the class
-  declaration in a valid v7 companion. This fixture has no instance
+  declaration in a valid v8 companion. This fixture has no instance
   declared by L. In a second fixture, export public zero-field class
   `Marker`.
 - expect: `Acts` is an export of the second table and its public name is
   bound to its checked class identity in the type table. The `class`
-  content is exactly `u64be(2) enc("go") u64be(3) enc("size")
-  u64be(0)` (46 content octets). `Marker` has class content `u64be(0)`.
-  The consumer registers both as classes with their ordered fields; the
-  record field table has neither class entry. `--library Acts` selects
-  the public class and does not report "it is not declared `pub`".
+  content is exactly `u64be(2) enc("go") u64be(3) u64be(0) u64be(1)
+  enc("Console") enc("size") u64be(0) u64be(0) u64be(0)` (93 content
+  octets). `Marker` has class content `u64be(0)`. The consumer registers
+  both as classes with their ordered fields; the record field table has
+  neither class entry. `--library Acts` selects the public class and does
+  not report "it is not declared `pub`".
 - controls: Keep the class public and the checked declaration fixed. The
   fixture distinguishes a class entry from a record field-table entry.
-  The class payload contains no field type or effect row; checked types
-  and instance field rows retain those facts. The zero-field control
-  distinguishes empty class content from an omitted class entry.
-- why: A class is a type-table name, but its ordered field names and marks
-  use the v7 `class` entry rather than the record field table.
+  The class payload has no field type; it carries each field's mark and
+  released row. The zero-field control distinguishes empty class content
+  from an omitted class entry.
+- why: A class is a type-table name, and its ordered names, marks, and
+  released rows use the v8 `class` entry rather than the record field table.
 
 ### runtime/native-library/class-signature-exports-are-compiled-in-consumer
 
@@ -59,7 +61,7 @@ landing is claimed.
   `ord_in_holder : Holder (Ord Bool) → Bool` where public `Holder a` has a
   field of type `a`, and `make_ord : Int → Ord Bool` returning
   `Ord_instance_Bool`. L and C load `Core.Classes.LawfulClasses` and use
-  matching v7 class and instance metadata; L need not republish the
+  matching v8 class and instance metadata; L need not republish the
   catalog's `Ord` name. `ord_arg` and `ord_in_holder` apply `leq` to
   `False` and `True`; `make_ord`'s returned dictionary is used the same
   way. The expected Boolean is `True`. Also export `plain : Int → Int` whose
@@ -102,7 +104,7 @@ landing is claimed.
 - why: Class declarations and functions over classes cross as checked
   declarations, not as first-table native values.
 
-## Version-7 instance metadata
+## Version-8 instance metadata
 
 ### runtime/native-library/class-instance-kind-order-is-canonical
 
@@ -112,7 +114,7 @@ landing is claimed.
 - spec: §49 §§2.2, 2.3, 6.
 - given: L exports public class `ZClass` and an eligible own instance
   named `AInstance`; the class in the export type makes the instance
-  automatically selected. Use a valid v7 declaration table with `class`
+  automatically selected. Use a valid v8 declaration table with `class`
   and `effects` entries for `ZClass`, and `effects` and `instance` entries
   for `AInstance`. Choose stable symbols so the instance symbol sorts
   before the class symbol. Make independent variants that reverse the
@@ -122,8 +124,9 @@ landing is claimed.
   Each reversed pair is refused at step 1 as an invalid companion/profile.
 - controls: The malformed companion has a matching hash and request pin;
   no later check can mask the order refusal.
-- why: V7 adds new declaration kinds but retains strict per-symbol kind
-  order: `class` precedes `effects`, and `effects` precedes `instance`.
+- why: Version 8 adds each class field's released row while retaining the
+  canonical per-symbol kind order: `class` precedes `effects`, and `effects`
+  precedes `instance`.
 
 ### runtime/native-library/instance-entry-roundtrip-and-head-tags
 
@@ -136,8 +139,8 @@ landing is claimed.
   for a concrete head, a parameter head whose source name is `a`, and a
   class with no parameter. Choose stable symbols so one valid companion
   places its `instance` entry before its class entry in canonical symbol
-  order. Include the required v7 `class`, `instance`, `effects`, and
-  `module` entries. Make each v7 companion's envelope hash and pin match.
+  order. Include the required v8 `class`, `instance`, `effects`, and
+  `module` entries. Make each v8 companion's envelope hash and pin match.
 - expect: The `Acts Bool` instance content is exactly
   `u64be(0) u64be(0) u64be(2) u64be(1) enc("Console") u64be(0)`
   (55 content octets). The concrete head uses tag 0; the parameter head
@@ -149,7 +152,7 @@ landing is claimed.
 - controls: Recompute the hash and pin for every changed entry. Keep the
   checked type and all other metadata fixed, so step 1 accepts each
   mutation and step 4 is the distinguishing refusal.
-- why: The checked type does not state all instance facts. The v7 entry
+- why: The checked type does not state all instance facts. The v8 entry
   binds the head form, parameter count, and per-field rows.
 
 ### runtime/native-library/instance-head-variable-name-selects-key
@@ -158,7 +161,7 @@ landing is claimed.
 - spec: §49 §§2.2, 2.3, 6; §33 §5.3.
 - given: A file module declares public class `Tag` and its `instance Tag a`
   with head parameter named `a`. A consumer asks for `Tag a` and, in a
-  separate otherwise identical program, `Tag b`. The v7 entry has parameter
+  separate otherwise identical program, `Tag b`. The v8 entry has parameter
   count 1, head tag 1, and `enc("a")`.
 - expect: `Tag a` finds the imported instance; `Tag b` does not, matching
   the source-built controls. The type table and checked class identity are
@@ -196,7 +199,7 @@ landing is claimed.
 - given: In a loaded file module, use `class Two (a : Type) { ... }`,
   `class Odd (k : Two Int) { ... }`, and `instance Odd k`. The first
   argument of the checked instance type is the parameter `k`, although
-  it is itself a class dictionary. Start with a v7 `instance` entry
+  it is itself a class dictionary. Start with a v8 `instance` entry
   whose parameter count is 1 and whose head tag 1 names `k`.
 - expect: The valid count is admitted. Raising the count to 2 is refused
   at step 4 because the checked type takes fewer arguments. Lowering it
@@ -211,27 +214,28 @@ landing is claimed.
 
 - promise class: durable invariant.
 - spec: §49 §§2.2, 6, 7.2.
-- given: Start each row from a valid v7 companion with the required
+- given: Start each row from a valid v8 companion with the required
   `class`, `instance`, and `effects` populations for class and instance
   declarations in a loaded file module, not library-owned automatic
   instances. Make one change per fixture: remove a class field name and
-  its mark while adjusting the encoded count; use mark `4`; attach a `class`
-  entry to a non-class
-  declaration or to a class with two parameters; exchange two class field
-  marks while the program has loaded the declaring module; omit `Console`
-  from an instance field's stated row even though its body reaches
-  `Console`; use an instance field count different from its class; attach
-  an `instance` entry to a non-instance declaration; or attach either
-  entry outside the saved exports.
+  its mark while adjusting the encoded count; use mark `4`; use released-row
+  marker `2`; attach a `class` entry to a non-class declaration or to a class
+  with two parameters; exchange two class field marks or a valid released
+  row while the program has loaded the declaring module; omit `Console` from
+  an instance field's stated row even though its body reaches `Console`; use
+  an instance field count different from its class; attach an `instance`
+  entry to a non-instance declaration; or attach either entry outside the
+  saved exports.
 - expect: The removed class field is refused at step 4 for a class field
-  count mismatch. The changed marks are refused at step 4 as disagreement
-  with the existing class identity. The omitted field effect is refused
-  at step 4 naming the reached effect. The false instance entry is
-  refused at step 4 as an invalid instance entry. A class entry on a
-  non-class or two-parameter class, a mismatched instance field count, and
-  class or instance entries outside saved exports are refused at step 4. A
-  repeated class
-  field name or mark `4` is refused at step 1 as invalid encoding.
+  count mismatch. Mark `4` and released-row marker `2` are refused at step 1
+  as invalid encoding. Changed marks and a changed valid released row are
+  refused at step 4 as disagreement with the existing class identity. The
+  omitted instance-field effect is refused at step 4 naming the reached
+  effect. The false instance entry is refused at step 4 as an invalid
+  instance entry. A class entry on a non-class or two-parameter class, a
+  mismatched instance field count, and class or instance entries outside
+  saved exports are refused at step 4. A repeated class field name is
+  refused at step 1.
 - controls: Each companion is independently re-pinned, and preceding
   checks remain valid. Valid class and instance entries are accepted.
 - why: Encoding validity is distinct from agreement with the checked
@@ -282,7 +286,7 @@ landing is claimed.
 - promise class: durable invariant.
 - spec: §49 §§2.3, 6, 7.2.
 - given: A library's saved closure reaches a postulate from file module
-  `Some.Laws`. The v7 module population includes that assumption and the
+  `Some.Laws`. The v8 module population includes that assumption and the
   reach of its statement. In one pair, the program itself loads
   `Some.Laws`; in the other it does not. Make one case use an instance
   that rests on the postulate and another use only a theorem that rests on
@@ -306,7 +310,7 @@ landing is claimed.
 - given: In a hand-made checked-term fixture, pass `Proj2` of an unknown
   dictionary while a listed instance is passed on from a field. The only
   path to `Console` is in a remaining field of that listed instance.
-- expect: The v7 effect walk follows the remaining field and finds
+- expect: The v8 effect walk follows the remaining field and finds
   `Console`; an export that omits it is refused. A version with
   `Console` in the export's own row is admitted.
 - controls: In the mutation, ignore the rest of the unknown dictionary.
@@ -315,26 +319,26 @@ landing is claimed.
 - why: Passing on the rest of an unknown dictionary requires following
   every remaining field of the listed instance.
 
-### runtime/native-library/pair-constant-effectful-field-is-not-pure
+### runtime/native-library/pair-constant-effectful-field-refuses-at-source
 
-- promise class: discriminating.
-- spec: §49 §§6, 7.2.
-- given: Use class `Acts a` with `go` a `proc` field carrying
-  `[Console]` and a pure `size` field. Its `Acts Bool` instance has
-  `go = say` and `size = 7`; its field rows are `[Console]` and empty.
-  L defines the constant
-  `both : (k : Int) × Acts Bool = (1, Acts_instance_Bool)` and exports
-  `sly` with source form
-  `pub fn sly (n : Int) : HostIO FullAccess (Result IOError Unit) =` and body
-  `(both.2).go n`. Its own row omits `Console`. Keep all other v7
-  entries, hashes, and pins valid.
-- expect: The producer refuses `sly` at step 4, naming the reached
-  `Console` effect (E0092). No companion is written.
-- controls: An otherwise identical same-call fixture with `Console`
-  stated in the export's own row is admitted. Keep the class, instance,
-  and constant pair fixed.
-- why: The read through a constant pair reaches `go`, not the field
-  suggested by counting projections from the pair's root.
+- promise class: durable invariant.
+- spec: `33 §5.2`, `36 §§1.1, 1.4`, `49 §6`.
+- given: Use class `Acts a` with `proc go : Int →[Console] Int` and
+  `size : Int`. Its `Acts Bool` instance has `go = go_bool` and `size = 7`,
+  where `proc go_bool (n : Int) : Int visits [Console] = n`; the instance
+  field rows are `[Console]` and empty. L defines the constant
+  `both : (k : Int) × Acts Bool = (1, Acts_instance_Bool)` and the same
+  `sly` body `(both.2).go n` twice, once as `fn` with no row and once as
+  `proc visits [Console]`. Keep all other v8 entries, hashes, and pins
+  valid.
+- expect: The `fn` source is refused with `E0038` for the `Console` row
+  released by reading `go`; no companion is produced for it. Its `proc`
+  twin is source-accepted, and the v8 producer admits its companion.
+- controls: The two source declarations have the same body and differ only
+  in the boundary keyword and declared row. The pure `size` projection
+  remains covered by `pair-constant-pure-field-remains-admitted`.
+- why: Reading `go` through a constant pair reaches the class field's
+  declared row at source checking; the producer is not the refusal layer.
 
 ### runtime/native-library/pair-constant-pure-field-remains-admitted
 
@@ -343,13 +347,39 @@ landing is claimed.
 - given: Keep the same `Acts Bool` instance and constant `both`. Export a
   pure function whose body is `(both.2).size`; its own row is empty, and
   the instance's `go` and `size` rows are `[Console]` and empty,
-  respectively. Keep the remaining v7 entries, hashes, and pins valid.
+  respectively. Keep the remaining v8 entries, hashes, and pins valid.
 - expect: The producer admits the export, and the library consumer
   returns `7`, matching the source build.
 - controls: Keep the pair and instance fixed; select `size` rather than
   `go`. The `Console`-effectful field is not reached by this read.
 - why: A known-length pair read follows the pure field actually selected
   and does not conservatively count the effectful field.
+
+### runtime/native-library/same-shape-class-coercion-still-walks-field-row
+
+- promise class: transition sentinel.
+- spec: `33 §5.2`, `49 §§2.2, 2.3, 6`.
+- given: The same source module declares `Acts a` with
+  `proc go : Int →[Console] Int` and `size : Int`, and `Quiet a` with
+  `fn go : Int → Int` and `size : Int`. Define
+  `proc go_bool (n : Int) : Int visits [Console] = n` and `Acts Bool` with
+  `go = go_bool` and `size = 7`.
+  Bind `const q : Quiet Bool = Acts_instance_Bool`; export
+  `pub fn sly (n : Int) : Int = q.go n`. Keep the v8 class, instance,
+  effects, and module entries valid. `Acts.go` releases `[Console]`; both
+  `Quiet` fields release the empty row. Also supply the same `sly` body as
+  `proc visits [Console]`.
+- expect: Source checking accepts the `fn sly` form in the retained
+  same-shape class-coercion gap. The producer refuses it at step 4 because
+  the actual `Acts.go` read reaches `Console`, omitted from the export's own
+  row. The `proc visits [Console]` twin is accepted by source and producer.
+- controls: The source-accepted `fn` is the reachability control for the
+  producer refusal. The `proc` twin changes only the declared boundary row.
+- why: The source-positive premise is the gap recorded in Architect
+  ruling `evt_1072026xyynj7` §4, not a general guarantee that class values
+  coerce across names. This transition sentinel retires when a later Spec
+  ruling closes that gap; the v8 producer must still account for the released
+  row of the checked class identity.
 
 ## Module and source boundaries
 
@@ -447,7 +477,7 @@ landing is claimed.
 
 - promise class: durable invariant.
 - spec: §49 §§2.2, 2.3, 6, 7.2.
-- given: In separate v7 fixtures, use a public class with a private head,
+- given: In separate v8 fixtures, use a public class with a private head,
   a private class with a reached instance, and a public eligible instance
   that cannot be exported because it rests on an unproved law.
 - expect: The public-class instance name is importable even though its
@@ -564,7 +594,7 @@ landing is claimed.
 - promise class: durable invariant.
 - spec: §49 §§2.2, 2.3, 6, 7.2; §33 §5.3.
 - given: Extend the preceding `Cfg` fixture with L's own data type
-  `LibraryCfg = MkLibraryCfg` and `instance Cfg LibraryCfg`. The v7
+  `LibraryCfg = MkLibraryCfg` and `instance Cfg LibraryCfg`. The v8
   instance entry has head tag 2 because `Cfg` has no parameter.
 - expect: The class and function remain available, and the program-owned
   `Cfg ProgramCfg` control still calls the function. The tag-2 library
@@ -583,26 +613,29 @@ These are authored mutation obligations, not executed mutant results.
 Each mutation must fail the row named here; it is not enough for an
 unrelated admission or source check to fail.
 
-- `class-entry-registers-public-class`: change the class mark encoding or
-  omit class registration; the exact content and name-binding assertions
-  must fail.
+- `class-entry-registers-public-class`: change a mark or released-row
+  encoding, or omit class registration; the exact content and name-binding
+  assertions must fail.
 - `instance-entry-roundtrip-and-head-tags`: substitute a recognized but
   incorrect head tag; the step-4 wrong-head-tag assertion must fail.
 - `instance-parameter-count-includes-dictionary-parameter`: omit the
   parameter count or count the dictionary parameter as a premise; the
   raised/lowered count refusals must fail.
-- `class-and-instance-metadata-refusals`: ignore class marks, omit
-  instance field rows, or accept an instance entry on a non-instance;
-  each named step-4 assertion must fail.
+- `class-and-instance-metadata-refusals`: ignore class marks or released
+  rows, accept an invalid released-row marker, omit instance field rows, or
+  accept an instance entry on a non-instance; each named assertion must fail.
 - `module-population-includes-assumptions`: leave assumptions out of
   module reach or compare them by spelling; the loaded-module positive
   and same-spelled negative controls must fail.
 - `big-effect-walk-passes-unknown-rest`: ignore the rest of the unknown
   dictionary; the `Console` reach assertion must fail.
-- `pair-constant-effectful-field-is-not-pure`: count the field from the
-  pair root; the missing-`Console` refusal must fail.
+- `pair-constant-effectful-field-refuses-at-source`: suppress the row
+  released by the named class-field read; the E0038 refusal must fail.
 - `pair-constant-pure-field-remains-admitted`: follow the wrong field for
   a known-length pair read; the pure admission must fail.
+- `same-shape-class-coercion-still-walks-field-row`: ignore the actual
+  `Acts.go` released row; the step-4 `Console` refusal must fail while the
+  source-accepted control remains reachable.
 - `transitive-instance-reaches-fixed-point` (gated:
   `LANG-NATIVE-LIBRARY-INSTANCES`): select instances only once; the
   `Inner Bool` reach fails.
@@ -624,9 +657,8 @@ unrelated admission or source check to fail.
 
 ## Provenance and evidence boundary
 
-The seed is grounded in the exact Spec tips
-`0d694832bba80f374105b2314039f87c69a07137` and
-`f5d29bc80407511ee1b74538cad2bf8b60ea3281`, the Architect rulings, and the
+The seed is grounded in exact Spec tip
+`a145116f25a271ee291c6b9d9e99ede211090dc0`, the Architect rulings, and the
 first-party Spec-author and Spec-leader handoffs cited above. The conformance
 cases are authored expectations; no tests, builds, reference implementations,
 CI, or landing are claimed. No external references or `local/refs` were

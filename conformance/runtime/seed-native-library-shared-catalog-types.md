@@ -2,7 +2,7 @@
 
 Format: `../README.md`.
 Spec: Chapter 49 §§2.2, 2.3, 3.2, 6, and 7.4 at exact Spec tip
-`9f32a6b628cfffc5f7f4570be2166960ec021077`.
+`a145116f25a271ee291c6b9d9e99ede211090dc0`.
 Rulings: `evt_wmw3fcef35q8` and Architect `evt_4ek9yjhjecebv`.
 
 These are authored expectations, not execution results. The fixtures compare
@@ -180,7 +180,7 @@ Only Ken's first-party spec and catalog are used.
 
 - spec: §49 §§2.2, 2.3, 6.
 - promise class: durable invariant.
-- given: start from an accepted v7 fixture whose first-table and
+- given: start from an accepted v8 fixture whose first-table and
   second-table exports each have declared types reaching file-module
   declarations; the second-table type also reaches a private declaration.
   M loads each true declaring module, including `Data.Sums.Validation`.
@@ -204,7 +204,7 @@ Only Ken's first-party spec and catalog are used.
 
 - spec: §49 §§2.3, 6, 7.4.
 - promise class: durable invariant.
-- given: In a valid v7 companion, `Algorithm.Searching.OrderedSearch`
+- given: In a valid v8 companion, `Algorithm.Searching.OrderedSearch`
   declares `ListMembership` and its `Membership (ListMembership a)`
   instance. The instance's saved symbol is under the class identity in
   `Core.Classes.Membership`, while
@@ -212,7 +212,7 @@ Only Ken's first-party spec and catalog are used.
   a function that calls the `Membership` method for `ListMembership Bool`,
   resolving to this instance. M loads the file module, constructs a
   `ListMembership Bool` value containing `[False, True]`, and asks
-  membership of `True` through L. Keep all other v7 entries valid and
+  membership of `True` through L. Keep all other v8 entries valid and
   complete, with matching hashes and pins.
 - expect: the library is admitted and the result is `True`, matching the
   source build.
@@ -223,12 +223,12 @@ Only Ken's first-party spec and catalog are used.
 
 - spec: §49 §§2.3, 6, 7.4.
 - promise class: durable invariant.
-- given: In a valid v7 companion, L imports `Data.Collections.Derived`
+- given: In a valid v8 companion, L imports `Data.Collections.Derived`
   and exports a public theorem whose proof uses attached proof
   `list_append::assoc`. The proof's saved
   symbol is under `Data.Collections.List.list_append`, but its declaration
   and `module` entry path are `Data.Collections.Derived`. M loads that file
-  module and uses L's theorem in a proposition. Keep all other v7 entries
+  module and uses L's theorem in a proposition. Keep all other v8 entries
   valid and complete, with matching hashes and pins.
 - expect: the library is admitted and the theorem is accepted, matching the
   source build.
@@ -256,7 +256,7 @@ Only Ken's first-party spec and catalog are used.
 - spec: §49 §§2.3, 6, 7.4.
 - promise class: durable invariant.
 - given: L's saved closure reaches data type `Kind` from file module
-  `Some.Kind`; M loads `Some.Kind`. In a fresh v7 companion, change only
+  `Some.Kind`; M loads `Some.Kind`. In a fresh v8 companion, change only
   `Kind`'s `module` entry path to the well-formed path `Other.Kind`, then
   recompute the hash and request pin.
 - expect: the variant is refused at step 4 because `Kind` is a data type
@@ -314,7 +314,7 @@ Only Ken's first-party spec and catalog are used.
 - spec: §49 §2.3; §49 §6.
 - promise class: durable invariant.
 - given: start from the accepted prelude pass-through fixture. In separate
-  v7 variants, point a type-table name at (a) a well-formed prelude symbol
+  v8 variants, point a type-table name at (a) a well-formed prelude symbol
   absent from the consumer prelude, or (b) a prelude declaration in the
   consumer's `private_ids` set. Recompute each companion hash and pin.
 - expect: the accepted fixture builds. Both variants are refused at step 4
@@ -342,7 +342,7 @@ Only Ken's first-party spec and catalog are used.
 
 - spec: §49 §2.2; §49 §6.
 - promise class: normative compatibility vector.
-- given: start from a valid v7 declaration table with both `effects` and
+- given: start from a valid v8 declaration table with both `effects` and
   `module` entries for the same saved symbol, in canonical UTF-8 kind
   order. Make fresh variants that reverse those entries or duplicate the
   `module` key. Recompute each companion hash and independent pin; keep all
@@ -356,16 +356,17 @@ Only Ken's first-party spec and catalog are used.
 
 - spec: §49 §§2.2, 6.
 - promise class: normative compatibility vector.
-- given: start from a valid v7 companion whose `module` entry content is
+- given: start from a valid v8 companion whose `module` entry content is
   `enc("Data.Sums.Validation")`. Compare with fresh variants whose content
   has a truncated `enc` length or has a trailing octet. Recompute each
   companion hash and request pin; keep every other field valid. Also
-  change the version from 7 to 6 in a separate variant and repin.
-- expect: the valid v7 fixture is accepted. Each malformed-content
-  variant and the v6 variant is refused at step 1 as an invalid
+  change the version from 8 to 7 in a separate classless fixture whose
+  remaining fields are valid under version 7, then repin.
+- expect: the valid v8 fixture is accepted. Each malformed-content
+  variant and the v7 variant is refused at step 1 as an invalid
   companion/profile.
-- why: version 7 recognizes `module`, but only with its exact canonical
-  path encoding; the v6 version is no longer admitted.
+- why: version 8 recognizes `module`, but only with its exact canonical
+  path encoding; the v7 version is no longer admitted.
 
 ### runtime/native-library/catalog-function-is-not-reexported-as-export
 

@@ -2,7 +2,7 @@
 
 Format: `../README.md`.
 Spec basis: Chapter 49 §§2.2, 2.3, 4.1, 6, and 7.3 at exact Spec tip
-`7d270be4e4bf0b9cd84631377d6381181a37fa6e`; Architect ruling
+`a145116f25a271ee291c6b9d9e99ede211090dc0`; Architect ruling
 `evt_4r94010yrm1gn` §6; amended AC-1 `evt_24jx7wk7er4qc`.
 
 This is authored contract coverage, not executed behavior. The REQUIRES
@@ -10,7 +10,7 @@ seed's earlier base was the approved UNION-62 composite
 `beacaadaaedfbabefc0a8ff3b155c3922af4ee6b` (Chapter 49 blob
 `1dc2716a64b6f7f4b1ca8022e2eccb93cdb3ca82`), following approved SHARES
 text `e0ce001996193675d2df64c6ec9459643f611e3f` (blob
-`3b1e21f5f4cd323e68581fdba3e97755750dca7e`). The current v7 contract is
+`3b1e21f5f4cd323e68581fdba3e97755750dca7e`). The current v8 contract is
 Chapter 49 at the exact Spec tip above; no scratch composition blob is used.
 
 For each source-equivalence fixture, compare the same consumer source built
@@ -183,7 +183,7 @@ preceding checks valid so the expected step is the first failing check.
 
 - promise class: normative compatibility vector.
 - spec: §49 §§2.2, 6, 7.2.
-- given: Use a valid v7 companion and add a `requires` entry for a
+- given: Use a valid v8 companion and add a `requires` entry for a
   declaration with counts `(2, 0)`. Recompute the companion hash and pin.
 - expect: Step 1 refuses the entry as invalid content.
 - controls: The otherwise identical companion with no `requires` entry
