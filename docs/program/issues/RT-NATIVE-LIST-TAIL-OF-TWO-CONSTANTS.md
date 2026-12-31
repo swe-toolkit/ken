@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-LIST-TAIL-OF-TWO-CONSTANTS
 title: "Ordinary code: a list whose tail is chosen between Nil and a constant list is refused with N0003 when a host step before it answers with a constant in one arm and a computed number in the other"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1

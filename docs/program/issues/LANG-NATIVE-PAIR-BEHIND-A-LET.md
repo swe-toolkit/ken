@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-PAIR-BEHIND-A-LET
 title: "Ordinary code is refused natively: a recursive function gets a pair or a record that another function makes from a number of the run"
-status: active
+status: merged
 owner: language
 size: S
 tier: T1

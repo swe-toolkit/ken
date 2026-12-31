@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-CLASS-WITH-TWO-FIELDS-HANDED-ON
 title: "Ordinary code is refused natively: a function that calls itself hands on the dictionary of a class with two plain fields"
-status: active
+status: merged
 owner: language
 size: M
 tier: T1

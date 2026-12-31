@@ -1,7 +1,7 @@
 ---
 id: RT-FS-TRANSFERS-IN-ORDER
 title: "A program reads and writes a pipe or a terminal that it opened by its name"
-status: active
+status: merged
 owner: runtime
 size: M
 tier: T1

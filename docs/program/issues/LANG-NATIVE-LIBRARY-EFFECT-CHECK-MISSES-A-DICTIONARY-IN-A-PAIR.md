@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-LIBRARY-EFFECT-CHECK-MISSES-A-DICTIONARY-IN-A-PAIR
 title: "A library whose export writes to the console, and says that it is pure, builds if the class instance that it calls is the second half of a pair. The walk counts the field's place from the start of the pair and follows the wrong field"
-status: active
+status: merged
 owner: language
 size: S
 tier: T1

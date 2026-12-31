@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-CHOICE-BETWEEN-PAIRS-HOLDS-A-NESTED-FOLD]
-blocks: [APP-KV-SERVICE-RUNS-NATIVELY]
+blocks: [APP-KV-SERVICE-RUNS-NATIVELY, RT-NATIVE-STORED-ACTION-IS-NEVER-PERFORMED]
 github: null
 origin: "verify-implementer 2026-12-30, evt_3bfqkvvn62dck, as the second cause behind the native key-value service. Steward reproduced it and added the controls the same day. L1b."
 ---

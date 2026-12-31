@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-RECURSIVE-FUNCTION-PASSED-BY-NAME
 title: "Ordinary code is refused natively: a recursive function that is passed on by its name, although the same call with a lambda around it builds"
-status: ready
+status: active
 owner: language
 size: S
 tier: T1

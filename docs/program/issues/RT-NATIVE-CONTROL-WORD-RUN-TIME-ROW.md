@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CONTROL-WORD-RUN-TIME-ROW
 title: "No test shows that a native program with a wrong control word stops in the planned trap. The row that is said to show it changes a word that its run never uses"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T2

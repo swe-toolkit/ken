@@ -1,7 +1,7 @@
 ---
 id: RT-FS-NAMES-FROM-AN-OPEN-FOLDER
 title: "A walk through a tree goes from open folders, so nobody can lead it elsewhere by putting a link in a folder's place"
-status: active
+status: merged
 owner: ergo
 size: M
 tier: T1

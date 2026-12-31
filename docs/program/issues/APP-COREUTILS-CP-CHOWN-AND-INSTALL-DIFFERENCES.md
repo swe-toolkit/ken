@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-CP-CHOWN-AND-INSTALL-DIFFERENCES
 title: "cp --parents copies a file onto itself through a link, and chown -RLh and install -d name the wrong step"
-status: active
+status: merged
 owner: ergo
 size: S
 tier: T2

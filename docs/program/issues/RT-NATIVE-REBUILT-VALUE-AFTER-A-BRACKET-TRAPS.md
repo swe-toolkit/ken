@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-REBUILT-VALUE-AFTER-A-BRACKET-TRAPS
 title: "A native program builds without a message and traps while it runs: after a call that opens and closes a buffer, a value rebuilt from the fields of a value chosen between two constants"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1
