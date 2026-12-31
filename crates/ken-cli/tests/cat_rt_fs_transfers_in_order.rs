@@ -243,12 +243,16 @@ impl Folder {
     }
 }
 
-/// Fills the pipe behind `writer`, which must not wait.
-fn fill(mut writer: &File) {
+/// Fills the pipe behind `writer`, which must not wait. The answer is what it holds then.
+fn fill(mut writer: &File) -> Vec<u8> {
+    let mut filled = Vec::new();
     loop {
         match writer.write(&[b'.'; 4096]) {
-            Ok(_) => {}
-            Err(error) => return assert_eq!(error.kind(), ErrorKind::WouldBlock),
+            Ok(count) => filled.extend(vec![b'.'; count]),
+            Err(error) => {
+                assert_eq!(error.kind(), ErrorKind::WouldBlock);
+                return filled;
+            }
         }
     }
 }
@@ -382,13 +386,16 @@ fn a_named_pipe_is_read_and_written_in_order() {
         assert_eq!(drained(&reader), b"x", "{lane:?}");
 
         // One of an existing file does not, but its write to a full pipe does.
-        fill(&folder.writer());
+        let mut written = fill(&folder.writer());
         let mut run = start("over p write");
         assert_eq!(run.line(), "open", "{lane:?}");
         run.waits();
-        assert!(!drained(&reader).is_empty());
+        // The write can go through as soon as there is room, so before all is drained.
+        let mut found = drained(&reader);
         assert_eq!(run.rest(), ["wrote", "closed"], "{lane:?}");
-        assert_eq!(drained(&reader), b"x", "{lane:?}");
+        found.extend(drained(&reader));
+        written.push(b'x');
+        assert!(found == written, "{lane:?}: {} octets", found.len());
 
         let mut command = program.command(lane, folder.path(), "over p console write");
         command.stdin(Stdio::piped());
@@ -440,13 +447,16 @@ fn a_claimed_signal_ends_no_wait() {
         let start = |words: &str| Run::of(program.command(lane, folder.path(), words));
         let reader = folder.reader();
         let writer = folder.writer();
-        fill(&writer);
+        let mut written = fill(&writer);
         let mut run = start("over p write");
         assert_eq!(run.line(), "open", "{lane:?}");
         run.waits_through_a_signal();
-        assert!(!drained(&reader).is_empty());
+        // The write can go through as soon as there is room, so before all is drained.
+        let mut found = drained(&reader);
         assert_eq!(run.rest(), ["wrote", "closed", "signal"], "{lane:?}");
-        assert_eq!(drained(&reader), b"x", "{lane:?}");
+        found.extend(drained(&reader));
+        written.push(b'x');
+        assert!(found == written, "{lane:?}: {} octets", found.len());
         drop((reader, writer));
         let mut run = start("read p next");
         run.waits_through_a_signal();
