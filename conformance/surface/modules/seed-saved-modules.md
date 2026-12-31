@@ -1,15 +1,18 @@
 # Saved modules preserve source behavior
 
 Format: `../../README.md`.
-Spec: `33 §3.2.2`; kernel admission is `18 §4`.
+Spec: `33 §3.2.2` at exact tip
+`59cf7fea7c14fa4675cf2d76714e617379db797e`; kernel admission is `18 §4`.
+Architect ruling: `evt_55rtzva9cz43q`.
 
-These are black-box expectations for `ken check` and `ken run`; no official
-conformance runner result is claimed. The cases are authored contract
-expectations, not reports of execution. The cache encoding, saved-file names,
-cache-hit count, retention period, and timing are not observable contract:
-saved units may be absent or deleted at any time. Where the spec requires
-source-equivalent behavior, compare each command with the same command run
-using `KEN_MODULE_CACHE=off`; no case requires a cache hit.
+These are black-box expectations for `ken check`, `ken run`, and
+`ken native-build`; no official conformance runner result is claimed. The
+cases are authored contract expectations, not reports of execution. The cache
+encoding, saved-file names, cache-hit count, retention period, and timing are
+not observable contract: saved units may be absent or deleted at any time.
+Where the spec requires source-equivalent behavior, compare each command with
+the same command run using `KEN_MODULE_CACHE=off`; no case requires a cache
+hit.
 
 ## Source-equivalent checking
 
@@ -218,11 +221,86 @@ using `KEN_MODULE_CACHE=off`; no case requires a cache hit.
 - why: unavailable or untrusted cache storage is equivalent to having no
   saved units, not a new program result or a reason to trust shared files.
 
+## Native-build source equivalence
+
+### surface/modules/saved-native-build-artifacts-match-source
+
+- promise class: durable invariant.
+- spec: `33 §3.2.2`; report behavior is `70 §1.4`.
+- given: Create a valid `program.ken` that imports `Near`, which imports
+  `Far`, and whose entry calls an imported declaration. Use the same
+  `ken` executable, source, working directory, resource profile,
+  output-directory path, and report path. Invoke `ken native-build` with
+  `--resolution-report=<path>` immediately after the subcommand, first
+  with `KEN_MODULE_CACHE=off`, then with a private absolute user-owned
+  cache path twice. Before each invocation, remove and recreate the
+  output directory and remove the report. Snapshot every relative path
+  and its bytes.
+- expect: All invocations accept. Each output directory is nonempty and
+  its relative file set and bytes match the source-only run. Each
+  invocation's stdout, stderr, status, and report bytes also match.
+  Do not require that either configured run hit a saved unit.
+- control: The source-only run writes a nonempty output directory and a
+  complete report. Keep all command inputs fixed; only the cache setting
+  differs.
+- why: A native build may use saved imported units, but its artifacts and
+  command answer remain source-equivalent.
+
+### surface/modules/saved-library-build-artifacts-match-source
+
+- promise class: durable invariant.
+- spec: `33 §3.2.2`; library-build arguments are `49 §6`.
+- given: Create a valid library root that imports `Near`, which imports
+  `Far`. Using the same executable, source tree, working directory,
+  explicit resource profile, and output-directory path, build it with
+  `ken native-build` and `--library <name>` in the position of §49 §6,
+  first with `KEN_MODULE_CACHE=off`, then with a private absolute
+  user-owned cache path twice. Remove and recreate the output directory
+  between invocations. Snapshot the full relative file set and bytes.
+- expect: Every invocation accepts and writes a nonempty library output.
+  The relative file set and bytes, stdout, stderr, and status match the
+  source-only build. Do not require that a configured run hit a saved
+  unit.
+- control: The source-only library build produces the output used as the
+  comparator. All inputs and output paths remain fixed; only the cache
+  setting differs.
+- why: A library's files go to other users, so cache configuration cannot
+  change the files it publishes.
+
+## Native builds with imported libraries
+
+### surface/modules/native-build-with-library-keeps-shared-module-complete
+
+- promise class: discriminating.
+- spec: `33 §3.2.2`; library comparison is `49 §6`.
+- given: Build a valid, pinned library `L` from a source version of file
+  module `Shared` whose public declaration `used` is reached by an export
+  of `L`. The program source also imports `Shared` and uses an export of
+  `L`, but its own dependency closure does not use `Shared.used`. Supply
+  the fixed library and request pin with `--import-library`. Run the native
+  build with
+  `KEN_MODULE_CACHE=off` and with a private absolute cache path. Repeat
+  the pair after changing only the body of `Shared.used` in the program's
+  source, preserving its type, name, and module path while leaving `L`
+  fixed. Keep the resource profile and other inputs fixed.
+- expect: With the matching `Shared` source, both builds accept and
+  produce identical output files. With the changed body, both builds
+  refuse with identical status, stdout, and stderr; do not pin diagnostic
+  wording.
+- control: The matching source version is the positive control for the
+  changed-declaration refusal. Keep the library and every other source
+  declaration fixed; only `Shared.used`'s body changes.
+- why: If the native build leaves out a shared declaration used by `L`,
+  it can miss a library/source disagreement that a build from source
+  must refuse.
+
 ## Evidence boundary
 
-The expected outcomes follow `/spec`. No reference implementation or
-`local/refs/` material was consulted. These cases do not specify cache file
-format, which executable bytes are hashed, or whether a cache hit occurs; they
-pin the externally observable source-equivalence and refusal boundaries. The
-spec exposes no cache-read witness, so an answer-equivalent cache read cannot
-be distinguished from a miss by this black-box suite.
+The expected outcomes follow `/spec` and the first-party Architect ruling.
+No reference implementation or `local/refs/` material was consulted. These
+cases do not specify cache file format, which executable bytes are hashed,
+or whether a cache hit occurs; they pin externally observable output,
+report, and refusal behavior. The spec exposes no cache-read witness, so a
+result-equivalent cache read cannot be distinguished from a miss by this
+black-box suite. The `--library` row checks observable output, not the
+internal source-elaboration route.
