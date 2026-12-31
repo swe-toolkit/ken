@@ -4,3 +4,6 @@ crates/ken-cli/tests/cat_rt_native_build_saved_modules.rs	examples/cat/cat.ken.m
 crates/ken-cli/tests/cat_rt_native_build_saved_modules.rs	examples/file_service/file_service.ken	ken-cli::cat_rt_native_build_saved_modules
 crates/ken-cli/tests/cat_rt_native_build_saved_modules.rs	examples/wc/wc.ken.md	ken-cli::cat_rt_native_build_saved_modules
 crates/ken-cli/tests/cat_rt_native_build_saved_modules.rs	membership:examples	ken-cli::cat_rt_native_build_saved_modules
+crates/ken-cli/tests/cat_rt_native_build_saved_modules.rs	membership:examples/cat	ken-cli::cat_rt_native_build_saved_modules
+crates/ken-cli/tests/cat_rt_native_build_saved_modules.rs	membership:examples/file_service	ken-cli::cat_rt_native_build_saved_modules
+crates/ken-cli/tests/cat_rt_native_build_saved_modules.rs	membership:examples/wc	ken-cli::cat_rt_native_build_saved_modules
