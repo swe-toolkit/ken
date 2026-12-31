@@ -14,8 +14,8 @@ use super::kept_functions::{
 };
 use super::*;
 
-/// The functions of the bodies being normalized that are bound, by level. A call of one
-/// can neither fault nor call back into the definition being normalized.
+/// The functions of the bodies being normalized that are bound, by level, each with whether
+/// a call of it can fault. No call leads back into the definition being normalized.
 pub(super) type Defined = std::rc::Rc<RefCell<BTreeMap<usize, bool>>>;
 
 /// The free variables of `t`, in types too.
@@ -147,7 +147,10 @@ impl StrictHead<'_> {
         body: &Term,
     ) -> (Vec<Kept>, Term) {
         let count = leading_lambdas(&val);
-        let faults = self.work.faults.call_reaches(self.env, ctx.len(), &val, count);
+        let faults = self
+            .work
+            .faults
+            .call_reaches(self.env, ctx.len(), &val, count);
         let (at, before) = (ctx.len(), self.work.reduced_again.get());
         let function = Kept {
             ty,
@@ -182,7 +185,11 @@ impl StrictHead<'_> {
         let Term::Var(i) = f else {
             return f;
         };
-        let is_defined = self.work.defined.borrow().contains_key(&(ctx.len() - 1 - i));
+        let is_defined = self
+            .work
+            .defined
+            .borrow()
+            .contains_key(&(ctx.len() - 1 - i));
         match ctx.lookup(i) {
             Some(ty) if is_defined && leading_arrows(ty) > given => called_inside(domains(ty), f),
             _ => f,
