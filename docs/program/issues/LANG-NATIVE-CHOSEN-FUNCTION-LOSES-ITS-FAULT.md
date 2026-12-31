@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-CHOSEN-FUNCTION-LOSES-ITS-FAULT
 title: "A native program that hands on a choice between functions loses what a chosen function computes before its next argument: a division by zero is not reported, and the program goes on"
-status: active
+status: merged
 owner: language
 size: S
 tier: T1

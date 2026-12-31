@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-CP-AND-INSTALL-READ-PIPES-AND-DEVICES
 title: "cp and install refuse a pipe, a terminal or a device as an operand, so cp /dev/stdin f and cp f /dev/stdout do not work"
-status: active
+status: merged
 owner: ergo
 size: M
 tier: T2
