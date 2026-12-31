@@ -9,8 +9,7 @@
 //! **Promise classes.** That both lanes agree is a durable invariant, and so is
 //! the bound on what one more call adds. Which functions have a declaration of
 //! their own is a normative vector of the ruling: it changes only with the rule
-//! (`ken_elaborator::omega_erasure::kept_functions`). The refused program is a
-//! transition sentinel.
+//! (`ken_elaborator::omega_erasure::kept_functions`).
 //!
 //! **MEASURED:** exit status and both outputs of `ken run` and of the native
 //! program, the size of the program's object file, and the names of the prepared
@@ -722,27 +721,6 @@ fn doubled(links: usize, parameter: &str, special: &str, [one, other]: [&str; 2]
     )
 }
 
-/// `ken run` ends with the status given for each argument, and the native build is
-/// refused for `reason`. A transition sentinel: it goes when the program builds.
-#[track_caller]
-fn refused(text: String, reason: &str, rows: &[(&str, i32)]) {
-    let (program, built) = Program::build(text);
-    let error = String::from_utf8_lossy(&built.stderr);
-    assert!(
-        !built.status.success() && error.contains(reason),
-        "{built:?}"
-    );
-    for (argument, status) in rows {
-        let run = Command::new(env!("CARGO_BIN_EXE_ken"))
-            .arg("run")
-            .arg(program.path("program.ken"))
-            .args(["--", argument])
-            .output()
-            .unwrap();
-        assert_eq!(run.status.code(), Some(*status), "{argument:?}: {run:?}");
-    }
-}
-
 #[track_caller]
 fn keeps(program: &Program, links: std::ops::RangeInclusive<usize>) {
     for link in links {
@@ -1121,10 +1099,11 @@ fn a_function_is_written_out_for_one_of_its_parameters() {
     }
 }
 
-/// The two trees are one argument, so the fold of the one that is made while the
-/// program runs hides that the other is gone.
+/// The two trees are one argument: one is constant, and the other is made while the
+/// program runs. `heavy` reads the result for its first child inside a match that recurs.
+/// That result is bound once, in front of the match, so the fold builds.
 #[test]
-fn a_constant_tree_beside_another_in_one_record_does_not_build() {
+fn a_constant_tree_beside_another_in_one_record_builds() {
     let functions = KINDS.to_string()
         + HEAVY
         + "data Trees = MkTrees Tree Rose\n"
@@ -1133,11 +1112,11 @@ fn a_constant_tree_beside_another_in_one_record_does_not_build() {
             "p : Trees",
             "match p { MkTrees a t ↦ add_int (heavy a) (tips t) }",
         );
-    refused(
-        exits(&functions, &format!("f0 (MkTrees {STATED} {TREE}) n")),
-        "checked_computational_ih_outside_its_frame",
-        &[("ab", 8), ("abcd", 28)],
-    );
+    let program = Program::new(exits(
+        &functions,
+        &format!("f0 (MkTrees {STATED} {TREE}) n"),
+    ));
+    program.ends(&[("ab", Exit("", "", 8)), ("abcd", Exit("", "", 28))]);
 }
 
 /// A constant tree through four links that each call the one below twice.
