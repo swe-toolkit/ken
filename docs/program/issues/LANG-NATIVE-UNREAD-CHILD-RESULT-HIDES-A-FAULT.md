@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-RECURSIVE-RESULT-SHARED, LANG-NATIVE-NESTED-RESULT-OF-A-PAIR-WITH-TWO-CHILDREN]
-blocks: []
+blocks: [RT-NATIVE-CHILDREN-RESULTS-SHARED]
 github: null
 origin: "Architect evt_1g757qm0y8gtk, on a measurement of foundation-implementer (evt_wa35d7xv8ke6). Steward-framed 2026-12-30. L1b."
 ---
@@ -47,6 +47,9 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 - **AC-0 (Architect, and the Spec vote if `spec/` changes), before code.** One of two
   ways: native computes these results; or each child's result counts for itself in
   42 §3.3, and `ken run` follows.
+  **Ruled (`evt_3gq440yggpy6n`):** a child's result is evaluated where it is read, as
+  a call of the fold on that child would be. 42 §3.3 changes, `ken run` follows, and
+  native changes in two places. The ruling's rows and mutations are part of AC-1.
 - **AC-1.** The three programs and the control end alike in both lanes, for 0, 1 and
   2 arguments. If the rule changes, a conformance case states it.
 - **AC-2.** The work of a fold over a list of 1,000 trees stays linear in both lanes.

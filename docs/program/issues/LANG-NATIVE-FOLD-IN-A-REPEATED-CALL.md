@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-FOLD-IN-A-REPEATED-CALL
 title: "A loop that adds the result of a tree fold to its running total is refused natively with an internal error (N0003, exact checked frame sequence)"
-status: active
+status: merged
 owner: verify
 size: S
 tier: T1
