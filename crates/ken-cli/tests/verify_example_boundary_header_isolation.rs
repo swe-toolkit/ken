@@ -83,7 +83,7 @@ fn assert_same_run(without: &Output, with: &Output) {
 }
 
 /// MEASURED: a real filesystem write requiring FullAccess cannot execute under
-/// an NoAccess program boundary, with or without an FullAccess checked fence.
+/// a NoAccess program boundary, with or without a FullAccess checked fence.
 /// CLAIMED: example authority cannot be minted into a runner capability.
 /// THE GAP: InvalidMainAbi is the narrow observable; the guarded path's
 /// absence makes an incidental exit error unable to mask a live write.
@@ -119,8 +119,8 @@ fn ken_run_example_header_cannot_mint_a_full_fs_write() {
     assert_same_run(&control, &with);
 }
 
-/// MEASURED: a runnable NoAccess header with an FullAccess-shaped main stays an
-/// InvalidMainAbi refusal despite an FullAccess checked fence. CLAIMED: the
+/// MEASURED: a runnable NoAccess header with a FullAccess-shaped main stays an
+/// InvalidMainAbi refusal despite a FullAccess checked fence. CLAIMED: the
 /// checked fence cannot mint the runner's authority. THE GAP: the paired
 /// positive row also measures a valid NoAccess main so unconditional rejection
 /// cannot satisfy both.
@@ -139,7 +139,7 @@ fn ken_run_cannot_admit_a_full_main_from_an_example_header() {
     assert_same_run(&control, &with);
 }
 
-/// MEASURED: an NoAccess main with an FullAccess checked fence runs identically to
+/// MEASURED: a NoAccess main with a FullAccess checked fence runs identically to
 /// the no-example program. CLAIMED: checked-only authority does not widen
 /// the runner's own authority. THE GAP: the mismatched-main row above is the
 /// opposing discriminator for an illegitimate FullAccess substitution.

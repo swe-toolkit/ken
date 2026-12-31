@@ -258,8 +258,8 @@ READ-bearing witnesses drive that gate over the same existing
 `fs_driver_build_acceptance.rs`'s `positive_read_returns_exact_fixture_bytes`
 supplies `FullAccess`; both accept. Reversing the check from
 `required ⊑ available` to `available ⊑ required` preserves the equal
-`ReadOnly` arm but wrongly rejects the `FullAccess` arm (`FullAccess ⋢ ReadOnly`). Thus
-the headline bound remains kernel-backed where its authority is kernel-visible
+`ReadOnly` arm but wrongly rejects the `FullAccess` arm (`FullAccess ⋢ ReadOnly`).
+Thus the headline bound remains kernel-backed where its authority is kernel-visible
 and its orientation is **trusted but conformance-netted** by an executing sink
 pair; the block in §7 remains the canonical metatheoretic explanation of the
 hazard.

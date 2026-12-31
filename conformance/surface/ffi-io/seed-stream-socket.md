@@ -94,8 +94,8 @@ abstract namespace remains unchanged and is not used in these rows.
   supplied `FS FullAccess` root under `Loopback` and `Unix`. Use a backend spy for
   the address-class boundary.
   Separately, test `Net Unix` admission at the same in-root path `R/class.sock`
-  with `FS FullAccess`, `FS ReadOnly` and `FS NoAccess`, keeping the path and Net class
-  fixed. `Net FullAccess` is an invented class
+  with `FS FullAccess`, `FS ReadOnly` and `FS NoAccess`, keeping the path and Net
+  class fixed. `Net FullAccess` is an invented class
   control.
 - expect: for each in-range loopback address, including `127.1.2.3:4243`,
   both listen and connect reach the backend under `Loopback` and `Inet`, with

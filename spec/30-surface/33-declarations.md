@@ -220,8 +220,8 @@ capabilities FS FullAccess
 suggest that a program grants authority to itself, `requires` is already the
 logical-precondition keyword, and `caps` would abbreviate a security-relevant
 boundary. The exact production is in `32 §1`; the v1 authority family is
-`Auth = NoAccess | ReadOnly | FullAccess`. At most one authority may be declared for a
-given effect family.
+`Auth = NoAccess | ReadOnly | FullAccess`. At most one authority may be declared
+for a given effect family.
 
 The two sections are orthogonal manifests with one home:
 

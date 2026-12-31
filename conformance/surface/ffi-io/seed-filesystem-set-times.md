@@ -162,8 +162,8 @@ set_entry_times : (a : Auth) -> Cap a -> Bytes -> FileTime -> FileTime
 - given: At source level, call `set_times` with `FileTime.Now` from a program
   declaring `visits [FS]` and holding `Cap FullAccess`, without a `Clock` grant.
   Pair it with an otherwise identical procedure declaring `visits []`. At the
-  host dispatcher, use valid owned paths and compare an `FullAccess` grant with
-  `WRITE` to the same grant without `WRITE`, and with an `ReadOnly` grant
+  host dispatcher, use valid owned paths and compare a `FullAccess` grant with
+  `WRITE` to the same grant without `WRITE`, and with a `ReadOnly` grant
   holding `WRITE`. Keep `CHANGE_MODE`, `READ`, and `CREATE` absent in the
   accepted `FullAccess`/`WRITE` arm.
 - expect: The `[FS]` source call accepts and the empty-row call refuses with

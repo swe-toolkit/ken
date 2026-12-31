@@ -1098,8 +1098,10 @@ where the read window `MappingWindow = MkMappingWindow Int Int` (offset, length)
 `MappingSource = Anonymous Int | FileBacked (Resource ResourceKind.FsHandle) Int`
 (each a length; a `FileBacked` mapping starts at file offset 0), and
 `MappingProt = ReadOnly | ReadWrite`. These are checked, scoped cases:
-source selects only `MappingProt.ReadOnly` or `MappingProt.ReadWrite`,
-not bare `ReadOnly` or `ReadWrite`. A `MappingProt.ReadOnly` mapping
+source selects only `MappingProt.ReadOnly` or `MappingProt.ReadWrite`.
+The bare `ReadOnly` is a level of `Auth` (`33 §3.2.1`), another
+constructor of another type, and no protection. The bare `ReadWrite` is
+not a name of the floor. A `MappingProt.ReadOnly` mapping
 refuses `mapWrite` with a fail-visible `ResourceError`.
 
 **Mapping package home (Increment 2b).** `Capability.System.Mapping`

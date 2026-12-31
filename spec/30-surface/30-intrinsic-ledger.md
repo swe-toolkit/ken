@@ -95,7 +95,7 @@ constructor still has the same checked parent and `GlobalId`.
 | `DirectoryProgress` (floor) | Yes | `DirectoryProgress.DirectoryEntries` and `DirectoryProgress.DirectoryEnd` are the complete checked batch-result family; neither leaf is bare-reserved. |
 | `WriteProgress` (floor) | Yes | `WriteProgress.Wrote` is the checked write-result case; `Wrote` is not bare-reserved. |
 | `ResourceOpenMode` (floor) | Yes | `ResourceOpenMode.ResourceRead`, `ResourceOpenMode.ResourceMetadata`, `ResourceOpenMode.ResourceWriteCreate` and `ResourceOpenMode.ResourceWriteExisting` select FS acquisition modes; their leaves are not bare-reserved. |
-| `MappingProt` (floor) | Yes | `MappingProt.ReadOnly` and `MappingProt.ReadWrite` select mapping protection; neither leaf is bare-reserved. |
+| `MappingProt` (floor) | Yes | `MappingProt.ReadOnly` and `MappingProt.ReadWrite` select mapping protection; the family reserves no bare leaf. The bare `ReadOnly` is a level of `Auth`. |
 | `ChildExit` (floor) | Yes | `ChildExit.Exited` and `ChildExit.Signaled` are the complete checked wait-result family; neither leaf is bare-reserved. |
 | `ReadResult` (floor) | Yes | `ReadResult.Chunk` and `ReadResult.Eof` are the complete checked Console-read reply family; bare leaves are not reserved. |
 | `FileMetadata` (floor) | Yes | The native-selected constructor resolves only as `FileMetadata.MkFileMetadata`, with no bare reservation. |
@@ -296,7 +296,7 @@ alone reserves a name.
 | `ResourceWriteCreate` (qualified floor constructor) | Checked write mode carrying `CreatePolicy`, source `ResourceOpenMode.ResourceWriteCreate`, not bare. |
 | `ResourceWriteExisting` (qualified floor constructor) | Checked write mode without creation or a policy field, source `ResourceOpenMode.ResourceWriteExisting`, not bare. |
 | `MappingProt` (floor, scoped) | Native mapping acquisition uses this exact checked protection family (`38 §1.9`); source names it for `withMapping`. |
-| `ReadOnly` (qualified floor constructor) | Checked mapping protection, source `MappingProt.ReadOnly`, not bare. |
+| `ReadOnly` (qualified floor constructor) | Checked mapping protection, source `MappingProt.ReadOnly`. The bare name is a level of `Auth`. |
 | `ReadWrite` (qualified floor constructor) | Checked mapping protection, source `MappingProt.ReadWrite`, not bare. |
 | `ChildExit` (floor, scoped) | Native child wait returns this exact checked family (`38 §1.11`); source matches its code or signal. |
 | `ReadResult` (floor, scoped) | The Console-read dispatcher creates exact `Chunk`/`Eof` IDs (`ken-interp/eval.rs`); §38 §1.12 requires source to name the result family. |

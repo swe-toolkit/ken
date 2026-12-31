@@ -57,7 +57,7 @@ change_entry_owner : (a : Auth) -> Cap a -> Bytes -> Option Int -> Option Int
 - given: For each wrapper, make separate requests putting each of `-1`,
   `4294967295`, `4294967296`, and `18446744073709551616` in the `owner`
   position with `group = None`; repeat with each value in the `group` position
-  and `owner = None`. Give every request an `FullAccess` capability without
+  and `owner = None`. Give every request a `FullAccess` capability without
   `CHANGE_OWNER`, a path that does not exist, and a captured host-operation
   trace.
 - expect: Every request returns `FileOperation.OpChangeOwner`, `Some path`,
@@ -68,7 +68,7 @@ change_entry_owner : (a : Auth) -> Cap a -> Bytes -> Option Int -> Option Int
   refuses before the host; the trace has no host request. For each wrapper,
   a representable value with the right present and a missing path returns
   `IOError.NotFound` and records the `FsChangeOwner` request. For each wrapper
-  and numeric position, `4294967294` with an `FullAccess` grant carrying
+  and numeric position, `4294967294` with a `FullAccess` grant carrying
   `CHANGE_OWNER` on an existing path in a namespace where that value is
   unmapped is recorded as an in-range host request, then returns
   `IOError.InvalidInput`. These controls

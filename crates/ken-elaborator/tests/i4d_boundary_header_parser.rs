@@ -290,6 +290,24 @@ fn every_boundary_surface_failure_has_its_named_diagnostic() {
     ));
 }
 
+/// LANG-AUTHORITY-LEVELS-SAY-WHAT-THEY-ALLOW, AC-3. Promise class: normative compatibility
+/// vector. MEASURED: the refusal of a level that does not exist, in the form that `ken` prints
+/// and in the written one. CLAIMED: a name that a level had before is no second spelling, and
+/// the message says which levels there are. THE GAP: that of `FS`; `Net` and `Resolve` get their
+/// words in the same way.
+#[test]
+fn a_former_level_is_refused_and_the_message_names_the_levels() {
+    for former in ["None", "Partial", "Full"].map(|end| format!("A{end}")) {
+        let refused = parser::parse_decls(&format!("program capabilities FS {former}"));
+        let error = refused.expect_err("a level that does not exist");
+        for text in [format!("{error:?}"), error.to_string()] {
+            for word in [&former[..], "NoAccess", "ReadOnly", "FullAccess"] {
+                assert!(text.contains(word), "{word} is missing: {text}");
+            }
+        }
+    }
+}
+
 #[test]
 fn px11_net_header_admits_exactly_closed_classes() {
     let header = parsed_header("program capabilities FS FullAccess, Net Loopback Inet Unix");

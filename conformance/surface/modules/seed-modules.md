@@ -2854,8 +2854,8 @@ the raw management actions remain runner/host-internal (`62 §3`/`§4`).
   source parser, boundary AST, loader projection, and separate reader seams.
   The runner assertion remains **RED UNTIL I-4 §B**. Its reachability is
   parser → boundary AST → loader manifest → runner manifest read →
-  `ProgramCaps FullAccess`. A hand-built manifest or a directly minted `Cap FullAccess`
-  is not evidence.
+  `ProgramCaps FullAccess`. A hand-built manifest or a directly minted
+  `Cap FullAccess` is not evidence.
 - why: changing only `FullAccess` to `ReadOnly` must change the recorded authority
   and resulting `ProgramCaps` index while leaving the admitted package and
   dictionary identity unchanged. A parser that drops the new clause, a runner
@@ -3060,7 +3060,7 @@ the raw management actions remain runner/host-internal (`62 §3`/`§4`).
   capabilities FS FullAccess
   ```
 
-  The positive body performs an `FullAccess` operation through the typed I-4 API and
+  The positive body performs a `FullAccess` operation through the typed I-4 API and
   uses no ambient instance. A controlled negative adds only an ordinary import
   of `P (Render, PItem)` and a declaration requiring `Render PItem`; it still
   has no `admits P`.
@@ -3077,8 +3077,8 @@ the raw management actions remain runner/host-internal (`62 §3`/`§4`).
   header. Hand-feeding either map is not evidence.
 - why: this is the converse controlled experiment to the admits-only case.
   Adding only `admits P` flips the instance-use arm to acceptance and leaves
-  `ProgramCaps FullAccess` unchanged. Treating `FS` as a package path, `FullAccess` as an
-  admitted identity, or one clause as enabling the other's reader fails one of
+  `ProgramCaps FullAccess` unchanged. Treating `FS` as a package path, `FullAccess`
+  as an admitted identity, or one clause as enabling the other's reader fails one of
   the two orientations.
 
 ## Coverage map (AC → cases)
@@ -3273,7 +3273,7 @@ the raw management actions remain runner/host-internal (`62 §3`/`§4`).
 - **Static absence and op-time insufficiency are different gates.** No `FS`
   clause reaches `MissingCapability { effect = FS }` during elaboration. A
   declared `NoAccess` read is well typed but reaches the separately specified
-  `CapabilityDenied` driver backstop. An `ReadOnly` write instead fails the
+  `CapabilityDenied` driver backstop. A `ReadOnly` write instead fails the
   monomorphic `Cap FullAccess` type gate before execution. These three outcomes are
   distinct; a parse or loader error satisfies none.
 - **Capability introduction has bounded routes.** The I-4 read/write pair
