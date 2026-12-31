@@ -203,7 +203,7 @@ impl Library {
         }
     }
 
-    /// What the builder says of the library.
+    /// What the builder says of the library. One with a path is a module of the catalog.
     pub fn attempt(
         folder: &Folder,
         module: &str,
@@ -211,12 +211,16 @@ impl Library {
         exports: &[&str],
         libraries: &[(PathBuf, String)],
     ) -> Output {
-        folder.write(&format!("{module}.ken"), text);
+        let source = match module.contains('.') {
+            true => format!("catalog/packages/{}.ken", module.replace('.', "/")),
+            false => format!("{module}.ken"),
+        };
+        folder.write(&source, text);
         let mut command = folder.ken();
         for (companion, hash) in libraries {
             command.arg("--import-library").arg(companion).arg(hash);
         }
-        let paths = [format!("{module}.ken"), "lib".into()].map(|name| folder.path(&name));
+        let paths = [&source, "lib"].map(|name| folder.path(name));
         let command = command.arg("--library").args(exports).args(paths);
         command.output().unwrap()
     }

@@ -70,7 +70,9 @@ pub(super) fn own_instances(
             InstanceHeadKey::Parameter(_) | InstanceHeadKey::Structural(_) => None,
         };
         let symbol = names.symbol(id)?;
-        let name = instance_name(symbol)
+        let of = env.class_env.class_by_id(*class);
+        let of = of.map(|class| class.projection.owner_name);
+        let name = instance_name(symbol, of)
             .ok_or_else(|| SavedExportError::Names(format!("{symbol} is no instance's name")))?;
         let instance = OwnInstance {
             id,
@@ -92,16 +94,14 @@ pub(super) fn instance_export(
     instance: &OwnInstance,
 ) -> Result<LibraryRoot, String> {
     let OwnInstance { id, name, .. } = instance;
-    // A program reads the name from the symbol, where the full names of the class and of the
-    // type stand. The source gives another one if a part of these looks like an instance.
-    let mut in_source = public_ids(library).filter(|(_, public)| *public == id);
-    if in_source
-        .next()
-        .is_some_and(|(in_source, _)| in_source != name && instance.head.is_some())
-    {
+    let env = &library.env;
+    // A program knows the classes that the library names, and not which one this is of.
+    let symbol = names.symbol(*id).map_err(|error| error.to_string())?;
+    let classes = env.class_env.class_entries();
+    let classes = classes.map(|class| class.projection.owner_name);
+    if instance_name(symbol, classes).as_ref() != Some(name) {
         return Err("no program can read its name from its symbol".to_string());
     }
-    let env = &library.env;
     let saved = write_saved_export(env, *id);
     let saved = saved.map_err(|error| format!("it cannot be saved: {error}"))?;
     // What the table states of it and of what it leads to does not depend on the others.

@@ -996,7 +996,12 @@ fn both_find(
         pins.push((companion, hash.unwrap().to_string()));
         folders.push(folder);
     }
-    let of_libraries = libraries.iter().map(|(module, text, _)| (*module, *text));
+    let paths = libraries
+        .iter()
+        .map(|(module, ..)| module.replace('.', "/"));
+    let paths = paths.collect::<Vec<_>>();
+    let texts = libraries.iter().map(|(_, text, _)| *text);
+    let of_libraries = paths.iter().map(String::as_str).zip(texts);
     let sources = modules
         .iter()
         .copied()
@@ -1143,6 +1148,64 @@ fn answer (n : Int) : Int =
         ("U", colours, &["blue"]),
     ];
     both_find("L, U", libraries, &[], program, "5\n10\n");
+}
+
+/// Section 2.3: an instance has the name of its class and that of its type, also if these
+/// hold `_instance_` themselves. The class `A` beside `A_instance_B` fits the symbol too.
+#[test]
+fn an_instance_has_its_name_if_the_class_or_the_type_looks_like_one() {
+    let flag = "pub data Flag = Up | Down\nexport Up, Down\n";
+    let library = "import Some.T (Flag, Up, Down)
+pub class A a { size : a → Int }
+pub class A_instance_B a { value : a → Int }
+pub data C_instance_D = Held Int
+export Held
+instance A Flag { size = λx. (100 : Int) }
+instance A_instance_B Flag { value = λx. match x { Up ↦ (10 : Int); Down ↦ (20 : Int) } }
+instance A C_instance_D { size = λx. match x { Held n ↦ n } }
+instance A_instance_B C_instance_D { value = λx. (1000 : Int) }
+pub fn apply (a : Type) (d : A_instance_B a) (e : A a) (x : a) : Int =
+  add_int (d.value x) (e.size x)
+";
+    let program = "import L (A, A_instance_B, C_instance_D, Held, apply, A_instance_Flag,
+  A_instance_B_instance_Flag, A_instance_C_instance_D, A_instance_B_instance_C_instance_D)
+import Some.T (Flag, Down)
+fn found (x : Flag) : Int where A_instance_B Flag = d.value x
+fn answer (n : Int) : Int = add_int (found Down) (add_int
+  (apply Flag A_instance_B_instance_Flag A_instance_Flag Down)
+  (apply C_instance_D A_instance_B_instance_C_instance_D A_instance_C_instance_D (Held n)))
+";
+    let libraries: &[(&str, &str, &[&str])] = &[("L", library, &["apply"])];
+    let notes = both_find("L", libraries, &[("Some/T", flag)], program, "1143\n1148\n");
+    assert!(unfound(&notes[0]).is_empty(), "{}", notes[0]);
+}
+
+/// The same for the class of another library, which has no entry in the companion of the
+/// library that declares the instance. That one is a module of the catalog, so the full name
+/// of its type has a path.
+#[test]
+fn an_instance_has_its_name_if_another_librarys_class_looks_like_one() {
+    let classes = "pub class A_instance_B a { value : a → Int }
+pub fn apply (a : Type) (d : A_instance_B a) (x : a) : Int = d.value x
+";
+    let colours = "import L (A_instance_B)
+pub data Colour = Red | Blue Int
+export Red, Blue
+instance A_instance_B Colour { value = λc. match c { Red ↦ (1 : Int); Blue n ↦ n } }
+pub fn blue (n : Int) : Colour = Blue n
+";
+    let program = "import My.U (blue, Colour, Red, A_instance_B_instance_Colour)
+import L (A_instance_B, apply)
+fn found (c : Colour) : Int where A_instance_B Colour = d.value c
+fn answer (n : Int) : Int =
+  add_int (apply Colour A_instance_B_instance_Colour (blue n)) (found Red)
+";
+    let libraries: &[(&str, &str, &[&str])] = &[
+        ("L", classes, &["apply", "A_instance_B"]),
+        ("My.U", colours, &["blue"]),
+    ];
+    let notes = both_find("L, My.U", libraries, &[], program, "4\n9\n");
+    assert!(unfound(&notes[1]).is_empty(), "{}", notes[1]);
 }
 
 /// AC-1. An instance with a premise, for which the program finds another one.

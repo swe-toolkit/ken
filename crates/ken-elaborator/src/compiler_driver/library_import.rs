@@ -657,12 +657,16 @@ fn import_library(
 
     let folder = import.companion.parent().unwrap_or(Path::new(""));
 
+    let classes = companion.classes(env);
     let names = companion
         .exports
         .iter()
-        .map(|export| companion.name(export, &module))
+        .map(|export| companion.name(export, &module, &classes))
         .collect::<Result<Vec<_>, _>>()
         .map_err(at(Check::SavedExport))?;
+    if names.iter().collect::<BTreeSet<_>>().len() != names.len() {
+        return Err((Check::Companion, "two exports have one name".into()));
+    }
     let present = present_modules(env, &companion, brought).map_err(at(Check::SavedExport))?;
     let listed = brought.libraries.iter();
     let listed = listed.filter(|(library, _)| companion.libraries.contains_key(*library));
@@ -1143,15 +1147,6 @@ fn declared_since(
         .collect()
 }
 
-/// The name by which a program imports the export with this saved symbol, if `table` has it
-/// as an instance. Whether it is one is checked later.
-fn name_of_instance(symbol: &StableSymbol, table: &DeclarationTable) -> Option<String> {
-    let mut entries = table.iter();
-    let has_entry =
-        entries.any(|(of, fact)| of == symbol && matches!(fact, DeclaredFact::Instance(_)));
-    has_entry.then(|| instance_name(symbol)).flatten()
-}
-
 /// A companion file whose form and own hash are right (section 2.2). Nothing else is
 /// known of its fields yet.
 struct Companion {
@@ -1362,13 +1357,6 @@ impl Companion {
                 module_path(symbol, SymbolNamespace::Dependency)?;
             }
         }
-        let names = exports.iter().map(|export| {
-            let name = name_of_instance(&export.saved_symbol(), &declarations);
-            name.or_else(|| export.symbol.components.last().cloned())
-        });
-        if names.collect::<BTreeSet<_>>().len() != exports.len() {
-            return Err("two exports have one name".into());
-        }
         let libraries = stated_libraries(&declarations);
         let own = package_identity.components.first();
         if own.is_some_and(|module| libraries.contains_key(module)) {
@@ -1419,17 +1407,44 @@ impl Companion {
         })
     }
 
+    /// The full names of the classes that the instances of this library can be of: those it
+    /// states, and those of the libraries with which it was built. `env` has these already.
+    fn classes(&self, env: &ElabEnv) -> Vec<String> {
+        let stated = self.declarations.iter().filter_map(|(symbol, fact)| {
+            let path = symbol.components.get(1..)?;
+            matches!(fact, DeclaredFact::Class(_)).then(|| path.join("."))
+        });
+        let of_others = env.class_env.class_entries().filter(|class| {
+            let id = class.projection.type_id;
+            let library = env.module_state.library_names.get(&id);
+            let library = library.and_then(library_of);
+            library.is_some_and(|library| self.libraries.contains_key(library))
+        });
+        let of_others = of_others.map(|class| class.projection.owner_name.to_string());
+        stated.chain(of_others).collect()
+    }
+
     /// The name of `export` in the library `module`. The stable symbol is the package, then
     /// the module path or nothing, then the name of the declaration. An instance has the
     /// symbol of its class in front, which can be another module's.
-    fn name(&self, export: &CompanionExport, module: &str) -> Result<String, String> {
+    fn name(
+        &self,
+        export: &CompanionExport,
+        module: &str,
+        classes: &[String],
+    ) -> Result<String, String> {
         let symbol = &export.symbol;
         let refused = || format!("{symbol} is no declaration of {module}");
         let [package, path @ .., last] = &symbol.components[..] else {
             return Err(refused());
         };
         let saved = export.saved_symbol();
-        let of_instance = name_of_instance(&saved, &self.declarations);
+        let mut entries = self.declarations.iter();
+        let is_instance =
+            entries.any(|(of, fact)| *of == saved && matches!(fact, DeclaredFact::Instance(_)));
+        let classes = classes.iter().map(String::as_str);
+        let of_instance = is_instance.then(|| instance_name(&saved, classes));
+        let of_instance = of_instance.flatten();
         let is_own = match of_instance {
             Some(_) => {
                 let declaring = self.modules.get(&saved);
