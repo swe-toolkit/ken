@@ -1,7 +1,7 @@
 ---
 id: LANG-EFFECT-ROW-A-CLASS-HIDES-ITS-EFFECT
 title: "A function that says it is pure may call an effectful class field, if the class value comes out of a data type or the field is read by position"
-status: ready
+status: active
 owner: language
 size: S
 tier: T1

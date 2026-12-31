@@ -2,7 +2,7 @@
 id: LANG-NATIVE-DEPENDENT-MOTIVE-ERASED-PREMISE
 title: "native-build refuses a match whose result type carries an equation or proof about its index (E0075 unsupported_dependent_motive), so a function that recurses on an indexed value under a premise does not build. ken run accepts it"
 status: ready
-owner: language
+owner: foundation
 size: M
 tier: T1
 gate: architect
@@ -34,6 +34,10 @@ and print what `ken run` prints.
 - Allowing trailing `Eq` binders gets past the outer motive; the inner one is
   then refused. What comes after the inner one is not known.
 - The refusal does not need the premise to be used or passed on.
+- **2026-12-31, with the compiler of PARTLY-APPLIED:** the three programs are still
+  refused at `s`. `examples/factor` stops at `factor_fuel`, `tsort` at `fin_elements`
+  of `Data.Finite.Finite`, `sha256sum` at `padding_plan`, each with this message for
+  `Nat` (a compiler of the same day, `/workspaces/ken/tmp/stw-refused.NHY2/res`).
 
 If a fixed input is false on the landed base, stop and report the mismatch.
 
@@ -46,6 +50,8 @@ refusal, if any, after both are read. Then the repair.
 
 - **AC-1.** The three programs build natively and equal the interpreter. The
   sentinels go.
+- **AC-1b.** The three examples are built once each; the next first refusal of each
+  is quoted, or it builds.
 - **AC-2.** A motive whose branches differ in a type that is present at run
   time is still refused; name the row. CI is green.
 - **Mutation.** Reading the `Suc` branch's type for both branches reddens a

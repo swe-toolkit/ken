@@ -75,6 +75,10 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   answer. Its program and the
   known-tree twin have one row each with a child that faults and is read, and one
   with a child that faults and isn't.
+- **AC-2b.** A result that is a pair and is used whole is read from left to right
+  (`42` §3.3). The conformance case
+  `whole-pair-child-results-are-read-left-to-right` has no test yet: add one. Its
+  gap note says where native order can be seen, since the exit status cannot show it.
 - **AC-3.** The work of `opt_sum` and of `twice` over a tree 20 levels deep, one
   child at each level, stays linear in both lanes.
 - **Mutation.** The repair undone brings the refusal back on `opt_sum`. The result
