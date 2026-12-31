@@ -29,6 +29,9 @@ or of Linux. It contains the following ordinary Ken data:
 - The bytes accepted on standard output and on standard error, separately and
   in order, and the next outcomes of writing to each. Record if any
   undescribed operation was visited, even if it returned no useful value.
+  The streams are separate from the files: a write to one changes no file.
+  A host on which standard output is one of the files being read does not
+  agree with this model, and a theorem says nothing about that run.
 
 The two functions of the model are pure. Both use the **same input world** and
 request. The world passed to the continuation is the second function's
@@ -79,6 +82,13 @@ the same file. A theorem ranges over all admissible choices in the initial
 world, not only fixed-size chunks or complete writes. It may prove that an
 observation is independent of some choices; it must not assume this when the
 choice can affect the result, for example an error after a written prefix.
+
+Every value of `World` is admissible, so that a theorem needs no further
+premise about it: `says` brings a stored choice into the range that this
+section allows, for example a transfer size of zero or one beyond the
+octets that are left. The number of a successful acquisition is not live
+in the world in which it was asked for, so that two live resources of one
+kind never share a number.
 
 ## 3. The one-way description of an action
 
@@ -150,16 +160,23 @@ order. All counts and error payloads survive the description without loss.
 | `AskFreeze` buffer number, start (`Int`), length (`Int`), span origin number | `Result ResourceError Bytes` |
 | `AskMetadata` file number | `Result ResourceError FileMetadata` |
 | `AskClose` `ResourceKind`, resource number (bracket settlement) | `Result ResourceError Unit` |
-| `AskConsole` `ConsoleOp` (initially `Read` for input and `Write` for output and messages) | `console_resp op` for that operation |
+| `AskConsole` `ConsoleOp` | `console_resp op` for that operation |
 | `AskOther` | `Unit` |
 
-A described read progress is EOF or a span description plus count and
-remaining budget. It does not contain a `BufferSpan` or manufacture a
-`TransferCount` for the program. The successful freeze describes the bytes
+A described read progress is EOF, or a span description with the count and
+the remaining budget. The count is given by its predecessor
+(`transfer_count_predecessor`), so that a read of zero octets cannot be
+written down. The description does not contain a `BufferSpan` or manufacture
+a `TransferCount` for the program. The successful freeze describes the bytes
 in the returned span, not the entire buffer. The described open or
 allocation retains the error or the number of the returned resource. A
 close retains its complete error, if any. In particular `Closed` is not
 rewritten to success in a description; the bracket does its own settlement.
+
+Only `ConsoleOp.Read` and `ConsoleOp.Write` are described by `AskConsole`
+in this first set. `Flush` and `IsTerminal` are described by `AskOther`,
+as are all operations of the clock, of entropy and of `FS` that the table
+does not list.
 
 Console input and writes, a read-mode open, buffer allocation, one in-order
 read, freeze and bracket settlement account for the copying paths. `wc`
@@ -192,31 +209,41 @@ integer. `AskOther` is the explicit exception below.
 
 ### 3.4 Agreement has a witness
 
-The definition of agreement must admit a checked witness, not just an
-implication whose antecedent can never hold. With supplied real resources
-representing the numbers the model uses in successful replies, and proof
-that describing each representative yields that number, construct a host
-and prove agreement in an elaborator unit test. Supply typed answers for
-undescribed operations in that test; their description is `Unit` regardless
-of those answers. For a modeled error return the same typed error. For a
-successful open or allocation return the supplied representative, and for
-positive read progress use the supplied origin and the described bounds to
-supply a real span and count inside the test's private scope. Showing that
-each description returns the chosen model answer discharges agreement.
-This is a checked construction using input values, not a new trusted
-primitive, an axiom, or a public inverse to the description.
+Agreement must be shown to be satisfiable for **every** model, not only for
+one chosen in a test: the model that a tool's theorem uses is defined in the
+catalog, where the private operations cannot be named. An elaborator unit
+test therefore constructs a host and proves that it agrees, for every world
+type `w` and every `says : w → (q : HostRequest) → HostReply q`, from these
+inputs:
 
-Use a successful open, a buffer allocation, a positive short read, a freeze
-and settlement, not just a world in which every acquisition fails. The
-witness must cover every world and operation of the instantiated agreement
-claim, not just the selected execution. On the same input, changing the
-host's successful open to return a supplied handle with a **different**
-number makes that candidate's agreement proof fail. It need not make
-agreement impossible for a different host. Also exercise the short read
-with a count different from the effective length, so stating the latter as
-the returned count cannot appear to satisfy the read case. There is no
-claim that every arbitrary numbering function has representatives for all
-`Nat`, or that every function of the right reply type has an agreeing host.
+- `hold : (k : ResourceKind) → Nat → Resource k`, with a proof that
+  `number k (hold k n)` equals `n` for every `k` and `n`;
+- `other : HostAnswers a w`, which answers the undescribed operations.
+  Their description is `Unit` regardless of those answers.
+
+The host returns a modeled error as it is, `hold` of the number for a
+successful open or allocation, and for a positive read a span and a count
+built, inside the test's private scope, from the described origin, bounds
+and count. This is a checked construction from input values, not a new
+trusted primitive, an axiom, or a public inverse to the description. It
+covers every world and every operation.
+
+The construction is possible only if every value of `HostReply q` describes
+some actual answer. A reply type that can hold a value which no actual
+answer has, such as a positive read of zero octets, is wrong: a model that
+used the value would have no agreeing host, and every theorem about it
+would hold without saying anything.
+
+A host that returns, for a successful open, a held handle with a
+**different** number must fail the same proof. So must one that returns the
+effective length as the count of a read for which the model says a smaller
+one.
+
+The host stays in the test. No public definition of this package yields a
+`HostAnswers`, also not from `hold`: with one, a program could run
+`readNext` without the host and keep a `BufferSpan` for octets that nobody
+read. The inputs are premises; there is no claim that every numbering has
+a `hold`.
 
 ### 3.5 Undescribed operations are visible as such
 
