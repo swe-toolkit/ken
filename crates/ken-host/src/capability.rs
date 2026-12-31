@@ -149,6 +149,16 @@ pub enum FsHandle {
     Virtual(u64),
 }
 
+impl FsHandle {
+    /// The handle, if it is one on the real file system.
+    pub fn posix(&self) -> Option<RootedHandle> {
+        match self {
+            Self::Posix(handle) => Some(handle.clone()),
+            Self::Virtual(_) => None,
+        }
+    }
+}
+
 impl fmt::Debug for FsHandle {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -176,10 +186,24 @@ pub enum FsIdentity {
     Virtual(u64),
 }
 
+/// How a grant reads the names that a program gives (spec 38 §1.12.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FsNames {
+    /// From its root, which they cannot leave.
+    FromRoot,
+    /// As the system does: from `/`, or from the folder of the start. That is held
+    /// from the start, or says why it could not be. Only
+    /// `resolve_fs_root_spec_v1` makes this, for a declared root of `/`.
+    WholeSystem {
+        start: Result<FsHandle, crate::IoErrorIdentityV1>,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FsScope {
     pub rights: RightSet,
     pub root: FsHandle,
+    pub names: FsNames,
     pub lineage: Vec<FsIdentity>,
     pub symlink: SymlinkPolicy,
     pub empty: bool,
@@ -195,6 +219,7 @@ impl FsScope {
         Self {
             rights,
             root,
+            names: FsNames::FromRoot,
             lineage: vec![identity],
             symlink,
             empty: false,
@@ -212,6 +237,8 @@ impl FsScope {
         Self {
             rights,
             root,
+            // Also at `/`: a child does not leave its root.
+            names: FsNames::FromRoot,
             lineage,
             symlink,
             empty: self.empty,
@@ -355,6 +382,25 @@ impl Cap {
     }
     pub fn scope(&self) -> &FsScope {
         &self.scope
+    }
+    /// The capability at a directory that was opened under this one (spec 38
+    /// §1.14.3). Nothing else makes one capability from another at run time. It
+    /// belongs to the same mint, and each part is at most that of `self`: the
+    /// rights without `EXECUTE`, no link is followed, and no Net or resolver
+    /// grant.
+    pub(crate) fn at_directory(&self, root: FsHandle, identity: FsIdentity) -> Self {
+        Self {
+            authority: self.authority,
+            mint: Arc::clone(&self.mint),
+            scope: self.scope.child(
+                self.scope.rights.intersect(RightSet::ALL),
+                root,
+                identity,
+                SymlinkPolicy::NoFollow,
+            ),
+            net: NetScopeV1::default(),
+            resolver: None,
+        }
     }
 }
 

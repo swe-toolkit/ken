@@ -215,7 +215,10 @@ checking in order, all fail-closed:
    (create-new, create-directory, remove, rename, and `file_metadata` without
    that suffix) never follows the last component, so the policy does not apply
    to it. The walk is one function in `ken-host`, using `openat(O_NOFOLLOW)`
-   for each component;
+   for each component.
+   Amended 2026-12-30: under a declared root of `/` a name is read as the
+   system reads it (`38 §1.12.1`). There is nothing above `/` to escape to,
+   so `..` is asked of the kernel, and an absolute text starts at the root.
 5. success returns the directory-relative fd the driver performs the op on.
 
 **The check-and-use-share-the-fd property — the thing that actually makes it
@@ -368,6 +371,9 @@ runner/elaborator-side, there is no Ken-callable `attenuate`, and write stays
 `AFull`-gated and monomorphic. CLI grants and OS sandboxing remain out of scope
 — this ADR is about what the driver enforces on a *minted* cap, not how the
 operator grants one.
+
+Amended 2026-12-30: the directory bracket (62 §3.3) attenuates for its body.
+`attenuate` itself stays unbound.
 
 ## Consequences
 

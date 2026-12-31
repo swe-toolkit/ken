@@ -66,6 +66,7 @@ struct Collector<'a> {
     resource_id: GlobalId,
     ok_method: usize,
     nonblocking_id: Option<GlobalId>,
+    directory_grant_id: Option<GlobalId>,
     regions: BTreeMap<Vec<usize>, NormalizedBracketRegion>,
 }
 
@@ -103,6 +104,19 @@ impl<'a> Collector<'a> {
         }
     }
 
+    fn is_directory_grant(&self, ty: &Term) -> bool {
+        let (head, args) = term_application_spine_exact(ty);
+        matches!(head, Term::IndFormer { id, .. } | Term::Const { id, .. }
+            if Some(*id) == self.directory_grant_id)
+            && args.len() == 1
+    }
+
+    fn is_fs_handle(&self, ty: &Term) -> bool {
+        let (_, args) = term_application_spine_exact(ty);
+        self.is_resource_type(ty)
+            && matches!(args[0], Term::Constructor { id, .. } if *id == self.prelude.fs_handle_id)
+    }
+
     fn acquire<'t>(
         &self,
         term: &'t Term,
@@ -129,6 +143,7 @@ impl<'a> Collector<'a> {
             self.prelude.private_fs_open_id,
             self.prelude.private_fs_open_standard_stream_id,
             self.prelude.private_fs_open_directory_id,
+            self.prelude.private_fs_enter_directory_id,
             self.prelude.private_buffer_allocate_id,
             self.prelude.private_mapping_allocate_id,
             self.prelude.private_mapping_acquire_file_id,
@@ -169,6 +184,8 @@ impl<'a> Collector<'a> {
         let delivers_resource = |ty| {
             if op == self.prelude.px12_nonblocking_op_ids[0] {
                 self.outcome_resource(ty).is_some()
+            } else if op == self.prelude.private_fs_enter_directory_id {
+                self.is_directory_grant(ty)
             } else {
                 self.is_resource_type(ty)
             }
@@ -209,11 +226,12 @@ impl<'a> Collector<'a> {
         let result_ok = *fam == self.prelude.result_id
             && index == params.len() + 1 + self.ok_method
             && methods.len() > self.ok_method;
-        // The checked Nonblocking family declares Completed before WouldBlock.
-        let completed = Some(*fam) == self.nonblocking_id
-            && params.len() == 1
+        // The checked Nonblocking family declares Completed before WouldBlock. A
+        // directory grant has one constructor. Both hold the resource first.
+        let granted = Some(*fam) == self.directory_grant_id && methods.len() == 1;
+        let completed = params.len() == 1
             && index == 2
-            && methods.len() == 2;
+            && (granted || Some(*fam) == self.nonblocking_id && methods.len() == 2);
         if !result_ok && !completed {
             return Ok(None);
         }
@@ -231,16 +249,19 @@ impl<'a> Collector<'a> {
                 return Ok(None);
             };
             let (_, response_args) = term_application_spine_exact(acquire.response_ty);
-            (acquire_index, response_args[1])
+            (acquire_index, Some(response_args[1]))
         } else {
             let Some(outcome) = outcomes.iter().rev().find(|outcome| {
                 outcome.binder.path == scrut_binder.path && outcome.binder.ty == scrut_binder.ty
             }) else {
                 return Ok(None);
             };
-            let Some(resource) = self.outcome_resource(outcome.binder.ty) else {
-                return Err(self.invalid(path, "acquire outcome is not Nonblocking of Resource"));
-            };
+            // The type of a grant does not name its resource.
+            let resource = self.outcome_resource(outcome.binder.ty);
+            let is_grant = self.is_directory_grant(outcome.binder.ty);
+            if resource.is_some() == granted || granted != is_grant {
+                return Err(self.invalid(path, "acquire outcome does not hold a Resource"));
+            }
             (outcome.acquire_index, resource)
         };
         let Term::Lam(binder_ty, _) = child else {
@@ -250,7 +271,7 @@ impl<'a> Collector<'a> {
                 "acquire Ok method has no resource binder"
             }));
         };
-        if binder_ty.as_ref() != expected_ty {
+        if expected_ty.map_or(!self.is_fs_handle(binder_ty), |ty| binder_ty.as_ref() != ty) {
             return Err(self.invalid(path, if completed {
                 "acquire Completed binder differs from outcome Resource"
             } else {
@@ -259,7 +280,9 @@ impl<'a> Collector<'a> {
         }
         let mut binder_path = path.to_vec();
         binder_path.push(index);
-        if result_ok && self.outcome_resource(binder_ty).is_some() {
+        if result_ok
+            && (self.outcome_resource(binder_ty).is_some() || self.is_directory_grant(binder_ty))
+        {
             return Ok(Some(DeliveringArm::Outcome(PendingOutcome {
                 binder: Binder { path: binder_path, ty: binder_ty },
                 acquire_index,
@@ -433,6 +456,7 @@ pub(super) fn collect_normalized_bracket_regions(
     resource_id: GlobalId,
     ok_method: usize,
     nonblocking_id: Option<GlobalId>,
+    directory_grant_id: Option<GlobalId>,
 ) -> Result<Vec<NormalizedBracketRegion>, CompilerDriverError> {
     let mut collector = Collector {
         owner,
@@ -441,6 +465,7 @@ pub(super) fn collect_normalized_bracket_regions(
         resource_id,
         ok_method,
         nonblocking_id,
+        directory_grant_id,
         regions: BTreeMap::new(),
     };
     collector.visit(
@@ -618,6 +643,7 @@ mod tests {
             prelude.resource_id,
             1,
             None,
+            None,
         )
         .expect("both leaves have one Ok binder");
         assert_eq!(grouped.len(), 1);
@@ -630,6 +656,7 @@ mod tests {
             &symbols,
             prelude.resource_id,
             1,
+            None,
             None,
         )
         .expect("omitting the constructor yields no region");
@@ -709,7 +736,7 @@ mod tests {
                 ),
             );
             collect_normalized_bracket_regions(
-                &owner, &tree, &prelude, &symbols, prelude.resource_id, 1, Some(nonblocking),
+                &owner, &tree, &prelude, &symbols, prelude.resource_id, 1, Some(nonblocking), None,
             )
         };
         let rows = collect(0, ty.clone()).expect("acquired Completed resource pairs");
@@ -750,6 +777,7 @@ mod tests {
             &BTreeMap::new(),
             prelude.resource_id,
             1,
+            None,
             None,
         )
         .expect_err("private finalizer with two operands is not a valid region");

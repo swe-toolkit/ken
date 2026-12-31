@@ -2816,11 +2816,11 @@ boundary record, inserts a capability into an `ElabEnv`, or calls the raw I-3
 producer does not satisfy any gate.
 
 The I-4 §C RESHAPE keeps `readFile` authority-polymorphic and `writeFile`
-monomorphic at `AFull`. Both wrappers only consume the opaque capability minted
-from the parsed header. Ken source has no capability constructor,
-capability-producing `attenuate`, or callable `revoke`; the separate
-monotone-downward and revocation management actions remain runner/host-internal
-(`62 §3`/`§4`).
+monomorphic at `AFull`. Both wrappers consume opaque capabilities minted from
+the parsed header. Ken source has no public `Cap` constructor and no raw
+callable `attenuate` or `revoke`. The directory-bracket pair (`38 §1.14.3`)
+is the only source-visible producer of a scoped child, passed only to its body;
+the raw management actions remain runner/host-internal (`62 §3`/`§4`).
 
 ### surface/modules/program-capabilities-clause-carries-declared-authority
 
@@ -2995,26 +2995,33 @@ monotone-downward and revocation management actions remain runner/host-internal
   Accidentally making `writeFile` authority-polymorphic accepts the `APartial`
   arm; retaining the ruled monomorphic signature makes only `AFull` type-check.
 
-### surface/modules/no-ken-callable-capability-introduction
+### surface/modules/directory-bracket-is-the-only-scoped-capability-producer
 
-- spec: `38 §1.3.1`, `62 §2.2`/`§3`/`§4`, and the I-4 §C RESHAPE ruling
-- fixture: after §B registers `readFile` and `writeFile`, inspect the real Ken
-  source environment and separately attempt to resolve `attenuate` and `revoke`.
-  Enumerate the opaque `Cap` declaration's constructor surface rather than
-  guessing a constructor spelling.
-- expect: the two consuming wrappers are present; resolution fails with the
-  named `UnboundName { name = attenuate }` and
-  `UnboundName { name = revoke }` surface diagnostics; and `Cap` exposes no
-  constructor. No other Ken-callable global has a result headed by `Cap`. The
-  runner/host's internal mint, attenuation, and revocation management remain
-  outside this source environment.
-- gate: **RED UNTIL I-4 §B.** Before the positive wrappers land, absent
-  management names alone are vacuous. The gate is reachable only when the same
-  real environment contains both wrapper consumers while still exposing no
-  capability producer, constructor, attenuator, or revoker.
-- why: the positive-and-absence conjunction prevents green-vs-green. A build
-  that drops the wrappers or exposes either raw action or a differently named
-  capability producer fails the structural enumeration.
+- spec: `38 §1.3.1`/`§1.14.3`, `62 §2.2`/`§3.3`/`§4`, and the I-4 §C
+  RESHAPE ruling at exact draft Spec tip
+  `a2c234b0f21a67115eb68b49f4030c8ed9b7d25c`; Architect ruling
+  `evt_qw0xgqc6zagb`, Steward ruling `evt_32qez0e4jnt5c`.
+- fixture: inspect the real Ken source environment after the I-4 wrappers and
+  directory-bracket pair are admitted. Separately attempt to resolve the raw
+  management names `attenuate` and `revoke`. Enumerate the opaque `Cap`
+  constructor surface and every compiler-provided operation that introduces a
+  fresh `Cap`, including a `Cap` nested in a callback argument; do not classify
+  producers only by direct `Cap` return types. Ordinary `Cap` parameters and
+  user functions that pass an existing value are not producer operations.
+- expect: the I-4 consuming wrappers are present; resolution of `attenuate`
+  and `revoke` still fails with the named `UnboundName` surface diagnostics;
+  and `Cap` exposes no constructor. `withCapabilityAt` and
+  `withEntryCapabilityAt` are the only compiler-provided operations that
+  introduce a fresh `Cap`; each supplies a child only to its body, under the
+  bounds in `38 §1.14.3` and `62 §3.3`. No other operation introduces one.
+- gate: **RED UNTIL I-4 §B AND THE DIRECTORY BRACKET.** The same real
+  environment must contain both I-4 consumers and the two bracket operations
+  before absence of any other producer is non-vacuous. Raw management names,
+  public constructors, and every additional producer remain absent.
+- why: the positive consumers and bracket pair prevent green-vs-green; the
+  complete type-path enumeration permits only the two scoped producers. A
+  second or general producer, a public constructor, or a raw management wrapper
+  fails this structural boundary.
 
 ### surface/modules/admits-only-does-not-mint-capability
 
@@ -3151,7 +3158,7 @@ monotone-downward and revocation management actions remain runner/host-internal
   `readfile-is-authority-polymorphic`,
   `anone-readfile-is-typed-but-denied-at-operation`,
   `writefile-requires-afull-statically`,
-  `no-ken-callable-capability-introduction`,
+  `directory-bracket-is-the-only-scoped-capability-producer`,
   `admits-only-does-not-mint-capability`, and
   `capability-only-does-not-admit-instances` (parser / N4 / I-4 §B gates are
   labeled per assertion).
@@ -3269,12 +3276,13 @@ monotone-downward and revocation management actions remain runner/host-internal
   `CapabilityDenied` driver backstop. An `APartial` write instead fails the
   monomorphic `Cap AFull` type gate before execution. These three outcomes are
   distinct; a parse or loader error satisfies none.
-- **Capability introduction is runner-only.** The polymorphic read pair and
-  monomorphic write pair consume only header-derived `ProgramCaps` fields. The
-  adjacent surface-enumeration case requires those consumers to exist while
-  `attenuate`, `revoke`, and every `Cap` constructor/producer remain absent.
-  Semantic management in `62 §3`/`§4` stays at the runner/host boundary, never
-  re-exported to Ken.
+- **Capability introduction has bounded routes.** The I-4 read/write pair
+  consumes header-derived `ProgramCaps`; the directory-bracket pair is the only
+  source-visible operation that supplies a scoped child `Cap`. The adjacent
+  surface-enumeration case requires both routes to coexist while raw
+  `attenuate`/`revoke`, public `Cap` constructors, and every additional or
+  general producer remain absent. Raw semantic management in `62 §3`/`§4`
+  stays at the runner/host boundary, never re-exported to Ken.
 
 ## Subsumed / not-duplicated (one home per property)
 

@@ -22,6 +22,7 @@ struct FsWriteFileRequestV1 {
 struct FsAppendFileRequestV1 { uint64_t capability; struct SliceV1 path; struct SliceV1 bytes; };
 struct FsPathRequestV1 { uint64_t capability; struct SliceV1 path; };
 struct FsCreateDirectoryRequestV1 { uint64_t capability; struct SliceV1 path; uint64_t private; };
+struct FsEnterDirectoryRequestV1 { uint64_t capability; struct SliceV1 path; uint64_t entry; };
 struct FsRecursivePathRequestV1 { uint64_t capability; uint64_t recursive; struct SliceV1 path; };
 struct FsRenameRequestV1 { uint64_t capability; struct SliceV1 source; struct SliceV1 destination; };
 struct FileTimeWireV1 { uint64_t kind; uint64_t negative; uint64_t low; uint64_t high; };
@@ -172,6 +173,7 @@ int main(void) {
     FACT_SIZE(FsAppendFileRequestV1); FACT_ALIGN(FsAppendFileRequestV1); FACT_OFFSET(FsAppendFileRequestV1, capability); FACT_OFFSET(FsAppendFileRequestV1, path); FACT_OFFSET(FsAppendFileRequestV1, bytes);
     FACT_SIZE(FsPathRequestV1); FACT_ALIGN(FsPathRequestV1); FACT_OFFSET(FsPathRequestV1, capability); FACT_OFFSET(FsPathRequestV1, path);
     FACT_SIZE(FsCreateDirectoryRequestV1); FACT_ALIGN(FsCreateDirectoryRequestV1); FACT_OFFSET(FsCreateDirectoryRequestV1, capability); FACT_OFFSET(FsCreateDirectoryRequestV1, path); FACT_OFFSET(FsCreateDirectoryRequestV1, private);
+    FACT_SIZE(FsEnterDirectoryRequestV1); FACT_ALIGN(FsEnterDirectoryRequestV1); FACT_OFFSET(FsEnterDirectoryRequestV1, capability); FACT_OFFSET(FsEnterDirectoryRequestV1, path); FACT_OFFSET(FsEnterDirectoryRequestV1, entry);
     FACT_SIZE(FsRecursivePathRequestV1); FACT_ALIGN(FsRecursivePathRequestV1); FACT_OFFSET(FsRecursivePathRequestV1, capability); FACT_OFFSET(FsRecursivePathRequestV1, recursive); FACT_OFFSET(FsRecursivePathRequestV1, path);
     FACT_SIZE(FsRenameRequestV1); FACT_ALIGN(FsRenameRequestV1); FACT_OFFSET(FsRenameRequestV1, capability); FACT_OFFSET(FsRenameRequestV1, source); FACT_OFFSET(FsRenameRequestV1, destination);
     FACT_SIZE(FileTimeWireV1); FACT_ALIGN(FileTimeWireV1); FACT_OFFSET(FileTimeWireV1, kind); FACT_OFFSET(FileTimeWireV1, negative); FACT_OFFSET(FileTimeWireV1, low); FACT_OFFSET(FileTimeWireV1, high);

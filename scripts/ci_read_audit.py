@@ -564,7 +564,8 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None,
         try:
             for _, pending_group, seen, *_ in undischarged.values():
                 if groups.get(pid) == pending_group:
-                    seen.append((syscall, args))
+                    # Of another opaque entry, the thread that made it is what matters.
+                    seen.append((syscall, pid if syscall == "???" else args))
             if syscall == "exited":
                 reaped.add(pid)
             if syscall == "delivered" and (group := groups.get(pid)) is not None:
@@ -641,10 +642,13 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None,
                 # before it returns, the same kill exit_group makes. Discharge
                 # an entry only if this exec was already in flight at the
                 # entry, the entry's thread is reaped before the exec returns,
-                # and every group record between them is an exit reap.
-                for other, (_, entry_group, since, _, in_exec, *_) in list(undischarged.items()):
-                    if (entry_group == group and other != pid and pid in in_exec and other in reaped
-                            and all(seen == ("exited", "") for seen in since[:-1])):
+                # and every group record between them is an exit reap or an
+                # entry of another thread that this exec discharges too.
+                ended = {other: since[:-1] for other, (_, entry_group, since, _, in_exec, *_)
+                         in undischarged.items()
+                         if entry_group == group and other != pid and pid in in_exec and other in reaped}
+                for other, since in ended.items():
+                    if all(seen == ("exited", "") or (seen[0] == "???" and seen[1] in ended) for seen in since):
                         del undischarged[other]
                         discharged[other] = "exec"
             table = fd_tables.get(pid)

@@ -506,6 +506,10 @@ pub enum EvalVal {
     /// surface term ever synthesizes one. `authorizes` (below) fail-closes
     /// on any other `EvalVal` shape.
     Cap(capabilities::Cap),
+    /// The capability at a directory that a bracket holds open (spec 38 §1.14.3):
+    /// the token of that directory in the resource table, which alone holds the
+    /// grant. So a copy that is left after the bracket stands for nothing.
+    DirectoryCap(ken_host::ResourceTokenV1),
     /// Opaque generation-checked PX7 resource token. Ken may copy this value,
     /// but every use resolves it through the invocation-scoped resource table.
     ResourceToken(ken_host::ResourceTokenV1),
@@ -4647,6 +4651,17 @@ pub enum HostCreatePolicy {
     CreateNewPrivate,
 }
 
+impl From<HostCreatePolicy> for ken_host::CreatePolicyV1 {
+    fn from(policy: HostCreatePolicy) -> Self {
+        match policy {
+            HostCreatePolicy::CreateNew => Self::CreateNew,
+            HostCreatePolicy::CreateOrTruncate => Self::CreateOrTruncate,
+            HostCreatePolicy::CreateOrKeep => Self::CreateOrKeep,
+            HostCreatePolicy::CreateNewPrivate => Self::CreateNewPrivate,
+        }
+    }
+}
+
 /// Stable, platform-independent file-kind projection exposed to Ken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostFileKind {
@@ -5071,6 +5086,20 @@ fn refuses_held_link(op: FsOpKind, last: ken_host::LastLinkV1) -> bool {
     }
 }
 
+/// Refuse a held link on the held descriptor, so the entry checked is the entry
+/// changed.
+#[cfg(target_os = "linux")]
+fn refuse_held_link(
+    held: &RootedHandle,
+    last: ken_host::LastLinkV1,
+) -> Result<(), ResolveError> {
+    let held = ken_host::metadata(held).map_err(|error| ResolveError::Io(error.into_io_error()))?;
+    if held.kind == ken_host::FileKind::Symlink {
+        return Err(resolve_error(last.held_link_refusal()));
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 fn reopened(held: &RootedHandle) -> Result<Resolution<RootedHandle>, ResolveError> {
     ken_host::reopen_directory_v1(held)
@@ -5215,6 +5244,7 @@ impl PosixHost {
                 capabilities::FsScope {
                     rights,
                     root: capabilities::FsHandle::Posix(handle),
+                    names: capabilities::FsNames::FromRoot,
                     lineage,
                     symlink,
                     empty: false,
@@ -5433,16 +5463,13 @@ impl HostHandler for PosixHost {
         #[cfg(target_os = "linux")]
         {
             let writes_leaf = matches!(op, FsOpKind::Write | FsOpKind::Append);
-            let capabilities::FsHandle::Posix(root) = root else {
-                return Err(ResolveError::Denied(CapabilityDenied::ScopeEscape));
-            };
-            if target.components.is_empty() {
-                return root_resolution(root, op);
-            }
+            let from = target
+                .walk_from(root, capabilities::FsHandle::posix)
+                .map_err(resolve_error)?;
             let (parent, name, directory_leaf) = match ken_host::walk_scoped_v1(
                 &ken_host::HeldTreeV1,
-                root.clone(),
-                &target.components,
+                from,
+                &target.steps,
                 target.suffix,
                 last,
                 symlink,
@@ -5481,6 +5508,18 @@ impl HostHandler for PosixHost {
                         }
                         _ => reopened(&directory),
                     };
+                }
+                // A write or an append gets the entry as it is held, and opens it.
+                ken_host::ResolvedV1::Reached(entry) => {
+                    if refuses_held_link(op, last) {
+                        refuse_held_link(&entry, last)?;
+                    }
+                    if op != FsOpKind::Read {
+                        return Ok(Resolution::Existing(entry));
+                    }
+                    return ken_host::open_reached_v1(&entry)
+                        .map(Resolution::Existing)
+                        .map_err(|error| ResolveError::Io(error.into_io_error()));
                 }
             };
             if op.resolves_parent() {
@@ -5540,13 +5579,8 @@ impl HostHandler for PosixHost {
             let handle = openat_handle(&parent, &name, request)?;
             // The hold succeeds on a link that the walk left alone or that
             // appeared after it.
-            if refuses_held_link(op, last)
-                && ken_host::metadata(&handle)
-                    .map_err(|error| ResolveError::Io(error.into_io_error()))?
-                    .kind
-                    == ken_host::FileKind::Symlink
-            {
-                return Err(resolve_error(last.held_link_refusal()));
+            if refuses_held_link(op, last) {
+                refuse_held_link(&handle, last)?;
             }
             Ok(Resolution::Existing(handle))
         }
@@ -5577,10 +5611,8 @@ impl HostHandler for PosixHost {
     ) -> io::Result<()> {
         #[cfg(target_os = "linux")]
         {
-            // This host resolves every write to a parent and leaf, so only a
-            // held directory could arrive here.
-            let _ = (handle, policy, bytes);
-            Err(io::Error::from(io::ErrorKind::IsADirectory))
+            // This host resolves every other write to a parent and leaf.
+            Ok(ken_host::write_reached_v1(handle, policy.into(), bytes)?)
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -5633,10 +5665,8 @@ impl HostHandler for PosixHost {
     fn fs_append_at(&mut self, handle: &Self::Handle, bytes: &[u8]) -> io::Result<()> {
         #[cfg(target_os = "linux")]
         {
-            // This host resolves every append to a parent and leaf, so only a
-            // held directory could arrive here.
-            let _ = (handle, bytes);
-            Err(io::Error::from(io::ErrorKind::IsADirectory))
+            // This host resolves every other append to a parent and leaf.
+            Ok(ken_host::append_reached_v1(handle, bytes)?)
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -5654,7 +5684,7 @@ impl HostHandler for PosixHost {
         #[cfg(target_os = "linux")]
         {
             if names_fifo(parent, leaf)? {
-                return Err(ken_host::append_to_fifo_error_v1());
+                return Err(ken_host::fifo_has_no_offset_v1());
             }
             let handle = openat_handle(parent, leaf, HostOpenRequest::AppendOrCreate)?;
             Ok(ken_host::append(&handle, bytes)?)
@@ -6129,6 +6159,7 @@ impl CaptureHost {
             capabilities::FsScope {
                 rights,
                 root: capabilities::FsHandle::Virtual(node),
+                names: capabilities::FsNames::FromRoot,
                 lineage,
                 symlink,
                 empty: false,
@@ -6266,7 +6297,7 @@ impl ken_host::LinkTreeV1 for CaptureHost {
             // This model has no owners, so every link may be read and none is
             // another user's.
             Some(VirtualFsNode::Symlink(text)) => Some(ken_host::LinkV1 {
-                text: text.clone(),
+                text: Ok(text.clone()),
                 may_follow: true,
             }),
             Some(VirtualFsNode::File(_) | VirtualFsNode::Directory) | None => None,
@@ -6292,6 +6323,23 @@ impl ken_host::LinkTreeV1 for CaptureHost {
     fn own_entry(&self, directory: &VfsNodeId) -> Result<VfsNodeId, ken_host::FileErrorCauseV1> {
         // Permission bits do not restrict this model.
         Ok(*directory)
+    }
+
+    fn parent(&self, directory: &VfsNodeId) -> Result<VfsNodeId, ken_host::FileErrorCauseV1> {
+        Ok(self.fs_parents.get(directory).map_or(*directory, |(parent, _)| *parent))
+    }
+
+    fn on_proc(&self, _directory: &VfsNodeId) -> Result<bool, ken_host::FileErrorCauseV1> {
+        Ok(false)
+    }
+
+    fn follow(
+        &self,
+        _directory: &VfsNodeId,
+        _name: &[u8],
+        _directory_leaf: bool,
+    ) -> Result<VfsNodeId, ken_host::FileErrorCauseV1> {
+        Err(ken_host::FileErrorCauseV1::Io(ken_host::IoErrorIdentityV1::Unsupported))
     }
 }
 
@@ -6432,13 +6480,16 @@ impl HostHandler for CaptureHost {
     ) -> Result<Resolution<Self::Handle>, ResolveError> {
         self.fs_resolve_count += 1;
         let writes_leaf = matches!(op, FsOpKind::Write | FsOpKind::Append);
-        let capabilities::FsHandle::Virtual(root) = root else {
-            return Err(ResolveError::Denied(CapabilityDenied::ScopeEscape));
-        };
+        let from = target
+            .walk_from(root, |handle| match handle {
+                capabilities::FsHandle::Virtual(node) => Some(*node),
+                capabilities::FsHandle::Posix(_) => None,
+            })
+            .map_err(resolve_error)?;
         let (parent, name, directory_leaf) = match ken_host::walk_scoped_v1(
             &*self,
-            *root,
-            &target.components,
+            from,
+            &target.steps,
             target.suffix,
             last,
             symlink,
@@ -6463,7 +6514,8 @@ impl HostHandler for CaptureHost {
             {
                 return Err(ResolveError::Io(io::ErrorKind::InvalidInput.into()));
             }
-            ken_host::ResolvedV1::Held { directory, .. } => {
+            ken_host::ResolvedV1::Held { directory, .. }
+            | ken_host::ResolvedV1::Reached(directory) => {
                 return Ok(Resolution::Existing(directory));
             }
         };
@@ -6937,6 +6989,8 @@ pub struct FSIds {
     pub create_hard_link_id: GlobalId,
     pub private_fs_open_id: GlobalId,
     pub private_fs_open_directory_id: GlobalId,
+    pub private_fs_enter_directory_id: GlobalId,
+    pub private_directory_grant_id: GlobalId,
     pub private_fs_read_directory_batch_id: GlobalId,
     pub private_fs_set_length_id: GlobalId,
     pub private_fs_sync_id: GlobalId,
@@ -7092,6 +7146,8 @@ impl FSIds {
             create_hard_link_id: roles.op_fs_create_hard_link,
             private_fs_open_id: prelude.private_fs_open_id,
             private_fs_open_directory_id: prelude.private_fs_open_directory_id,
+            private_fs_enter_directory_id: prelude.private_fs_enter_directory_id,
+            private_directory_grant_id: prelude.private_directory_grant_id,
             private_fs_read_directory_batch_id: prelude.private_fs_read_directory_batch_id,
             private_fs_set_length_id: prelude.private_fs_set_length_id,
             private_fs_sync_id: prelude.private_fs_sync_id,
@@ -7258,54 +7314,8 @@ pub fn check_fs_capability<'a>(
 
 pub use ken_host::LeafSuffixV1 as FsLeafSuffix;
 
-/// A scoped path target split into its named components.
-///
-/// An empty or `.` component names no entry and is not a component, but a
-/// target that ENDS in one (`x/`, `x/.`) requires its leaf to be a
-/// directory, as POSIX path resolution requires of a trailing slash.
-/// `suffix` carries which ending it was to the leaf's open or probe and to
-/// the entry operations, so no consumer re-reads the spelling.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct FsTarget {
-    pub components: Vec<Vec<u8>>,
-    pub suffix: FsLeafSuffix,
-}
-
-impl FsTarget {
-    /// Whether the spelling requires the leaf to be a directory.
-    pub fn directory_leaf(&self) -> bool {
-        self.suffix != FsLeafSuffix::None
-    }
-}
-
-pub fn fs_target_components(path: &[u8]) -> Result<FsTarget, CapabilityDenied> {
-    if path.starts_with(b"/") {
-        return Err(CapabilityDenied::ScopeEscape);
-    }
-    let mut components = Vec::new();
-    let mut suffix = FsLeafSuffix::None;
-    for component in path.split(|byte| *byte == b'/') {
-        if component.is_empty() {
-            if suffix == FsLeafSuffix::None {
-                suffix = FsLeafSuffix::Slash;
-            }
-            continue;
-        }
-        if component == b"." {
-            suffix = FsLeafSuffix::Dot;
-            continue;
-        }
-        if component == b".." {
-            return Err(CapabilityDenied::ScopeEscape);
-        }
-        if component.contains(&0) {
-            return Err(CapabilityDenied::ScopeEscape);
-        }
-        suffix = FsLeafSuffix::None;
-        components.push(component.to_vec());
-    }
-    Ok(FsTarget { components, suffix })
-}
+/// An operand of a path operation, split as the grant reads names.
+pub use ken_host::OperandV1 as FsTarget;
 
 /// Map a `std::io::ErrorKind` to Ken's in-language `IOError` sum (D2, D5:
 /// failure surfaces as a total `Result`, never a panic).
@@ -7566,17 +7576,9 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
         path: &[u8],
         request: ken_host::OpenRequest,
     ) -> Result<ken_host::ResourceHandleV1, ken_host::FileErrorCauseV1> {
-        let target = fs_target_components(path)
-            .map_err(|error| ken_host::FileErrorCauseV1::Capability(map_denial_v1(error)))?;
         let scope = grant.capability.scope();
-        let capabilities::FsHandle::Posix(root) = &scope.root else {
-            return Err(ken_host::FileErrorCauseV1::Capability(
-                ken_host::CapabilityDeniedV1::ScopeEscape,
-            ));
-        };
-        if target.components.is_empty() {
-            return Self::open_root_resource(root, request);
-        }
+        let target = FsTarget::split(&scope.names, path)?;
+        let from = target.walk_from(&scope.root, capabilities::FsHandle::posix)?;
         let last = match request {
             ken_host::OpenRequest::CreateNew | ken_host::OpenRequest::CreateNewPrivate => {
                 ken_host::LastLinkV1::Entry
@@ -7586,8 +7588,8 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
         };
         let (parent, leaf, directory_leaf) = match ken_host::walk_scoped_v1(
             &ken_host::HeldTreeV1,
-            root.clone(),
-            &target.components,
+            from,
+            &target.steps,
             target.suffix,
             last,
             scope.symlink,
@@ -7605,6 +7607,10 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
                 directory,
                 is_root: false,
             } => return Self::open_held_resource(&directory, request),
+            ken_host::ResolvedV1::Reached(entry) => {
+                return ken_host::open_held_resource_v1(&entry, request)
+                    .map_err(|error| host_error_v1(error.into_io_error()));
+            }
         };
         #[cfg(test)]
         if let Some(change) = AFTER_WALK.with(|slot| slot.borrow_mut().take()) {
@@ -7704,8 +7710,7 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
         op: FsOpKind,
         last: ken_host::LastLinkV1,
     ) -> Result<Resolution<H::Handle>, ken_host::FileErrorCauseV1> {
-        let target = fs_target_components(path)
-            .map_err(|error| ken_host::FileErrorCauseV1::Capability(map_denial_v1(error)))?;
+        let target = FsTarget::split(&grant.capability.scope().names, path)?;
         self.resolve_target(grant, &target, op, last)
     }
 
@@ -7717,8 +7722,7 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
         path: &[u8],
         op: FsOpKind,
     ) -> Result<(H::Handle, Vec<u8>, bool), ken_host::FileErrorCauseV1> {
-        let target = fs_target_components(path)
-            .map_err(|error| ken_host::FileErrorCauseV1::Capability(map_denial_v1(error)))?;
+        let target = FsTarget::split(&grant.capability.scope().names, path)?;
         match self.resolve_target(grant, &target, op, ken_host::LastLinkV1::Entry)? {
             Resolution::Parent(parent, leaf) => Ok((parent, leaf, target.directory_leaf())),
             Resolution::Existing(_) => Err(ken_host::FileErrorCauseV1::Io(
@@ -7734,20 +7738,23 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
         op: FsOpKind,
         last: ken_host::LastLinkV1,
     ) -> Result<Resolution<H::Handle>, ken_host::FileErrorCauseV1> {
-        // A final `.` names the leaf's self entry, which no operation that
-        // creates, removes or moves an entry can act on: `InvalidInput`,
-        // before the handler is called. `x/` still names the entry `x`.
-        if target.suffix == FsLeafSuffix::Dot
-            && matches!(
-                op,
-                FsOpKind::CreateDirectory
-                    | FsOpKind::CreateSymbolicLink
-                    | FsOpKind::CreateHardLink
-                    | FsOpKind::RemoveDirectory
-                    | FsOpKind::RenameSource
-                    | FsOpKind::RenameDestination
-            )
-        {
+        // An operation that creates, removes or moves an entry has nothing to act on
+        // if the path names none (`/`, `x/..`): `InvalidInput`, before the handler
+        // is called. A final `.` names the leaf's self entry, which only the removal
+        // of a file goes on to ask about. `x/` still names the entry `x`.
+        let refused = match op {
+            FsOpKind::CreateDirectory
+            | FsOpKind::CreateSymbolicLink
+            | FsOpKind::CreateHardLink
+            | FsOpKind::RemoveDirectory
+            | FsOpKind::RenameSource
+            | FsOpKind::RenameDestination => {
+                target.names_no_entry() || target.suffix == FsLeafSuffix::Dot
+            }
+            FsOpKind::RemoveFile => target.names_no_entry(),
+            _ => false,
+        };
+        if refused {
             return Err(ken_host::FileErrorCauseV1::Io(
                 ken_host::IoErrorIdentityV1::InvalidInput,
             ));
@@ -8100,10 +8107,7 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
         source: &[u8],
         destination: &[u8],
     ) -> Result<(), ken_host::FileErrorCauseV1> {
-        let split = |path| {
-            fs_target_components(path)
-                .map_err(|error| ken_host::FileErrorCauseV1::Capability(map_denial_v1(error)))
-        };
+        let split = |path| FsTarget::split(&grant.capability.scope().names, path);
         // Both sides resolve first, in the base order (source split and
         // walk, then destination split and walk), as POSIX rename does; the
         // walks probe neither leaf, and a side ending in a final `.` refuses
@@ -8283,6 +8287,15 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
         path: &[u8],
     ) -> Result<ken_host::ResourceHandleV1, ken_host::FileErrorCauseV1> {
         self.open_resource_at(grant, path, ken_host::OpenRequest::ReadDirectory)
+    }
+
+    fn fs_enter_directory(
+        &mut self,
+        grant: &ken_host::CapabilityGrantV1,
+        path: &[u8],
+        entry: bool,
+    ) -> Result<(ken_host::FsHandle, ken_host::FsIdentity), ken_host::FileErrorCauseV1> {
+        ken_host::enter_directory_v1(grant, path, entry)
     }
 
     fn resource_map_anonymous(
@@ -8786,6 +8799,18 @@ fn fs_dispatch<H: HostHandler>(
         (
             ken_host::HostOpV1::FsOpenDirectory,
             ken_host::CanonicalRequestV1::FsOpenDirectory { path: bytes_at(2)? },
+            fs.op_read_directory_id,
+        )
+    } else if op_id == fs.private_fs_enter_directory_id {
+        let Some(entry) = args.get(3).and_then(|value| decode_bool(value, ids)) else {
+            return Some(Err(()));
+        };
+        (
+            ken_host::HostOpV1::FsEnterDirectory,
+            ken_host::CanonicalRequestV1::FsEnterDirectory {
+                path: bytes_at(2)?,
+                entry,
+            },
             fs.op_read_directory_id,
         )
     } else if op_id == fs.private_fs_read_directory_batch_id {
@@ -9632,6 +9657,9 @@ fn fs_dispatch<H: HostHandler>(
                     revocation,
                 ),
             )),
+            Some(EvalVal::DirectoryCap(directory)) => {
+                Some(ken_host::CapabilityTokenV1::of_directory(*directory))
+            }
             _ => None,
         }
     };
@@ -10073,6 +10101,20 @@ fn reify_host_reply_v1(
         }
         ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::DirectoryEnd) => {
             make_ctor(fs.directory_end_id, vec![], store)
+        }
+        Outcome::Success(Reply::ResourceAcquired { .. })
+            if matches!(request, Request::FsEnterDirectory { .. }) =>
+        {
+            let token = resource_token.ok_or(())?;
+            let family = globals.constructor(fs.private_directory_grant_id).ok_or(())?.0.id;
+            let mut fields = type_value_slots(
+                reply_slots.and_then(|slots| slots.get(1)).ok_or(())?,
+                family,
+                globals,
+            )
+            .ok_or(())?;
+            fields.extend([EvalVal::ResourceToken(token), EvalVal::DirectoryCap(token)]);
+            make_ctor(fs.private_directory_grant_id, fields, store)
         }
         ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::ResourceAcquired {
             ..
@@ -11086,7 +11128,7 @@ mod px0_target_classification_tests {
         ));
         match host.fs_resolve(
             &capabilities::FsHandle::Virtual(0),
-            &FsTarget::default(),
+            &FsTarget::split(&capabilities::FsNames::FromRoot, b".").unwrap(),
             FsOpKind::Read,
             ken_host::LastLinkV1::Open,
             capabilities::SymlinkPolicy::NoFollow,
@@ -11424,6 +11466,8 @@ mod px5b_effect_observation_tests {
             create_hard_link_id: id(),
             private_fs_open_id: id(),
             private_fs_open_directory_id: id(),
+            private_fs_enter_directory_id: id(),
+            private_directory_grant_id: id(),
             private_fs_read_directory_batch_id: id(),
             private_fs_set_length_id: id(),
             private_fs_sync_id: id(),

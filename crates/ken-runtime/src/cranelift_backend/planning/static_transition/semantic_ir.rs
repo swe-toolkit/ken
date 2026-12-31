@@ -216,6 +216,8 @@ pub(in crate::cranelift_backend) enum SynthesizedFixedConstructorRole {
     GroupAccount,
     /// The operation that changes an owner appends after every earlier role.
     FileOperationChangeOwner,
+    /// The answer of the directory bracket appends after every earlier role.
+    PrivateDirectoryGrant,
 }
 
 pub(super) const RESOURCE_KIND_POPULATION:
@@ -358,6 +360,7 @@ impl SynthesizedFixedConstructorRole {
         Self::UserAccount,
         Self::GroupAccount,
         Self::FileOperationChangeOwner,
+        Self::PrivateDirectoryGrant,
     ];
 
     fn spelling<'a>(self, symbols: &'a crate::NativeProcessSymbols) -> &'a str {
@@ -472,6 +475,7 @@ impl SynthesizedFixedConstructorRole {
             Self::UserAccount => &symbols.user_account,
             Self::GroupAccount => &symbols.group_account,
             Self::FileOperationChangeOwner => &symbols.file_operation_change_owner,
+            Self::PrivateDirectoryGrant => &symbols.private_directory_grant,
         }
     }
 }
@@ -1093,6 +1097,7 @@ pub(super) fn build_synthesized_constructor_inventory(
         SynthesizedFixedConstructorRole::UserAccount,
         SynthesizedFixedConstructorRole::GroupAccount,
         SynthesizedFixedConstructorRole::FileOperationChangeOwner,
+        SynthesizedFixedConstructorRole::PrivateDirectoryGrant,
     ];
 
     let mut identities = BTreeMap::new();

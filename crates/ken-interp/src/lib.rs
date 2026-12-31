@@ -12,7 +12,7 @@ pub mod proof_erasure_checker;
 
 pub use eval::{
     apply, bool_value, check_fs_capability, decimal_value, drive_h, drive_h_instrumented, eval,
-    fs_target_components, run_io, run_io_effect_observation, with_program_scope, CapabilityDenied,
+    run_io, run_io_effect_observation, with_program_scope, CapabilityDenied,
     CaptureHost, ClockIds, ClockTrace, ConsoleIds, ConsoleStream, ConsoleTrace, CoproductIds, Env,
     EvalStore, EvalVal, FSIds, Fields, FsLeafSuffix, FsOpKind, FsTarget, FsTrace, HostCreatePolicy,
     HostFileKind, HostFileMetadata, HostHandler, HostRead, ITreeIds, PairPart, PosixHost,

@@ -1,6 +1,7 @@
-//! The one walk from a grant's root to the entry a path names (ADR 0017 §4
-//! step 4). The native lane, both interpreter opens and the interpreter's
-//! in-memory host run this loop, so a path cannot mean two things.
+//! The one reading of an operand and the one walk to the entry that it names
+//! (ADR 0017 §4 step 4; spec 38 §1.12 and §1.12.1). The native lane, both
+//! interpreter opens and the interpreter's in-memory host run this loop, so a path
+//! cannot mean two things.
 //!
 //! The walk never opens the entry itself. It returns the directory that holds
 //! the entry and the entry's name, and the caller opens that one name with
@@ -10,8 +11,8 @@
 use std::collections::VecDeque;
 
 use crate::{
-    CapabilityDeniedV1, FileErrorCauseV1, IoErrorIdentityV1, OpenRequest, PathComponent,
-    RootedHandle, SymlinkPolicy,
+    CapabilityDeniedV1, FileErrorCauseV1, FsHandle, FsNames, IoErrorIdentityV1, OpenRequest,
+    PathComponent, RootedHandle, SymlinkPolicy,
 };
 
 /// The most links one path may lead through, as on Linux.
@@ -37,6 +38,120 @@ pub enum LeafSuffixV1 {
     None,
     Slash,
     Dot,
+}
+
+/// One step of a path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StepV1 {
+    Name(Vec<u8>),
+    /// A `..`.
+    Up,
+}
+
+/// Where the walk of an operand begins, and what bounds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WalkFromV1<D> {
+    /// At the grant's root, which the walk does not leave.
+    Root(D),
+    /// At `start`, with the names of the whole system. An absolute text of a
+    /// link leads to `root`.
+    System { root: D, start: D },
+}
+
+/// The folder in which an operand's first step is looked up.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum BeginV1 {
+    /// The grant's root, which the operand cannot leave.
+    Root,
+    /// `/`, by an absolute operand under `FsNames::WholeSystem`.
+    SystemRoot,
+    /// The folder of the start, or why it could not be held. Only the walk
+    /// needs it, so what the spelling alone refuses comes first.
+    StartFolder(Result<FsHandle, IoErrorIdentityV1>),
+}
+
+/// An operand of a path operation, split into its steps.
+///
+/// An empty or `.` component names no entry and is no step, but how the operand
+/// ends is kept in `suffix`, so nothing reads the spelling a second time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OperandV1 {
+    begin: BeginV1,
+    pub steps: Vec<StepV1>,
+    pub suffix: LeafSuffixV1,
+}
+
+impl OperandV1 {
+    /// Read `path` as `names` says. A name that only the whole system has, and a
+    /// zero byte, are refused here.
+    pub fn split(names: &FsNames, path: &[u8]) -> Result<Self, FileErrorCauseV1> {
+        let escape = || FileErrorCauseV1::Capability(CapabilityDeniedV1::ScopeEscape);
+        let absolute = path.starts_with(b"/");
+        let begin = match names {
+            _ if path.contains(&0) => return Err(escape()),
+            FsNames::FromRoot if absolute => return Err(escape()),
+            FsNames::FromRoot => BeginV1::Root,
+            FsNames::WholeSystem { .. } if absolute => BeginV1::SystemRoot,
+            FsNames::WholeSystem { start } => BeginV1::StartFolder(start.clone()),
+        };
+        let mut steps = Vec::new();
+        let mut suffix = LeafSuffixV1::None;
+        for component in path.split(|byte| *byte == b'/') {
+            match component {
+                b"" if suffix == LeafSuffixV1::None => suffix = LeafSuffixV1::Slash,
+                b"" => {}
+                b"." => suffix = LeafSuffixV1::Dot,
+                b".." if begin == BeginV1::Root => return Err(escape()),
+                b".." => {
+                    suffix = LeafSuffixV1::None;
+                    steps.push(StepV1::Up);
+                }
+                name => {
+                    suffix = LeafSuffixV1::None;
+                    steps.push(StepV1::Name(name.to_vec()));
+                }
+            }
+        }
+        // The empty operand is `.`.
+        if path.is_empty() {
+            suffix = LeafSuffixV1::Dot;
+        }
+        Ok(Self { begin, steps, suffix })
+    }
+
+    /// Whether the spelling asks for a directory.
+    pub fn directory_leaf(&self) -> bool {
+        self.suffix != LeafSuffixV1::None
+    }
+
+    /// Whether no entry's name ends the path, as in `/`, `.` and `x/..`. Such a
+    /// path has nothing in a directory to make, remove, rename or link.
+    pub fn names_no_entry(&self) -> bool {
+        !matches!(self.steps.last(), Some(StepV1::Name(_)))
+    }
+
+    /// Where the walk begins in a grant with `root`. `held` gives a handle in the
+    /// terms of the tree that is walked, or `None` for one of another tree.
+    pub fn walk_from<D>(
+        &self,
+        root: &FsHandle,
+        held: impl Fn(&FsHandle) -> Option<D>,
+    ) -> Result<WalkFromV1<D>, FileErrorCauseV1> {
+        let held = |handle: &FsHandle| {
+            held(handle).ok_or(FileErrorCauseV1::Capability(CapabilityDeniedV1::ScopeEscape))
+        };
+        let root_folder = held(root)?;
+        let start = match &self.begin {
+            BeginV1::Root => return Ok(WalkFromV1::Root(root_folder)),
+            BeginV1::SystemRoot => root,
+            BeginV1::StartFolder(Ok(start)) => start,
+            BeginV1::StartFolder(Err(error)) => return Err(FileErrorCauseV1::Io(*error)),
+        };
+        Ok(WalkFromV1::System {
+            root: root_folder,
+            start: held(start)?,
+        })
+    }
 }
 
 /// What an operation does when the last component it names is a link. The
@@ -104,12 +219,14 @@ impl LastLinkV1 {
 /// A symbolic link as the walk sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkV1 {
-    pub text: Vec<u8>,
+    /// Its text, or why that could not be read, which is the answer of a walk that
+    /// needs it.
+    pub text: Result<Vec<u8>, FileErrorCauseV1>,
     /// `may_follow_link_v1` for this link where it stands.
     pub may_follow: bool,
 }
 
-/// The three things the walk asks of a file system.
+/// What the walk asks of a file system.
 pub trait LinkTreeV1 {
     type Dir: Clone;
 
@@ -129,6 +246,24 @@ pub trait LinkTreeV1 {
     /// follows nothing and needs the right to search the directory, as a `..`
     /// that is looked up there does.
     fn own_entry(&self, directory: &Self::Dir) -> Result<Self::Dir, FileErrorCauseV1>;
+
+    /// Look up `..` in `directory`, as the kernel does: `/` is its own parent. Only
+    /// a walk with the names of the whole system asks.
+    fn parent(&self, directory: &Self::Dir) -> Result<Self::Dir, FileErrorCauseV1>;
+
+    /// Whether `directory` is on the proc file system, where the text of a link
+    /// does not say where the link leads: a pipe's is `pipe:[1234]`. Only a walk
+    /// with the names of the whole system asks.
+    fn on_proc(&self, directory: &Self::Dir) -> Result<bool, FileErrorCauseV1>;
+
+    /// Hold what the link `name` in `directory` leads to, by having the kernel
+    /// follow it. It has to be a directory if `directory_leaf` is set.
+    fn follow(
+        &self,
+        directory: &Self::Dir,
+        name: &[u8],
+        directory_leaf: bool,
+    ) -> Result<Self::Dir, FileErrorCauseV1>;
 }
 
 /// Where a path ends.
@@ -143,14 +278,12 @@ pub enum ResolvedV1<D> {
     },
     /// The path ended at a directory that the walk holds: one that a followed
     /// link led back to, or `x` for a path that ends in `x/.`. The root
-    /// answers as the operand `.` does.
+    /// answers as the operand `.` does. With the names of the whole system, `/` is
+    /// a directory like every other, and `is_root` is never set.
     Held { directory: D, is_root: bool },
-}
-
-enum Step {
-    Name(Vec<u8>),
-    /// A `..` in a link's text. One in the operand never reaches the walk.
-    Up,
+    /// The entry that a last link on the proc file system led to, held. It may be
+    /// of any kind and may have no name.
+    Reached(D),
 }
 
 /// The directories entered from the root down to where the walk stands: the
@@ -203,40 +336,125 @@ impl<D: Clone> EnteredV1<D> {
     }
 }
 
-/// Walk `components` from `root`. The caller has split the operand: no
-/// component is empty, `.` or `..`, and `suffix` says how the operand ended.
+/// Where the walk stands.
+enum PlaceV1<D> {
+    /// Below the grant's root.
+    Scoped(EnteredV1<D>),
+    /// Anywhere in the system. The way there is not kept, because the kernel is
+    /// asked for the way back.
+    System { root: D, here: D },
+}
+
+impl<D: Clone> PlaceV1<D> {
+    fn new(from: WalkFromV1<D>, policy: SymlinkPolicy) -> Self {
+        match from {
+            WalkFromV1::System { root, start } => Self::System { root, here: start },
+            WalkFromV1::Root(root) => Self::Scoped(EnteredV1 {
+                root,
+                names: Vec::new(),
+                open: VecDeque::new(),
+                // Only a link's text can hold a `..`.
+                most_open: match policy {
+                    SymlinkPolicy::NoFollow => 1,
+                    SymlinkPolicy::FollowWithinScope => OPEN_DIRECTORIES,
+                },
+            }),
+        }
+    }
+
+    fn here<T: LinkTreeV1<Dir = D>>(&mut self, tree: &T) -> Result<D, FileErrorCauseV1> {
+        match self {
+            Self::Scoped(entered) => entered.here(tree),
+            Self::System { here, .. } => Ok(here.clone()),
+        }
+    }
+
+    fn enter(&mut self, name: Vec<u8>, directory: D) {
+        match self {
+            Self::Scoped(entered) => entered.push(name, directory),
+            Self::System { here, .. } => *here = directory,
+        }
+    }
+
+    fn up<T: LinkTreeV1<Dir = D>>(&mut self, tree: &T) -> Result<(), FileErrorCauseV1> {
+        match self {
+            Self::Scoped(entered) => {
+                if !entered.up(tree)? {
+                    return Err(FileErrorCauseV1::Capability(CapabilityDeniedV1::ScopeEscape));
+                }
+            }
+            Self::System { here, .. } => *here = tree.parent(here)?,
+        }
+        Ok(())
+    }
+
+    /// Go to `/`, for an absolute text of a link.
+    fn to_root(&mut self) -> Result<(), FileErrorCauseV1> {
+        match self {
+            Self::Scoped(_) => Err(FileErrorCauseV1::Capability(CapabilityDeniedV1::ScopeEscape)),
+            Self::System { root, here } => {
+                *here = root.clone();
+                Ok(())
+            }
+        }
+    }
+
+    /// Whether the kernel follows a link in `parent`, instead of the walk.
+    fn kernel_follows<T: LinkTreeV1<Dir = D>>(
+        &self,
+        tree: &T,
+        parent: &D,
+    ) -> Result<bool, FileErrorCauseV1> {
+        match self {
+            Self::Scoped(_) => Ok(false),
+            Self::System { .. } => tree.on_proc(parent),
+        }
+    }
+
+    /// The end of a path whose last step was no name.
+    fn held<T: LinkTreeV1<Dir = D>>(
+        mut self,
+        tree: &T,
+        suffix: LeafSuffixV1,
+    ) -> Result<ResolvedV1<D>, FileErrorCauseV1> {
+        let directory = self.here(tree)?;
+        Ok(match self {
+            // A folder below the root was searched on the way, and the root itself
+            // is held: a last `/.` finds nothing new.
+            Self::Scoped(entered) => ResolvedV1::Held {
+                directory,
+                is_root: entered.names.is_empty(),
+            },
+            Self::System { .. } => ResolvedV1::Held {
+                directory: match suffix {
+                    LeafSuffixV1::Dot => tree.own_entry(&directory)?,
+                    LeafSuffixV1::None | LeafSuffixV1::Slash => directory,
+                },
+                is_root: false,
+            },
+        })
+    }
+}
+
+/// Walk `steps` as `from` says. `suffix` says how the operand ended.
 pub fn walk_scoped_v1<T: LinkTreeV1>(
     tree: &T,
-    root: T::Dir,
-    components: &[impl AsRef<[u8]>],
+    from: WalkFromV1<T::Dir>,
+    steps: &[StepV1],
     mut suffix: LeafSuffixV1,
     last: LastLinkV1,
     policy: SymlinkPolicy,
 ) -> Result<ResolvedV1<T::Dir>, FileErrorCauseV1> {
     let denied = |denial| Err(FileErrorCauseV1::Capability(denial));
-    let mut entered = EnteredV1 {
-        root,
-        names: Vec::new(),
-        open: VecDeque::new(),
-        // Only a link's text can hold a `..`.
-        most_open: match policy {
-            SymlinkPolicy::NoFollow => 1,
-            SymlinkPolicy::FollowWithinScope => OPEN_DIRECTORIES,
-        },
-    };
-    let mut steps: VecDeque<Step> = components
-        .iter()
-        .map(|component| Step::Name(component.as_ref().to_vec()))
-        .collect();
+    let mut place = PlaceV1::new(from, policy);
+    let mut steps: VecDeque<StepV1> = steps.iter().cloned().collect();
     let mut links = 0;
     while let Some(step) = steps.pop_front() {
-        let Step::Name(name) = step else {
-            if !entered.up(tree)? {
-                return denied(CapabilityDeniedV1::ScopeEscape);
-            }
+        let StepV1::Name(name) = step else {
+            place.up(tree)?;
             continue;
         };
-        let parent = entered.here(tree)?;
+        let parent = place.here(tree)?;
         let is_last = steps.is_empty();
         let link = if is_last && !last.asks_policy(suffix != LeafSuffixV1::None, policy) {
             None
@@ -259,8 +477,13 @@ pub fn walk_scoped_v1<T: LinkTreeV1>(
                 });
             }
             let directory = tree.enter(&parent, &name)?;
-            entered.push(name, directory);
+            place.enter(name, directory);
             continue;
+        };
+        let kernel_follows = place.kernel_follows(tree, &parent)?;
+        let text = match link.text {
+            _ if kernel_follows => Vec::new(),
+            text => text?,
         };
         if policy == SymlinkPolicy::NoFollow {
             return denied(CapabilityDeniedV1::SymlinkDenied);
@@ -272,30 +495,36 @@ pub fn walk_scoped_v1<T: LinkTreeV1>(
         if !link.may_follow {
             return Err(FileErrorCauseV1::Io(IoErrorIdentityV1::PermissionDenied));
         }
-        if link.text.starts_with(b"/") {
-            return denied(CapabilityDeniedV1::ScopeEscape);
+        if kernel_follows {
+            let directory_leaf = !is_last || suffix != LeafSuffixV1::None;
+            let reached = tree.follow(&parent, &name, directory_leaf)?;
+            if !directory_leaf {
+                return Ok(ResolvedV1::Reached(reached));
+            }
+            place.enter(name, reached);
+            continue;
+        }
+        if text.starts_with(b"/") {
+            place.to_root()?;
         }
         if is_last {
             // The text of a last link ends the path, so its `/.` counts too.
-            let named = link.text.rsplit(|byte| *byte == b'/').find(|part| !part.is_empty());
+            let named = text.rsplit(|byte| *byte == b'/').find(|part| !part.is_empty());
             if named == Some(b".") {
                 suffix = LeafSuffixV1::Dot;
-            } else if link.text.ends_with(b"/") && suffix == LeafSuffixV1::None {
+            } else if text.ends_with(b"/") && suffix == LeafSuffixV1::None {
                 suffix = LeafSuffixV1::Slash;
             }
         }
-        for part in link.text.rsplit(|byte| *byte == b'/') {
+        for part in text.rsplit(|byte| *byte == b'/') {
             match part {
                 b"" | b"." => {}
-                b".." => steps.push_front(Step::Up),
-                name => steps.push_front(Step::Name(name.to_vec())),
+                b".." => steps.push_front(StepV1::Up),
+                name => steps.push_front(StepV1::Name(name.to_vec())),
             }
         }
     }
-    Ok(ResolvedV1::Held {
-        directory: entered.here(tree)?,
-        is_root: entered.names.is_empty(),
-    })
+    place.held(tree, suffix)
 }
 
 /// The kernel's `fs.protected_symlinks` rule, which `O_NOFOLLOW` and
@@ -341,7 +570,9 @@ impl LinkTreeV1 for HeldTreeV1 {
                 found.link_owner,
                 user.raw(),
             ),
-            text: found.text,
+            text: found
+                .text
+                .map_err(|error| FileErrorCauseV1::Io(crate::io_error_identity_v1(&error))),
         }))
     }
 
@@ -353,6 +584,25 @@ impl LinkTreeV1 for HeldTreeV1 {
 
     fn own_entry(&self, directory: &RootedHandle) -> Result<RootedHandle, FileErrorCauseV1> {
         crate::hold_own_entry_v1(directory).map_err(host_cause)
+    }
+
+    fn parent(&self, directory: &RootedHandle) -> Result<RootedHandle, FileErrorCauseV1> {
+        crate::hold_parent(directory).map_err(host_cause)
+    }
+
+    fn on_proc(&self, directory: &RootedHandle) -> Result<bool, FileErrorCauseV1> {
+        crate::is_on_proc(directory).map_err(host_cause)
+    }
+
+    fn follow(
+        &self,
+        directory: &RootedHandle,
+        name: &[u8],
+        directory_leaf: bool,
+    ) -> Result<RootedHandle, FileErrorCauseV1> {
+        PathComponent::new(name)
+            .and_then(|name| crate::hold_through_link(directory, &name, directory_leaf))
+            .map_err(host_cause)
     }
 }
 
@@ -409,6 +659,18 @@ mod tests {
             }
             Ok(directory.clone())
         }
+
+        fn parent(&self, _: &String) -> Result<String, FileErrorCauseV1> {
+            panic!("a walk below a root asks the kernel for no way back")
+        }
+
+        fn on_proc(&self, _: &String) -> Result<bool, FileErrorCauseV1> {
+            panic!("a walk below a root reads every link")
+        }
+
+        fn follow(&self, _: &String, _: &[u8], _: bool) -> Result<String, FileErrorCauseV1> {
+            panic!("a walk below a root lets the kernel follow nothing")
+        }
     }
 
     fn walk(
@@ -418,7 +680,7 @@ mod tests {
         policy: SymlinkPolicy,
     ) -> Result<ResolvedV1<String>, FileErrorCauseV1> {
         let link = |text: &str, may_follow| LinkV1 {
-            text: text.as_bytes().to_vec(),
+            text: Ok(text.as_bytes().to_vec()),
             may_follow,
         };
         let tree = Tree {
@@ -445,8 +707,11 @@ mod tests {
             files: &["/d/f"],
             closed: "/closed",
         };
-        let components: Vec<_> = path.split('/').collect();
-        walk_scoped_v1(&tree, String::new(), &components, suffix, last, policy)
+        walk_scoped_v1(&tree, WalkFromV1::Root(String::new()), &names(path), suffix, last, policy)
+    }
+
+    fn names(path: &str) -> Vec<StepV1> {
+        path.split('/').map(|name| StepV1::Name(name.into())).collect()
     }
 
     fn named(parent: &str, name: &str, directory: bool) -> ResolvedV1<String> {
@@ -476,7 +741,7 @@ mod tests {
             let path = child(directory, name);
             let found = self.links.iter().find(|(at, _)| *at == path);
             Ok(found.map(|(_, text)| LinkV1 {
-                text: text.as_bytes().to_vec(),
+                text: Ok(text.as_bytes().to_vec()),
                 may_follow: true,
             }))
         }
@@ -494,6 +759,18 @@ mod tests {
         fn own_entry(&self, directory: &String) -> Result<String, FileErrorCauseV1> {
             Ok(directory.clone())
         }
+
+        fn parent(&self, _: &String) -> Result<String, FileErrorCauseV1> {
+            panic!("a walk below a root asks the kernel for no way back")
+        }
+
+        fn on_proc(&self, _: &String) -> Result<bool, FileErrorCauseV1> {
+            panic!("a walk below a root reads every link")
+        }
+
+        fn follow(&self, _: &String, _: &[u8], _: bool) -> Result<String, FileErrorCauseV1> {
+            panic!("a walk below a root lets the kernel follow nothing")
+        }
     }
 
     /// Opens the link `at` 40 directories down, whose text goes up `up` times
@@ -508,11 +785,10 @@ mod tests {
             changed: changed.map(|depth| "/a".repeat(depth)),
             entered: Default::default(),
         };
-        let components: Vec<_> = std::iter::repeat_n("a", 40).chain(["at"]).collect();
         walk_scoped_v1(
             &tree,
-            String::new(),
-            &components,
+            WalkFromV1::Root(String::new()),
+            &names(&("a/".repeat(40) + "at")),
             LeafSuffixV1::None,
             LastLinkV1::Open,
             SymlinkPolicy::FollowWithinScope,
@@ -840,7 +1116,7 @@ mod tests {
                 HeldTreeV1.link(&root, name)
             });
             let expected = LinkV1 {
-                text: b"gone".to_vec(),
+                text: Ok(b"gone".to_vec()),
                 may_follow,
             };
             assert_eq!(found, Ok(Some(expected)), "effective user {user}");
@@ -885,7 +1161,11 @@ mod tests {
         let root = crate::open_root(&crate::RootPath::new(&directory.0).unwrap()).unwrap();
         let link = |name: &[u8]| HeldTreeV1.link(&root, name);
 
-        for look in [Look::Hold, Look::Kind, Look::Text, Look::Owner, Look::Directory] {
+        let text_refused = |identity| {
+            let text = Err(FileErrorCauseV1::Io(identity));
+            Ok(Some(LinkV1 { text, may_follow: true }))
+        };
+        for look in [Look::Hold, Look::Kind, Look::Owner, Look::Directory] {
             assert_eq!(
                 with_failing_look(look, EIO, || link(b"ld")),
                 io(IoErrorIdentityV1::Other(EIO)),
@@ -897,13 +1177,18 @@ mod tests {
         assert_eq!(with_failing_look(Look::Hold, ENOENT, || link(b"ld")), Ok(None));
         assert_eq!(
             with_failing_look(Look::Text, ENOENT, || link(b"ld")),
-            io(IoErrorIdentityV1::NotFound)
+            text_refused(IoErrorIdentityV1::NotFound)
+        );
+        assert_eq!(
+            with_failing_look(Look::Text, EIO, || link(b"ld")),
+            text_refused(IoErrorIdentityV1::Other(EIO))
         );
         for look in [Look::Hold, Look::Text] {
             for last in [LastLinkV1::Open, LastLinkV1::Entry, LastLinkV1::OpenDescribe] {
                 for policy in [SymlinkPolicy::NoFollow, SymlinkPolicy::FollowWithinScope] {
                     let found = with_failing_look(look, EIO, || {
-                        walk_scoped_v1(&HeldTreeV1, root.clone(), &["ld", "x"], LeafSuffixV1::None, last, policy)
+                        let from = WalkFromV1::Root(root.clone());
+                        walk_scoped_v1(&HeldTreeV1, from, &names("ld/x"), LeafSuffixV1::None, last, policy)
                     });
                     assert_eq!(
                         found.map(drop),
@@ -940,5 +1225,287 @@ mod tests {
             checked(&status).unwrap_err().kind(),
             std::io::ErrorKind::Unsupported
         );
+    }
+
+    /// Promise class: durable invariant (spec 38 §1.12, §1.12.1).
+    ///
+    /// MEASURED: for each spelling, the steps, the ending and the place to begin,
+    /// with the names of the whole system and with those of a root; and the same
+    /// for a child of the whole system at `/`. CLAIMED: only a grant with the names
+    /// of the whole system takes an absolute name or a `..`, no child has them, and
+    /// a path that names no entry says so. THE GAP: no walk is made.
+    #[test]
+    fn a_name_is_read_as_its_grant_reads_names() {
+        use crate::{FsIdentity, FsScope, RightSet};
+        let escape = Err(FileErrorCauseV1::Capability(CapabilityDeniedV1::ScopeEscape));
+        let (root, start) = (FsHandle::Virtual(1), FsHandle::Virtual(2));
+        let mut whole = FsScope::root(
+            RightSet::ALL,
+            root.clone(),
+            FsIdentity::Virtual(1),
+            SymlinkPolicy::FollowWithinScope,
+        );
+        assert_eq!(whole.names, FsNames::FromRoot);
+        whole.names = FsNames::WholeSystem { start: Ok(start) };
+        let child = whole.child(
+            RightSet::ALL,
+            root.clone(),
+            FsIdentity::Virtual(1),
+            SymlinkPolicy::FollowWithinScope,
+        );
+        let node = |handle: &FsHandle| match handle {
+            FsHandle::Virtual(node) => Some(*node),
+            FsHandle::Posix(_) => None,
+        };
+        let split = |names: &FsNames, path: &str| {
+            let operand = OperandV1::split(names, path.as_bytes())?;
+            let steps: Vec<_> = operand
+                .steps
+                .iter()
+                .map(|step| match step {
+                    StepV1::Name(name) => std::str::from_utf8(name).unwrap().to_owned(),
+                    StepV1::Up => "UP".to_owned(),
+                })
+                .collect();
+            let begins = match operand.walk_from(&root, node)? {
+                WalkFromV1::Root(1) => "root",
+                WalkFromV1::System { root: 1, start: 1 } => "/",
+                WalkFromV1::System { root: 1, start: 2 } => "start",
+                other => panic!("{path}: {other:?}"),
+            };
+            Ok((begins, steps.join(" "), operand.suffix, operand.names_no_entry()))
+        };
+        use LeafSuffixV1::{Dot, None as Plain, Slash};
+        for (path, begins, steps, suffix, no_entry) in [
+            ("a/b", "start", "a b", Plain, false),
+            ("./a//b/", "start", "a b", Slash, false),
+            ("a/./", "start", "a", Dot, false),
+            ("", "start", "", Dot, true),
+            (".", "start", "", Dot, true),
+            ("..", "start", "UP", Plain, true),
+            ("a/../", "start", "a UP", Slash, true),
+            ("a/../.", "start", "a UP", Dot, true),
+            ("../a", "start", "UP a", Plain, false),
+            ("/a", "/", "a", Plain, false),
+            ("//a/..", "/", "a UP", Plain, true),
+            ("/", "/", "", Slash, true),
+            ("/..", "/", "UP", Plain, true),
+            ("/.", "/", "", Dot, true),
+        ] {
+            let read = Ok((begins, steps.to_owned(), suffix, no_entry));
+            assert_eq!(split(&whole.names, path), read, "{path}");
+            let below = if path.starts_with('/') || path.contains("..") {
+                escape.clone()
+            } else {
+                read.map(|(_, steps, suffix, no_entry)| ("root", steps, suffix, no_entry))
+            };
+            assert_eq!(split(&FsNames::FromRoot, path), below, "{path} below a root");
+            assert_eq!(split(&child.names, path), below, "{path} in a child");
+        }
+        assert_eq!(split(&whole.names, "a\0b"), escape);
+
+        // What the spelling refuses does not wait for a start folder, and what needs
+        // none works without one.
+        let refused = IoErrorIdentityV1::PermissionDenied;
+        let lost = FsNames::WholeSystem { start: Err(refused) };
+        assert!(OperandV1::split(&lost, b".").unwrap().names_no_entry());
+        assert_eq!(split(&lost, "a"), Err(FileErrorCauseV1::Io(refused)));
+        assert_eq!(split(&lost, "/a").map(|found| found.0), Ok("/"));
+    }
+
+    /// A small generator, so that each run asks for the same names.
+    struct Dice(u64);
+
+    impl Dice {
+        fn below(&mut self, sides: usize) -> usize {
+            self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963);
+            ((self.0 >> 33) as usize) % sides
+        }
+
+        fn of<'a>(&mut self, choices: &[&'a str]) -> &'a str {
+            choices[self.below(choices.len())]
+        }
+
+        fn path(&mut self, choices: &[&str], most: usize) -> String {
+            let parts: Vec<_> = (0..=self.below(most)).map(|_| self.of(choices)).collect();
+            parts.join("/")
+        }
+    }
+
+    /// Promise class: durable invariant (spec 38 §1.12.1).
+    ///
+    /// MEASURED: for random names on random trees, whether the walk with the names
+    /// of the whole system ends at the same object as one `openat` of the whole
+    /// name, or with the same error. The trees hold relative and absolute links,
+    /// links to links, and directories that may not be searched. The names hold
+    /// `..`, repeated and last slashes, last dots, links on proc to a directory, a
+    /// pipe and a removed file, and a start folder that may not be searched.
+    /// CLAIMED: a program under `/` reaches what every program of the system
+    /// reaches by that name. THE GAP: more than 40 links, and the sticky-folder rule
+    /// (its own rows), are not among them; a process with every privilege sees no
+    /// closed directory.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn under_the_whole_system_a_name_leads_where_the_kernel_leads() {
+        use rustix::fs::{openat, Mode, OFlags};
+        use std::io::Write;
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        const TREES: usize = 40;
+        const NAMES: usize = 60;
+        /// The folder of all trees, and the directories in it that were closed. Only
+        /// those are opened again: the trees have links to `/`.
+        struct Trees(std::path::PathBuf, Vec<String>);
+        impl Drop for Trees {
+            fn drop(&mut self) {
+                // Those of one tree were closed from the deepest up.
+                for closed in self.1.iter().rev() {
+                    let open = std::fs::Permissions::from_mode(0o700);
+                    let _ = std::fs::set_permissions(closed, open);
+                }
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        // The spelling without a link, so that each link's text says where it leads.
+        let temp = std::env::temp_dir().canonicalize().unwrap();
+        let trees = temp.join(format!("ken-walk-trees-{}", std::process::id()));
+        let mut trees = Trees(trees, Vec::new());
+        let _ = std::fs::remove_dir_all(&trees.0);
+        std::fs::create_dir(&trees.0).unwrap();
+        let base = trees.0.to_str().unwrap().to_owned();
+
+        let (pipe, _write) = std::io::pipe().unwrap();
+        let mut removed = std::fs::File::create(trees.0.join("removed")).unwrap();
+        removed.write_all(b"still here").unwrap();
+        std::fs::remove_file(trees.0.join("removed")).unwrap();
+        let pipe = format!("/proc/self/fd/{}", pipe.as_raw_fd());
+        let removed = format!("/proc/self/fd/{}", removed.as_raw_fd());
+        // Not `/proc/self/cwd`: where the test is started has no part in it.
+        std::fs::create_dir_all(trees.0.join("held/a/b")).unwrap();
+        let held = std::fs::File::open(trees.0.join("held/a")).unwrap();
+        let held = format!("/proc/self/fd/{}", held.as_raw_fd());
+        let (above_held, held_itself) = (format!("{held}/.."), format!("{held}/."));
+
+        let hold = |path: &str| crate::open_root(&crate::RootPath::new(path).unwrap()).unwrap();
+        let root = FsHandle::Posix(hold("/"));
+        let identity = |held: &RootedHandle| crate::metadata(held).map(|found| found.identity);
+        let error = |error: std::io::Error| crate::io_error_identity_v1(&error);
+        let mut dice = Dice(20_261_230);
+        let (mut entries, mut errors, mut reached, mut closed_starts) = (0, 0, 0, 0);
+
+        for tree in 0..TREES {
+            let top = format!("{base}/{tree}");
+            std::fs::create_dir(&top).unwrap();
+            let mut directories = vec![top.clone()];
+            for _ in 0..9 {
+                let at = &directories[dice.below(directories.len())];
+                let path = format!("{at}/{}", dice.of(&["a", "b", "c", "d", "e"]));
+                if std::fs::symlink_metadata(&path).is_ok() {
+                    continue;
+                }
+                match dice.below(10) {
+                    0..=4 => {
+                        std::fs::create_dir(&path).unwrap();
+                        directories.push(path);
+                    }
+                    5 => std::fs::write(&path, b"").unwrap(),
+                    _ => {
+                        let relative = dice.path(&["..", ".", "a", "b", "c", "d"], 3);
+                        let text = match dice.below(9) {
+                            0..=2 => relative,
+                            3 => format!("{relative}/"),
+                            4 => format!("{top}/{relative}"),
+                            5 => format!("{top}/{relative}/."),
+                            6 => format!("/..{top}/{relative}"),
+                            7 => pipe.clone(),
+                            _ => dice.of(&["/", held.as_str(), above_held.as_str()]).into(),
+                        };
+                        symlink(text, &path).unwrap();
+                    }
+                }
+            }
+            let start = directories[dice.below(directories.len())].clone();
+            let start = hold(&start);
+            // The deepest first, while the way to each is still open.
+            for directory in directories[1..].iter().rev() {
+                if dice.below(8) == 0 {
+                    std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o600))
+                        .unwrap();
+                    trees.1.push(directory.clone());
+                }
+            }
+            closed_starts += usize::from(crate::hold_own_entry_v1(&start).is_err());
+            let names = FsNames::WholeSystem {
+                start: Ok(FsHandle::Posix(start.clone())),
+            };
+            for _ in 0..NAMES {
+                let inside = dice.path(&["a", "b", "c", "d", "e", "..", ".", ""], 5);
+                let name = match dice.below(12) {
+                    0..=4 => inside,
+                    5 | 6 => format!("{top}/{inside}"),
+                    7 => format!("//..{top}/{inside}"),
+                    8 => format!("{}{inside}", "../".repeat(dice.below(9))),
+                    9 => format!("{held}/{inside}"),
+                    10 => format!("{removed}{}", dice.of(&["", "/", "/."])),
+                    _ => {
+                        let known: [&str; 7] =
+                            [&pipe, "/", "/..", "/.", ".", "./", &held_itself];
+                        dice.of(&known).into()
+                    }
+                };
+                // The empty operand is `.` in Ken, and no name for the kernel.
+                let spelled = if name.is_empty() { "." } else { &name };
+                let kernel = openat(
+                    &*start.inner.0,
+                    spelled,
+                    OFlags::PATH | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )
+                .map(|held| RootedHandle { inner: held.into() })
+                .map_err(|errno| error(errno.into()));
+
+                let operand = OperandV1::split(&names, name.as_bytes()).unwrap();
+                let from = operand.walk_from(&root, FsHandle::posix).unwrap();
+                let last = LastLinkV1::Open;
+                let policy = SymlinkPolicy::FollowWithinScope;
+                let walked =
+                    walk_scoped_v1(&HeldTreeV1, from, &operand.steps, operand.suffix, last, policy);
+                let found = walked.and_then(|end| match end {
+                    ResolvedV1::Held { directory, is_root } => {
+                        assert!(!is_root, "{name}");
+                        Ok(directory)
+                    }
+                    ResolvedV1::Reached(entry) => {
+                        reached += 1;
+                        Ok(entry)
+                    }
+                    ResolvedV1::Named { parent, name, directory } => {
+                        let request = if directory {
+                            OpenRequest::MetadataDirectory
+                        } else {
+                            OpenRequest::Metadata
+                        };
+                        PathComponent::new(&name)
+                            .and_then(|name| crate::open_at(&parent, &name, request))
+                            .map_err(host_cause)
+                    }
+                });
+                match (&kernel, &found) {
+                    (Ok(kernel), Ok(found)) => {
+                        entries += 1;
+                        assert_eq!(identity(found).unwrap(), identity(kernel).unwrap(), "{name}");
+                    }
+                    (Err(kernel), Err(FileErrorCauseV1::Io(found))) => {
+                        errors += 1;
+                        assert_eq!(found, kernel, "{name}");
+                    }
+                    _ => panic!("{name}: the kernel says {kernel:?} and the walk {found:?}"),
+                }
+            }
+        }
+        let privileged = crate::observe_effective_uid_v1().unwrap().raw() == 0;
+        assert!(entries > 500 && errors > 300 && reached > 50, "{entries} {errors} {reached}");
+        assert!(closed_starts > 0 || privileged, "no start folder was closed");
     }
 }

@@ -369,6 +369,8 @@ pub fn empty_prelude_env() -> PreludeEnv {
         private_fs_set_length_id: z,
         private_fs_sync_id: z,
         private_fs_open_standard_stream_id: z,
+        private_fs_enter_directory_id: z,
+        private_directory_grant_id: z,
         private_fs_handle_metadata_id: z,
         private_buffer_allocate_id: z,
         private_fs_read_at_id: z,
@@ -569,6 +571,10 @@ pub struct PreludeEnv {
     pub private_fs_set_length_id: GlobalId,
     pub private_fs_sync_id: GlobalId,
     pub private_fs_open_standard_stream_id: GlobalId,
+    pub private_fs_enter_directory_id: GlobalId,
+    /// The answer of the operation above: a resource, and the capability that is
+    /// live as long as the resource is.
+    pub private_directory_grant_id: GlobalId,
     pub private_fs_handle_metadata_id: GlobalId,
     pub private_buffer_allocate_id: GlobalId,
     pub private_fs_read_at_id: GlobalId,
@@ -989,6 +995,8 @@ struct PreludeOperationIds {
     private_fs_set_length_id: GlobalId,
     private_fs_sync_id: GlobalId,
     private_fs_open_standard_stream_id: GlobalId,
+    private_fs_enter_directory_id: GlobalId,
+    private_directory_grant_id: GlobalId,
     private_fs_handle_metadata_id: GlobalId,
     private_resource_release_id: GlobalId,
     private_bracket_release_id: GlobalId,
@@ -1021,6 +1029,8 @@ struct PreludeResourceIds {
     private_fs_set_length_id: GlobalId,
     private_fs_sync_id: GlobalId,
     private_fs_open_standard_stream_id: GlobalId,
+    private_fs_enter_directory_id: GlobalId,
+    private_directory_grant_id: GlobalId,
     private_fs_handle_metadata_id: GlobalId,
     private_buffer_allocate_id: GlobalId,
     private_fs_read_at_id: GlobalId,
@@ -2580,6 +2590,32 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         Term::const_(resource_id, vec![]),
         Term::constructor(mapping_id, vec![]),
     );
+    // Spec 38 §1.14.3: an open directory, and the capability at it. As `ProgramCaps`
+    // below, its field `Cap a` needs the kernel's own form of a declaration.
+    let directory_grant_id = declare_inductive(&mut elab.env, |_id| InductiveSpec {
+        level_params: vec![],
+        params: vec![auth_t.clone()],
+        indices: vec![],
+        level: Level::Zero,
+        constructors: vec![CtorSpec {
+            args: vec![
+                resource_fs_handle_t.clone(),
+                Term::app(Term::const_(cap_id, vec![]), Term::var(1)),
+            ],
+            target_indices: vec![],
+        }],
+    })
+    .map_err(|e| ElabError::Internal(format!("prelude DirectoryGrant failed: {e}")))?;
+    let private_directory_grant_id = elab
+        .env
+        .inductive(directory_grant_id)
+        .and_then(|family| family.constructors.first())
+        .map(|constructor| constructor.id)
+        .ok_or_else(|| ElabError::Internal("prelude: PrivateDirectoryGrant missing".into()))?;
+    elab.globals
+        .insert("DirectoryGrant".into(), directory_grant_id);
+    elab.globals
+        .insert("PrivateDirectoryGrant".into(), private_directory_grant_id);
     let resource_of_kind = |name: &str| -> Result<Term, ElabError> {
         let id = elab.globals.get(name).copied().ok_or_else(||
             ElabError::Internal(format!("prelude: {name} missing")))?;
@@ -2804,7 +2840,10 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
                 named(vec![]),
                 // Spec 38 §1.11.5: the capability, whether the niceness goes down, and
                 // by how much it changes.
-                named(vec![cap_a(), bool_t, int_t.clone()]),
+                named(vec![cap_a(), bool_t.clone(), int_t.clone()]),
+                // Spec 38 §1.14.3: the path of a directory, and whether a final link is
+                // itself the entry.
+                named(vec![cap_a(), bytes_t.clone(), bool_t]),
             ]
         },
     })
@@ -2902,6 +2941,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         "ChangeOwner",
         "PrivateSystemNiceness",
         "PrivateProcessChangeNiceness",
+        "PrivateFsEnterDirectory",
     ]
     .into_iter()
     .zip(fs_ctor_ids)
@@ -2914,6 +2954,8 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
     let private_fs_set_length_id = elab.globals["PrivateFsSetLength"];
     let private_fs_sync_id = elab.globals["PrivateFsSync"];
     let private_fs_open_standard_stream_id = elab.globals["PrivateFsOpenStandardStream"];
+    let private_fs_enter_directory_id = elab.globals["PrivateFsEnterDirectory"];
+    let private_directory_grant_id = elab.globals["PrivateDirectoryGrant"];
     let private_fs_handle_metadata_id = elab.globals["PrivateFsHandleMetadata"];
     let private_resource_release_id = elab.globals["PrivateResourceRelease"];
     let private_bracket_release_id = elab.globals["PrivateBracketRelease"];
@@ -2968,6 +3010,8 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         private_fs_set_length_id,
         private_fs_sync_id,
         private_fs_open_standard_stream_id,
+        private_fs_enter_directory_id,
+        private_directory_grant_id,
         private_fs_handle_metadata_id,
         private_resource_release_id,
         private_bracket_release_id,
@@ -3011,6 +3055,8 @@ fn register_prelude_resource_shapes(elab: &mut ElabEnv, type0: &Term) -> Result<
         private_fs_set_length_id: op.private_fs_set_length_id,
         private_fs_sync_id: op.private_fs_sync_id,
         private_fs_open_standard_stream_id: op.private_fs_open_standard_stream_id,
+        private_fs_enter_directory_id: op.private_fs_enter_directory_id,
+        private_directory_grant_id: op.private_directory_grant_id,
         private_fs_handle_metadata_id: op.private_fs_handle_metadata_id,
         private_buffer_allocate_id: op.private_buffer_allocate_id,
         private_fs_read_at_id: op.private_fs_read_at_id,
@@ -3162,7 +3208,8 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
            PrivateSystemUserGroups name |-> Result IOError (Option (List Int)); \
            ChangeOwner cap path owner group entry |-> Result FileError Unit; \
            PrivateSystemNiceness |-> Result IOError Int; \
-           PrivateProcessChangeNiceness cap lowers amount |-> Result ResourceError Unit \
+           PrivateProcessChangeNiceness cap lowers amount |-> Result ResourceError Unit; \
+           PrivateFsEnterDirectory cap path entry |-> Result FileError (DirectoryGrant a) \
          }"
     )
     .map_err(|e| ElabError::Internal(format!("prelude fs_resp failed: {}", e)))?;
@@ -3636,6 +3683,47 @@ fn register_prelude_brackets(elab: &mut ElabEnv) -> Result<(), ElabError> {
            (\\acquired. private_with_directory_after_open a e r body acquired)",
     )
     .map_err(|e| ElabError::Internal(format!("prelude withDirectory failed: {e}")))?;
+    // Spec 38 §1.14.3. The body gets a capability, and the end of the bracket
+    // releases the directory behind it, which ends the capability as well.
+    elab.elaborate_decl(
+        "proc private_with_capability_after_open (a : Auth) (e : Type) (r : Type) \
+           (body : Cap a -> HostIO a (ResourceBodyResult e r)) \
+           (acquired : Result FileError (DirectoryGrant a)) \
+           : HostIO a (Result FileError (ResourceBracketResult e r)) visits [FS] = \
+         match acquired { \
+           Err open_error |-> Ret (Coproduct (FSOp a) AmbientOp) \
+             (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp) \
+             (Result FileError (ResourceBracketResult e r)) \
+             (Err FileError (ResourceBracketResult e r) open_error); \
+           Ok grant |-> match grant { \
+             PrivateDirectoryGrant resource inner |-> bind (Coproduct (FSOp a) AmbientOp) \
+               (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp) \
+               (ResourceBodyResult e r) \
+               (Result FileError (ResourceBracketResult e r)) \
+               (body inner) \
+               (\\body_result. release_if_live a FileError e r ResourceKind.FsHandle resource body_result) \
+           } \
+         }",
+    )
+    .map_err(|e| {
+        ElabError::Internal(format!(
+            "prelude private_with_capability_after_open failed: {e}"
+        ))
+    })?;
+    for (name, entry) in [("withCapabilityAt", "False"), ("withEntryCapabilityAt", "True")] {
+        elab.elaborate_decl(&format!(
+            "proc {name} (a : Auth) (e : Type) (r : Type) \
+               (cap : Cap a) (path : Bytes) \
+               (body : Cap a -> HostIO a (ResourceBodyResult e r)) \
+               : HostIO a (Result FileError (ResourceBracketResult e r)) visits [FS] = \
+             Vis (Coproduct (FSOp a) AmbientOp) \
+               (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp) \
+               (Result FileError (ResourceBracketResult e r)) \
+               (InL (FSOp a) AmbientOp (PrivateFsEnterDirectory a cap path {entry})) \
+               (\\acquired. private_with_capability_after_open a e r body acquired)"
+        ))
+        .map_err(|e| ElabError::Internal(format!("prelude {name} failed: {e}")))?;
+    }
     elab.elaborate_decl(
         "proc private_with_buffer_after_allocate (a : Auth) (e : Type) (r : Type) \
            (capacity : Int) \
@@ -3732,7 +3820,7 @@ fn register_prelude_program(elab: &mut ElabEnv, auth_t: &Term, cap_id: GlobalId)
     // used their original bare bindings, but before their IDs are hidden.
     // The hide step below must select their qualified bindings so even a
     // qualified source path cannot construct or project these private values.
-    for name in ["BufferSpan", "TransferCount", "DirectoryHandle"] {
+    for name in ["BufferSpan", "TransferCount", "DirectoryHandle", "DirectoryGrant"] {
         let parent_id = elab.globals[name];
         elab.module_state.scope_constructor_family(
             &elab.env,
@@ -3753,6 +3841,7 @@ fn register_prelude_program(elab: &mut ElabEnv, auth_t: &Term, cap_id: GlobalId)
     let private_names = [
         "PrivateFsOpen",
         "PrivateFsOpenDirectory",
+        "PrivateFsEnterDirectory",
         "PrivateFsReadDirectoryBatch",
         "PrivateFsHandleMetadata",
         "PrivateBufferAllocate",
@@ -3849,6 +3938,9 @@ fn register_prelude_program(elab: &mut ElabEnv, auth_t: &Term, cap_id: GlobalId)
         "DirectoryHandle.PrivateDirectoryHandle",
         "directory_handle_resource",
         "private_with_directory_after_open",
+        "DirectoryGrant",
+        "DirectoryGrant.PrivateDirectoryGrant",
+        "private_with_capability_after_open",
         "BufferSpan.PrivateBufferSpan",
         "TransferCount.PrivateTransferCount",
         "buffer_handle_resource",
@@ -3979,7 +4071,7 @@ fn register_prelude_program(elab: &mut ElabEnv, auth_t: &Term, cap_id: GlobalId)
     // definitions over the unchanged authority-polymorphic I-3 producers.
     // Both only consume opaque capabilities. readFile remains polymorphic;
     // writeFile's AFull argument is the security-critical static write gate.
-    // There is deliberately no capability-producing attenuation operation.
+    // Only the directory brackets above give out a capability (spec 62 §3.3).
     elab.elaborate_decl(
         "proc readFile (a : Auth) (cap : Cap a) (path : Bytes) \
          : FS a (Result FileError Bytes) visits [FS] = \
@@ -4264,6 +4356,8 @@ fn assemble_prelude_env(runtime_roles: Box<CanonicalRuntimeRoles>, core: Prelude
         private_fs_set_length_id: fs_ids.private_fs_set_length_id,
         private_fs_sync_id: fs_ids.private_fs_sync_id,
         private_fs_open_standard_stream_id: fs_ids.private_fs_open_standard_stream_id,
+        private_fs_enter_directory_id: fs_ids.private_fs_enter_directory_id,
+        private_directory_grant_id: fs_ids.private_directory_grant_id,
         private_fs_handle_metadata_id: fs_ids.private_fs_handle_metadata_id,
         private_buffer_allocate_id: fs_ids.private_buffer_allocate_id,
         private_fs_read_at_id: fs_ids.private_fs_read_at_id,

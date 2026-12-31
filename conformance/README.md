@@ -245,6 +245,11 @@ claim with no conformance case is a claim no one can rely on
   empty and multi-batch results, sticky `DirectoryEnd`, exactly-once names for
   an unmodified directory without an order promise, and `NotDirectory` under
   `FileOperation.OpReadDirectory` when a regular file is opened as a directory.
+- `surface/ffi-io/seed-filesystem-directory-bracket.md` —
+  RT-FS-NAMES-FROM-AN-OPEN-FOLDER, `38 §1.14.3`, `62 §3.3`: no-follow
+  links, opened-directory identity, both opening forms, held-right and
+  metadata boundaries, EXECUTE/Net removal, returned-cap revocation and slot
+  reuse, rooted paths, mode-000 opening, and nested brackets.
 - `surface/ffi-io/seed-directory-stream-enoent.md` —
   SPEC-REMOVED-DIRECTORY-END `38 §1.14.2`: ENOENT from a removed held
   directory yields sticky End in both lanes; per-entry status ENOENT omits
@@ -308,6 +313,12 @@ claim with no conformance case is a claim no one can rely on
   `38 §1.12`: changing the held root's mode through `.`, permission denial for
   name lookups while search is removed, and undoing the lock with cleanup-safe
   mode restoration.
+- `surface/ffi-io/seed-filesystem-absolute-paths.md` — RT-FS-ABSOLUTE-PATHS
+  `38 §1.12.1`: root spellings `/`, `//`, and `/.`; whole-system absolute,
+  start-relative, `..`, and all path-operation families; smaller-root and
+  omitted-root escape controls; links, rename-stable start folder, search
+  permission, proc-link access to unlinked files, pipe positioned-I/O errors,
+  unavailable start handle, and directory-bracket confinement.
 - `surface/ffi-io/seed-console-read-size.md` — RT-CONSOLE-READ-SIZE-LIMIT
   `38 §1.12`: a negative console read size is `InvalidInput` without reading,
   and a size above 65536 is a read of at most 65536 octets, however large.

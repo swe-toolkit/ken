@@ -421,6 +421,7 @@ fn runtime_producible_constructors(
         file_operation_change_owner,
         user_account,
         group_account,
+        private_directory_grant,
         resource_kind_symbols,
     } = symbols;
     // The program constructs the ITree/Coproduct spine and the sleep request
@@ -500,6 +501,7 @@ fn runtime_producible_constructors(
         file_operation_change_owner,
         user_account,
         group_account,
+        private_directory_grant,
     ]
     .into_iter()
     .cloned()
@@ -5740,6 +5742,7 @@ impl<'a> Lowering<'a> {
             | ken_host::HostOpV1::FsChangeMode
             | ken_host::HostOpV1::FsOpen
             | ken_host::HostOpV1::FsOpenDirectory
+            | ken_host::HostOpV1::FsEnterDirectory
             | ken_host::HostOpV1::ProcessPlanOpen
             | ken_host::HostOpV1::ProcessChangeNiceness
             | ken_host::HostOpV1::ResolveName => {
@@ -5879,6 +5882,14 @@ impl<'a> Lowering<'a> {
                         request,
                         request_offset(4),
                     );
+                } else if operation == ken_host::HostOpV1::FsEnterDirectory {
+                    let entry = self.wire_bool_seat(
+                        builder,
+                        &seats,
+                        SEAT_1,
+                        "a directory bracket has a malformed entry Bool",
+                    )?;
+                    builder.ins().stack_store(entry, request, request_offset(3));
                 } else if operation == ken_host::HostOpV1::FsSetTimes {
                     let mut at = 3;
                     for ordinal in [1, 2] {
@@ -6764,6 +6775,7 @@ impl<'a> Lowering<'a> {
                 ken_host::HostOpV1::FsOpen
                 | ken_host::HostOpV1::FsOpenStandardStream
                 | ken_host::HostOpV1::FsOpenDirectory
+                | ken_host::HostOpV1::FsEnterDirectory
                 | ken_host::HostOpV1::ProcessPlanOpen
                 | ken_host::HostOpV1::ProcessSpawn
                 | ken_host::HostOpV1::ProcessTakePipe => wire.reply_resource_tag,
@@ -7043,6 +7055,7 @@ impl<'a> Lowering<'a> {
                     | ken_host::HostOpV1::FsAppendFile
                     | ken_host::HostOpV1::FsMetadata
                     | ken_host::HostOpV1::FsOpenDirectory
+                    | ken_host::HostOpV1::FsEnterDirectory
                     | ken_host::HostOpV1::FsReadLink
                     | ken_host::HostOpV1::FsCreateDirectory
                     | ken_host::HostOpV1::FsRemoveFile
@@ -7078,7 +7091,8 @@ impl<'a> Lowering<'a> {
                         SynthesizedFixedConstructorRole::FileOperationMetadata,
                         self.process_symbols.file_operation_metadata.clone(),
                     ),
-                    ken_host::HostOpV1::FsOpenDirectory => (
+                    ken_host::HostOpV1::FsOpenDirectory
+                    | ken_host::HostOpV1::FsEnterDirectory => (
                         SynthesizedFixedConstructorRole::FileOperationReadDirectory,
                         self.process_symbols.file_operation_read_directory.clone(),
                     ),
@@ -7710,6 +7724,26 @@ impl<'a> Lowering<'a> {
                 | ken_host::HostOpV1::FsOpenDirectory | ken_host::HostOpV1::ProcessPlanOpen
                 | ken_host::HostOpV1::ProcessSpawn | ken_host::HostOpV1::ProcessTakePipe) {
                 Lowered::ResourceToken { value: detail }
+            } else if operation == ken_host::HostOpV1::FsEnterDirectory {
+                // The token of the capability is the one of its directory, marked.
+                let capability = builder
+                    .ins()
+                    .bor_imm(detail, ken_host::DIRECTORY_CAPABILITY_BIT_V1 as i64);
+                self.synthesized_constructor(
+                    static_origin,
+                    &ok_root,
+                    SynthesizedFixedConstructorRole::PrivateDirectoryGrant,
+                    self.process_symbols.private_directory_grant.clone(),
+                    vec![
+                        SynthesizedArgument::ReplyMintedResource(Lowered::ResourceToken {
+                            value: detail,
+                        }),
+                        SynthesizedArgument::ReplyMintedCapability(Lowered::CapabilityToken {
+                            value: capability,
+                        }),
+                    ],
+                    &seats,
+                )?
             } else if matches!(
                 operation,
                 ken_host::HostOpV1::FsMetadata | ken_host::HostOpV1::FsHandleMetadata

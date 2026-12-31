@@ -1,0 +1,8 @@
+crates/ken-cli/tests/cat_coreutils_trees_from_an_open_folder.rs	catalog/packages/	ken-cli::cat_coreutils_trees_from_an_open_folder
+crates/ken-cli/tests/cat_coreutils_trees_from_an_open_folder.rs	examples/chgrp/chgrp.ken.md	ken-cli::cat_coreutils_trees_from_an_open_folder
+crates/ken-cli/tests/cat_coreutils_trees_from_an_open_folder.rs	examples/chmod/chmod.ken.md	ken-cli::cat_coreutils_trees_from_an_open_folder
+crates/ken-cli/tests/cat_coreutils_trees_from_an_open_folder.rs	examples/chown/chown.ken.md	ken-cli::cat_coreutils_trees_from_an_open_folder
+crates/ken-cli/tests/cat_coreutils_trees_from_an_open_folder.rs	membership:examples	ken-cli::cat_coreutils_trees_from_an_open_folder
+crates/ken-cli/tests/cat_coreutils_trees_from_an_open_folder.rs	membership:examples/chgrp	ken-cli::cat_coreutils_trees_from_an_open_folder
+crates/ken-cli/tests/cat_coreutils_trees_from_an_open_folder.rs	membership:examples/chmod	ken-cli::cat_coreutils_trees_from_an_open_folder
+crates/ken-cli/tests/cat_coreutils_trees_from_an_open_folder.rs	membership:examples/chown	ken-cli::cat_coreutils_trees_from_an_open_folder

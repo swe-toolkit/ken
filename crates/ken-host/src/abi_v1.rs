@@ -14,9 +14,9 @@ use crate::revocation_v1::RevocationDomain;
 use crate::{
     AUTH_FULL, AUTH_NONE, AUTH_PARTIAL, CanonicalOutcomeV1, CanonicalReplyV1, CanonicalRequestV1,
     Cap, CapabilityGrantV1, CapabilityTableV1, CapabilityTokenV1, ConsoleStreamV1, CreatePolicyV1,
-    EffectEvent, FileErrorCauseV1, FsHandle, FsRootSpec, HostEffectBackendV1, HostOpV1,
-    HeldTreeV1, IoErrorIdentityV1, LastLinkV1, LeafSuffixV1, OpenRequest, PathComponent,
-    ResolvedV1, RootPath, RootedHandle, SymlinkPolicy, dispatch_host_op_v1,
+    EffectEvent, FileErrorCauseV1, FsHandle, FsIdentity, FsRootSpec, HostEffectBackendV1,
+    HostOpV1, HeldTreeV1, IoErrorIdentityV1, LastLinkV1, LeafSuffixV1, OpenRequest, OperandV1,
+    PathComponent, ResolvedV1, RootPath, RootedHandle, SymlinkPolicy, dispatch_host_op_v1,
 };
 
 mod reply_arena;
@@ -233,6 +233,13 @@ struct FsCreateDirectoryRequestV1 {
     capability: u64,
     path: SliceV1,
     private: u64,
+}
+
+#[repr(C)]
+struct FsEnterDirectoryRequestV1 {
+    capability: u64,
+    path: SliceV1,
+    entry: u64,
 }
 
 #[repr(C)]
@@ -788,64 +795,26 @@ struct ScopedLeaf {
 /// Where a scoped path ends.
 enum ScopedTarget {
     /// The grant's root: the path names no component (empty, `.`, `./`), or
-    /// a followed link led back to it. Both answer alike.
+    /// a followed link led back to it. Both answer alike. No path ends here in a
+    /// grant with the names of the whole system.
     Root(RootedHandle),
-    /// A directory below the root that the walk holds: a followed link led
-    /// back to it, or the path ended in `/.`.
+    /// Another directory that the walk holds: a followed link led back to it, or
+    /// the path ended in `/.`, or in any way that names no entry of the whole
+    /// system.
     Held(RootedHandle),
+    /// What a last link on the proc file system led to, of any kind.
+    Reached(RootedHandle),
     Leaf(ScopedLeaf),
 }
 
+/// What a write acts on.
+enum LeafV1 {
+    Named(ScopedLeaf),
+    /// As `ScopedTarget::Reached`.
+    Reached(RootedHandle),
+}
+
 impl ProcessHost {
-    /// Split a scoped target into its named components. An empty or `.`
-    /// component names no entry and is skipped, but when the target ENDS in
-    /// one (`x/`, `x/.`) the leaf is required to be a directory, as POSIX
-    /// path resolution requires of a trailing slash. Which suffix it was is
-    /// returned with the components: a final `.`, with or without slashes
-    /// after it (`x/.`, `x/./`), is `Dot`, as the kernel takes the last
-    /// component of `x/./` to be `.`; any other trailing empty piece is
-    /// `Slash`. The leaf open and the entry operations act on it without
-    /// re-reading the spelling. A target with no named component (empty,
-    /// `.`, `./`) yields no components: it names the grant's root.
-    fn components<'a>(path: &'a [u8]) -> Result<(Vec<&'a [u8]>, LeafSuffixV1), FileErrorCauseV1> {
-        if path.starts_with(b"/") || path.contains(&0) {
-            return Err(FileErrorCauseV1::Capability(
-                crate::CapabilityDeniedV1::ScopeEscape,
-            ));
-        }
-        let mut out = Vec::new();
-        let mut suffix = LeafSuffixV1::None;
-        for component in path.split(|byte| *byte == b'/') {
-            if component.is_empty() {
-                if suffix == LeafSuffixV1::None {
-                    suffix = LeafSuffixV1::Slash;
-                }
-                continue;
-            }
-            if component == b"." {
-                suffix = LeafSuffixV1::Dot;
-                continue;
-            }
-            if component == b".." {
-                return Err(FileErrorCauseV1::Capability(
-                    crate::CapabilityDeniedV1::ScopeEscape,
-                ));
-            }
-            suffix = LeafSuffixV1::None;
-            out.push(component);
-        }
-        Ok((out, suffix))
-    }
-
-    fn root(grant: &CapabilityGrantV1) -> Result<RootedHandle, FileErrorCauseV1> {
-        match &grant.capability.scope().root {
-            FsHandle::Posix(root) => Ok(root.clone()),
-            FsHandle::Virtual(_) => Err(FileErrorCauseV1::Capability(
-                crate::CapabilityDeniedV1::ScopeEscape,
-            )),
-        }
-    }
-
     /// Resolve a path. `last` is what the operation does with a final link;
     /// the grant's policy decides every earlier one. The root is held as it
     /// is: no path component is resolved for it.
@@ -854,13 +823,25 @@ impl ProcessHost {
         path: &[u8],
         last: LastLinkV1,
     ) -> Result<ScopedTarget, FileErrorCauseV1> {
-        let (components, suffix) = Self::components(path)?;
-        let root = Self::root(grant)?;
-        if components.is_empty() {
-            return Ok(ScopedTarget::Root(root));
-        }
-        let policy = grant.capability.scope().symlink;
-        let resolved = crate::walk_scoped_v1(&HeldTreeV1, root, &components, suffix, last, policy)?;
+        let operand = OperandV1::split(&grant.capability.scope().names, path)?;
+        Self::operand_target(grant, &operand, last)
+    }
+
+    fn operand_target(
+        grant: &CapabilityGrantV1,
+        operand: &OperandV1,
+        last: LastLinkV1,
+    ) -> Result<ScopedTarget, FileErrorCauseV1> {
+        let scope = grant.capability.scope();
+        let from = operand.walk_from(&scope.root, FsHandle::posix)?;
+        let resolved = crate::walk_scoped_v1(
+            &HeldTreeV1,
+            from,
+            &operand.steps,
+            operand.suffix,
+            last,
+            scope.symlink,
+        )?;
         #[cfg(test)]
         if let Some(change) = AFTER_WALK_V1.with(|slot| slot.borrow_mut().take()) {
             change();
@@ -884,36 +865,46 @@ impl ProcessHost {
                     directory,
                     is_root: false,
                 } => ScopedTarget::Held(directory),
+                ResolvedV1::Reached(entry) => ScopedTarget::Reached(entry),
             },
         )
     }
 
     /// Resolve the target of an operation that needs a name in a parent. The
     /// root is no entry of the grant, so creating, removing, renaming or
-    /// writing it is `InvalidInput`, before any host call. A followed link
-    /// that leads back to a directory leaves a write nothing but that
-    /// directory.
-    fn leaf(
-        grant: &CapabilityGrantV1,
-        path: &[u8],
-        last: LastLinkV1,
-    ) -> Result<ScopedLeaf, FileErrorCauseV1> {
-        match Self::target(grant, path, last)? {
-            ScopedTarget::Leaf(leaf) => Ok(leaf),
+    /// writing it is `InvalidInput`, before any host call. A path that ends at
+    /// another directory leaves a write nothing but that directory.
+    fn leaf(target: ScopedTarget) -> Result<LeafV1, FileErrorCauseV1> {
+        match target {
+            ScopedTarget::Leaf(leaf) => Ok(LeafV1::Named(leaf)),
+            ScopedTarget::Reached(entry) => Ok(LeafV1::Reached(entry)),
             ScopedTarget::Root(_) => Err(FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput)),
             ScopedTarget::Held(_) => Err(FileErrorCauseV1::Io(IoErrorIdentityV1::IsDirectory)),
         }
     }
 
     /// Resolve the target of an operation that creates, removes or moves
-    /// the entry its path names. A final `.` names the leaf's self entry,
-    /// which no such operation can act on, so it is `InvalidInput` here,
-    /// before any host call; `x/` still names the entry `x`.
-    fn entry(grant: &CapabilityGrantV1, path: &[u8]) -> Result<ScopedLeaf, FileErrorCauseV1> {
-        if Self::components(path)?.1 == LeafSuffixV1::Dot {
-            return Err(FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput));
+    /// the entry its path names. A path that names none (`/`, `x/..`) is
+    /// `InvalidInput` here, before any host call. So is a final `.` if
+    /// `refuses_dot` is set: it names the leaf's self entry. `x/` still names the
+    /// entry `x`.
+    fn entry(
+        grant: &CapabilityGrantV1,
+        path: &[u8],
+        refuses_dot: bool,
+    ) -> Result<ScopedLeaf, FileErrorCauseV1> {
+        let no_entry = FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput);
+        let operand = OperandV1::split(&grant.capability.scope().names, path)?;
+        if operand.names_no_entry() || refuses_dot && operand.suffix == LeafSuffixV1::Dot {
+            return Err(no_entry);
         }
-        Self::leaf(grant, path, LastLinkV1::Entry)
+        match Self::operand_target(grant, &operand, LastLinkV1::Entry)? {
+            ScopedTarget::Leaf(leaf) => Ok(leaf),
+            // An entry that is named and not followed always has its directory.
+            ScopedTarget::Root(_) | ScopedTarget::Held(_) | ScopedTarget::Reached(_) => {
+                Err(no_entry)
+            }
+        }
     }
 
     /// `CreateNew` acts on the entry, so it finds a link, even a dangling
@@ -956,12 +947,14 @@ impl ProcessHost {
         entry: bool,
     ) -> Result<RootedHandle, FileErrorCauseV1> {
         let last = LastLinkV1::of_change(entry);
-        let target = match Self::target(grant, path, last)? {
+        let held = match Self::target(grant, path, last)? {
             ScopedTarget::Held(held) | ScopedTarget::Root(held) => return Ok(held),
-            ScopedTarget::Leaf(target) => target,
+            ScopedTarget::Reached(entry) => entry,
+            ScopedTarget::Leaf(target) => {
+                let request = Self::metadata_request(&target);
+                crate::open_at(&target.parent, &target.leaf, request).map_err(host_error)?
+            }
         };
-        let request = Self::metadata_request(&target);
-        let held = crate::open_at(&target.parent, &target.leaf, request).map_err(host_error)?;
         // A link that the walk left alone or that appeared after it. The entry
         // checked is the entry changed.
         if !entry && crate::metadata(&held).map_err(host_error)?.kind == crate::FileKind::Symlink {
@@ -1036,6 +1029,33 @@ impl ProcessHost {
             Err(error) => Err(host_error(error)),
         }
     }
+}
+
+/// Hold the directory that `path` names under `grant`, to be the root of a
+/// capability (spec 38 §1.14.3). It is held as the grant's own root is, so the
+/// directory needs no permission. Both executors enter one here.
+pub fn enter_directory_v1(
+    grant: &CapabilityGrantV1,
+    path: &[u8],
+    entry: bool,
+) -> Result<(FsHandle, FsIdentity), FileErrorCauseV1> {
+    let held = match ProcessHost::target(grant, path, LastLinkV1::of_change(entry))? {
+        ScopedTarget::Root(held) | ScopedTarget::Held(held) => held,
+        ScopedTarget::Reached(entry) => {
+            crate::open_held(&entry, OpenRequest::MetadataDirectory).map_err(host_error)?
+        }
+        // Anything but a directory is `NotDirectory`, a link that the walk left
+        // alone or that appeared after it included.
+        ScopedTarget::Leaf(ScopedLeaf { parent, leaf, .. }) => {
+            crate::open_at(&parent, &leaf, OpenRequest::MetadataDirectory).map_err(host_error)?
+        }
+    };
+    let identity = crate::metadata(&held).map_err(host_error)?.identity;
+    let identity = FsIdentity::Posix {
+        device: identity.device,
+        inode: identity.inode,
+    };
+    Ok((FsHandle::Posix(held), identity))
 }
 
 impl HostEffectBackendV1 for ProcessHost {
@@ -1175,6 +1195,7 @@ impl HostEffectBackendV1 for ProcessHost {
             ScopedTarget::Root(held) | ScopedTarget::Held(held) => {
                 crate::reopen_directory_v1(&held)
             }
+            ScopedTarget::Reached(entry) => crate::open_reached_v1(&entry),
             ScopedTarget::Leaf(target) => {
                 let request = Self::read_request(&target, OpenRequest::Read);
                 crate::open_at(&target.parent, &target.leaf, request)
@@ -1191,7 +1212,12 @@ impl HostEffectBackendV1 for ProcessHost {
         policy: CreatePolicyV1,
         bytes: &[u8],
     ) -> Result<(), FileErrorCauseV1> {
-        let target = Self::leaf(grant, path, Self::write_rule(policy))?;
+        let target = match Self::leaf(Self::target(grant, path, Self::write_rule(policy))?)? {
+            LeafV1::Named(target) => target,
+            LeafV1::Reached(entry) => {
+                return crate::write_reached_v1(&entry, policy, bytes).map_err(host_error);
+            }
+        };
         if target.directory_leaf {
             return Err(Self::directory_leaf_write_refusal(&target));
         }
@@ -1204,13 +1230,18 @@ impl HostEffectBackendV1 for ProcessHost {
         path: &[u8],
         bytes: &[u8],
     ) -> Result<(), FileErrorCauseV1> {
-        let target = Self::leaf(grant, path, LastLinkV1::Open)?;
+        let target = match Self::leaf(Self::target(grant, path, LastLinkV1::Open)?)? {
+            LeafV1::Named(target) => target,
+            LeafV1::Reached(entry) => {
+                return crate::append_reached_v1(&entry, bytes).map_err(host_error);
+            }
+        };
         if target.directory_leaf {
             return Err(Self::directory_leaf_write_refusal(&target));
         }
         if crate::is_fifo_at(&target.parent, &target.leaf).map_err(host_error)? {
             return Err(FileErrorCauseV1::Io(crate::io_error_identity_v1(
-                &crate::append_to_fifo_error_v1(),
+                &crate::fifo_has_no_offset_v1(),
             )));
         }
         let handle = crate::open_at(&target.parent, &target.leaf, OpenRequest::AppendOrCreate)
@@ -1224,7 +1255,9 @@ impl HostEffectBackendV1 for ProcessHost {
         path: &[u8],
     ) -> Result<crate::FileMetadataV1, FileErrorCauseV1> {
         let handle = match Self::target(grant, path, LastLinkV1::Describe)? {
-            ScopedTarget::Root(held) | ScopedTarget::Held(held) => Ok(held),
+            ScopedTarget::Root(held)
+            | ScopedTarget::Held(held)
+            | ScopedTarget::Reached(held) => Ok(held),
             ScopedTarget::Leaf(target) => crate::open_at(
                 &target.parent,
                 &target.leaf,
@@ -1262,11 +1295,23 @@ impl HostEffectBackendV1 for ProcessHost {
             ScopedTarget::Root(held) | ScopedTarget::Held(held) => {
                 crate::reopen_directory_resource_v1(&held)
             }
+            ScopedTarget::Reached(entry) => {
+                crate::open_held_resource_v1(&entry, OpenRequest::ReadDirectory)
+            }
             ScopedTarget::Leaf(ScopedLeaf { parent, leaf, .. }) => {
                 crate::open_resource_at_v1(&parent, &leaf, OpenRequest::ReadDirectory)
             }
         }
         .map_err(host_error)
+    }
+
+    fn fs_enter_directory(
+        &mut self,
+        grant: &CapabilityGrantV1,
+        path: &[u8],
+        entry: bool,
+    ) -> Result<(FsHandle, FsIdentity), FileErrorCauseV1> {
+        enter_directory_v1(grant, path, entry)
     }
 
     fn fs_create_directory(
@@ -1277,7 +1322,7 @@ impl HostEffectBackendV1 for ProcessHost {
     ) -> Result<(), FileErrorCauseV1> {
         // The leaf this creates is a directory, so `d/` already satisfies
         // the directory-leaf rule and takes the base path.
-        let ScopedLeaf { parent, leaf, .. } = Self::entry(grant, path)?;
+        let ScopedLeaf { parent, leaf, .. } = Self::entry(grant, path, true)?;
         crate::create_directory(&parent, &leaf, private).map_err(host_error)
     }
 
@@ -1286,7 +1331,7 @@ impl HostEffectBackendV1 for ProcessHost {
         grant: &CapabilityGrantV1,
         path: &[u8],
     ) -> Result<(), FileErrorCauseV1> {
-        let target = Self::leaf(grant, path, LastLinkV1::Entry)?;
+        let target = Self::entry(grant, path, false)?;
         if target.directory_leaf {
             Self::refuse_non_directory_leaf(&target)?;
         }
@@ -1299,7 +1344,7 @@ impl HostEffectBackendV1 for ProcessHost {
         path: &[u8],
         recursive: bool,
     ) -> Result<(), FileErrorCauseV1> {
-        let target = Self::entry(grant, path)?;
+        let target = Self::entry(grant, path, true)?;
         if target.directory_leaf {
             Self::refuse_non_directory_leaf(&target)?;
         }
@@ -1325,8 +1370,8 @@ impl HostEffectBackendV1 for ProcessHost {
         // missing source (ENOENT) and a directory renamed over a
         // non-directory (ENOTDIR) are the kernel rename's own refusals, so
         // the destination leaf is not probed.
-        let source = Self::entry(grant, source)?;
-        let destination = Self::entry(grant, destination)?;
+        let source = Self::entry(grant, source, true)?;
+        let destination = Self::entry(grant, destination, true)?;
         if source.directory_leaf || destination.directory_leaf {
             Self::refuse_non_directory_leaf(&source)?;
         }
@@ -1345,7 +1390,7 @@ impl HostEffectBackendV1 for ProcessHost {
         text: &[u8],
         path: &[u8],
     ) -> Result<(), FileErrorCauseV1> {
-        let target = Self::entry(grant, path)?;
+        let target = Self::entry(grant, path, true)?;
         crate::create_symbolic_link(text, &target.parent, &target.leaf, target.directory_leaf)
             .map_err(host_error)
     }
@@ -1358,8 +1403,8 @@ impl HostEffectBackendV1 for ProcessHost {
     ) -> Result<(), FileErrorCauseV1> {
         // The order of `fs_rename`. The slash of `existing` never reaches the
         // kernel, because there it follows a link.
-        let existing = Self::entry(grant, existing)?;
-        let target = Self::entry(grant, path)?;
+        let existing = Self::entry(grant, existing, true)?;
+        let target = Self::entry(grant, path, true)?;
         if existing.directory_leaf {
             Self::refuse_non_directory_leaf(&existing)?;
         }
@@ -1405,16 +1450,18 @@ impl HostEffectBackendV1 for ProcessHost {
         entry: bool,
     ) -> Result<(), FileErrorCauseV1> {
         let last = LastLinkV1::of_change(entry);
-        let target = match Self::target(grant, path, last)? {
-            ScopedTarget::Leaf(target) => target,
+        let handle = match Self::target(grant, path, last)? {
             // A program that closes its own root can open it again: the root is
             // held, so naming it looks nothing up.
             ScopedTarget::Held(held) | ScopedTarget::Root(held) => {
                 return crate::change_mode(&held, mode).map_err(host_error);
             }
+            ScopedTarget::Reached(entry) => entry,
+            ScopedTarget::Leaf(target) => {
+                let request = Self::metadata_request(&target);
+                crate::open_at(&target.parent, &target.leaf, request).map_err(host_error)?
+            }
         };
-        let request = Self::metadata_request(&target);
-        let handle = crate::open_at(&target.parent, &target.leaf, request).map_err(host_error)?;
         // The open holds a link that the walk left alone or that appeared after
         // it. It is refused on the held descriptor, so the entry checked is the
         // entry changed.
@@ -1430,34 +1477,14 @@ impl HostEffectBackendV1 for ProcessHost {
         path: &[u8],
         mode: crate::FsOpenModeV1,
     ) -> Result<crate::ResourceHandleV1, FileErrorCauseV1> {
-        let target = match mode {
-            crate::FsOpenModeV1::WriteCreate(policy) => {
-                Self::leaf(grant, path, Self::write_rule(policy))?
-            }
-            crate::FsOpenModeV1::WriteExisting => Self::leaf(grant, path, LastLinkV1::Open)?,
-            crate::FsOpenModeV1::Read => match Self::target(grant, path, LastLinkV1::Open)? {
-                ScopedTarget::Root(held) | ScopedTarget::Held(held) => {
-                    return crate::reopen_directory_resource_v1(&held).map_err(host_error);
-                }
-                ScopedTarget::Leaf(target) => target,
-            },
-            crate::FsOpenModeV1::Metadata => {
-                match Self::target(grant, path, LastLinkV1::OpenDescribe)? {
-                    ScopedTarget::Root(held) | ScopedTarget::Held(held) => {
-                        return crate::hold_directory_resource_v1(&held).map_err(host_error);
-                    }
-                    ScopedTarget::Leaf(target) => target,
-                }
-            }
+        let last = match mode {
+            crate::FsOpenModeV1::WriteCreate(policy) => Self::write_rule(policy),
+            crate::FsOpenModeV1::WriteExisting | crate::FsOpenModeV1::Read => LastLinkV1::Open,
+            crate::FsOpenModeV1::Metadata => LastLinkV1::OpenDescribe,
         };
-        let request = match mode {
-            crate::FsOpenModeV1::Read => Self::read_request(&target, OpenRequest::Read),
-            crate::FsOpenModeV1::Metadata => Self::metadata_request(&target),
-            crate::FsOpenModeV1::WriteCreate(_) | crate::FsOpenModeV1::WriteExisting
-                if target.directory_leaf =>
-            {
-                return Err(Self::directory_leaf_write_refusal(&target));
-            }
+        let asked = match mode {
+            crate::FsOpenModeV1::Read => OpenRequest::Read,
+            crate::FsOpenModeV1::Metadata => OpenRequest::Metadata,
             crate::FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateNew) => OpenRequest::CreateNew,
             crate::FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateNewPrivate) => {
                 OpenRequest::CreateNewPrivate
@@ -1469,6 +1496,33 @@ impl HostEffectBackendV1 for ProcessHost {
                 OpenRequest::CreateOrKeep
             }
             crate::FsOpenModeV1::WriteExisting => OpenRequest::WriteExisting,
+        };
+        let target = match (mode, Self::target(grant, path, last)?) {
+            (crate::FsOpenModeV1::Read, ScopedTarget::Root(held) | ScopedTarget::Held(held)) => {
+                return crate::reopen_directory_resource_v1(&held).map_err(host_error);
+            }
+            (
+                crate::FsOpenModeV1::Metadata,
+                ScopedTarget::Root(held) | ScopedTarget::Held(held),
+            ) => {
+                return crate::hold_directory_resource_v1(&held).map_err(host_error);
+            }
+            (_, target) => match Self::leaf(target)? {
+                LeafV1::Named(target) => target,
+                LeafV1::Reached(entry) => {
+                    return crate::open_held_resource_v1(&entry, asked).map_err(host_error);
+                }
+            },
+        };
+        let request = match mode {
+            crate::FsOpenModeV1::Read => Self::read_request(&target, asked),
+            crate::FsOpenModeV1::Metadata => Self::metadata_request(&target),
+            crate::FsOpenModeV1::WriteCreate(_) | crate::FsOpenModeV1::WriteExisting => {
+                if target.directory_leaf {
+                    return Err(Self::directory_leaf_write_refusal(&target));
+                }
+                asked
+            }
         };
         let held = crate::open_resource_at_v1(&target.parent, &target.leaf, request)
             .map_err(host_error)?;
@@ -2912,6 +2966,31 @@ unsafe fn decode_native_request_v1(
                 },
             )
         }
+        HostOpV1::FsEnterDirectory
+            if request_size == std::mem::size_of::<FsEnterDirectoryRequestV1>() =>
+        {
+            if !request.cast::<FsEnterDirectoryRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let wire = unsafe { &*(request.cast::<FsEnterDirectoryRequestV1>()) };
+            // Before the path, as for `FsCreateDirectory`.
+            let entry = match wire.entry {
+                0 => false,
+                1 => true,
+                _ => return Err(-1),
+            };
+            let Some(path) = (unsafe { borrowed_slice(&wire.path) }) else {
+                return Err(-1);
+            };
+            (
+                Some(CapabilityTokenV1::from_erased_identity(wire.capability)),
+                crate::ResourceInputsV1::None,
+                CanonicalRequestV1::FsEnterDirectory {
+                    path: path.to_vec(),
+                    entry,
+                },
+            )
+        }
         HostOpV1::FsCreateDirectory
             if request_size == std::mem::size_of::<FsCreateDirectoryRequestV1>() =>
         {
@@ -3971,6 +4050,10 @@ unsafe fn decode_native_request_v1(
 #[path = "abi_v1/px11_inc1_tests.rs"]
 mod px11_inc1_tests;
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "abi_v1/directory_grant_tests.rs"]
+mod directory_grant_tests;
+
 /// The single private V1 dispatch symbol linked into produced executables.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ken_host_dispatch_v1(
@@ -4331,6 +4414,7 @@ mod tests {
         size_align!("FsAppendFileRequestV1", FsAppendFileRequestV1);
         size_align!("FsPathRequestV1", FsPathRequestV1);
         size_align!("FsCreateDirectoryRequestV1", FsCreateDirectoryRequestV1);
+        size_align!("FsEnterDirectoryRequestV1", FsEnterDirectoryRequestV1);
         size_align!("FsRecursivePathRequestV1", FsRecursivePathRequestV1);
         size_align!("FsRenameRequestV1", FsRenameRequestV1);
         size_align!("FileTimeWireV1", FileTimeWireV1);
@@ -4424,6 +4508,9 @@ mod tests {
         offset!("FsSetTimesRequestV1", FsSetTimesRequestV1, accessed);
         offset!("FsSetTimesRequestV1", FsSetTimesRequestV1, modified);
         offset!("FsSetTimesRequestV1", FsSetTimesRequestV1, entry);
+        offset!("FsEnterDirectoryRequestV1", FsEnterDirectoryRequestV1, capability);
+        offset!("FsEnterDirectoryRequestV1", FsEnterDirectoryRequestV1, path);
+        offset!("FsEnterDirectoryRequestV1", FsEnterDirectoryRequestV1, entry);
         offset!("FsChangeOwnerRequestV1", FsChangeOwnerRequestV1, capability);
         offset!("FsChangeOwnerRequestV1", FsChangeOwnerRequestV1, path);
         offset!("FsChangeOwnerRequestV1", FsChangeOwnerRequestV1, owner);

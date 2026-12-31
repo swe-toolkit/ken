@@ -267,6 +267,11 @@ program's `FS` operations, as specified in `38 §1.12`. Omission selects
 forms and diagnostics. The walks to the declared root, the `Resolve` table
 and Unix socket paths refuse every symbolic link under either policy.
 
+A declared root of `/` gives the program the whole file system, and its
+operands are read as the system reads them: an absolute one from `/`, any
+other from the working directory at the start (`38 §1.12.1`). Under every
+other root, operands start at the root and cannot leave it.
+
 A program may opt in to execution as effective user 0 with a final
 `, RootExecution Allow`, for example `program capabilities FS AFull,
 RootExecution Allow`. An omitted marker does not allow such a run. The

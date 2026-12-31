@@ -330,7 +330,9 @@ fn px10_live_alternative_writer_returns_through_host_binder_fields() {
     // 895/901).
     // RT-HOST-NICENESS: +17, the arms of the niceness, without an operand, and of its
     // change, with three (was 907/913).
-    assert_returning_binder_fields("px10_answer_live", LIVE_CHILD, 924, 930);
+    // RT-FS-NAMES-FROM-AN-OPEN-FOLDER: +10, the arm of the three-operand
+    // `PrivateFsEnterDirectory` (was 924/930).
+    assert_returning_binder_fields("px10_answer_live", LIVE_CHILD, 934, 940);
 }
 
 /// Transition sentinel for the BC host-route population: three emitted copies
@@ -655,7 +657,8 @@ fn px10_smoke_plans_past_return_fold_and_returned_settlement() {
             // RT-HOST-ACCOUNT-NAMES: +28, as above (was 1064/1100).
             // RT-FS-CHANGE-OWNER: +12, as above (was 1092/1128).
             // RT-HOST-NICENESS: +17, as above (was 1104/1140).
-            &[(ReturnFold, 1121, 12), (ReturnedVisSettlement, 1121, 1157)],
+            // RT-FS-NAMES-FROM-AN-OPEN-FOLDER: +10, as above (was 1121/1157).
+            &[(ReturnFold, 1131, 12), (ReturnedVisSettlement, 1131, 1167)],
         );
         let _built = built.expect("smoke emits an artifact with Process authority");
     });
@@ -704,7 +707,9 @@ fn px10_g_erasure_argv_returns_through_host_binder_fields() {
     // (was 1019/1025).
     // RT-FS-CHANGE-OWNER: +12, the arm of `ChangeOwner` (was 1021/1027).
     // RT-HOST-NICENESS: +17, the arms of the two operations (was 1033/1039).
-    assert_returning_binder_fields("px10_g_erasure_argv", ARGV_ENV_PIPE, 1050, 1056);
+    // RT-FS-NAMES-FROM-AN-OPEN-FOLDER: +10, the arm of `PrivateFsEnterDirectory` (was
+    // 1050/1056).
+    assert_returning_binder_fields("px10_g_erasure_argv", ARGV_ENV_PIPE, 1060, 1066);
 }
 
 #[test]

@@ -1,0 +1,245 @@
+import Capability.Console.Text (write)
+import Capability.Filesystem.Authority
+  (FS, append_file, change_mode, change_owner, create_directory, create_hard_link,
+   create_symbolic_link, file_metadata, read_bytes, read_link, remove_directory, remove_file,
+   rename_file, set_times, withCapabilityAt, withDirectory, write_file)
+import Capability.Process.Child
+  (ChildInherit, SpawnPlan, spawn_plan, wait_child, withChild, with_stdout)
+import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
+import Capability.System.Buffer (BufferHandle)
+import Capability.System.IO (InputChunk, InputEnd, InputFailed, InputOctets, readDirectoryBatch, readFileChunk, writeBytesAt)
+import Capability.System.Resource
+  (ResourceBodyErr, ResourceBodyOk, ResourceBodyResult, ResourceBracketBodyAndReleaseError,
+   ResourceBracketBodyError, ResourceBracketOk, ResourceBracketReleaseError,
+   ResourceBracketResult, resourceMetadata, withBuffer, withResource)
+import Core.Classes.LawfulClasses (bytes_deceq_eq)
+
+-- Performs the operations that its arguments name, three words for each: the
+-- verb, the path, and a second path or a text. Each answers with one line. The
+-- test puts the verbs that it needs in the place of the word in `act`.
+
+const File : Type = Resource ResourceKind.FsHandle
+
+const Body : Type = ResourceBodyResult Unit Bytes
+
+const Bracket : Type = ResourceBracketResult Unit Bytes
+
+fn t (text : String) : Bytes = bytes_encode text
+
+fn cause_text (error : IOError) : Bytes =
+  match error {
+    IOError.NotFound |-> t "NotFound";
+    IOError.PermissionDenied |-> t "PermissionDenied";
+    IOError.CapabilityDenied |-> t "CapabilityDenied";
+    IOError.BrokenPipe |-> t "BrokenPipe";
+    IOError.Interrupted |-> t "Interrupted";
+    IOError.AlreadyExists |-> t "AlreadyExists";
+    IOError.InvalidInput |-> t "InvalidInput";
+    IOError.IsDirectory |-> t "IsDirectory";
+    IOError.NotDirectory |-> t "NotDirectory";
+    IOError.NotEmpty |-> t "NotEmpty";
+    IOError.Unsupported |-> t "Unsupported";
+    IOError.Revoked |-> t "Revoked";
+    IOError.Other code |->
+      match eq_int code (29 : Int) {
+        True |-> t "ESPIPE";
+        False |-> match eq_int code (40 : Int) { True |-> t "ELOOP"; False |-> t "Other" }
+      }
+  }
+
+fn error_text (error : FileError) : Bytes =
+  match error { MkFileError _ _ cause |-> cause_text cause }
+
+fn resource_text (error : ResourceError) : Bytes =
+  match error {
+    ResourceError.ResourceHostIO cause |-> cause_text cause;
+    ResourceError.Closed |-> t "Closed";
+    ResourceError.MalformedResource |-> t "MalformedResource";
+    ResourceError.RightNotHeld _ _ |-> t "RightNotHeld";
+    ResourceError.ReleaseFailed _ _ _ |-> t "ReleaseFailed";
+    ResourceError.ResourceKindMismatch _ _ |-> t "ResourceKindMismatch";
+    ResourceError.BufferLimit |-> t "BufferLimit";
+    ResourceError.AllocationFailed |-> t "AllocationFailed";
+    ResourceError.InvalidOffset |-> t "InvalidOffset";
+    ResourceError.InvalidBounds |-> t "InvalidBounds";
+    ResourceError.NoProgress |-> t "NoProgress";
+    ResourceError.MappingLimit |-> t "MappingLimit"
+  }
+
+fn kind_text (kind : FileKind) : Bytes =
+  match kind {
+    FileKind.KFile |-> t "KFile";
+    FileKind.KDirectory |-> t "KDirectory";
+    FileKind.KSymlink |-> t "KSymlink";
+    FileKind.KOther |-> t "KOther";
+    FileKind.KFifo |-> t "KFifo";
+    FileKind.KSocket |-> t "KSocket";
+    FileKind.KBlockDevice |-> t "KBlockDevice";
+    FileKind.KCharDevice |-> t "KCharDevice"
+  }
+
+fn metadata_text (found : FileMetadata) : Bytes =
+  match found {
+    FileMetadata.MkFileMetadata _ kind _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ |-> kind_text kind
+  }
+
+fn done_text (answer : Result FileError Unit) : Bytes =
+  match answer { Err error |-> error_text error; Ok _ |-> t "done" }
+
+fn found_text (answer : Result FileError Bytes) : Bytes =
+  match answer { Err error |-> error_text error; Ok bytes |-> bytes }
+
+fn described_text (answer : Result FileError FileMetadata) : Bytes =
+  match answer { Err error |-> error_text error; Ok found |-> metadata_text found }
+
+fn bracket_text (outcome : Bracket) : Bytes =
+  match outcome {
+    ResourceBracketOk shown |-> shown;
+    ResourceBracketBodyError _ |-> t "body error";
+    ResourceBracketReleaseError _ |-> t "release error";
+    ResourceBracketBodyAndReleaseError _ _ |-> t "body and release errors"
+  }
+
+fn opened_text (answer : Result FileError Bracket) : Bytes =
+  match answer { Err error |-> error_text error; Ok outcome |-> bracket_text outcome }
+
+fn acquired_text (answer : Result ResourceError Bracket) : Bytes =
+  match answer { Err error |-> resource_text error; Ok outcome |-> bracket_text outcome }
+
+fn shown (text : Bytes) : Body = ResourceBodyOk Unit Bytes text
+
+proc done_by (action : FS AFull (Result FileError Unit)) : HostIO AFull Bytes visits [FS] =
+  host_bind AFull (Result FileError Unit) Bytes (host_fs AFull (Result FileError Unit) action)
+    (\answer. host_pure AFull Bytes (done_text answer))
+
+proc text_by (action : FS AFull (Result FileError Bytes)) : HostIO AFull Bytes visits [FS] =
+  host_bind AFull (Result FileError Bytes) Bytes (host_fs AFull (Result FileError Bytes) action)
+    (\answer. host_pure AFull Bytes (found_text answer))
+
+proc described (action : FS AFull (Result FileError FileMetadata))
+  : HostIO AFull Bytes visits [FS] =
+  host_bind AFull (Result FileError FileMetadata) Bytes
+    (host_fs AFull (Result FileError FileMetadata) action)
+    (\answer. host_pure AFull Bytes (described_text answer))
+
+-- What one batch says of a directory with one entry.
+fn batch_text (answer : Result ResourceError DirectoryProgress) : Bytes =
+  match answer {
+    Err error |-> resource_text error;
+    Ok progress |->
+      match progress {
+        DirectoryProgress.DirectoryEnd |-> t "empty";
+        DirectoryProgress.DirectoryEntries entries |->
+          match entries {
+            Nil |-> t "empty";
+            Cons entry _ |-> match entry { DirEntry.MkDirEntry name _ |-> name }
+          }
+      }
+  }
+
+proc batch (directory : DirectoryHandle) : HostIO AFull Body visits [FS] =
+  host_bind AFull (Result ResourceError DirectoryProgress) Body
+    (readDirectoryBatch AFull directory)
+    (\answer. host_pure AFull Body (shown (batch_text answer)))
+
+proc listed (cap : Cap AFull) (path : Bytes) : HostIO AFull Bytes visits [FS] =
+  host_bind AFull (Result FileError Bracket) Bytes
+    (withDirectory AFull Unit Bytes cap path batch)
+    (\answer. host_pure AFull Bytes (opened_text answer))
+
+-- What the capability at `folder` reads by `name`. The answer of the read is marked, so
+-- that it is no refusal of the bracket.
+proc within (cap : Cap AFull) (folder : Bytes) (name : Bytes) : HostIO AFull Bytes visits [FS] =
+  host_bind AFull (Result FileError Bracket) Bytes
+    (withCapabilityAt AFull Unit Bytes cap folder
+      (\inner. host_bind AFull Bytes Body
+        (text_by (read_bytes AFull inner name))
+        (\text. host_pure AFull Body (shown (bytes_concat (t "in it: ") text)))))
+    (\answer. host_pure AFull Bytes (opened_text answer))
+
+fn chunk_text (chunk : InputChunk) : Bytes =
+  match chunk {
+    InputOctets bytes |-> bytes;
+    InputEnd |-> t "end";
+    InputFailed error |-> resource_text error
+  }
+
+fn written_text (answer : Result ResourceError Unit) : Bytes =
+  match answer { Err error |-> resource_text error; Ok _ |-> t "done" }
+
+proc read_part (file : File) (buffer : BufferHandle) : HostIO AFull Body visits [FS] =
+  host_bind AFull InputChunk Body
+    (readFileChunk AFull file buffer (0 : Int))
+    (\chunk. host_pure AFull Body (shown (chunk_text chunk)))
+
+proc write_part (text : Bytes) (file : File) (buffer : BufferHandle)
+  : HostIO AFull Body visits [FS] =
+  host_bind AFull (Result ResourceError Unit) Body
+    (writeBytesAt AFull file (0 : Int) buffer text)
+    (\answer. host_pure AFull Body (shown (written_text answer)))
+
+proc held_kind (file : File) (_buffer : BufferHandle) : HostIO AFull Body visits [FS] =
+  host_bind AFull (Result ResourceError FileMetadata) Body
+    (resourceMetadata AFull file)
+    (\answer. host_pure AFull Body (shown (match answer {
+      Err error |-> resource_text error;
+      Ok found |-> metadata_text found
+    })))
+
+proc opened (cap : Cap AFull) (path : Bytes) (mode : ResourceOpenMode)
+    (step : File -> BufferHandle -> HostIO AFull Body)
+  : HostIO AFull Bytes visits [FS] =
+  host_bind AFull (Result FileError Bracket) Bytes
+    (withResource AFull Unit Bytes cap path mode
+      (\file. host_bind AFull (Result ResourceError Bracket) Body
+        (withBuffer AFull Unit Bytes (512 : Int) (\buffer. step file buffer))
+        (\ended. host_pure AFull Body (shown (acquired_text ended)))))
+    (\answer. host_pure AFull Bytes (opened_text answer))
+
+fn exit_text (answer : Result ResourceError ChildExit) : Bytes =
+  match answer {
+    Err error |-> resource_text error;
+    Ok ended |-> match ended { ChildExit.Exited _ |-> t "ended"; ChildExit.Signaled _ |-> t "killed" }
+  }
+
+proc started (cap : Cap AFull) (path : Bytes) : HostIO AFull Bytes visits [Process] =
+  host_bind AFull (Result ResourceError Bracket) Bytes
+    (withChild AFull Unit Bytes cap
+      (with_stdout (spawn_plan path (Cons Bytes path (Nil Bytes))) (ChildInherit ConsoleStream.Stdout))
+      (\child. host_bind AFull (Result ResourceError ChildExit) Body
+        (wait_child AFull child)
+        (\answer. host_pure AFull Body (shown (exit_text answer)))))
+    (\answer. host_pure AFull Bytes (acquired_text answer))
+
+proc act (cap : Cap AFull) (verb : Bytes) (first : Bytes) (second : Bytes)
+  : HostIO AFull Bytes visits [FS, Process] =
+VERBS
+
+proc say (line : Bytes) : HostIO AFull (Result IOError Unit) visits [Console] =
+  host_console AFull (Result IOError Unit)
+    (write ConsoleStream.Stdout (bytes_concat line (t "\n")))
+
+proc perform (cap : Cap AFull) (words : List Bytes)
+  : HostIO AFull ExitCode visits [FS, Process, Console] =
+  match words {
+    Nil |-> host_pure AFull ExitCode ExitCode.Success;
+    Cons verb after_verb |->
+      match after_verb {
+        Nil |-> host_pure AFull ExitCode ExitCode.Success;
+        Cons first after_first |->
+          match after_first {
+            Nil |-> host_pure AFull ExitCode ExitCode.Success;
+            Cons second rest |->
+              host_bind AFull Bytes ExitCode (act cap verb first second)
+                (\line. host_bind AFull (Result IOError Unit) ExitCode (say line)
+                  (\_. perform cap rest))
+          }
+      }
+  }
+
+proc main (input : ProcessInput) (caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS, Process, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap |->
+      match input { MkProcessInput arguments _ _ |-> perform cap arguments }
+  }

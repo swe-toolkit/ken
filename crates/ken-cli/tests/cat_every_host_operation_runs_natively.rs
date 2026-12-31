@@ -104,7 +104,8 @@ fn performed_by(operation: HostOpV1) -> Program {
         | HostOpV1::FsCreateSymbolicLink
         | HostOpV1::FsCreateHardLink
         | HostOpV1::FsSetTimes
-        | HostOpV1::FsChangeOwner => Program::Paths,
+        | HostOpV1::FsChangeOwner
+        | HostOpV1::FsEnterDirectory => Program::Paths,
         HostOpV1::FsOpen
         | HostOpV1::FsOpenStandardStream
         | HostOpV1::FsHandleMetadata

@@ -380,6 +380,8 @@ runtime_host_spine_v1! {
     group_account,
     // The operation that changes an owner appends after them.
     file_operation_change_owner,
+    // The answer of the directory bracket appends after it.
+    private_directory_grant,
 }
 
 /// The decoded, validated checked-runtime role record.

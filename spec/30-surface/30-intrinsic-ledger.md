@@ -217,6 +217,7 @@ alone reserves a name.
 | `BufferHandle` (package, abstract) | `Capability.System.Buffer` homes this checked type alone; its `PrivateBufferHandle` constructor is not public or a floor identity. |
 | `readAt` (package) | `Capability.System.IO` exports the checked bounded read wrapper; it returns floor `ReadProgress`. |
 | `withDirectory` (package) | `Capability.Filesystem.Authority` exports the checked bracket for private directory acquisition (`38 §1.14`). |
+| `withCapabilityAt`, `withEntryCapabilityAt` (package) | `Capability.Filesystem.Authority` exports the checked brackets that give their body a capability at an opened directory (`38 §1.14.3`); neither is a floor name. |
 | `readDirectoryBatch` (package) | `Capability.System.IO` exports the checked batch wrapper; it accepts floor `DirectoryHandle` and returns a result over floor `DirectoryProgress` (`38 §1.14`). |
 | `spanBytes` (package) | The same IO package exports the checked bounded span-to-bytes wrapper. |
 | `write` (package) | Checked Console wrapper; native code selects the emitted `ITree.Vis` and floor `ConsoleOp.Write` IDs, not this wrapper. `Capability.Console.Text` exports its captured pre-source ID for explicit import. |

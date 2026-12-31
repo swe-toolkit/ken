@@ -4619,6 +4619,7 @@ pub(super) fn static_response_shape_matches(
         | Op::FsSetLength
         | Op::FsSync
         | Op::FsOpenDirectory
+        | Op::FsEnterDirectory
         | Op::ResourceRelease
         | Op::BufferAllocate
         | Op::BufferFreeze

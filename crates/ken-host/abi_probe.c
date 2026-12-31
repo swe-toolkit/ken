@@ -55,6 +55,7 @@ int main(void) {
     printf("SYS_UTIMENSAT=%lld\n", (long long)SYS_utimensat);
     printf("SYS_FCHOWNAT=%lld\n", (long long)SYS_fchownat);
     printf("SYS_STATX=%lld\n", (long long)SYS_statx);
+    printf("SYS_FSTATFS=%lld\n", (long long)SYS_fstatfs);
     printf("SYS_GETDENTS64=%lld\n", (long long)SYS_getdents64);
     printf("SYS_MMAP=%lld\n", (long long)SYS_mmap);
     printf("SYS_MUNMAP=%lld\n", (long long)SYS_munmap);
