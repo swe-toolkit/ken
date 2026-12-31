@@ -6,12 +6,12 @@
 //!
 //! Durable invariant for every row. MEASURED: the native build succeeds, and both lanes end
 //! with the stated exit code for no argument up to three, which make a tree of one level up
-//! to four; where a program divides by zero, both stop with a message. CLAIMED: whether such
-//! an arm also reads the result of a child does not decide if it builds. THE GAP: the
-//! containers are a list and `Option`. Two forms are not shown. A function that is chosen
-//! while the program runs, or taken out of a data value, is refused with and without a
-//! result beside it. And a function that alone reads a result which can fault may be refused:
-//! no row says that such a program builds.
+//! to four; where a program divides by zero, both stop, and its twin with another divisor
+//! answers. CLAIMED: whether such an arm also reads the result of a child does not decide
+//! if it builds. THE GAP: the containers are a list and `Option`. Two forms are not shown.
+//! A function that is chosen while the program runs, or taken out of a data value, is
+//! refused with and without a result beside it. And a function that alone reads a result
+//! which can fault may be refused: no row says that such a program builds.
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
 use std::os::unix::process::CommandExt;
@@ -116,12 +116,17 @@ impl Built {
         }
     }
 
-    /// Both lanes stop with a message.
+    /// Both lanes stop, the interpreter for a division by zero. Native code says "malformed
+    /// borrowed process input" for that and for other faults, until
+    /// RT-NATIVE-DIVISION-BY-ZERO-DIAGNOSTIC lands. So each row also has a twin that differs
+    /// only in the divisor, and which answers.
     #[track_caller]
     fn faults(&self, count: usize) {
-        for (ended, code) in self.lanes(count).iter().zip([101, 1]) {
+        let ends = [(101, "zero divisor"), (1, "ken native trap")];
+        for (ended, (code, text)) in self.lanes(count).iter().zip(ends) {
             assert_eq!(ended.status.code(), Some(code), "{count}: {ended:?}");
-            assert!(!ended.stderr.is_empty(), "{count}: {ended:?}");
+            let said = String::from_utf8_lossy(&ended.stderr);
+            assert!(said.contains(text), "{count}: {ended:?}");
         }
     }
 }
@@ -256,24 +261,33 @@ fn a_function_that_the_recursive_call_replaces() {
 mod a_division_by_zero {
     use super::*;
 
-    /// The arm needs the result of the leaf, whatever the function does.
+    /// The arm needs the result of the leaf, whatever the function does. The leaf holds 3.
     #[test]
     fn in_the_leaf() {
         let arm = "add_int (recursive result for k) (sum (map (λz. add_int z x) two))";
-        let declarations = total(arm).replace("Nil ↦ x;", "Nil ↦ div_int 9 (sub_int x 3);");
-        let built = Built::new(&declarations, "total (chain args)");
+        let less = |by: &str| {
+            let leaf = format!("Nil ↦ div_int 9 (sub_int x {by});");
+            Built::new(&total(arm).replace("Nil ↦ x;", &leaf), "total (chain args)")
+        };
+        let built = less("3");
         built.faults(0);
         built.faults(2);
+        less("2").exits(&[9, 22, 35, 48]);
     }
 
     /// The function divides by zero for the second number. Without an argument nothing
     /// calls it.
     #[test]
     fn in_the_function() {
-        let arm = "add_int (recursive result for k) (sum (map (λz. div_int 6 (sub_int z 2)) two))";
-        let built = Built::new(&total(arm), "total (chain args)");
+        let from = |number: &str| {
+            let function = format!("(λz. div_int 6 (sub_int {number} z))");
+            let arm = format!("add_int (recursive result for k) (sum (map {function} two))");
+            Built::new(&total(&arm), "total (chain args)")
+        };
+        let built = from("2");
         built.exits(&[3]);
         built.faults(1);
+        from("3").exits(&[3, 12, 21, 30]);
     }
 }
 
