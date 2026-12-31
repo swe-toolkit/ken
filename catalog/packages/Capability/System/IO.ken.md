@@ -691,7 +691,8 @@ pub proc readNextChunk
     (chunk_read a buffer)
 
 -- Copies out of `buffer` what a read has put there.
-proc chunk_read (a : Auth) (buffer : BufferHandle) (observed : Result ResourceError ReadProgress)
+proc chunk_read
+      (a : Auth) (buffer : BufferHandle) (observed : Result ResourceError ReadProgress)
     : HostIO a InputChunk
     visits [FS] =
   match observed {
