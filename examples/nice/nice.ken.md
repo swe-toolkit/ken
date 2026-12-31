@@ -29,8 +29,10 @@ that want to compute at the same time.
 
 ## The program
 
-The options are read first. Then N has to be a number, and then there has to be a
-COMMAND for it. The niceness is changed last, and COMMAND starts.
+The options are read first. Then N has to be a number, and then there has to be
+a COMMAND for it. The niceness is changed last, and COMMAND starts. The tool
+waits for its end. A signal to the tool goes on to COMMAND, so
+`nice job & kill $!` ends the job.
 
 A program that starts others declares `Process` and all of the file system
 (`spec/30-surface/38-ffi-io.md` section 1.11.2). What COMMAND does is outside of
@@ -53,11 +55,11 @@ import Capability.Process.Command
     CommandEnded,
     CommandLost,
     CommandNotStarted,
+    CommandNotWatched,
     command_exit_code,
     not_started_code,
     not_started_text,
-    run_command,
-    until_its_end)
+    run_command)
 
 import Capability.Process.Environment (process_environment)
 
@@ -98,7 +100,7 @@ import Data.Text.OperandQuote (quote_operand_bytes)
 proc main
       (input : ProcessInput) (caps : ProgramCaps AFull)
     : HostIO AFull ExitCode
-    visits [System, Process, Console] =
+    visits [System, FS, Process, Clock, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
@@ -166,7 +168,7 @@ proc run_with
       (name : Bytes)
       (arguments : List Bytes)
     : HostIO AFull ExitCode
-    visits [System, Process, Console] =
+    visits [System, FS, Process, Clock, Console] =
   host_bind
     AFull
     Bool
@@ -180,7 +182,7 @@ proc run_with
             AFull
             (CommandEnd ChildExit)
             ExitCode
-            (run_command ChildExit cap environment name arguments until_its_end)
+            (run_command cap environment name arguments)
             (λend.
               match end {
                 CommandEnded status ↦ host_pure AFull ExitCode (command_exit_code status);
@@ -188,6 +190,12 @@ proc run_with
                   stop
                     (not_started_text (quote_operand_bytes name) reason)
                     (ExitCode.Failure (not_started_code reason));
+                CommandNotWatched reason ↦
+                  stop
+                    (bytes_concat
+                      b"cannot wait for "
+                      (not_started_text (quote_operand_bytes name) reason))
+                    tool_failed;
                 CommandLost ↦
                   stop (bytes_concat b"cannot wait for " (quote_operand_bytes name)) tool_failed
               })
@@ -525,9 +533,9 @@ const help_text : Bytes =
 
 - **The code of COMMAND,** or 128 and N if signal N has ended it.
 - **0:** The niceness, or the text of `--help` or `--version`, was printed.
-- **125:** The tool itself has failed. An argument was refused, the niceness could
-  not be read or changed for another reason than a lack of permission, or a text
-  could not be written.
+- **125:** The tool itself has failed. An argument was refused, the niceness
+  could not be read or changed for another reason than a lack of permission, a
+  text could not be written, or COMMAND could not be waited for.
 - **126:** COMMAND was found and cannot run.
 - **127:** COMMAND was not found.
 
@@ -540,6 +548,17 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   signal. Ken spawns COMMAND as a child and waits for it, so `nice` cannot die of the
   child's signal; it exits 128 + N instead. A shell reports both cases as the same
   number, but a parent that inspects the wait status sees an exit, not a signal.
+- **QUIT and other signals that cannot be claimed** end the tool, and COMMAND
+  goes on. HUP, INT, USR1, USR2 and TERM reach COMMAND. GNU `nice` is COMMAND,
+  so all of them do.
+- **A signal to the whole process group,** as from a terminal, can reach COMMAND
+  twice: by itself, and handed on by the tool. With GNU it comes once.
+- **A signal after the end of COMMAND** is dropped while the tool still claims
+  its signals, and the tool ends with the code of COMMAND. In the short time from
+  then to its own end, the signal can end the tool. GNU has only the one
+  program.
+- **A descriptor above 2** that is open in the tool does not reach COMMAND. GNU
+  hands it on.
 - **An entry with an empty name in the environment,** such as `=x`. GNU passes it on
   to COMMAND. The spawn plan refuses it, so the tool prints `nice: 'COMMAND': Invalid
   argument` and exits with 126.
@@ -566,4 +585,5 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   a long option, and whether it is one depends on the option before it.
 - **The tool builds natively.** `ken native-build` took 22 s of processor time. The
   program and `ken run` each gave what GNU gives for 178 command lines, but for the
-  differences above. The rows of this tool's test run it under `ken run` only.
+  differences above. The rows of this tool's test run it under `ken run` only, but
+  for a long `PATH` and a stop of the tool.

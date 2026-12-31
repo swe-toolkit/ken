@@ -969,10 +969,15 @@ impl<'a> Place<'a> {
         self.result(i).map(|result| result.needs)
     }
 
-    /// Whether variable `i` is a function that does not do the work.
-    fn is_harmless(self, defined: &Defined, i: usize) -> bool {
+    /// Whether variable `i` is a function that does not do the work, which is to fault if
+    /// `faulting`. A defined function never leads back into the definition being
+    /// normalized, but it can fault.
+    fn is_harmless(self, defined: &Defined, faulting: bool, i: usize) -> bool {
         self.depth.checked_sub(i + 1).is_some_and(|level| {
-            self.results.get(&level) == Some(&NEVER) || defined.borrow().contains(&level)
+            self.results.get(&level) == Some(&NEVER) || defined
+                    .borrow()
+                    .get(&level)
+                    .is_some_and(|faults| !(faulting && *faults))
         })
     }
 }
@@ -1308,7 +1313,7 @@ impl Reach {
             }
             Term::QuotElim { method, scrut, .. } => runs(scrut, 0) || runs(method, applied + 1),
             Term::Var(i) => {
-                (self.unknown_calls && applied > 0 && !scope.is_harmless(&self.defined, *i))
+                (self.unknown_calls && applied > 0 && !scope.is_harmless(&self.defined, !self.partial.is_empty(), *i))
                     || scope.needs(*i).is_some_and(|needed| applied >= needed)
             }
             Term::Const { .. } | Term::App(..) => {
@@ -1485,7 +1490,7 @@ impl Reach {
                     }
                 }
                 (self.unknown_calls
-                    && (matches!(head, Term::Var(i) if !scope.is_harmless(&self.defined, *i))
+                    && (matches!(head, Term::Var(i) if !scope.is_harmless(&self.defined, !self.partial.is_empty(), *i))
                         || (!self.hands_on.is_empty() && self.calls_given(env, scope, t))))
                     || mentions(f)
                     || mentions(a)
@@ -1522,7 +1527,7 @@ impl Reach {
     /// Whether evaluating `t` can call a function that `t` does not define, by what
     /// [`Self::hands_on`] says of the definitions.
     fn calls_given(&self, env: &GlobalEnv, scope: Place, t: &Term) -> bool {
-        let harmless = |i: usize| scope.is_harmless(&self.defined, i);
+        let harmless = |i: usize| scope.is_harmless(&self.defined, !self.partial.is_empty(), i);
         calls_given(env, &self.hands_on, &harmless, t, 0)
     }
 
@@ -1813,7 +1818,7 @@ impl Scope {
     fn keep(&mut self, env: &GlobalEnv, kept: &Kept) {
         self.bind(env, &kept.ty, &kept.written);
         if kept.function {
-            self.defined.borrow_mut().insert(self.len() - 1);
+            self.defined.borrow_mut().insert(self.len() - 1, kept.faults);
         }
     }
 
@@ -1896,6 +1901,8 @@ struct Kept {
     /// A function that becomes a definition ([`define_functions`]). It is never written
     /// back: nothing would reduce its call then.
     function: bool,
+    /// Whether a call of that function can fault.
+    faults: bool,
 }
 
 impl StrictHead<'_> {
@@ -2100,8 +2107,13 @@ impl StrictHead<'_> {
     }
 
     /// Whether `result` is evidence that is not written out to its end, at any depth: a
-    /// container in it is known only at run time. A child's result is no evidence.
+    /// container in it is known only at run time. A child's result is no evidence. Its type
+    /// says so, and it is not reduced for that: a method that reads a result twice would be
+    /// reduced twice at each level.
     fn awaits_container(&self, ctx: &Scope, result: &Term) -> bool {
+        if self.is_childs_data(result) {
+            return false;
+        }
         match whnf_admitted(self.env, self.checked, ctx, result) {
             Term::Pair(a, b) => self.awaits_container(ctx, &a) || self.awaits_container(ctx, &b),
             // A fold over a container that makes evidence.
@@ -2114,6 +2126,19 @@ impl StrictHead<'_> {
                 matches!(head, Term::Constructor { id, .. } if is_evidence(self.checked, id))
                     && args.iter().any(|part| self.awaits_container(ctx, part))
             }
+            _ => false,
+        }
+    }
+
+    /// Whether `result` is a fold whose motive answers a family or a primitive type that is
+    /// no evidence. Where the motive does not show it, the answer is no.
+    fn is_childs_data(&self, result: &Term) -> bool {
+        let Term::Elim { motive, .. } = result else {
+            return false;
+        };
+        match application_head(motive_result(motive)) {
+            Term::IndFormer { id, .. } => self.checked.all_support_origin(*id).is_none(),
+            Term::Const { id, .. } => self.checked.transparent_body(*id).is_none(),
             _ => false,
         }
     }
@@ -2175,13 +2200,22 @@ impl StrictHead<'_> {
                 body = bound.unwrap_or(body);
             }
         }
+        let mut called = BTreeMap::new();
         for result in &results {
             let index = binders - 1 - result;
-            body = with_result_written(&body, index, &args[*result], binders);
+            let as_function = self.with_result_called(ctx, &body, index, &args[*result], binders);
+            body = if let Some((with_calls, ty)) = as_function {
+                called.insert(*result, ty);
+                with_calls
+            } else {
+                with_result_written(&body, index, &args[*result], binders)
+            };
         }
         ctx.truncate(depth);
         for (binder, domain) in domains.into_iter().enumerate().rev() {
-            body = if results.contains(&binder) {
+            body = if let Some(ty) = called.get(&binder) {
+                Term::lam(weaken(ty, binder as i64), body)
+            } else if results.contains(&binder) {
                 // Only types can still name it.
                 subst0(&body, &weaken(&args[binder], binder as i64))
             } else {
@@ -2189,8 +2223,68 @@ impl StrictHead<'_> {
             };
         }
         let given = args.into_iter().enumerate();
-        let given = given.filter(|(binder, _)| !results.contains(binder));
-        given.fold(body, |f, (_, a)| Term::app(f, a))
+        let given = given.filter(|(binder, _)| called.contains_key(binder) || !results.contains(binder));
+        given.fold(body, |f, (binder, a)| match called.get(&binder) {
+            Some(Term::Pi(unit, _)) => {
+                Term::app(f, Term::lam((**unit).clone(), weaken(&a, 1)))
+            }
+            _ => Term::app(f, a),
+        })
+    }
+
+    /// `body` with a call in place of each read of variable `index`, and the type of the
+    /// function that is called, if `result` would be written more than once and holds results
+    /// of its own. The function takes a unit and computes the result, so the result is
+    /// written once and still computed only by a run that reads it, at each read
+    /// ([`Self::defines`]). `body` stands under `binders` more binders than `result`.
+    fn with_result_called(
+        &self,
+        ctx: &Scope,
+        body: &Term,
+        index: usize,
+        result: &Term,
+        binders: usize,
+    ) -> Option<(Term, Term)> {
+        let families = self.work.choice?;
+        if !self.once
+            || !self.work.defines
+            || runtime_uses(body, index) < 2
+            || !self.has_results(ctx, result)
+        {
+            return None;
+        }
+        // The type has to hold outside the binders, and no type in the body may name the
+        // result: there it would be a function.
+        let ty = weaken(ctx.lookup(index)?, index as i64 + 1);
+        let unread = with_reads_replaced(body, index, &|_, _, _| Term::IntLit(0.into()));
+        if mentions_any(&ty, 0, binders) || mentions_any(&unread, index, 1) {
+            return None;
+        }
+        let unit = Term::constructor(families.mkunit, vec![]);
+        let with_calls = with_reads_replaced(body, index, &|_, path, at| {
+            with_projections(Term::app(Term::var(at), unit.clone()), path)
+        });
+        let answer = shift(&ty, 1 - binders as i64, 0);
+        Some((with_calls, Term::Pi(Box::new(result_parameter(families)), Box::new(answer))))
+    }
+
+    /// Whether `result` is a child's data and the child has children of its own.
+    fn has_results(&self, ctx: &Scope, result: &Term) -> bool {
+        if !self.is_childs_data(result) {
+            return false;
+        }
+        let Term::Elim { fam, scrut, .. } = result else {
+            return false;
+        };
+        let node = whnf_admitted(self.env, self.checked, ctx, scrut);
+        let Term::Constructor { id, .. } = application_head(&node) else {
+            return false;
+        };
+        let arm = self
+            .env
+            .constructor(*id)
+            .and_then(|(_, k)| results_of_arms(self.env, *fam).into_iter().nth(k));
+        arm.is_some_and(|arm| !arm.results.is_empty())
     }
 
     /// Whether `result`, of type `ty`, is one child's data: no evidence, which holds
@@ -2405,6 +2499,7 @@ impl StrictHead<'_> {
             only_once,
             for_arms: false,
             function: false,
+            faults: false,
         });
         kept.extend(more);
         (kept, head)
@@ -2531,6 +2626,7 @@ impl StrictHead<'_> {
                 only_once: true,
                 for_arms: false,
                 function: false,
+                faults: false,
             });
             return if choice.opened {
                 self.share_fields(ctx, kept, choice.value, &weaken(&ty, 1))
@@ -2551,6 +2647,7 @@ impl StrictHead<'_> {
             only_once: true,
             for_arms: false,
             function: false,
+            faults: false,
         });
         Term::var(0)
     }
@@ -2765,6 +2862,7 @@ impl StrictHead<'_> {
                             only_once: true,
                             for_arms: true,
                             function: false,
+                            faults: false,
                         });
                         a = Term::var(0);
                     }
@@ -2992,6 +3090,7 @@ impl StrictHead<'_> {
             only_once: false,
             for_arms: false,
             function: false,
+            faults: false,
         });
         Term::var(0)
     }
@@ -3574,6 +3673,16 @@ fn with_reads_replaced(
         // `runtime_uses` finds no use in any other form.
         t => t.clone(),
     }
+}
+
+/// The type of the parameter of a function that computes a recursive result. The ascription
+/// tells it from a function that a program makes, which is not defined if it can fault. The
+/// answer does not rest on that: a call of any defined function that can fault counts as one.
+fn result_parameter(families: ChoiceFamilies) -> Term {
+    Term::Ascript(
+        Box::new(Term::indformer(families.unit, vec![])),
+        Box::new(Term::Type(Level::zero())),
+    )
 }
 
 /// Whether a head normal form is stuck on variable 0.
@@ -4333,15 +4442,24 @@ fn bind_result(t: &Term, i: usize, ty: Term) -> Term {
     }
 }
 
-/// `t` with a `let` for variable `i`, of type `ty`, in each place where every run reads it
-/// and one can do so again, or `None` if there is no such place. The way there goes past
-/// a `let` and into the arms of a match, if their own work does not read the variable.
-/// Anywhere else each read computes the result again.
+/// `t` with a `let` for variable `i`, of type `ty`, in each place where every run reads it,
+/// if the text there reads it more than once or a run can do so. `None` if there is no
+/// such place. The way there goes past a `let`, into the arms of a match, if their own
+/// work does not read the variable, and into the arguments of a call, which are always
+/// evaluated. An argument that erasure drops is left alone: nothing runs there. Anywhere
+/// else the result is written, and computed, at each read.
+///
+/// The `let` can stand in front of work that faults itself. Every run that gets there
+/// reads the result, so a run that faults still does, but it can be the other fault that
+/// it meets first. No lane tells the two apart. If a diagnostic is to name the operation
+/// or its place, this has to be looked at again.
 ///
 /// Native code cannot read the result inside a match that reads recursive results of its
 /// own, so it is bound in front of that. A run that does not read it there sees its fault:
 /// `LANG-NATIVE-OUTER-RESULT-INSIDE-A-MATCH-WITH-ITS-OWN`. A match on `written_out`
-/// evidence is no such match, since it is reduced away.
+/// evidence is no such match, since it is reduced away. That holds for one container of a
+/// node. For a second one beside it the fault is seen, also in a tree that the source
+/// writes out.
 fn bind_where_read(
     head: &StrictHead<'_>,
     ctx: &mut Scope,
@@ -4351,10 +4469,11 @@ fn bind_where_read(
     written_out: &Levels,
 ) -> Option<Term> {
     let is_enclosed = read_beside_own_results(head.env, t, i, ctx.len(), written_out);
-    if !is_enclosed && !reads_again(head, t, i) {
+    let is_repeated = runtime_uses(t, i) > 1 || reads_again(head, t, i);
+    if !is_enclosed && !is_repeated {
         return None;
     }
-    if reads_again(head, t, i) && always_reads(head.env, t, i, 0) {
+    if is_repeated && always_reads(head.env, t, i, 0) {
         return (!is_function(head.checked, ctx, t)).then(|| bind_result(t, i, ty.clone()));
     }
     let depth = ctx.len();
@@ -4416,6 +4535,26 @@ fn bind_where_read(
                 indices: indices.clone(),
                 scrut: scrut.clone(),
             })
+        }
+        Term::App(..) => {
+            let (function, mut args) = peel_app(t);
+            let erased = erased_arguments(head.env, &function, args.len());
+            let encloses =
+                |t: &Term| read_beside_own_results(head.env, t, i, depth, written_out);
+            let mut any = false;
+            let mut is_left = encloses(&function);
+            for (a, _) in args.iter_mut().zip(erased).filter(|(_, erased)| !erased) {
+                if let Some(bound) = bind_where_read(head, ctx, a, i, ty, written_out) {
+                    *a = bound;
+                    any = true;
+                } else {
+                    is_left |= encloses(a);
+                }
+            }
+            if is_left && !is_function(head.checked, ctx, t) {
+                return Some(bind_result(t, i, ty.clone()));
+            }
+            any.then(|| args.into_iter().fold(function, Term::app))
         }
         t if is_enclosed && !is_function(head.checked, ctx, t) => {
             Some(bind_result(t, i, ty.clone()))
@@ -4668,7 +4807,7 @@ fn normalize_components(
     }
     let (kept, is_bound) = match application_head(&h) {
         Term::Const { id, .. } => (work.kept.functions.get(id), false),
-        Term::Var(i) => (None, work.defined.borrow().contains(&(ctx.len() - 1 - i))),
+        Term::Var(i) => (None, work.defined.borrow().contains_key(&(ctx.len() - 1 - i))),
         _ => (None, false),
     };
     // A call that stays keeps its function whole: part of a call is not written out, and
@@ -6545,14 +6684,17 @@ mod tests {
     /// Durable invariant (`42 §3.3`; Architect evt_3gq440yggpy6n). MEASURED: how many
     /// matches stand around each binding of the normalized body, for folds whose leaf
     /// cannot fault and can. CLAIMED: a result that can fault is bound where every run
-    /// reads it, and never before a decision that can avoid it. THE GAP: under an addition
-    /// there is no such place, and each read computes the result.
+    /// reads it, also under an addition, and never before a decision that can avoid it. A
+    /// result read once in each arm is bound in front of them. THE GAP: where each of two
+    /// arguments may read it there is no such place, and each read computes the result.
     #[test]
     fn a_result_that_can_fault_is_bound_where_every_run_reads_it() {
         let one_arm = "match leq_int k 0 { True ↦ k; False ↦ add_int (fold p) (fold p) }";
         let both_arms = "match leq_int k 0 { True ↦ fold p; False ↦ add_int (fold p) (fold p) }";
         let after_a_let = format!("let u : Int = div_int 5 k in {one_arm}");
         let added = format!("add_int 1 ({one_arm})");
+        let in_each_arm = "match leq_int k 0 { True ↦ fold p; False ↦ add_int (fold p) 1 }";
+        let in_two = format!("add_int ({one_arm}) (match leq_int k 1 {{ True ↦ fold p; False ↦ 1 }})");
         for (leaf, node, expected) in [
             ("n", one_arm, vec![2]),
             ("div_int 7 n", one_arm, vec![3]),
@@ -6560,7 +6702,9 @@ mod tests {
             ("div_int 7 n", "add_int (fold p) (fold p)", vec![2]),
             ("div_int 7 n", &after_a_let, vec![2, 3]),
             ("n", &added, vec![2]),
-            ("div_int 7 n", &added, vec![]),
+            ("div_int 7 n", &added, vec![3]),
+            ("div_int 7 n", in_each_arm, vec![2]),
+            ("div_int 7 n", &in_two, vec![3]),
         ] {
             let normalized = normalized_fold(&format!(
                 "fn fold (t : Rose) : Int = match t {{ Tip n ↦ {leaf}; \

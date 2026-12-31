@@ -50,11 +50,11 @@ import Capability.Process.Command
     CommandEnded,
     CommandLost,
     CommandNotStarted,
+    CommandNotWatched,
     command_exit_code,
     not_started_code,
     not_started_text,
-    run_command,
-    until_its_end)
+    run_command)
 
 import Capability.Process.Environment (process_environment)
 
@@ -71,7 +71,7 @@ const Env : Type = List (Prod Bytes Bytes)
 proc main
       (input : ProcessInput) (caps : ProgramCaps AFull)
     : HostIO AFull ExitCode
-    visits [FS, Process, Console] =
+    visits [FS, Process, Clock, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
@@ -328,7 +328,7 @@ entry, in one console write.
 proc env_run
       (cap : Cap AFull) (env : Env) (command : List Bytes)
     : HostIO AFull ExitCode
-    visits [Process, Console] =
+    visits [FS, Process, Clock, Console] =
   match command {
     Nil ↦ print_env env;
     Cons name arguments ↦ run cap env name arguments
@@ -372,19 +372,20 @@ fn env_lines (env : Env) : List UInt8 =
 environment's `PATH`, as the C library's `execvp` does, and starts it with the
 ARGs, the new environment, and `env`'s own standard input, output and error.
 That page has the rules of the search: which directories count, which failures
-move on to the next one, and what is reported at the end. `env` waits for COMMAND
-and exits with its status.
+move on to the next one, and what is reported at the end. `env` waits for
+COMMAND and exits with its status. A signal that `env` gets meanwhile goes on to
+COMMAND, so `env job & kill $!` ends the job.
 
 ```ken
 proc run
       (cap : Cap AFull) (env : Env) (name : Bytes) (arguments : List Bytes)
     : HostIO AFull ExitCode
-    visits [Process, Console] =
+    visits [FS, Process, Clock, Console] =
   host_bind
     AFull
     (CommandEnd ChildExit)
     ExitCode
-    (run_command ChildExit cap env name arguments until_its_end)
+    (run_command cap env name arguments)
     (λend.
       match end {
         CommandEnded status ↦ host_pure AFull ExitCode (command_exit_code status);
@@ -392,6 +393,10 @@ proc run
           complain
             (bytes_concat (t "env: ") (not_started_text (quoted name) reason))
             (not_started_code reason);
+        CommandNotWatched reason ↦
+          complain
+            (bytes_concat (t "env: cannot wait for ") (not_started_text (quoted name) reason))
+            (125 : UInt8);
         CommandLost ↦
           complain (bytes_concat (t "env: cannot wait for ") (quoted name)) (125 : UInt8)
       })
@@ -564,6 +569,17 @@ proc complain (message : Bytes) (code : UInt8) : HostIO AFull ExitCode visits [C
   so `env` cannot die of the child's signal; it exits 128 + N instead. A
   shell reports both cases as the same number, `$?` of 143 for SIGTERM,
   but a parent that inspects the wait status sees an exit, not a signal.
+- **QUIT and other signals that cannot be claimed** end the tool, and COMMAND
+  goes on. HUP, INT, USR1, USR2 and TERM reach COMMAND. GNU `env` is COMMAND, so
+  all of them do.
+- **A signal to the whole process group,** as from a terminal, can reach COMMAND
+  twice: by itself, and handed on by the tool. With GNU it comes once.
+- **A signal after the end of COMMAND** is dropped while the tool still claims
+  its signals, and the tool ends with the code of COMMAND. In the short time from
+  then to its own end, the signal can end the tool. GNU has only the one
+  program.
+- **A descriptor above 2** that is open in the tool does not reach COMMAND. GNU
+  hands it on.
 - **Environment names the spawn refuses.** GNU passes an entry with an empty
   name, such as `=x`, on to COMMAND, whether it is an assignment or in the
   starting environment. The spawn plan refuses an empty name, or one holding
@@ -602,7 +618,7 @@ proc complain (message : Bytes) (code : UInt8) : HostIO AFull ExitCode visits [C
   program equals GNU `env` in exit status and output for 15 command lines: the
   options, a command that runs, one that is not found or not allowed, and one that
   a signal ends, by the code that a shell shows. The rows of this tool's test run it
-  under `ken run` only.
+  under `ken run` only, but for a stop of the tool.
 - **A type and a constructor cannot share a name.** `data Parsed =
   BadOptions | Parsed Options (List Bytes)` fails with `DuplicateDefinition
   { name: "Parsed" }`, so the type here is `Reading`. Types and constructors

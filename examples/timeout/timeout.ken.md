@@ -17,6 +17,8 @@ exits 124. With `-k K` it waits at most K more after the signal, then sends
 KILL. With `--preserve-status` it exits with COMMAND's own status even when
 the limit passed. A COMMAND ended by KILL after the limit exits 137.
 
+TERM, INT and HUP to `timeout` go on to COMMAND, and the limit stays.
+
 ## Contents
 
 1. [The entry point](#the-entry-point)
@@ -37,11 +39,11 @@ Running a child needs `program capabilities Process`, and the Process
 grant needs the full filesystem grant beside it
 (`spec/30-surface/38-ffi-io.md` section 1.11.2). The child runs outside
 Ken's capability confinement; the declaration acknowledges that.
-`RootExecution Allow` lets root run it. The readiness set that watches the
-child visits `FS`, and the deadline reads the monotonic clock, which
-visits `Clock`. The tool's test runs it in the interpreter only; the
-[authoring findings](#authoring-findings) say what was seen of the native
-program.
+`RootExecution Allow` lets root run it. The claim of the signals and the
+readiness set visit `FS`, and the deadline reads the monotonic clock, which
+visits `Clock`. The tool's test runs it in the interpreter only, but for a stop
+of the tool; the [authoring findings](#authoring-findings) say what was seen of
+the native program.
 
 `main` reads the options, then the two operands it needs, then checks that
 the signal is one the tool can send. Any refusal ends the run with exit
@@ -60,57 +62,39 @@ import Capability.Process.Child
     SignalKill,
     SignalUser1,
     SignalUser2,
-    SignalTerminate,
-    signal_child,
-    wait_child)
+    SignalTerminate)
 
 import Capability.Process.Command
   (CommandEnd,
     CommandEnded,
     CommandLost,
+    CommandNews,
     CommandNotStarted,
+    CommandNotWatched,
+    CommandReply,
+    MkCommandReply,
+    SignalCame,
+    TimeIsUp,
     command_exit_code,
     not_started_code,
     not_started_text,
-    run_command)
+    run_watched)
 
 import Capability.Process.Environment (process_environment)
 
-import Capability.Process.Exit (host_bind, host_clock, host_console, host_pure)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 import Capability.Process.Signal (parse_signal)
 
-import Capability.System.Readiness
-  (ChildExitedInterest,
-    LevelTriggered,
-    ReadinessOutcome,
-    ReadinessExpired,
-    ReadinessReady,
-    readiness_register,
-    readiness_wait,
-    with_readiness_set)
+import Capability.System.Readiness (Signal)
 
-import Capability.System.Resource
-  (ResourceBodyResult,
-    ResourceBodyOk,
-    ResourceBodyErr,
-    ResourceBracketResult,
-    ResourceBracketOk,
-    ResourceBracketBodyError,
-    ResourceBracketReleaseError,
-    ResourceBracketBodyAndReleaseError)
-
-import Capability.Time.Monotonic (monotonic_now)
+import Core.Classes.LawfulClasses (bool_or)
 
 import Data.Numeric.Nat.Arithmetic (nat_to_int)
 
 import Data.Text.OperandQuote (quote_operand_list)
 
 import Data.Time.DurationText (DecimalSeconds, MkDecimalSeconds, parse_duration)
-
-const Child : Type = Resource ResourceKind.ChildProcess
-
-const Set : Type = Resource ResourceKind.ReadinessSet
 
 proc main
       (input : ProcessInput) (caps : ProgramCaps AFull)
@@ -401,11 +385,12 @@ fn child_signal (number : Int) : Option ChildSignal =
 
 ## Running COMMAND
 
-`run_command` from `Capability.Process.Command` looks for COMMAND in `PATH`, as
+`run_watched` from `Capability.Process.Command` looks for COMMAND in `PATH`, as
 the C library's `execvp` does, and starts it with the ARGs, `timeout`'s
 environment, and its standard input, output and error. That page has the rules
-of the search. What `run_command` does with the running child is the tool's:
-`supervised` watches it.
+of the search. `run_watched` also waits: for the end of COMMAND, for a signal to
+the tool, and for the end of a time. What comes of each is the tool's, and
+`reply_to` says it.
 
 ```ken
 const Env : Type = List (Prod Bytes Bytes)
@@ -417,187 +402,130 @@ data Limits = MkLimits Int ChildSignal Int Bool
 -- Whether the limit passed, and how the child ended.
 data Settled = MkSettled Bool ChildExit
 
-const Body : Type = ResourceBodyResult Unit Settled
-
 proc run
       (cap : Cap AFull) (env : Env) (limits : Limits) (name : Bytes) (arguments : List Bytes)
     : HostIO AFull ExitCode
     visits [FS, Process, Clock, Console] =
   host_bind
     AFull
-    (CommandEnd Settled)
+    (CommandEnd (Prod Stage ChildExit))
     ExitCode
-    (run_command Settled cap env name arguments (supervised limits))
+    (run_watched
+      Stage
+      cap
+      env
+      name
+      arguments
+      (claimed limits)
+      (reply_to limits)
+      (MkStage False False)
+      (limit_of limits))
     (λend.
       match end {
-        CommandEnded settled ↦ host_pure AFull ExitCode (settled_exit limits settled);
+        CommandEnded answer ↦ host_pure AFull ExitCode (settled_exit limits (settled answer));
         CommandNotStarted reason ↦ say (cannot_run name reason) (not_started_code reason);
-        CommandLost ↦
-          say
-            (bytes_concat (t "timeout: cannot wait for ") (bytes_concat (quoted name) (t "\n")))
-            (125 : UInt8)
+        CommandNotWatched reason ↦
+          say (cannot_wait (not_started_text (quoted name) reason)) (125 : UInt8);
+        CommandLost ↦ say (cannot_wait (quoted name)) (125 : UInt8)
       })
+
+fn settled (answer : Prod Stage ChildExit) : Settled =
+  match answer {
+    MkProd stage status ↦
+      match stage {
+        MkStage timed_out _ ↦ MkSettled timed_out status
+      }
+  }
 ```
 
 ## The deadline
 
-This is the Architect's settled flow. Inside the child's bracket, the tool
-opens a readiness set, registers the child with `ChildExitedInterest`,
-level-triggered, under tag 0, and waits until the monotonic clock reads
-the start plus DURATION:
+The time is up after DURATION, and a DURATION of 0 sets no limit. Then the tool
+sends SIGNAL. Under `-k K` it sends KILL when K more has passed. Then it waits
+for the end of COMMAND, however long that takes.
 
-- **`ReadinessReady`**: the child ended in time. `wait_child` collects its
-  status.
-- **`ReadinessExpired`**: the limit passed. The tool sends SIGNAL with
-  `signal_child`. Under `-k K` it waits again, until K after the signal,
-  and sends KILL if that wait expires too. Then `wait_child` collects the
-  status.
+A signal to `timeout` does not change the limit. TERM, INT and HUP go on to
+COMMAND, and so does SIGNAL if it is USR1 or USR2. COMMAND may end at it or go
+on, and a COMMAND that goes on still has its limit. With `-k K` the first signal
+starts the time K as well, and KILL comes after K or at the limit, whichever is
+earlier. A second signal goes on to COMMAND and starts nothing.
 
-A DURATION of 0 sets no limit, and the tool calls `wait_child` at once;
-the same holds for a `-k` of 0. `readiness_wait` refuses a deadline at or
-past 2^64 nanoseconds on the clock, so a later deadline is clamped to
-2^64 − 1, about 584 years after the clock's baseline. A failed signal is
-not reported: the child may have ended between the expiry and the signal,
-and `wait_child` reports how it did end.
+The limit counts once, from the start of COMMAND, and the time in which
+`timeout` itself is stopped counts too, as with Ctrl-Z and `fg`. If the limit
+passes in that time, the signal comes as soon as `timeout` goes on. GNU does the
+same.
 
 ```ken
-proc supervised
-      (limits : Limits) (child : Child)
-    : HostIO AFull Body
-    visits [FS, Process, Clock] =
+-- Whether the limit has passed, and whether KILL comes when the time is up.
+data Stage = MkStage Bool Bool
+
+fn reply_to (limits : Limits) (stage : Stage) (news : CommandNews) : CommandReply Stage =
   match limits {
-    MkLimits duration signal kill _ ↦
-      match eq_int duration (0 : Int) {
-        True ↦ waited child False;
-        False ↦
-          host_bind
-            AFull
-            (Result ResourceError (ResourceBracketResult Unit Settled))
-            Body
-            (with_readiness_set AFull Unit Settled (watched duration signal kill child))
-            (λwatch.
-              match watch {
-                Ok (ResourceBracketOk settled) ↦
-                  host_pure AFull Body (ResourceBodyOk Unit Settled settled);
-                Ok (ResourceBracketBodyError _) ↦ lost;
-                Ok (ResourceBracketReleaseError _) ↦ lost;
-                Ok (ResourceBracketBodyAndReleaseError _ _) ↦ lost;
-                Err _ ↦ lost
-              })
+    MkLimits _ signal grace _ ↦
+      match stage {
+        MkStage timed_out kills ↦
+          match news {
+            SignalCame came ↦ sends came timed_out kills grace;
+            TimeIsUp ↦
+              match kills {
+                True ↦ sends SignalKill True True grace;
+                False ↦ sends signal True False grace
+              }
+          }
       }
   }
 
-proc watched
-      (duration : Int) (signal : ChildSignal) (kill : Int) (child : Child) (set : Set)
-    : HostIO AFull Body
-    visits [FS, Process, Clock] =
-  host_bind
-    AFull
-    (Result ResourceError Unit)
-    Body
-    (readiness_register
-      AFull
-      set
-      ResourceKind.ChildProcess
-      child
-      ChildExitedInterest
-      LevelTriggered
-      (0 : UInt16))
-    (λregistered.
-      match registered {
-        Err _ ↦ lost;
-        Ok _ ↦
-          host_bind
-            AFull
-            (Result ResourceError ReadinessOutcome)
-            Body
-            (wait_for set duration)
-            (λfirst.
-              match first {
-                Err _ ↦ lost;
-                Ok (ReadinessReady _ _) ↦ waited child False;
-                Ok ReadinessExpired ↦ signalled signal kill child set
-              })
-      })
-
-proc signalled
-      (signal : ChildSignal) (kill : Int) (child : Child) (set : Set)
-    : HostIO AFull Body
-    visits [FS, Process, Clock] =
-  host_bind
-    AFull
-    (Result ResourceError Unit)
-    Body
-    (signal_child AFull child signal)
-    (λ_.
-      match eq_int kill (0 : Int) {
-        True ↦ waited child True;
-        False ↦
-          host_bind
-            AFull
-            (Result ResourceError ReadinessOutcome)
-            Body
-            (wait_for set kill)
-            (λsecond.
-              match second {
-                Err _ ↦ lost;
-                Ok (ReadinessReady _ _) ↦ waited child True;
-                Ok ReadinessExpired ↦
-                  host_bind
-                    AFull
-                    (Result ResourceError Unit)
-                    Body
-                    (signal_child AFull child SignalKill)
-                    (λ_. waited child True)
-              })
-      })
-
--- Waits on the set until `span` nanoseconds after now.
-proc wait_for
-      (set : Set) (span : Int)
-    : HostIO AFull (Result ResourceError ReadinessOutcome)
-    visits [FS, Clock] =
-  host_bind
-    AFull
-    MonotonicInstant
-    (Result ResourceError ReadinessOutcome)
-    (host_clock AFull MonotonicInstant monotonic_now)
-    (λnow.
-      match now {
-        MonotonicInstant.MkMonotonicInstant reading ↦
-          readiness_wait
-            AFull
-            set
-            (Deadline.MkDeadline
-              (MonotonicInstant.MkMonotonicInstant (clamped (add_int reading span))))
-      })
-
-proc waited (child : Child) (timed_out : Bool) : HostIO AFull Body visits [Process] =
-  host_bind
-    AFull
-    (Result ResourceError ChildExit)
-    Body
-    (wait_child AFull child)
-    (λwaited_for.
-      host_pure
-        AFull
-        Body
-        (match waited_for {
-          Ok status ↦ ResourceBodyOk Unit Settled (MkSettled timed_out status);
-          Err _ ↦ ResourceBodyErr Unit Settled MkUnit
-        }))
-
-const lost : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Settled MkUnit)
-
-fn clamped (deadline : Int) : Int =
-  match leq_int deadline last_deadline {
-    True ↦ deadline;
-    False ↦ last_deadline
+-- The first signal of a run with `-k` starts the time after which KILL comes.
+fn sends
+      (signal : ChildSignal) (timed_out : Bool) (kills : Bool) (grace : Int)
+    : CommandReply Stage =
+  match bool_or kills (eq_int grace (0 : Int)) {
+    True ↦
+      MkCommandReply
+        Stage
+        (MkStage timed_out kills)
+        (Cons ChildSignal signal (Nil ChildSignal))
+        (None Int);
+    False ↦
+      MkCommandReply
+        Stage
+        (MkStage timed_out True)
+        (Cons ChildSignal signal (Nil ChildSignal))
+        (Some Int grace)
   }
 
--- 2^64 − 1, the last deadline `readiness_wait` admits.
-const last_deadline : Int = sub_int (mul_int (4294967296 : Int) (4294967296 : Int)) (1 : Int)
+fn limit_of (limits : Limits) : Option Int =
+  match limits {
+    MkLimits duration _ _ _ ↦
+      match eq_int duration (0 : Int) {
+        True ↦ None Int;
+        False ↦ Some Int duration
+      }
+  }
+
+fn claimed (limits : Limits) : List Signal =
+  match limits {
+    MkLimits _ signal _ _ ↦
+      match signal {
+        SignalUser1 ↦ Cons Signal Signal.User1 always_claimed;
+        SignalUser2 ↦ Cons Signal Signal.User2 always_claimed;
+        SignalHangup ↦ always_claimed;
+        SignalInterrupt ↦ always_claimed;
+        SignalTerminate ↦ always_claimed;
+        SignalQuit ↦ always_claimed;
+        SignalKill ↦ always_claimed
+      }
+  }
+
+const always_claimed : List Signal =
+  Cons Signal Signal.Hangup
+  (Cons Signal Signal.Interrupt
+  (Cons Signal Signal.Terminate
+  (Nil Signal)))
 ```
+
+A signal that cannot be sent is not reported: COMMAND may have ended just
+before, and the wait tells how.
 
 ## Exit status
 
@@ -666,6 +594,9 @@ fn cannot_run (name : Bytes) (reason : Option IOError) : Bytes =
     (t "timeout: failed to run command ")
     (bytes_concat (not_started_text (quoted name) reason) (t "\n"))
 
+fn cannot_wait (told : Bytes) : Bytes =
+  bytes_concat (t "timeout: cannot wait for ") (bytes_concat told (t "\n"))
+
 fn with_try (problem : Bytes) : Bytes = bytes_concat problem try_line
 
 const try_line : Bytes = t "Try 'timeout --help' for more information.\n"
@@ -696,7 +627,7 @@ The codes are GNU's:
 - **COMMAND's status:** COMMAND ended in time, or the limit passed under
   `--preserve-status`: its exit code, or 128 + N if signal N killed it.
 - **124:** The limit passed and COMMAND was signalled.
-- **125:** A refused option or operand, an unsupported signal, or a child
+- **125:** A refused option or operand, an unsupported signal, or a COMMAND
   that could not be watched or waited for.
 - **126:** COMMAND was found but could not be run.
 - **127:** COMMAND was not found.
@@ -722,6 +653,25 @@ Each was measured against GNU `timeout` 9.7 with `LC_ALL=C`.
 - **A child killed by a signal.** GNU re-raises a signal that killed
   COMMAND, so its own parent may see a signal. This tool exits 128 + N,
   which a shell reports as the same `$?`.
+- **QUIT and other signals that cannot be claimed** end the tool, and COMMAND
+  goes on without a limit. GNU hands QUIT on.
+- **A signal to the whole process group,** as from a terminal, can reach COMMAND
+  twice: by itself, and handed on by the tool. That is so with GNU too.
+- **A signal after the end of COMMAND** is dropped while the tool still claims
+  its signals, and the tool ends with the code of COMMAND. In the short time from
+  then to its own end, the signal can end the tool.
+- **A signal that the caller ignores.** GNU gives COMMAND the default action of
+  HUP, INT and TERM back. A child of Ken goes on ignoring what the caller
+  ignored. So under `nohup` a HUP to `timeout` ends COMMAND with GNU, and does
+  nothing to it here. If the caller ignores TERM, the TERM at the limit does
+  nothing either, and COMMAND goes on past its limit, unless `-k` is given. The
+  tool cannot see what is ignored. With `-k` an ignored HUP therefore starts the
+  time until KILL, and so it does with GNU.
+- **A signal that the caller blocks** is not seen by COMMAND, as with GNU. With
+  `-k` it also starts the time until KILL in a native program. GNU does not see
+  it.
+- **A descriptor above 2** that is open in the tool does not reach COMMAND. GNU
+  hands it on.
 - **A core dump.** GNU prints `timeout: the monitored command dumped
   core` when COMMAND dumps core, as `timeout 5 sh -c 'kill -SEGV $$'`
   does where core dumps are enabled. `ChildExit` does not say whether a
@@ -731,10 +681,11 @@ Each was measured against GNU `timeout` 9.7 with `LC_ALL=C`.
   `timeout: failed to run command 'COMMAND': Invalid argument` and exits 126.
 - **An entry without `=` in the environment** does not reach the tool, so COMMAND
   does not get it. GNU passes it on.
-- **A child that cannot be watched or waited for.** If the readiness set
-  cannot be opened, the child cannot be registered, or a wait fails, the
-  tool prints `timeout: cannot wait for 'COMMAND'` and exits 125. GNU has
-  no readiness step; its text for a failed wait is `timeout: error
+- **A child that cannot be watched or waited for.** If the signals cannot be
+  claimed or the readiness set cannot be opened, COMMAND does not start, and the
+  tool prints `timeout: cannot wait for 'COMMAND': REASON` and exits 125. If the
+  child cannot be registered or a wait fails, it does the same without a reason.
+  GNU has no readiness step; its text for a failed wait is `timeout: error
   waiting for command` followed by the reason. This path needs a host
   failure and was not measured against GNU.
 - **Options.** Only `-s`, `-k`, `--preserve-status` and its prefixes, and
@@ -768,9 +719,10 @@ Each was measured against GNU `timeout` 9.7 with `LC_ALL=C`.
   `DecimalSeconds` is `examples/sleep`'s, copied. It belongs beside
   `parse_duration`.
 - **The search for COMMAND is shared** with `env` and `nice`, in
-  `Capability.Process.Command`. It takes what to do with the running child as
-  a function, which is where this tool differs from the other two.
-- **The readiness flow needed no new capability.** Registering a held
-  `ChildProcess`, waiting to a deadline and signalling the child all
-  elaborate in a client program with the landed `Capability.System.Readiness`
-  and `Capability.Process.Child` exports.
+  `Capability.Process.Command`. It takes what to do at a signal and at the end
+  of the time as a function, which is where this tool differs from the other
+  two.
+- **The limit is a rule and not a loop.** The first version of this tool had the
+  wait on its own page. A signal then needed the same wait, and so did `env` and
+  `nice`. Now `Capability.Process.Command` waits, and `reply_to` is a function
+  without effects.
