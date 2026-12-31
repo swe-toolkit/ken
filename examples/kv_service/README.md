@@ -90,10 +90,18 @@ it does not cover external log changes or loss of the log file itself.
 
 ## The table
 
-The service keeps its entries in a `Data.Collections.OrderedTable`, with the
-keys in the order of their octets. A look-up or a write compares the key with
-one key for each level of the table, and the number of levels grows with the
-logarithm of the number of keys, also when the keys arrive in order.
+The service keeps its entries in a `Data.Collections.OrderedTable`. A look-up or
+a write compares the key with one key for each level of the table, and the
+number of levels grows with the logarithm of the number of keys, also when the
+keys arrive in order.
+
+The table holds each key turned round, so its keys stand in the order of their
+octets read from the last to the first. Keys often begin alike, as `item-000123`
+and `item-000124` do, and a comparison ends at the first octet that differs.
+Nothing lists the keys; a client that wants them in order sorts them. Two laws
+in the source say that this changes no answer: `written_is_found`, that a write
+is found under its key, one version later; and `others_are_kept`, that it leaves
+every other key as it was.
 
 The service keeps the recovered log in memory during startup, and it replays
 the whole log. Both are deliberate limits: the time of a start grows with the

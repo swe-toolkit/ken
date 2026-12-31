@@ -34,6 +34,49 @@ use cranelift_module::{Linkage, Module};
 use crate::cranelift_backend::lowering::require_i64_for_artifact_tests;
 use crate::cranelift_backend::lowering::verify_cranelift_function_for_artifact_tests as verify_cranelift_function;
 
+/// RT-NATIVE-STACK-OF-A-STATED-SIZE AC-3. Durable invariant: a frame that could step over
+/// the guard of 1 MiB below a program's stack touches it on the way.
+///
+/// MEASURED: the instructions of three functions whose frames are 256 KiB, 768 KiB and 4
+/// MiB. CLAIMED: from 512 KiB on a frame is touched at least every 512 KiB, and a smaller
+/// one has no code for it. THE GAP: the instructions are read, not run, and the size of
+/// the guard is the starter's.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn a_frame_that_could_pass_the_guard_is_probed() {
+    let isa = native_isa().expect("the native target");
+    let code = |slot_bytes: u32| {
+        let mut signature = cranelift_codegen::ir::Signature::new(isa.default_call_conv());
+        signature.returns.push(AbiParam::new(types::I64));
+        let mut ctx = cranelift_codegen::Context::new();
+        ctx.func = Function::with_name_signature(UserFuncName::user(9, 0), signature);
+        let mut builder_ctx = FunctionBuilderContext::new();
+        let mut builder = FunctionBuilder::new(&mut ctx.func, &mut builder_ctx);
+        let slot = builder.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            slot_bytes,
+            3,
+        ));
+        let entry = builder.create_block();
+        builder.switch_to_block(entry);
+        let value = builder.ins().stack_load(types::I64, slot, 0);
+        builder.ins().return_(&[value]);
+        builder.seal_all_blocks();
+        builder.finalize();
+        ctx.set_disasm(true);
+        let compiled = ctx.compile(&*isa, &mut Default::default()).expect("it compiles");
+        compiled.vcode.clone().expect("its text")
+    };
+    let step = "524288";
+    let small = code(256 * 1024);
+    assert!(!small.contains(step) && !small.contains("stack_probe_loop"), "{small}");
+    // Two steps, each with a write, and back.
+    let middle = code(768 * 1024);
+    assert_eq!(middle.matches(step).count(), 2, "{middle}");
+    let large = code(4 * 1024 * 1024);
+    assert!(large.contains("stack_probe_loop") && large.contains("guard_size=524288"), "{large}");
+}
+
 // Define-time capacity rows (x86-64): the two chain lengths straddle this
 // shape's register-allocation limit, not a portable or exact threshold.
 // The real object module exercises classification at definition. No Ken

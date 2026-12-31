@@ -22,15 +22,13 @@
 
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use ken_runtime::{CycleCallObservation, SelfTailCallObservation, TailCallCycleObservation};
 
-/// Linux's default soft limit, stated so that no row depends on the shell it
-/// starts from.
-const DEFAULT_STACK_BYTES: libc::rlim_t = 8 * 1024 * 1024;
+/// Linux's default limit. The profile states it for every program here.
+const DEFAULT_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 /// A native build runs on a thread with this stack, whatever stack libtest or
 /// `RUST_MIN_STACK` gives. Measured with `ken native-build` on the four
@@ -433,7 +431,10 @@ fn build(parts: [&str; 2]) -> Built {
                     &[catalog],
                     "native-program",
                     &artifact,
-                    profile,
+                    ken_runtime::ProgramResourcesV1 {
+                        boundary: profile,
+                        stack_bytes: DEFAULT_STACK_BYTES,
+                    },
                 )
             };
             let (((built, kept_in_a_loop), cycles), itself) =
@@ -480,24 +481,6 @@ impl Built {
     fn native(&self, arguments: &[&str]) -> Answer {
         let mut command = Command::new(self.directory.path().join("artifact/ken-starter"));
         command.args(arguments);
-        // SAFETY: the forked process alone gets the stated stack, through two
-        // async-signal-safe calls.
-        unsafe {
-            command.pre_exec(|| {
-                let mut limit = libc::rlimit {
-                    rlim_cur: 0,
-                    rlim_max: 0,
-                };
-                if libc::getrlimit(libc::RLIMIT_STACK, &mut limit) != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                limit.rlim_cur = DEFAULT_STACK_BYTES;
-                if libc::setrlimit(libc::RLIMIT_STACK, &limit) != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
         answer(&mut command)
     }
 

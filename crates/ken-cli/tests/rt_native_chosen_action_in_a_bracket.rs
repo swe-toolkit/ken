@@ -16,8 +16,8 @@
 //! performed, or `native-build` refuses it and leaves no file. CLAIMED: of a
 //! choice, exactly the chosen arm is performed, once, in its place among the
 //! other steps and before the release; and no stored action is performed. THE
-//! GAP: the resource is a buffer, the operations are on the console, and an
-//! action is stored in a `List`.
+//! GAP: the resource is a buffer, or a mapping in one row; an action is stored in a
+//! `List`, an `Option` or a pair.
 
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
@@ -158,9 +158,13 @@ struct Built {
 
 impl Built {
     fn new(body: &str) -> Self {
+        Self::of(&program(body))
+    }
+
+    fn of(program: &str) -> Self {
         // Inside the package, so that the catalog is found.
         let folder = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
-        std::fs::write(folder.path().join("program.ken"), program(body)).unwrap();
+        std::fs::write(folder.path().join("program.ken"), program).unwrap();
         std::fs::write(folder.path().join("profile.json"), PROFILE).unwrap();
         std::fs::write(folder.path().join("input"), "abcdefgh").unwrap();
         std::fs::create_dir(folder.path().join("artifact")).unwrap();
@@ -210,7 +214,11 @@ impl Built {
 /// standard output is full, it exits with `full`.
 #[track_caller]
 fn assert_same(body: &str, one: &str, other: &str, full: i32) {
-    let built = Built::new(body);
+    assert_same_run(&Built::new(body), one, other, full);
+}
+
+#[track_caller]
+fn assert_same_run(built: &Built, one: &str, other: &str, full: i32) {
     assert!(built.output.status.success(), "{:?}", built.output);
     let executable = String::from_utf8(built.output.stdout.clone()).unwrap();
     for (argument, expected) in [("a", one), ("ab", other)] {
@@ -236,8 +244,14 @@ fn assert_same(body: &str, one: &str, other: &str, full: i32) {
 /// refused. Why it is refused is not this file's matter.
 #[track_caller]
 fn assert_refused(body: &str, stdout: &str) {
+    assert_refused_for_each(body, stdout, stdout);
+}
+
+/// The same for a body that writes `one` for the argument `a`, `other` for `ab`.
+#[track_caller]
+fn assert_refused_for_each(body: &str, one: &str, other: &str) {
     let built = Built::new(body);
-    for argument in ["a", "ab"] {
+    for (argument, stdout) in [("a", one), ("ab", other)] {
         let expected = (Some(PASSED), stdout.to_string(), String::new());
         assert_eq!(built.interpreted(argument, false), expected);
     }
@@ -407,4 +421,192 @@ fn a_stored_action_that_begins_with_a_choice_is_refused() {
 fn a_stored_choice_after_a_checked_step_is_refused() {
     let body = after_one(&only_counted(&and_mid("Said", &a1_or_a2())));
     assert_refused(&body, "one\n");
+}
+
+// An action that the program stores after a checked step. The step's continuation
+// contains it, but does not perform it (Architect `evt_nsv97hjxvamd`).
+
+/// Counts a list that holds `actions`, then does `rest`.
+fn counted(actions: &[&str], rest: &str) -> String {
+    let list = actions
+        .iter()
+        .rev()
+        .fold("(Nil Act)".to_string(), |more, action| {
+            format!("(Cons Act {action} {more})")
+        });
+    format!("match count {list} {{ Zero ↦ failed; Suc _ ↦ {rest} }}")
+}
+
+#[test]
+fn a_stored_choice_after_a_step_is_not_performed() {
+    let body = after_one(&only_counted(&a1_or_a2()));
+    assert_same(&body, "one\n", "one\n", FAILED);
+}
+
+#[test]
+fn two_stored_choices_are_not_performed() {
+    let body = after_one(&counted(&[&a1_or_a2(), &a1_or_a2()], "passed"));
+    assert_same(&body, "one\n", "one\n", FAILED);
+}
+
+#[test]
+fn a_step_after_a_stored_choice_is_the_only_one() {
+    let body = after_one(&counted(&[&a1_or_a2()], &three()));
+    assert_same(&body, "one\nthree\n", "one\nthree\n", FAILED);
+}
+
+/// The same choice is stored twice and performed once.
+#[test]
+fn a_choice_that_is_stored_and_performed() {
+    let perform = then(&a1_or_a2(), "passed");
+    let body = after_one(&counted(&[&a1_or_a2(), &a1_or_a2()], &perform));
+    assert_same(&body, "one\na1\n", "one\na2\n", FAILED);
+}
+
+#[test]
+fn a_stored_step_without_a_choice_is_not_performed_after_a_step() {
+    let body = after_one(&only_counted(&say("p")));
+    assert_same(&body, "one\n", "one\n", FAILED);
+}
+
+#[test]
+fn a_choice_stored_behind_a_choice_is_not_performed() {
+    let list = choose("(Nil Act)", &format!("(Cons Act {} (Nil Act))", a1_or_a2()));
+    let body = after_one(&format!(
+        "match count {list} {{ Zero ↦ passed; Suc _ ↦ passed }}"
+    ));
+    assert_same(&body, "one\n", "one\n", FAILED);
+}
+
+#[test]
+fn a_choice_stored_in_an_option_is_not_performed() {
+    let body = after_one(&format!(
+        "match (match Some Act {} {{ None ↦ Zero; Some _ ↦ length (bytes_to_list name) }})
+          {{ Zero ↦ failed; Suc _ ↦ passed }}",
+        a1_or_a2()
+    ));
+    assert_same(&body, "one\n", "one\n", FAILED);
+}
+
+#[test]
+fn a_choice_stored_in_a_pair_is_not_performed() {
+    let body = after_one(&format!(
+        "match pair_snd Act Nat (mk_pair Act Nat {} (length (bytes_to_list name)))
+          {{ Zero ↦ failed; Suc _ ↦ passed }}",
+        a1_or_a2()
+    ));
+    assert_same(&body, "one\n", "one\n", FAILED);
+}
+
+/// A stored write to a mapping leaves the mapping as it was.
+#[test]
+fn a_stored_write_to_a_mapping_is_not_made() {
+    let text = r#"program capabilities FS AFull
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Mapping (Anonymous, MappingHandle, MkMappingWindow, mapBytes, mapWrite)
+
+import Capability.System.Resource
+  (ResourceBodyErr, ResourceBodyOk, ResourceBodyResult, ResourceBracketOk, ResourceBracketResult,
+    withMapping)
+
+const Body : Type = ResourceBodyResult Unit Unit
+
+const Said : Type = Result IOError Unit
+
+const Wrote : Type = Result ResourceError Unit
+
+const Got : Type = Result ResourceError Bytes
+
+const Bracket : Type = Result ResourceError (ResourceBracketResult Unit Unit)
+
+const Act : Type = HostIO AFull Wrote
+
+const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+
+const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+
+fn status (outcome : Bracket) : ExitCode =
+  match outcome {
+    Ok (ResourceBracketOk _) ↦ ExitCode.Failure (5 : UInt8);
+    Ok _ ↦ ExitCode.Failure (6 : UInt8);
+    Err _ ↦ ExitCode.Failure (9 : UInt8)
+  }
+
+fn count (acts : List Act) : Nat = match acts { Nil ↦ Zero; Cons _ rest ↦ Suc (count rest) }
+
+proc put (m : MappingHandle) (text : String) : HostIO AFull Wrote visits [FS] =
+  mapWrite AFull m (0 : Int) (bytes_encode text)
+
+proc show (m : MappingHandle) : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull Got Body (mapBytes AFull m (MkMappingWindow (0 : Int) (3 : Int)))
+    (λseen. match seen {
+      Err _ ↦ failed;
+      Ok octets ↦ host_bind AFull Said Body
+        (host_console AFull Said (write ConsoleStream.Stdout octets))
+        (λdone. match done { Err _ ↦ failed; Ok _ ↦ passed })
+    })
+
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode visits [FS, Console] =
+  match input {
+    MkProcessInput arguments _ _ ↦ match arguments {
+      Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (99 : UInt8));
+      Cons name _ ↦ host_bind AFull Bracket ExitCode
+        (withMapping AFull Unit Unit (Anonymous (8 : Int)) MappingProt.ReadWrite
+          (λm. host_bind AFull Wrote Body (put m "ONE") (λr. match r {
+            Err _ ↦ failed;
+            Ok _ ↦ match count (Cons Act
+                (match eq_int (bytes_length name) (1 : Int) {
+                  True ↦ put m "AAA"; False ↦ put m "BBB" })
+                (Nil Act)) { Zero ↦ failed; Suc _ ↦ show m } })))
+        (λoutcome. host_pure AFull ExitCode (status outcome))
+    }
+  }
+"#;
+    assert_same_run(&Built::of(text), "ONE", "ONE", FAILED);
+}
+
+// A stored action whose first step is chosen and has a step after it is refused, whether
+// or not the body performs such a choice as well.
+
+/// The stored action chooses twice, one choice after the other, and the body performs
+/// the same choice.
+#[test]
+fn two_stored_choices_in_sequence_are_refused() {
+    let second = and_mid("Said", &a1_or_a2());
+    let stored = format!("(host_bind AFull Said Said {} (λ_. {second}))", a1_or_a2());
+    let perform = then(&a1_or_a2(), "passed");
+    let body = after_one(&counted(&[&stored], &perform));
+    assert_refused_for_each(&body, "one\na1\n", "one\na2\n");
+}
+
+#[test]
+fn a_stored_choice_whose_answer_is_matched_is_refused() {
+    let stored = format!(
+        "(host_bind AFull Said Said {} (λr. match r {{ Ok _ ↦ {}; Err _ ↦ {} }}))",
+        a1_or_a2(),
+        say("good"),
+        say("bad")
+    );
+    assert_refused(&after_one(&only_counted(&stored)), "one\n");
+}
+
+#[test]
+fn a_stored_choice_between_actions_of_two_steps_is_refused() {
+    let stored = choose(&and_mid("Said", &say("a1")), &and_mid("Said", &a1_or_a2()));
+    assert_refused(&after_one(&only_counted(&stored)), "one\n");
+}
+
+// Performed, and so it must stay.
+
+/// Each arm is an action of two steps, and one of them begins with a choice.
+#[test]
+fn a_choice_between_actions_of_two_steps_is_performed() {
+    let chosen = choose(&and_mid("Said", &say("p")), &and_mid("Said", &a1_or_a2()));
+    let body = after_one(&then(&chosen, "passed"));
+    assert_same(&body, "one\np\nmid\n", "one\na2\nmid\n", FAILED);
 }

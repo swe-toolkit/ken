@@ -10,16 +10,18 @@ import Core.Classes.LawfulClasses (Ord, Ord_instance_List, ord_leq_at)
 
 import Data.Binary.BytesJoin (bytes_join)
 
+import Data.Collections.Derived (reverse)
+
 import Data.Collections.OrderedTable
   (OrderedTable, delete, depth, empty, insert, lookup, size, to_list, update)
 
 import Data.Numeric.Nat.Arithmetic (nat_to_int)
 
-import Protocol.Encoding.Varint (Octet, Ord_instance_Octet, from_host)
+import Protocol.Encoding.Varint (Octet, Ord_instance_Octet, from_host, octets_order)
 
 const Key : Type = List Octet
 
-const order : Ord Key = Ord_instance_List Octet Ord_instance_Octet
+const order : Ord Key = octets_order
 
 const Table : Type = OrderedTable Key Bytes (ord_leq_at Key order)
 
@@ -27,7 +29,8 @@ data State = MkState Table (List Bytes)
 
 -- `+key` stores the argument itself under the key, `=key` adds a `=` to the value of
 -- the key or stores the argument if there is none, `-key` deletes the key, `?key` asks
--- for it, and `!` asks for the size, the depth and all values in order.
+-- for it, `<one,other` asks both orders whether the first key is at most the second, and
+-- `!` asks for the size, the depth and all values in order.
 fn step (state : State) (argument : Bytes) : State =
   match state {
     MkState table told ↦
@@ -52,7 +55,12 @@ fn step (state : State) (argument : Bytes) : State =
                         match eq_int (uint8_to_int what) (61 : Int) {
                           True ↦
                             MkState (update Key Bytes order key (marked argument) table) told;
-                          False ↦ MkState table (Cons Bytes (whole table) told)
+                          False ↦
+                            match eq_int (uint8_to_int what) (60 : Int) {
+                              True ↦
+                                MkState table (Cons Bytes (compared (Nil UInt8) rest) told);
+                              False ↦ MkState table (Cons Bytes (whole table) told)
+                            }
                         }
                     }
                 }
@@ -70,6 +78,28 @@ fn answer (found : Option Bytes) : Bytes =
   match found {
     None ↦ text "none";
     Some value ↦ value
+  }
+
+-- `latest_first` is what stands in front of `rest`, up to the comma.
+fn compared (latest_first : List UInt8) (rest : List UInt8) : Bytes =
+  match rest {
+    Nil ↦ text "no comma";
+    Cons octet later ↦
+      match eq_int (uint8_to_int octet) (44 : Int) {
+        True ↦ verdicts (from_host (reverse UInt8 latest_first)) (from_host later);
+        False ↦ compared (Cons UInt8 octet latest_first) later
+      }
+  }
+
+fn verdicts (one : Key) (other : Key) : Bytes =
+  bytes_concat
+    (verdict (ord_leq_at Key octets_order one other))
+    (verdict (ord_leq_at Key (Ord_instance_List Octet Ord_instance_Octet) one other))
+
+fn verdict (at_most : Bool) : Bytes =
+  match at_most {
+    True ↦ text "+";
+    False ↦ text "-"
   }
 
 fn text (words : String) : Bytes = bytes_encode words

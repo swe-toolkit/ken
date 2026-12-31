@@ -470,9 +470,10 @@ claim with no conformance case is a claim no one can rely on
   ordinary-closure opacity, aggregate `DecEq` absence, and transitive
   publication refusal; `Int` past 2⁵³ exact; `unknown` propagation.
 - `runtime/capacity/seed-capacity.md` — X2 resource behavior (`44`):
-  profile-declared accounting, **loud** at-limit failure,
-  semantics-invisible reclamation, logical-space isolation + escape survival,
-  no stale alias/false merge, and no semantic lattice dependency.
+  profile-declared accounting, **typed** non-stack limit refusal and fatal
+  control-stack signal termination, semantics-invisible reclamation,
+  logical-space isolation + escape survival, no stale alias/false merge, and no
+  semantic lattice dependency.
 - `runtime/backend/seed-backend.md` — X3a native backend **differential
   equivalence** (`45`): the interpreter is the oracle (`42 §5`). Compare
   closure-free ground observations, using selected applications and

@@ -206,6 +206,43 @@ fn the_tool_can_run_the_tool() {
     }
 }
 
+/// RT-NATIVE-STACK-OF-A-STATED-SIZE. Promise class: durable invariant. MEASURED: what a command
+/// says of itself if it stands in the last of 33 entries of a `PATH` of 120,000 octets, for `ken
+/// run` of the tool and for the tool as a native program, from a shell with 8 MiB of stack.
+/// CLAIMED: the search takes a stack frame for each octet, and the native program has room for
+/// them. THE GAP: one length; Linux takes no text of 131,072 octets or more.
+#[test]
+fn a_long_path_is_searched_to_its_end_in_both_lanes() {
+    const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":4194304,"words":33554432,"data_bytes":16777216,"native_int_limbs":65536},"persistent":{"nodes":4194304,"words":33554432,"data_bytes":16777216,"native_int_limbs":65536}}"#;
+    let (_alone, start) = start();
+    let place = Place::new(&[]);
+    let profile = place.outer.path().join("profile.json");
+    let artifact = place.outer.path().join("artifact");
+    std::fs::write(&profile, PROFILE).unwrap();
+    std::fs::create_dir(&artifact).unwrap();
+    let mut build = Command::new(env!("CARGO_BIN_EXE_ken"));
+    build.arg("native-build").args([&recorded_rows::tool(), &artifact, &profile]);
+    let built = build.output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+
+    let path = "/n".repeat(1_875) + ":";
+    let path = path.repeat(32) + "bin";
+    assert!(path.len() > 120_000);
+    let mut native = Command::new("/bin/sh");
+    native
+        .args(["-c", "ulimit -s 8192; exec \"$0\" \"$@\""])
+        .arg(artifact.join("ken-starter"))
+        .current_dir(&place.inner)
+        .env_clear()
+        .stdin(Stdio::null());
+    let interpreted = ken_run(&place, "exec \"$0\" \"$@\"");
+    let expected = (0, vec![(start + 3).min(19).to_string()], Vec::new());
+    for (lane, mut command) in [("ken run", interpreted), ("native", native)] {
+        command.env("PATH", &path).args(["-n", "3", "own"]);
+        assert_eq!(told(&mut command), expected, "{lane}");
+    }
+}
+
 /// Promise class: normative compatibility vector. MEASURED: what `ken run` of the tool gives if a
 /// library refuses to start a path. CLAIMED: after each of the three errors of a folder that is
 /// not there any more, the search goes on, and an error after which nothing is found is told.

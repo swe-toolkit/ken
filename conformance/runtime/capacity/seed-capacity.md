@@ -40,16 +40,41 @@ profile, but no case observes a per-value runtime identity.
   it; the spec does not choose a universal storage metric.
 
 ## runtime/capacity/loud-at-declared-limit-raises-not-silent (soundness)
-- spec: `spec/40-runtime/44-capacity.md §2`, `43 §2` (AC1)
-- given: a runtime profile with a declared finite limit; consume exactly the
-  limit, then perform one operation whose declared resource cost exceeds it
+- spec: `spec/40-runtime/44-capacity.md §2`, `43 §2 item 5` (AC1)
+- given: a runtime profile with a declared finite resource limit other than
+  the control stack; consume exactly the limit, then perform one operation
+  whose declared resource cost exceeds it
 - expect: the operation returns or raises the profile's typed
   `CapacityExhausted` outcome. All earlier values retain their extensional
   contents. The runtime does not silently drop, fabricate, merge, alias, or
   corrupt a value.
 - why: `OQ-5` retains loud refusal independently of the representation or
   accounting unit. A silent success/drop and the typed refusal are the
-  discriminating pair.
+  discriminating pair. Control-stack exhaustion is covered separately because
+  no frame remains to return a typed result.
+
+## runtime/capacity/control-stack-exhaustion-is-fatal-at-guard
+
+- spec: `spec/40-runtime/44-capacity.md §2`, `43 §2 items 4–5, §3`.
+- given: Build and run a native program with a resource profile that states an
+  8 MiB control stack. It completes a stdout write of a distinct prefix, then
+  enters an admitted opaque, non-tail recursive computation with no base case.
+  The continuation would write a distinct suffix only if recursion returned.
+  Keep the child's stdout capture available after exit.
+- measured: successful native build, child wait status, and complete captured
+  stdout after child termination.
+- expect: The unbounded fixture ends by an OS-reported signal as the control
+  stack exhausts; it returns no `CapacityExhausted` result and does not exit
+  normally. Captured stdout is exactly the complete prefix; the suffix is
+  absent. Exhaustion stops at the stack's guard region before writing beyond
+  the stack.
+- controls: Run an otherwise equivalent bounded recursion under the same
+  profile. It returns normally and emits its prefix and suffix. The harness
+  observes the unbounded child's signal status, not a timeout or build failure.
+- why: `44 §2` explicitly excludes the control stack from typed capacity
+  results. The fixed 8 MiB profile makes the tested boundary explicit instead
+  of relying on ambient stack defaults. The case does not pin a signal number,
+  mapping layout, or runtime stack representation.
 
 ## runtime/capacity/storage-policy-independent-observations
 - spec: `spec/40-runtime/44-capacity.md §1` (AC2)
@@ -163,6 +188,8 @@ profile, but no case observes a per-value runtime identity.
 - **AC4:** `space-reset-is-isolated` +
   `escape-survives-sender-reset`.
 - **AC5:** `large-values-remain-safe`.
+- **Control-stack exception (`44 §2`):**
+  `control-stack-exhaustion-is-fatal-at-guard`.
 - **Supporting profile/safety cases:** `declared-resource-profile-accounting` +
   `reset-never-aliases-live-values`.
 - **OQ-6:** `no-semantic-lattice-dependency`.
@@ -170,9 +197,10 @@ profile, but no case observes a per-value runtime identity.
 
 ## Cross-case consistency sweep
 
-- Every limit case uses the resource and accounting unit declared by its
+- Every capacity case uses the resource and accounting unit declared by its
   profile; no case silently promotes a current storage statistic into universal
-  semantics.
+  semantics. The control stack is the exception to typed capacity results and
+  has its own fatal-signal case.
 - Every lifetime case compares extensional values and canonical bytes only for
   the durably canonicalizable domain. Proved `Map`/`Set` package trees are
   compared by extensional equality, ordered `to_list`, and durable round-trip,

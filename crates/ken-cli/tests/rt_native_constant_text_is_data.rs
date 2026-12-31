@@ -16,11 +16,12 @@
 
 #![cfg(target_os = "linux")]
 
+#[path = "support/stated_stack.rs"]
+mod stated_stack;
+
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
 
 /// What an object file may grow by beyond the texts: a longer number in an
 /// instruction, and the padding of a section. The smallest growth without the
@@ -35,6 +36,11 @@ impl Program {
     /// Builds `text` natively.
     #[track_caller]
     fn new(text: &str) -> Self {
+        Self::on_a_stack_of(8 << 20, text)
+    }
+
+    #[track_caller]
+    fn on_a_stack_of(stack_bytes: usize, text: &str) -> Self {
         // Under the workspace, so the program finds `catalog/packages` above it.
         let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
         let program = Self { directory };
@@ -42,7 +48,10 @@ impl Program {
         let built = Command::new(env!("CARGO_BIN_EXE_ken"))
             .arg("native-build")
             .args(["program.ken", "artifact"].map(|name| program.path(name)))
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(PROFILE))
+            .arg(stated_stack::starter_profile(
+                program.directory.path(),
+                stack_bytes,
+            ))
             .output()
             .unwrap();
         assert!(built.status.success(), "native build: {built:?}");
@@ -366,35 +375,30 @@ fn a_text_that_the_compiler_reads() {
 #[test]
 fn a_loop_that_ends_with_a_constant_text_keeps_its_stack() {
     const TURNS: usize = 60_000;
-    const STACK_BYTES: libc::rlim_t = 512 * 1024;
+    const STACK_BYTES: usize = 512 * 1024;
     let definitions = "\
 fn turn (left : List UInt8) (last : UInt8) : List UInt8 = match left {
   Nil ↦ Cons UInt8 last (bytes_to_list b\"the end\"); Cons octet rest ↦ turn rest octet }";
-    let program = Program::new(&program(
+    let program = program(
         definitions,
         "list_to_bytes (turn (bytes_to_list argument) (65 : UInt8))",
-    ));
+    );
+    let program = Program::on_a_stack_of(STACK_BYTES, &program);
     let mut interpreter = Command::new(env!("CARGO_BIN_EXE_ken"));
     interpreter
         .arg("run")
         .arg(program.path("program.ken"))
         .arg("--");
     let mut native = Command::new(program.path("artifact/ken-starter"));
-    // With this stack, Linux gives the arguments and the environment 128 KiB
-    // together, and CI's environment alone can take half of that.
-    native.env_clear();
-    let limits = [(libc::RLIMIT_STACK, STACK_BYTES), (libc::RLIMIT_CORE, 0)];
     // SAFETY: `setrlimit` may be called between fork and exec.
     unsafe {
-        native.pre_exec(move || {
-            for (resource, limit) in limits {
-                let limit = libc::rlimit {
-                    rlim_cur: limit,
-                    rlim_max: limit,
-                };
-                if libc::setrlimit(resource, &limit) != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
+        native.pre_exec(|| {
+            let none = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            if libc::setrlimit(libc::RLIMIT_CORE, &none) != 0 {
+                return Err(std::io::Error::last_os_error());
             }
             Ok(())
         });

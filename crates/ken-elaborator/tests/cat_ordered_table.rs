@@ -51,8 +51,9 @@ fn the_table_and_the_order_of_octets_add_no_trust() {
 /// The laws of the table, as a client states them. Promise class: durable invariant.
 ///
 /// MEASURED: for any key type, value type, order and table, a client proves each law from the
-/// public names, with no premise about the table; and one of them for keys that are lists of
-/// octets. CLAIMED: the laws hold for every table that a program can have. THE GAP: the
+/// public names, with no premise about the table; one of them for keys that are lists of
+/// octets; and that `octets_order` decides as the instance for lists does. CLAIMED: the laws
+/// hold for every table that a program can have, and the two orders are one. THE GAP: the
 /// statements are the client's, so a law that the package drops or weakens turns this red,
 /// and one that it adds is not seen.
 #[test]
@@ -66,7 +67,8 @@ fn a_client_gets_every_law_without_a_premise() {
            (Ascending, OrderedTable, delete, depth, empty, insert, lookup, lookup_deleted,\n\
              lookup_in, lookup_inserted, lookup_listed, lookup_not_deleted, lookup_not_inserted,\n\
              size, to_list, update, updated_is_inserted)\n\
-         import Protocol.Encoding.Varint (Octet, Ord_instance_Octet)\n\
+         import Protocol.Encoding.Varint\n\
+           (Octet, Ord_instance_Octet, octets_order, octets_order_agrees)\n\
          theorem nothing (k : Type) (v : Type) (d : Ord k) (key : k)\n\
              : Equal (Option v) (lookup k v d key (empty k v d)) (None v) =\n\
            empty::missing k v d key\n\
@@ -107,7 +109,11 @@ fn a_client_gets_every_law_without_a_premise() {
              (t : OrderedTable (List Octet) v (ord_leq_at (List Octet) words))\n\
              : Equal (Option v) (lookup (List Octet) v words key (insert (List Octet) v words key val t))\n\
                  (Some v val) =\n\
-           lookup_inserted (List Octet) v words key val t",
+           lookup_inserted (List Octet) v words key val t\n\
+         theorem one_order (xs : List Octet) (ys : List Octet)\n\
+             : Equal Bool (ord_leq_at (List Octet) octets_order xs ys)\n\
+                 (ord_leq_at (List Octet) words xs ys) =\n\
+           octets_order_agrees xs ys",
     )
     .expect("a client gets the laws");
 }

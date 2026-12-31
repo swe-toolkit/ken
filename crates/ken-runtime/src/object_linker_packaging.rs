@@ -706,6 +706,27 @@ pub struct ObjectLinkerSmokeReport {
     pub evidence_source: String,
 }
 
+/// The stack of a native program whose profile does not state one: 1 GiB of
+/// addresses. A page of it takes memory only when the program uses it.
+pub const PROGRAM_STACK_BYTES: usize = 1 << 30;
+
+/// What a deployment grants a native program: the limits that the runtime support
+/// enforces, and the stack that the starter maps.
+///
+/// The stack stands beside the limits because the runtime support never reads it.
+/// Unlike them it has a default, which [`From`] takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProgramResourcesV1 {
+    pub boundary: crate::boundary_resource_profile::BoundaryResourceProfileV3,
+    pub stack_bytes: usize,
+}
+
+impl From<crate::boundary_resource_profile::BoundaryResourceProfileV3> for ProgramResourcesV1 {
+    fn from(boundary: crate::boundary_resource_profile::BoundaryResourceProfileV3) -> Self {
+        Self { boundary, stack_bytes: PROGRAM_STACK_BYTES }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ObjectLinkerPackagingOptions {
     pub linker_command: String,
@@ -723,6 +744,8 @@ pub struct ObjectLinkerPackagingOptions {
     /// from a starter that links, runs, and then declines to execute.
     pub boundary_resource_profile:
         Option<crate::boundary_resource_profile::BoundaryResourceProfileV3>,
+    /// The size of the stack that the starter maps for the program.
+    pub stack_bytes: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -769,15 +792,16 @@ impl ObjectLinkerPackagingOptions {
             stub_relative_path: "ken-entrypoint-main.c".to_string(),
             executable_relative_path: executable_name("ken-starter"),
             boundary_resource_profile: None,
+            stack_bytes: PROGRAM_STACK_BYTES,
         }
     }
 
     /// The same options, with a deployment-authorized profile named.
-    pub fn starter_host_with_profile(
-        profile: crate::boundary_resource_profile::BoundaryResourceProfileV3,
-    ) -> Self {
+    pub fn starter_host_with_profile(profile: impl Into<ProgramResourcesV1>) -> Self {
+        let resources = profile.into();
         Self {
-            boundary_resource_profile: Some(profile),
+            boundary_resource_profile: Some(resources.boundary),
+            stack_bytes: resources.stack_bytes,
             ..Self::starter_host()
         }
     }
@@ -830,7 +854,7 @@ pub fn package_starter_executable_artifact(
     env: &NativeSeedEnvironment,
     output_dir: impl AsRef<Path>,
     producer: impl Into<String>,
-    profile: crate::boundary_resource_profile::BoundaryResourceProfileV3,
+    profile: impl Into<ProgramResourcesV1>,
 ) -> Result<ObjectLinkerExecutablePackage, ObjectLinkerPackagingError> {
     package_starter_executable_artifact_with_options(
         program,
@@ -1023,7 +1047,7 @@ fn package_starter_executable_artifact_with_authority(
             "no boundary resource profile reached stub emission".to_string(),
         )
     })?;
-    fs::write(&stub_path, starter_c_stub(&profile)).map_err(|err| {
+    fs::write(&stub_path, starter_c_stub(&profile, options.stack_bytes)).map_err(|err| {
         packaging_error(
             ObjectLinkerPackagingStage::LinkerOrFinalizer,
             "stub_path",
@@ -1211,7 +1235,7 @@ pub fn build_bound_process_starter_executable_artifact(
     entrypoint: &BoundProcessEntrypoint,
     libraries: &[Vec<u8>],
     output_dir: impl AsRef<Path>,
-    profile: crate::boundary_resource_profile::BoundaryResourceProfileV3,
+    profile: impl Into<ProgramResourcesV1>,
 ) -> Result<BoundProcessExecutableArtifact, ObjectLinkerPackagingError> {
     if !entrypoint.root_execution_binding_is_valid() {
         return Err(packaging_error(
@@ -1320,6 +1344,7 @@ pub fn build_bound_process_starter_executable_artifact(
             entrypoint.net_scope,
             entrypoint.resolve_table.as_ref(),
             &profile,
+            options.stack_bytes,
         ),
     )
     .map_err(|err| {
@@ -2368,8 +2393,11 @@ fn runtime_trap_code_tag(code: &crate::RuntimeTrapCode) -> &'static str {
 /// deployment-authorized profile. ⭐ The stub *carries* already-authorized
 /// numbers; ⛔ it is not their authority, and a package with no profile is
 /// refused before this text is ever written.
-fn starter_c_stub(profile: &crate::boundary_resource_profile::BoundaryResourceProfileV3) -> String {
-    format!(
+fn starter_c_stub(
+    profile: &crate::boundary_resource_profile::BoundaryResourceProfileV3,
+    stack_bytes: usize,
+) -> String {
+    let stub = format!(
         r#"#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -2396,7 +2424,8 @@ extern long long ken_activation_v1_finish(void *activation, void *store, uint64_
 extern long long ken_activation_v1_destroy(void *activation);
 extern long long ken_nc23_entrypoint(const void *frame, const void *services);
 
-int main(void) {{
+static int ken_main(int argc, char **argv, char **envp) {{
+    (void)argc; (void)argv; (void)envp;
     struct KenBoundaryResourceProfileV3 profile = {{
         .version = {version}, .size = sizeof(struct KenBoundaryResourceProfileV3),
         .runtime_invocation_epochs = {runtime_epochs},
@@ -2475,7 +2504,60 @@ int main(void) {{
         per_words = profile.persistent.words,
         per_data = profile.persistent.data_bytes,
         per_limbs = profile.persistent.native_int_limbs,
-    )
+    );
+    stub + &program_stack_main_c(stack_bytes)
+}
+
+/// What `main` does in both starters: run `ken_main` on a stack of the stated size.
+///
+/// It never comes back to the stack that the shell gave. An exported function of a
+/// library has no such `main` and runs on its caller's stack.
+fn program_stack_main_c(stack_bytes: usize) -> String {
+    r#"
+#include <errno.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <ucontext.h>
+
+/* The program runs on a stack of a stated size. The end that it grows towards
+   is a guard: touching it ends the process. A page of it costs memory only
+   when the program uses it. */
+#define KEN_STACK_BYTES ((size_t)__KEN_STACK_BYTES__ULL)
+#define KEN_STACK_GUARD_BYTES ((size_t)1048576)
+
+static ucontext_t ken_program_context;
+static int ken_argc;
+static char **ken_argv;
+static char **ken_envp;
+
+/* `exit` and no way back: a return to the first context would also bring back
+   its signal mask. That does harm if a claim of the program is still held. */
+static void ken_start(void) { exit(ken_main(ken_argc, ken_argv, ken_envp)); }
+
+int main(int argc, char **argv, char **envp) {
+    char *low = mmap(NULL, KEN_STACK_GUARD_BYTES + KEN_STACK_BYTES, PROT_NONE,
+        MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_STACK, -1, 0);
+    if (low != MAP_FAILED &&
+        mprotect(low + KEN_STACK_GUARD_BYTES, KEN_STACK_BYTES, PROT_READ | PROT_WRITE) == 0 &&
+        getcontext(&ken_program_context) == 0) {
+        /* A huge page would cost 2 MiB for the first octet. A kernel without
+           them refuses this, and then there is nothing to turn off. */
+        (void)madvise(low + KEN_STACK_GUARD_BYTES, KEN_STACK_BYTES, MADV_NOHUGEPAGE);
+        ken_argc = argc;
+        ken_argv = argv;
+        ken_envp = envp;
+        ken_program_context.uc_stack.ss_sp = low + KEN_STACK_GUARD_BYTES;
+        ken_program_context.uc_stack.ss_size = KEN_STACK_BYTES;
+        ken_program_context.uc_link = NULL;
+        makecontext(&ken_program_context, ken_start, 0);
+        setcontext(&ken_program_context);
+    }
+    fprintf(stderr, "ken native: no room for the program's stack of %zu bytes: %s\n",
+        KEN_STACK_BYTES, strerror(errno));
+    return 1;
+}
+"#
+    .replace("__KEN_STACK_BYTES__", &stack_bytes.to_string())
 }
 
 #[cfg(test)]
@@ -2493,6 +2575,7 @@ pub(crate) fn process_starter_c_stub(
         0,
         None,
         profile,
+        PROGRAM_STACK_BYTES,
     )
 }
 
@@ -2557,6 +2640,7 @@ fn process_starter_c_stub_for_authority(
     net_scope: u8,
     resolve_table: Option<&ken_host::FsRootSpec>,
     profile: &crate::boundary_resource_profile::BoundaryResourceProfileV3,
+    stack_bytes: usize,
 ) -> String {
     let resolve_bytes = resolve_table.map_or(&[][..], ken_host::FsRootSpec::bytes);
     r#"#include <stdint.h>
@@ -2729,7 +2813,7 @@ static int environment(
 
 __KEN_STATUS_REPORT__
 
-int main(int argc, char **argv, char **envp) {
+static int ken_main(int argc, char **argv, char **envp) {
     /* A file opened before this could take the number of a closed stream. */
     if (ken_host_open_closed_standard_streams_v1() != 0) return 1;
     size_t argument_count = argc < 0 ? 0 : (size_t)argc;
@@ -2939,7 +3023,7 @@ int main(int argc, char **argv, char **envp) {
             .map(|byte| byte.to_string())
             .collect::<Vec<_>>()
             .join(", "),
-    )
+    ) + &program_stack_main_c(stack_bytes)
 }
 
 fn executable_name(stem: &str) -> String {
@@ -3938,7 +4022,7 @@ mod tests {
             let stub_path = dir.join(&options.stub_relative_path);
             let linked_path = dir.join(&options.executable_relative_path);
             fs::write(&object_path, object.object_bytes).expect("compiled object written");
-            fs::write(&stub_path, starter_c_stub(&profile)).expect("real starter stub written");
+            fs::write(&stub_path, starter_c_stub(&profile, PROGRAM_STACK_BYTES)).expect("real starter stub written");
             link_starter_executable(&options.linker_command, &object_path, &stub_path,
                 &linked_path, &[ken_runtime_staticlib().expect("runtime support archive")])
                 .expect("real starter links with same activation ABI");

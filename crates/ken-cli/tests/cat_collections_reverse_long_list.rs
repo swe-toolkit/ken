@@ -2,9 +2,9 @@
 //! the tools call, turns a list of 20,000 elements round in both lanes.
 //!
 //! **MEASURED:** the output, stderr and exit status of one program on one argument
-//! of 20,000 octets, by `ken run` and as a native program, each on a stated stack
-//! of 8 MiB, and the interpreted run within a limit. The native program gets its
-//! stack from `RLIMIT_STACK`. `ken run` works on a thread of its own, whose size
+//! of 20,000 octets, by `ken run` on a stated stack of 8 MiB and as a native
+//! program on one of 1 MiB, and the interpreted run within a limit. The native program
+//! gets its stack from its profile. `ken run` works on a thread of its own, whose size
 //! `KEN_CLI_DEBUG_WORKER_STACK_KIB` states; the same run on a small one ends with
 //! C0023. **CLAIMED:** `reverse` takes one step for each element and no stack for
 //! it. **THE GAP:** one length, with one element type. A release build has no such
@@ -56,12 +56,14 @@ proc main
   }
 "#;
 
-/// The starter profile.
-const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
+/// The starter profile, with 1 MiB of stack. A native `reverse` that keeps a frame for
+/// each element dies of SIGSEGV on 2 MiB and runs on 4; as it is, it runs on 128 KiB.
+const PROFILE: &str = r#"{"stack":{"bytes":1048576},"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
-/// Linux's default soft limit, stated so that no row depends on the shell it
-/// starts from (`agent/playbooks/tools/stated-stacks.md`).
-const STACK_BYTES: libc::rlim_t = 8 * 1024 * 1024;
+/// The stack of `ken run`'s worker: Linux's default limit
+/// (`agent/playbooks/tools/stated-stacks.md`).
+#[cfg(debug_assertions)]
+const STACK_BYTES: usize = 8 * 1024 * 1024;
 
 const ELEMENTS: usize = 20_000;
 
@@ -82,7 +84,7 @@ fn text() -> Vec<u8> {
     (0..ELEMENTS).map(|i| b'a' + (i % 23) as u8).collect()
 }
 
-/// Runs `command` on the long argument, with the stated stack for its first thread.
+/// Runs `command` on the long argument.
 fn run(mut command: Command) -> Output {
     let text = text();
     command
@@ -91,25 +93,15 @@ fn run(mut command: Command) -> Output {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // SAFETY: the forked process alone gets the stated stack, and leaves no core
-    // file if it is too small, through three async-signal-safe calls before exec.
+    // SAFETY: the forked process alone leaves no core file if its stack is too
+    // small, through one async-signal-safe call before exec.
     unsafe {
         command.pre_exec(|| {
-            let mut limit = libc::rlimit {
-                rlim_cur: 0,
-                rlim_max: 0,
-            };
-            if libc::getrlimit(libc::RLIMIT_STACK, &mut limit) != 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            limit.rlim_cur = STACK_BYTES;
             let none = libc::rlimit {
                 rlim_cur: 0,
                 rlim_max: 0,
             };
-            if libc::setrlimit(libc::RLIMIT_STACK, &limit) != 0
-                || libc::setrlimit(libc::RLIMIT_CORE, &none) != 0
-            {
+            if libc::setrlimit(libc::RLIMIT_CORE, &none) != 0 {
                 return Err(std::io::Error::last_os_error());
             }
             Ok(())
@@ -143,7 +135,7 @@ fn turns_the_argument_round(command: Command) {
 #[test]
 fn ken_run_reverses_a_long_list() {
     let (_scratch, source) = source();
-    let on_a_worker_of = |bytes: libc::rlim_t| {
+    let on_a_worker_of = |bytes: usize| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
         command
             .env("KEN_CLI_DEBUG_WORKER_STACK_KIB", (bytes / 1024).to_string())

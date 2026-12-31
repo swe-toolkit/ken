@@ -90,6 +90,20 @@ including bit 7. It compares the structural bits, not their numeric values
 or a host representation. This is the shared comparison for routing
 (chapter 75 §2), HTTP/1.1 framing, RecordLog, and JsonText.
 
+The public `instance Ord Octet` orders octets by unsigned value.
+`octets_order` orders lists of octets lexicographically: the first differing
+octet decides by unsigned value, and a string precedes its extensions.
+`octets_order_agrees` proves its comparisons agree with the list instance.
+
+```ken
+pub const octets_order : Ord (List Octet)
+pub theorem octets_order_agrees
+      (xs : List Octet) (ys : List Octet)
+    : Equal Bool
+        (ord_leq_at (List Octet) octets_order xs ys)
+        (ord_leq_at (List Octet) (Ord_instance_List Octet Ord_instance_Octet) xs ys)
+```
+
 ### 1.2 Encoding and decoding
 
 `encode` writes the digits of a natural number least-significant first.
@@ -126,7 +140,7 @@ or an arithmetic proof about `UInt8`.
 The uncapped contract requires the public theorems below to have checked
 bodies in the catalog without adding to the exact trusted identity set.
 `list_append` is the public operation from `Data.Collections.Derived`.
-State the public declarations in order: `Octet`, `VarintResult`,
+State the public uncapped codec declarations in order: `Octet`, `VarintResult`,
 `octet_value`, the three host-byte adapter operations (§1.1), `octet_eq`,
 `encode`, `decode`, and these laws, before the private proof and codec
 machinery.

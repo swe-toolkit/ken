@@ -3,17 +3,20 @@
 //! `a_bracket_after_a_choice` are those of
 //! RT-NATIVE-BUILDS-LOST-AFTER-A-PERFORMED-CHOICE, those of
 //! `a_choice_that_answers_a_record` of
-//! RT-NATIVE-A-CHOICE-THAT-WRITES-ANSWERS-A-RECORD, and those of
+//! RT-NATIVE-A-CHOICE-THAT-WRITES-ANSWERS-A-RECORD, those of
+//! `a_field_read_from_a_match` in it of
+//! RT-NATIVE-A-CHOICE-ANSWERS-A-FIELD-READ-FROM-A-MATCH, and those of
 //! `a_loop_that_reads_twice` of RT-NATIVE-LOOP-THAT-READS-TWICE-LOST-A-BUILD: programs
 //! that this had refused (Architect `evt_3tharaspqqq1`, `evt_7tmesgat2sck1`,
-//! `evt_40zwecjf68n9v`).
+//! `evt_40zwecjf68n9v`, `evt_4k8ckw3893nj4`).
 //!
 //! **Source.** `spec/40-runtime/45-native-backend.md` section 4: a native program
 //! ends as `ken run` does, or its build is refused.
 //!
 //! **Promise class.** Durable invariant for every row that runs a program: it
 //! builds, and the two lanes agree. `what_follows_a_choice_is_there_once` is one
-//! for the size of a build: it compares two builds, and states no size.
+//! for the size of a build: it compares two builds, and states no size. The rows that
+//! call `are_refused` are transition sentinels.
 //!
 //! **MEASURED:** exit status and both outputs of the two lanes, for words that take
 //! each arm, with standard output normal and full; and the sizes of two objects.
@@ -116,7 +119,7 @@ impl Program {
         let built = self.native_build();
         let said = String::from_utf8(built.stderr).unwrap();
         assert!(
-            built.status.success() || said.starts_with("error["),
+            built.status.success() || said.lines().any(|line| line.starts_with("error[")),
             "{said}"
         );
         (!built.status.success()).then_some(said)
@@ -1712,6 +1715,227 @@ proc go (cap : Cap AFull) (i : Nat) (m : Int) : HostIO AFull ExitCode visits [FS
             after,
             rows,
         );
+    }
+
+    /// The answer of the choice holds a field that is read from the result of a `match` or
+    /// an `if`. The read is judged by the record under it.
+    mod a_field_read_from_a_match {
+        use super::*;
+
+        const KEPT: &str = r#"const start : Two = { one = 2, other = 7 }
+
+record Outer { inner : Two, more : Int }
+
+fn kept (n : Int) : Two = ({ one = add_int n 1, other = 6 } : Two)
+
+fn pick (o : Option Two) : Two = match o { None ↦ start; Some s ↦ s }
+
+fn maybe (n : Int) : Option Two = match leq_int n 2 { True ↦ Some Two (kept n); False ↦ None Two }
+
+fn grow (i : Nat) (t : Two) : Two =
+  match i { Zero ↦ t; Suc r ↦ ({ one = add_int (grow r t).one 1, other = 4 } : Two) }"#;
+
+        /// For few words the choice writes and answers a record that holds `read`.
+        fn in_the_answer(read: &str) -> String {
+            let first = format!("{{ one = {read}, other = 5 }} : Two");
+            let answer = choice("Two", &first, "{ one = 7, other = m } : Two");
+            then_a_buffer("Two", &answer, "add_int k.one k.other")
+        }
+
+        #[track_caller]
+        fn ends_with(go: &str, [none, one]: [i32; 2]) {
+            let expected = [
+                ("few,body,", none),
+                ("few,body,", one),
+                ("body,", 12),
+                ("body,", 13),
+            ];
+            ends(KEPT, go, expected);
+        }
+
+        const CHOICE: &str = "(match leq_int m 0 { True ↦ kept m; False ↦ start })";
+
+        #[test]
+        fn a_match() {
+            ends_with(&in_the_answer(&format!("{CHOICE}.one")), [9, 10]);
+        }
+
+        #[test]
+        fn an_if() {
+            let read = "(if leq_int m 0 then kept m else start).one";
+            ends_with(&in_the_answer(read), [9, 10]);
+        }
+
+        #[test]
+        fn a_match_on_an_option() {
+            ends_with(&in_the_answer("(pick (maybe m)).one"), [9, 10]);
+        }
+
+        /// The field is bound before the choice, and the answer holds the bound number.
+        #[test]
+        fn a_field_that_a_let_keeps() {
+            let go = format!(
+                "let n : Int = (pick (maybe m)).one in {}",
+                in_the_answer("n")
+            );
+            ends_with(&go, [9, 10]);
+        }
+
+        #[test]
+        fn the_number_alone_is_the_answer() {
+            let read = choice("Int", "(pick (maybe m)).one", "m");
+            ends(
+                KEPT,
+                &then_a_buffer("Int", &read, "k"),
+                [
+                    ("few,body,", 4),
+                    ("few,body,", 5),
+                    ("body,", 5),
+                    ("body,", 6),
+                ],
+            );
+        }
+
+        #[test]
+        fn a_read_of_a_read() {
+            let outer = |inner: &str| format!("({{ inner = {inner}, more = 1 }} : Outer)");
+            let read = format!(
+                "(match leq_int m 0 {{ True ↦ {}; False ↦ {} }}).inner.one",
+                outer("kept m"),
+                outer("start"),
+            );
+            ends_with(&in_the_answer(&read), [9, 10]);
+        }
+
+        #[test]
+        fn either_half_of_a_pair() {
+            let pair =
+                "(match leq_int m 0 { True ↦ mk_pair Int Int 1 3; False ↦ mk_pair Int Int 2 m })";
+            ends_with(&in_the_answer(&format!("{pair}.1")), [9, 10]);
+            ends_with(&in_the_answer(&format!("{pair}.2")), [11, 9]);
+        }
+
+        /// The record is the result of a call.
+        #[test]
+        fn a_result_of_a_function_that_calls_itself() {
+            ends_with(&in_the_answer("(grow i (kept m)).one"), [9, 11]);
+        }
+
+        /// One program for each of `reads`, which both arms of the choice answer. `ken run`
+        /// ends each with `rows`, so a refusal says nothing about the program itself.
+        #[track_caller]
+        fn runs<const N: usize>(
+            kind: &str,
+            reads: [&str; N],
+            after: &str,
+            rows: [(&str, i32); 4],
+        ) -> [Program; N] {
+            let held = format!(
+                "record Held {{ held : {kind}, size : Int }}
+
+fn holds (value : {kind}) (n : Int) : Held = ({{ held = value, size = n }} : Held)
+
+fn later (i : Nat) (value : {kind}) (n : Int) : Held =
+  match i {{ Zero ↦ holds value n; Suc r ↦ later r value n }}"
+            );
+            reads.map(|read| {
+                let answer = if read.ends_with(".held") { kind } else { "Int" };
+                let go = format!(
+                    "host_bind AFull ({answer}) ExitCode ({})
+    (λk. host_bind AFull Closed ExitCode (buffer m) (λ_. {after}))",
+                    choice(answer, read, read),
+                );
+                let program = program(&held, &go);
+                for (words, (stdout, status)) in std::iter::zip(WORDS, rows) {
+                    let run = program.interpreted(words, Stdio::piped());
+                    let output = String::from_utf8_lossy(&run.stdout);
+                    assert_eq!(
+                        (&*output, run.status.code()),
+                        (stdout, Some(status)),
+                        "{run:?}"
+                    );
+                }
+                program
+            })
+        }
+
+        /// A transition sentinel: it ends when native code hands a function or an action
+        /// out of a choice.
+        #[track_caller]
+        fn are_refused<const N: usize>(programs: [Program; N]) {
+            for program in programs {
+                assert!(program.refusal().is_some());
+            }
+        }
+
+        #[test]
+        fn a_field_that_holds_a_function() {
+            let reads = [
+                "(match leq_int m 0 { True ↦ holds (λx. add_int x 1) m; False ↦ holds (λx. x) m }).held",
+                "(if leq_int m 0 then holds (λx. add_int x 1) m else holds (λx. x) m).held",
+            ];
+            let after = "host_pure AFull ExitCode (code (k 1))";
+            let rows = [
+                ("few,body,", 5),
+                ("few,body,", 4),
+                ("body,", 4),
+                ("body,", 4),
+            ];
+            are_refused(runs("Int → Int", reads, after, rows));
+        }
+
+        #[test]
+        fn a_function_read_from_the_result_of_a_call() {
+            let reads = ["(later i (λx. add_int x 1) m).held"];
+            let after = "host_pure AFull ExitCode (code (k m))";
+            let rows = [
+                ("few,body,", 4),
+                ("few,body,", 5),
+                ("body,", 6),
+                ("body,", 7),
+            ];
+            are_refused(runs("Int → Int", reads, after, rows));
+        }
+
+        /// Refused, or right: the function is not what the program reads.
+        #[test]
+        fn a_number_beside_a_function() {
+            let reads = [
+                "(match leq_int m 0 { True ↦ holds (λx. add_int x 1) m; False ↦ holds (λx. x) 4 }).size",
+                "(if leq_int m 0 then holds (λx. add_int x 1) m else holds (λx. x) 4).size",
+            ];
+            let after = "host_pure AFull ExitCode (code k)";
+            let rows = [
+                ("few,body,", 3),
+                ("few,body,", 7),
+                ("body,", 7),
+                ("body,", 7),
+            ];
+            for program in runs("Int → Int", reads, after, rows) {
+                if program.refusal().is_none() {
+                    for words in WORDS {
+                        let [interpreted, native] = program.lanes(words, Stdio::piped);
+                        assert_eq!(native, interpreted, "{words:?}");
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn a_field_that_holds_an_action() {
+            let reads = [
+                r#"(match leq_int m 0 { True ↦ holds (say b"A") m; False ↦ holds (say b"B") m }).held"#,
+                r#"(if leq_int m 0 then holds (say b"A") m else holds (say b"B") m).held"#,
+            ];
+            let after = "host_bind AFull Said ExitCode k (λ_. host_pure AFull ExitCode (code m))";
+            let rows = [
+                ("few,body,A", 3),
+                ("few,body,B", 4),
+                ("body,B", 5),
+                ("body,B", 6),
+            ];
+            are_refused(runs("HostIO AFull Said", reads, after, rows));
+        }
     }
 }
 

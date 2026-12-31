@@ -1020,9 +1020,9 @@ pub proof reads_the_same for read_up_to_ending
 
 **A state and a step, not a list of options.** A list would be simpler to go
 through. But a function that builds one calls itself once for each argument and
-adds to the list afterwards, and a native program runs out of stack at some
-17,000 arguments. Here each call is the last act of the one before, so the
-length of the command line has no bound but the system's.
+adds to the list afterwards, and a native program keeps a stack frame for each
+argument. Here each call is the last act of the one before, so the length of the
+command line has no bound but the system's.
 
 **One reading for both kinds of tool.** `read_arguments` is the reading with
 values, for options that take none. So the laws are proved once, and a tool that

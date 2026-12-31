@@ -35,20 +35,29 @@ import Capability.System.Resource
     withBuffer,
     withResource)
 
-import Core.Classes.LawfulClasses (Ord, Ord_instance_List, ord_leq_at)
+import Core.Classes.LawfulClasses (Ord, ord_leq_at)
 
 import Core.Logic.Compare (list_eq)
 
 import Core.Logic.Conjunction (And)
 
-import Core.Logic.Transport (cong, trans)
+import Core.Logic.Not (Not)
 
-import Data.Collections.Derived (list_append)
+import Core.Logic.Transport (cong, sym, trans)
+
+import Data.Collections.Derived (list_append, reverse)
 
 import Data.Collections.List (length, list_concat, reverse_onto)
 
 import Data.Collections.OrderedTable
-  (OrderedTable, empty as empty_table, lookup as table_lookup, update)
+  (OrderedTable,
+    empty as empty_table,
+    insert,
+    lookup as table_lookup,
+    lookup_inserted,
+    lookup_not_inserted,
+    update,
+    updated_is_inserted)
 
 import Data.Filesystem.Metadata (metadata_size)
 
@@ -87,8 +96,7 @@ import Protocol.Encoding.Frame
 import Protocol.Encoding.RecordLog
   (Recovery, Recovered, encode_record, encode_log, recover, recover_torn_tail)
 
-import Protocol.Encoding.Varint
-  (Octet, Ord_instance_Octet, from_host, octet_eq, octet_value, to_host)
+import Protocol.Encoding.Varint (Octet, from_host, octet_eq, octet_value, octets_order, to_host)
 
 import Protocol.Http1.Message
   (Request,
@@ -237,14 +245,17 @@ fn put_version (version : JsonText) (value : JsonText) : Option Replacement =
 
 data Entry = MkEntry Nat JsonText
 
-const key_order : Ord Wire = Ord_instance_List Octet Ord_instance_Octet
+const key_order : Ord Wire = octets_order
 
 const Store : Type = OrderedTable Wire Entry (ord_leq_at Wire key_order)
 
 const no_entries : Store = empty_table Wire Entry key_order
 
+-- The table holds each key turned round: keys often begin alike, and a comparison
+-- ends at the first octet that differs. `written_is_found` and `others_are_kept`
+-- say that no answer changes.
 fn find_key (key : Wire) (entries : Store) : Option Entry =
-  table_lookup Wire Entry key_order key entries
+  table_lookup Wire Entry key_order (reverse Octet key) entries
 
 -- Every response body is an object with an optional `version` and then an
 -- optional `value`. The encoder writes the present members in that order
@@ -279,10 +290,101 @@ fn version_of (found : Option Entry) : Nat =
   }
 
 fn apply_write (key : Wire) (value : JsonText) (entries : Store) : Store =
-  update Wire Entry key_order key (next_entry value) entries
+  update Wire Entry key_order (reverse Octet key) (next_entry value) entries
 
 fn next_entry (value : JsonText) (was : Option Entry) : Entry =
   MkEntry (Suc (version_of was)) value
+
+fn stored (key : Wire) (value : JsonText) (entries : Store) : Store =
+  insert
+    Wire
+    Entry
+    key_order
+    (reverse Octet key)
+    (next_entry value (find_key key entries))
+    entries
+
+theorem write_is_stored
+      (key : Wire) (value : JsonText) (entries : Store)
+    : Equal Store (apply_write key value entries) (stored key value entries) =
+  updated_is_inserted Wire Entry key_order (reverse Octet key) (next_entry value) entries
+
+-- A write is found under its key, one version later.
+theorem written_is_found
+      (key : Wire) (value : JsonText) (entries : Store)
+    : Equal
+        (Option Entry)
+        (find_key key (apply_write key value entries))
+        (Some Entry (next_entry value (find_key key entries))) =
+  trans
+    (Option Entry)
+    (find_key key (apply_write key value entries))
+    (find_key key (stored key value entries))
+    (Some Entry (next_entry value (find_key key entries)))
+    (cong
+      Store
+      (Option Entry)
+      (apply_write key value entries)
+      (stored key value entries)
+      (find_key key)
+      (write_is_stored key value entries))
+    (lookup_inserted
+      Wire
+      Entry
+      key_order
+      (reverse Octet key)
+      (next_entry value (find_key key entries))
+      entries)
+
+theorem reversed_apart
+      (other : Wire) (key : Wire) (same : Equal Wire (reverse Octet other) (reverse Octet key))
+    : Equal Wire other key =
+  trans
+    Wire
+    other
+    (reverse Octet (reverse Octet other))
+    key
+    (sym Wire (reverse Octet (reverse Octet other)) other (reverse::involutive Octet other))
+    (trans
+      Wire
+      (reverse Octet (reverse Octet other))
+      (reverse Octet (reverse Octet key))
+      key
+      (cong Wire Wire (reverse Octet other) (reverse Octet key) (reverse Octet) same)
+      (reverse::involutive Octet key))
+
+-- A write leaves every other key as it was.
+theorem others_are_kept
+      (key : Wire)
+      (value : JsonText)
+      (other : Wire)
+      (apart : Not (Equal Wire other key))
+      (entries : Store)
+    : Equal
+        (Option Entry)
+        (find_key other (apply_write key value entries))
+        (find_key other entries) =
+  trans
+    (Option Entry)
+    (find_key other (apply_write key value entries))
+    (find_key other (stored key value entries))
+    (find_key other entries)
+    (cong
+      Store
+      (Option Entry)
+      (apply_write key value entries)
+      (stored key value entries)
+      (find_key other)
+      (write_is_stored key value entries))
+    (lookup_not_inserted
+      Wire
+      Entry
+      key_order
+      (reverse Octet key)
+      (next_entry value (find_key key entries))
+      (reverse Octet other)
+      (λsame. apart (reversed_apart other key same))
+      entries)
 
 fn put_key (key : Wire) (wire : Wire) (entries : Store) : Answer =
   match read_put wire {

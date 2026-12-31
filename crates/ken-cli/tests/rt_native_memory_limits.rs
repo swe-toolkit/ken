@@ -18,7 +18,7 @@ use std::path::Path;
 use std::process::Command;
 
 /// 4,194,304 nodes and room for as much as they can need, in each region.
-const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":4194304,"words":33554432,"data_bytes":67108864,"native_int_limbs":4194304},"persistent":{"nodes":4194304,"words":33554432,"data_bytes":67108864,"native_int_limbs":4194304}}"#;
+const PROFILE: &str = r#"{"stack":{"bytes":8388608},"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":4194304,"words":33554432,"data_bytes":67108864,"native_int_limbs":4194304},"persistent":{"nodes":4194304,"words":33554432,"data_bytes":67108864,"native_int_limbs":4194304}}"#;
 
 /// Counts its arguments through a list of its own.
 const PROGRAM: &str = r#"program capabilities FS AFull, RootExecution Allow

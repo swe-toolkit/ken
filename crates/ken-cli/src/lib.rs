@@ -23,7 +23,7 @@ pub fn build_native_program(
     format: SourceFormat,
     package_name: &str,
     output_dir: impl AsRef<std::path::Path>,
-    profile: ken_runtime::boundary_resource_profile::BoundaryResourceProfileV3,
+    profile: impl Into<ken_runtime::ProgramResourcesV1>,
 ) -> Result<
     ken_elaborator::compiler_driver::NativeProgramBuildOutput,
     ken_elaborator::compiler_driver::NativeProgramBuildError,
@@ -39,7 +39,7 @@ pub fn build_native_program_with_roots(
     roots: &[std::path::PathBuf],
     package_name: &str,
     output_dir: impl AsRef<std::path::Path>,
-    profile: ken_runtime::boundary_resource_profile::BoundaryResourceProfileV3,
+    profile: impl Into<ken_runtime::ProgramResourcesV1>,
 ) -> Result<
     ken_elaborator::compiler_driver::NativeProgramBuildOutput,
     ken_elaborator::compiler_driver::NativeProgramBuildError,

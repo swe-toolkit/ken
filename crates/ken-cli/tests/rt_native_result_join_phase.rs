@@ -243,6 +243,8 @@ fn socket_unix_path_matches_interpreter() {
         format!(
             r#"#include <stdbool.h>
 #include <stddef.h>
+#include <stdlib.h>
+#include <unistd.h>
 extern int ken_test_process_main(int, char **, char **);
 extern size_t __real_strlen(const char *);
 static char path[] = {{ {initializer}, 0 }};
@@ -252,12 +254,16 @@ size_t __wrap_strlen(const char *value) {{
     supplied_path_length = true;
     return sizeof(path) - 1;
 }}
+/* The program ends the process and does not come back to this main. */
+static void require_supplied_length(void) {{
+    if (!supplied_path_length) _exit(76);
+}}
 int main(void) {{
+    if (atexit(require_supplied_length) != 0) return 77;
     char name[] = "ken-test";
     char *args[] = {{ name, path, NULL }};
     char *env[] = {{ NULL }};
-    int status = ken_test_process_main(2, args, env);
-    return supplied_path_length ? status : 76;
+    return ken_test_process_main(2, args, env);
 }}
 "#
         ),

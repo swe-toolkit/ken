@@ -4085,7 +4085,7 @@ pub fn compile_native_program_sources(
     package_name: &str,
     sources: Vec<CompilerSource>,
     output_dir: impl AsRef<Path>,
-    profile: ken_runtime::boundary_resource_profile::BoundaryResourceProfileV3,
+    profile: impl Into<ken_runtime::ProgramResourcesV1>,
 ) -> Result<NativeProgramBuildOutput, NativeProgramBuildError> {
     let preparation = prepare_native_program_sources(package_name, sources)?;
     complete_native_program_preparation(preparation, output_dir, profile)
@@ -4098,7 +4098,7 @@ pub fn compile_native_program_sources(
 pub fn complete_native_program_preparation(
     preparation: NativeProgramPreparationV1,
     output_dir: impl AsRef<Path>,
-    profile: ken_runtime::boundary_resource_profile::BoundaryResourceProfileV3,
+    profile: impl Into<ken_runtime::ProgramResourcesV1>,
 ) -> Result<NativeProgramBuildOutput, NativeProgramBuildError> {
     emit_native_program_preparation(preparation, output_dir, profile)
 }
@@ -4110,7 +4110,7 @@ pub fn complete_native_program_preparation(
 fn emit_native_program_preparation(
     preparation: NativeProgramPreparationV1,
     output_dir: impl AsRef<Path>,
-    profile: ken_runtime::boundary_resource_profile::BoundaryResourceProfileV3,
+    profile: impl Into<ken_runtime::ProgramResourcesV1>,
 ) -> Result<NativeProgramBuildOutput, NativeProgramBuildError> {
     let output_dir = output_dir.as_ref();
     let plan = preparation.plan.as_ref();

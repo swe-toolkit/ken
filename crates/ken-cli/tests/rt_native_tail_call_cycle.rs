@@ -18,7 +18,6 @@
 
 #![cfg(target_os = "linux")]
 
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -47,9 +46,9 @@ fn profile() -> BoundaryResourceProfileV3 {
     }
 }
 
-/// Linux's default soft limit, stated so that no row depends on the shell it
-/// starts from (`agent/playbooks/tools/stated-stacks.md`).
-const DEFAULT_STACK_BYTES: libc::rlim_t = 8 * 1024 * 1024;
+/// Linux's default limit. Each row states the stack of its program, in the
+/// profile (`agent/playbooks/tools/stated-stacks.md`).
+const DEFAULT_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 const CYCLE: &str = r#"program capabilities FS AFull, RootExecution Allow
 
@@ -219,8 +218,9 @@ struct Built {
     cycles: Vec<TailCallCycleObservation>,
 }
 
-/// Build `program` in process, as `ken native-build` does, to observe it.
-fn build(program: &str) -> Built {
+/// Build `program` in process, as `ken native-build` does, to observe it. It runs
+/// on `stack_bytes`.
+fn build(program: &str, stack_bytes: usize) -> Built {
     let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let source = directory.path().join("program.ken");
     std::fs::write(&source, program).unwrap();
@@ -241,7 +241,7 @@ fn build(program: &str) -> Built {
                         &roots,
                         "native-program",
                         &artifact,
-                        profile(),
+                        ken_runtime::ProgramResourcesV1 { boundary: profile(), stack_bytes },
                     )
                 });
                 built.unwrap_or_else(|error| panic!("native build: {error}"));
@@ -255,24 +255,9 @@ fn build(program: &str) -> Built {
 }
 
 impl Built {
-    fn native(&self, stack: libc::rlim_t, arguments: &[&str]) -> (String, End) {
+    fn native(&self, arguments: &[&str]) -> (String, End) {
         let mut command = Command::new(self.directory.path().join("artifact/ken-starter"));
         command.args(arguments).env_remove("RUST_MIN_STACK");
-        // SAFETY: the forked process alone gets the stated stack, through two
-        // async-signal-safe calls.
-        unsafe {
-            command.pre_exec(move || {
-                let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-                if libc::getrlimit(libc::RLIMIT_STACK, &mut limit) != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                limit.rlim_cur = stack;
-                if libc::setrlimit(libc::RLIMIT_STACK, &limit) != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
         observe(&mut command, 1, |stderr| stderr.starts_with("ken native trap: "))
     }
 
@@ -283,10 +268,10 @@ impl Built {
     }
 
     #[track_caller]
-    fn assert_lanes(&self, stack: libc::rlim_t, arguments: &[&str], stdout: &str, end: End) {
+    fn assert_lanes(&self, arguments: &[&str], stdout: &str, end: End) {
         let expected = (stdout.to_string(), end);
         assert_eq!(self.interpreted(arguments), expected, "interpreter");
-        assert_eq!(self.native(stack, arguments), expected, "native");
+        assert_eq!(self.native(arguments), expected, "native");
     }
 
     /// One loop holds both declarations, and no call between its members is
@@ -325,9 +310,9 @@ fn observe(command: &mut Command, fault: i32, is_fault: impl Fn(&str) -> bool) -
 /// AC-1. A call per turn dies of SIGSEGV after about 8,496 turns here.
 #[test]
 fn a_cycle_of_tail_calls_runs_in_constant_native_stack() {
-    let built = build(CYCLE);
+    let built = build(CYCLE, DEFAULT_STACK_BYTES);
     built.assert_one_loop_without_kept_calls();
-    built.assert_lanes(DEFAULT_STACK_BYTES, &vec!["x"; 12_000], "", End::Exit(7));
+    built.assert_lanes(&vec!["x"; 12_000], "", End::Exit(7));
 }
 
 /// AC-2. The stack is stated below the default because the interpreter takes
@@ -336,22 +321,22 @@ fn a_cycle_of_tail_calls_runs_in_constant_native_stack() {
 /// turn took about 6,800.
 #[test]
 fn a_loop_with_a_bracket_in_it_runs_in_constant_native_stack() {
-    const STACK_BYTES: libc::rlim_t = 512 * 1024;
-    let built = build(CYCLE_WITH_BUFFER);
-    built.assert_lanes(STACK_BYTES, &["x"; 20], "", End::Exit(7));
+    const STACK_BYTES: usize = 512 * 1024;
+    let built = build(CYCLE_WITH_BUFFER, STACK_BYTES);
+    built.assert_lanes(&["x"; 20], "", End::Exit(7));
     let expected = (String::new(), End::Exit(7));
-    assert_eq!(built.native(STACK_BYTES, &vec!["x"; 5_000]), expected, "native");
+    assert_eq!(built.native(&vec!["x"; 5_000]), expected, "native");
 }
 
 /// AC-2, where the loop is a cycle through several units.
 #[test]
 fn a_cycle_with_a_bracket_in_it_runs_in_constant_native_stack() {
-    const STACK_BYTES: libc::rlim_t = 512 * 1024;
-    let built = build(&cycle_with_a_write_in_a_buffer());
+    const STACK_BYTES: usize = 512 * 1024;
+    let built = build(&cycle_with_a_write_in_a_buffer(), STACK_BYTES);
     built.assert_one_loop_without_kept_calls();
-    built.assert_lanes(STACK_BYTES, &["x"; 20], &"h".repeat(20), End::Exit(7));
+    built.assert_lanes(&["x"; 20], &"h".repeat(20), End::Exit(7));
     let expected = ("h".repeat(5_000), End::Exit(7));
-    assert_eq!(built.native(STACK_BYTES, &vec!["x"; 5_000]), expected, "native");
+    assert_eq!(built.native(&vec!["x"; 5_000]), expected, "native");
 }
 
 /// The total is 2500, so a word that reached the wrong input exits 9 or prints
@@ -359,10 +344,10 @@ fn a_cycle_with_a_bracket_in_it_runs_in_constant_native_stack() {
 /// the first turn has printed.
 #[test]
 fn a_cycle_passes_on_its_arguments_and_a_fault() {
-    let built = build(CYCLE_WITH_OUTPUT);
+    let built = build(CYCLE_WITH_OUTPUT, DEFAULT_STACK_BYTES);
     built.assert_one_loop_without_kept_calls();
     let printed = "abcdstartefghiabcdjklmnefghiojklmn";
     let arguments = ["abcd", "efghi", "jklmn", "o"];
-    built.assert_lanes(DEFAULT_STACK_BYTES, &arguments, printed, End::Exit(7));
-    built.assert_lanes(DEFAULT_STACK_BYTES, &["abcd", "", "ef"], "abcdstart", End::Fault);
+    built.assert_lanes(&arguments, printed, End::Exit(7));
+    built.assert_lanes(&["abcd", "", "ef"], "abcdstart", End::Fault);
 }

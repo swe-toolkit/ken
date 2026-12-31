@@ -46,11 +46,11 @@ measured resource and the scope to which the limit applies; the specification
 does not prescribe that the resource be slots, distinct values, bytes, pages,
 or table buckets.
 
-When a declared limit is exhausted, the operation MUST fail loudly with a typed
-`CapacityExhausted`-class result before it could drop a value, alias two
-unequal values, corrupt live state, or substitute a sentinel. The failure
-reports the declared profile and limit sufficiently to diagnose the refusal;
-its exact record layout is an implementation/API choice.
+When a declared limit other than the control stack is exhausted, the operation
+MUST fail loudly with a typed `CapacityExhausted`-class result before it could
+drop a value, alias two unequal values, corrupt live state, or substitute a
+sentinel. The failure reports the declared profile and limit sufficiently to
+diagnose the refusal; its exact record layout is an implementation/API choice.
 
 The same program may consume different amounts of private storage on conforming
 runtimes. In particular, repeated equal values may or may not be physically
@@ -60,6 +60,10 @@ limit; it does not infer the limit from an assumed interning policy.
 True allocator or address-space exhaustion follows the same rule: either the
 runtime reports a typed resource failure, or the host terminates the process
 loudly. Silent value loss, false equality, and state corruption are forbidden.
+
+The control stack of a compiled program is the one declared limit without a
+typed result: no frame is left to return it. Its exhaustion MUST end the
+process loudly at a guard region, before anything beyond the stack is written.
 
 ### 2a. Introspection
 
@@ -128,7 +132,8 @@ resource exhaustion remains subject to §2.
 X2 delivers:
 
 1. mechanism-independent value behavior and durable publication (`41`);
-2. loud typed refusal for every declared finite resource profile (§2);
+2. loud typed refusal for every declared finite resource profile, with the
+   exception of the control stack (§2);
 3. logical `space` isolation with no shared mutable authority (§1a);
 4. semantics-invisible reclamation and escape survival (§3).
 
@@ -137,9 +142,9 @@ Foundation and Runtime remain free to choose storage mechanisms privately.
 
 **Acceptance criteria:**
 
-- **AC1 — loud capacity refusal.** Exhaust a declared resource with real values
-  and observe a typed failure. The negative control is silent drop, sentinel
-  substitution, false merge, or corruption.
+- **AC1 — loud capacity refusal.** Exhaust a declared resource other than the
+  control stack with real values and observe a typed failure. The negative
+  control is silent drop, sentinel substitution, false merge, or corruption.
 - **AC2 — storage-policy independence.** Run the same value/equality corpus
   with sharing disabled and enabled; observable values and equality results
   are identical.

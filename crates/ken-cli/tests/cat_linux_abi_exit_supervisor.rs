@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 
 #[path = "support/native_frames.rs"]
 mod native_frames;
+#[path = "support/stated_stack.rs"]
+mod stated_stack;
 #[path = "support/waiting_service.rs"]
 mod waiting_service;
 use ken_runtime::boundary_resource_profile::{
@@ -50,23 +52,19 @@ fn until<T>(mut observe: impl FnMut() -> Option<T>, context: impl FnOnce() -> St
     }
 }
 
-/// The native process's stack, set on that process so that neither the
-/// caller's `ulimit -s` nor `RUST_MIN_STACK` decides a row.
+/// The native program's stack, which its profile states.
 ///
-/// Linux's default soft limit. The largest workload here is `MANY_LAUNCHES`
-/// launches, which need about 0.6 MiB; two children ended by TERM need 128
-/// KiB. Each further launch adds about 20 KiB, because `run_actions` recurses
-/// inside the child's bracket.
-const NATIVE_STACK_BYTES: libc::rlim_t = 8 * 1024 * 1024;
+/// The largest workload here is `MANY_LAUNCHES` launches, which need about 0.6
+/// MiB; two children ended by TERM need 128 KiB. Each further launch adds about
+/// 20 KiB, because `run_actions` recurses inside the child's bracket.
+///
+/// RT-NATIVE-UNIT-FRAME-SIZE AC-1: one child without a restart needs less than 0.1
+/// MiB. It needed 8.7 MiB while each copy of `run_actions` emitted a dispatch arm
+/// for every label of its sibling copies.
+const NATIVE_STACK_BYTES: usize = 4 * 1024 * 1024;
 
-/// RT-NATIVE-UNIT-FRAME-SIZE AC-1: the stack one child without a restart runs
-/// on. It needs less than 0.1 MiB. It needed 8.7 MiB while each copy of `run_actions`
-/// emitted a dispatch arm for every label of its sibling copies, and 1.2 MiB
-/// while each use of a scratch slot had its own place in the frame.
-const ONE_CHILD_STACK_BYTES: libc::rlim_t = 4 * 1024 * 1024;
-
-/// More launches than `NATIVE_STACK_BYTES` held while each use of a scratch
-/// slot had its own place in the frame. It held 17 or 18.
+/// More launches than twice `NATIVE_STACK_BYTES` held while each use of a scratch
+/// slot had its own place in the frame. That held 17 or 18.
 const MANY_LAUNCHES: usize = 26;
 
 /// What runs the supervisor.
@@ -74,8 +72,8 @@ const MANY_LAUNCHES: usize = 26;
 enum Executor<'a> {
     /// `ken run` on this source.
     Interpreter(&'a Path),
-    /// An executable `ken native-build` made, on this stack.
-    Native(&'a Path, libc::rlim_t),
+    /// An executable `ken native-build` made.
+    Native(&'a Path),
 }
 
 struct Run {
@@ -93,15 +91,11 @@ impl Run {
                 cmd.arg("run").arg(source).arg("--");
                 cmd
             }
-            Executor::Native(executable, _) => {
+            Executor::Native(executable) => {
                 let mut cmd = Command::new(executable);
                 cmd.env_remove("RUST_MIN_STACK");
                 cmd
             }
-        };
-        let native_stack = match executor {
-            Executor::Interpreter(_) => None,
-            Executor::Native(_, bytes) => Some(bytes),
         };
         cmd.args(argv)
             .current_dir(cwd)
@@ -109,21 +103,10 @@ impl Run {
             .stdout(File::create(cwd.join("stdout")).unwrap())
             .stderr(File::create(cwd.join("stderr")).unwrap())
             .process_group(0);
-        // SAFETY: the forked process alone gets an empty launch mask, default
-        // INT/TERM dispositions and, when native, the stated stack. The closure
-        // makes only async-signal-safe calls.
+        // SAFETY: the forked process alone gets an empty launch mask and default
+        // INT/TERM dispositions. The closure makes only async-signal-safe calls.
         unsafe {
             cmd.pre_exec(move || {
-                if let Some(bytes) = native_stack {
-                    let mut stack = std::mem::zeroed::<libc::rlimit>();
-                    if libc::getrlimit(libc::RLIMIT_STACK, &mut stack) != 0 {
-                        return Err(io::Error::last_os_error());
-                    }
-                    stack.rlim_cur = bytes;
-                    if libc::setrlimit(libc::RLIMIT_STACK, &stack) != 0 {
-                        return Err(io::Error::last_os_error());
-                    }
-                }
                 for signal in [libc::SIGTERM, libc::SIGINT] {
                     if libc::signal(signal, libc::SIG_DFL) == libc::SIG_ERR {
                         return Err(io::Error::last_os_error());
@@ -481,10 +464,7 @@ fn native_build(source: &Path, directory: &Path) -> PathBuf {
         .arg("native-build")
         .arg(source)
         .arg(directory.join("artifact"))
-        .arg(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/rt_native_result_join_phase/profile.json"),
-        )
+        .arg(stated_stack::starter_profile(directory, NATIVE_STACK_BYTES))
         .stdin(Stdio::null())
         .output()
         .expect("run ken native-build");
@@ -528,7 +508,10 @@ fn native_build_with_bounded_frames(source: &Path, directory: &Path) -> PathBuf 
             &[repository().join("catalog/packages")],
             "native-program",
             &artifact,
-            profile,
+            ken_runtime::ProgramResourcesV1 {
+                boundary: profile,
+                stack_bytes: NATIVE_STACK_BYTES,
+            },
         )
         .map(|built| built.artifact.executable_path)
         .unwrap_or_else(|error| panic!("supervisor: the native build refused: {error}"))
@@ -556,11 +539,10 @@ fn assert_native_matches_interpreter(
     case: &str,
     source: &Path,
     executable: &Path,
-    stack: libc::rlim_t,
     scenario: impl Fn(Executor<'_>) -> Transcript,
 ) {
     let interpreted = scenario(Executor::Interpreter(source));
-    let native = scenario(Executor::Native(executable, stack));
+    let native = scenario(Executor::Native(executable));
     assert_eq!(native, interpreted, "{case}: native, then interpreted");
 }
 
@@ -571,26 +553,17 @@ fn assert_native_matches_interpreter(
 /// keeps no call between the members of a cycle of tail calls and defines no
 /// large frame (`native_frames`).
 /// CLAIMED: the supervisor builds natively and matches the interpreter on these
-/// workloads, on the default stack, and with one child and no restart on half
-/// of it. GAP: a run with more launches than the stack or the profile's words
-/// hold is not claimed (`NATIVE_STACK_BYTES`), and effect traces are not
-/// compared.
+/// workloads, on half of Linux's default stack. GAP: a run with more launches than
+/// the stack or the profile's words hold is not claimed (`NATIVE_STACK_BYTES`),
+/// and effect traces are not compared.
 #[test]
 fn supervisor_native_build_matches_the_interpreter() {
     let root = tempfile::tempdir().unwrap();
     let source = example();
     let executable = native_build_with_bounded_frames(&source, root.path());
     let matches = |case: &str, scenario: &dyn Fn(Executor<'_>) -> Transcript| {
-        assert_native_matches_interpreter(case, &source, &executable, NATIVE_STACK_BYTES, scenario);
+        assert_native_matches_interpreter(case, &source, &executable, scenario);
     };
-    let one_child = |on: Executor<'_>| counted_child(on, &["never"], "3", 1);
-    assert_native_matches_interpreter(
-        "one child on a small stack",
-        &source,
-        &executable,
-        ONE_CHILD_STACK_BYTES,
-        one_child,
-    );
     for (policy, exit, launches) in [
         (&["restart", "2"][..], "3", 3),
         (&["restart", "1"], "3", 2),
@@ -621,11 +594,7 @@ fn supervisor_native_twin_without_the_claim_dies_by_the_signal() {
     let twin = tempfile::tempdir().unwrap();
     let variant = without_the_claim(twin.path());
     let executable = native_build(&variant, twin.path());
-    assert_native_matches_interpreter(
-        "no claim",
-        &variant,
-        &executable,
-        NATIVE_STACK_BYTES,
-        |on| shutdown(on, libc::SIGTERM, true, false),
-    );
+    assert_native_matches_interpreter("no claim", &variant, &executable, |on| {
+        shutdown(on, libc::SIGTERM, true, false)
+    });
 }

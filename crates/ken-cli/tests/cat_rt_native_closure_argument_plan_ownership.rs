@@ -61,7 +61,7 @@
 
 #![cfg(target_os = "linux")]
 
-use std::os::unix::{ffi::OsStrExt, process::CommandExt};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 #[path = "support/native_frames.rs"]
@@ -1051,11 +1051,10 @@ struct NativeRun {
     interpreted: ken_runtime::EffectObservation,
 }
 
-/// The native stack every artifact here runs on: Linux's default soft limit,
-/// stated so that no row depends on the shell or runner it starts from
-/// (`agent/playbooks/tools/stated-stacks.md`). The constant-stack rows' claim
+/// The native stack every artifact here runs on, stated by its profile: Linux's
+/// default limit (`agent/playbooks/tools/stated-stacks.md`). The constant-stack rows' claim
 /// is about this bound: without their loop, each needs more than it.
-const NATIVE_STACK_BYTES: libc::rlim_t = 8 * 1024 * 1024;
+const NATIVE_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 /// Build `example` in process as `build_source` does, but require the build
 /// to succeed; then run the artifact, and the interpreter on the same source.
@@ -1083,7 +1082,10 @@ fn build_and_run_source_with(example: &str, source: &str, arguments: &[Vec<u8>])
                                         &roots,
                                         "native-program",
                                         artifacts.path(),
-                                        profile(),
+                                        ken_runtime::ProgramResourcesV1 {
+                                            boundary: profile(),
+                                            stack_bytes: NATIVE_STACK_BYTES,
+                                        },
                                     )
                                 })
                             })
@@ -1096,21 +1098,6 @@ fn build_and_run_source_with(example: &str, source: &str, arguments: &[Vec<u8>])
                     .env_remove("RUST_MIN_STACK")
                     .args(arguments.iter().map(|argument| std::ffi::OsStr::from_bytes(argument)))
                     .current_dir(artifacts.path());
-                // SAFETY: `setrlimit` is async-signal-safe, and the closure
-                // reads only a constant.
-                unsafe {
-                    command.pre_exec(|| {
-                        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-                        if libc::getrlimit(libc::RLIMIT_STACK, &mut limit) != 0 {
-                            return Err(std::io::Error::last_os_error());
-                        }
-                        limit.rlim_cur = NATIVE_STACK_BYTES;
-                        if libc::setrlimit(libc::RLIMIT_STACK, &limit) != 0 {
-                            return Err(std::io::Error::last_os_error());
-                        }
-                        Ok(())
-                    });
-                }
                 let process = command
                     .output()
                     .unwrap_or_else(|error| panic!("{example}: native run: {error:?}"));

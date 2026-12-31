@@ -10,7 +10,6 @@
 use std::ffi::OsStr;
 use std::fs::File;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -23,10 +22,9 @@ const RUN: Duration = Duration::from_secs(240);
 // 120 s was processor time.
 const BUILD: Duration = Duration::from_secs(1800);
 
-/// The native program's stack, set for every run, so that the long STRING does
-/// not depend on the caller's limit. It is Linux's default limit, which a user
-/// starts from (`agent/playbooks/tools/stated-stacks.md`).
-const NATIVE_STACK_BYTES: libc::rlim_t = 8 * 1024 * 1024;
+/// The native program's stack, stated in its profile for the long STRING: Linux's
+/// default limit (`agent/playbooks/tools/stated-stacks.md`).
+const NATIVE_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 /// The arguments, and what they write to standard output.
 type Row = (&'static [&'static [u8]], &'static [u8]);
@@ -144,24 +142,6 @@ impl Lane {
             Lane::Native(program) => {
                 let mut command = Command::new(program);
                 command.env_remove("KEN_HOST_OBSERVATION_PATH");
-                // SAFETY: the forked process alone gets the stated stack,
-                // through two async-signal-safe calls before exec.
-                unsafe {
-                    command.pre_exec(|| {
-                        let mut limit = libc::rlimit {
-                            rlim_cur: 0,
-                            rlim_max: 0,
-                        };
-                        if libc::getrlimit(libc::RLIMIT_STACK, &mut limit) != 0 {
-                            return Err(std::io::Error::last_os_error());
-                        }
-                        limit.rlim_cur = NATIVE_STACK_BYTES;
-                        if libc::setrlimit(libc::RLIMIT_STACK, &limit) != 0 {
-                            return Err(std::io::Error::last_os_error());
-                        }
-                        Ok(())
-                    });
-                }
                 command
             }
         }
@@ -258,6 +238,7 @@ fn native_program(dir: &Path) -> Lane {
         "native_int_limbs": 65536,
     });
     let profile = serde_json::json!({
+        "stack": { "bytes": NATIVE_STACK_BYTES },
         "runtime": { "invocation_epochs": u64::MAX },
         "call_events": { "event_generations": u64::MAX, "live_pending_slots": 64 },
         "invocation": region,

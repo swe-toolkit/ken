@@ -5106,6 +5106,78 @@ impl StaticTransitionPlan<'_> {
             .any(|region| region.settlement == vis)
     }
 
+    /// The origins that give the answer of `root`, and what follows the steps among
+    /// them. A step that is not among them stands in an operand: the program keeps it,
+    /// hands it on or drops it, and nothing below `root` performs it.
+    pub(super) fn answers_of(
+        &self,
+        root: StaticOriginId,
+    ) -> Result<BTreeSet<StaticOriginId>, CraneliftBackendError> {
+        let vis = &self.process_symbols.itree_vis;
+        let mut answers = BTreeSet::new();
+        let mut pending = vec![root];
+        while let Some(origin) = pending.pop() {
+            if !answers.insert(origin) {
+                continue;
+            }
+            let positions = match self.planned_occurrence_expr(origin)? {
+                RuntimeExpr::CheckedBracketFinalizer { .. }
+                | RuntimeExpr::CheckedJoinSite { .. }
+                | RuntimeExpr::CheckedSubcontinuationFrame { .. }
+                | RuntimeExpr::CheckedRecursiveInvocation { .. }
+                | RuntimeExpr::CheckedComputationalIHSlots { .. }
+                | RuntimeExpr::CheckedComputationalIHInvocation { .. } => 0..1,
+                RuntimeExpr::Let { .. } => 1..2,
+                RuntimeExpr::If { .. } => 1..3,
+                RuntimeExpr::Match { cases, .. } => 1..cases.len() + 1,
+                // A fold over an action performs what it looks at. Any other fold
+                // looks at a value.
+                RuntimeExpr::ComputationalMatch { cases, .. } => {
+                    let over_an_action = cases.iter().any(|case| case.constructor == *vis);
+                    usize::from(!over_an_action)..cases.len() + 1
+                }
+                // The continuation of a step runs after it.
+                RuntimeExpr::Construct { constructor, args } if constructor == vis => {
+                    if let Some(RuntimeExpr::LexicalClosure { .. }) = args.last() {
+                        let k = self.semantic.child_origin(origin, args.len() - 1)?;
+                        pending.push(self.semantic.child_origin(k, 0)?);
+                    }
+                    continue;
+                }
+                RuntimeExpr::Construct { .. }
+                | RuntimeExpr::Record { .. }
+                | RuntimeExpr::Project { .. }
+                | RuntimeExpr::PrimitiveCall { .. }
+                | RuntimeExpr::Call { .. }
+                | RuntimeExpr::Effect { .. }
+                | RuntimeExpr::Closure { .. }
+                | RuntimeExpr::LexicalClosure { .. }
+                | RuntimeExpr::DeclarationRef { .. }
+                | RuntimeExpr::ImportedDeclarationRef { .. }
+                | RuntimeExpr::Var(_)
+                | RuntimeExpr::Value(_)
+                | RuntimeExpr::Trap(_) => continue,
+            };
+            for position in positions {
+                pending.push(self.semantic.child_origin(origin, position)?);
+            }
+        }
+        Ok(answers)
+    }
+
+    /// The first steps that the body at `root` performs, or `None` if they are not known.
+    /// The frontier walks into operands too, so a step found there makes it unknown.
+    fn performed_response_frontier(
+        &self,
+        root: StaticOriginId,
+    ) -> Result<Option<Vec<StaticOriginId>>, CraneliftBackendError> {
+        let Some(frontier) = self.static_response_frontier(root, &mut BTreeSet::new())? else {
+            return Ok(None);
+        };
+        let answers = self.answers_of(root)?;
+        Ok(frontier.iter().all(|vis| answers.contains(vis)).then_some(frontier))
+    }
+
     fn static_response_frontier(
         &self,
         origin: StaticOriginId,
@@ -5248,9 +5320,7 @@ impl StaticTransitionPlan<'_> {
         &self,
         response: &StaticResponseContinuation,
     ) -> Result<Vec<DeferredResponseRow>, CraneliftBackendError> {
-        let frontier =
-            self.static_response_frontier(response.k_body_origin(), &mut BTreeSet::new())?;
-        let Some(frontier) = frontier else {
+        let Some(frontier) = self.performed_response_frontier(response.k_body_origin())? else {
             return Ok(Vec::new());
         };
         // Each step, and whether a driven step comes directly before it.
@@ -5287,9 +5357,7 @@ impl StaticTransitionPlan<'_> {
             let Some(shape) = self.deferred_response_continuation_shape(&row)? else {
                 return Ok(Vec::new());
             };
-            let next_frontier =
-                self.static_response_frontier(shape.k_body_origin, &mut BTreeSet::new())?;
-            let Some(next) = next_frontier else {
+            let Some(next) = self.performed_response_frontier(shape.k_body_origin)? else {
                 return Ok(Vec::new());
             };
             suffix.push(row);
@@ -5390,8 +5458,9 @@ impl StaticTransitionPlan<'_> {
     /// demanding path and whose exits are only `ITree::Ret`, traps, or uniquely
     /// resolved static tail calls. Several enclosing response bodies may contain
     /// the same lexical subtree; the nearest one is the unique candidate whose K
-    /// body is contained by every other candidate K body. That fallback handler
-    /// must also contain a unit-less P1. Selection is by structural ownership,
+    /// body is contained by every other candidate K body. A K body performs a response
+    /// only if it is one of its answers: a step that the program stores lies in the
+    /// body too. That fallback handler must also contain a unit-less P1. Selection is by structural ownership,
     /// never by specialization ordinal, origin proximity, or runtime state.
     pub(in crate::cranelift_backend::planning) fn deferred_response_handler_owner(
         &self,
@@ -5427,7 +5496,7 @@ impl StaticTransitionPlan<'_> {
         let mut candidates = Vec::new();
         for response in &self.static_response_continuations {
             if self.deferred_row_reaches(row, response.base_owner())?
-                && occurrence_subtree_contains(self, response.k_body_origin(), row.vis_origin)?
+                && self.answers_of(response.k_body_origin())?.contains(&row.vis_origin)
             {
                 candidates.push(response);
             }

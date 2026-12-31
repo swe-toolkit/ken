@@ -3552,7 +3552,7 @@ fn producer_result_leaf(
 }
 
 /// A leaf that is data, so it always has a value word. A variable is data when
-/// its slot is closed, and a field read when the record it reads is data.
+/// its slot is closed.
 fn pure_data_leaf(expr: &RuntimeExpr, env: &[ContinuationValueSourceAuthority]) -> bool {
     match expr {
         RuntimeExpr::Var(index) => matches!(
@@ -3561,7 +3561,6 @@ fn pure_data_leaf(expr: &RuntimeExpr, env: &[ContinuationValueSourceAuthority]) 
         RuntimeExpr::Value(value) => pure_data_value(value),
         // A saturated primitive returns data; lowering refuses a partial one.
         RuntimeExpr::PrimitiveCall { .. } => true,
-        RuntimeExpr::Project { record, .. } => pure_data_leaf(record, env),
         RuntimeExpr::Construct { .. }
         | RuntimeExpr::CheckedBracketFinalizer { .. }
         | RuntimeExpr::CheckedJoinSite { .. }
@@ -3574,6 +3573,7 @@ fn pure_data_leaf(expr: &RuntimeExpr, env: &[ContinuationValueSourceAuthority]) 
         | RuntimeExpr::Match { .. }
         | RuntimeExpr::ComputationalMatch { .. }
         | RuntimeExpr::Record { .. }
+        | RuntimeExpr::Project { .. }
         | RuntimeExpr::Closure { .. }
         | RuntimeExpr::LexicalClosure { .. }
         | RuntimeExpr::DeclarationRef { .. }
@@ -3683,7 +3683,8 @@ fn computational_match_case_environment(
 }
 
 /// None: inadmissible result; Some(false): only data; Some(true): at least
-/// one producer and every result path admitted. Match binders and Let
+/// one producer and every result path admitted. The producer of a field read
+/// may stand in a field beside the one that is read. Match binders and Let
 /// bindings use the same environments as the source-coordinate walk.
 fn joined_result_paths(
     plan: &StaticTransitionPlan<'_>,
@@ -3753,6 +3754,9 @@ fn joined_result_paths(
         // so one inadmissible field leaves the whole join open.
         RuntimeExpr::Construct { args, .. } => each_field(args.len())?,
         RuntimeExpr::Record { fields } => each_field(fields.len())?,
+        // A read is judged by the whole record under it: if every field of it is
+        // admissible, so is the one that is read.
+        RuntimeExpr::Project { .. } => return joined_result_paths(plan, child(0)?, env),
         // The returned value, not the IH callable (whose binder stays Open).
         RuntimeExpr::CheckedComputationalIHInvocation { .. } => Some(true),
         leaf if producer_result_leaf(plan, origin)?.is_some() => Some(true),
@@ -10300,6 +10304,22 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
         [("constructor", constructor), ("record", record)]
     }
 
+    /// Reads `f0`, the first field of a record that `built_of` builds.
+    fn first_field_of(record: RuntimeExpr) -> RuntimeExpr {
+        RuntimeExpr::Project {
+            record: Box::new(record),
+            field: "f0".to_owned(),
+        }
+    }
+
+    fn branch(then_expr: RuntimeExpr, else_expr: RuntimeExpr) -> RuntimeExpr {
+        RuntimeExpr::If {
+            scrutinee: Box::new(RuntimeExpr::Value(RuntimeValue::Bool(true))),
+            then_expr: Box::new(then_expr),
+            else_expr: Box::new(else_expr),
+        }
+    }
+
     fn field_join_closure() -> RuntimeExpr {
         RuntimeExpr::LexicalClosure {
             params: vec!["argument".into()],
@@ -10313,8 +10333,9 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
     /// no callable at any depth. MEASURED: whether the walk gives the let-bound
     /// join its own slot, per list of fields, built both ways. CLAIMED: a field
     /// that could be a callable never closes the join, wherever it stands, and a
-    /// record is judged as a constructor is. THE GAP: a call's field is not
-    /// planned here; the native rows cover it.
+    /// record is judged as a constructor is. A field read is judged by the record
+    /// under it, so a callable beside the field that is read leaves the join open
+    /// too. THE GAP: a call's field is not planned here; the native rows cover it.
     #[test]
     fn bracket_let_join_judges_each_constructor_field() {
         let int = |value: i64| RuntimeExpr::Value(RuntimeValue::Int(value.into()));
@@ -10324,11 +10345,6 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
                 partiality: crate::RuntimePartiality::Total,
             },
             args: vec![left, right],
-        };
-        let branch = |then_expr: RuntimeExpr, else_expr: RuntimeExpr| RuntimeExpr::If {
-            scrutinee: Box::new(RuntimeExpr::Value(RuntimeValue::Bool(true))),
-            then_expr: Box::new(then_expr),
-            else_expr: Box::new(else_expr),
         };
         let closure_ref = || RuntimeValue::ClosureRef {
             symbol: "decl:fixture::f".into(),
@@ -10353,7 +10369,54 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
             let [_, (_, record)] = built_of(&[int(1), second]);
             record
         };
+        let record = |fields: [RuntimeExpr; 2]| {
+            let [_, (_, record)] = built_of(&fields);
+            record
+        };
+        // Reads the first field behind an `If` whose second arm is a record of `fields`.
+        let read_of_if = |fields: [RuntimeExpr; 2]| {
+            first_field_of(branch(record([int(1), int(2)]), record(fields)))
+        };
+        let read_of_match = |fields: [RuntimeExpr; 2]| {
+            let [first, second] =
+                ["Left", "Right"].map(|name| format!("ctor:fixture::Side::{name}"));
+            let case = |constructor: &String, body| RuntimeMatchCase {
+                constructor: constructor.clone(),
+                binders: 0,
+                body,
+            };
+            first_field_of(RuntimeExpr::Match {
+                scrutinee: Box::new(RuntimeExpr::Construct {
+                    constructor: first.clone(),
+                    args: Vec::new(),
+                }),
+                cases: vec![
+                    case(&first, record([int(1), int(2)])),
+                    case(&second, record(fields)),
+                ],
+                default: trap("field read default"),
+                borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
+            })
+        };
+        let read_of_read = |fields: [RuntimeExpr; 2]| {
+            let whole = |inner| record([inner, int(3)]);
+            let join = branch(whole(record([int(1), int(2)])), whole(record(fields)));
+            first_field_of(first_field_of(join))
+        };
+        let in_the_read = || [field_join_closure(), int(2)];
+        let beside_the_read = || [int(1), field_join_closure()];
         let rows = [
+            ("read of a closed variable", vec![first_field_of(RuntimeExpr::Var(0))], true),
+            ("read of an open variable", vec![first_field_of(RuntimeExpr::Var(1))], false),
+            ("read of an if", vec![read_of_if([int(1), int(2)])], true),
+            ("read of an if, closure in it", vec![read_of_if(in_the_read())], false),
+            ("read of an if, closure beside it", vec![read_of_if(beside_the_read())], false),
+            ("read of a match", vec![read_of_match([int(1), int(2)])], true),
+            ("read of a match, closure in it", vec![read_of_match(in_the_read())], false),
+            ("read of a match, closure beside it", vec![read_of_match(beside_the_read())], false),
+            ("read of a read", vec![read_of_read([int(1), int(2)])], true),
+            ("read of a read, closure in it", vec![read_of_read(in_the_read())], false),
+            ("read of a read, closure beside it", vec![read_of_read(beside_the_read())], false),
             ("literal", vec![int(5)], true),
             ("primitive", vec![add(int(1), int(2))], true),
             ("closed variable", vec![RuntimeExpr::Var(0)], true),
@@ -10450,8 +10513,8 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
     /// Durable invariant: a value that a `let` keeps is found at the slot of
     /// that `let`. MEASURED: the source the walk gives the bound value, per
     /// value. CLAIMED: a call has its own slot whatever it calls, and so have a
-    /// primitive, a literal and a constructor or a record of data; a function written
-    /// in the `let`, alone or in a field, has none. THE GAP: the walk
+    /// primitive, a literal, a constructor or a record of data and a field read from
+    /// one; a function written in the `let`, alone or in a field, has none. THE GAP: the walk
     /// cannot see that a call returns a function. Lowering refuses that.
     #[test]
     fn bracket_let_sources_a_kept_value_at_its_own_slot() {
@@ -10486,6 +10549,12 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
             ("constructor of a closure", holder(field_join_closure()), false),
             ("record of data", record(one()), true),
             ("record of a closure", record(field_join_closure()), false),
+            ("read of data", first_field_of(branch(record(one()), record(one()))), true),
+            (
+                "read beside a closure",
+                first_field_of(branch(record(one()), record(field_join_closure()))),
+                false,
+            ),
             ("closure", field_join_closure(), false),
         ];
         for (name, value, closes) in rows {
