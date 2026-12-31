@@ -17878,7 +17878,7 @@ fn peel_named_rtype_app<'a>(ty: &'a RType, name: &str, arity: usize) -> Option<V
 
 /// Extract the outermost constructor name from a resolved type for
 /// `instance_search` key lookup (`37 §6`, L3b).
-fn rtype_head_name(ty: &RType) -> String {
+pub(crate) fn rtype_head_name(ty: &RType) -> String {
     match ty {
         RType::RCon(name, _) | RType::RCheckedGlobal { name, .. } => name.clone(),
         RType::RApp(f, _, _) => rtype_head_name(f),
@@ -21468,6 +21468,24 @@ pub(crate) fn sigma_chain_fields(mut chain: &Term, record_nil_id: GlobalId) -> O
         chain = rest;
     }
     (*chain == Term::const_(record_nil_id, vec![])).then_some(field_types)
+}
+
+/// What the class or the record `id` is: the kind of its parameter if it has one, its
+/// sort, and the types of its fields. `class C a { f : A; … }` is
+/// `λ a. (f : A) × … × RecordNil`, and a record is the same without the parameter.
+pub(crate) fn named_field_telescope(
+    env: &GlobalEnv,
+    id: GlobalId,
+    record_nil_id: GlobalId,
+) -> Option<(Option<Term>, Term, Vec<Term>)> {
+    let (_, ty) = env.const_type(id)?;
+    let (levels, body) = env.transparent_body(id)?;
+    let (kind, sort, chain) = match (ty, body) {
+        (Term::Pi(_, sort), Term::Lam(kind, chain)) => (Some(*kind), *sort, *chain),
+        (sort, chain) => (None, sort, chain),
+    };
+    let fields = sigma_chain_fields(&chain, record_nil_id)?;
+    levels.is_empty().then_some((kind, sort, fields))
 }
 
 /// Pair chain value for field values `[v1, v2, …, vn]`.

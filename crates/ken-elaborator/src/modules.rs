@@ -3257,7 +3257,9 @@ pub(crate) fn install_library_unit(
         let effects = match fact {
             crate::compiler_driver::DeclaredFact::Effects(effects) => effects,
             // The import of the library has read them.
-            crate::compiler_driver::DeclaredFact::Library(_)
+            crate::compiler_driver::DeclaredFact::Class(_)
+            | crate::compiler_driver::DeclaredFact::Instance(_)
+            | crate::compiler_driver::DeclaredFact::Library(_)
             | crate::compiler_driver::DeclaredFact::Module(_) => continue,
             crate::compiler_driver::DeclaredFact::Requires(premises) => {
                 let counts = (premises.parameters, premises.premises);
@@ -3452,7 +3454,7 @@ fn load_unit(
         // Every loaded source unit is an ordinary orphan-check module. Assign
         // its id only after dependencies return so their current-module ids do
         // not leak into this unit's declarations.
-        elab.class_env.next_module();
+        elab.class_env.enter_loaded_unit();
 
         let start = saved_module::Start::of(elab);
         let loaded = if is_entry || !as_read {
@@ -7705,6 +7707,10 @@ pub fn expand_and_elaborate(
             }
             load_unit(elab, &dependency, &span, false)?;
         }
+    }
+    // What the compiler registers before any source keeps the prelude's number.
+    if !elab.module_state.pre_source_open && elab.module_state.active_imports.is_empty() {
+        elab.class_env.enter_root();
     }
     let direct_call = boundary.is_some() && elab.class_env.current_package.is_none();
     let previous_package = elab.class_env.current_package.clone();

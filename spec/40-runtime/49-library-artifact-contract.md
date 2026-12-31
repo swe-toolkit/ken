@@ -33,9 +33,9 @@ where a value stores them.
 
 ## 2. Companion profile and identities
 
-`(companion_kind = KenNativeLibraryCompanion, version = 6)` selects the
+`(companion_kind = KenNativeLibraryCompanion, version = 7)` selects the
 static profile `ken-library-static-v1`. This chapter requires only that
-version; a companion of version 0 through 5 is refused at §6 step 1. The
+version; a companion of version 0 through 6 is refused at §6 step 1. The
 native-name scheme, value protocol, type-shape encoding, and version-0
 saved export are unchanged. The companion is neither an extension of
 `CheckedCorePackage` ([46](46-checked-core-package.md)) nor an `available`
@@ -54,7 +54,7 @@ A companion supplies the following required fields:
 | `library_abi_profile_id` | Identity of the selected library calling convention and import profile |
 | First export table | Exports linked from the library: stable symbol, admitted shape, derived native name, `saved_export_digest`, and fixity |
 | Second export table | Exports compiled in the consuming program and exports that are types: stable symbol, `saved_export_digest`, and fixity; no shape or native name |
-| Type table | Public names of reached data types, constructors, and non-class type definitions, bound to their saved symbols (§2.3) |
+| Type table | Public names of reached data types, constructors, classes, and other type definitions, bound to their saved symbols (§2.3) |
 | Field table | Ordered field names for reached records, including private records, keyed by saved symbol (§2.3) |
 | Declaration table | Declaration metadata and library dependency pins, keyed by saved symbol and kind (§§2.2, 2.3) |
 | `native_archive_digest` | Exact native archive identity, not an object-only, extracted-content, or executable identity |
@@ -152,8 +152,14 @@ For `companion_hash`, concatenate these fields in order:
     but their canonical bytes participate in the envelope digest.
 
 A declaration entry has the key (saved symbol, kind). The recognized
-kinds, in UTF-8 order for a given symbol, are `effects`, `library`,
-`module`, and `requires`. The content of `effects`, in order, is:
+kinds, in UTF-8 order for a given symbol, are `class`, `effects`,
+`instance`, `library`, `module`, and `requires`.
+
+The content of `class` is `u64be` of the field count, then for each field
+in field order `enc` of its name and `u64be` of its mark: `0` for none,
+`1` for `const`, `2` for `fn`, `3` for `proc`. The count can be zero.
+
+The content of `effects`, in order, is:
 
 1. The declaration's own effect row: a `u64be` label count, then `enc` of
    each label in strictly ascending UTF-8 byte order.
@@ -162,6 +168,22 @@ kinds, in UTF-8 order for a given symbol, are `effects`, `library`,
    all positions), or `u64be(1)` followed by `u64be` of the position count
    and `u64be(0)` or `u64be(1)` for each position in order. Here `1` charges
    that argument's row and `0` does not.
+
+The content of `instance`, in order, is:
+
+1. `u64be` of the number of parameters of the instance head. They are the
+   first arguments in the checked type of the instance; the arguments
+   after them are its premises.
+2. The head: `u64be(0)` if the checked type states it; `u64be(1)` followed
+   by `enc` of the variable's name in the source if the whole head is one
+   of the parameters; `u64be(2)` if the class has no parameter, so that
+   the checked type states no head.
+3. `u64be` of the field count, then the effect row of each field in the
+   order of the class, encoded as item 1 of `effects`. A derived instance
+   states an empty row for each field.
+
+At §6 step 1 refuse another mark or head number, a field name that stands
+twice, labels out of order, and octets left over.
 
 A `library` entry has a symbol in namespace `dep` with exactly one
 component: the library's full dotted module path. Its content is the 32
@@ -188,8 +210,9 @@ invalid content. When there are no premises, omit the entry (§2.3).
 Refuse an unknown kind, invalid encoding, or octets left over in a content
 at §6 step 1. The producer refuses any row it must record that contains a
 row variable. An `effects` entry is mandatory for each declaration in its
-population in §2.3, even with two empty rows. Adding `requires` changes
-neither the companion version nor the encoding of any other kind.
+population in §2.3, even with two empty rows. Version 7 adds `class` and
+`instance` without changing the other kinds. Automatic instance exports
+under §2.3 add entries, not a new form or version.
 
 Each export symbol and each export public name occurs at most once across
 both export tables. Duplicate keys or symbols in the other collections
@@ -215,10 +238,9 @@ the type-shape digest (§3.1).
 The type table lists the reached non-prelude data types, constructors of
 reached data types, and type definitions that the library module exposes
 publicly (33 §§4.1, 4.3). A type definition is a transparent declaration
-whose checked type ends in a sort after its parameters. The producer
-excludes classes even when they have this form: a library class is not
-registered as a class in the consumer. A type that carries an effect row
-is eligible on the same terms as one that does not. A `pub data T` without
+whose checked type ends in a sort after its parameters, including a
+class. A type that carries an effect row is eligible on the same terms
+as one that does not. A `pub data T` without
 exported constructors contributes `T`; an exported constructor contributes
 its own public name. The rule includes a reached parameterized type
 definition and one naming a whole function type, such as `Op = Int → Int`
@@ -236,10 +258,14 @@ applicable (46 §1.3). Its public name and any exported constructor names
 are supplied by the type table under the same rules as for other reached
 types. The consumer installs the type only through that table, not as a
 second export binding; its constructors, record fields, and effects are
-available under the ordinary rules for reached types. An import from a
-library brings in the name of a `pub prop`, but not its introductions.
-For an exported proposition `Proof` in `P`, the producer notes:
-“a program that imports P cannot use Proof.intro”.
+available under the ordinary rules for reached types. A class is
+registered as a class with its named fields (§6 step 4).
+
+An import from a library brings in the name of a `pub prop`, but not its
+introductions. For an exported or passed-on proposition `Proof` in `P`,
+the producer notes “a program that imports P cannot use Proof.intro”.
+For a passed-on proposition, find the introduction under the declaring
+module and tell the program to import that module to use it.
 
 The type table also lists each public name the library module exposes
 whose saved symbol belongs to the prelude, including types, constructors,
@@ -256,15 +282,15 @@ second table; a program can import it from its declaring module. The
 ordinary type-table rules still apply when such a type is reached.
 
 The producer reports every public type name it leaves out, including an
-unreached public data type or a class. It writes one line per omitted
+unreached public data type or public class. It writes one line per omitted
 name and the reason to standard error and returns the omitted names in
 its build output. This does not fail the build or change standard output.
 It does not report constructors separately or report unselected functions.
 
 The field table lists each record in the type reach, whether public or
 private, except a prelude record or one identified by another library's
-reserved saved name (46 §1.3). It does not list a class, even when one is
-reached: the consumer has neither the class nor its field names. For a
+reserved saved name (46 §1.3). It does not list a class: ordered class field
+names and marks go in the `class` entry instead. For a
 record taken from another library, use the field names supplied there.
 For each entry, the consumer registers its ordered field names against
 the re-admitted record identity, using the same owner name as a build
@@ -288,11 +314,55 @@ absent entry supplies no premise-insertion metadata and does not remove a
 proof argument from the checked type. Effects and premise counts for a
 declaration taken from another library come from that library alone.
 
+The declaration table gives a `class` entry for every class contained in
+its saved exports and an `instance` entry for every instance contained
+in them, including declarations reached only in bodies and those not
+public. Use the metadata of the originating library for an identity
+taken from another library. An instance entry supplies the field rows
+and the head facts that are not in the checked type; it does not make a
+name importable. An instance's name is public exactly when its class is
+public, even if its head is private. The producer must not export an
+instance of a private class, by request or automatically. Omit it from
+the export tables without a note, but retain its `instance` entry if
+it occurs in the saved exports. There is no visibility flag.
+
+**Automatic instance exports (`LANG-NATIVE-LIBRARY-INSTANCES`).** If the
+type reach holds the class or the head of an instance declared by the
+library itself, add that instance to the second table with its own
+rooted saved export, without requiring a request for that name. Apply
+the visibility and admission rules above and in §4.1. For each added
+instance, include its class, head and premises in the type reach; follow
+their Reach closure. Repeat the selection and reach expansion until
+nothing is added. This can bring an instance only because another
+instance needs it. Do not add other instances of a file module just
+because the library imports that module; those are available through
+that module's import.
+
+If a public instance eligible for automatic export cannot be exported,
+for example because it rests on an unproved law, omit it and give the
+reason. The note says that the program finds no such instance through
+the library although it would from source. Give
+the same consequence for an instance of a public class whose head
+cannot be recovered because the class has no parameter (§6 step 4).
+
+A source import of `L` also exposes the instance providers from the
+modules `L` imports. A library import uses the listed instances instead.
+Consequently, a `where` can give `NoInstance` with the library though it
+succeeds from source; importing the instance's module supplies it. The
+reverse difference is also possible: `where` can succeed with the
+library where source gives `UnadmittedInstance` because the provider is
+not sole. In that case, the instance selected with the library is the
+same one that source found before applying the provider restriction.
+
 To determine the `module` population, take the union of:
 
 1. The type reach above.
 2. The Reach closure of each declaration of another library reached from
    the exports through checked types and bodies (46 §1.3).
+3. Every instance of a file module in the saved exports and its Reach
+   closure, including instances reached only through bodies.
+4. Every assumption of a file module in the saved exports and the Reach
+   closure of its statement.
 
 Of this union, list the non-prelude declarations that a file module
 declares and that are not identified by another library's reserved saved
@@ -301,8 +371,10 @@ declaring module, not a module that merely imports it. Generated support
 families follow their host family's module. The rule applies also when
 the library itself is built from a file module. An inline module is not
 a file module; the shape of its saved symbol is not evidence of origin.
-The additional reach in item 2 does not extend the field, effect, or
-premise populations.
+The additional reach in items 2–4 does not extend the field, `effects`,
+or `requires` populations. In particular, a function reached only from
+a body by these rules does not need an `effects` entry merely on that
+account.
 
 The consumer publishes the type table's names as for a source import,
 subject to the restriction on proposition introductions above.
@@ -320,8 +392,9 @@ A declaration with a `module` entry can share an existing checked
 identity from the program's corresponding file module or an earlier
 library's `module` entry. Both declarations must have the same saved
 symbols, including constructor symbols, the same canonical declaration
-octets throughout their reached closure, and the same ordered record
-field names and effect metadata where applicable. The consumer checks
+octets throughout their reached closure, and agreeing metadata where
+applicable: record field names, effects, premise counts, class field
+names and marks, and instance facts (§6 step 4). The consumer checks
 these conditions in §6 steps 3 and 4. It uses the existing identity
 without admitting a second declaration. If the consumer does not yet
 have it, the first library to supply it admits it and makes it available
@@ -330,7 +403,7 @@ binding points to the existing global name; it does not introduce a new
 canonical spelling or register the record or constructors again.
 
 A catalog declaration reached only from an export's body is not shared
-on that account alone; item 2 above can require it to be shared. A type
+on that account alone; items 2–4 above can require it to be shared. A type
 supplied by another library keeps that library's checked identity when
 reused under §6. A library's own source types outside these reuse rules,
 including its inline modules, remain distinct even if the program has a
@@ -478,22 +551,14 @@ An eligible export that is itself a type or whose checked type does not
 meet the first-table rules has no native name. List it in the second
 export table. Compile a used non-type export from its saved checked body;
 for a type, only the checked declaration and its bindings are needed.
-No value crosses by a call to a second-table export. The producer first
-applies the following refusals, in order, to the requested export:
-
-| Condition | Refusal reason for the named export |
-|---|---|
-| It has neither a transparent body nor an inductive declaration, or it has level parameters | “it has no body”; “it is polymorphic”, respectively |
-| It is a class | “it is a class” |
-| It is a type that holds a class | “it holds a class” |
-| For an export that is not a type, an argument type or the result is or holds a class | “argument N is or holds a class” or “its result is or holds a class” |
-
-For the class check, start at the exported type's own head if the
-export is a type. Otherwise start at the heads in each argument and
-result type. Follow their references through types, including definitions
-of types and constructor field types. Do not follow the body of a
-function mentioned by a type. A class used only in the export's body is
-not a refusal on this ground.
+No value crosses by a call to a second-table export. The producer refuses
+a requested export that has neither a transparent body nor an inductive
+declaration (“it has no body”), or that has level parameters (“it is
+polymorphic”). A class is a type export. A function over a class belongs
+in the second table, not across the native call boundary. In particular,
+`--library Shows` selects the public class `Shows` itself, not an instance
+declaration with that class name, and does not give the diagnostic
+“it is not declared `pub`” for the public class.
 
 A saved export holds the checked type, not the distinction between
 ordinary proof arguments and those supplied for `requires`. The
@@ -502,13 +567,14 @@ and checks them against the checked type by §6 step 4. A premise is a
 proof argument, so an export with one goes in the second export table;
 this adds no first-table callable shape.
 
-Before writing the companion, the producer checks the stated own row of
-each export by the rule in §6 step 4. If the body reaches an effect not
-stated in the row, the refusal names the export and effect and says that
-the body reaches the effect although the row does not state it. This can
-refuse a source-pure export such as `big`, which reads only a pure field
-of an instance that also contains a `Console` action: the body walk visits
-the dictionary and reaches that action.
+Before writing the companion, the producer checks export rows by the
+rule in §6 step 4. If a body reaches an effect not stated in its row, the
+refusal names the export and effect and says that the body reaches the
+effect although the row does not state it. The source-pure `big` passes
+an `Acts Bool` dictionary to a function that reads only its pure `size`
+field. The walk follows that field, not `go`, so `big` is admitted with
+an empty row even when `go` uses `Console`. An export whose walk reaches
+that effect through `go` must state it.
 
 Subject to these checks, the second table admits data types and transparent
 definitions whose checked type ends in a sort (including records and
@@ -663,9 +729,9 @@ imports, before B”.
 
 | Step | Check | Refusal class |
 |---|---|---|
-| 1 | Validate companion kind, version, required field encoding, and `companion_hash`; require version 6 and `ken-library-static-v1`. Check the second export table's order and uniqueness across both export tables, the field table's strict symbol order, and the declaration table's keys and content encodings (§2.2). Refuse unknown declaration kinds and trailing octets in entry content. | Invalid companion/profile |
+| 1 | Validate companion kind, version, required field encoding, and `companion_hash`; require version 7 and `ken-library-static-v1`. Check the second export table's order and uniqueness across both export tables, the field table's strict symbol order, and the declaration table's keys and content encodings (§2.2). Refuse unknown declaration kinds and trailing octets in entry content. | Invalid companion/profile |
 | 2 | Compare each `companion_hash` to its request pin, then validate presence, pinned hash, and request order for every recorded library dependency | Companion mismatch or dependency `Missing`, `Pin`, or `Order` |
-| 3 | Read every listed export in either table using 46 §1.3 and the digest from the companion, comparing shared declarations as below. Verify its root and audit the reader's assumption report: an assumption of the consumer's own prelude is reported, any other is refused | Saved-export, shared-declaration, root, or trust refusal |
+| 3 | Read every listed export in either table using 46 §1.3 and the digest from the companion, comparing shared declarations as below. Verify its root and audit the reader's assumption report: report assumptions of the consumer's own prelude or taken from file modules the program itself has loaded; refuse others | Saved-export, shared-declaration, root, or trust refusal |
 | 4 | Verify each first-table export's shape from the re-admitted declaration (§4.1), recompute its type strings (§3.1) and compare them, check each second-table declaration as below, and validate the type, field, and declaration tables | Unsupported export shape, shape mismatch, or invalid type, field, or declaration table |
 | 5 | Recompute SHA-256 over the exact archive bytes to be linked and compare to the companion | Archive digest mismatch |
 | 6 | Check target and runtime-support ABI identities and the profile import set, recompute the derived export names, and validate the archive members and their Global and undefined symbol sets, allowing only the profile imports and admitted native names of listed libraries as undefined names | ABI, export binding, or symbol-set refusal |
@@ -683,6 +749,15 @@ At step 3, the expected root of the saved export is the export entry's
 `decl` symbol with its package component replaced by `source`. Check that
 root after re-admission. The consumer uses the checked saved root and its
 closure, not archive bytes or a decoded body view alone.
+
+An assumption is taken from a file module for this check only when the
+reader reuses the declaration's checked identity from a module the
+program itself has loaded. Another assumption of the same spelling, or
+one supplied only by an earlier library, does not qualify. Report each
+admitted assumption as an assumption, not a proof. A refusal names the
+assumption and, for a file-module assumption, the declaring module to
+import. The rule applies even when the export reaches an assumption
+only through a theorem, without reaching any instance.
 
 For reuse at step 3, keep a separate checked name table for each earlier
 library in the request. Include every name in its saved files that is
@@ -731,13 +806,67 @@ local identities. Check groups in dependency order so a differing
 reached declaration is reported by its own name. Reuse does not bypass
 the saved-export digest, closure, or assumption checks.
 
+At step 4, register all listed classes provisionally by checked identity
+before checking any `instance` entry or callable shape. Symbol order
+need not put the class before its instances. Refuse a `class` entry on a
+declaration outside the saved exports or without a transparent
+chain of dependent pairs ending in the prelude's `RecordNil`, with at
+most one parameter abstracted over the chain. Refuse a field count
+different from the chain length, a repeated field name, or a symbol
+that also has a field-table entry. Read the parameter kind, field types,
+and the distinction between property and structure from the checked
+declaration (33 §5); do not recover a source parameter name.
+
+Refuse an `instance` entry on a declaration outside the saved exports
+or unless:
+
+- The checked type takes at least the stated number of arguments. Each
+  argument after the stated parameters is a dictionary of a class the
+  consumer knows, and the result is such a class applied to one head or
+  to none.
+- The number for the head fits: `2` exactly if the class has no
+  parameter, `1` exactly if the head is one of the stated parameters
+  itself, otherwise `0`.
+- The field count is that of the class.
+
+The first binders are the stated parameters even if one is itself a
+class dictionary. Read the class, head when present, parameter kinds,
+and premises from the checked type with that split. Checked terms do
+not identify a class or instance as such, so they cannot reveal a
+missing `class` or `instance` entry. The pin binds those facts, the field
+names and marks, and the producer's visibility decision.
+
+For a head present in the checked type, lower the head out of the
+premise binders by their number. Compute its key with the same
+`instance_head_key` as source instance admission, in the context of
+its parameters alone, including for a structural head. For tag `1`,
+use the stated variable name for the key. Use the checked class
+identity, not its spelling. Install in both the checked-key and
+name-based instance maps as for a saved module; the instance's package
+is the path of its declaring module, not a module that passes it on.
+Give each library's own declarations a distinct module number for the
+ordinary orphan check (33 §5.3); keep the ownership of reused identities.
+An instance of head tag `2` is not installed in either map: the checked
+type does not say which source head to use. It can still be compared and
+reused as a file-module declaration and followed by the effect walk.
+The program finds that instance for `where` by importing its source
+module, not by asking the library to reconstruct a head.
+
+If a distinct structure instance already has the same checked class
+and head key, refuse at step 4, naming the class, head, and both
+origins. This applies to two libraries and to a library and a source
+module. Reuse of the same identity is not a second instance. For a
+property class, keep the instance already selected for the key. The
+program's own source cannot declare the second instance: it may declare
+one only for a class or a head of its own (33 §5.3), and no library can
+have an instance for that.
+
 At step 4, require each second-table export to re-admit as a transparent
 or inductive declaration with no level parameters. If it is not a type,
 it must be transparent and its checked type must not meet the first-table
 rules of §4.1. An export with an admitted first-table shape cannot move
-to the second table. Failure is an unsupported export shape. Class
-exclusion remains a producer check, bound by the pin: the consumer
-cannot recover class registration from the saved exports.
+to the second table. Failure is an unsupported export shape. Use the
+registered class identities when checking both tables.
 
 Also at step 4, each public name in the type table must occur once and
 differ from every non-type export's public name. Each type export must
@@ -749,8 +878,8 @@ one of the consumer's own prelude declarations under that declaration's
 prelude symbol. Refuse a prelude symbol the consumer does not have or
 whose declaration its prelude withholds from source. Otherwise bind the
 public name to that existing prelude global. For non-prelude names the
-producer determines interface visibility and excludes classes; the reader
-recovers neither from the saved exports. Checking reachability does not
+producer determines interface visibility; the reader does not recover
+it from the saved exports. Checking reachability does not
 require the provider package.
 
 Also at step 4, refuse a field-table entry whose symbol is outside the
@@ -765,14 +894,16 @@ Also at step 4, require exactly the `effects` keys of §2.3. Refuse both a
 missing and an extra entry. Check the contents against the re-admitted
 terms as follows:
 
-- An export's stated own row must contain every effect reached by its body.
-  Start at each export's body, if it has one. Follow references to
-  constants through their bodies, visiting each at most once per walk. Skip
-  types and proofs, including theorems. At a prelude declaration with an
-  effect row, take the row from the consumer's own prelude and stop that
-  branch of the walk. Merely constructing an operation as data is not a
-  reached effect (36 §2.5). Keep the stated row; it may name more effects
-  than the walk finds.
+- For an export other than an instance, the stated own row must contain
+  every effect reached by its body. Check each listed instance's fields
+  against their respective rows; for an instance export this replaces
+  the own-row check. Start at the body or field being checked. Follow
+  references to constants through their bodies, skipping types and
+  proofs, including theorems. At a prelude declaration with an effect
+  row, take the row from the consumer's own
+  prelude and stop that branch. Merely constructing an operation as
+  data is not a reached effect (36 §2.5). Keep the stated row; it may
+  name more effects than the walk finds.
 - For a family with stated charged positions, require one position per
   parameter and index, in telescope order. Require every position used
   in a checked constructor field type or constructor result index to be
@@ -781,6 +912,28 @@ terms as follows:
   the source mask: source may also charge a parameter because another
   parameter's or index's type refers to it. A declaration that is not a
   family must have none stated.
+
+In the effect walk, take each longest chain `Proj2^k root` with or
+without a `Proj1` around it, counting fields from zero. Look through
+ascriptions and applied arguments to the head of `root`.
+
+| Head of `root` | With `Proj1` | Without `Proj1` |
+|---|---|---|
+| A listed instance | Follow field `k` of that instance | Record that the instance is passed on from field `k` |
+| Anything else | Record that place `k` is read | If `k ≥ 1`, record that a rest is passed on |
+
+For each instance passed on from field `k`, follow field `k + j` for
+each recorded read of place `j`. If a rest is passed on anywhere, follow
+all that instance's fields from `k`. This includes passing on the rest
+of an unknown dictionary, for example `f (Proj2 d)`. Continue the walk
+and these implications until no new visits, passed-on entries, or
+reads are added. Visit a constant body or an instance field at most
+once per walk. Walk the root and all arguments as in the ordinary
+walk; a listed dictionary is not thereby a visit to all its fields.
+If the instance body is not a chain of pairs under its lambdas, follow
+the whole body. Compare places without types: a pure export can still
+be refused if it passes an instance on and reads place zero of an
+unrelated pair. This can refuse, but does not admit an unrecorded effect.
 
 The producer uses the same validation before writing the companion. The
 consumer cannot recover a type's carried row from checked terms. The
@@ -811,25 +964,36 @@ or fill a value argument with a proof obligation.
 
 Also at step 4, each `module` entry must name a declaration in the
 `module` population of §2.3. The path's components must be a proper prefix
-of the saved symbol's components after its package component. Every
+of the saved symbol's components after its package component, except for
+a declaration with an `instance` entry and for one whose checked type is
+a proposition. An instance is named after its class and an attached proof
+after its subject (33 §8.2), and either can stand in another module.
+Refuse any entry whose declaration the consumer already has from another
+module than the one stated. Otherwise the pin binds the path. Every
 non-prelude declaration reached from a declaration with a `module` entry
 must also have a `module` entry or be taken from another listed library.
-For a file-module declaration reused in the type reach, compare ordered
-record field names and stated effects (own row, carried row, and charged
-positions) against the metadata already known for its identity. Do not
-require a new comparison for declarations reached only by item 2 of the
-`module` rule: the dependency's import has already checked them. The
-checked declaration octets do not contain that metadata. An absent
-field-table entry does not agree with known record field names. When
-both the existing declaration and the incoming library state `requires`
-counts for that identity, refuse differing counts at step 4. For a
+For a reused file-module identity, compare ordered record field names
+and stated effects (own row, carried row, and charged positions) in the
+populations that require those descriptions. Compare `class` and
+`instance` metadata for reused declarations also when they were reached
+only in bodies. A change to a proof field in an instance still fails
+the checked declaration comparison at step 3. Declarations taken from
+another library keep the metadata checked at that library's import.
+Do not extend the populations for fields or effects on account of a
+body-only reach.
+When an earlier library supplied a declaration without describing it,
+the missing description is unknown, not different: take and register
+the incoming metadata. For example, a record supplied only through an
+instance body can acquire field names when another library reaches it
+in a type. An incoming omission of known record field names within the
+field-table population does not agree. When both descriptions state
+`requires` counts for the same identity, refuse differing counts. For a
 declaration taken from a source module, use that module's premise
 information.
 
 A disagreement in the reused checked declaration at step 3, or in its
-field names, effects, or premise counts at step 4, names the export and
-differing qualified declaration and says where the existing declaration
-came from.
+admission metadata at step 4, names the export and differing qualified
+declaration and says where the existing declaration came from.
 For example: “good: the library was built with another
 Data.Sums.Validation.Validation than this program has”. If the existing
 declaration came from library `A`, say “than the library A has” instead.
@@ -870,8 +1034,10 @@ Compile a used non-type second-table export from its re-admitted checked
 body, preserving the declaration identities in its closure. A call from
 that body to a first-table export still uses the linked adapter; the
 program does not lower the first-table export's body. The same rules
-apply to calls from a library's compiled code. Link each supplied archive
-once, with the program and its runtime support; neither the order of the
+apply to calls from a library's compiled code. In both cases a body
+uses the instance named in its checked term; the consumer does not
+perform a new instance search for that occurrence. Link each supplied
+archive once, with the program and its runtime support; neither the order of the
 archives at the linker nor a source import acts as a dependency pin.
 
 ## 7. Acceptance observations
@@ -915,7 +1081,7 @@ specified check, not an earlier malformed header or stale envelope digest.
 
 | Difference from the corresponding valid fixture | Required refusal |
 |---|---|
-| Supply a version-3 or version-5 companion and its matching archive, with that companion's pin | Step 1: invalid companion/profile |
+| Supply a version-3, version-5, or version-6 companion and its matching archive, with that companion's pin | Step 1: invalid companion/profile |
 | Keep L's true identities and saved exports, but supply another archive and a valid companion with that archive's digest, retaining C's original pin | Step 2: companion mismatch |
 | Supply another valid saved export for the same root, leaving the companion unchanged | Step 3: saved-export digest mismatch |
 | Change one archive byte, leaving the companion unchanged | Step 5: archive digest mismatch |
@@ -957,8 +1123,7 @@ this refusal.
 | Give an entry an unknown kind | Step 1: invalid companion/profile |
 
 The `wide` control states a strict superset of the effects it reaches and
-is admitted. The source-pure `big` of §4.1 is refused by the producer: its
-body reaches `Console` although its own row does not state it.
+is admitted. The source-pure `big` of §4.1 is admitted with an empty row.
 
 For the following rows, keep the saved exports and archive fixed and pin
 the changed companion by its recomputed `companion_hash`. Use an export
@@ -1002,6 +1167,63 @@ the symbol check, not with a request that fails an earlier pin check.
 
 A resolvable native symbol is not an acceptance criterion. A conforming
 consumer reports admission refusals before invoking the linker.
+
+#### Classes and instances
+
+The following are required observations. Compare the library build and
+its consumer with the corresponding build from source where stated.
+Use `rt_native_library_classes` for the cases that need no catalog import
+and `cat_rt_native_library_classes` for the catalog cases. Rows tagged
+`LANG-NATIVE-LIBRARY-INSTANCES` require automatic instance export.
+
+| Case | Required result |
+|---|---|
+| Export a sorting function over catalog `Ord`; give it the catalog instance in the consumer | The function is compiled in the consumer and answers as from source. |
+| Export the library's public `Shows` class and a function over it; give the function an instance declared by the program | The class is registered with its fields, and the call answers as from source. `--library Shows` selects the class, not an instance of it. |
+| `LANG-NATIVE-LIBRARY-INSTANCES`: use the library's own instance of `Shows` in the consumer as well as the program's instance at another head | Both calls answer as from source. |
+| `LANG-NATIVE-LIBRARY-INSTANCES`: bring `Shows (List a) where Shows a`; use it at `List Int` in the consumer | The instance is available without a separate export request, resolves its premise, and answers as from source. |
+| `LANG-NATIVE-LIBRARY-INSTANCES`: a public instance is reached only after adding another instance | Both are available; a one-pass selection misses the second. |
+| `LANG-NATIVE-LIBRARY-INSTANCES`: a public class with a private head, and a private class with a reached instance | The first instance's name is importable; the second has no export binding even if it has an `instance` entry. |
+| `LANG-NATIVE-LIBRARY-INSTANCES`: a public instance eligible for automatic export cannot be exported | The note gives the reason and says the consumer finds no such instance though it would from source. |
+| Use the two different versions of `Some.Rank` from the case that otherwise answers `1007`, one in the library's body and one in source | Refuse and name `Some.Rank`. With equal versions the library consumer builds and answers as from source. |
+| Use two libraries with distinct structure instances for the same class and head | Step 4 refuses the second and identifies the class, head, and both origins. |
+| Library `B` reaches a record only through an instance body; library `C` reaches that same record through an export type; import `B` before `C` | `C` supplies the previously unknown field names; the consumer reads a field by name. |
+| `big` reads only `size` of `Acts Bool`; its twin uses `const alias : Acts Bool = Acts_instance_Bool` and calls `(alias).go n` without stating `Console` | `big` builds with an empty row; the producer refuses the twin, naming the missing `Console` effect. The twin uses a source-accepted alias, not a `proc` call on a bound dictionary. |
+| In a unit row on hand-made terms, pass on `Proj2` of an unknown dictionary while a listed instance is passed on from a field. No other path reaches an effect in one of the remaining fields. | The unknown rest forces the remaining fields of the listed instance to be followed and the effect to be found. |
+| A body uses catalog `Ord Int`; separately, a body uses only a theorem resting on `ord_int_antisym` | For each, omit the declaring module import: step 3 refuses and names the module to import. Load the module itself: the program builds and reports the assumption. A same-spelled assumption with a different identity, or one supplied only by an earlier library, does not suffice. |
+| `Some.A` defines `C`; `Some.Z` does not. The program root imports both and declares orphan `instance C Bool`; swap only the order of the imports | Both orders refuse with `E0047` under 33 §5.3. |
+| Pass on `Proof` from `Some.Pr` without its introduction | The producer's note names `Proof.intro` and says to import `Some.Pr`; the library alone does not expose the introduction. |
+| Export a function over a class with no parameter | The class and its fields are available, and the function is compiled in the consumer. An imported `instance` entry of head tag `2` supplies no instance for `where`; the public-instance note explains that limit. |
+
+For the `class` and `instance` content round trips, the two-field class
+`Acts` with marks `proc` on `go` and none on `size` encodes as
+`u64be(2) enc("go") u64be(3) enc("size") u64be(0)` (46 octets).
+Its `Acts Bool` instance with row `[Console]` for `go` and an empty row
+for `size` encodes as
+`u64be(0) u64be(0) u64be(2) u64be(1) enc("Console") u64be(0)` (55 octets).
+These counts cover the contents, not the declaration-table framing.
+Use each valid head tag in a round trip before changing it in a refusal
+row.
+
+For each changed companion below, keep the saved exports and archive
+fixed and pin the changed companion. Where an entry has a different
+valid payload for its new tag, encode that payload too, so step 1 does
+not mask the step 4 refusal.
+
+| Difference from the corresponding valid fixture | Required refusal |
+|---|---|
+| Remove a class field name and its mark, adjusting the count | Step 4: class field count mismatch |
+| Exchange two class field marks while the program has loaded the declaring module | Step 4: the class metadata disagrees with the existing identity |
+| Remove an effect reached by an instance field from that field's stated row | Step 4: field row omits a reached effect |
+| Attach an `instance` entry to a declaration whose checked type does not describe an instance | Step 4: invalid instance entry |
+| For each of tags `0`, `1`, and `2`, substitute a different recognized tag that does not fit the checked type and stated parameters | Step 4: wrong head tag |
+| Raise or lower by one the parameter count of `instance Odd k` whose head parameter is itself a dictionary | Step 4: too few binders for the raised count; the head is not a stated parameter for the lowered count |
+
+The transitive-instance row (`LANG-NATIVE-LIBRARY-INSTANCES`), both
+assumption controls, and the unknown-rest row guard, respectively,
+against a single selection pass, leaving assumptions out of the
+`module` population or comparing by spelling, and ignoring the rest
+of an unknown dictionary.
 
 ### 7.3 AC-3: Exact trust lanes
 

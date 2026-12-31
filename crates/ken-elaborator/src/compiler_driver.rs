@@ -36,6 +36,7 @@ mod closure_index_tests;
 mod constructor_digests;
 #[cfg(test)]
 mod delegated_tests;
+mod library_classes;
 mod library_effects;
 mod library_import;
 mod library_modules;
@@ -52,13 +53,14 @@ mod px10_plan_census_tests;
 use bracket_regions::collect_normalized_bracket_regions;
 use constructor_digests::constructor_digests;
 pub use bracket_regions::NormalizedBracketRegion;
+pub use library_classes::{DeclaredClass, DeclaredInstance, InstanceHead};
 pub use library_effects::{DeclaredEffects, DeclaredFact, Premises};
 pub use library_import::{
     import_libraries, ImportedLibraries, ImportingProgram, LibraryImport, LibraryImportCheck,
 };
 pub use native_library::{
-    build_native_library, CheckedLibraryExport, NativeLibraryBuildOutput, NativeLibraryCompanion,
-    NativeLibraryExport, UnnamedReason, UnnamedType,
+    build_native_library, CheckedLibraryExport, MissingIntroduction, NativeLibraryBuildOutput,
+    NativeLibraryCompanion, NativeLibraryExport, UnnamedReason, UnnamedType,
 };
 
 const PRODUCER: &str = "ken-elaborator:compiler-driver:nc10";

@@ -525,11 +525,12 @@ pub fn ran (n : Int) : At (beside unrun n) = MkAt (beside unrun n) n
     }
 }
 
-/// §2.3: the build says which public types a program cannot name, and why. A class is
-/// none that the program would know to be one, so it is not listed.
+/// §2.3: the build says which public types a program cannot name, and why. A class that
+/// the type of an export reaches is named like any type, and another one is reported.
 #[test]
 fn the_builder_names_the_types_that_it_leaves_out() {
     let text = "pub class Tagged a { tag : Int ; other : Int }
+pub class Aside a { aside : a }
 instance Tagged Bool { tag = 3 ; other = 4 }
 pub fn step (t : Tagged Bool) : Int = add_int t.tag (1 : Int)
 pub def Act = Int ->[Console] Int
@@ -556,9 +557,9 @@ pub fn act (n : Int) : At (past never n) = MkAt (past never n) n
     let unreached = "no export has it in its type";
     let expected = [
         ("Apart", unreached),
+        ("Aside", unreached),
         ("Far", unreached),
         ("Step", unreached),
-        ("Tagged", "a class does not cross the boundary of a library"),
     ]
     .map(|(name, why)| format!("note: a program that imports L cannot name {name}: {why}\n"));
     // The native planner writes lines of its own there.
@@ -570,6 +571,29 @@ pub fn act (n : Int) : At (past never n) = MkAt (past never n) n
     assert_eq!(String::from_utf8(built.stdout).unwrap().lines().count(), 5);
     let companion = Companion::read(&std::fs::read(folder.path("lib/L.kenlib")).unwrap());
     let types = companion.types.iter().map(|(name, _)| name.as_str());
-    assert_eq!(types.collect::<Vec<_>>(), ["Act", "At"]);
-    assert!(companion.records.is_empty());
+    assert_eq!(types.collect::<Vec<_>>(), ["Act", "At", "Tagged"]);
+    assert!(companion.records.is_empty(), "a class is no record");
+}
+
+/// §2.3: the type table has no introduction of a proposition, whoever declares it. For one
+/// that the library passes on, the builder also says where a program finds it.
+#[test]
+fn the_builder_names_the_introductions_that_a_library_lacks() {
+    let there = "pub prop Fits (n : Int) : Omega where { intro : Fits n }\n";
+    let text = "import Some.Fits (Fits)
+export Some.Fits (Fits as Suits)
+pub prop Own (n : Int) : Omega where { own : Own n }
+pub fn f (n : Int) (_ : Fits n) (_ : Own n) : Int = n
+";
+    let folder = Folder::new(&[("Some/Fits", there)]);
+    let built = Library::attempt(&folder, "L", text, &["f"], &[]);
+    let stderr = String::from_utf8(built.stderr).unwrap();
+    assert!(built.status.success(), "{stderr}");
+    let notes = stderr.lines().filter(|line| line.contains("cannot use"));
+    let expected = [
+        "note: a program that imports L cannot use Own.own",
+        "note: a program that imports L cannot use Suits.intro; it can import Some.Fits, which \
+         declares it",
+    ];
+    assert_eq!(notes.collect::<Vec<_>>(), expected);
 }

@@ -87,55 +87,6 @@ pub(super) fn export_type(
     })
 }
 
-/// Where a class stands in the type of an export, for a message. A program that imports a
-/// library has neither its classes nor their instances.
-pub(super) fn class_in_type(env: &ElabEnv, ty: &Term) -> Option<String> {
-    let mut context = Context::new();
-    let mut ty = ty.clone();
-    while let Term::Pi(domain, codomain) = whnf(&env.env, &context, &ty) {
-        if holds_class(env, &domain) {
-            let position = context.len() + 1;
-            return Some(format!("argument {position} is or holds a class"));
-        }
-        context.push(*domain);
-        ty = *codomain;
-    }
-    holds_class(env, &ty).then(|| "its result is or holds a class".to_string())
-}
-
-/// Why the type `id` is no export, if it is or holds a class.
-pub(super) fn class_in_exported_type(env: &ElabEnv, id: GlobalId) -> Option<&'static str> {
-    if env.class_env.class_by_id(id).is_some() {
-        Some("it is a class")
-    } else {
-        reaches_class(env, BTreeSet::from([id])).then_some("it holds a class")
-    }
-}
-
-fn holds_class(env: &ElabEnv, ty: &Term) -> bool {
-    let mut open = BTreeSet::new();
-    collect_heads(&env.env, ty, &mut open);
-    reaches_class(env, open)
-}
-
-/// Whether a class is in `open` or in a type that one of them reaches. A function that a
-/// type mentions, in an index or in a proposition, may use a class in its body.
-fn reaches_class(env: &ElabEnv, mut open: BTreeSet<GlobalId>) -> bool {
-    let mut seen = BTreeSet::new();
-    while let Some(id) = open.pop_first() {
-        if !seen.insert(id) {
-            continue;
-        }
-        if env.class_env.class_by_id(id).is_some() {
-            return true;
-        }
-        if is_type(env, id) {
-            open.extend(uses(&env.env, id, false));
-        }
-    }
-    false
-}
-
 /// The declarations that the types of `exports` reach (section 2.3), by their saved
 /// symbols. It starts from each type as its declaration has it, so a name for the whole
 /// type of a function is among them. An export that is a type itself is reached.

@@ -2,26 +2,26 @@
 
 Format: `../README.md`.
 Spec: Chapter 49 §§2–7.4, Chapter 47 §1, and Chapter 46 §1.3 at exact
-text tip `52a2bb8ce7fe3db3b50908a4362a5ab073c38816`.
+Spec tip `7d270be4e4bf0b9cd84631377d6381181a37fa6e`.
 
 ## Scope and evidence boundary
 
 This seed covers Chapter 49 §7.4 data values, second-table `Float` and
 applied-pair exports, §4.2 erasure, version refusals, constructor identity
 and order, canonical type and companion inputs, and native-name scheme 2.
-The companion version is 6; it selects `ken-library-static-v1`. Versions
-0 through 5 are refused. The saved-export format remains v0. Every valid
-v6 fixture has complete, valid `effects` entries for its exports and reached
-declarations unless a case explicitly mutates that table.
+The companion version is 7; it selects `ken-library-static-v1`. Versions
+0 through 6 are refused. The saved-export format remains v0. Every valid
+v7 fixture has complete, valid declaration-table entries for its exports
+and reached declarations unless a case explicitly mutates a table.
 
 The companion-version and declaration-table expectations follow Chapter 49
 at the exact tip above and Architect approvals `evt_7dbyssz5crmnx`,
 `evt_19c8eakqdmpj7`, and `evt_2v992m3g4ewy`. The second-table behavior
 follows ruling `evt_76dsgfq2q9f9b`. These are contract expectations;
 targeted program runs for second-table shapes are recorded in
-`seed-native-library-generic-and-higher-order-exports.md`, but predate v6
-and do not establish v6 declaration-table behavior.
-The earlier v4 prototype's E0075 applied-pair refusal is not a v6
+`seed-native-library-generic-and-higher-order-exports.md`, but predate v7
+and do not establish v7 declaration-table behavior.
+The earlier v4 prototype's E0075 applied-pair refusal is not a v7
 expectation: those shapes now go through the second export table.
 
 Value observations compare accepted calls with the corresponding
@@ -35,17 +35,18 @@ behavior beyond the stated Chapter 49 observations.
 
 - promise class: normative compatibility vector.
 - spec: §49 §§2, 6.
-- given: independently pin each well-formed companion. Use one v6 companion
+- given: independently pin each well-formed companion. Use one v7 companion
   selecting `ken-library-static-v1` and one each of v0, v1, v2, v3, v4,
-  and v5. Each companion hash and its request pin agree; every other field
-  is internally consistent for its stated version. The v6 control includes
-  the complete declaration table required by §2.2.
-- expect: the v6 companion passes step 1. The v0 through v5 companions are
+  v5, and v6. Each companion hash and its request pin agree; every other
+  field is internally consistent for its stated version. The v7 control
+  includes the complete declaration table required by §2.2, including any
+  required `class` and `instance` entries.
+- expect: the v7 companion passes step 1. The v0 through v6 companions are
   refused at step 1 as invalid companion/profile. No old version falls back
   to source or to a prior companion interpretation.
 - why: the data-value contract has one current companion version, distinct
   from name-scheme version 2. A matching pin does not make an old version
-  admissible; the declaration table is part of v6's required encoding.
+  admissible; the v7 declaration table is part of the required encoding.
 
 ### runtime/native-library/data-values-float-export-is-compiled-in-consumer
 
@@ -301,7 +302,7 @@ behavior beyond the stated Chapter 49 observations.
 
 - promise class: normative compatibility vector.
 - spec: §49 §§2, 3, 6.
-- given: use a fixed v6 library fixture with one `Int → Int` export. Derive
+- given: use a fixed v7 library fixture with one `Int → Int` export. Derive
   the expected native name independently from §3's complete preimage,
   including name-scheme version 2, profile `ken-library-static-v1`, and the
   whole field-table digest. For the negative, replace only the recorded name
@@ -309,14 +310,14 @@ behavior beyond the stated Chapter 49 observations.
 - expect: the recorded name is `ken_lib_v1_` plus 64 lowercase hex digits;
   the consumer accepts the independently derived name. The pinned scheme-1
   variant is refused at step 6 as an export-binding mismatch.
-- why: companion version 6, profile version 1, and name-scheme version 2
+- why: companion version 7, profile version 1, and name-scheme version 2
   identify different parts of the contract.
 
 ### runtime/native-library/data-values-type-table-canonical-order
 
 - promise class: normative compatibility vector.
 - spec: §49 §§2.2, 6.
-- given: construct a malformed v6 companion with two type-table entries
+- given: construct a malformed v7 companion with two type-table entries
   sharing one public name but carrying distinct saved symbols. Use the
   canonical hash and pin computed after sorting by public-name bytes, then
   by the byte order of canonical symbol encodings. Present the entries in
@@ -381,7 +382,7 @@ behavior beyond the stated Chapter 49 observations.
 
 - promise class: durable invariant.
 - spec: §49 §3.1; §46 §1.3.
-- given: build two v6 versions of one package with the same exported
+- given: build two v7 versions of one package with the same exported
   `Vec Int n` type and saved family declarations, but different function
   bodies. One body reaches an additional helper not reachable from `Vec`.
   Derive each type string from the family reach; keep each companion and pin
@@ -406,7 +407,7 @@ behavior beyond the stated Chapter 49 observations.
   consumer uses `Mine` and `PairInt` values and calls all three functions.
   For `n = 5`, both source and library calls to `Mine → Int` return `5`.
   Compare with the same program built against the library's source. Keep
-  the version-6 companion, hashes, and pin valid.
+  the version-7 companion, hashes, and pin valid.
 - expect: the `Int → PairInt` and `Int → Same Int` functions are in
   the first table. The `Mine → Int` function is in the second table with
   no native name. Both source and library builds succeed; `Mine → Int`
@@ -422,8 +423,8 @@ behavior beyond the stated Chapter 49 observations.
 Clean-room provenance is first-party: the Steward's frame
 `docs/program/issues/SPEC-NATIVE-LIBRARY-DATA-VALUES.md`, earlier data-value
 ruling `evt_34w5wz2d3cph6`, applied-pair ruling `evt_7ed7pfhr1dwc9`, and the
-v6 Chapter 49 text at exact tip
-`52a2bb8ce7fe3db3b50908a4362a5ab073c38816`. The second-table outcomes
+v7 Chapter 49 text at exact Spec tip
+`7d270be4e4bf0b9cd84631377d6381181a37fa6e`. The second-table outcomes
 follow the generic-export ruling `evt_76dsgfq2q9f9b`. The v4 applied-pair
 refusal is superseded by this text. No external references, `local/refs`, or
 copyleft material were consulted.

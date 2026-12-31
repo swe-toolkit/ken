@@ -13,12 +13,16 @@
 //! A premise of a `requires` clause is a proof argument in the checked type. Only the
 //! table says that a call does not write it: the compiler takes the proof from the scope
 //! or leaves an open obligation. Without that entry a call must give the proof.
+//!
+//! What the table says of classes is in `library_classes`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use ken_kernel::{whnf, Context, Decl, GlobalId, InductiveDecl, Term};
 
-use super::collect_term_constants;
+use super::library_classes::{
+    library_classes, stated_instances, Contained, DeclaredClass, DeclaredInstance,
+};
 use super::library_modules::{LibraryTable, ModuleTable};
 use super::library_types::reached_from_types;
 use super::native_library::library_key;
@@ -29,13 +33,15 @@ use crate::saved_export::{is_of_prelude, is_own, DeclaredNames, SavedExportError
 use crate::ElabEnv;
 
 /// The kinds of an entry in the declaration table.
+const CLASS: &str = "class";
 const EFFECTS: &str = "effects";
+const INSTANCE: &str = "instance";
 const LIBRARY: &str = "library";
 const MODULE: &str = "module";
 const REQUIRES: &str = "requires";
 
 /// Labels in ascending order.
-type Labels = BTreeSet<String>;
+pub(super) type Labels = BTreeSet<String>;
 
 /// A declaration of the library and what is wrong with its entry.
 pub(super) type Refused = (StableSymbol, String);
@@ -67,7 +73,11 @@ pub struct Premises {
 /// An entry of the declaration table, by its kind.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeclaredFact {
+    /// It is a class and no record.
+    Class(DeclaredClass),
     Effects(DeclaredEffects),
+    /// It is the instance of a class.
+    Instance(DeclaredInstance),
     /// The `companion_hash` of a library with which this one was built. The entry is that
     /// of the library and not of a declaration.
     Library([u8; 32]),
@@ -79,7 +89,7 @@ pub enum DeclaredFact {
 /// The declaration table, by the octets of the symbols and then by the kinds.
 pub(super) type DeclarationTable = Vec<(StableSymbol, DeclaredFact)>;
 
-fn labels(row: Option<&RowType>) -> Result<Labels, String> {
+pub(super) fn labels(row: Option<&RowType>) -> Result<Labels, String> {
     let Some(row) = row else {
         return Ok(Labels::new());
     };
@@ -89,8 +99,33 @@ fn labels(row: Option<&RowType>) -> Result<Labels, String> {
     Ok(row.concrete_effects().effects().cloned().collect())
 }
 
-fn row(labels: &Labels) -> RowType {
+pub(super) fn row(labels: &Labels) -> RowType {
     RowType::concrete(EffectRow::from_effects(labels.iter().cloned()))
+}
+
+pub(super) fn put_labels(out: &mut CanonicalSink, labels: &Labels) {
+    out.seq_len(labels.len());
+    labels.iter().for_each(|label| out.str(label));
+}
+
+pub(super) fn read_labels(cursor: &mut CanonicalCursor<'_>) -> Result<Labels, String> {
+    let mut labels = Labels::new();
+    for _ in 0..cursor.read_count()? {
+        let label = cursor.read_str()?;
+        if labels.last().is_some_and(|last| *last >= label) {
+            return Err("the effects are not in ascending order".to_string());
+        }
+        labels.insert(label);
+    }
+    Ok(labels)
+}
+
+fn read_flag(cursor: &mut CanonicalCursor<'_>) -> Result<bool, String> {
+    match cursor.read_u64()? {
+        0 => Ok(false),
+        1 => Ok(true),
+        other => Err(format!("{other} is neither 0 nor 1")),
+    }
 }
 
 impl DeclaredEffects {
@@ -125,20 +160,13 @@ impl DeclaredEffects {
                 return Err("a parameter that its fields name is said not to count".to_string());
             }
         }
-        match reached.difference(&self.own).next() {
-            Some(effect) => Err(format!(
-                "its body reaches the effect {effect}, which its row does not state"
-            )),
-            None => Ok(()),
-        }
+        states_all("its body", reached, &self.own)
     }
 
     fn encode(&self) -> Vec<u8> {
         let mut out = CanonicalSink::new();
-        for labels in [&self.own, &self.carried] {
-            out.seq_len(labels.len());
-            labels.iter().for_each(|label| out.str(label));
-        }
+        put_labels(&mut out, &self.own);
+        put_labels(&mut out, &self.carried);
         out.u64(self.charged.is_some().into());
         if let Some(charged) = &self.charged {
             out.seq_len(charged.len());
@@ -151,34 +179,31 @@ impl DeclaredEffects {
 
     pub(super) fn read(content: &[u8]) -> Result<Self, String> {
         let cursor = &mut CanonicalCursor::new(content);
-        let flag = |cursor: &mut CanonicalCursor<'_>| match cursor.read_u64()? {
-            0 => Ok(false),
-            1 => Ok(true),
-            other => Err(format!("{other} is neither 0 nor 1")),
-        };
-        let labels = |cursor: &mut CanonicalCursor<'_>| {
-            let mut labels = Labels::new();
-            for _ in 0..cursor.read_count()? {
-                let label = cursor.read_str()?;
-                if labels.last().is_some_and(|last| *last >= label) {
-                    return Err("the effects are not in ascending order".to_string());
-                }
-                labels.insert(label);
-            }
-            Ok(labels)
-        };
         let effects = Self {
-            own: labels(cursor)?,
-            carried: labels(cursor)?,
-            charged: if flag(cursor)? {
+            own: read_labels(cursor)?,
+            carried: read_labels(cursor)?,
+            charged: if read_flag(cursor)? {
                 let count = cursor.read_count()?;
-                Some((0..count).map(|_| flag(cursor)).collect::<Result<_, _>>()?)
+                Some(
+                    (0..count)
+                        .map(|_| read_flag(cursor))
+                        .collect::<Result<_, _>>()?,
+                )
             } else {
                 None
             },
         };
         nothing_left(cursor)?;
         Ok(effects)
+    }
+}
+
+fn states_all(what: &str, reached: &Labels, stated: &Labels) -> Result<(), String> {
+    match reached.difference(stated).next() {
+        Some(effect) => Err(format!(
+            "{what} reaches the effect {effect}, which its row does not state"
+        )),
+        None => Ok(()),
     }
 }
 
@@ -214,8 +239,8 @@ impl Premises {
 }
 
 impl DeclaredFact {
-    /// What the source of `id` states and its checked type does not say, in the order of
-    /// the kinds.
+    /// The effects and the premises that the source of `id` states and its checked type
+    /// does not say, in the order of the kinds.
     pub(super) fn of_source(env: &ElabEnv, id: GlobalId) -> Result<Vec<Self>, String> {
         let effects = DeclaredEffects::of(env, id).map(Self::Effects)?;
         let premises = Premises::of(env, id).map(Self::Requires);
@@ -224,7 +249,9 @@ impl DeclaredFact {
 
     fn kind(&self) -> &'static str {
         match self {
+            Self::Class(_) => CLASS,
             Self::Effects(_) => EFFECTS,
+            Self::Instance(_) => INSTANCE,
             Self::Library(_) => LIBRARY,
             Self::Module(_) => MODULE,
             Self::Requires(_) => REQUIRES,
@@ -233,7 +260,9 @@ impl DeclaredFact {
 
     fn content(&self) -> Vec<u8> {
         match self {
+            Self::Class(class) => class.encode(),
             Self::Effects(effects) => effects.encode(),
+            Self::Instance(instance) => instance.encode(),
             Self::Library(hash) => hash.to_vec(),
             Self::Module(module) => {
                 let mut out = CanonicalSink::new();
@@ -254,7 +283,19 @@ impl DeclaredFact {
 
     fn of_kind(kind: &str, content: &[u8]) -> Result<Self, String> {
         match kind {
+            CLASS => {
+                let cursor = &mut CanonicalCursor::new(content);
+                let class = DeclaredClass::read(cursor)?;
+                nothing_left(cursor)?;
+                Ok(Self::Class(class))
+            }
             EFFECTS => DeclaredEffects::read(content).map(Self::Effects),
+            INSTANCE => {
+                let cursor = &mut CanonicalCursor::new(content);
+                let instance = DeclaredInstance::read(cursor)?;
+                nothing_left(cursor)?;
+                Ok(Self::Instance(instance))
+            }
             LIBRARY => {
                 let hash = content.try_into();
                 Ok(Self::Library(hash.map_err(|_| {
@@ -330,16 +371,18 @@ pub(super) fn described(
 
 /// The table of a library, as its source states the facts and with the check that a
 /// program makes of them. `modules` are what file modules declare, which can be more than
-/// what is `described`, and `libraries` those with which it was built.
+/// what is `described`, and `libraries` those with which it was built. `contained` is all
+/// that its files hold of its own.
 pub(super) fn library_declarations(
     env: &ElabEnv,
     names: &DeclaredNames,
     exports: &[GlobalId],
     described: &Described,
+    contained: &Contained,
     modules: &ModuleTable,
     libraries: &LibraryTable,
 ) -> Result<DeclarationTable, Refused> {
-    let mut table = Vec::with_capacity(described.len());
+    let mut table = library_classes(env, contained)?;
     let modules = modules.iter();
     let modules = modules.map(|(symbol, m)| (symbol.clone(), DeclaredFact::Module(m.clone())));
     let libraries = libraries.iter();
@@ -351,22 +394,24 @@ pub(super) fn library_declarations(
         table.extend(facts.into_iter().map(|fact| (symbol.clone(), fact)));
     }
     table.sort_by_cached_key(|(symbol, fact)| (canonical_symbol_bytes(symbol), fact.kind()));
-    checked_declarations(env, names, exports, described, &table)?;
+    checked_declarations(env, names, exports, described, contained, &table)?;
     Ok(table)
 }
 
 /// Step 4 of section 6: `table` states the effects of each declaration that it must
 /// describe, and nothing of any other, and says no less than the checked declarations
-/// show. The entries by identity, without the modules, which `check_modules` holds, and the
-/// libraries, which step 2 did.
+/// show. The same for classes and instances, of which it can lack an entry unseen. The
+/// effects and premises by identity: `check_modules` holds the modules, step 2 did the
+/// libraries, and the rest is registered as it is.
 pub(super) fn checked_declarations(
     env: &ElabEnv,
     names: &DeclaredNames,
     exports: &[GlobalId],
     described: &Described,
+    contained: &Contained,
     table: &DeclarationTable,
 ) -> Result<Vec<(GlobalId, DeclaredFact)>, Refused> {
-    let mut bodies = Bodies::new(env, names);
+    let mut bodies = Bodies::new(env, names, stated_instances(contained, table));
     let mut with_effects = BTreeSet::new();
     let mut checked = Vec::with_capacity(table.len());
     for (symbol, fact) in table {
@@ -376,11 +421,28 @@ pub(super) fn checked_declarations(
             let id = entry.map(|(_, id)| *id);
             id.ok_or_else(|| refused("no export is it or has it in its type".to_string()))
         };
+        let held = || {
+            let id = contained.get(symbol).copied();
+            id.ok_or_else(|| refused("no export of the library holds it".to_string()))
+        };
         match fact {
+            DeclaredFact::Class(class) => {
+                class.info(env, held()?).map_err(refused)?;
+            }
+            DeclaredFact::Instance(instance) => {
+                let id = held()?;
+                instance.check(env, id).map_err(refused)?;
+                for (field, row) in instance.rows.iter().enumerate() {
+                    let what = format!("its field {}", field + 1);
+                    states_all(&what, &bodies.reached_by_field(id, field), row).map_err(refused)?;
+                }
+            }
             DeclaredFact::Effects(effects) => {
                 let id = stated()?;
                 with_effects.insert(id);
-                let reached = exports.contains(&id).then(|| bodies.reached(id));
+                // The rows of an instance are those of its fields.
+                let runs = exports.contains(&id) && !bodies.instances.contains(&id);
+                let reached = runs.then(|| bodies.reached(id));
                 effects
                     .check(env, id, &reached.unwrap_or_default())
                     .map_err(refused)?;
@@ -406,32 +468,37 @@ pub(super) fn checked_declarations(
     }
 }
 
+/// Whether `term` has the variable `index`.
+pub(super) fn mentions(term: &Term, index: usize) -> bool {
+    match term {
+        Term::Var(var) => *var == index,
+        Term::Pi(a, b) | Term::Lam(a, b) | Term::Sigma(a, b) => {
+            mentions(a, index) || mentions(b, index + 1)
+        }
+        Term::Let { ty, val, body } => {
+            mentions(ty, index) || mentions(val, index) || mentions(body, index + 1)
+        }
+        _ => term
+            .children()
+            .into_iter()
+            .any(|term| mentions(term, index)),
+    }
+}
+
 /// The parameters that a field or an index of a constructor names, and all indices. What
 /// the source counts may be more.
 fn charged_positions(family: &InductiveDecl) -> Vec<bool> {
-    fn names(term: &Term, index: usize) -> bool {
-        match term {
-            Term::Var(var) => *var == index,
-            Term::Pi(a, b) | Term::Lam(a, b) | Term::Sigma(a, b) => {
-                names(a, index) || names(b, index + 1)
-            }
-            Term::Let { ty, val, body } => {
-                names(ty, index) || names(val, index) || names(body, index + 1)
-            }
-            _ => term.children().into_iter().any(|term| names(term, index)),
-        }
-    }
     let count = family.params.len();
     let parameter = |place: usize| {
         let index = count - 1 - place;
         family.constructors.iter().any(|constructor| {
             let fields = &constructor.args;
             let mut under = fields.iter().enumerate();
-            under.any(|(before, field)| names(field, index + before))
+            under.any(|(before, field)| mentions(field, index + before))
                 || constructor
                     .target_indices
                     .iter()
-                    .any(|target| names(target, index + fields.len()))
+                    .any(|target| mentions(target, index + fields.len()))
         })
     };
     let indices = std::iter::repeat_n(true, family.indices.len());
@@ -439,18 +506,182 @@ fn charged_positions(family: &InductiveDecl) -> Vec<bool> {
 }
 
 /// What of the prelude's effects the checked bodies reach.
+///
+/// An instance is a pair of its fields, and a function that is given one can run any of
+/// them. A body that has an instance performs what the fields do that somebody reads. So
+/// a field counts if a body reads it from that very instance, or if the instance is
+/// passed on and the same place of any other pair is read somewhere on the way.
 struct Bodies<'a> {
     env: &'a ElabEnv,
     names: &'a DeclaredNames,
-    /// Of each declaration that was met, its effects and what its body names.
-    met: HashMap<GlobalId, (Labels, BTreeSet<GlobalId>)>,
+    instances: BTreeSet<GlobalId>,
+    met: HashMap<Part, Uses>,
+}
+
+/// Something that a walk goes through at once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum Part {
+    /// The body of a declaration that is no instance.
+    Whole(GlobalId),
+    /// The field of an instance with this number, from 0.
+    Field(GlobalId, usize),
+}
+
+/// What a term has of effects, declarations and pairs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Uses {
+    effects: Labels,
+    parts: BTreeSet<Part>,
+    /// The instances that are passed on, each without so many of its first fields.
+    passed: BTreeSet<(GlobalId, usize)>,
+    /// The places that are read of what is not known to be an instance.
+    places: BTreeSet<usize>,
+    /// Whether a pair that is not known to be an instance is passed on without its first
+    /// field. The places of what is read of it then mean others.
+    has_rest: bool,
+}
+
+impl Uses {
+    fn add(&mut self, other: &Self) {
+        self.effects.extend(other.effects.iter().cloned());
+        self.parts.extend(&other.parts);
+        self.passed.extend(&other.passed);
+        self.places.extend(&other.places);
+        self.has_rest |= other.has_rest;
+    }
+
+    /// The fields of the passed instances that count. `fields` is how many each has.
+    fn fields_of_passed(&self, fields: impl Fn(GlobalId) -> usize) -> Vec<Part> {
+        let passed = self.passed.iter().flat_map(|(id, from)| {
+            let counts =
+                move |field: &usize| self.has_rest || self.places.contains(&(field - from));
+            (*from..fields(*id))
+                .filter(counts)
+                .map(|field| Part::Field(*id, field))
+        });
+        passed.collect()
+    }
+
+    /// What `term` computes. A type in it is not run.
+    fn of(&mut self, term: &Term, instances: &BTreeSet<GlobalId>) {
+        match term {
+            Term::Const { id, .. } if instances.contains(id) => {
+                self.passed.insert((*id, 0));
+            }
+            Term::Const { id, .. } => {
+                self.parts.insert(Part::Whole(*id));
+            }
+            Term::Proj1(_) | Term::Proj2(_) => self.of_projections(term, instances),
+            Term::Var(_)
+            | Term::Type(_)
+            | Term::Omega(_)
+            | Term::IntLit(_)
+            | Term::Pi(_, _)
+            | Term::Sigma(_, _)
+            | Term::Eq(_, _, _)
+            | Term::Refl(_)
+            | Term::Quot(_, _, _)
+            | Term::QuotClass(_)
+            | Term::IndFormer { .. }
+            | Term::Constructor { .. } => {}
+            Term::Lam(_, value)
+            | Term::Trunc(value)
+            | Term::TruncProj(value)
+            | Term::Ascript(value, _)
+            | Term::Cast(_, _, _, value)
+            | Term::Absurd(_, value) => self.of(value, instances),
+            Term::Pair(one, other)
+            | Term::App(one, other)
+            | Term::J(_, one, other)
+            | Term::Let {
+                val: one,
+                body: other,
+                ..
+            }
+            | Term::QuotElim {
+                method: one,
+                scrut: other,
+                ..
+            } => {
+                self.of(one, instances);
+                self.of(other, instances);
+            }
+            Term::Elim { methods, scrut, .. } => {
+                methods.iter().for_each(|method| self.of(method, instances));
+                self.of(scrut, instances);
+            }
+        }
+    }
+
+    /// A longest chain of projections: the field with a number, or what is left after so
+    /// many fields.
+    fn of_projections(&mut self, chain: &Term, instances: &BTreeSet<GlobalId>) {
+        let (is_field, mut root) = match chain {
+            Term::Proj1(pair) => (true, &**pair),
+            other => (false, other),
+        };
+        let mut place = 0;
+        while let Term::Proj2(pair) = root {
+            (root, place) = (pair, place + 1);
+        }
+        let mut head = root;
+        loop {
+            head = match head {
+                Term::Ascript(term, _) => term,
+                Term::App(callee, argument) => {
+                    self.of(argument, instances);
+                    callee
+                }
+                _ => break,
+            };
+        }
+        match head {
+            Term::Const { id, .. } if instances.contains(id) => {
+                if is_field {
+                    self.parts.insert(Part::Field(*id, place));
+                } else {
+                    self.passed.insert((*id, place));
+                }
+            }
+            head => {
+                if is_field {
+                    self.places.insert(place);
+                } else {
+                    self.has_rest = true;
+                }
+                self.of(head, instances);
+            }
+        }
+    }
+}
+
+/// The fields of an instance's body, `λ a. … (f, (g, …))`. The last part is the end of the
+/// record and no field.
+fn instance_fields(mut body: &Term) -> Vec<&Term> {
+    while let Term::Lam(_, inner) = body {
+        body = inner;
+    }
+    let mut fields = Vec::new();
+    while let Term::Pair(field, rest) = body {
+        fields.push(&**field);
+        body = rest;
+    }
+    fields
 }
 
 impl<'a> Bodies<'a> {
-    fn new(env: &'a ElabEnv, names: &'a DeclaredNames) -> Self {
+    fn new(env: &'a ElabEnv, names: &'a DeclaredNames, instances: BTreeSet<GlobalId>) -> Self {
+        // Of another body it is not known what a field is, so all of it counts.
+        let is_pair = |id: &GlobalId| match env.env.lookup(*id) {
+            Some(Decl::Transparent { ty, body, .. }) => {
+                !instance_fields(body).is_empty() || is_proof(env, ty)
+            }
+            _ => false,
+        };
         Self {
             env,
             names,
+            instances: instances.into_iter().filter(is_pair).collect(),
             met: HashMap::new(),
         }
     }
@@ -458,38 +689,81 @@ impl<'a> Bodies<'a> {
     /// Every effect of a prelude's declaration that `export` leads to. An operation that
     /// a body builds itself has none in the source either (36 section 2.5).
     fn reached(&mut self, export: GlobalId) -> Labels {
-        let mut reached = Labels::new();
-        let mut seen = BTreeSet::from([export]);
-        let mut open = vec![export];
-        while let Some(id) = open.pop() {
-            let (env, names) = (self.env, self.names);
-            let (effects, named) = self.met.entry(id).or_insert_with(|| step(env, names, id));
-            reached.extend(effects.iter().cloned());
-            open.extend(named.iter().copied().filter(|id| seen.insert(*id)));
+        self.reached_from(Part::Whole(export))
+    }
+
+    fn reached_by_field(&mut self, instance: GlobalId, field: usize) -> Labels {
+        self.reached_from(match self.instances.contains(&instance) {
+            true => Part::Field(instance, field),
+            false => Part::Whole(instance),
+        })
+    }
+
+    fn reached_from(&mut self, start: Part) -> Labels {
+        let env = self.env;
+        let body = |id| match env.env.lookup(id) {
+            Some(Decl::Transparent { body, .. }) => instance_fields(body).len(),
+            _ => 0,
+        };
+        let mut all = Uses::default();
+        let mut seen = BTreeSet::from([start]);
+        let mut open = vec![start];
+        while !open.is_empty() {
+            while let Some(part) = open.pop() {
+                let uses = self.uses(part);
+                all.add(uses);
+                open.extend(uses.parts.iter().copied().filter(|part| seen.insert(*part)));
+            }
+            let passed = all.fields_of_passed(body).into_iter();
+            open.extend(passed.filter(|part| seen.insert(*part)));
         }
-        reached
+        all.effects
+    }
+
+    fn uses(&mut self, part: Part) -> &Uses {
+        let (env, names, instances) = (self.env, self.names, &self.instances);
+        self.met
+            .entry(part)
+            .or_insert_with(|| uses_of(env, names, instances, part))
     }
 }
 
-/// The effects of `id` if it is the prelude's and has any, or what its body names. A
-/// proof is never run.
-fn step(env: &ElabEnv, names: &DeclaredNames, id: GlobalId) -> (Labels, BTreeSet<GlobalId>) {
-    if names.symbol(id).is_ok_and(is_of_prelude) {
-        let row = env
-            .effect_rows_by_id
-            .get(&id)
-            .map(RowType::concrete_effects);
-        let effects = row.iter().flat_map(|row| row.effects().cloned());
-        let effects = effects.collect::<Labels>();
-        if !effects.is_empty() {
-            return (effects, BTreeSet::new());
-        }
-    }
-    let mut named = BTreeSet::new();
-    if let Some(Decl::Transparent { ty, body, .. }) = env.env.lookup(id) {
-        if !is_omega_classified(&env.env, &Context::new(), ty).unwrap_or(false) {
-            collect_term_constants(body, &mut named);
-        }
-    }
-    (Labels::new(), named)
+fn is_proof(env: &ElabEnv, ty: &Term) -> bool {
+    is_omega_classified(&env.env, &Context::new(), ty).unwrap_or(false)
 }
+
+/// The effects of a declaration of the prelude if it has any, or what the body has. A
+/// proof is never run.
+fn uses_of(
+    env: &ElabEnv,
+    names: &DeclaredNames,
+    instances: &BTreeSet<GlobalId>,
+    part: Part,
+) -> Uses {
+    let (Part::Whole(id) | Part::Field(id, _)) = part;
+    let mut uses = Uses::default();
+    if names.symbol(id).is_ok_and(is_of_prelude) {
+        let row = env.effect_rows_by_id.get(&id);
+        let row = row.map(RowType::concrete_effects);
+        uses.effects = row.iter().flat_map(|row| row.effects().cloned()).collect();
+        if !uses.effects.is_empty() {
+            return uses;
+        }
+    }
+    if let Some(Decl::Transparent { ty, body, .. }) = env.env.lookup(id) {
+        if !is_proof(env, ty) {
+            match part {
+                Part::Whole(_) => uses.of(body, instances),
+                Part::Field(_, field) => {
+                    if let Some(field) = instance_fields(body).get(field) {
+                        uses.of(field, instances);
+                    }
+                }
+            }
+        }
+    }
+    uses
+}
+
+#[cfg(test)]
+mod tests;

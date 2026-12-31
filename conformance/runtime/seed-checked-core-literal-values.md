@@ -42,7 +42,7 @@ runner for this seed; no CI, publication, or landing is claimed.
 
 - promise class: normative compatibility vector.
 - spec: §46 §§3.1, 3.2; §49 §§2, 3, 6.
-- given: construct two well-formed version-6 library companions with the
+- given: construct two well-formed version-7 library companions with the
   same provider package identity and export symbol. Each has complete valid
   `effects` entries for its exported declarations. Their checked packages
   differ only in the value of the `String` constant, `"one"` or `"three"`,

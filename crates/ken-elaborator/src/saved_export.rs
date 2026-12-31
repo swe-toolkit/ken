@@ -1525,6 +1525,11 @@ impl<'p> LibraryReader<'p> {
         Ok((file.root.clone(), root, assumptions))
     }
 
+    /// The declaration that a name of the files stands for.
+    pub(crate) fn id(&self, symbol: &StableSymbol) -> Option<GlobalId> {
+        self.0.known.id(symbol)
+    }
+
     /// What `assumption` states, with the names of the file in place of numbers.
     pub(crate) fn statement(&self, assumption: &Assumption) -> String {
         let mut text = format!("{:?}", assumption.ty);

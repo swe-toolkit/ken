@@ -10,12 +10,12 @@ Architect rulings: `evt_5c692qvnre7wb`, `evt_6tv2n9r6bnjnm`,
 
 Scope: §49 AC-1, the companion-pin, saved-export, archive-digest, trust, and
 new declaration-table refusals from §7.2, AC-3's trust lanes, and fixity and
-version cases below. The v6 transition and second-table `Float → Int`,
+version cases below. The v7 transition and second-table `Float → Int`,
 applied-pair, and function-field rows are covered by
 `seed-native-library-data-values.md` and
 `seed-native-library-generic-and-higher-order-exports.md`. These are Stage 2
 observations required by the Stage 1 contract. The companion is
-`KenNativeLibraryCompanion` version 6 with library profile
+`KenNativeLibraryCompanion` version 7 with library profile
 `ken-library-static-v1`; its declaration table has an `effects` entry for
 each export and reached declaration. Name scheme 2 and saved-export format
 v0 remain unchanged. These cases do not make §48 profile 1's executable
@@ -35,7 +35,7 @@ landing is claimed.
 
 - spec: §49 §§3, 4, 6, 7.1.
 - promise class: durable invariant.
-- given: L provides a valid version-6 companion using
+- given: L provides a valid version-7 companion using
   `ken-library-static-v1`, its complete declaration table, the listed
   saved-export files, and a Linux static archive for the same bound target
   ABI, exporting
@@ -74,7 +74,7 @@ Each refusal starts from a fresh fixture whose other §6 checks are valid.
 Expect refusal before linking in the class and step specified by §49 §7.2.
 The Float shape refusal is in `seed-native-library-data-values.md`. Do not pin
 an implementation-specific diagnostic code, message, or span. Unless a case
-changes them, v6 fixtures have a complete, valid declaration table; each
+changes them, v7 fixtures have a complete, valid declaration table; each
 mutation recomputes the companion hash and request pin.
 
 ### runtime/native-library/companion-pin-mismatch-refused
@@ -143,7 +143,7 @@ mutation recomputes the companion hash and request pin.
 
 - spec: §49 §§2.2, 6.
 - promise class: normative compatibility vector.
-- given: start from a valid v6 fixture with two `effects` entries whose
+- given: start from a valid v7 fixture with two `effects` entries whose
   canonical saved-symbol byte order differs from their displayed-name order.
   Compute the independent companion hash and pin for canonical order. For
   the refusal, exchange only the two entries, recompute the hash and pin,
@@ -157,7 +157,7 @@ mutation recomputes the companion hash and request pin.
 
 - spec: §49 §§2.2, 6.
 - promise class: durable invariant.
-- given: from one valid v6 fixture, make fresh variants with: an unknown
+- given: from one valid v7 fixture, make fresh variants with: an unknown
   declaration kind; one trailing octet in an otherwise valid `effects`
   content; a non-ascending list made by reversing two distinct valid effect
   labels; and a charged-position bit other than `u64be(0)` or `u64be(1)`.
@@ -171,7 +171,7 @@ mutation recomputes the companion hash and request pin.
 
 - spec: §49 §§2.3, 6, 7.2.
 - promise class: durable invariant.
-- given: start from a valid v6 companion with a public export `inc`, a
+- given: start from a valid v7 companion with a public export `inc`, a
   private type definition `Hidden = Int → Int` reached from a second-table
   export's checked type, and a private `Unused` helper in a saved-export
   closure but outside every export's declared-type reach. Make three fresh
@@ -188,7 +188,7 @@ mutation recomputes the companion hash and request pin.
 - spec: §49 §§2.2, 6, 7.2.
 - promise class: durable invariant.
 - given: use the `hello` fixture, where a private helper's body reaches
-  `Console`. Start with its valid v6 `effects` entry and matching pin. For
+  `Console`. Start with its valid v7 `effects` entry and matching pin. For
   the refusal, remove only `Console` from `hello`'s stated own row and
   recompute the companion hash and pin. Also test a `wide` fixture whose
   stated row is a strict superset of its reached effects.
@@ -203,7 +203,7 @@ mutation recomputes the companion hash and request pin.
 - promise class: durable invariant.
 - given: L defines `H (a : Type) (x : a) : Type` with constructor
   `MkH : a → H a x`, and exports a function whose checked type reaches
-  `H Int 0`. In the v6 declaration table, the `H` entry has a
+  `H Int 0`. In the v7 declaration table, the `H` entry has a
   two-position charged-position list. Compare the valid `[true, false]`
   vector and the `u64be(0)` all-charged encoding with a fresh fixture whose
   vector is `[false, false]`. Keep every other field valid and recompute the
@@ -219,7 +219,7 @@ mutation recomputes the companion hash and request pin.
 
 - spec: §49 §§2.2, 6.
 - promise class: durable invariant.
-- given: start from a valid v6 fixture reaching the two-parameter `H` and
+- given: start from a valid v7 fixture reaching the two-parameter `H` and
   a non-family export `inc`. In separate variants, give `H` a well-formed
   position list of length one instead of two, and give `inc` a well-formed
   position list instead of `u64be(0)`. Recompute each companion hash and
@@ -236,7 +236,7 @@ mutation recomputes the companion hash and request pin.
 
 - spec: §49 §§6, 7.3.
 - promise class: durable invariant.
-- given: C consumes the valid version-6 companion/archive pair from the
+- given: C consumes the valid version-7 companion/archive pair from the
   AC-1 fixture and emits its trust report.
 - expect: the report distinguishes:
   - checked package facts: C's consumer-re-admitted saved closure and its
@@ -255,9 +255,9 @@ mutation recomputes the companion hash and request pin.
 - evidence: specified by §49; Stage 2 behavior is not executed on this
   base.
 
-## Fixity in version-6 companions
+## Fixity in version-7 companions
 
-The companion version is 6 and the library profile is
+The companion version is 7 and the library profile is
 `ken-library-static-v1`. The native-name scheme is 2 and the saved-export
 format remains v0. These cases are contract expectations, not reports of
 conformance execution.
@@ -310,7 +310,7 @@ conformance execution.
   independent pin match; keep the other old-version fields valid.
 - expect: refuse at step 1 as an invalid companion/profile. Do not infer a
   default fixity or fall back to version 0.
-- why: version 0 has no export fixity slot and is not accepted by version 6.
+- why: version 0 has no export fixity slot and is not accepted by version 7.
 
 ### runtime/native-library/version-zero-companion-with-fixity-refused
 
@@ -327,18 +327,18 @@ conformance execution.
 
 - promise class: durable invariant.
 - spec: §49 §§2, 2.2, 6.
-- given: supply a version-6 companion with one export entry missing its
+- given: supply a version-7 companion with one export entry missing its
   required fixity. Recompute its envelope hash and request pin for the
   supplied fields; keep all other fields valid.
 - expect: refuse at step 1 as an invalid required field.
-- why: every version-6 export entry carries a fixity, including entries whose
+- why: every version-7 export entry carries a fixity, including entries whose
   source declaration uses the default.
 
 ### runtime/native-library/fixity-precedence-out-of-range-refused
 
 - promise class: durable invariant.
 - spec: §49 §§2.2, 6.
-- given: supply a version-6 companion with a numeric precedence of 10 in one
+- given: supply a version-7 companion with a numeric precedence of 10 in one
   export's fixity field. Recompute the companion hash and matching request
   pin; keep other fields valid.
 - expect: refuse at step 1 as an invalid field.
@@ -348,7 +348,7 @@ conformance execution.
 
 - promise class: durable invariant.
 - spec: §49 §§2.2, 6.
-- given: supply a version-6 companion whose export fixity word is `infixx`.
+- given: supply a version-7 companion whose export fixity word is `infixx`.
   Recompute the companion hash and matching request pin; keep other fields
   valid.
 - expect: refuse at step 1 as an invalid field.
@@ -358,7 +358,7 @@ conformance execution.
 
 - promise class: durable invariant.
 - spec: §49 §§2.2, 6.
-- given: start from an accepted version-6 companion and its matching pin.
+- given: start from an accepted version-7 companion and its matching pin.
   Change one valid export fixity, recompute the companion hash, but retain
   the old request pin. Keep the archive and saved exports unchanged.
 - expect: refuse at step 2 as a companion mismatch.
@@ -369,7 +369,7 @@ conformance execution.
 
 - promise class: durable invariant.
 - spec: §49 §§2.2, 6; §33 §6.
-- given: start from an accepted version-6 fixture with a library operator.
+- given: start from an accepted version-7 fixture with a library operator.
   Change its valid companion fixity, recompute the companion hash, and supply
   a matching new request pin. Keep the archive, saved exports, profile, and
   native name unchanged. Use a consumer expression whose result differs
@@ -391,8 +391,8 @@ grounded in ruling `evt_6tv2n9r6bnjnm` and exact text
 grounded in ruling `evt_34w5wz2d3cph6` and text
 `07905719c872c5770be5e39e0c7ea685baa2c1ab`. The applied-pair refinement is
 first-party, from ruling `evt_7ed7pfhr1dwc9` and exact text
-`9498fcf143a2f5134b51ab06efc2962692301097`. The v6 declaration-table
-addition is grounded in exact spec tip
-`52a2bb8ce7fe3db3b50908a4362a5ab073c38816` and ruling
-`evt_2v992m3g4ewy`. No external references, `local/refs`, or copyleft
-material were consulted.
+`9498fcf143a2f5134b51ab06efc2962692301097`. The current v7 contract is
+Chapter 49 at exact Spec tip
+`7d270be4e4bf0b9cd84631377d6381181a37fa6e`, with the earlier v6 update
+grounded in ruling `evt_2v992m3g4ewy`. No external references,
+`local/refs`, or copyleft material were consulted.
