@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-PERFORMED-CALL-TAKEN-AS-DATA
 title: "tee, tail and shuf are refused natively with the message that a call performs a HostIO computation where it is built, though each of the shapes in them builds alone"
-status: active
+status: merged
 owner: runtime
 size: M
 tier: T1

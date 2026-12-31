@@ -1,13 +1,13 @@
 ---
 id: LANG-NATIVE-DATA-THAT-HOLDS-A-FUNCTION
 title: "Ordinary code is refused natively: a recursive function that takes a data value with a function in it, although the same program with a record builds"
-status: active
+status: merged
 owner: foundation
 size: S
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-RECURSIVE-FUNCTION-ANSWERS-ITS-TYPE-PARAMETER]
-blocks: [LANG-NATIVE-FUNCTIONS-IN-A-LIST-MADE-AT-RUN-TIME]
+blocks: [LANG-NATIVE-FUNCTIONS-IN-A-LIST-MADE-AT-RUN-TIME, LANG-NATIVE-DATA-THAT-HOLDS-ITS-OWN-TYPE-AND-A-FUNCTION]
 github: null
 origin: "foundation-implementer 2026-12-31, evt_48w223jd6rvh0: `run` of the catalog's `Dfa` stays refused with its types filled in. Steward reduced and framed it the same day. L3."
 ---

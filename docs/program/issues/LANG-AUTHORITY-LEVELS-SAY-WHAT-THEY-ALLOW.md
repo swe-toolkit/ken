@@ -1,7 +1,7 @@
 ---
 id: LANG-AUTHORITY-LEVELS-SAY-WHAT-THEY-ALLOW
 title: "The levels of file authority are called ANone, APartial and AFull, which does not tell a reader that the second one means read only. They become NoAccess, ReadOnly and FullAccess"
-status: ready
+status: active
 owner: ergo
 size: M
 tier: T2
@@ -30,8 +30,8 @@ specification, the catalog, the examples or the tests.
   right but to execute.
 - **Uses on `3f5268cbf`:** `crates/` 19,594 in 1,005 files, `examples/` 5,191 in
   111, `conformance/` 289 in 36, `catalog/` 114 in 13, `spec/` 79 in 7,
-  `library/` 31 in 9, `docs/adr` 9 in 2. The two new names `NoAccess` and
-  `FullAccess` occur nowhere.
+  `library/` 31 in 9, `docs/adr` 9 in 2, `tooling/highlight-js/sample.ken`. The
+  two new names `NoAccess` and `FullAccess` occur nowhere.
 - **The compiler finds the names by text** in `prelude.rs`, `parser.rs`,
   `program_admission.rs`, `compiler_driver.rs` (all in `ken-elaborator`),
   `ken-cli/src/lib.rs` and `ken-interp/src/eval.rs`.

@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-UNREAD-CHILD-RESULT-HIDES-A-FAULT]
-blocks: [RT-NATIVE-CHILDREN-RESULTS-SHARED]
+blocks: [RT-NATIVE-CHILDREN-RESULTS-SHARED, LANG-NATIVE-OUTER-RESULT-INSIDE-A-MATCH-WITH-ITS-OWN]
 github: null
 origin: "Adversary, after UNION-79 (evt_mhjqzydazysy, 2026-12-31): a regression of LANG-NATIVE-UNREAD-CHILD-RESULT-HIDES-A-FAULT. Reproduced by the Steward the same day. L1."
 ---
