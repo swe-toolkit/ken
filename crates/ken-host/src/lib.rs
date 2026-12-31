@@ -3068,7 +3068,8 @@ mod tests {
         write_new(&created, b"one").expect("write");
         let file_handle = open_at(&root, &file, OpenRequest::ReadWrite).expect("reopen file");
         append(&file_handle, b"-two").expect("append");
-        assert_eq!(read(&file_handle).expect("read"), b"one-two");
+        let appended = open_at(&root, &file, OpenRequest::Read).expect("open the whole file");
+        assert_eq!(read(&appended).expect("read"), b"one-two");
         assert_eq!(metadata(&file_handle).expect("metadata").size, 7);
 
         let renamed = PathComponent::new(b"renamed").expect("renamed");
