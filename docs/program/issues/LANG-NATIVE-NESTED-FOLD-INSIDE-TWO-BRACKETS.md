@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-NESTED-FOLD-INSIDE-TWO-BRACKETS
 title: "A fold over a tree with a list of children is refused natively inside two nested buffers"
-status: active
+status: merged
 owner: verify
 size: S
 tier: T1

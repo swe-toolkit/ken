@@ -6,7 +6,7 @@ owner: language
 size: S
 tier: T1
 gate: architect
-depends_on: [LANG-NATIVE-BIND-MATCH-ON-LISTED-CHILDREN, RT-NATIVE-FOLD-OVER-A-RUNTIME-TREE]
+depends_on: [LANG-NATIVE-BIND-MATCH-ON-LISTED-CHILDREN, RT-NATIVE-FOLD-OVER-A-RUNTIME-TREE, RT-NATIVE-RECURSIVE-RESULT-SHARED]
 blocks: []
 github: null
 origin: "research evt_5z1yydbampbwj, found beside RT-NATIVE-PLANNER-COUNTS-CONTAINER-RESULTS; reproduced by the Steward 2026-12-26."
@@ -49,14 +49,16 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   effect at each node, and `w9`, a node with a list of lists
   (`/workspaces/ken/tmp/language-tree/`), for 0 to 5 arguments and in the order of
   their effects.
-- **AC-1b.** `b1`, `b2` and `b3` in `/workspaces/ken/.scratch/arch-tree/`, where the
-  function is called again on another child inside the match on the list, equal
-  `ken run`. `b1` has the shape that gave a wrong number before
+- **AC-1b (controls; `RT-NATIVE-RECURSIVE-RESULT-SHARED` builds them).** `b1`, `b2`
+  and `b3` in `/workspaces/ken/.scratch/arch-tree/`, where the function is
+  called again on another child inside the match on the list, equal `ken run`.
+  `b1` has the shape that gave a wrong number before
   `RT-NATIVE-FOLD-OVER-A-RUNTIME-TREE`, so this package may not land before it
   (`evt_x94t23meqccb`).
 - **AC-1c.** `two_nested` in `/workspaces/ken/.scratch/arch-tree/v/`, where a match
   on a second list, inside an arm of the match on the first, reads the first list's
-  result for the rest, equals `ken run` for 0 to 3 arguments (`evt_365jkxhq8f21a`).
+  result for the rest, equals `ken run` for 0 to 3 arguments (`evt_365jkxhq8f21a`);
+  it is a control like `pn_opaque`, for the same reason as in AC-1b.
   `pn_opaque.ken` in `/workspaces/ken/tmp/keptarg/p/` has the shape of `b1` without a
   host operation, and equals `ken run` too. `w_two_nested`, `w_two_option` and
   `k_r_two_kids` in `/workspaces/ken/tmp/stw-loopfold.1mqK/` equal `ken run` for 0 to

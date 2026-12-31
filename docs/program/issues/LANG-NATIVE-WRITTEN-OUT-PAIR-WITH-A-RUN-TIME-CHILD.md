@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-WRITTEN-OUT-PAIR-WITH-A-RUN-TIME-CHILD
 title: "Ordinary code is refused natively: a fold reads both results of a pair that is written out, and one of its children is known only at run time"
-status: active
+status: merged
 owner: foundation
 size: S
 tier: T1

@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-BRACKET-BODY-LEFT-NESTED-BRANCH
 title: "native-build refuses a loop whose bracket body branches in the inner of two left-nested binds (N0003, a claim runs without its return clause)"
-status: ready
+status: merged
 owner: language
 size: M
 tier: T1

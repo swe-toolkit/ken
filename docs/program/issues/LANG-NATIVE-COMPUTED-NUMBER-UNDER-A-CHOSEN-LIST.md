@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-COMPUTED-NUMBER-UNDER-A-CHOSEN-LIST
 title: "A native build refuses a fold over a node whose list of containers is chosen while the program runs, when a leaf in it holds a computed number"
-status: active
+status: merged
 owner: foundation
 size: S
 tier: T1
