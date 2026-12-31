@@ -1,14 +1,15 @@
 # Native-library classes and instances — seed cases
 
 Format: `../README.md`.
-Spec: Chapter 49 §§2.2, 2.3, 4.1, 6, and 7.2 at exact Spec tip
-`0d694832bba80f374105b2314039f87c69a07137`; Chapter 33 §§3.2, 4,
-5.3, 5.5.1; Chapter 39 §6.7.
+Spec: Chapter 49 §§2.2, 2.3, 4.1, 6, and 7.2 at exact Spec tips
+`0d694832bba80f374105b2314039f87c69a07137` and
+`f5d29bc80407511ee1b74538cad2bf8b60ea3281`; Chapter 33 §§3.2, 4, 5.3,
+5.5.1; Chapter 39 §6.7.
 Architect rulings: `evt_79p35a9mm2x6c`, `evt_1bfc07wey9bva`,
-`evt_4ek9yjhjecebv`, and `evt_6xhteqpycaadv`.
-Spec-author handoffs: `evt_ajxrvy3dktd9`, `evt_6s3j05xbnjnza`, and
-`evt_5ek9fgts7nbac`.
-Spec-leader handoff: `evt_7c8za35gncbb9`.
+`evt_4ek9yjhjecebv`, `evt_6xhteqpycaadv`, and `evt_2myjzknj7604h`.
+Spec-author handoffs: `evt_ajxrvy3dktd9`, `evt_6s3j05xbnjnza`,
+`evt_5ek9fgts7nbac`, and `evt_5df8pd0a4k2jb`.
+Spec-leader handoffs: `evt_7c8za35gncbb9` and `evt_d0kc5bbve86k`.
 
 These are authored acceptance expectations, not execution evidence. The
 live companion version is 7; version refusal is in
@@ -17,8 +18,8 @@ entry populations and matching hashes and request pins. The rows tagged
 `(gated: LANG-NATIVE-LIBRARY-INSTANCES)` depend on automatic export of a
 library's own instances. Other rows are complete in package A.
 
-First-party provenance is the exact Spec tip and the cited rulings and
-handoff. No external references, `local/refs`, or copyleft material were
+First-party provenance is the exact Spec tips and the cited rulings and
+handoffs. No external references, `local/refs`, or copyleft material were
 consulted. No tests, builds, official conformance-runner result, CI, or
 landing is claimed.
 
@@ -314,6 +315,42 @@ landing is claimed.
 - why: Passing on the rest of an unknown dictionary requires following
   every remaining field of the listed instance.
 
+### runtime/native-library/pair-constant-effectful-field-is-not-pure
+
+- promise class: discriminating.
+- spec: §49 §§6, 7.2.
+- given: Use class `Acts a` with `go` a `proc` field carrying
+  `[Console]` and a pure `size` field. Its `Acts Bool` instance has
+  `go = say` and `size = 7`; its field rows are `[Console]` and empty.
+  L defines the constant
+  `both : (k : Int) × Acts Bool = (1, Acts_instance_Bool)` and exports
+  `sly` with source form
+  `pub fn sly (n : Int) : HostIO AFull (Result IOError Unit) =` and body
+  `(both.2).go n`. Its own row omits `Console`. Keep all other v7
+  entries, hashes, and pins valid.
+- expect: The producer refuses `sly` at step 4, naming the reached
+  `Console` effect (E0092). No companion is written.
+- controls: An otherwise identical same-call fixture with `Console`
+  stated in the export's own row is admitted. Keep the class, instance,
+  and constant pair fixed.
+- why: The read through a constant pair reaches `go`, not the field
+  suggested by counting projections from the pair's root.
+
+### runtime/native-library/pair-constant-pure-field-remains-admitted
+
+- promise class: durable invariant.
+- spec: §49 §6.
+- given: Keep the same `Acts Bool` instance and constant `both`. Export a
+  pure function whose body is `(both.2).size`; its own row is empty, and
+  the instance's `go` and `size` rows are `[Console]` and empty,
+  respectively. Keep the remaining v7 entries, hashes, and pins valid.
+- expect: The producer admits the export, and the library consumer
+  returns `7`, matching the source build.
+- controls: Keep the pair and instance fixed; select `size` rather than
+  `go`. The `Console`-effectful field is not reached by this read.
+- why: A known-length pair read follows the pure field actually selected
+  and does not conservatively count the effectful field.
+
 ## Module and source boundaries
 
 ### runtime/native-library/root-file-orphan-check-is-order-independent
@@ -562,6 +599,10 @@ unrelated admission or source check to fail.
   and same-spelled negative controls must fail.
 - `big-effect-walk-passes-unknown-rest`: ignore the rest of the unknown
   dictionary; the `Console` reach assertion must fail.
+- `pair-constant-effectful-field-is-not-pure`: count the field from the
+  pair root; the missing-`Console` refusal must fail.
+- `pair-constant-pure-field-remains-admitted`: follow the wrong field for
+  a known-length pair read; the pure admission must fail.
 - `transitive-instance-reaches-fixed-point` (gated:
   `LANG-NATIVE-LIBRARY-INSTANCES`): select instances only once; the
   `Inner Bool` reach fails.
@@ -583,11 +624,10 @@ unrelated admission or source check to fail.
 
 ## Provenance and evidence boundary
 
-The seed is grounded in Chapter 49 at exact Spec tip
-`0d694832bba80f374105b2314039f87c69a07137`, Architect rulings
-`evt_79p35a9mm2x6c`, `evt_1bfc07wey9bva`, `evt_4ek9yjhjecebv`, and
-`evt_6xhteqpycaadv`, and the first-party Spec-author and Spec-leader handoffs
-cited above. The conformance cases are authored expectations; no tests,
-builds, reference
-implementations, CI, or landing are claimed. No external references or
-`local/refs` were consulted.
+The seed is grounded in the exact Spec tips
+`0d694832bba80f374105b2314039f87c69a07137` and
+`f5d29bc80407511ee1b74538cad2bf8b60ea3281`, the Architect rulings, and the
+first-party Spec-author and Spec-leader handoffs cited above. The conformance
+cases are authored expectations; no tests, builds, reference implementations,
+CI, or landing are claimed. No external references or `local/refs` were
+consulted.
