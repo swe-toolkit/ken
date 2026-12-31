@@ -6,7 +6,7 @@ owner: verify
 size: M
 tier: T1
 gate: architect
-depends_on: [CI-EVEN-SHARDS-AND-EARLY-TAIL]
+depends_on: [CI-EVEN-SHARDS-AND-EARLY-TAIL, RT-NATIVE-BUILD-LOADS-SAVED-MODULES]
 blocks: []
 github: null
 origin: "Operator 2026-12-30: \"concur with recs on CI changes for the use of libraries\", to the Steward's proposal of the same day. L1b."

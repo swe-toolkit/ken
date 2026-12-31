@@ -1,7 +1,7 @@
 ---
 id: RT-FS-ABSOLUTE-PATHS
 title: "A program that declares the whole file system opens an absolute path, a relative one from the folder it was started in, and a link with an absolute text"
-status: active
+status: merged
 owner: runtime
 size: M
 tier: T1

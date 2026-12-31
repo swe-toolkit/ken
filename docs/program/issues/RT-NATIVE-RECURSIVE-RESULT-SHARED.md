@@ -2,7 +2,7 @@
 id: RT-NATIVE-RECURSIVE-RESULT-SHARED
 title: "A recursive result used twice in a match arm runs once per use in a native build, so the work doubles at every level. Bind it once at the start of the arm's method"
 status: ready
-owner: language
+owner: runtime
 size: S
 tier: T1
 gate: architect
@@ -38,6 +38,9 @@ many times the arm uses it.
   `/workspaces/ken/tmp/adversary-scratch/recursive-result-as-an-argument/` calls a
   function at the top level twice, each time with the recursive result. It does not
   end with the compilers of UNION-57 and UNION-58 (`evt_3er0s24nvkvh1`).
+- **Still so with the compiler of UNION-71** (Steward, 2026-12-31): both programs
+  ran natively for more than 14 s of processor time without an end, and `ken run`
+  answers `i_let.ken` with exit 112.
 - **Not tested:** the likely repair, one binding at the start of the method.
 - A value that is a function or a host computation is outside this package;
   `LANG-NATIVE-ARGUMENT-EVALUATED-ONCE` covers copied arguments in general.

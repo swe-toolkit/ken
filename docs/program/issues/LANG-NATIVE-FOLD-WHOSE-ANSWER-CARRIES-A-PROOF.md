@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-FOLD-WHOSE-ANSWER-CARRIES-A-PROOF
 title: "Ordinary code is refused natively: a fold over children in a list reads the value out of a child's result, and the result carries a proof"
-status: ready
+status: active
 owner: foundation
 size: S
 tier: T1
@@ -59,11 +59,12 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 - **AC-0 (Architect), before code.** Which type the seed states for such a read, and
   whether the guard falls or is narrowed.
 - **AC-1.** The five refused programs build and equal `ken run`. So do the `Char`
-  fold of the landed row, `proof_only` of the Architect (`p/proof_only.ken`), and an
-  answer with a proof inside a proof, `((x : Int) × P x) × Q`.
+  fold of the landed row, and an answer with a proof inside a proof,
+  `((x : Int) × P x) × Q`.
 - **AC-2.** Where the proof stands first or in the middle, the read takes the right
   field: a row for `(p : P) × Int` if the checker accepts such an answer.
-- **AC-3.** The four programs that build keep their objects.
+- **AC-3.** The four programs that build keep their objects. So does `proof_only` of
+  the Architect: it builds with the compiler of 2026-12-31 and equals `ken run`.
 - **Mutation.** The guard back as it is: AC-1 is red. The seed with the wrong type: a
   named row is red. CI is green.
 

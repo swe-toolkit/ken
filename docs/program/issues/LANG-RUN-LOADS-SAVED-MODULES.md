@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [LANG-CHECK-LOADS-SAVED-MODULES]
-blocks: []
+blocks: [RT-NATIVE-BUILD-LOADS-SAVED-MODULES]
 github: null
 origin: "Operator 2026-12-23 (saved checked modules). Third of three landings, by the ruling evt_5grgxa0m0t45a. Steward-framed 2026-12-28."
 ---
