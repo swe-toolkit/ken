@@ -579,6 +579,102 @@ pub fn sly (n : Int) : HostIO AFull (Result IOError Unit) = (alias).go n
     has(&error, &["E0092", reason]);
 }
 
+/// LANG-NATIVE-LIBRARY-EFFECT-CHECK-MISSES-A-DICTIONARY-IN-A-PAIR. The instance stands
+/// behind other values in a pair, so its first field has a later place there: as a constant,
+/// as an argument, behind two and three values, and in a pair that a function makes, which
+/// can be one of the program.
+#[test]
+fn an_instance_behind_other_values_does_not_hide_what_it_does() {
+    let io = "HostIO AFull (Result IOError Unit)";
+    let refused = |declarations: &str| {
+        let library = format!("{ACTS}{}", declarations.replace("IO", io));
+        let built = Library::attempt(&Folder::new(&[]), "J", &library, &["sly"], &[]);
+        let error = String::from_utf8(built.stderr).unwrap();
+        assert_eq!(built.status.code(), Some(1), "{declarations}: {error}");
+        let reason = "library export sly: its body reaches the effect Console, which its row \
+                      does not state";
+        has(&error, &["E0092", reason]);
+    };
+    for declarations in [
+        "const both : (k : Int) × Acts Bool = (1, Acts_instance_Bool)
+pub fn sly (n : Int) : IO = (both.2).go n
+",
+        "fn run (p : (k : Int) × Acts Bool) (n : Int) : IO = (p.2).go n
+pub fn sly (n : Int) : IO = run (1, Acts_instance_Bool) n
+",
+        "const both : (j : Int) × ((k : Int) × Acts Bool) = (0, (1, Acts_instance_Bool))
+pub fn sly (n : Int) : IO = ((both.2).2).go n
+",
+        "fn run (p : (i : Int) × ((j : Int) × ((k : Int) × Acts Bool))) (n : Int) : IO =
+  (((p.2).2).2).go n
+pub fn sly (n : Int) : IO = run (0, (1, (2, Acts_instance_Bool))) n
+",
+        "fn pair (d : Acts Bool) : (k : Int) × Acts Bool = (1, d)
+pub fn sly (n : Int) : IO = ((pair Acts_instance_Bool).2).go n
+",
+        "pub fn sly (h : Acts Bool → (k : Int) × Acts Bool) (n : Int) : IO =
+  ((h Acts_instance_Bool).2).go n
+",
+    ] {
+        refused(declarations);
+    }
+}
+
+/// The honest library beside it builds, and a program that has its companion without the
+/// effect is refused.
+#[test]
+fn an_instance_behind_another_value_acts_with_its_effect_stated() {
+    let library = format!(
+        "{ACTS}const both : (k : Int) × Acts Bool = (1, Acts_instance_Bool)
+pub proc sly (n : Int) : HostIO AFull (Result IOError Unit) visits [Console] = (both.2).go n
+"
+    );
+    let program = "import J (sly)
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode visits [Console] =
+  host_bind AFull (Result IOError Unit) ExitCode (sly (1 : Int))
+    (λ_. host_pure AFull ExitCode ExitCode.Success)
+";
+    let rows: &[(&[&str], &str)] = &[(&[], "say\n")];
+    let (_, mut built) = both_answer(&[("J", &library, &["sly"])], &[], program, rows);
+    let library = &mut built[0];
+    let mut companion = library.companion();
+    // No own effect, none in a type, and no data type.
+    entry(&mut companion, "effects", "sly").content = [0u64; 3].map(u64::to_be_bytes).concat();
+    library.rewrite(&companion);
+    let error = refusal(&Folder::new(&[]), program, &[library.pinned()]);
+    let reason = "its body reaches the effect Console, which its row does not state";
+    has(&error, &["E0093", reason]);
+}
+
+/// A pure export reads the number of an instance that also acts: behind another value, as a
+/// constant and as an argument; and where the number comes first, beside the read of a
+/// class with one field, which no instance of two fields can be.
+#[test]
+fn a_pure_field_of_an_instance_behind_another_value_is_read_without_an_effect() {
+    let library = format!(
+        "{ACTS}const both : (k : Int) × Acts Bool = (1, Acts_instance_Bool)
+fn of_pair (p : (k : Int) × Acts Bool) : Int = (p.2).size
+class Later a {{ size : Int ; proc go : Int →[Console] HostIO AFull (Result IOError Unit) }}
+instance Later Bool {{ size = 100 ; go = say }}
+class Tag a {{ tag : a → Int }}
+instance Tag Int {{ tag = λn. n }}
+fn later (a : Type) (d : Later a) : Int = d.size
+fn tagged (a : Type) (t : Tag a) (x : a) : Int = t.tag x
+pub fn constant (n : Int) : Int = add_int n ((both.2).size)
+pub fn argument (n : Int) : Int = add_int n (of_pair (1, Acts_instance_Bool))
+pub fn beside (n : Int) : Int =
+  add_int (later Bool Later_instance_Bool) (tagged Int Tag_instance_Int n)
+"
+    );
+    let exports = ["constant", "argument", "beside"];
+    let program = "import J (constant, argument, beside)
+fn answer (n : Int) : Int = add_int (beside n) (add_int (constant n) (argument n))
+";
+    let rows: &[(&[&str], &str)] = &[(&["3", "8"], "123\n138\n")];
+    both_answer(&[("J", &library, &exports)], &[], program, rows);
+}
+
 const ASSUMES: &str = "pub class Even a { half : a → Int ; same : (x : a) → Equal a x x }
 pub axiom trusted : (x : Int) → Equal Int x x
 pub theorem reused : (x : Int) → Equal Int x x = trusted

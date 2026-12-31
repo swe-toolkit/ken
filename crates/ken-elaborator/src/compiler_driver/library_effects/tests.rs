@@ -3,75 +3,199 @@
 
 use super::*;
 
-/// Of `f : _`, an instance `I` of three fields and an instance `J`.
-const F: GlobalId = GlobalId(1);
-const I: GlobalId = GlobalId(2);
-const J: GlobalId = GlobalId(3);
+/// A class of three fields with two instances, and the types that the terms need.
+struct Fixture {
+    env: ElabEnv,
+    /// The instances.
+    i: GlobalId,
+    j: GlobalId,
+    /// The type of `i`, that of `i` without its first field, and that of a field.
+    whole: Term,
+    rest: Term,
+    int: Term,
+}
 
 fn constant(id: GlobalId) -> Term {
     Term::const_(id, Vec::new())
 }
 
-fn uses(term: &Term) -> Uses {
-    let mut uses = Uses::default();
-    uses.of(term, &BTreeSet::from([I, J]));
-    uses
+/// The second field of `value`.
+fn second(value: Term) -> Term {
+    Term::proj1(Term::proj2(value))
 }
 
-fn fields(uses: &Uses) -> Vec<Part> {
-    uses.fields_of_passed(|_| 3)
+impl Fixture {
+    fn new() -> Self {
+        let source = "class Three a { one : Int ; two : Int ; three : Int }
+instance Three Bool { one = 1 ; two = 2 ; three = 3 }
+instance Three Int { one = 1 ; two = 2 ; three = 3 }";
+        let mut env = ElabEnv::new().unwrap();
+        env.elaborate_file_v1(source).unwrap();
+        let [i, j] = ["Bool", "Int"].map(|ty| env.globals[&format!("Three_instance_{ty}")]);
+        let (_, whole) = env.env.const_type(i).unwrap();
+        let Term::Sigma(int, rest) = whnf(&env.env, &Context::new(), &whole) else {
+            unreachable!()
+        };
+        let rest = ken_kernel::subst::subst0(&rest, &Term::proj1(constant(i)));
+        Self {
+            env,
+            i,
+            j,
+            whole,
+            rest,
+            int: *int,
+        }
+    }
+
+    fn uses(&self, term: &Term) -> Uses {
+        let mut uses = Uses::default();
+        let mut here = Here {
+            env: &self.env.env,
+            end: self.env.class_env.record_nil_id,
+            instances: &BTreeSet::from([self.i, self.j]),
+            context: Context::new(),
+        };
+        uses.of(term, &mut here);
+        assert!(here.context.is_empty(), "each binder is left again");
+        uses
+    }
+
+    /// The fields that count of `i`, passed on whole beside what `term` reads.
+    fn counted(&self, term: &Term) -> Vec<usize> {
+        let mut uses = self.uses(&constant(self.i));
+        uses.add(&self.uses(term));
+        self.fields(&uses)
+    }
+
+    fn fields(&self, uses: &Uses) -> Vec<usize> {
+        let fields = uses.fields_of_passed(|_| 3).into_iter();
+        fields
+            .map(|part| match part {
+                Part::Field(id, field) if id == self.i => field,
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    }
+
+    /// `λ (p : (_ : Int) × .. × end). body`, with `values` values in front of `end`.
+    fn behind(&self, values: usize, end: &Term, body: Term) -> Term {
+        let int = || self.int.clone();
+        let ty = (0..values).fold(end.clone(), |ty, _| {
+            Term::sigma(int(), ken_kernel::subst::weaken(&ty, 1))
+        });
+        Term::lam(ty, body)
+    }
 }
 
 /// Promise class: durable invariant. A field that is read from the instance itself counts
 /// alone, through an ascription and through the arguments of an instance.
 #[test]
 fn a_field_of_a_known_instance_counts_alone() {
-    let second = Term::proj1(Term::proj2(constant(I)));
-    let read = uses(&second);
-    assert_eq!(read.parts, BTreeSet::from([Part::Field(I, 1)]));
-    assert!(read.passed.is_empty() && read.places.is_empty() && !read.has_rest);
+    let fixture = Fixture::new();
+    let (i, j) = (fixture.i, fixture.j);
+    let read = fixture.uses(&second(constant(i)));
+    assert_eq!(read.parts, BTreeSet::from([Part::Field(i, 1)]));
+    assert!(read.passed.is_empty() && read.reads.is_empty() && !read.has_rest);
 
-    let written = Term::Ascript(Box::new(constant(I)), Box::new(constant(F)));
-    let given = Term::app(written, constant(J));
-    let read = uses(&Term::proj1(given));
-    assert_eq!(read.parts, BTreeSet::from([Part::Field(I, 0)]));
-    assert_eq!(read.passed, BTreeSet::from([(J, 0)]));
+    let written = Term::Ascript(Box::new(constant(i)), Box::new(fixture.whole.clone()));
+    let given = Term::app(written, constant(j));
+    let read = fixture.uses(&Term::proj1(given));
+    assert_eq!(read.parts, BTreeSet::from([Part::Field(i, 0)]));
+    assert_eq!(read.passed, BTreeSet::from([(j, 0)]));
 }
 
 /// Promise class: durable invariant. Of an instance that is passed on, the places count
 /// that are read of anything else, moved by the fields that it was passed on without.
 #[test]
 fn a_passed_instance_counts_by_the_places_that_are_read() {
-    let place = |term| Term::proj1(Term::proj2(term));
-    let whole = uses(&Term::app(
-        Term::lam(constant(F), place(Term::var(0))),
-        constant(I),
-    ));
-    assert_eq!(whole.passed, BTreeSet::from([(I, 0)]));
-    assert_eq!(fields(&whole), [Part::Field(I, 1)]);
+    let fixture = Fixture::new();
+    let i = fixture.i;
+    let given = |ty: &Term, value: Term| {
+        fixture.uses(&Term::app(
+            Term::lam(ty.clone(), second(Term::var(0))),
+            value,
+        ))
+    };
+    let whole = given(&fixture.whole, constant(i));
+    assert_eq!(whole.passed, BTreeSet::from([(i, 0)]));
+    assert_eq!(fixture.fields(&whole), [1]);
 
-    let rest = Term::proj2(constant(I));
-    let rest = uses(&Term::app(
-        Term::lam(constant(F), place(Term::var(0))),
-        rest,
-    ));
-    assert_eq!(rest.passed, BTreeSet::from([(I, 1)]));
-    assert_eq!(fields(&rest), [Part::Field(I, 2)]);
+    let rest = given(&fixture.rest, Term::proj2(constant(i)));
+    assert_eq!(rest.passed, BTreeSet::from([(i, 1)]));
+    assert_eq!(fixture.fields(&rest), [2]);
+}
+
+/// Promise class: durable invariant. An instance can stand behind other values in one chain
+/// of pairs. The length of the chain says how many there are, so the read of a later place
+/// is that of an earlier field. A chain that is shorter than the instance does not hold it.
+#[test]
+fn a_passed_instance_counts_behind_other_values() {
+    let fixture = Fixture::new();
+    let whole = &fixture.whole;
+    let place = |place: usize| {
+        let rest = (0..place).fold(Term::var(0), |value, _| Term::proj2(value));
+        Term::proj1(rest)
+    };
+    for (values, read, counted) in [
+        (1, 1, vec![0]),
+        (1, 2, vec![1]),
+        (1, 0, vec![]),
+        (2, 2, vec![0]),
+        (3, 5, vec![2]),
+    ] {
+        let term = fixture.behind(values, whole, place(read));
+        assert_eq!(fixture.counted(&term), counted, "{values}, {read}");
+    }
+    let short = Term::lam(fixture.rest.clone(), place(1));
+    assert_eq!(fixture.counted(&short), [0; 0]);
+
+    // The same if the source writes a type between two projections.
+    let ty = ken_kernel::subst::weaken(whole, 1);
+    let written = Term::Ascript(Box::new(Term::proj2(Term::var(0))), Box::new(ty));
+    let term = fixture.behind(1, whole, second(written));
+    assert_eq!(fixture.counted(&term), [1]);
+    assert!(!fixture.uses(&term).has_rest);
+
+    // And if the value has a name, or stands under another binder.
+    let named = Term::Let {
+        ty: Box::new(ken_kernel::subst::weaken(whole, 1)),
+        val: Box::new(Term::proj2(Term::var(0))),
+        body: Box::new(Term::lam(fixture.int.clone(), second(Term::var(1)))),
+    };
+    let named = fixture.uses(&fixture.behind(1, whole, named));
+    let length = Some(3);
+    assert_eq!(named.reads, BTreeSet::from([Read { place: 1, length }]));
+}
+
+/// Promise class: durable invariant. If the type of a chain does not end as that of a record,
+/// any number of the values before the place can stand in front of the instance.
+#[test]
+fn a_read_of_a_chain_without_a_known_end_counts_every_field_up_to_it() {
+    let fixture = Fixture::new();
+    let ty = fixture.behind(2, &Term::var(0), second(Term::var(0)));
+    let term = Term::lam(Term::Type(ken_kernel::Level::Zero), ty);
+    let reads = fixture.uses(&term).reads;
+    let read = Read {
+        place: 1,
+        length: None,
+    };
+    assert_eq!(reads, BTreeSet::from([read]));
+    assert_eq!(fixture.counted(&term), [0, 1]);
 }
 
 /// Promise class: durable invariant. If the rest of an unknown pair is passed on, the
 /// places say nothing, and all fields of a passed instance count.
 #[test]
 fn the_rest_of_an_unknown_pair_makes_every_field_count() {
-    let first = Term::proj1(Term::var(0));
-    let given_rest = Term::app(constant(F), Term::proj2(Term::var(0)));
-    let mut read = uses(&constant(I));
-    read.add(&uses(&first));
-    assert_eq!(fields(&read), [Part::Field(I, 0)]);
-    read.add(&uses(&given_rest));
+    let fixture = Fixture::new();
+    let of_an_unknown = |body| fixture.uses(&Term::lam(fixture.whole.clone(), body));
+    let given_rest = Term::app(constant(fixture.i), Term::proj2(Term::var(0)));
+    let mut read = fixture.uses(&constant(fixture.i));
+    read.add(&of_an_unknown(Term::proj1(Term::var(0))));
+    assert_eq!(fixture.fields(&read), [0]);
+    read.add(&of_an_unknown(given_rest));
     assert!(read.has_rest);
-    let all = [0, 1, 2].map(|field| Part::Field(I, field));
-    assert_eq!(fields(&read), all);
+    assert_eq!(fixture.fields(&read), [0, 1, 2]);
 }
 
 /// Promise class: durable invariant. A body whose pairs do not go on to the end of the record

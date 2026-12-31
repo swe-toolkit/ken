@@ -18,7 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use ken_kernel::{whnf, Context, Decl, GlobalId, InductiveDecl, Term};
+use ken_kernel::{infer, whnf, Context, Decl, GlobalEnv, GlobalId, InductiveDecl, Term};
 
 use super::library_classes::{
     library_classes, stated_instances, Contained, DeclaredClass, DeclaredInstance,
@@ -510,7 +510,7 @@ fn charged_positions(family: &InductiveDecl) -> Vec<bool> {
 /// An instance is a pair of its fields, and a function that is given one can run any of
 /// them. A body that has an instance performs what the fields do that somebody reads. So
 /// a field counts if a body reads it from that very instance, or if the instance is
-/// passed on and the same place of any other pair is read somewhere on the way.
+/// passed on and somewhere on the way something is read that can be this field.
 struct Bodies<'a> {
     env: &'a ElabEnv,
     names: &'a DeclaredNames,
@@ -534,11 +534,35 @@ struct Uses {
     parts: BTreeSet<Part>,
     /// The instances that are passed on, each without so many of its first fields.
     passed: BTreeSet<(GlobalId, usize)>,
-    /// The places that are read of what is not known to be an instance.
-    places: BTreeSet<usize>,
+    /// What is read of a value that is not known to be an instance.
+    reads: BTreeSet<Read>,
     /// Whether a pair that is not known to be an instance is passed on without its first
     /// field. The places of what is read of it then mean others.
     has_rest: bool,
+}
+
+/// The place, from 0, that is read of a chain of pairs. An instance can stand behind other
+/// values in that chain, and its fields then have later places.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Read {
+    place: usize,
+    /// The length of the chain, if its type says that it ends as a record does. Values of
+    /// one type have one length, so this says where in it an instance stands.
+    length: Option<usize>,
+}
+
+impl Read {
+    /// Whether this can read, of an instance with `left` fields left, the one that has
+    /// `before` of these before it.
+    fn can_be(self, left: usize, before: usize) -> bool {
+        match self.length {
+            Some(length) => {
+                let in_front = length.checked_sub(left);
+                in_front.is_some_and(|in_front| self.place == in_front + before)
+            }
+            None => before <= self.place,
+        }
+    }
 }
 
 impl Uses {
@@ -546,16 +570,19 @@ impl Uses {
         self.effects.extend(other.effects.iter().cloned());
         self.parts.extend(&other.parts);
         self.passed.extend(&other.passed);
-        self.places.extend(&other.places);
+        self.reads.extend(&other.reads);
         self.has_rest |= other.has_rest;
     }
 
     /// The fields of the passed instances that count. `fields` is how many each has.
     fn fields_of_passed(&self, fields: impl Fn(GlobalId) -> usize) -> Vec<Part> {
         let passed = self.passed.iter().flat_map(|(id, from)| {
-            let counts =
-                move |field: &usize| self.has_rest || self.places.contains(&(field - from));
-            (*from..fields(*id))
+            let count = fields(*id);
+            let counts = move |field: &usize| {
+                let mut reads = self.reads.iter();
+                self.has_rest || reads.any(|read| read.can_be(count - from, field - from))
+            };
+            (*from..count)
                 .filter(counts)
                 .map(|field| Part::Field(*id, field))
         });
@@ -563,15 +590,15 @@ impl Uses {
     }
 
     /// What `term` computes. A type in it is not run.
-    fn of(&mut self, term: &Term, instances: &BTreeSet<GlobalId>) {
+    fn of(&mut self, term: &Term, here: &mut Here<'_>) {
         match term {
-            Term::Const { id, .. } if instances.contains(id) => {
+            Term::Const { id, .. } if here.instances.contains(id) => {
                 self.passed.insert((*id, 0));
             }
             Term::Const { id, .. } => {
                 self.parts.insert(Part::Whole(*id));
             }
-            Term::Proj1(_) | Term::Proj2(_) => self.of_projections(term, instances),
+            Term::Proj1(_) | Term::Proj2(_) => self.of_projections(term, here),
             Term::Var(_)
             | Term::Type(_)
             | Term::Omega(_)
@@ -584,44 +611,44 @@ impl Uses {
             | Term::QuotClass(_)
             | Term::IndFormer { .. }
             | Term::Constructor { .. } => {}
-            Term::Lam(_, value)
-            | Term::Trunc(value)
+            Term::Lam(domain, body) => here.under(domain, None, |here| self.of(body, here)),
+            Term::Let { ty, val, body } => {
+                self.of(val, here);
+                here.under(ty, Some(val), |here| self.of(body, here));
+            }
+            Term::Trunc(value)
             | Term::TruncProj(value)
             | Term::Ascript(value, _)
             | Term::Cast(_, _, _, value)
-            | Term::Absurd(_, value) => self.of(value, instances),
+            | Term::Absurd(_, value) => self.of(value, here),
             Term::Pair(one, other)
             | Term::App(one, other)
             | Term::J(_, one, other)
-            | Term::Let {
-                val: one,
-                body: other,
-                ..
-            }
             | Term::QuotElim {
                 method: one,
                 scrut: other,
                 ..
             } => {
-                self.of(one, instances);
-                self.of(other, instances);
+                self.of(one, here);
+                self.of(other, here);
             }
             Term::Elim { methods, scrut, .. } => {
-                methods.iter().for_each(|method| self.of(method, instances));
-                self.of(scrut, instances);
+                methods.iter().for_each(|method| self.of(method, here));
+                self.of(scrut, here);
             }
         }
     }
 
     /// A longest chain of projections: the field with a number, or what is left after so
     /// many fields.
-    fn of_projections(&mut self, chain: &Term, instances: &BTreeSet<GlobalId>) {
+    fn of_projections(&mut self, chain: &Term, here: &mut Here<'_>) {
         let (is_field, mut root) = match chain {
             Term::Proj1(pair) => (true, &**pair),
             other => (false, other),
         };
         let mut place = 0;
-        while let Term::Proj2(pair) = root {
+        // An ascription changes no value, so it does not end the chain.
+        while let Term::Proj2(pair) = without_ascriptions(root) {
             (root, place) = (pair, place + 1);
         }
         let mut head = root;
@@ -629,14 +656,14 @@ impl Uses {
             head = match head {
                 Term::Ascript(term, _) => term,
                 Term::App(callee, argument) => {
-                    self.of(argument, instances);
+                    self.of(argument, here);
                     callee
                 }
                 _ => break,
             };
         }
         match head {
-            Term::Const { id, .. } if instances.contains(id) => {
+            Term::Const { id, .. } if here.instances.contains(id) => {
                 if is_field {
                     self.parts.insert(Part::Field(*id, place));
                 } else {
@@ -645,13 +672,74 @@ impl Uses {
             }
             head => {
                 if is_field {
-                    self.places.insert(place);
+                    let length = here.length_of(root).filter(|length| *length > place);
+                    self.reads.insert(Read { place, length });
                 } else {
                     self.has_rest = true;
                 }
-                self.of(head, instances);
+                self.of(head, here);
             }
         }
+    }
+}
+
+fn without_ascriptions(mut term: &Term) -> &Term {
+    while let Term::Ascript(inner, _) = term {
+        term = inner;
+    }
+    term
+}
+
+/// Where the walk through a body stands.
+struct Here<'a> {
+    env: &'a GlobalEnv,
+    /// The prelude's `RecordNil`. The type of every class and every record ends in it.
+    end: GlobalId,
+    instances: &'a BTreeSet<GlobalId>,
+    context: Context,
+}
+
+impl Here<'_> {
+    /// Goes on under a binder. Without an instance nobody asks for a type.
+    fn under(&mut self, ty: &Term, value: Option<&Term>, go_on: impl FnOnce(&mut Self)) {
+        let has_types = !self.instances.is_empty();
+        if has_types {
+            let defined = value.is_some_and(|value| {
+                let defined = self.context.define(self.env, ty.clone(), value.clone());
+                defined.is_ok()
+            });
+            // Without its value the variable is only less known.
+            if !defined {
+                self.context.push(ty.clone());
+            }
+        }
+        go_on(self);
+        if has_types {
+            self.context.pop();
+        }
+    }
+
+    /// How many parts the type of `value` has before the end of a record, if it has that end.
+    fn length_of(&mut self, value: &Term) -> Option<usize> {
+        if self.instances.is_empty() {
+            return None;
+        }
+        let mut ty = infer(self.env, &self.context, value).ok()?;
+        let mut length = 0;
+        let ends = loop {
+            match whnf(self.env, &self.context, &ty) {
+                Term::Sigma(part, rest) => {
+                    self.context.push(*part);
+                    (ty, length) = (*rest, length + 1);
+                }
+                Term::Const { id, .. } => break id == self.end,
+                _ => break false,
+            }
+        };
+        for _ in 0..length {
+            self.context.pop();
+        }
+        ends.then_some(length)
     }
 }
 
@@ -756,12 +844,24 @@ fn uses_of(
     }
     if let Some(Decl::Transparent { ty, body, .. }) = env.env.lookup(id) {
         if !is_proof(env, ty) {
+            let mut here = Here {
+                env: &env.env,
+                end: env.class_env.record_nil_id,
+                instances,
+                context: Context::new(),
+            };
             match part {
-                Part::Whole(_) => uses.of(body, instances),
+                Part::Whole(_) => uses.of(body, &mut here),
                 Part::Field(_, field) => {
                     let fields = instance_fields(body, env.class_env.record_nil_val_id);
                     if let Some(field) = fields.and_then(|fields| fields.get(field).copied()) {
-                        uses.of(field, instances);
+                        // The premises of an instance stand around its fields.
+                        let mut under = body;
+                        while let Term::Lam(domain, inner) = under {
+                            here.context.push((**domain).clone());
+                            under = inner;
+                        }
+                        uses.of(field, &mut here);
                     }
                 }
             }
