@@ -36,6 +36,13 @@ a number with a unit. Each tool describes its options and keeps its answers.
   the exit code (`CAT-PROCESS-REPORT-FOR-EVERY-TOOL`, 21 pages) and the numbers
   with units (`CAT-DATA-TEXT-COUNT-TEXT`, 13 pages). A page is opened once and
   takes all three.
+- **Thirteen tools are still plain `.ken` files** and end with 3 when their
+  output is lost, where GNU ends with 1 and names the reason: `basename`,
+  `cksum`, `comm`, `dirname`, `factor`, `fold`, `join`, `nl`, `od`, `paste`,
+  `sum`, `tac`, `tsort` (`evt_6d9gf5g08phav`; `basename`, `dirname` and `tac`
+  were run, the others read). Each becomes a `.ken.md` page when its batch opens
+  it, and takes the report of the catalog. Those that read no options of their
+  own come last.
 - **Tools with a grammar of their own** keep it for that part: `dd` (`if=FILE`),
   `chmod` (`-w` as a mode), `head`, `tail` and `split` (`-5`), `sort` (`+1`),
   `uniq` (`-1`, `+1`).
@@ -51,9 +58,17 @@ take the description when their page is touched.
 ## Acceptance
 
 - **AC-1.** Every recorded row of each tool in the batch stays as it is.
+- **AC-1b.** Each of the thirteen has a row with `/dev/full`: exit 1 and GNU's
+  message.
 - **AC-2.** A tool that builds natively today still does. One that is refused is
   not refused earlier than before.
 - **AC-3.** The handoff gives the lines of each page before and after.
+- **AC-4.** The pages of `nice`, `env` and `timeout` say that a signal which
+  comes while the tool still watches, after the command has ended, is dropped:
+  the tool ends with the code of the command (Architect `evt_2y3xyqm3v6vc4`).
+- **One comment left behind:** `cat_coreutils_base32.rs` says "and exits 3"
+  above a row that expects 1; it becomes "and exits 1, as GNU does"
+  (`evt_6s6c8f9z7h6dh`).
 - **What does not fit** goes into the reader if two tools need it; otherwise it
   stays in the tool and its page says why.
 

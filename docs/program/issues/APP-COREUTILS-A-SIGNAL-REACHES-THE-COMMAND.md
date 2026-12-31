@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [APP-COREUTILS-NICE, APP-COREUTILS-RUN-AS-ROOT]
-blocks: [CAT-COMMAND-LINE-DESCRIBED-OPTIONS]
+blocks: [CAT-COMMAND-LINE-DESCRIBED-OPTIONS, CAT-SERVICE-GOES-ON-AFTER-A-STOP]
 github: null
 origin: "Adversary 2026-12-30, evt_6w9e6z91e42gh (UNION-68-B). GNU measured and Steward-framed the same day. L3b."
 ---
@@ -68,6 +68,10 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   the whole group can reach the command twice; the tool ends with a code and not by
   the signal; a descriptor above 2 does not reach the command (38 §1.11). Each with a
   row, but for QUIT one row for all three tools.
+- **AC-4b (added 2026-12-31, `evt_4wfwn8wwmsraf`).** After `STOP` and `CONT` each
+  tool still waits for its command and ends with its code, `timeout` keeps its
+  limit, and a signal reaches the command. The pages say what a late signal does:
+  dropped while the claim is open, ending the tool after that. A row for each.
 - **AC-5.** The existing rows of the three tools stay as they are, and `nice` still
   builds natively. The handoff says what `env` and `timeout` do. CI is green.
 - **Mutation.** Leave out the handing on for one signal; end the watch of the clock
