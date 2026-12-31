@@ -85,6 +85,7 @@ pub(in crate::modules) struct SourceUnit {
 pub struct Sources {
     units: BTreeMap<String, SourceUnit>,
     program: Vec<String>,
+    has_libraries: bool,
 }
 
 impl Sources {
@@ -145,6 +146,22 @@ impl Sources {
         };
         self.units.insert(module.into(), unit);
         key
+    }
+
+    /// The program is built with compiled libraries, each of which stands in the place of
+    /// one of these `modules`. What a library gives is in no key, so neither these
+    /// modules nor one that reaches them has a key here.
+    pub fn with_libraries<'m>(mut self, modules: impl Iterator<Item = &'m str>) -> Self {
+        let libraries: BTreeSet<&str> = modules.collect();
+        self.has_libraries = !libraries.is_empty();
+        let of_library = |module: &&String| {
+            libraries.contains(module.as_str()) || !self.reached(module).is_disjoint(&libraries)
+        };
+        let others: Vec<String> = self.units.keys().filter(of_library).cloned().collect();
+        for module in others {
+            self.units.entry(module).and_modify(|unit| unit.key = None);
+        }
+        self
     }
 
     /// The modules that can have a file, with their keys.
@@ -219,33 +236,39 @@ pub enum Way {
 }
 
 /// A checked program. Its environment holds the saved modules of the last run.
-pub struct SavedRun {
+pub struct SavedRun<T = Vec<ElabResult>, E = ElabError> {
     pub elab: ElabEnv,
-    pub results: Result<Vec<ElabResult>, ElabError>,
+    pub results: Result<T, E>,
     /// The runs that were made. The last one gave the answer.
     pub ways: Vec<Way>,
 }
 
 /// Check a program with the saved modules `files`, by the path of the module.
-/// `check` elaborates it in the environment that it is given.
+/// `check` elaborates it in the environment that it is given, and does all else that
+/// asks this environment something.
 ///
 /// The answer is the one that a run from source gives:
 /// - A run that admits only what is needed counts if the program is accepted and
 ///   the environment was not asked about anything left out. Otherwise the run is
 ///   repeated with every declaration.
+/// - A program with compiled libraries gets every declaration at once. A library is
+///   compared with the declarations that are there of the modules that it was built
+///   with. One that was left out would not be compared, and the environment is not
+///   asked about it.
 /// - If the loader refuses a file, no file is used.
 ///
 /// An error of this function is one of the prelude.
-pub fn check_with_saved_modules(
+pub fn check_with_saved_modules<T, E>(
     sources: Sources,
     mut files: BTreeMap<String, Vec<u8>>,
-    check: impl Fn(&mut ElabEnv) -> Result<Vec<ElabResult>, ElabError>,
-) -> Result<SavedRun, ElabError> {
+    check: impl Fn(&mut ElabEnv) -> Result<T, E>,
+) -> Result<SavedRun<T, E>, ElabError> {
     files.retain(|module, _| sources.get(module).is_some());
     let sources = Arc::new(sources);
     let mut ways = Vec::new();
     let mut way = match files.is_empty() {
         true => Way::Source,
+        false if sources.has_libraries => Way::Whole,
         false => Way::Needed,
     };
     loop {

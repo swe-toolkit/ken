@@ -1159,8 +1159,8 @@ fn a_damaged_file_and_the_file_of_another_key_are_not_opened() {
 /// with the files of the run before; the module that imports the library is not
 /// among them, and both answers are equal. CLAIMED: no file says something about
 /// a library, which no key names. THE GAP: the library here is one definition,
-/// installed as `import_libraries` does it; only a native build does that, and it
-/// uses no saved modules. Promise class: durable invariant.
+/// installed as `import_libraries` does it, and the loader is not told of it, as a
+/// native build does (`Sources::with_libraries`). Promise class: durable invariant.
 #[test]
 fn a_module_that_imports_a_library_is_not_saved() {
     let user = "import Library (step)\npub fn twice (x : Int) : Int = step (step x)\n";

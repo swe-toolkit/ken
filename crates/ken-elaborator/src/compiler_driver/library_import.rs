@@ -537,60 +537,80 @@ fn map_children(term: &Term, map: &mut dyn FnMut(&Term) -> Term) -> Term {
 
 /// A program of a build request, before any of it is elaborated.
 #[derive(Clone, Copy, Debug)]
-pub struct ImportingProgram<'p> {
+pub(super) struct ImportingProgram<'p> {
     pub roots: &'p [PathBuf],
     pub program: Program<'p>,
+}
+
+/// The companion files of a build request, which are read once and before anything is
+/// elaborated.
+#[derive(Default)]
+pub struct Companions {
+    /// With the path of the module that each library is.
+    libraries: Vec<(LibraryImport, String, Companion)>,
+}
+
+fn refused(
+    import: &LibraryImport,
+) -> impl FnOnce((LibraryImportCheck, String)) -> NativeProgramBuildError {
+    let library = import.companion.display().to_string();
+    move |(check, reason)| NativeProgramBuildError::LibraryImport {
+        library,
+        check,
+        reason,
+    }
+}
+
+impl Companions {
+    pub fn read(imports: &[LibraryImport]) -> Result<Self, NativeProgramBuildError> {
+        let libraries = imports.iter().map(|import| {
+            let (path, companion) = Companion::expected(import).map_err(refused(import))?;
+            Ok((import.clone(), path, companion))
+        });
+        let libraries = libraries.collect::<Result<Vec<_>, NativeProgramBuildError>>()?;
+        for (place, (import, path, companion)) in libraries.iter().enumerate() {
+            let named = libraries
+                .iter()
+                .map(|(_, path, companion)| (path, companion.hash));
+            companion
+                .check_libraries(path, place, &named.collect::<Vec<_>>())
+                .map_err(refused(import))?;
+        }
+        Ok(Self { libraries })
+    }
+
+    /// The paths of the modules that the libraries are.
+    pub fn modules(&self) -> impl Iterator<Item = &str> {
+        self.libraries.iter().map(|(_, path, _)| path.as_str())
+    }
 }
 
 /// The checks of section 6 for each library in turn, and before each one the load of the
 /// modules that `programs` import and that need no library still to come. The exports are
 /// then loaded modules of `env`, which must not hold any source of the programs yet.
-pub fn import_libraries(
+pub(super) fn import_libraries(
     env: &mut ElabEnv,
-    imports: &[LibraryImport],
+    companions: &Companions,
     programs: &[ImportingProgram<'_>],
 ) -> Result<ImportedLibraries, NativeProgramBuildError> {
     let mut libraries = ImportedLibraries::default();
-    if imports.is_empty() {
+    if companions.libraries.is_empty() {
         return Ok(libraries);
-    }
-    let refused = |import: &LibraryImport| {
-        let library = import.companion.display().to_string();
-        move |(check, reason): (LibraryImportCheck, String)| {
-            NativeProgramBuildError::LibraryImport {
-                library,
-                check,
-                reason,
-            }
-        }
-    };
-    let companions = imports.iter().map(|import| {
-        let companion = Companion::expected(import).map_err(refused(import))?;
-        Ok((import, companion))
-    });
-    let companions = companions.collect::<Result<Vec<_>, NativeProgramBuildError>>()?;
-    for (place, (import, (path, companion))) in companions.iter().enumerate() {
-        let named = companions
-            .iter()
-            .map(|(_, (path, companion))| (path, companion.hash));
-        companion
-            .check_libraries(path, place, &named.collect::<Vec<_>>())
-            .map_err(refused(import))?;
     }
     let modules = programs
         .iter()
         .map(|program| ModulesOfProgram::read(program.roots, program.program));
     let modules = modules.collect::<Vec<_>>();
-    let paths = companions.iter().map(|(_, (path, _))| path.clone());
-    let paths = paths.collect::<Vec<_>>();
+    let paths = companions.modules().map(str::to_string).collect::<Vec<_>>();
     let mut brought = Brought::default();
-    for (place, (import, (path, companion))) in companions.into_iter().enumerate() {
+    for (place, (import, path, companion)) in companions.libraries.iter().enumerate() {
         let to_come = paths[place..].iter().cloned().collect();
         for program in &modules {
             let loaded = program.load(env, &to_come);
             loaded.map_err(|error| libraries.explain(env, error))?;
         }
         let from = companion.modules.values().cloned().collect::<BTreeSet<_>>();
+        let (path, companion) = (path.clone(), companion.clone());
         import_library(env, import, path, companion, &mut brought, &mut libraries)
             .map_err(refused(import))?;
         // Such a module would be loaded after the library, and then have a second copy
@@ -1149,6 +1169,7 @@ fn declared_since(
 
 /// A companion file whose form and own hash are right (section 2.2). Nothing else is
 /// known of its fields yet.
+#[derive(Clone)]
 struct Companion {
     package_identity: StableSymbol,
     core_semantic_hash: u64,
@@ -1170,6 +1191,7 @@ struct Companion {
     hash: [u8; 32],
 }
 
+#[derive(Clone)]
 struct CompanionExport {
     symbol: StableSymbol,
     /// `None` for an entry of the table of exports that the program compiles.
@@ -1178,6 +1200,7 @@ struct CompanionExport {
     fixity: Fixity,
 }
 
+#[derive(Clone)]
 struct NativeExport {
     /// The spelled types, the answer's last.
     shape: Vec<String>,

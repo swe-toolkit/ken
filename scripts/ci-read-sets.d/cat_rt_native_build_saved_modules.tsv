@@ -1,0 +1,6 @@
+crates/ken-cli/tests/cat_rt_native_build_saved_modules.rs	spec/30-surface/33-declarations.md	-
+crates/ken-cli/tests/cat_rt_native_build_saved_modules.rs	catalog/packages/	ken-cli::cat_rt_native_build_saved_modules
+crates/ken-cli/tests/cat_rt_native_build_saved_modules.rs	examples/cat/cat.ken.md	ken-cli::cat_rt_native_build_saved_modules
+crates/ken-cli/tests/cat_rt_native_build_saved_modules.rs	examples/file_service/file_service.ken	ken-cli::cat_rt_native_build_saved_modules
+crates/ken-cli/tests/cat_rt_native_build_saved_modules.rs	examples/wc/wc.ken.md	ken-cli::cat_rt_native_build_saved_modules
+crates/ken-cli/tests/cat_rt_native_build_saved_modules.rs	membership:examples	ken-cli::cat_rt_native_build_saved_modules
