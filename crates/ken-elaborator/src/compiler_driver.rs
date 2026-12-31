@@ -2353,7 +2353,7 @@ impl ComputationalIHTemplateCollector<'_> {
     ) -> Result<(), CompilerDriverError> {
         // Peel exactly what the checked body decoder drops (casts and the
         // plan's collapsed Σ nodes) so raw and view name the same node.
-        let (term, entered_through_collapse) = self.peel_decoder_transparent(owner, term)?;
+        let (term, _) = self.peel_decoder_transparent(owner, term)?;
         if !is_application_function
             && matches!(
                 runtime_term,
@@ -2377,7 +2377,11 @@ impl ComputationalIHTemplateCollector<'_> {
                     .checked_sub(index + 1)
                     .and_then(|position| bindings.get(position))
                     .is_some_and(|binding| binding.is_some());
-                if is_ih && (entered_through_collapse || head_crossed_collapse) {
+                // The seed below states this call's own type. A collapsed projection or pair
+                // around the call does nothing at run time. One in the head of an application
+                // is another matter: there the answer holds a function, which native code
+                // cannot keep.
+                if is_ih && head_crossed_collapse {
                     return Err(Self::runtime_shape_mismatch(
                         owner,
                         "checked computational IH call under a collapsed sigma",
