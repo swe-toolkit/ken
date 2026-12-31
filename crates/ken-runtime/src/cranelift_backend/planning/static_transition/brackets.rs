@@ -339,6 +339,14 @@ impl BracketSettlementControlView {
             if let Some(clause_origin) = clause_origin {
                 (clause_scrutinee, clause_operands) =
                     answer_places(plan, child(plan, clause_origin, 0)?)?;
+                // A fold in an operand that answers with an action is a bind that the
+                // program keeps. Native code cannot build the steps after its first one,
+                // so it owes the clause like any claim, and is refused without it.
+                for origin in clause_operands.clone() {
+                    if answers_with_an_action(plan, origin)? {
+                        clause_operands.remove(&origin);
+                    }
+                }
                 for &body in &bodies {
                     let mut cursor = Some(clause_origin);
                     while let Some(origin) = cursor {
@@ -738,6 +746,23 @@ fn child_is_operand(parent: &RuntimeExpr, position: usize, operand: bool) -> boo
         | RuntimeExpr::DeclarationRef { .. }
         | RuntimeExpr::ImportedDeclarationRef { .. } => operand,
     }
+}
+
+/// Whether the fold at `origin`, if it is one over an action, answers with an action:
+/// then its case of a step builds a step. A fold that performs an action runs the step
+/// in that case.
+fn answers_with_an_action(plan: &StaticTransitionPlan<'_>, origin: StaticOriginId)
+    -> Result<bool, CraneliftBackendError>
+{
+    let vis = &plan.process_symbols.itree_vis;
+    let RuntimeExpr::ComputationalMatch { cases, .. } = expr(plan, origin)? else { return Ok(false) };
+    let Some(index) = cases.iter().position(|case| case.constructor == *vis) else { return Ok(false) };
+    for answer in plan.answers_of(child(plan, origin, index + 1)?)? {
+        if matches!(expr(plan, answer)?, RuntimeExpr::Construct { constructor, .. } if constructor == vis) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn is_construct(plan: &StaticTransitionPlan<'_>, origin: StaticOriginId,
