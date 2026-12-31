@@ -5,7 +5,7 @@
 //! constants. No test runs an `rm` program. `each_divergence_is_as_stated` pins
 //! the tool's own answers and says what GNU does.
 //!
-//! Every row runs in `root`, beside a folder `out` that no operand names. It
+//! Every row runs in `root`, beside a folder `out`. It
 //! compares both folders before and after: each name's inode, kind and
 //! contents. So every row also says that nothing outside the tree was lost. The
 //! rows on links that may not be read run in `/proc` instead.
@@ -20,6 +20,9 @@
 //! before it lets the call go on. So no row depends on time. It uses no `ptrace`,
 //! because CI runs the tests under `strace`, and a process has only one tracer.
 #![cfg(target_os = "linux")]
+
+#[path = "support/stated_root.rs"]
+mod stated_root;
 
 use std::collections::BTreeMap;
 use std::fs::{File, Permissions};
@@ -951,11 +954,84 @@ fn dot_operands_match_gnu() {
                 .fails(&["cannot remove 'd/.': Permission denied"]),
         );
     }
-    for name in [".", "./", "..", "../", "d/.", "d/./", "d/sub/..", "e/."] {
-        let message = format!("refusing to remove '.' or '..' directory: skipping '{name}'");
-        rows.push(row(&["-rf", name]).fails(&[&message]));
+    // `d/..` too, although it names the folder that holds `d`.
+    for (option, name, mode) in [
+        ("-rf", "d/..", 0o000),
+        ("-v", "d/..", 0o000),
+        ("-v", "d/..", 0o444),
+    ] {
+        rows.push(
+            row(&[option, name])
+                .given(&[Mode("d", mode)])
+                .fails(&[&format!("cannot remove '{name}': Permission denied")]),
+        );
+    }
+    let skipping =
+        |name: &str| format!("refusing to remove '.' or '..' directory: skipping '{name}'");
+    rows.push(
+        row(&["-d", "d/."])
+            .given(&[Mode("d", 0o111)])
+            .fails(&[&skipping("d/.")]),
+    );
+    for name in [
+        ".",
+        "./",
+        "..",
+        "../",
+        "d/.",
+        "d/./",
+        "d/sub/..",
+        "e/.",
+        "ld/.",
+        "ld/..",
+        "../out/..",
+    ] {
+        rows.push(row(&["-rf", name]).fails(&[&skipping(name)]));
     }
     check_rows("dots", rows);
+}
+
+/// APP-COREUTILS-ABSOLUTE-PATHS. Promise class: normative compatibility vector (what GNU
+/// removes where a link or a `..` is on the way to an operand).
+///
+/// MEASURED: both streams, the exit code, and every entry in `root` and `out`. CLAIMED: the
+/// link on the way is followed, and the entry itself never is. THE GAP: a link that is put
+/// there after the tool has looked is refused by the host, which no row plays.
+#[test]
+fn ways_to_operands_match_gnu() {
+    let far = [
+        Link("../out", "away"),
+        Link("../out/keep", "awayf"),
+        Link("loop", "loop"),
+    ];
+    let of = |args: &[&str]| row(args).given(&far);
+    let no = |name: &str, why: &str| format!("cannot remove '{name}': {why}");
+    check_rows(
+        "ways",
+        vec![
+            of(&["-v", "ld/a"])
+                .removes(&["d/a"])
+                .prints(&["removed 'ld/a'"]),
+            of(&["-r", "ld/sub"]).removes(&["d/sub"]),
+            of(&["-v", "d/../f"])
+                .removes(&["f"])
+                .prints(&["removed 'd/../f'"]),
+            of(&["-r", "ld/sub/../../e"]).removes(&["e"]),
+            of(&["-rv", "../root/e"])
+                .removes(&["e"])
+                .prints(&["removed directory '../root/e'"]),
+            of(&["-r", "away"]).removes(&["away"]),
+            of(&["awayf", "away/../root/g"]).removes(&["awayf", "g"]),
+            of(&["ld/no"]).fails(&[&no("ld/no", "No such file or directory")]),
+            of(&["-f", "ld/no", "dl/x", "l/x"]),
+            of(&["dl/x"]).fails(&[&no("dl/x", "No such file or directory")]),
+            of(&["l/x"]).fails(&[&no("l/x", "Not a directory")]),
+            of(&["-f", "loop/x"]).fails(&[&no("loop/x", "Too many levels of symbolic links")]),
+            of(&["-r", "loop/.."]).fails(&[&no("loop/..", "Too many levels of symbolic links")]),
+            of(&["ld/sub"]).fails(&[&no("ld/sub", "Is a directory")]),
+            of(&["-d", "ld/sub"]).fails(&[&no("ld/sub", "Directory not empty")]),
+        ],
+    );
 }
 
 /// AC-1. Promise class: normative compatibility vector (GNU's option errors, and
@@ -1319,9 +1395,6 @@ fn a_lost_line_is_reported_as_gnu_does() {
 /// the tool's own answers. The comments say what GNU does.
 #[test]
 fn each_divergence_is_as_stated() {
-    let denied = |name: &str| format!("cannot remove '{name}': Capability denied");
-    let skipping =
-        |name: &str| format!("refusing to remove '.' or '..' directory: skipping '{name}'");
     let mut rows = vec![
         // GNU empties `d` before it reports this. Under -f it reports nothing.
         row(&["-r", "ld/"]).fails(&["cannot remove 'ld/': Not a directory"]),
@@ -1331,17 +1404,6 @@ fn each_divergence_is_as_stated() {
         row(&["-f", "ld/"]).fails(&["cannot remove 'ld/': Not a directory"]),
         row(&["-d", "ld/"]).fails(&["cannot remove 'ld/': Not a directory"]),
         row(&["-f", "l/"]).fails(&["cannot remove 'l/': Not a directory"]),
-        // GNU looks through `d`, and removes nothing either. It says `Permission
-        // denied` for the first two, and `refusing to remove` for the last.
-        row(&["-rf", "d/.."])
-            .given(&[Mode("d", 0o000)])
-            .fails(&[&skipping("d/..")]),
-        row(&["d/.."])
-            .given(&[Mode("d", 0o000)])
-            .fails(&["cannot remove 'd/..': Is a directory"]),
-        row(&["-d", "d/."])
-            .given(&[Mode("d", 0o111)])
-            .fails(&["cannot remove 'd/.': Permission denied"]),
         // GNU asks first: `rm: remove write-protected regular file 'f'?`.
         row(&["-v", "f"])
             .given(&[Mode("f", 0o444)])
@@ -1363,14 +1425,6 @@ fn each_divergence_is_as_stated() {
                 "write error: Broken pipe",
             ]),
     ];
-    // Paths that the host refuses. GNU finds nothing at the first and was not
-    // asked about the second. It removes the next two, and refuses the last two
-    // in its own words.
-    for name in ["/no/such/path", "//", "d/../f", "ld/a", "ld/.", "ld/.."] {
-        let shown = if name == "//" { "/" } else { name };
-        rows.push(row(&[name]).fails(&[&denied(shown)]));
-        rows.push(row(&["-rf", name]).fails(&[&denied(shown)]));
-    }
     // GNU obeys all of these.
     for letter in ['i', 'I'] {
         let message = format!("invalid option -- '{letter}'");
@@ -1392,6 +1446,16 @@ fn each_divergence_is_as_stated() {
 /// Runs the tool through `ken run` in `dir`, through a shell that adds this
 /// redirection, and returns its exit code and streams.
 fn ken_run(dir: &Path, redirection: &str, args: &[&str]) -> (Option<i32>, String, String) {
+    ken_run_with(dir, redirection, args, &[])
+}
+
+/// The same with more variables in the environment.
+fn ken_run_with(
+    dir: &Path,
+    redirection: &str,
+    args: &[&str],
+    environment: &[(&str, &Path)],
+) -> (Option<i32>, String, String) {
     let out = tempfile::tempdir_in("/tmp").unwrap();
     let create = |name: &str| File::create(out.path().join(name)).unwrap();
     let started = Instant::now();
@@ -1403,6 +1467,7 @@ fn ken_run(dir: &Path, redirection: &str, args: &[&str]) -> (Option<i32>, String
         .arg("--")
         .args(args)
         .current_dir(dir)
+        .envs(environment.iter().copied())
         .env_remove("RUST_MIN_STACK")
         .env_remove("POSIXLY_CORRECT")
         .stdin(Stdio::null())
@@ -1458,4 +1523,45 @@ fn ken_run_does_not_see_a_closed_standard_output() {
     let ran = ken_run(&root, ">&-", &["-v", "f"]);
     assert_eq!(ran, (Some(0), String::new(), String::new()));
     assert_eq!(tree(dir.path()), expected);
+}
+
+/// AC-3 of APP-COREUTILS-ABSOLUTE-PATHS. Promise class: normative compatibility vector (GNU's
+/// words, recorded where `/` was that folder too).
+///
+/// MEASURED: with a library that gives the folder `d` as `/`, the exit code, both streams and
+/// the whole tree. CLAIMED: `-r` removes nothing of the root, by whatever name, and goes on with
+/// the other operands. THE GAP: the operand `/` itself has no row, since no test may name it.
+#[test]
+fn ken_run_keeps_the_root() {
+    let built = tempfile::tempdir_in("/tmp").unwrap();
+    let library = stated_root::library(built.path());
+    let kept = |name: &str| {
+        format!(
+            "rm: it is dangerous to operate recursively on '{name}' (same as '/')\n\
+             rm: use --no-preserve-root to override this failsafe\n"
+        )
+    };
+    for (args, gone, stderr) in [
+        (&["-r", "d"][..], &[][..], kept("d")),
+        (&["-rf", "./d//", "f"], &["f"], kept("./d/")),
+        (&["-rd", "../root/ld/../d"], &[], kept("../root/ld/../d")),
+        (&["-r", "d/sub"], &["d/sub"], String::new()),
+        // Without `-r` it is a directory like any other.
+        (
+            &["-f", "d"],
+            &[],
+            "rm: cannot remove 'd': Is a directory\n".into(),
+        ),
+    ] {
+        let (dir, root) = planted();
+        let expected = after_removal(tree(dir.path()), gone);
+        let environment = [("LD_PRELOAD", &*library), ("STATED_ROOT", &root.join("d"))];
+        let (code, stdout, seen) = ken_run_with(&root, "", args, &environment);
+        assert_eq!(seen, stderr, "{args:?}");
+        assert_eq!(
+            (code, stdout),
+            (Some(i32::from(!stderr.is_empty())), String::new())
+        );
+        assert_eq!(tree(dir.path()), expected, "{args:?}");
+    }
 }

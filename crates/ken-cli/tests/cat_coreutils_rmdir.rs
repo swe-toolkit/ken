@@ -661,6 +661,22 @@ fn links_match_gnu() {
                 .fails(&["failed to remove 'l/': Symbolic link not followed"]),
             row(&["lo>../out"], &["lo/"])
                 .fails(&["failed to remove 'lo/': Symbolic link not followed"]),
+            row(&["lk>../out/keep"], &["lk/"]).fails(&["failed to remove 'lk/': Not a directory"]),
+            row(&["a/b/"], &["a/../a/b"]).removes(&["a/b"]),
+            row(&["a/b/"], &["../root/a/b"]).removes(&["a/b"]),
+            row(&["a/b/", "lo>../out"], &["-p", "lo/../root/a/b"])
+                .removes(&["a/b", "a"])
+                .fails(&["failed to remove directory 'lo/../root': Directory not empty"]),
+            row(
+                &["a/", "lo>../out"],
+                &["a/../.", "a/../a/..", "lo/.", "lo/.."],
+            )
+            .fails(&[
+                "failed to remove 'a/../.': Invalid argument",
+                "failed to remove 'a/../a/..': Directory not empty",
+                "failed to remove 'lo/.': Invalid argument",
+                "failed to remove 'lo/..': Directory not empty",
+            ]),
             row(&["a/b/x", "l>a/b"], &["l", "l/"]).fails(&[
                 "failed to remove 'l': Not a directory",
                 "failed to remove 'l/': Symbolic link not followed",
@@ -1044,12 +1060,8 @@ fn long_operands_match_gnu() {
 /// the tool's own answers. The comments say what GNU does.
 #[test]
 fn each_divergence_is_as_stated() {
-    let denied = |name: &str| format!("failed to remove '{name}': Capability denied");
     let no = "failed to remove 'no': No such file or directory";
     let mut rows = vec![
-        // GNU says `Not a directory`: the link leads to a file.
-        row(&["lk>../out/keep"], &["lk/"])
-            .fails(&["failed to remove 'lk/': Symbolic link not followed"]),
         // GNU is ended by SIGPIPE at its next message, or at the end, and keeps
         // `b` in the first row. Where the signal is ignored, it does and says what
         // the tool does.
@@ -1062,27 +1074,6 @@ fn each_divergence_is_as_stated() {
             .removes(&["a", "b"])
             .fails(&["write error: Broken pipe"]),
     ];
-    // Paths that the host refuses. GNU was not asked about the absolute ones. It
-    // removes `a/../a/b`, `../root/a/b`, `../out/in` and `lo/in`. The others end in
-    // a `.` or `..`, so it keeps them, in its own words.
-    for name in [
-        "/no/such/path",
-        "/",
-        "/.",
-        "a/../a/b",
-        "../root/a/b",
-        "../out/in",
-        "lo/in",
-        "a/../.",
-        "a/../a/..",
-        "lo/.",
-        "lo/..",
-    ] {
-        let setup = ["a/b/", "lo>../out"];
-        rows.push(row(&setup, &[name]).fails(&[&denied(name)]));
-        // No parent is tried after that.
-        rows.push(row(&setup, &["-p", name]).fails(&[&denied(name)]));
-    }
     // GNU obeys these, and says of `--v` that it is ambiguous.
     for option in [
         "--parents",

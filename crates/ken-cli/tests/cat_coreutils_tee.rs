@@ -326,22 +326,28 @@ fn other_options_print_the_usage_line() {
     }
 }
 
-/// Promise class: normative compatibility vector; a stated divergence. A
-/// path outside the working directory is refused and not created.
+/// Promise class: normative compatibility vector. A named pipe as FILE gets the text, and is
+/// a stated divergence with `-a`: the host appends only to a file with offsets, and GNU writes
+/// to the pipe there too.
 #[test]
-fn a_path_outside_the_directory_is_refused() {
+fn a_named_pipe_gets_the_text() {
     let dir = directory(&[]);
-    let outside = format!(
-        "../{}.up",
-        dir.path().file_name().unwrap().to_str().unwrap()
-    );
+    let pipe = dir.path().join("pipe");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success(), "mkfifo");
+    // Without another end the tool would wait for one when it opens the pipe.
+    let mut both_ends = std::fs::File::options();
+    let mut both_ends = both_ends.read(true).write(true).open(&pipe).unwrap();
+    assert_tee(&dir, &["pipe", "z"], b"hey", 0, "");
+    let mut text = [0; 3];
+    both_ends.read_exact(&mut text).unwrap();
+    assert_eq!(&text, b"hey");
     assert_tee(
         &dir,
-        &[&outside, "z"],
+        &["-a", "pipe"],
         b"hey",
         1,
-        &format!("tee: {outside}: Capability denied\n"),
+        "tee: pipe: Illegal seek\n",
     );
-    assert!(!dir.path().join(&outside).exists());
     assert_file(&dir, "z", b"hey");
 }

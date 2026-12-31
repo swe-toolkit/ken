@@ -69,6 +69,14 @@ fn links_and_closed_folders_match_gnu() {
     );
 }
 
+/// APP-COREUTILS-ABSOLUTE-PATHS, AC-1. Promise class: normative compatibility vector. Operands
+/// through `..` and through links that lead out of the working directory and back. Whole paths
+/// are in `cat_coreutils_follow_links.rs`.
+#[test]
+fn paths_that_lead_anywhere_match_gnu() {
+    check_group("paths_that_lead_anywhere_match_gnu", "anywhere");
+}
+
 /// AC-1. Promise class: normative compatibility vector. When source and copy are one file.
 #[test]
 fn names_of_one_file_match_gnu() {
@@ -198,7 +206,6 @@ fn the_source_is_opened_first_as_stated() {
 fn each_divergence_is_as_stated() {
     let refused = |option: &str| format!("unsupported option '{option}'");
     let pipe = "not copying special file 'p'";
-    let denied = |what: &str| format!("{what}: Capability denied");
     let plain = "copy offload: avoided, reflink: no, sparse detection: no";
     let long = "n".repeat(255);
     let made = "made file n aaa 755 now now";
@@ -222,25 +229,6 @@ fn each_divergence_is_as_stated() {
         row("s b")
             .given("socket s 644 60.000000000 60.000000000")
             .fails("not copying special file 's'"),
-        // GNU follows these.
-        row("../else/f n").fails(&denied("cannot stat '../else/f'")),
-        row("a ../else/n").fails(&denied("cannot stat '../else/n'")),
-        row("out n")
-            .given("link out ../else/f 60.000000000")
-            .fails(&denied("cannot stat 'out'")),
-        row("d/../a n").fails(&denied("cannot stat 'd/../a'")),
-        row("/dev/null n").fails(&denied("cannot stat '/dev/null'")),
-        row("-t /dev a").fails(&denied("failed to access '/dev'")),
-        row("a b ../else").fails(&denied("target '../else'")),
-        row("-d ../else/n").fails(&denied("cannot create directory '..'")),
-        row("-d /dev/n").fails(&denied("cannot create directory '/dev'")),
-        row("-dv n/../m")
-            .prints("install: creating directory 'n'")
-            .fails(&denied("cannot create directory 'n/..'"))
-            .changes("made dir n 755 now now"),
-        row("-D a n/../m")
-            .fails(&denied("cannot create directory 'n/..'"))
-            .changes("made dir n 755 now now"),
         // GNU says that it cannot open `a`.
         Row::new("", "-D -t \"\" a").fails("failed to access '': No such file or directory"),
         // GNU has made each directory with its mode, and does not ask for a change.

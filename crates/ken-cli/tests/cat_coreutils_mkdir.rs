@@ -63,7 +63,8 @@ fn tree(root: &Path) -> Vec<Vec<u8>> {
 /// directories `pre`. `full_stdout` sends stdout to `/dev/full`, so every
 /// write to it fails.
 fn run_with(pre: &[&str], args: &[&[u8]], full_stdout: bool) -> Ran {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let outer = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = tempfile::tempdir_in(outer.path()).unwrap();
     let root = dir.path().join("root");
     std::fs::create_dir(&root).unwrap();
     std::fs::write(root.join("file"), b"x").unwrap();
@@ -196,24 +197,55 @@ fn p_makes_the_missing_parents_and_accepts_existing_ones() {
     );
 }
 
-/// Promise class: durable invariant (spec 38 §1.12).
+/// APP-COREUTILS-ABSOLUTE-PATHS, AC-1. Promise class: normative compatibility vector.
 ///
-/// MEASURED: the exit code and stderr for an operand that is, or passes
-/// through, a link to a directory. CLAIMED: making a directory over a link
-/// finds the entry there, as GNU does, and the tool goes through no link. THE
-/// GAP: under `-p` GNU accepts the link; the tool's text says so.
+/// MEASURED: the exit code, stderr and the names in `d` for an operand that is, or passes
+/// through, a link, and for operands that end in `.` or `..`. CLAIMED: a link to a directory
+/// counts as one on the way and under `-p`, and as an entry that is there without it, as with
+/// GNU. THE GAP: a link that is put there while the tool runs.
 #[test]
-fn a_link_is_an_entry_that_is_already_there() {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
-    let root = dir.path().join("root");
-    std::fs::create_dir_all(root.join("d")).unwrap();
-    std::os::unix::fs::symlink("d", root.join("link")).unwrap();
-    for (args, message) in [
-        (&["link"][..], "'link': File exists"),
-        (&["-p", "link"], "'link': File exists"),
-        (&["-p", "link/x"], "'link': Not a directory"),
-        (&["link/x"], "'link/x': Capability denied"),
+fn links_and_dots_match_gnu() {
+    let outer = tempfile::tempdir_in("/tmp").unwrap();
+    let missing = "No such file or directory";
+    for (args, message, made) in [
+        (
+            &["link"][..],
+            "create directory 'link': File exists",
+            &[][..],
+        ),
+        (&["-p", "link"], "", &[]),
+        (&["-p", "link/x/y"], "", &["x"]),
+        (&["link/x"], "", &["x"]),
+        (
+            &["-p", "dangling/x"],
+            "create directory 'dangling': File exists",
+            &[],
+        ),
+        (
+            &["-p", "loop"],
+            "stat 'loop': Too many levels of symbolic links",
+            &[],
+        ),
+        (
+            &["-p", "loop/x"],
+            "create directory 'loop': Too many levels of symbolic links",
+            &[],
+        ),
+        (&["d/../link/./x"], "", &["x"]),
+        (&["d/.."], "create directory 'd/..': File exists", &[]),
+        (
+            &["none/."],
+            &format!("create directory 'none/.': {missing}"),
+            &[],
+        ),
+        (&["-p", "link/x/..", "d/."], "", &["x"]),
     ] {
+        let dir = tempfile::tempdir_in(outer.path()).unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir_all(root.join("d")).unwrap();
+        for (to, name) in [("d", "link"), ("none", "dangling"), ("loop", "loop")] {
+            std::os::unix::fs::symlink(to, root.join(name)).unwrap();
+        }
         let ran = Command::new(env!("CARGO_BIN_EXE_ken"))
             .arg("run")
             .arg(source())
@@ -225,12 +257,20 @@ fn a_link_is_an_entry_that_is_already_there() {
             .stdin(Stdio::null())
             .output()
             .expect("run mkdir");
-        assert_eq!(ran.status.code(), Some(1), "mkdir {args:?}");
+        let expected = match message {
+            "" => String::new(),
+            _ => format!("mkdir: cannot {message}\n"),
+        };
         assert_eq!(
             String::from_utf8(ran.stderr).unwrap(),
-            format!("mkdir: cannot create directory {message}\n")
+            expected,
+            "mkdir {args:?}"
         );
-        assert_eq!(std::fs::read_dir(root.join("d")).unwrap().count(), 0);
+        let code = i32::from(!message.is_empty());
+        assert_eq!(ran.status.code(), Some(code), "mkdir {args:?}");
+        let entries = std::fs::read_dir(root.join("d")).unwrap();
+        let names: Vec<_> = entries.map(|entry| entry.unwrap().file_name()).collect();
+        assert_eq!(names, made, "mkdir {args:?}");
     }
 }
 

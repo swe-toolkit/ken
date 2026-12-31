@@ -46,15 +46,15 @@ ken run examples/uniq/uniq.ken.md -- [OPTION]... [INPUT [OUTPUT]]
 
 ## The entry point
 
-The program declares `program capabilities FS AFull FollowWithinScope`: it reads
-INPUT and creates or empties OUTPUT, both under the working directory, also
-through a symbolic link that stays there. `RootExecution Allow` lets root run
-it. Two names in the environment matter. If `POSIXLY_CORRECT` is there, even
-empty, the first operand ends the options. If `_POSIX2_VERSION` is a number from
-200112 to 200808, `+N` is a file name.
+The program declares `program capabilities FS AFull "/" FollowWithinScope`: it
+reads INPUT and creates or empties OUTPUT, wherever its user may, and it follows
+every symbolic link. `RootExecution Allow` lets root run it. Two names in the
+environment matter. If `POSIXLY_CORRECT` is there, even empty, the first operand
+ends the options. If `_POSIX2_VERSION` is a number from 200112 to 200808, `+N`
+is a file name.
 
 ```ken
-program capabilities FS AFull FollowWithinScope, RootExecution Allow
+program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -77,10 +77,10 @@ import Capability.System.IO
     InputOctets,
     Turn,
     loop_doublings,
-    readFileChunk,
+    readNextChunk,
     readStdinChunk,
     repeat_turns,
-    writeBytesAt)
+    writeNextBytes)
 
 import Capability.System.Resource
   (ResourceBracketResult,
@@ -1186,14 +1186,11 @@ given the reading and the writing as functions, so files and standard streams
 share one loop, `repeat_turns` from `Capability.System.IO`.
 
 ```ken
--- The chunk at an offset.
-const Source : Type = Int → HostIO AFull InputChunk
+-- Reads the next chunk.
+const Source : Type = HostIO AFull InputChunk
 
--- Writes at an offset. None if all was written, or else the reason.
-const Writer : Type = Int → Bytes → HostIO AFull (Option Bytes)
-
--- The offset of the next read, that of the next write, and what is carried.
-data Place = MkPlace Int Int Carry
+-- None if all was written, or else the reason.
+const Writer : Type = Bytes → HostIO AFull (Option Bytes)
 
 data Outcome = Copied | Unreadable Bytes | Unwritable Bytes
 
@@ -1203,15 +1200,15 @@ proc copy_all
     visits [FS, Console] =
   host_bind
     AFull
-    (Turn Place Outcome)
+    (Turn Carry Outcome)
     Outcome
     (repeat_turns
       AFull
-      Place
+      Carry
       Outcome
       (copy_chunk plan source writer)
       loop_doublings
-      (MkPlace 0 0 nothing_seen))
+      nothing_seen)
     (λturn.
       host_pure
         AFull
@@ -1222,63 +1219,48 @@ proc copy_all
         }))
 
 proc copy_chunk
-      (plan : Plan) (source : Source) (writer : Writer) (place : Place)
-    : HostIO AFull (Turn Place Outcome)
+      (plan : Plan) (source : Source) (writer : Writer) (carry : Carry)
+    : HostIO AFull (Turn Carry Outcome)
     visits [FS, Console] =
-  match place {
-    MkPlace offset written carry ↦
-      host_bind
-        AFull
-        InputChunk
-        (Turn Place Outcome)
-        (source offset)
-        (λchunk.
-          match chunk {
-            InputEnd ↦ send writer written (at_end plan carry) (Done Place Outcome Copied);
-            InputFailed e ↦
-              send
-                writer
-                written
-                (at_failure plan carry)
-                (Done Place Outcome (Unreadable (resource_reason e)));
-            InputOctets octets ↦
-              match take_chunk plan carry octets {
-                MkTaken carried out ↦
-                  send
-                    writer
-                    written
-                    out
-                    (Again
-                      Place
-                      Outcome
-                      (MkPlace
-                        (add_int offset (bytes_length octets))
-                        (add_int written (bytes_length out))
-                        carried))
-              }
-          })
-  }
+  host_bind
+    AFull
+    InputChunk
+    (Turn Carry Outcome)
+    source
+    (λchunk.
+      match chunk {
+        InputEnd ↦ send writer (at_end plan carry) (Done Carry Outcome Copied);
+        InputFailed e ↦
+          send
+            writer
+            (at_failure plan carry)
+            (Done Carry Outcome (Unreadable (resource_reason e)));
+        InputOctets octets ↦
+          match take_chunk plan carry octets {
+            MkTaken carried out ↦ send writer out (Again Carry Outcome carried)
+          }
+      })
 
 -- Goes on with `turn` once `text` is written.
 proc send
-      (writer : Writer) (offset : Int) (text : Bytes) (turn : Turn Place Outcome)
-    : HostIO AFull (Turn Place Outcome)
+      (writer : Writer) (text : Bytes) (turn : Turn Carry Outcome)
+    : HostIO AFull (Turn Carry Outcome)
     visits [FS, Console] =
   match eq_int (bytes_length text) 0 {
-    True ↦ host_pure AFull (Turn Place Outcome) turn;
+    True ↦ host_pure AFull (Turn Carry Outcome) turn;
     False ↦
       host_bind
         AFull
         (Option Bytes)
-        (Turn Place Outcome)
-        (writer offset text)
+        (Turn Carry Outcome)
+        (writer text)
         (λfailed.
           host_pure
             AFull
-            (Turn Place Outcome)
+            (Turn Carry Outcome)
             (match failed {
               None ↦ turn;
-              Some why ↦ Done Place Outcome (Unwritable why)
+              Some why ↦ Done Carry Outcome (Unwritable why)
             }))
   }
 
@@ -1337,7 +1319,7 @@ proc uniq_job
   match job {
     MkJob plan input output ↦
       match input {
-        b"-" ↦ to_output cap plan input output buffer (λ_. readStdinChunk AFull);
+        b"-" ↦ to_output cap plan input output buffer (readStdinChunk AFull);
         b"" ↦ complain (about input (io_error_text IOError.NotFound));
         _ ↦
           host_bind
@@ -1355,7 +1337,7 @@ proc uniq_job
                 resource_as_error
                   AFull
                   ExitCode
-                  (to_output cap plan input output buffer (readFileChunk AFull file buffer))))
+                  (to_output cap plan input output buffer (readNextChunk AFull file buffer))))
             (λdone.
               match done {
                 Err (MkFileError _ _ cause) ↦ complain (about input (io_error_text cause));
@@ -1384,7 +1366,7 @@ proc to_output
         AFull
         Outcome
         ExitCode
-        (copy_all plan source (λ_ text. put text))
+        (copy_all plan source put)
         (λoutcome. finish input outcome);
     b"" ↦ complain (about output (io_error_text IOError.NotFound));
     _ ↦
@@ -1429,31 +1411,19 @@ proc finish (input : Bytes) (outcome : Outcome) : HostIO AFull ExitCode visits [
   }
 ```
 
-`writeBytesAt` takes at most what the buffer holds. A long line makes a longer
+`writeNextBytes` takes at most what the buffer holds. A long line makes a longer
 text, so `write_file` cuts it into pieces and repeats `write_piece`.
 
 ```ken
--- Where the next piece goes, and what is still to be written.
-data Unwritten = MkUnwritten Int Bytes
-
 proc write_file
-      (file : Resource ResourceKind.FsHandle)
-      (buffer : BufferHandle)
-      (offset : Int)
-      (text : Bytes)
+      (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle) (text : Bytes)
     : HostIO AFull (Option Bytes)
     visits [FS] =
   host_bind
     AFull
-    (Turn Unwritten (Option Bytes))
+    (Turn Bytes (Option Bytes))
     (Option Bytes)
-    (repeat_turns
-      AFull
-      Unwritten
-      (Option Bytes)
-      (write_piece file buffer)
-      loop_doublings
-      (MkUnwritten offset text))
+    (repeat_turns AFull Bytes (Option Bytes) (write_piece file buffer) loop_doublings text)
     (λturn.
       host_pure
         AFull
@@ -1464,47 +1434,37 @@ proc write_file
         }))
 
 proc write_piece
-      (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle) (unwritten : Unwritten)
-    : HostIO AFull (Turn Unwritten (Option Bytes))
+      (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle) (text : Bytes)
+    : HostIO AFull (Turn Bytes (Option Bytes))
     visits [FS] =
-  match unwritten {
-    MkUnwritten offset text ↦
-      let
-        left : Int = sub_int (bytes_length text) chunk_capacity;
-        last : Bool = leq_int left 0
-      in
-        host_bind
+  let
+    left : Int = sub_int (bytes_length text) chunk_capacity;
+    last : Bool = leq_int left 0
+  in
+    host_bind
+      AFull
+      (Result ResourceError Unit)
+      (Turn Bytes (Option Bytes))
+      (writeNextBytes
+        AFull
+        file
+        buffer
+        (match last {
+          True ↦ text;
+          False ↦ part text 0 chunk_capacity
+        }))
+      (λwritten.
+        host_pure
           AFull
-          (Result ResourceError Unit)
-          (Turn Unwritten (Option Bytes))
-          (writeBytesAt
-            AFull
-            file
-            offset
-            buffer
-            (match last {
-              True ↦ text;
-              False ↦ part text 0 chunk_capacity
-            }))
-          (λwritten.
-            host_pure
-              AFull
-              (Turn Unwritten (Option Bytes))
-              (match written {
-                Err e ↦ Done Unwritten (Option Bytes) (Some Bytes (resource_reason e));
-                Ok _ ↦
-                  match last {
-                    True ↦ Done Unwritten (Option Bytes) (None Bytes);
-                    False ↦
-                      Again
-                        Unwritten
-                        (Option Bytes)
-                        (MkUnwritten
-                          (add_int offset chunk_capacity)
-                          (part text chunk_capacity left))
-                  }
-              }))
-  }
+          (Turn Bytes (Option Bytes))
+          (match written {
+            Err e ↦ Done Bytes (Option Bytes) (Some Bytes (resource_reason e));
+            Ok _ ↦
+              match last {
+                True ↦ Done Bytes (Option Bytes) (None Bytes);
+                False ↦ Again Bytes (Option Bytes) (part text chunk_capacity left)
+              }
+          }))
 
 proc put (text : Bytes) : HostIO AFull (Option Bytes) visits [Console] =
   host_bind
@@ -1590,12 +1550,6 @@ These are GNU's codes.
 Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 
 - **`--help` and `--version`** print this tool's own text.
-- **Only paths under the working directory.** An absolute path, a path through
-  `..` and a symbolic link that leaves that directory fail with `Capability
-  denied`. GNU follows them.
-- **A named pipe** as INPUT or OUTPUT fails with `Illegal seek` once its other
-  end is open, because files are read and written at an offset. GNU reads it and
-  writes to it. Standard input and output may be pipes.
 - **A new OUTPUT whose name ends in `/`** gives `No such file or directory`.
   GNU gives `Is a directory`.
 - **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that

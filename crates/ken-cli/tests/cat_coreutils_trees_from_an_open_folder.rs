@@ -16,6 +16,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use ken_elaborator::{ElabEnv, NumericLitVal};
+use ken_interp::eval::{eval_checked, EvalStore, EvalVal, ListCharIds};
+use ken_kernel::Decl;
+
 /// The limit for a run, which takes a few seconds, checking included. It leaves room for a
 /// shared CI runner.
 const LIMIT: Duration = Duration::from_secs(120);
@@ -155,6 +159,7 @@ fn page(tool: &str) -> PathBuf {
         "chmod" => "../../examples/chmod/chmod.ken.md",
         "chown" => "../../examples/chown/chown.ken.md",
         "cp" => "../../examples/cp/cp.ken.md",
+        "rm" => "../../examples/rm/rm.ken.md",
         _ => "../../examples/chgrp/chgrp.ken.md",
     })
 }
@@ -228,6 +233,26 @@ fn an_operand_that_becomes_a_link_leads_nowhere() {
         assert_eq!(ran, (Some(1), told.to_vec()), "{tool}");
         assert!(world.other_is_as_it_was(), "{tool}");
     }
+}
+
+/// APP-COREUTILS-ABSOLUTE-PATHS. Promise class: durable invariant.
+///
+/// MEASURED: the exit code, the messages and what is left after `rm -r d`, when the folder
+/// `d/s` and a link change places right after the tool has listed `d/s`. The link leads to a
+/// folder that has the names `x` and `y` too. CLAIMED: `rm` removes nothing behind a link that
+/// takes the place of a folder, although its root is the whole file system. THE GAP: the other
+/// moments of a run.
+#[test]
+fn a_folder_that_becomes_a_link_while_rm_empties_it_loses_nothing_else() {
+    const AFTER_THE_LIST: &str = r#"static int seen;
+      if (call == SYS_openat && !strcmp(path, "s") && flags & O_DIRECTORY && !(flags & O_PATH)
+          && !seen++) swap("d/s", "swapped");"#;
+    let world = World::new("../other");
+    let ran = world.run_with("rm", &["-r", "d"], AFTER_THE_LIST);
+    let told = ["x", "y"].map(|name| format!("rm: cannot remove 'd/s/{name}': Capability denied"));
+    assert_eq!(ran, (Some(1), told.to_vec()));
+    assert!(world.other_is_as_it_was());
+    assert_eq!(world.modes(["swapped/x", "swapped/y"]), [PROGRAM; 2]);
 }
 
 /// Promise class: the first part is a control, and the second a transition sentinel for a
@@ -453,4 +478,74 @@ fn a_copy_that_is_left_alone_or_follows_links_has_the_files() {
         "to/d/s",
         &led,
     );
+}
+
+/// APP-COREUTILS-ABSOLUTE-PATHS. Promise class: normative compatibility vector.
+///
+/// MEASURED: `one_last_slash` and `name_below` of `Capability.Filesystem.TreeWalk`, evaluated.
+/// GNU's answers were recorded in a folder that was `/` for it. CLAIMED: the tools show an
+/// operand and name a copy as GNU does, also below `/`. THE GAP: no row lets a tool work on `/`
+/// itself, since no test may. That the tools use these functions is shown by their other rows.
+#[test]
+fn slashes_at_the_end_match_gnu() {
+    let shown = [
+        ("one_last_slash b\"d\"", "d"),
+        ("one_last_slash b\"d/\"", "d/"),
+        ("one_last_slash b\"a//d///\"", "a//d/"),
+        ("one_last_slash b\"/\"", "/"),
+        ("one_last_slash b\"//\"", "//"),
+        ("one_last_slash b\"///\"", "/"),
+        ("one_last_slash b\"\"", ""),
+        ("name_below b\"d\" b\"f\"", "d/f"),
+        ("name_below b\"a//d//\" b\"f\"", "a//d/f"),
+        ("name_below b\"/\" b\"f\"", "/f"),
+        ("name_below b\"//\" b\"f\"", "//f"),
+        ("name_below b\"///\" b\"f\"", "///f"),
+        ("name_below b\"\" b\"f\"", "f"),
+    ];
+    let module = "Capability.Filesystem.TreeWalk";
+    let numbered = || shown.iter().enumerate();
+    let questions = numbered().map(|(at, (call, _))| format!("const q{at} : Bytes = {call}\n"));
+    let client = format!("import {module} (name_below, one_last_slash)\n\n")
+        + &questions.collect::<Vec<_>>().join("\n");
+    let answer = move || {
+        let catalog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages");
+        let mut env = ElabEnv::new().expect("prelude");
+        env.elaborate_module_from_roots(&[catalog], module)
+            .expect("the module loads");
+        env.elaborate_file(&client).expect("the client checks");
+        let mut store = EvalStore::for_prelude(&env.prelude_env);
+        for (id, literal) in &env.num_values {
+            let value = match literal {
+                NumericLitVal::Int(number) => EvalVal::from(number.clone()),
+                NumericLitVal::Bytes(octets) => EvalVal::Bytes(octets.clone()),
+                _ => continue,
+            };
+            store.num_values.insert(*id, value);
+        }
+        store.list_char_ids = Some(ListCharIds {
+            nil_id: env.prelude_env.nil_id,
+            cons_id: env.prelude_env.cons_id,
+        });
+        let mut answers = Vec::new();
+        for at in 0..client.matches("const ").count() {
+            let Some(Decl::Transparent { body, ty, .. }) =
+                env.env.lookup(env.globals[&format!("q{at}")])
+            else {
+                panic!("q{at} has no body");
+            };
+            match eval_checked(body, ty, &env.env, &mut store) {
+                Ok(EvalVal::Bytes(answer)) => answers.push(String::from_utf8(answer).unwrap()),
+                other => panic!("q{at}: {other:?}"),
+            }
+        }
+        answers
+    };
+    // The evaluator is recursive.
+    let worker = std::thread::Builder::new().stack_size(256 * 1024 * 1024);
+    let answers = worker.spawn(answer).unwrap().join().unwrap();
+    for ((call, expected), answer) in shown.iter().zip(&answers) {
+        assert_eq!(answer, expected, "{call}");
+    }
+    assert_eq!(answers.len(), shown.len());
 }

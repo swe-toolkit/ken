@@ -97,15 +97,15 @@ cost the old one.
 
 ## The data
 
-The program declares `program capabilities FS AFull FollowWithinScope`: it reads
-and writes under the working directory, and follows a symbolic link that stays
-there. `RootExecution Allow` lets root run it.
+The program declares `program capabilities FS AFull "/" FollowWithinScope`: it
+reads and writes wherever its user may, and follows symbolic links.
+`RootExecution Allow` lets root run it.
 
 These records go through the whole program. They stand first because in Ken nothing
 above a `record` can use what comes below it.
 
 ```ken
-program capabilities FS AFull FollowWithinScope, RootExecution Allow
+program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
 
 import Algorithm.Sorting.MergeSort (merge_sort)
 
@@ -130,7 +130,7 @@ import Capability.Filesystem.Authority
     withDirectory)
 
 import Capability.Filesystem.TreeWalk
-  (MkPlace, Place, asked_inside, at_folder, names_what_is_there)
+  (MkPlace, Place, asked_inside, at_folder, name_below, names_what_is_there)
 
 import Capability.Filesystem.Backup
   (Backup,
@@ -1659,7 +1659,7 @@ proc cp_source
                     progress);
           True ↦
             let name : Bytes =
-              inside directory (without_final_slashes operand)
+              whole_below directory (without_final_slashes operand)
             in
               host_bind
                 AFull
@@ -2148,7 +2148,8 @@ fn spot_of (tools : Tools) (side : Side) (name : Bytes) : Spot =
 -- directory, as `inside` puts it.
 fn name_from_target (tools : Tools) (name : Bytes) : Bytes =
   let rest : Bytes =
-    without_first (add_int (bytes_length (without_final_slashes tools.site.named)) 1) name
+    without_first_slashes
+      (without_first (bytes_length (without_final_slashes tools.site.named)) name)
   in
     match rest {
       b"" ↦ b".";
@@ -2246,10 +2247,11 @@ fn makes_backup (manner : Manner) : Bool =
 
 ## The directories on the way
 
-With `--parents` the whole path of a SOURCE is put after DIRECTORY. The
-directories on the way that are missing there are made, each like the one in the
-source. It gets its own mode when the source has been copied, and with `-p` its
-times and its owner too, the innermost directory first.
+With `--parents` the whole path of a SOURCE is put after DIRECTORY, so `cp
+--parents /a/f e` makes `e/a/f`. The directories on the way that are missing there
+are made, each like the one in the source. It gets its own mode when the source
+has been copied, and with `-p` its times and its owner too, the innermost
+directory first.
 
 Until then its owner may do everything. Others may do nothing if the owner is to be
 kept, as with `-p`. With `--preserve=mode` alone they get what the source and the
@@ -2295,7 +2297,7 @@ proc side_after (inner : Cap AFull) (ways : List Bytes) : HostIO AFull Side visi
         AFull
         (Result IOError Entry)
         Side
-        (look inner way)
+        (look inner (without_first_slashes way))
         (λfound.
           match found {
             Err _ ↦ host_pure AFull Side Inside;
@@ -2359,7 +2361,7 @@ proc pass_down
         (λdone. finish_passed tools passed done);
     Cons way rest ↦
       let
-        name : Bytes = inside directory way;
+        name : Bytes = whole_below directory way;
         at : Spot = spot_of tools side name
       in
         host_bind
@@ -4367,9 +4369,9 @@ fn not_made_beside (task : Task) (otherwise : IOError → Bytes) (cause : IOErro
 ## Links
 
 A copied link has the text of its source, and Ken does not look at where that
-leads. With `-s` the text is SOURCE as it was typed, and GNU makes such a link only
-in the working directory unless SOURCE is an absolute path, because the text would
-lead elsewhere from another directory. Ken refuses an absolute SOURCE anyhow.
+leads. With `-s` the text is SOURCE as it was typed. Unless that is an absolute
+path, GNU makes such a link only in the working directory, because the text
+would lead elsewhere from another one.
 
 `-l` gives a file a second name. The host gives it to the entry that a path names.
 So if SOURCE is a link and is to be followed, the tool looks for the path of the
@@ -4466,7 +4468,10 @@ proc make_link
         AFull
         Bool
         (Option Bytes)
-        (is_elsewhere tools.cap task.at.whole)
+        (match starts_in_slash task.source {
+          True ↦ host_pure AFull Bool False;
+          False ↦ is_elsewhere tools.cap task.at.whole
+        })
         (λelsewhere.
           match elsewhere {
             False ↦ told_failure message (symbolic_link task.source at);
@@ -7065,11 +7070,27 @@ slash, and the name. The rest stays as it was typed, so `cp -r d/. e` copies
 `d/./i` to `e/./i`, and the messages say so.
 
 ```ken
-fn inside (directory : Bytes) (name : Bytes) : Bytes =
-  match directory {
-    b"" ↦ name;
-    _ ↦ around (without_final_slashes directory) b"/" name
+fn inside (directory : Bytes) (name : Bytes) : Bytes = name_below directory name
+
+-- The name with `--parents`. A whole path brings its own slash.
+fn whole_below (directory : Bytes) (source : Bytes) : Bytes =
+  match starts_in_slash source {
+    True ↦ bytes_concat (without_final_slashes directory) source;
+    False ↦ inside directory source
   }
+
+fn starts_in_slash (path : Bytes) : Bool =
+  match bytes_to_list path {
+    Nil ↦ False;
+    Cons first _ ↦
+      match first {
+        47 ↦ True;
+        _ ↦ False
+      }
+  }
+
+fn without_first_slashes (path : Bytes) : Bytes =
+  list_to_bytes (skip_slashes (bytes_to_list path))
 
 fn without_final_slashes (path : Bytes) : Bytes =
   list_to_bytes (reverse UInt8 (skip_slashes (backwards path)))
@@ -7328,13 +7349,13 @@ The tool looks at a name and then opens it, and another process can change the
 name in between. So the tool asks each file that it opened which one it is, and it
 reads or writes only the one that it looked at. What remains:
 
-- **A directory can be replaced by a link** while the tool runs. Where it goes [from an
-  open directory](#from-an-open-directory), it copies nothing that the link leads to,
-  and puts nothing there. It can still be led to other files under the working
-  directory with `-L`, with `-l`, through a link in the place of a file, with
-  `--parents` over a link that is there, with `--copy-contents` and
-  `--keep-directory-symlink` together, and where SOURCE is one file or DEST is the name
-  of one. So do not use these as root in a tree in which somebody else can write.
+- **A directory can be replaced by a link** while the tool runs. Where it goes
+  [from an open directory](#from-an-open-directory), it copies nothing that the
+  link leads to, and puts nothing there. It can still be led to other files with
+  `-L`, with `-l`, through a link in the place of a file, with `--parents` over a
+  link that is there, with `--copy-contents` and `--keep-directory-symlink`
+  together, and where SOURCE is one file or DEST is the name of one. So do not use
+  these as root in a tree in which somebody else can write.
 - **The source cannot be lost.** That does not rest on looking, as [shown
   above](#a-file-that-exists).
 - **Another file can get the mode, the times or the owner of the source** if another
@@ -7420,9 +7441,6 @@ it says otherwise:
   --preserve=mode a b`, there is nothing to do and the exit is 0. GNU asks for the mode
   all the same, and ends with `preserving permissions for 'b': Operation not permitted`
   and exit 1.
-- **Only paths under the working directory.** An absolute path, a path through
-  `..` and a symbolic link that leads out of that directory fail with
-  `Capability denied`. A link that is copied as a link may lead anywhere.
 - **The old file outlives a copy that fails.** With `--remove-destination`, `-f`
   and `--preserve=links`, and where a link is copied or a pipe is linked to, GNU
   removes the file first.

@@ -870,11 +870,31 @@ fn an_existing_file_is_opened_without_creating() {
     check_rows("an_existing_file_is_opened_without_creating", rows);
 }
 
+/// APP-COREUTILS-ABSOLUTE-PATHS, AC-1. Promise class: normative compatibility vector. A link
+/// that leads out of the working directory, and paths through `..`, for FILE and RFILE. Whole
+/// paths are in `cat_coreutils_follow_links.rs`.
+#[test]
+fn paths_that_lead_anywhere_match_gnu() {
+    let far = |length, text| [("../out/o", length, 0o644, text)];
+    let rows = vec![
+        of("-s 4 lo").leaves(&far(4, "outs")),
+        of("-c -s 4 lo").leaves(&far(4, "outs")),
+        of("-s +1 ../out/o").leaves(&far(8, "outside")),
+        of("-s 4 d/../f").leaves(&[("f", 4, 0o644, "abcd")]),
+        of("-r lo f").leaves(&[("f", 7, 0o644, "abcdefg")]),
+        of("-r ../out/o f").leaves(&[("f", 7, 0o644, "abcdefg")]),
+        of("-c -s 4 ../out/none"),
+        of("-s 4 ../none/f")
+            .reports(&["cannot open '../none/f' for writing: No such file or directory"]),
+        of("-s 4 ../out").reports(&["cannot open '../out' for writing: Is a directory"]),
+    ];
+    check_rows("paths_that_lead_anywhere_match_gnu", rows);
+}
+
 /// Promise class: transition sentinel. Each row is a difference from GNU that the
 /// tool's text states, and goes when the tool can do what GNU does.
 #[test]
 fn each_divergence_is_as_stated() {
-    let denied = "cannot open 'd/../f' for writing: Capability denied";
     let rows = vec![
         // GNU counts blocks with `-o` and takes the long options.
         of("-o -s 1 f").misuses("invalid option -- 'o'"),
@@ -882,13 +902,6 @@ fn each_divergence_is_as_stated() {
         of("--no-create -s 4 new").misuses("unrecognized option '--no-create'"),
         of("--help").misuses("unrecognized option '--help'"),
         of("--version").misuses("unrecognized option '--version'"),
-        // GNU goes where the path leads.
-        of("-s 4 /dev/null").reports(&["cannot open '/dev/null' for writing: Capability denied"]),
-        of("-r /dev/null f").reports(&["cannot stat '/dev/null': Capability denied"]),
-        of("-s 4 lo").reports(&["cannot open 'lo' for writing: Capability denied"]),
-        of("-c -s 4 lo").reports(&["cannot open 'lo' for writing: Capability denied"]),
-        of("-r lo f").reports(&["cannot stat 'lo': Capability denied"]),
-        of("-s 4 d/../f").reports(&[denied]),
         // On ext4 GNU takes 2^63 - 1 for the length of a directory.
         of("-r d f").reports(&["cannot get the size of 'd': Invalid argument"]),
         of("-r d -s <4 f").reports(&["cannot get the size of 'd': Invalid argument"]),

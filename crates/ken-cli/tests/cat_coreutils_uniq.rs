@@ -13,7 +13,7 @@
 #![cfg(target_os = "linux")]
 
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -306,14 +306,15 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
     let mut longest = Duration::ZERO;
     for row in rows {
         let begun = Instant::now();
-        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let outer = tempfile::tempdir_in("/tmp").unwrap();
+        let dir = tempfile::tempdir_in(outer.path()).unwrap();
         let out = tempfile::tempdir_in("/tmp").unwrap();
         fill(dir.path());
         // Opening a named pipe waits for its other end, in GNU too. This is
         // both ends, and it does not wait.
         let mut both_ends = File::options();
         both_ends.read(true).write(true);
-        let _pipe = both_ends.open(dir.path().join("pipe")).unwrap();
+        let mut pipe = both_ends.open(dir.path().join("pipe")).unwrap();
         if let Input::Octets(octets) = &row.input {
             std::fs::write(out.path().join("stdin"), octets).unwrap();
         }
@@ -367,7 +368,10 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
             wrong.push(format!("stdout {seen}\n  expected {expected}"));
         }
         if let Some((name, expected)) = &row.file {
-            let seen = std::fs::read(dir.path().join(name)).ok();
+            let seen = match *name {
+                "pipe" => Some(held_by(&mut pipe)),
+                _ => std::fs::read(dir.path().join(name)).ok(),
+            };
             if seen != *expected {
                 let show = |file: &Option<Vec<u8>>| file.as_deref().map(shown);
                 let (seen, expected) = (show(&seen), show(expected));
@@ -384,6 +388,14 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
         started.elapsed()
     );
     failures
+}
+
+/// What the pipe holds. The octet more means that the read waits for nothing.
+fn held_by(pipe: &mut File) -> Vec<u8> {
+    pipe.write_all(b".").unwrap();
+    let mut text = [0; 4096];
+    let length = pipe.read(&mut text).unwrap();
+    text[..length - 1].to_vec()
 }
 
 /// The child's exit code, or None if it was killed, by this watchdog or
@@ -696,6 +708,7 @@ fn output_files_match_gnu() {
         row(&["f", "o"], b"").writes("o", b"a\nb\nB\nc 2\n"),
         row(&["-c", "f", "o"], b"").writes("o", b"      2 a\n      1 b\n      1 B\n      2 c 2\n"),
         row(&["e", "o"], b"").writes("o", b""),
+        row(&["f", "pipe"], b"").writes("pipe", b"a\nb\nB\nc 2\n"),
         row(&["f", "s"], b"").writes("s", b"a\nb\nB\nc 2\n"),
         row(&["s", "s"], b"").writes("s", b""),
         row(&["-", "o"], b"").reads(b"a\na\n").writes("o", b"a\n"),
@@ -935,17 +948,6 @@ INPUT is standard input and OUTPUT standard output, unless named.
             .into(Output::Gone)
             .reports("write error: Broken pipe"),
     ];
-    rows.extend(fails(&[
-        // GNU follows these.
-        ("../x", "../x: Capability denied"),
-        ("/dev/null", "/dev/null: Capability denied"),
-        ("f /dev/null", "/dev/null: Capability denied"),
-        ("link", "link: Capability denied"),
-        ("f link", "link: Capability denied"),
-        // GNU reads a named pipe, and writes to one.
-        ("pipe", "error reading 'pipe': Illegal seek"),
-        ("f pipe", "write error: Illegal seek"),
-    ]));
     // GNU prints `Is a directory`, and creates nothing either.
     let folder = row(&["f", "new/"], b"").reports("new/: No such file or directory");
     rows.push(folder.leaves_out("new"));
@@ -954,15 +956,17 @@ INPUT is standard input and OUTPUT standard output, unless named.
 
 /// Runs the tool through `ken run`, in a folder that `fill` made and that has
 /// `input` too, with the standard streams where the shell's `redirection` puts
-/// them. `preload` is the body of the host's positioned reads, where `next` is
-/// the real one. Returns the exit code and the streams.
+/// them. `preload` is one of the host's calls, `read` or `write`, the end of the
+/// name of the files that it is for, and the body that it has for them, where
+/// `next` is the real one. Returns the exit code and the streams.
 fn ken_run(
     args: &[&str],
     input: &[u8],
     redirection: &str,
-    preload: Option<&str>,
+    preload: Option<[&str; 3]>,
 ) -> (Option<i32>, String, String) {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let outer = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = tempfile::tempdir_in(outer.path()).unwrap();
     fill(dir.path());
     let out = tempfile::tempdir_in("/tmp").unwrap();
     std::fs::write(dir.path().join("input"), input).unwrap();
@@ -982,8 +986,8 @@ fn ken_run(
         .env_remove("_POSIX2_VERSION")
         .stdin(File::open(dir.path().join("input")).unwrap())
         .stderr(File::create(out.path().join("stderr")).unwrap());
-    if let Some(body) = preload {
-        command.env("LD_PRELOAD", preloaded_reads(out.path(), body));
+    if let Some(call) = preload {
+        command.env("LD_PRELOAD", preloaded(out.path(), call));
     }
     let started = Instant::now();
     let child = command.spawn().expect("spawn ken run");
@@ -992,19 +996,24 @@ fn ken_run(
     (code, read("stdout"), read("stderr"))
 }
 
-fn preloaded_reads(dir: &Path, body: &str) -> PathBuf {
-    let one = |name: &str, offset: &str| {
-        format!(
-            "ssize_t {name}(int fd, void *buf, size_t count, {offset} offset) {{\n\
-             static ssize_t (*next)(int, void *, size_t, {offset}) = 0;\n\
-             if (!next) next = dlsym(RTLD_NEXT, \"{name}\");\n{body}\n}}\n"
-        )
+fn preloaded(dir: &Path, [call, end, body]: [&str; 3]) -> PathBuf {
+    let buffer = match call {
+        "read" => "void *buf",
+        _ => "const void *buf",
     };
+    // The files are read and written in order, and others are left alone.
     let source = format!(
-        "#define _GNU_SOURCE\n#include <dlfcn.h>\n#include <errno.h>\n#include <sys/types.h>\n\
-         #include <unistd.h>\n{}{}",
-        one("pread", "off_t"),
-        one("pread64", "off64_t")
+        "#define _GNU_SOURCE\n#include <dlfcn.h>\n#include <errno.h>\n#include <stdio.h>\n\
+         #include <string.h>\n#include <sys/types.h>\n#include <unistd.h>\n\
+         ssize_t {call}(int fd, {buffer}, size_t count) {{\n\
+         static ssize_t (*next)(int, {buffer}, size_t) = 0;\n\
+         if (!next) next = dlsym(RTLD_NEXT, \"{call}\");\n\
+         char name[64], path[4096], end[] = \"{end}\";\n\
+         snprintf(name, sizeof name, \"/proc/self/fd/%d\", fd);\n\
+         ssize_t start = readlink(name, path, sizeof path) - (ssize_t)strlen(end);\n\
+         if (start < 0 || memcmp(path + start, end, strlen(end)))\n\
+         return next(fd, buf, count);\n\
+         off_t offset = lseek(fd, 0, SEEK_CUR);\n(void)offset;\n{body}\n}}\n"
     );
     let (file, library) = (dir.join("preload.c"), dir.join("preload.so"));
     std::fs::write(&file, source).unwrap();
@@ -1038,6 +1047,9 @@ fn exit_code(started: Instant, mut child: std::process::Child) -> Option<i32> {
     status.code()
 }
 
+/// At most 61 octets are read or written at once.
+const SHORT: &str = "return next(fd, buf, count > 61 ? 61 : count);";
+
 /// AC-2, through `ken run`. Promise class: normative compatibility vector. The
 /// host gives at most 61 octets for a read, so most boundaries fall inside a
 /// line. 61 is prime, so they drift across the lines. The output is GNU's.
@@ -1045,9 +1057,22 @@ fn exit_code(started: Instant, mut child: std::process::Child) -> Option<i32> {
 fn ken_run_prints_the_same_in_short_reads() {
     let long = format!("long {}\n", "0123456789".repeat(210));
     let input = format!("{long}{long}a\na\na\nb\na\nc\nc");
-    let short = "return next(fd, buf, count > 61 ? 61 : count, offset);";
+    let short = ["read", "/input", SHORT];
     let ran = ken_run(&["-c", "input"], input.as_bytes(), ">\"$OUT\"", Some(short));
     let expected = format!("      2 {long}      3 a\n      1 b\n      1 a\n      2 c\n");
+    assert_eq!(ran, (Some(0), expected, String::new()));
+}
+
+/// APP-COREUTILS-ABSOLUTE-PATHS. Promise class: normative compatibility vector. The host
+/// takes at most 61 octets of a write to OUTPUT. The output is GNU's.
+#[test]
+fn ken_run_prints_the_same_in_short_writes() {
+    let long = format!("long {}\n", "0123456789".repeat(840));
+    let input = format!("{long}{long}a\na\nb");
+    let short = ["write", "/stdout", SHORT];
+    let args = ["-c", "input", "/dev/stdout"];
+    let ran = ken_run(&args, input.as_bytes(), ">\"$OUT\"", Some(short));
+    let expected = format!("      2 {long}      2 a\n      1 b\n");
     assert_eq!(ran, (Some(0), expected, String::new()));
 }
 
@@ -1059,8 +1084,8 @@ fn ken_run_prints_what_had_ended_when_a_read_fails() {
     let start = "a\na\nb\n";
     let lines = (CHUNK - start.len()) / 2;
     let input = format!("{start}{}c\n", "c\n".repeat(lines));
-    let failing =
-        "if (offset > 0) { errno = EIO; return -1; }\nreturn next(fd, buf, count, offset);";
+    let failing = "if (offset > 0) { errno = EIO; return -1; }\nreturn next(fd, buf, count);";
+    let failing = ["read", "/input", failing];
     let every = format!("\na\na\n\nb\n\n{}\n", "c\n".repeat(lines));
     std::thread::scope(|scope| {
         for (option, expected) in [

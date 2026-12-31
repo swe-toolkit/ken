@@ -15,7 +15,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -255,7 +255,8 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
     let mut longest = Duration::ZERO;
     for row in rows {
         let begun = Instant::now();
-        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let outer = tempfile::tempdir_in("/tmp").unwrap();
+        let dir = tempfile::tempdir_in(outer.path()).unwrap();
         let out = tempfile::tempdir_in("/tmp").unwrap();
         row.fill(dir.path());
         std::fs::write(out.path().join("stdin"), &row.input).unwrap();
@@ -677,9 +678,6 @@ fn each_divergence_is_as_stated() {
             .fails("invalid suffix length: '99999999999999999999': more than the limit of 255"),
         row(&["-a", "255"]).fails(&format!("x{}: File name too long", "a".repeat(255))),
         row(&["-a", "254"]).makes(&format!("x{}", "a".repeat(254)), LETTERS),
-        // GNU reads the one and writes the other.
-        row(&["/etc/passwd"]).fails("cannot open '/etc/passwd' for reading: Capability denied"),
-        row(&["-", "../x"]).fails("../xaa: Capability denied"),
         // GNU adds the reason `Value too large for defined data type`.
         row(&["-a", "-1"]).fails("invalid suffix length: '-1'"),
     ]);
@@ -735,7 +733,8 @@ fn exit_code(started: Instant, mut child: std::process::Child) -> Option<i32> {
 /// environment of this process.
 #[test]
 fn ken_run_writes_a_piece_before_it_has_read_all_of_it() {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let outer = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = tempfile::tempdir_in(outer.path()).unwrap();
     let started = Instant::now();
     let mut child = ken_run(dir.path(), &["-b", "64K", "-", "p"]);
     let mut input = child.stdin.take().unwrap();
@@ -758,7 +757,8 @@ fn ken_run_writes_a_piece_before_it_has_read_all_of_it() {
 /// that fails), through `ken run` with the whole environment of this process.
 #[test]
 fn ken_run_passes_on_a_commands_failure() {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let outer = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = tempfile::tempdir_in(outer.path()).unwrap();
     let started = Instant::now();
     let mut child = ken_run(dir.path(), &["-l", "2", "--filter=cat; test $FILE = xaa"]);
     child.stdin.take().unwrap().write_all(LETTERS).unwrap();
@@ -787,7 +787,8 @@ fn input_and_piece_are_known_by_the_open_files() {
     let input = r#"if (opens("f", O_RDONLY)) swap("f", "xaa");"#;
     let piece = r#"if (opens("xaa", O_WRONLY)) swap("f", "xaa");"#;
     for opened in [input, piece] {
-        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let outer = tempfile::tempdir_in("/tmp").unwrap();
+        let dir = tempfile::tempdir_in(outer.path()).unwrap();
         let files = [("f", "by name\n"), ("xaa", "held\n")];
         for (name, text) in files {
             std::fs::write(dir.path().join(name), text).unwrap();
@@ -824,28 +825,30 @@ fn input_and_piece_are_known_by_the_open_files() {
     }
 }
 
-/// Promise class: transition sentinel for a divergence in the tool's text. GNU
-/// writes the piece into the pipe and goes on. The row retires when a file can be
-/// written without an offset.
+/// Promise class: normative compatibility vector. A piece whose name belongs to a pipe goes
+/// into the pipe.
 #[test]
-fn a_piece_that_is_a_pipe_is_refused_as_stated() {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+fn a_piece_that_is_a_pipe_goes_into_it() {
+    let outer = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = tempfile::tempdir_in(outer.path()).unwrap();
     std::fs::write(dir.path().join("f"), LETTERS).unwrap();
     let pipe = dir.path().join("xaa");
     let made = Command::new("mkfifo").arg(&pipe).status().unwrap();
     assert!(made.success(), "mkfifo");
     // Without another end the tool would wait for one when it opens the pipe.
-    let _both_ends = File::options().read(true).write(true).open(&pipe).unwrap();
+    let mut both_ends = File::options().read(true).write(true).open(&pipe).unwrap();
     let started = Instant::now();
     let child = ken_run_command(dir.path(), &["-l", "2", "f"])
         .stdin(Stdio::null())
         .spawn()
         .expect("spawn ken run");
     let code = exit_code(started, child);
-    let stderr = std::fs::read_to_string(dir.path().join("stderr")).unwrap();
-    assert_eq!(
-        (code, stderr.as_str()),
-        (Some(1), "split: xaa: Illegal seek\n")
-    );
-    assert!(!dir.path().join("xab").exists());
+    let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
+    assert_eq!((code, read("stderr").as_str()), (Some(0), ""));
+    // One octet more, so that nothing waits if the pipe is empty.
+    both_ends.write_all(b".").unwrap();
+    let mut text = [0; 100];
+    let length = both_ends.read(&mut text).unwrap();
+    assert_eq!(&text[..length], b"a\nb\n.");
+    assert_eq!([read("xab"), read("xac")], ["c\nd\n", "e"]);
 }

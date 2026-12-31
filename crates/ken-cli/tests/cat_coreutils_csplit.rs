@@ -17,7 +17,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::Permissions;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
@@ -412,7 +412,8 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
     let mut failures = Vec::new();
     let mut longest = Duration::ZERO;
     for row in rows {
-        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let outer = tempfile::tempdir_in("/tmp").unwrap();
+        let dir = tempfile::tempdir_in(outer.path()).unwrap();
         let out = tempfile::tempdir_in("/tmp").unwrap();
         make(dir.path(), &File("in", row.input));
         let (modes, others): (Vec<Setup>, Vec<Setup>) = row
@@ -1545,7 +1546,6 @@ as it matches.
 fn each_divergence_is_as_stated() {
     const HALVES: [&[u8]; 2] = [b"a\nb\n", b"SEC 1\nc\nd\nSEC 2\ne\n"];
     let no_option = |name: &str| format!("unsupported option '{name}'");
-    let no_input = |name: &str| format!("cannot open '{name}' for reading: Capability denied");
     let rows = vec![
         // GNU names the pieces with the format.
         row(&["-b", "%03d", "in", "3"]).fails(&[&no_option("-b")]),
@@ -1568,22 +1568,6 @@ fn each_divergence_is_as_stated() {
             .fails(&["invalid number: '256': more than the limit of 255"]),
         row(&["-n", "254", "in", "3"])
             .fails(&[&format!("xx{}: File name too long", "0".repeat(254))]),
-        // GNU goes wherever the path leads.
-        row(&["../in", "3"]).fails(&[&no_input("../in")]),
-        row(&["/etc/passwd", "3"]).fails(&[&no_input("/etc/passwd")]),
-        row(&["link", "3"])
-            .given(&[Link("link", "/dev/null")])
-            .fails(&[&no_input("link")]),
-        row(&["-f", "../x", "in", "3"]).fails(&["../x00: Capability denied"]),
-        row(&["in", "3"])
-            .given(&[Link("xx01", "/dev/null")])
-            .prints("4\n")
-            .fails(&["xx01: Capability denied"]),
-        // GNU reads the pipe.
-        row(&["pipe", "3"])
-            .given(&[Fifo("pipe")])
-            .prints("0\n")
-            .fails(&["read error: Illegal seek"]),
         // GNU's sum overflows, and it prints `4`.
         row(&["in", "/SEC/+9223372036854775805"])
             .prints("22\n")
@@ -1648,7 +1632,8 @@ fn ken_run(dir: &Path, redirection: &str, args: &[&str]) -> (Option<i32>, String
 /// sizes are GNU's). A section starts at every hundredth line.
 #[test]
 fn ken_run_cuts_two_thousand_lines() {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let outer = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = tempfile::tempdir_in(outer.path()).unwrap();
     let line = |number: usize| match number % 100 {
         0 => format!("SEC {number}\n"),
         _ => format!("line {number}\n"),
@@ -1666,12 +1651,35 @@ fn ken_run_cuts_two_thousand_lines() {
     assert_eq!(tree(dir.path()).len(), pieces.len() + 1);
 }
 
+/// Promise class: normative compatibility vector. A piece whose name belongs to a pipe goes
+/// into the pipe.
+#[test]
+fn ken_run_puts_a_piece_into_a_pipe() {
+    let outer = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = tempfile::tempdir_in(outer.path()).unwrap();
+    make(dir.path(), &File("in", b"a\nb\nc\n"));
+    make(dir.path(), &Fifo("xx00"));
+    // Without another end the tool would wait for one when it opens the pipe.
+    let mut both_ends = std::fs::File::options();
+    let pipe = dir.path().join("xx00");
+    let mut both_ends = both_ends.read(true).write(true).open(pipe).unwrap();
+    let ran = ken_run(dir.path(), "", &["in", "2"]);
+    assert_eq!(ran, (Some(0), "2\n4\n".into(), String::new()));
+    // One octet more, so that nothing waits if the pipe is empty.
+    both_ends.write_all(b".").unwrap();
+    let mut text = [0; 100];
+    let length = both_ends.read(&mut text).unwrap();
+    assert_eq!(&text[..length], b"a\n.");
+    assert_eq!(std::fs::read(dir.path().join("xx01")).unwrap(), b"b\nc\n");
+}
+
 /// A divergence. Promise class: normative compatibility vector for the tool's
 /// own answer. Standard input is closed. GNU makes the first piece, prints `0`,
 /// and then fails with `read error: Bad file descriptor` and removes it.
 #[test]
 fn ken_run_reads_a_closed_standard_input_as_empty() {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let outer = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = tempfile::tempdir_in(outer.path()).unwrap();
     let ran = ken_run(dir.path(), "<&-", &["-", "/x/", "{*}"]);
     assert_eq!(ran, (Some(0), "0\n".into(), String::new()));
     assert_eq!(tree(dir.path()), Tree::from([("xx00".into(), held(b""))]));

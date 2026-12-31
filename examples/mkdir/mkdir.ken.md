@@ -26,33 +26,40 @@ error. `-v` prints a line on stdout for each directory made.
 6. [Messages and quoting](#messages-and-quoting)
 7. [Exit codes](#exit-codes)
 8. [Divergences from GNU mkdir](#divergences-from-gnu-mkdir)
-9. [Authoring findings](#authoring-findings)
 
 ## The entry point
 
-The program declares `program capabilities FS AFull`, since making a
-directory is a write, and calls the prelude's `create_directory` through
-its checked wrapper in `Capability.Filesystem.Authority`. `RootExecution
-Allow` lets root run it. Paths are split by
-`Capability.Filesystem.Path.Posix`. The tool runs in the interpreter and
-makes no native parity claim.
+The program declares `program capabilities FS AFull "/" FollowWithinScope`:
+making a directory is a write, and the tool may do it wherever its user may,
+also through links. It calls the prelude's `create_directory` through its
+checked wrapper in `Capability.Filesystem.Authority`. `RootExecution Allow` lets
+root run it. Paths are split by `Capability.Filesystem.Path.Posix`. The tool
+runs in the interpreter and makes no native parity claim.
 
 `main` reads the options and then makes the operands in order. A refused
 option or a missing operand ends the run before any directory is made.
 
 ```ken
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
-import Capability.Filesystem.Authority (FS, create_directory, file_metadata)
+import Capability.Filesystem.Authority (FS, create_directory)
 
-import Capability.Filesystem.Path.Posix (Path, MkPath, path_normalize, path_parse, path_render)
+import Capability.Filesystem.Path.Posix (Path, MkPath, path_parse, path_render)
+
+import Capability.Filesystem.TreeWalk (target_metadata)
 
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
 import Capability.System.ErrorText
-  (LostOutput, NoneLost, after_message, after_write, io_error_text, write_error_text)
+  (LostOutput,
+    NoneLost,
+    after_message,
+    after_write,
+    io_error_errno,
+    io_error_text,
+    write_error_text)
 
 import Data.Collections.Derived (list_append)
 
@@ -211,14 +218,13 @@ fn parse (parents : Bool) (verbose : Bool) (args : List Bytes) : Parse =
 
 ## One operand without `-p`
 
-Without `-p` the operand goes to the host as written, so a trailing slash
-and a doubled slash keep the meaning the host gives them: `mkdir y//`
-makes `y`, and `mkdir file/` reports `File exists`. The one exception is
-an operand made only of `.` components, such as `.` or `/`. It names the
-working directory or the root, which exist, so it is reported as `File
-exists` without asking the host. The host refuses those two paths with
-its own reasons, `Invalid argument` and `Capability denied` (see the
-authoring findings).
+Without `-p` the operand goes to the host as written, so a trailing slash and a
+doubled slash keep the meaning the host gives them: `mkdir y//` makes `y`, and
+`mkdir file/` reports `File exists`. The one exception is an operand whose last
+component is `.` or `..`, and `/`. It names a directory by something other than
+its name in a folder, so it can't be made. The host refuses such a path as
+`Invalid argument`, where the kernel says `File exists`, or why it could not get
+there. So the tool looks at what the operand leads to.
 
 ```ken
 proc make_plain
@@ -227,8 +233,18 @@ proc make_plain
     visits [FS, Console] =
   match path_parse operand {
     MkPath _ segments ↦
-      match all_dots segments {
-        True ↦ fail operand IOError.AlreadyExists status;
+      match ends_in_dots segments {
+        True ↦
+          host_bind
+            AFull
+            (Result IOError FileMetadata)
+            Status
+            (target_metadata AFull cap operand)
+            (λfound.
+              match found {
+                Ok _ ↦ fail operand IOError.AlreadyExists status;
+                Err reason ↦ fail operand reason status
+              });
         False ↦
           host_bind
             AFull
@@ -243,24 +259,22 @@ proc make_plain
       }
   }
 
-fn all_dots (segments : List (List UInt8)) : Bool =
+-- Whether the last component is `.` or `..`, or there is none.
+fn ends_in_dots (segments : List (List UInt8)) : Bool =
   match segments {
     Nil ↦ True;
     Cons segment rest ↦
-      match is_dot segment {
-        True ↦ all_dots rest;
-        False ↦ False
+      match rest {
+        Nil ↦ is_dots (list_to_bytes segment);
+        Cons _ _ ↦ ends_in_dots rest
       }
   }
 
-fn is_dot (segment : List UInt8) : Bool =
+fn is_dots (segment : Bytes) : Bool =
   match segment {
-    Nil ↦ False;
-    Cons first rest ↦
-      match rest {
-        Nil ↦ is_byte first (46 : Int);
-        Cons _ _ ↦ False
-      }
+    b"." ↦ True;
+    b".." ↦ True;
+    _ ↦ False
   }
 
 fn cause (problem : FileError) : IOError =
@@ -271,24 +285,18 @@ fn cause (problem : FileError) : IOError =
 
 ## The `-p` walk
 
-`create_directory` makes only the last component of its path, so `-p`
-calls it once for each prefix of the operand, from the first component to
-the whole operand. `path_parse` splits the operand into its components,
-and a prefix is the first k of them. The walk stops at the first prefix
-that cannot be made, and names that prefix: `mkdir -p file/z` reports
-`'file': Not a directory`. A prefix that is already a directory is passed
-over silently. The last step is the whole operand, named as written, and
-an existing entry there that is not a directory is `File exists`.
+`create_directory` makes only the last component of its path, so `-p` calls it
+once for each prefix of the operand, from the first component to the whole
+operand. `path_parse` splits the operand into its components, and a prefix is
+the first k of them. The walk stops at the first prefix that cannot be made, and
+names that prefix: `mkdir -p file/z` reports `'file': Not a directory`. A prefix
+that is already a directory, or a link to one, is passed over silently. The last
+step is the whole operand, named as written, and an existing entry there that is
+not a directory is `File exists`.
 
-The host refuses a path with a `..` component, so each prefix is made
-through its `path_normalize` form: `a/./b/..` is made as `a`. That is
-exact here, though `path_normalize` is lexical. Every prefix before a
-`..` has already been made or found to be a directory, and the walk
-stops at a symbolic link, so `b/..` is the directory holding
-`b`. A prefix that normalizes to nothing, such as `.`, is the working
-directory and is passed over. `mkdir -p a/./b/../c` thus makes `a`,
-`a/b` and `a/c`, and with `-v` names them `'a'`, `'a/./b'` and
-`'a/./b/../c'`, as GNU does.
+A prefix that ends in `.` or `..` is a directory if the one before it is, so it
+is passed over too. `mkdir -p a/./b/../c` thus makes `a`, `a/b` and `a/c`, and
+with `-v` names them `'a'`, `'a/./b'` and `'a/./b/../c'`, as GNU does.
 
 ```ken
 proc walk
@@ -315,7 +323,8 @@ proc walk
               match outcome {
                 Created ↦ announce verbose operand status;
                 AlreadyDirectory ↦ host_pure AFull Status status;
-                Refusal reason ↦ fail operand reason status
+                Refusal reason ↦ fail operand reason status;
+                Unseen reason ↦ fail_as (t "cannot stat ") operand reason status
               });
         Cons _ _ ↦
           host_bind
@@ -338,6 +347,8 @@ proc walk
                 AlreadyDirectory ↦
                   walk cap verbose operand absolute (snoc done segment) rest status;
                 Refusal reason ↦
+                  fail (path_render (MkPath absolute (snoc done segment))) reason status;
+                Unseen reason ↦
                   fail (path_render (MkPath absolute (snoc done segment))) reason status
               })
       }
@@ -352,23 +363,25 @@ makes nothing and succeeds, as `mkdir -p /` does.
 
 ## Making one directory
 
-`ensure` makes one prefix and says what happened. When the host reports
-an existing entry, `file_metadata` tells a directory, which `-p` accepts,
-from anything else, which is refused with `existing`: `Not a directory`
-for a prefix and `File exists` for the whole operand.
+`ensure` makes one prefix and says what happened. When the host reports an
+existing entry, `target_metadata` tells a directory, which `-p` accepts, from
+anything else, which is refused with `existing`: `Not a directory` for a prefix
+and `File exists` for the whole operand. A link that leads nowhere is `File
+exists` in both places. If the host can't tell where a link leads, GNU says
+`cannot stat` for the whole operand, and `cannot create directory` for a prefix.
 
 ```ken
-data Outcome = Created | AlreadyDirectory | Refusal IOError
+data Outcome = Created | AlreadyDirectory | Refusal IOError | Unseen IOError
 
 proc ensure
       (cap : Cap AFull) (place : Path) (existing : IOError)
     : HostIO AFull Outcome
     visits [FS] =
-  match path_normalize place {
-    MkPath absolute segments ↦
-      match segments {
-        Nil ↦ host_pure AFull Outcome AlreadyDirectory;
-        Cons _ _ ↦
+  match place {
+    MkPath _ segments ↦
+      match ends_in_dots segments {
+        True ↦ existing_kind cap (path_render place) existing;
+        False ↦
           host_bind
             AFull
             (Result FileError Unit)
@@ -376,14 +389,14 @@ proc ensure
             (host_fs
               AFull
               (Result FileError Unit)
-              (create_directory AFull cap (path_render (MkPath absolute segments))))
+              (create_directory AFull cap (path_render place)))
             (λmade.
               match made {
                 Ok _ ↦ host_pure AFull Outcome Created;
                 Err problem ↦
                   match is_exists (cause problem) {
                     False ↦ host_pure AFull Outcome (Refusal (cause problem));
-                    True ↦ existing_kind cap (path_render (MkPath absolute segments)) existing
+                    True ↦ existing_kind cap (path_render place) existing
                   }
               })
       }
@@ -395,40 +408,42 @@ proc existing_kind
     visits [FS] =
   host_bind
     AFull
-    (Result FileError FileMetadata)
+    (Result IOError FileMetadata)
     Outcome
-    (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap path))
+    (target_metadata AFull cap path)
     (λfound.
-      match found {
-        Err problem ↦ host_pure AFull Outcome (Refusal (cause problem));
-        Ok metadata ↦
-          match metadata_kind metadata {
-            FileKind.KDirectory ↦ host_pure AFull Outcome AlreadyDirectory;
-            FileKind.KFile ↦ host_pure AFull Outcome (Refusal existing);
-            FileKind.KSymlink ↦ host_pure AFull Outcome (Refusal existing);
-            FileKind.KOther ↦ host_pure AFull Outcome (Refusal existing);
-            FileKind.KFifo ↦ host_pure AFull Outcome (Refusal existing);
-            FileKind.KSocket ↦ host_pure AFull Outcome (Refusal existing);
-            FileKind.KBlockDevice ↦ host_pure AFull Outcome (Refusal existing);
-            FileKind.KCharDevice ↦ host_pure AFull Outcome (Refusal existing)
-          }
-      })
+      host_pure
+        AFull
+        Outcome
+        (match found {
+          Err reason ↦
+            match is_missing reason {
+              True ↦ Refusal IOError.AlreadyExists;
+              False ↦ Unseen reason
+            };
+          Ok metadata ↦
+            match metadata_kind metadata {
+              FileKind.KDirectory ↦ AlreadyDirectory;
+              FileKind.KFile ↦ Refusal existing;
+              FileKind.KSymlink ↦ Refusal existing;
+              FileKind.KOther ↦ Refusal existing;
+              FileKind.KFifo ↦ Refusal existing;
+              FileKind.KSocket ↦ Refusal existing;
+              FileKind.KBlockDevice ↦ Refusal existing;
+              FileKind.KCharDevice ↦ Refusal existing
+            }
+        }))
+
+fn is_missing (reason : IOError) : Bool =
+  match io_error_errno reason {
+    None ↦ False;
+    Some errno ↦ eq_int errno 2
+  }
 
 fn is_exists (reason : IOError) : Bool =
-  match reason {
-    IOError.NotFound ↦ False;
-    IOError.PermissionDenied ↦ False;
-    IOError.CapabilityDenied ↦ False;
-    IOError.BrokenPipe ↦ False;
-    IOError.Interrupted ↦ False;
-    IOError.AlreadyExists ↦ True;
-    IOError.InvalidInput ↦ False;
-    IOError.IsDirectory ↦ False;
-    IOError.NotDirectory ↦ False;
-    IOError.NotEmpty ↦ False;
-    IOError.Unsupported ↦ False;
-    IOError.Revoked ↦ False;
-    IOError.Other _ ↦ False
+  match io_error_errno reason {
+    None ↦ False;
+    Some errno ↦ eq_int errno 17
   }
 ```
 
@@ -458,6 +473,12 @@ proc fail
       (name : Bytes) (reason : IOError) (status : Status)
     : HostIO AFull Status
     visits [Console] =
+  fail_as (t "cannot create directory ") name reason status
+
+proc fail_as
+      (what : Bytes) (name : Bytes) (reason : IOError) (status : Status)
+    : HostIO AFull Status
+    visits [Console] =
   host_bind
     AFull
     (Result IOError Unit)
@@ -468,10 +489,12 @@ proc fail
       (write
         ConsoleStream.Stderr
         (bytes_concat
-          (t "mkdir: cannot create directory ")
+          (t "mkdir: ")
           (bytes_concat
-            (quote_operand_bytes name)
-            (bytes_concat (t ": ") (bytes_concat (io_error_text reason) (t "\n")))))))
+            what
+            (bytes_concat
+              (quote_operand_bytes name)
+              (bytes_concat (t ": ") (bytes_concat (io_error_text reason) (t "\n"))))))))
     (λ_.
       match status {
         MkStatus _ output ↦ host_pure AFull Status (MkStatus True (after_message output))
@@ -570,40 +593,6 @@ fn t (text : String) : Bytes = bytes_encode text
 - **Permission bits.** A new directory gets the host's mode. The tool
   passes no mode and does not apply GNU's `-p` rule for the parents it
   makes.
-- **Paths the host refuses.** The host gives a program only the working
-  directory and what is below it, and refuses with `Capability denied` an
-  absolute path other than `/` itself, a path with a `..` component, and a
-  path through a symbolic link. GNU makes those directories. So
-  `mkdir /tmp/d` and `mkdir -p ../d` report `Capability denied`, and so
-  does `mkdir a/../b` without `-p`; with `-p`, `..` works within the
-  working directory, as described in the `-p` walk.
-- **A symbolic link under `-p`.** `file_metadata` describes a link itself,
-  so the walk takes a link for an entry that is not a directory. Where
-  `link` leads to a directory, `mkdir -p link` reports `File exists` and
-  `mkdir -p link/x` reports `'link': Not a directory`; GNU accepts the
-  first and makes `link/x`. Without `-p`, `mkdir link` reports
-  `File exists`, as GNU does.
-- **A last component of `.`.** `mkdir a/.` reports `Invalid argument`,
-  the host's refusal, where GNU reports `File exists` if `a` exists and
-  `No such file or directory` if not. Without `-p` the tool sends the
-  operand as written; with `-p` the prefix becomes `a`, and the run
-  matches GNU.
 - **Doubled slashes in a `-v` or error name under `-p`.** A prefix is
   rendered from its components, so `mkdir -pv a//b/c` names `'a/b'` where
   GNU names `'a//b'`. The whole operand is named as written.
-
-## Authoring findings
-
-- **The host refuses `.` and `/`.** `create_directory` refuses `.` with
-  `InvalidInput` and `/` with `CapabilityDenied`, where POSIX `mkdir`
-  fails with `EEXIST`, and refuses an empty path with `InvalidInput`,
-  where POSIX gives `ENOENT`. The tool answers those three operands itself,
-  since each names the working directory, the root or nothing, which needs
-  no host call. The refusals come from the host's capability path check,
-  not from this program.
-- **No `..` through the capability.** `-p` over a path with `..` is only
-  possible because the walk can normalize each prefix after making the one
-  before it. A tool that cannot check its prefixes, such as `mkdir` without
-  `-p`, has no exact way to resolve `..`, so it reports the host's refusal.
-- **No wildcard arm.** `is_exists` spells out all thirteen `IOError` cases,
-  because a `_` arm is refused.

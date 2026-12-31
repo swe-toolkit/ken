@@ -482,6 +482,31 @@ pub fn begins_with_slash (octets : List UInt8) : Bool =
     Cons octet _ ↦ eq_int (uint8_to_int octet) 47
   }
 
+-- An operand as GNU shows it: slashes at its end become one, but `//` stays as it is.
+
+pub fn one_last_slash (name : Bytes) : Bytes =
+  match name {
+    b"//" ↦ name;
+    _ ↦
+      let backwards : List UInt8 =
+        reverse UInt8 (bytes_to_list name)
+      in
+        match begins_with_slash backwards {
+          False ↦ name;
+          True ↦ bytes_concat (list_to_bytes (reverse UInt8 (without_slashes backwards))) b"/"
+        }
+  }
+
+fn without_slashes (octets : List UInt8) : List UInt8 =
+  match octets {
+    Nil ↦ octets;
+    Cons octet rest ↦
+      match eq_int (uint8_to_int octet) 47 {
+        True ↦ without_slashes rest;
+        False ↦ octets
+      }
+  }
+
 proc walk_inside
       (a : Auth)
       (s : Type)
@@ -809,6 +834,18 @@ pub fn name_inside (folder : Bytes) (name : Bytes) : Bytes =
     False ↦ bytes_concat folder (bytes_concat b"/" name)
   }
 
+-- The name that a copy or a link gets in a directory: slashes at the end of the directory
+-- become one. A directory of slashes alone keeps them, so `//` gives `//a`, as with GNU.
+
+pub fn name_below (directory : Bytes) (name : Bytes) : Bytes =
+  let kept : List UInt8 =
+    without_slashes (reverse UInt8 (bytes_to_list directory))
+  in
+    match kept {
+      Nil ↦ bytes_concat directory name;
+      Cons _ _ ↦ bytes_concat (list_to_bytes (reverse UInt8 kept)) (bytes_concat b"/" name)
+    }
+
 fn ends_in_slash (octets : List UInt8) : Bool =
   match octets {
     Nil ↦ False;
@@ -943,8 +980,9 @@ code changes.
 **With `-L` the walk can be led elsewhere.** Such a walk has to follow links, so
 it asks for every entry by its whole name from the working folder. If somebody
 else puts a link in the place of a folder above the entry, the walk goes through
-that link. The host never leaves the working folder. A tool that runs as root
-should not walk with `-L` through a tree in which somebody else can write.
+that link, as far as the program's root allows. A tool that has the root `/` and
+runs as root should not walk with `-L` through a tree in which somebody else can
+write.
 
 **One open folder is enough.** The host goes from it to each entry one name at a
 time and refuses every link on the way, however deep the entry lies. A folder
@@ -970,5 +1008,6 @@ All declarations are transparent checked terms over the operations of
 [`Capability.Filesystem.Authority`](Authority.ken.md) and
 [`Capability.System.Resource`](../System/Resource.ken.md). The walk visits `FS`,
 and what the caller's function visits comes to that. The package adds no
-postulate and no primitive, so its `trusted_base()` delta is empty. The consumer
-is [`Capability.Filesystem.OwnerChange`](OwnerChange.ken.md).
+postulate and no primitive, so its `trusted_base()` delta is empty. The walk
+serves [`Capability.Filesystem.OwnerChange`](OwnerChange.ken.md), and the tools in
+`examples/` take the smaller functions.

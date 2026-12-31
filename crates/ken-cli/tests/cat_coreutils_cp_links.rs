@@ -135,6 +135,14 @@ fn names_of_backups_match_gnu() {
     check_group("names_of_backups_match_gnu", "two names and a backup");
 }
 
+/// APP-COREUTILS-ABSOLUTE-PATHS, AC-1. Promise class: normative compatibility vector. Operands
+/// through `..` and through links that lead out of the working directory and back, `-l`, `-s`
+/// and `--parents` included. Whole paths are in `cat_coreutils_follow_links.rs`.
+#[test]
+fn paths_that_lead_anywhere_match_gnu() {
+    check_group("paths_that_lead_anywhere_match_gnu", "anywhere");
+}
+
 /// CP-REPLACING AC-1. Promise class: normative compatibility vector. `--parents` and
 /// `--strip-trailing-slashes`.
 #[test]
@@ -350,7 +358,6 @@ fn a_copy_onto_the_working_folder_matches_gnu() {
 fn each_divergence_is_as_stated() {
     let row = |args: &str| Row::new("", args);
     let pipe = "not copying special file 'p'";
-    let denied = |name: &str| format!("cannot stat '{name}': Capability denied");
     let inside =
         |from: &str, to: &str| format!("cannot copy a directory, '{from}', into itself, '{to}'");
     let no_times = |name: &str| format!("preserving times for '{name}': Operation not permitted");
@@ -378,18 +385,6 @@ fn each_divergence_is_as_stated() {
             .changes("made file e/c/o/x ex 644 now now"),
         row("-rL d d/n").fails(&inside("d", "d/n")),
         row("-a d d").fails(&inside("d", "d/d")),
-        // GNU follows these. It copies the last one as a link, and so does the tool.
-        row("-L out n")
-            .given("link out ../else/f 60.000000000")
-            .fails(&denied("out")),
-        row("-l out n")
-            .given("link out ../else/f 60.000000000")
-            .fails(&denied("out")),
-        row("-a out n")
-            .given("link out ../else/f 60.000000000")
-            .changes("made link n ../else/f 60.000000000 60.000000000"),
-        row("-s d/../a n").fails(&denied("d/../a")),
-        row("-l a ../else/n").fails(&denied("../else/n")),
         // GNU gives `d/n/s` the access time 103.000000013. Here the tool has read `e/s`
         // before, unless the file system does not keep access times.
         row("-a e ld/n")
@@ -762,10 +757,6 @@ fn each_divergence_in_replacing_is_as_stated() {
             .changes("made dir e/d 700 now now")
             .changes("made dir e/d/s 755 now now")
             .changes("made file e/d/s/y yy 644 now now"),
-        // GNU goes there.
-        row("--parents d/../a e")
-            .fails("failed to get attributes of 'd/..': Capability denied")
-            .changes("made dir e/d 700 now now"),
         // GNU says `failed to preserve times for`.
         row("--parents -p d/s/y e")
             .given("fault utimensat 1")

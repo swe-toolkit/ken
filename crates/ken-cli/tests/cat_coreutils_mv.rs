@@ -101,7 +101,6 @@ struct Row {
     posix: bool,
     output: Output,
     terminal: bool,
-    renames_nothing: bool,
     code: i32,
     stdout: String,
     stderr: String,
@@ -117,7 +116,6 @@ fn row(args: &[&str]) -> Row {
         posix: false,
         output: Kept,
         terminal: false,
-        renames_nothing: false,
         code: 0,
         stdout: String::new(),
         stderr: String::new(),
@@ -150,12 +148,6 @@ impl Row {
     /// Standard input is a terminal.
     fn at_a_terminal(mut self) -> Row {
         self.terminal = true;
-        self
-    }
-
-    /// The program must not even ask the host for a rename.
-    fn without_asking(mut self) -> Row {
-        self.renames_nothing = true;
         self
     }
 
@@ -356,10 +348,6 @@ fn run_row(program: Program, row: &Row, dir: &Path, out: &Path) -> Result<i32, S
     if let Some(error) = seen.terminal_error {
         return Err(format!("terminal error: {error:?}"));
     }
-    let asked = |event: &ken_host::EffectEvent| event.operation == ken_host::HostOpV1::FsRename;
-    if row.renames_nothing && seen.effect_trace.iter().any(asked) {
-        return Err("the program asked the host for a rename".to_owned());
-    }
     // As the exit of `ken run` does.
     let _ = std::io::stdout().flush();
     Ok(seen.exit_status)
@@ -383,7 +371,8 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
     let mut failures = Vec::new();
     let mut longest = Duration::ZERO;
     for row in rows {
-        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let outer = tempfile::tempdir_in("/tmp").unwrap();
+        let dir = tempfile::tempdir_in(outer.path()).unwrap();
         let out = tempfile::tempdir_in("/tmp").unwrap();
         let (modes, others): (Vec<Setup>, Vec<Setup>) = row
             .setup
@@ -843,7 +832,77 @@ fn quoted_names_match_gnu() {
     check_rows("names", rows);
 }
 
-const DENIED: &str = "Capability denied";
+/// APP-COREUTILS-ABSOLUTE-PATHS. Promise class: normative compatibility vector (what GNU does
+/// with a symbolic link as SOURCE and as DEST).
+///
+/// MEASURED: the exit code, both streams, and the tree with its inode numbers, so that a file
+/// that was made anew would show. CLAIMED: a link is moved or replaced as an entry of its own,
+/// a link to a directory takes sources into that directory, and a file that a link leads to is
+/// not lost. THE GAP: what another process does in between.
+#[test]
+fn links_match_gnu() {
+    let same = |one: &str, other: &str| format!("'{one}' and '{other}' are the same file");
+    let linked = [Link("d", "ld")];
+    let rows = vec![
+        // The file would be gone, and the link would lead to itself.
+        row(&["sym", "a"]).fails(&[&same("sym", "a")]),
+        row(&["sym", "./sub/../a"]).fails(&[&same("sym", "./sub/../a")]),
+        row(&["sym", "sym"]).fails(&[&same("sym", "sym")]),
+        row(&["-f", "far", "a"])
+            .given(&[Link("sym", "far")])
+            .fails(&[&same("far", "a")]),
+        row(&["ld/c", "d/c"])
+            .given(&linked)
+            .fails(&[&same("ld/c", "d/c")]),
+        // `a` is still there after these.
+        row(&["sym", "hard"]).moves(&[("sym", "hard")]),
+        row(&["sym", "b"]).moves(&[("sym", "b")]),
+        row(&["a", "sym"]).moves(&[("a", "sym")]),
+        row(&["b", "sym"]).moves(&[("b", "sym")]),
+        row(&["b", "dl"])
+            .given(&[Link("none", "dl")])
+            .moves(&[("b", "dl")]),
+        row(&["b", "loop"])
+            .given(&[Link("loop", "loop")])
+            .moves(&[("b", "loop")]),
+        row(&["-T", "a", "ld"]).given(&linked).moves(&[("a", "ld")]),
+        row(&["a", "d"])
+            .given(&[Link("c", "d/a")])
+            .moves(&[("a", "d/a")]),
+        row(&["-n", "a", "sym"]),
+        row(&["-nT", "a", "sym"]),
+        row(&["-v", "a", "ld"])
+            .given(&linked)
+            .moves(&[("a", "d/a")])
+            .prints("renamed 'a' -> 'ld/a'\n"),
+        row(&["a", "ld/"]).given(&linked).moves(&[("a", "d/a")]),
+        row(&["a", "ld/z"]).given(&linked).moves(&[("a", "d/z")]),
+        row(&["a", "b", "ld"])
+            .given(&linked)
+            .moves(&[("a", "d/a"), ("b", "d/b")]),
+        row(&["-t", "ld", "a"])
+            .given(&linked)
+            .moves(&[("a", "d/a")]),
+        row(&["ld", "e"]).given(&linked).moves(&[("ld", "e/ld")]),
+        row(&["d", "ld"])
+            .given(&linked)
+            .fails(&["cannot move 'd' to a subdirectory of itself, 'ld/d'"]),
+        row(&["ld/", "z"])
+            .given(&linked)
+            .fails(&["cannot move 'ld/' to 'z': Not a directory"]),
+        row(&["a", "sym/"]).fails(&["cannot stat 'sym/': Not a directory"]),
+        row(&["e", "sym"]).fails(&["cannot overwrite non-directory 'sym' with directory 'e'"]),
+        row(&["-t", "sym", "b"]).fails(&["target directory 'sym': Not a directory"]),
+        row(&["-t", "dl", "b"])
+            .given(&[Link("none", "dl")])
+            .fails(&["target directory 'dl': No such file or directory"]),
+        row(&["-T", "e", "ld"])
+            .given(&linked)
+            .fails(&["cannot overwrite non-directory 'ld' with directory 'e'"]),
+        row(&["d/../a", "z"]).moves(&[("a", "z")]),
+    ];
+    check_rows("links", rows);
+}
 
 /// The tool's own help text.
 const OWN_HELP: &str = "\
@@ -863,70 +922,10 @@ Rename each SOURCE to DEST, or into DIRECTORY, on one filesystem.
 
 /// Promise class: normative compatibility vector for the tool's own answers
 /// where it differs from GNU, as the literate file states them. In no refused
-/// row does anything move, and none for a link asks the host for a rename.
+/// row does anything move.
 #[test]
 fn each_divergence_is_as_stated() {
-    let refused = |source: &str, destination: &str| {
-        format!("cannot move '{source}' to '{destination}': {DENIED}")
-    };
-    let no_stat = |name: &str| format!("cannot stat '{name}': {DENIED}");
-    let linked = [Link("d", "ld")];
     let mut rows = vec![
-        // GNU says that these are the same file.
-        row(&["sym", "a"])
-            .fails(&[&refused("sym", "a")])
-            .without_asking(),
-        row(&["sym", "sym"])
-            .fails(&[&refused("sym", "sym")])
-            .without_asking(),
-        // GNU replaces `hard` by the link, since `a` is still there.
-        row(&["sym", "hard"])
-            .fails(&[&refused("sym", "hard")])
-            .without_asking(),
-        // GNU replaces the link.
-        row(&["a", "sym"])
-            .fails(&[&refused("a", "sym")])
-            .without_asking(),
-        row(&["-T", "a", "ld"])
-            .given(&linked)
-            .fails(&[&refused("a", "ld")])
-            .without_asking(),
-        row(&["a", "d"])
-            .given(&[Link("c", "d/a")])
-            .fails(&[&refused("a", "d/a")])
-            .without_asking(),
-        // GNU moves `a` into `d`.
-        row(&["a", "ld"])
-            .given(&linked)
-            .fails(&[&refused("a", "ld")])
-            .without_asking(),
-        row(&["a", "ld/"])
-            .given(&linked)
-            .fails(&[&no_stat("ld/")])
-            .without_asking(),
-        row(&["a", "ld/z"])
-            .given(&linked)
-            .fails(&[&no_stat("ld/z")])
-            .without_asking(),
-        row(&["a", "b", "ld"])
-            .given(&linked)
-            .fails(&[&format!("target 'ld': {DENIED}")])
-            .without_asking(),
-        row(&["-t", "ld", "a"])
-            .given(&linked)
-            .fails(&[&format!("target directory 'ld': {DENIED}")])
-            .without_asking(),
-        // GNU leaves `sym` alone and says nothing. The tool does so only where
-        // the link cannot stand for a directory.
-        row(&["-n", "a", "sym"])
-            .fails(&[&refused("a", "sym")])
-            .without_asking(),
-        row(&["-nT", "a", "sym"]),
-        // GNU goes wherever the path leads.
-        row(&["a", "../z"]).fails(&[&no_stat("../z")]),
-        row(&["d/../a", "z"]).fails(&[&no_stat("d/../a")]),
-        row(&["/nofile", "z"]).fails(&[&no_stat("/nofile")]),
-        row(&["-t", "/", "a"]).fails(&[&format!("target directory '/': {DENIED}")]),
         // GNU says `No such file or directory`.
         row(&[".", "nodir/z"]).fails(&["cannot move '.' to 'nodir/z': Device or resource busy"]),
         // GNU asks `mv: replace 'b', overriding mode 0444 (r--r--r--)?` first.
@@ -1006,7 +1005,8 @@ fn ken_run(dir: &Path, redirection: &str, args: &[&str]) -> (Option<i32>, String
 /// sources around the missing one move.
 #[test]
 fn ken_run_moves_the_other_sources() {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let outer = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = tempfile::tempdir_in(outer.path()).unwrap();
     let setup = [Dir("d"), Setup::File("a", "A"), Setup::File("b", "B")];
     setup.iter().for_each(|setup| make(dir.path(), setup));
     let expected = after_moves(tree(dir.path()), &[("a", "d/a"), ("b", "d/b")]);
@@ -1018,8 +1018,8 @@ fn ken_run_moves_the_other_sources() {
 }
 
 /// A divergence. Promise class: normative compatibility vector for the tool's
-/// own answer. The working directory is `/`, with one folder on `/tmp` and one
-/// on another filesystem. GNU copies the file and removes the original.
+/// own answer. One folder is on `/tmp`, and one on another filesystem. GNU copies
+/// the file and removes the original.
 #[test]
 fn ken_run_refuses_another_filesystem() {
     let here = tempfile::tempdir_in("/tmp").unwrap();
@@ -1028,12 +1028,9 @@ fn ken_run_refuses_another_filesystem() {
     assert_ne!(device(here.path()), device(there.path()), "one filesystem");
     make(here.path(), &Setup::File("a", "A"));
     let before = tree(here.path());
-    let relative = |dir: &Path, name: &str| {
-        let path = dir.join(name);
-        path.strip_prefix("/").unwrap().to_str().unwrap().to_owned()
-    };
-    let (from, to) = (relative(here.path(), "a"), relative(there.path(), "a"));
-    let ran = ken_run(Path::new("/"), "", &["-v", &from, &to]);
+    let whole = |dir: &Path| dir.join("a").to_str().unwrap().to_owned();
+    let (from, to) = (whole(here.path()), whole(there.path()));
+    let ran = ken_run(here.path(), "", &["-v", &from, &to]);
     let message = format!("mv: cannot move '{from}' to '{to}': Invalid cross-device link\n");
     assert_eq!(ran, (Some(1), String::new(), message));
     assert_eq!(tree(here.path()), before);
@@ -1045,7 +1042,8 @@ fn ken_run_refuses_another_filesystem() {
 /// `mv: write error: Bad file descriptor` and exits 1.
 #[test]
 fn ken_run_does_not_see_a_closed_standard_output() {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let outer = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = tempfile::tempdir_in(outer.path()).unwrap();
     make(dir.path(), &Setup::File("a", "A"));
     let expected = after_moves(tree(dir.path()), &[("a", "z")]);
     let ran = ken_run(dir.path(), ">&-", &["-v", "a", "z"]);

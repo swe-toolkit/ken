@@ -43,17 +43,23 @@ replacement is what was asked for.
 
 ## The entry point
 
-The program declares `program capabilities FS AFull`, since a rename is a write.
-`RootExecution Allow` lets root run it. Its two filesystem operations are
-`file_metadata` and `rename_file`. The environment matters for one name only: if
+The program declares `program capabilities FS AFull "/" FollowWithinScope`,
+since a rename is a write, and moves files wherever its user may. `RootExecution
+Allow` lets root run it. A rename acts on a link itself; the links on the way to
+a name are followed. The environment matters for one name only: if
 `POSIXLY_CORRECT` is there, even empty, the first operand ends the options.
 
 ```ken
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
 import Capability.Filesystem.Authority (file_metadata, rename_file)
+
+import Capability.Filesystem.Path.Resolve
+  (Answer, CannotTell, Fails, Follow, LastMayMiss, Name, Resolved, job_in, resolve, whole_text)
+
+import Capability.Filesystem.TreeWalk (name_below, target_metadata)
 
 import Capability.Process.Environment (environment_value)
 
@@ -86,12 +92,12 @@ proc main
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
-        MkProcessInput argv env _ ↦
+        MkProcessInput argv env working ↦
           match read_options
             (is_some Bytes (environment_value b"POSIXLY_CORRECT" env))
             no_settings argv {
             Err ending ↦ finish_early ending;
-            Ok settings ↦ mv_settled cap settings
+            Ok settings ↦ mv_settled cap working settings
           }
       }
   }
@@ -403,13 +409,13 @@ cannot tell that case from a link to a file, which GNU replaces. It refuses
 both.
 
 ```ken
--- Replace existing files, and print the moves.
-data Manner = MkManner Bool Bool
+-- Replace existing files, print the moves, and the path of the working directory.
+data Manner = MkManner Bool Bool Bytes
 
-data Target = IntoDirectory Bytes | OntoName Bytes | OntoLink Bytes
+data Target = IntoDirectory Bytes | OntoName Bytes
 
 proc mv_settled
-      (cap : Cap AFull) (settings : Settings)
+      (cap : Cap AFull) (working : Bytes) (settings : Settings)
     : HostIO AFull ExitCode
     visits [FS, Console] =
   match settings {
@@ -427,13 +433,18 @@ proc mv_settled
                 False ↦
                   mv_into
                     cap
-                    (MkManner replace verbose)
+                    (MkManner replace verbose working)
                     b"target directory "
                     into
                     (reverse Bytes operands)
               };
             None ↦
-              mv_onto_last cap (MkManner replace verbose) exact last (reverse Bytes earlier)
+              mv_onto_last
+                cap
+                (MkManner replace verbose working)
+                exact
+                last
+                (reverse Bytes earlier)
           }
       }
   }
@@ -473,27 +484,22 @@ proc mv_onto_last
                 AFull
                 (Result IOError Entry)
                 ExitCode
-                (examine cap last)
+                (examine_target cap last)
                 (λfound.
                   mv_sources cap manner (two_operand_target last found) sources nothing_done)
           }
       }
   }
 
--- An empty DEST is no directory to move into, although it exists for the host.
--- A DEST that cannot be examined is reported after its source has been.
+-- A DEST that leads to a directory is one to move into, also as a link. A DEST that
+-- cannot be examined is reported after its source has been.
 fn two_operand_target (last : Bytes) (found : Result IOError Entry) : Target =
-  match last {
-    b"" ↦ OntoName last;
-    _ ↦
-      match found {
-        Err _ ↦ OntoName last;
-        Ok entry ↦
-          match entry_kind entry {
-            Directory ↦ IntoDirectory last;
-            Link ↦ OntoLink last;
-            Other ↦ OntoName last
-          }
+  match found {
+    Err _ ↦ OntoName last;
+    Ok entry ↦
+      match is_directory entry {
+        True ↦ IntoDirectory last;
+        False ↦ OntoName last
       }
   }
 
@@ -509,7 +515,7 @@ proc mv_into
     AFull
     (Result IOError Entry)
     ExitCode
-    (examine_named cap directory)
+    (examine_target cap directory)
     (λfound.
       match directory_problem found {
         None ↦ mv_sources cap manner (IntoDirectory directory) sources nothing_done;
@@ -527,7 +533,7 @@ fn directory_problem (found : Result IOError Entry) : Option IOError =
     Ok entry ↦
       match entry_kind entry {
         Directory ↦ None IOError;
-        Link ↦ Some IOError IOError.CapabilityDenied;
+        Link ↦ Some IOError IOError.NotDirectory;
         Other ↦ Some IOError IOError.NotDirectory
       }
   }
@@ -585,7 +591,6 @@ proc mv_source
         Err cause ↦ fail (cannot_stat source cause) progress;
         Ok entry ↦
           match target {
-            OntoLink link ↦ fail (cannot_move source link IOError.CapabilityDenied) progress;
             OntoName name ↦ mv_entry cap manner source entry name progress;
             IntoDirectory directory ↦
               mv_entry cap manner source entry (inside directory source) progress
@@ -625,20 +630,32 @@ proc mv_entry
           match keeps manner {
             True ↦ host_pure AFull Progress progress;
             False ↦
-              attempt
-                cap
-                manner
-                source
-                entry
-                destination
-                (replacement_problem source entry destination existing (moved_names progress))
-                progress
+              host_bind
+                AFull
+                Bool
+                Progress
+                (leads_to cap manner source entry destination existing)
+                (λsame.
+                  attempt
+                    cap
+                    manner
+                    source
+                    entry
+                    destination
+                    (replacement_problem
+                      source
+                      entry
+                      destination
+                      existing
+                      (bool_or same (same_file entry existing))
+                      (moved_names progress))
+                    progress)
           }
       })
 
 fn keeps (manner : Manner) : Bool =
   match manner {
-    MkManner replace _ ↦ bool_not replace
+    MkManner replace _ _ ↦ bool_not replace
   }
 
 fn moved_names (progress : Progress) : List Bytes =
@@ -647,11 +664,77 @@ fn moved_names (progress : Progress) : List Bytes =
   }
 ```
 
-`examine` asks the host for an entry without following a final link. The host
-takes an empty path as the working directory. GNU says that no such file exists,
-except for a DEST, where it treats the empty name as a directory that is in the
-way. So `examine_named` answers for an empty source or directory itself, and a
-DEST goes to the host as it is.
+A link may not replace the file that it leads to, for then the file would be gone and
+the link would lead to itself. It may replace another name of that file. So
+`leads_to` compares the paths without links of the two, by
+`Capability.Filesystem.Path.Resolve`.
+
+```ken
+proc leads_to
+      (cap : Cap AFull)
+      (manner : Manner)
+      (source : Bytes)
+      (entry : Entry)
+      (destination : Bytes)
+      (existing : Entry)
+    : HostIO AFull Bool
+    visits [FS] =
+  match bool_and (is_link entry) (bool_not (is_link existing)) {
+    False ↦ host_pure AFull Bool False;
+    True ↦
+      match manner {
+        MkManner _ _ working ↦
+          host_bind
+            AFull
+            (Option Bytes)
+            Bool
+            (place_of cap working source)
+            (λled.
+              host_bind
+                AFull
+                (Option Bytes)
+                Bool
+                (place_of cap working destination)
+                (λthere.
+                  host_pure
+                    AFull
+                    Bool
+                    (match led {
+                      None ↦ False;
+                      Some one ↦
+                        match there {
+                          None ↦ False;
+                          Some other ↦ bytes_deceq_eq one other
+                        }
+                    })))
+      }
+  }
+
+proc place_of
+      (cap : Cap AFull) (working : Bytes) (path : Bytes)
+    : HostIO AFull (Option Bytes)
+    visits [FS] =
+  host_bind
+    AFull
+    Answer
+    (Option Bytes)
+    (resolve AFull (job_in AFull cap LastMayMiss working) Follow path)
+    (λanswer.
+      host_pure
+        AFull
+        (Option Bytes)
+        (match answer {
+          Resolved place _ ↦ Some Bytes (whole_text (reverse Name place));
+          Fails _ ↦ None Bytes;
+          CannotTell ↦ None Bytes
+        }))
+```
+
+`examine` asks the host for an entry without following a final link, and
+`examine_target` for what a DEST leads to. The host takes an empty path as the
+working directory. GNU says that no such file exists, except for a DEST, where
+it treats the empty name as a directory that is in the way. So `examine_named`
+answers for an empty source itself, and a DEST goes to the host as it is.
 
 All that the tool needs of `FileMetadata` is read in `entry_of`.
 
@@ -694,6 +777,24 @@ proc examine_named
     _ ↦ examine cap path
   }
 
+proc examine_target
+      (cap : Cap AFull) (path : Bytes)
+    : HostIO AFull (Result IOError Entry)
+    visits [FS] =
+  host_bind
+    AFull
+    (Result IOError FileMetadata)
+    (Result IOError Entry)
+    (target_metadata AFull cap path)
+    (λobserved.
+      host_pure
+        AFull
+        (Result IOError Entry)
+        (match observed {
+          Ok metadata ↦ Ok IOError Entry (entry_of metadata);
+          Err cause ↦ Err IOError Entry cause
+        }))
+
 proc examine
       (cap : Cap AFull) (path : Bytes)
     : HostIO AFull (Result IOError Entry)
@@ -726,12 +827,10 @@ these stops the move, in this order:
 1. **Source and destination are the same file.** The device and inode numbers
    decide, not the names, because `a` and `./a` are the same file and so are two
    hard links. The kernel would rename one link to the other by doing nothing
-   and calling it a success.
-2. **Either is a symbolic link.** The host would replace the one by the other.
-   If `sym` leads to `a`, then `mv sym a` would leave a link that leads to itself
-   and no `a`, and the tool cannot see where `sym` leads.
-3. **One is a directory and the other is not.**
-4. **This run has just put a file there.** An empty directory may be replaced,
+   and calling it a success. A symbolic link that leads to the destination counts
+   as the same file too. Any other link is replaced, or replaces, as a file.
+2. **One is a directory and the other is not.**
+3. **This run has just put a file there.** An empty directory may be replaced,
    since nothing in it can be lost, and the kernel refuses for a full one.
 
 ```ken
@@ -740,9 +839,10 @@ fn replacement_problem
       (entry : Entry)
       (destination : Bytes)
       (existing : Entry)
+      (same : Bool)
       (moved : List Bytes)
     : Option Bytes =
-  match same_file entry existing {
+  match same {
     True ↦
       Some
         Bytes
@@ -753,47 +853,43 @@ fn replacement_problem
             (shell_escape_always_bytes destination))
           b" are the same file");
     False ↦
-      match bool_or (is_link entry) (is_link existing) {
-        True ↦ Some Bytes (cannot_move source destination IOError.CapabilityDenied);
-        False ↦
-          match is_directory entry {
-            True ↦
-              match is_directory existing {
-                False ↦
-                  Some
-                    Bytes
-                    (bytes_concat
-                      b"cannot overwrite non-directory "
-                      (around
-                        (shell_escape_always_bytes destination)
-                        b" with directory "
-                        (shell_escape_always_bytes source)));
-                True ↦ busy_problem source destination
-              };
+      match is_directory entry {
+        True ↦
+          match is_directory existing {
             False ↦
-              match is_directory existing {
+              Some
+                Bytes
+                (bytes_concat
+                  b"cannot overwrite non-directory "
+                  (around
+                    (shell_escape_always_bytes destination)
+                    b" with directory "
+                    (shell_escape_always_bytes source)));
+            True ↦ busy_problem source destination
+          };
+        False ↦
+          match is_directory existing {
+            True ↦
+              Some
+                Bytes
+                (bytes_concat
+                  b"cannot overwrite directory "
+                  (around
+                    (shell_escape_always_bytes destination)
+                    b" with non-directory "
+                    (shell_escape_always_bytes source)));
+            False ↦
+              match contains Bytes DecEq_instance_Bytes (base_name source) moved {
+                False ↦ None Bytes;
                 True ↦
                   Some
                     Bytes
                     (bytes_concat
-                      b"cannot overwrite directory "
+                      b"will not overwrite just-created "
                       (around
                         (shell_escape_always_bytes destination)
-                        b" with non-directory "
-                        (shell_escape_always_bytes source)));
-                False ↦
-                  match contains Bytes DecEq_instance_Bytes (base_name source) moved {
-                    False ↦ None Bytes;
-                    True ↦
-                      Some
-                        Bytes
-                        (bytes_concat
-                          b"will not overwrite just-created "
-                          (around
-                            (shell_escape_always_bytes destination)
-                            b" with "
-                            (shell_escape_always_bytes source)))
-                  }
+                        b" with "
+                        (shell_escape_always_bytes source)))
               }
           }
       }
@@ -1062,11 +1158,7 @@ slash, and the last component of the source. The rest stays as it was typed, so
 `mv a d/.` moves `a` to `d/./a`, and the messages say so.
 
 ```ken
-fn inside (directory : Bytes) (source : Bytes) : Bytes =
-  around (without_final_slashes directory) b"/" (base_name source)
-
-fn without_final_slashes (path : Bytes) : Bytes =
-  list_to_bytes (reverse UInt8 (skip_slashes (reverse UInt8 (bytes_to_list path))))
+fn inside (directory : Bytes) (source : Bytes) : Bytes = name_below directory (base_name source)
 
 -- The last component, or nothing for a path of slashes only.
 fn base_name (path : Bytes) : Bytes =
@@ -1106,7 +1198,7 @@ proc announce
     : HostIO AFull Progress
     visits [Console] =
   match manner {
-    MkManner _ verbose ↦
+    MkManner _ verbose _ ↦
       match verbose {
         False ↦ host_pure AFull Progress progress;
         True ↦
@@ -1242,7 +1334,12 @@ in between. What can be lost then is always the file that the rename replaces:
   still refuses and nothing is lost. If the name is free at the check and taken
   before the rename, the newcomer is replaced as under `-n`.
 - **The link check.** A link that takes the source's name or the destination's
-  after the check is moved or replaced, and the file it leads to is not touched.
+  after the check is moved or replaced itself. If SOURCE becomes a link that
+  leads to the destination by then, the file goes and the link leads to itself.
+  Its contents are gone unless it has another name. GNU looks first and renames
+  afterwards too.
+- **The directories on the way.** If one of them becomes a link, the rename goes
+  where that leads. GNU names its paths in the same way.
 - **The same-file check.** If the names become links to one file after the check,
   the rename does nothing, and the tool says that it moved. Nothing is lost.
 
@@ -1256,13 +1353,6 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 
 - **Another filesystem.** The move is refused with `Invalid cross-device link`.
   GNU copies the file and removes the original.
-- **Symbolic links.** A link moves to a name that is free, as with GNU. It does
-  not replace anything, and nothing moves onto a link or through one: `mv sym b`,
-  `mv a sym` and `mv a ld` fail with `Capability denied`. GNU replaces `b` or
-  `sym`, or moves `a` into the directory that `ld` leads to. `mv -n a sym` is
-  refused as well, where GNU says nothing.
-- **Only paths under the working directory.** An absolute path and a path through
-  `..` fail with `Capability denied`.
 - **Options.** `-b`, `-i`, `-u`, `-S`, `-Z`, `--backup`, `--context`, `--debug`,
   `--exchange`, `--interactive`, `--no-copy`, `--strip-trailing-slashes`,
   `--suffix` and `--update` are refused by name, before anything moves.
@@ -1280,17 +1370,14 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 
 ## Authoring findings
 
-- **A DEST that is a symbolic link is refused.** `rename_file` and
-  `file_metadata` both work on the link itself, and no operation told where a link
-  leads when this tool was written. `read_link` does now, and the tool does not use
-  it yet.
 - **No rename that refuses to replace.** Linux has one, and `-n` needs it to be
   safe beside another process.
-- **The tool builds natively.** `ken native-build` took 43 s of processor time. The
+- **The tool builds natively.** `ken native-build` took 49 s of processor time. The
   program equals `ken run` in exit status and output, and in the files it leaves,
-  for 9 command lines: a new name, one and two SOURCEs into a directory, `-n`, `-v`,
-  and four errors. No move between two file systems was tried. The rows of this
-  tool's test run it under `ken run` only.
+  for 12 command lines: a new name, one and two SOURCEs into a directory, `-n`, `-v`,
+  absolute paths, one with `..`, a link to a directory, and four errors. No move
+  between two file systems was tried. The rows of this tool's test run it under
+  `ken run` only.
 - **Copied code.** The option loop follows `examples/cat`. No catalog package holds
   an option parser, or a way to take a path apart and keep its spelling:
   `Capability.Filesystem.Path.Posix` renders `d//a` as `d/a`.

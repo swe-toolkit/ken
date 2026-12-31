@@ -265,16 +265,15 @@ impl Place {
         }
     }
 
-    /// The names in the folder that holds `<W>`. No run may change them.
+    /// How many names the folder has that holds `<W>` and `else`. No run may change them.
     fn beside(&self) -> usize {
-        let outer = self.outer.path();
-        let count = |folder: &Path| std::fs::read_dir(folder).unwrap().count();
-        count(outer) + count(&outer.join("else"))
+        std::fs::read_dir(self.outer.path()).unwrap().count()
     }
 
+    /// What `<W>` holds, and `else`, whose names begin with `../else/`.
     fn entries(&self) -> BTreeMap<Vec<u8>, Entry> {
         let mut entries = BTreeMap::new();
-        let mut folders = vec![self.inner.clone()];
+        let mut folders = vec![self.inner.clone(), self.inner.join("../else")];
         while let Some(folder) = folders.pop() {
             for entry in std::fs::read_dir(folder).unwrap() {
                 let path = entry.unwrap().path();
@@ -649,6 +648,14 @@ fn links_in_linked_folders_match_gnu() {
     check_group("links_in_linked_folders_match_gnu", "linked folders");
 }
 
+/// APP-COREUTILS-ABSOLUTE-PATHS, AC-1. Promise class: normative compatibility vector. Whole
+/// paths, `..`, and links that lead out of the working directory or back into it, for TARGET,
+/// LINK and DIRECTORY. `-sf` replaces a file by a link to itself where GNU does.
+#[test]
+fn paths_that_lead_anywhere_match_gnu() {
+    check_group("paths_that_lead_anywhere_match_gnu", "anywhere");
+}
+
 /// AC-1. Promise class: normative compatibility vector. Names of 255 and 256 octets, and
 /// paths and texts of 4,095 and 4,096, the most that the kernel takes and one more.
 #[test]
@@ -690,9 +697,6 @@ fn refusals_of_the_kernel_match_gnu() {
 fn each_divergence_is_as_stated() {
     let row = |args: &str| Row::new("", args);
     let refused = |args: &str, name: &str| row(args).fails(&format!("unsupported option '{name}'"));
-    let untold = |text: &str, name: &str| {
-        format!("cannot replace '{name}': '{text}' leads outside and may be the same file")
-    };
     let rows = vec![
         refused("-b f g", "-b"),
         refused("-i f g", "-i"),
@@ -708,73 +712,6 @@ fn each_divergence_is_as_stated() {
         refused("--rel -s f n", "--relative"),
         refused("--directory d n", "--directory"),
         refused("f n -b", "-b"),
-        // GNU goes where these paths lead.
-        row("<W>/f n").fails("failed to access '<W>/f': Capability denied"),
-        row("e/../f n").fails("failed to access 'e/../f': Capability denied"),
-        row("../x n").fails("failed to access '../x': Capability denied"),
-        row("f <W>/n").fails("failed to create hard link '<W>/n' => 'f': Capability denied"),
-        row("-s f ../n").fails("failed to create symbolic link '../n': Capability denied"),
-        row("-s f ..").fails("failed to create symbolic link '../f': Capability denied"),
-        row("-sf f <W>/g").fails("failed to access '<W>/g': Capability denied"),
-        row("-t <W>/d f").fails("failed to access '<W>/d': Capability denied"),
-        row("f g ..")
-            .fails("failed to create hard link '../f' => 'f': Capability denied")
-            .fails("failed to create hard link '../g' => 'g': Capability denied"),
-        // A LINK that leads out may be a directory.
-        row("f out")
-            .given("ln -s ../else out")
-            .fails("failed to create hard link 'out' => 'f': Capability denied"),
-        row("-sf f out")
-            .given("ln -s ../else/nosuch out")
-            .fails("failed to create symbolic link 'out': Capability denied"),
-        row("-sfn f out")
-            .given("ln -s ../else out")
-            .changes("~ out f"),
-        row("-L out n")
-            .given("ln -s ../else/nosuch out")
-            .fails("failed to access 'out': Capability denied"),
-        // The text of a new link may lead anywhere.
-        row("-s /usr/nosuch n").changes("~ n /usr/nosuch"),
-        row("-s ../../x n").changes("~ n ../../x"),
-        row("-s /").fails("failed to create symbolic link './': No such file or directory"),
-        // A file is not replaced if the text could lead back to it. GNU would know.
-        row("-sf /usr/nosuch g").fails(&untold("/usr/nosuch", "g")),
-        row("-sf ../x g").fails(&untold("../x", "g")),
-        row("-sf ../../x d/x").fails(&untold("../../x", "d/x")),
-        row("-sf ../../x f d")
-            .given("write d/f D")
-            .fails(&untold("../../x", "d/x"))
-            .changes("~ d/f f"),
-        // From the working directory there is no such file, so GNU replaces this one by a link
-        // that leads to itself.
-        row("-sf ../d/x d")
-            .given("ln d/x h")
-            .fails("'../d/x' and 'd/x' are the same file"),
-        row("-sf ../d/x ld")
-            .given("ln d/x h")
-            .fails("'../d/x' and 'ld/x' are the same file"),
-        row("-sf ../y d/sub/x")
-            .given("mkdir d/sub")
-            .given("ln d/x d/sub/x")
-            .given("ln -s sub/x d/y")
-            .fails("'../y' and 'd/sub/x' are the same file"),
-        // GNU looks at the link `ld` itself, takes the names for two and replaces this one by
-        // a link that leads to itself or to nothing.
-        row("-sf <W>/ld/x d/x")
-            .given("ln d/x h")
-            .fails("'<W>/ld/x' and 'd/x' are the same file"),
-        row("-sf ../w/ld/x d")
-            .given("ln d/x h")
-            .fails("'../w/ld/x' and 'd/x' are the same file"),
-        row("-sf <W>/ld/x ld")
-            .given("ln d/x h")
-            .fails("'<W>/ld/x' and 'ld/x' are the same file"),
-        row("-sf ../w/ld/x ld")
-            .given("ln d/x h")
-            .fails("'../w/ld/x' and 'ld/x' are the same file"),
-        // A link is.
-        row("-sfn /usr ld").changes("~ ld /usr"),
-        row("-sfn ../x ld").changes("~ ld ../x"),
         // GNU says nothing and exits 0.
         row("-f f h")
             .given("ln f h")

@@ -3,7 +3,8 @@
 `split [OPTION]... [FILE [PREFIX]]` cuts FILE into pieces of 1000 lines, as GNU
 `split` 9.7 does with `LC_ALL=C`. Each piece goes to a file of its own, or with
 `--filter` to the standard input of a command of its own. With no FILE, or when
-FILE is `-`, it reads standard input. Run it from the filesystem grant root:
+FILE is `-`, it reads standard input. Names count from the directory where the
+tool starts:
 
 ```sh
 ken run examples/split/split.ken.md -- [OPTION]... [FILE [PREFIX]]
@@ -42,17 +43,17 @@ unless it is given.
 
 ## The entry point
 
-The program writes files under the working directory and runs commands, so it
-declares `program capabilities FS AFull FollowWithinScope, Process`. It reads
-and writes through a symbolic link that stays there. A command that it runs is
-outside Ken's capability confinement; the declaration acknowledges that.
-`RootExecution Allow` lets root run it.
+The program declares `program capabilities FS AFull "/" FollowWithinScope,
+Process`: it reads and writes files wherever its user may, follows every
+symbolic link, and runs commands. A command that it runs is outside Ken's
+capability confinement; the declaration acknowledges that. `RootExecution Allow`
+lets root run it.
 
 `main` reads all the options, then opens the input, and only then makes the
 first piece.
 
 ```ken
-program capabilities FS AFull FollowWithinScope, Process, RootExecution Allow
+program capabilities FS AFull "/" FollowWithinScope, Process, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -92,11 +93,11 @@ import Capability.System.IO
     InputOctets,
     Turn,
     loop_doublings,
-    readFileChunk,
+    readNextChunk,
     readStdinChunk,
     repeat_turns,
     setLength,
-    writeBytesAt)
+    writeNextBytes)
 
 import Capability.System.Resource
   (ResourceBracketResult,
@@ -756,24 +757,24 @@ is.
 ```ken
 const chunk_capacity : Int = 4096
 
--- Reads the chunk at an offset. Standard input ignores the offset.
-const Source : Type = Int → HostIO AFull InputChunk
+-- Reads the next chunk.
+const Source : Type = HostIO AFull InputChunk
 
--- Octets that were read and are not used yet, and the offset of the next read.
-data Supply = MkSupply Bytes Int
+-- Octets that were read and are not used yet.
+data Supply = MkSupply Bytes
 
-data Pull = Drained | Pulled Bytes Int | PullFailed Bytes
+data Pull = Drained | Pulled Bytes | PullFailed Bytes
 
 proc pull (source : Source) (supply : Supply) : HostIO AFull Pull visits [FS, Console] =
   match supply {
-    MkSupply held offset ↦
+    MkSupply held ↦
       match held {
         b"" ↦
           host_bind
             AFull
             InputChunk
             Pull
-            (source offset)
+            source
             (λobserved.
               host_pure
                 AFull
@@ -781,9 +782,9 @@ proc pull (source : Source) (supply : Supply) : HostIO AFull Pull visits [FS, Co
                 (match observed {
                   InputEnd ↦ Drained;
                   InputFailed e ↦ PullFailed (resource_reason e);
-                  InputOctets octets ↦ Pulled octets (add_int offset (bytes_length octets))
+                  InputOctets octets ↦ Pulled octets
                 }));
-        _ ↦ host_pure AFull Pull (Pulled held offset)
+        _ ↦ host_pure AFull Pull (Pulled held)
       }
   }
 ```
@@ -833,7 +834,7 @@ proc split_input
   match job {
     MkJob _ _ _ _ _ file ↦
       match file {
-        b"-" ↦ split_source cap env job buffer (λ_. readStdinChunk AFull) (None FileKey);
+        b"-" ↦ split_source cap env job buffer (readStdinChunk AFull) (None FileKey);
         b"" ↦ complain (cannot_open file IOError.NotFound) (ExitCode.Failure 1);
         _ ↦
           host_bind
@@ -894,7 +895,7 @@ proc split_file
                 env
                 job
                 buffer
-                (readFileChunk AFull file buffer)
+                (readNextChunk AFull file buffer)
                 (Some FileKey key)
           }
       })
@@ -942,21 +943,19 @@ fn part (octets : Bytes) (start : Int) (length : Int) : Bytes =
   }
 ```
 
-`feed` gives one piece its octets, through a writer that takes the offset in the
-piece and the octets. A writer that answers `ReaderGone` is not called again,
-and the rest of the piece is read and dropped.
+`feed` gives one piece its octets, through a writer. A writer that answers
+`ReaderGone` is not called again, and the rest of the piece is read and dropped.
 
 ```ken
 data Written = Kept | ReaderGone | Lost Bytes
 
-const Writer : Type = Int → Bytes → HostIO AFull Written
+const Writer : Type = Bytes → HostIO AFull Written
 
 -- Where the next piece starts, or the message that ends the run.
 data Feed = Fed Supply | FeedFailed Bytes
 
--- What is left of the piece, how much of it is written, whether the writer
--- still takes octets, and the supply.
-data Feeding = MkFeeding Measure Int Bool Supply
+-- What is left of the piece, whether the writer still takes octets, and the supply.
+data Feeding = MkFeeding Measure Bool Supply
 
 proc feed
       (input : Bytes)
@@ -972,7 +971,7 @@ proc feed
     Feed
     (feed_chunk input name source writer)
     loop_doublings
-    (MkFeeding left 0 True supply)
+    (MkFeeding left True supply)
     (λ_. host_pure AFull Feed (FeedFailed (about input (errno_text 27))))
 
 proc feed_chunk
@@ -980,7 +979,7 @@ proc feed_chunk
     : HostIO AFull (Turn Feeding Feed)
     visits [FS, Process, Console] =
   match feeding {
-    MkFeeding left offset listening supply ↦
+    MkFeeding left listening supply ↦
       host_bind
         AFull
         Pull
@@ -990,13 +989,12 @@ proc feed_chunk
           match pulled {
             Drained ↦ done Feeding Feed (Fed supply);
             PullFailed why ↦ done Feeding Feed (FeedFailed (about input why));
-            Pulled chunk after ↦
+            Pulled chunk ↦
               match cut left chunk {
                 CutAfter length ↦
                   feed_part
                     name
                     writer
-                    offset
                     listening
                     (part chunk 0 length)
                     (λ_.
@@ -1005,24 +1003,14 @@ proc feed_chunk
                         Feed
                         (Fed
                           (MkSupply
-                            (part chunk length (sub_int (bytes_length chunk) length))
-                            after)));
+                            (part chunk length (sub_int (bytes_length chunk) length)))));
                 Uncut still ↦
                   feed_part
                     name
                     writer
-                    offset
                     listening
                     chunk
-                    (λlistens.
-                      Again
-                        Feeding
-                        Feed
-                        (MkFeeding
-                          still
-                          (add_int offset (bytes_length chunk))
-                          listens
-                          (MkSupply b"" after)))
+                    (λlistens. Again Feeding Feed (MkFeeding still listens (MkSupply b"")))
               }
           })
   }
@@ -1030,7 +1018,6 @@ proc feed_chunk
 proc feed_part
       (name : Bytes)
       (writer : Writer)
-      (offset : Int)
       (listening : Bool)
       (octets : Bytes)
       (after : Bool → Turn Feeding Feed)
@@ -1043,7 +1030,7 @@ proc feed_part
         AFull
         Written
         (Turn Feeding Feed)
-        (writer offset octets)
+        (writer octets)
         (λwritten.
           host_pure
             AFull
@@ -1093,7 +1080,7 @@ proc split_source
               Some text ↦ piece_to_command cap env buffer text file source measure name supply
             }))
         loop_doublings
-        (MkSplitting (Some Names names) (MkSupply b"" 0))
+        (MkSplitting (Some Names names) (MkSupply b""))
         (λ_. complain (about file (errno_text 27)) (ExitCode.Failure 1))
   }
 
@@ -1117,7 +1104,7 @@ proc split_piece
           match pulled {
             Drained ↦ done Splitting ExitCode ExitCode.Success;
             PullFailed why ↦ stopped (about file why) (ExitCode.Failure 1);
-            Pulled chunk after ↦
+            Pulled chunk ↦
               match names {
                 None ↦ stopped (message b"output file suffixes exhausted") (ExitCode.Failure 1);
                 Some current ↦
@@ -1125,7 +1112,7 @@ proc split_piece
                     AFull
                     Piece
                     (Turn Splitting ExitCode)
-                    (make (around prefix (suffix_text current) extra) (MkSupply chunk after))
+                    (make (around prefix (suffix_text current) extra) (MkSupply chunk))
                     (λpiece.
                       match piece {
                         PieceFailed refusal code ↦ stopped refusal code;
@@ -1323,17 +1310,14 @@ fn file_piece (name : Bytes) (ended : ResourceEnd Feed) : Piece =
 fn failed (refusal : Bytes) : Piece = PieceFailed refusal (ExitCode.Failure 1)
 
 proc write_file_part
-      (buffer : BufferHandle)
-      (file : Resource ResourceKind.FsHandle)
-      (offset : Int)
-      (octets : Bytes)
+      (buffer : BufferHandle) (file : Resource ResourceKind.FsHandle) (octets : Bytes)
     : HostIO AFull Written
     visits [FS] =
   host_bind
     AFull
     (Result ResourceError Unit)
     Written
-    (writeBytesAt AFull file offset buffer octets)
+    (writeNextBytes AFull file buffer octets)
     (λwritten.
       host_pure
         AFull
@@ -1515,10 +1499,7 @@ until nothing is. Each write takes at least one octet, and a chunk has at most
 
 ```ken
 proc write_pipe_part
-      (buffer : BufferHandle)
-      (pipe : Resource ResourceKind.PipeWrite)
-      (_offset : Int)
-      (octets : Bytes)
+      (buffer : BufferHandle) (pipe : Resource ResourceKind.PipeWrite) (octets : Bytes)
     : HostIO AFull Written
     visits [FS, Process, Console] =
   repeat
@@ -1819,16 +1800,9 @@ pipe and the negative suffix length have test rows:
   from its child and then `split: with FILE=xaa, exit 1 from command: cat`.
 - **A suffix length above 255** is refused with the limit in the message. GNU
   fails later, when it makes the first name.
-- **Only paths under the working directory.** An absolute path, a path through
-  `..` and a symbolic link that leaves that directory fail with `Capability
-  denied`, for FILE and for a piece. GNU follows them.
 - **Standard input that is also a piece.** `split < xaa` empties `xaa` before it
   has read it, because a program cannot ask which file its standard input is.
   GNU prints `'xaa' would overwrite input; aborting`.
-- **FILE that is a pipe** fails with `Illegal seek`. GNU reads it. Standard
-  input may be a pipe.
-- **A piece whose name belongs to a pipe** fails with `Illegal seek`, and that
-  ends the run. GNU writes the piece into the pipe and goes on.
 - **A negative suffix length** is only `invalid suffix length: '-1'`. GNU adds
   `Value too large for defined data type`.
 - **An entry with an empty name in the environment,** such as `=x`, stops

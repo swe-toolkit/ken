@@ -378,7 +378,8 @@ fn differing_rows(name: &str, rows: &[Row], program: Program) -> Vec<String> {
     let mut longest = Duration::ZERO;
     for row in rows {
         let begun = Instant::now();
-        let place = tempfile::tempdir_in("/tmp").unwrap();
+        let outer = tempfile::tempdir_in("/tmp").unwrap();
+        let place = tempfile::tempdir_in(outer.path()).unwrap();
         let (dir, other) = (place.path().join("w"), place.path().join("else"));
         let out = tempfile::tempdir_in("/tmp").unwrap();
         std::fs::create_dir(&other).unwrap();
@@ -2293,7 +2294,6 @@ fn each_divergence_is_as_stated() {
     let again = |name: &str| format!("warning: source file '{name}' specified more than once");
     let inside =
         |from: &str, to: &str| format!("cannot copy a directory, '{from}', into itself, '{to}'");
-    let denied = |name: &str| format!("cannot stat '{name}': Capability denied");
     let mut rows = vec![
         // GNU makes a pipe.
         of("-r ff n", &[pipe], &[]),
@@ -2338,12 +2338,6 @@ fn each_divergence_is_as_stated() {
         // directory 'c/in/n'`.
         of("-r c c/in/n", &[&inside("c", "c/in/n")], &[]),
         of("-r y g/c/up/n", &[&inside("y", "g/c/up/n")], &[]),
-        // GNU follows them.
-        of("@/f n", &[&denied("@/f")], &[]),
-        of("a @/n", &[&denied("@/n")], &[]),
-        of("d/../a n", &[&denied("d/../a")], &[]),
-        of("away n", &[&denied("away")], &[]),
-        of("a away", &[&denied("away")], &[]),
         // GNU's mode is 644.
         Row {
             mask: 0o111,

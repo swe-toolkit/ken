@@ -14,6 +14,8 @@ ken run examples/chmod/chmod.ken.md -- [-R] [-v] [-c] [-f] [--] MODE FILE...
 - **`-v`** says for each file what became of its mode.
 - **`-c`** says it only where the mode changed.
 - **`-f`** leaves out the messages about files that could not be changed.
+- **`--preserve-root`** keeps `-R` from changing all of `/`, under any name.
+  `--no-preserve-root` takes that back, and is the default.
 
 **A link is followed only if it is itself a FILE.** `chmod -R` changes nothing
 that a link inside the tree leads to.
@@ -41,11 +43,11 @@ The mode is read before any file is looked at, so a mode that is refused changes
 nothing. The operands are then changed in order, and one that fails does not
 stop the later ones.
 
-`FollowWithinScope` lets the host follow a link that stays in the working
-directory. An operand such as `l` in `chmod 600 l` needs that.
+The tool may change what its user may, wherever that is. `FollowWithinScope`
+lets the host follow a link, as an operand such as `l` in `chmod 600 l` needs.
 
 ```ken
-program capabilities FS AFull FollowWithinScope, RootExecution Allow
+program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -53,7 +55,15 @@ import Capability.Filesystem.Authority
   (change_entry_mode, change_mode, file_metadata, withDirectory)
 
 import Capability.Filesystem.TreeWalk
-  (MkPlace, Place, asked_inside, at_folder, name_inside, names_what_is_there)
+  (MkPlace,
+    Place,
+    asked_inside,
+    at_folder,
+    entry_metadata,
+    is_same_file,
+    name_inside,
+    names_what_is_there,
+    one_last_slash)
 
 import Capability.Process.Environment (environment_value)
 
@@ -117,7 +127,7 @@ proc main
             Refused problem ↦ misuse problem;
             Parsed options operands ↦
               match options {
-                MkOptions _ _ _ given ↦
+                MkOptions _ _ _ given _ ↦
                   match given {
                     Some mode ↦
                       match operands {
@@ -153,12 +163,19 @@ proc with_mode
       match limited {
         Some action ↦ say (needs_umask action);
         None ↦
-          host_bind
-            AFull
-            Status
-            ExitCode
-            (change_operands (MkJob cap options actions bound) files (MkStatus False NoneLost))
-            finish
+          with_root
+            cap
+            options
+            (λkept.
+              host_bind
+                AFull
+                Status
+                ExitCode
+                (change_operands
+                  (MkJob cap options actions bound kept)
+                  files
+                  (MkStatus False NoneLost))
+                finish)
       }
   }
 
@@ -167,8 +184,44 @@ fn needs_umask (action : Bytes) : Bytes =
     (around b"chmod: '" action b"' depends on the umask, which is unknown here; ")
     (around b"write 'a" action b"' to ignore it\n")
 
--- What stays the same for all files. The number is the bound of a walk.
-data Job = MkJob (Cap AFull) Options (List Action) Nat
+-- What stays the same for all files. The number is the bound of a walk, and the last part
+-- is the root if it is to be kept.
+data Job = MkJob (Cap AFull) Options (List Action) Nat (Option FileMetadata)
+
+proc with_root
+      (cap : Cap AFull)
+      (options : Options)
+      (go_on : Option FileMetadata → HostIO AFull ExitCode)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  match keeps_root options {
+    False ↦ go_on (None FileMetadata);
+    True ↦
+      host_bind
+        AFull
+        (Result IOError FileMetadata)
+        ExitCode
+        (entry_metadata AFull cap b"/")
+        (λfound.
+          match found {
+            Ok root ↦ go_on (Some FileMetadata root);
+            Err reason ↦
+              say
+                (around
+                  b"chmod: "
+                  (because b"failed to get attributes of " b"/" (io_error_text reason))
+                  b"\n")
+          })
+  }
+
+fn is_kept (job : Job) (directory : Bool) (metadata : FileMetadata) : Bool =
+  match job {
+    MkJob _ _ _ _ kept ↦
+      match kept {
+        None ↦ False;
+        Some root ↦ bool_and directory (is_same_file root metadata)
+      }
+  }
 
 -- Whether something went wrong, and what became of the `-v` and `-c` lines.
 data Status = MkStatus Bool LostOutput
@@ -207,19 +260,30 @@ An argument such as `-vr` is therefore a mode too, and an invalid one:
 ```ken
 data Report = Silent | Changes | Everything
 
--- -R, -v or -c, -f, and the mode that was given among the options.
-data Options = MkOptions Bool Report Bool (Option Bytes)
+-- -R, -v or -c, -f, the mode that was given among the options, and --preserve-root.
+data Options = MkOptions Bool Report Bool (Option Bytes) Bool
 
-const no_options : Options = MkOptions False Silent False (None Bytes)
+const no_options : Options = MkOptions False Silent False (None Bytes) False
+
+fn keeping_root (options : Options) (keep : Bool) : Options =
+  match options {
+    MkOptions walk report hush mode _ ↦ MkOptions walk report hush mode keep
+  }
+
+-- Whether a walk may come to the root and is to keep out of it.
+fn keeps_root (options : Options) : Bool =
+  match options {
+    MkOptions walk _ _ _ keep ↦ bool_and walk keep
+  }
 
 fn recursive (options : Options) : Bool =
   match options {
-    MkOptions yes _ _ _ ↦ yes
+    MkOptions yes _ _ _ _ ↦ yes
   }
 
 fn verbose (options : Options) : Bool =
   match options {
-    MkOptions _ report _ _ ↦
+    MkOptions _ report _ _ _ ↦
       match report {
         Silent ↦ False;
         Changes ↦ False;
@@ -230,7 +294,7 @@ fn verbose (options : Options) : Bool =
 -- Whether a change is told, under -v or -c.
 fn reports (options : Options) : Bool =
   match options {
-    MkOptions _ report _ _ ↦
+    MkOptions _ report _ _ _ ↦
       match report {
         Silent ↦ False;
         Changes ↦ True;
@@ -240,7 +304,7 @@ fn reports (options : Options) : Bool =
 
 fn quiet (options : Options) : Bool =
   match options {
-    MkOptions _ _ yes _ ↦ yes
+    MkOptions _ _ yes _ _ ↦ yes
   }
 
 data Argument = Operand | EndOfOptions | LongOption | ShortOptions (List UInt8)
@@ -284,7 +348,12 @@ fn parse (posix : Bool) (options : Options) (args : List Bytes) : Parse =
               }
           };
         EndOfOptions ↦ Parsed options rest;
-        LongOption ↦ Refused (around b"unrecognized option '" argument b"'");
+        LongOption ↦
+          match argument {
+            b"--preserve-root" ↦ parse posix (keeping_root options True) rest;
+            b"--no-preserve-root" ↦ parse posix (keeping_root options False) rest;
+            _ ↦ Refused (around b"unrecognized option '" argument b"'")
+          };
         ShortOptions cluster ↦
           match letters options argument cluster {
             BadLetter letter ↦
@@ -306,12 +375,12 @@ fn letters (options : Options) (argument : Bytes) (cluster : List UInt8) : Lette
     Nil ↦ Flags options;
     Cons letter more ↦
       match options {
-        MkOptions walk report hush mode ↦
+        MkOptions walk report hush mode keep ↦
           match letter {
-            82 ↦ letters (MkOptions True report hush mode) argument more;
-            99 ↦ letters (MkOptions walk Changes hush mode) argument more;
-            102 ↦ letters (MkOptions walk report True mode) argument more;
-            118 ↦ letters (MkOptions walk Everything hush mode) argument more;
+            82 ↦ letters (MkOptions True report hush mode keep) argument more;
+            99 ↦ letters (MkOptions walk Changes hush mode keep) argument more;
+            102 ↦ letters (MkOptions walk report True mode keep) argument more;
+            118 ↦ letters (MkOptions walk Everything hush mode keep) argument more;
             _ ↦
               match contains UInt8 DecEq_instance_UInt8 letter
                 (bytes_to_list b"ugoa+=,rwxXst01234567") {
@@ -327,7 +396,8 @@ fn letters (options : Options) (argument : Bytes) (cluster : List UInt8) : Lette
                         (match mode {
                           None ↦ argument;
                           Some earlier ↦ around earlier b"," argument
-                        })))
+                        }))
+                      keep)
               }
           }
       }
@@ -347,10 +417,9 @@ on is that the mode is invalid.
 
 ## Operands
 
-An operand goes to the host as it was written, but that slashes at its end become
-one, as in GNU's messages. The host follows a link that stays in the working
-directory, refuses a path that leaves it, and takes `f/` for an error if `f` is
-no directory.
+An operand goes to the host as it was written, but that slashes at its end
+become one, as in GNU's messages. Only `//` stays as it is. The host follows a
+link, and takes `f/` for an error if `f` is no directory.
 
 **An empty operand never reaches the host**, which would take it for the working
 directory. GNU finds no such file.
@@ -369,7 +438,7 @@ proc change_operand
     b"" ↦ inaccessible job name IOError.NotFound status;
     _ ↦
       match job {
-        MkJob cap _ _ _ ↦
+        MkJob cap _ _ _ _ ↦
           host_bind
             AFull
             (Result IOError Entry)
@@ -380,7 +449,7 @@ proc change_operand
                 Err reason ↦ inaccessible job name reason status;
                 Ok entry ↦
                   match entry {
-                    File directory mode ↦
+                    File directory mode _ ↦
                       change_operand_or_tree
                         job
                         (names_what_is_there name)
@@ -421,7 +490,7 @@ proc change_target
     Ok entry ↦
       match entry {
         Link ↦ inaccessible job name input_output status;
-        File directory mode ↦
+        File directory mode _ ↦
           change_operand_or_tree job True name AskedLink directory mode status
       }
   }
@@ -439,7 +508,7 @@ proc change_operand_or_tree
     : HostIO AFull Status
     visits [FS, Console] =
   match job {
-    MkJob cap options _ limit ↦
+    MkJob cap options _ limit _ ↦
       match bool_and directory (recursive options) {
         False ↦
           change_entry
@@ -492,8 +561,11 @@ proc change_opened
         Ok entry ↦
           match entry {
             Link ↦ inaccessible job name input_output status;
-            File directory mode ↦
-              change_entry job limit limit place name source directory mode status
+            File directory mode metadata ↦
+              match is_kept job directory metadata {
+                True ↦ keep_root name status;
+                False ↦ change_entry job limit limit place name source directory mode status
+              }
           }
       })
 
@@ -505,8 +577,8 @@ fn has_errno (number : Int) (reason : IOError) : Bool =
 
 const input_output : IOError = IOError.Other 5
 
--- A link, or something else: whether it is a directory, and its mode.
-data Entry = Link | File Bool ModeBits
+-- A link, or something else: whether it is a directory, its mode, and all that is known.
+data Entry = Link | File Bool ModeBits FileMetadata
 
 fn entry_of (metadata : FileMetadata) : Result IOError Entry =
   match metadata_kind metadata {
@@ -527,7 +599,7 @@ fn file_entry (directory : Bool) (metadata : FileMetadata) : Result IOError Entr
     Some number ↦
       match mode_bits_from_int number {
         None ↦ Err IOError Entry IOError.Unsupported;
-        Some mode ↦ Ok IOError Entry (File directory mode)
+        Some mode ↦ Ok IOError Entry (File directory mode metadata)
       }
   }
 
@@ -602,34 +674,6 @@ fn cause (problem : FileError) : IOError =
   match problem {
     MkFileError _ _ reason ↦ reason
   }
-
-fn one_last_slash (name : Bytes) : Bytes = list_to_bytes (one_slash_at_end (bytes_to_list name))
-
-fn one_slash_at_end (octets : List UInt8) : List UInt8 =
-  match octets {
-    Nil ↦ Nil UInt8;
-    Cons octet rest ↦
-      match is_slash octet {
-        False ↦ Cons UInt8 octet (one_slash_at_end rest);
-        True ↦ slash_before octet (one_slash_at_end rest)
-      }
-  }
-
-fn slash_before (slash : UInt8) (rest : List UInt8) : List UInt8 =
-  match rest {
-    Nil ↦ Cons UInt8 slash rest;
-    Cons next more ↦
-      match more {
-        Nil ↦
-          match is_slash next {
-            True ↦ rest;
-            False ↦ Cons UInt8 slash rest
-          };
-        Cons _ _ ↦ Cons UInt8 slash rest
-      }
-  }
-
-fn is_slash (octet : UInt8) : Bool = eq_int (uint8_to_int octet) 47
 ```
 
 A `withResource` or `withDirectory` whose release fails keeps the body's error but
@@ -698,7 +742,7 @@ proc change_entry
     : HostIO AFull Status
     visits [FS, Console] =
   match job {
-    MkJob cap options actions _ ↦
+    MkJob cap options actions _ _ ↦
       let
         after : ModeBits = changed_mode directory actions before;
         walked : Status → HostIO AFull Status =
@@ -812,7 +856,7 @@ fn refused_for (reason : IOError) (seen : Result IOError Entry) : Change =
     Ok entry ↦
       match entry {
         Link ↦ IsLink;
-        File _ _ ↦ NotChanged reason
+        File _ _ _ ↦ NotChanged reason
       }
   }
 
@@ -842,7 +886,7 @@ proc tell_done
     : HostIO AFull Status
     visits [FS, Console] =
   match job {
-    MkJob _ options _ _ ↦
+    MkJob _ options _ _ _ ↦
       match bool_and (reports options) (has_first_bits after) {
         False ↦ tell_change job name (same_mode before after) before after status;
         True ↦
@@ -884,7 +928,7 @@ proc tell_seen
     Ok entry ↦
       match entry {
         Link ↦ tell_unseen job name before after (errno_text 40) status;
-        File _ found ↦ tell_change job name (same_mode found before) before after status
+        File _ found _ ↦ tell_change job name (same_mode found before) before after status
       }
   }
 
@@ -955,7 +999,7 @@ proc walk
     : HostIO AFull Status
     visits [FS, Console] =
   match job {
-    MkJob _ _ _ limit ↦
+    MkJob _ _ _ limit _ ↦
       host_bind
         AFull
         Listing
@@ -1004,7 +1048,7 @@ proc change_entries
           Status
           Status
           (match job {
-            MkJob _ options _ _ ↦
+            MkJob _ options _ _ _ ↦
               host_bind
                 AFull
                 (Result IOError Entry)
@@ -1015,17 +1059,21 @@ proc change_entries
                     Err reason ↦ inaccessible job name reason status;
                     Ok entry ↦
                       match entry {
-                        File is_directory mode ↦
-                          change_entry
-                            job
-                            rounds
-                            levels
-                            place
-                            name
-                            InTree
-                            is_directory
-                            mode
-                            status;
+                        File is_directory mode metadata ↦
+                          match is_kept job is_directory metadata {
+                            True ↦ keep_root name status;
+                            False ↦
+                              change_entry
+                                job
+                                rounds
+                                levels
+                                place
+                                name
+                                InTree
+                                is_directory
+                                mode
+                                status
+                          };
                         Link ↦ leave_link options name status
                       }
                   })
@@ -1155,9 +1203,9 @@ proc tell_change
     : HostIO AFull Status
     visits [Console] =
   match job {
-    MkJob _ options _ _ ↦
+    MkJob _ options _ _ _ ↦
       match options {
-        MkOptions _ report _ _ ↦
+        MkOptions _ report _ _ _ ↦
           let mode_of : Bytes =
             bytes_concat b"mode of " (shell_escape_always_bytes name)
           in
@@ -1238,13 +1286,37 @@ proc fail
     (bytes_concat (shell_escape_always_bytes name) b" could not be accessed\n")
     status
 
+-- This message comes under -f too, and has no line under -v.
+proc keep_root (name : Bytes) (status : Status) : HostIO AFull Status visits [Console] =
+  host_bind
+    AFull
+    (Result IOError Unit)
+    Status
+    (report_problem
+      (around
+        (bytes_concat
+          b"chmod: it is dangerous to operate recursively on "
+          (shell_escape_always_bytes name))
+        (match name {
+          b"/" ↦ b"";
+          _ ↦ b" (same as '/')"
+        })
+        b"\nchmod: use --no-preserve-root to override this failsafe\n"))
+    (λ_.
+      host_pure
+        AFull
+        Status
+        (match status {
+          MkStatus _ output ↦ MkStatus True (after_message output)
+        }))
+
 -- The message for stderr, but not under -f.
 proc warn
       (job : Job) (message : Bytes) (status : Status)
     : HostIO AFull Status
     visits [Console] =
   match job {
-    MkJob _ options _ _ ↦
+    MkJob _ options _ _ _ ↦
       match quiet options {
         True ↦ host_pure AFull Status status;
         False ↦
@@ -1269,7 +1341,7 @@ proc fail_with
     : HostIO AFull Status
     visits [Console] =
   match job {
-    MkJob _ options _ _ ↦
+    MkJob _ options _ _ _ ↦
       host_bind
         AFull
         Status
@@ -1368,13 +1440,6 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each but the last has a test row
 
   With a usual umask, `a+x` gives what `+x` gives, but `a+w` gives more than `+w`:
   it lets everybody write.
-- **The working directory after it was closed.** The tool holds the working
-  directory from its start. So in `chmod 000 . .` it changes `.` twice, and GNU
-  cannot find the second one: `cannot access '.': Permission denied`. `chmod -v
-  1600 .` sees the mode that it has set, and GNU says `getting new attributes of
-  '.': Permission denied`. Every other name is refused as by GNU.
-- **Only paths under the working directory.** An absolute operand, one with a `..`,
-  and one that a link leads out of the directory fail with `Capability denied`.
 - **An entry that another process replaces by a link** during `-R`. Both leave the
   link and what it leads to alone. If the entry was a directory, GNU also reports
   `cannot read directory 'd/s': Not a directory` and exits 1. If the tool is in
@@ -1383,9 +1448,10 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each but the last has a test row
 - **A file system without modes.** The tool reports `changing permissions of 'f':
   Operation not supported` and exits 1. GNU takes the entry for a link, says nothing
   without `-v`, and exits 0.
-- **Other options.** `-h`, `-H`, `-L`, `-P` and every long option, `--reference` and
-  `--help` included, are refused in the words GNU has for an option that it does
-  not know. `-H` is how `-R` works here and in GNU without it.
+- **Other options.** `-h`, `-H`, `-L`, `-P` and every other long option are
+  refused in the words GNU has for an option that it does not know,
+  `--reference`, `--help`, `--preserve-root=x` and short forms such as `--pres`
+  included. `-H` is how `-R` works here and in GNU without it.
 - **A pipe whose reader has gone.** Both change everything. GNU is then ended by
   SIGPIPE, without a word. `ken` ignores that signal, so the tool reports
   `write error: Broken pipe` and exits 1, as GNU does where SIGPIPE is ignored.

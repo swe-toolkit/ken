@@ -14,7 +14,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::{self, Seek, SeekFrom, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
@@ -643,8 +643,13 @@ impl HostHandler for RowHost {
         to_leaf: &[u8],
         directory_leaf: bool,
     ) -> io::Result<()> {
-        self.posix
-            .fs_create_hard_link_at(from_parent, from_leaf, to_parent, to_leaf, directory_leaf)
+        self.posix.fs_create_hard_link_at(
+            from_parent,
+            from_leaf,
+            to_parent,
+            to_leaf,
+            directory_leaf,
+        )
     }
 
     fn fs_set_times_at(
@@ -1210,21 +1215,6 @@ fn each_divergence_is_as_stated() {
         Row::new("", "if=f of=o ibs=4G count=0")
             .says(&done("0+0", "0 bytes copied, 1 s, 0 B/s\n"))
             .makes("o", b""),
-        // GNU opens them.
-        Row::new("", "if=/dev/zero of=t count=1")
-            .fails("failed to open '/dev/zero': Capability denied"),
-        Row::new("", "if=../f of=t").fails("failed to open '../f': Capability denied"),
-        Row::new("", "if=f of=/dev/null").fails("failed to open '/dev/null': Capability denied"),
-        Row::new("", "if=away of=t")
-            .with("ln -s /proc/self/comm away")
-            .fails("failed to open 'away': Capability denied"),
-        // GNU waits for the other end of a named pipe.
-        Row::new("", "if=p of=t")
-            .with("mkfifo p")
-            .fails("failed to open 'p': a named pipe is not supported"),
-        Row::new("", "if=f of=p")
-            .with("mkfifo p")
-            .fails("failed to open 'p': a named pipe is not supported"),
         // GNU reports `failed to open 'standard input'` or a bad file descriptor.
         Row::new("", "")
             .reads(Stdin::Closed)
@@ -1584,6 +1574,91 @@ fn two_that_append_lose_no_line() {
     }
     let sent = 2 * 41 * line("one", 0).len();
     assert_eq!(lines.len(), sent, "{all}");
+}
+
+/// APP-COREUTILS-ABSOLUTE-PATHS, AC-1. Promise class: normative compatibility vector, and for
+/// `seek` and `append` the tool's own answer, a stated divergence.
+///
+/// MEASURED: `ken run` with a named pipe and with a device: the exit code, stderr without the
+/// time, and what came out. CLAIMED: a file without offsets is written and read in order, and
+/// a block that is larger than one read of the host is read whole from a device. THE GAP:
+/// terminals and sockets, which take the same way.
+#[test]
+fn pipes_and_devices_have_names() {
+    let copied = |records: &str, octets| {
+        format!("{records} records in\n{records} records out\n{octets} bytes")
+    };
+    let refused = "dd: error writing 'p': Illegal seek\n0+1 records in\n0+0 records out\n0 bytes";
+    let large = "1+0 records in\n1+0 records out\n1048577 bytes";
+    for (args, code, errors, through) in [
+        (
+            &["if=f", "of=p", "bs=4"][..],
+            0,
+            copied("2+1", 10),
+            &b"abcdefghij"[..],
+        ),
+        (
+            &["if=f", "of=p", "conv=notrunc"],
+            0,
+            copied("0+1", 10),
+            b"abcdefghij",
+        ),
+        // GNU reads from the pipe what it is to skip.
+        (
+            &["if=f", "of=p", "bs=4", "seek=1"],
+            0,
+            copied("2+1", 10),
+            b"abcdefghij",
+        ),
+        // GNU writes.
+        (
+            &["if=f", "of=p", "oflag=append", "conv=notrunc"],
+            1,
+            refused.into(),
+            b"",
+        ),
+        (
+            &["if=/dev/zero", "of=t", "bs=1048577", "count=1"],
+            0,
+            large.into(),
+            b"",
+        ),
+    ] {
+        let dir = folder("/tmp");
+        let pipe = dir.path().join("p");
+        shell("mkfifo p", Some(dir.path()));
+        // Without another end the tool would wait for one when it opens the pipe.
+        let mut both_ends = File::options();
+        let mut both_ends = both_ends.read(true).write(true).open(&pipe).unwrap();
+        let ran = Command::new(env!("CARGO_BIN_EXE_ken"))
+            .arg("run")
+            .arg(tool().canonicalize().unwrap())
+            .arg("--")
+            .args(args)
+            .current_dir(dir.path())
+            .env_remove("RUST_MIN_STACK")
+            .stdin(Stdio::null())
+            .output()
+            .expect("run ken");
+        let seen = String::from_utf8(ran.stderr).unwrap();
+        assert!(seen.starts_with(&errors), "{args:?}: {seen}");
+        assert_eq!(
+            (ran.status.code(), &ran.stdout[..]),
+            (Some(code), &b""[..]),
+            "{args:?}"
+        );
+        // One octet more, so that nothing waits if the pipe is empty.
+        both_ends.write_all(b".").unwrap();
+        let mut text = [0; 100];
+        let length = both_ends.read(&mut text).unwrap();
+        assert_eq!(text[..length], [through, b"."].concat(), "{args:?}");
+        if args[1] == "of=t" {
+            assert_eq!(
+                std::fs::read(dir.path().join("t")).unwrap(),
+                vec![0; 1_048_577]
+            );
+        }
+    }
 }
 
 /// AC-1. Promise class: durable invariant.

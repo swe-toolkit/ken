@@ -1221,3 +1221,57 @@ exit 1
 $ -d 2020-01 f
 ! touch: invalid date format '2020-01'
 exit 1
+== anywhere
+$ <W>/f
+set f now now
+$ <W>/new d/../new2
+made new 644 now now
+made new2 644 now now
+$ d/../f
+set f now now
+$ ../w/f
+set f now now
+$ -c <W>/f
+set f now now
+$ -c ../none
+$ -c <W>/none
+$ ../none/x
+! touch: cannot touch '../none/x': No such file or directory
+exit 1
+$ ../else/f/
+! touch: setting times of '../else/f/': Not a directory
+exit 1
+$ -h ../w/f
+set f now now
+$ -h <W>/lf
+set lf now now
+$ <W>/lf
+set f now now
+$ -r <W>/g f
+set f 5.000000000 6.500000000
+$ -r ../w/lf f
+$ -h -r <W>/lf f
+set f 1000.000000000 2000.000000000
+$ -r ../w/g f
+set f 5.000000000 6.500000000
+$ -r out f
+given link out ../w/g
+set f 5.000000000 6.500000000
+$ -h out
+given link out ../else/f
+set out now now
+$ out
+given link out ../w/f
+set f now now
+$ out
+given link out ../w/new
+made new 644 now now
+$ -c out
+given link out ../w/new
+$ out/g
+given link out ../w
+set g now now
+$ d/..
+set . now now
+$ -t 202001020304 <W>/f
+set f 1577934240.000000000 1577934240.000000000

@@ -15,6 +15,9 @@
 //! itself.
 #![cfg(target_os = "linux")]
 
+#[path = "support/stated_root.rs"]
+mod stated_root;
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs::{File, Permissions};
@@ -1659,26 +1662,59 @@ fn a_lost_line_is_reported_as_gnu_does() {
     );
 }
 
+/// APP-COREUTILS-ABSOLUTE-PATHS, AC-1. Promise class: normative compatibility vector. Operands
+/// through `..` and links that lead out of the working directory.
+#[test]
+fn paths_that_lead_anywhere_match_gnu() {
+    let far = [
+        ("../out", 0o700),
+        ("../out/keep", 0o700),
+        ("../out/sub", 0o700),
+    ];
+    check_rows(
+        "ways",
+        vec![
+            row("700 d/../f").sets(&[("f", 0o700)]),
+            // The working directory, after it was closed.
+            row("-v 000 . .")
+                .sets(&[(".", 0)])
+                .prints(&[
+                    "mode of '.' changed from 0755 (rwxr-xr-x) to 0000 (---------)",
+                    "'.' could not be accessed",
+                ])
+                .fails(&["cannot access '.': Permission denied"]),
+            row("-c 1600 .")
+                .sets(&[(".", 0o1600)])
+                .warns("getting new attributes of '.': Permission denied"),
+            row("700 ../root/f od/../root/g").sets(&[("f", 0o700), ("g", 0o700)]),
+            row("-v 600 of")
+                .sets(&[("../out/keep", 0o600)])
+                .prints(&["mode of 'of' changed from 0644 (rw-r--r--) to 0600 (rw-------)"]),
+            row("640 ../out/keep").sets(&[("../out/keep", 0o640)]),
+            row("700 od").sets(&[("../out", 0o700)]),
+            row("700 od/keep").sets(&[("../out/keep", 0o700)]),
+            row("-R 700 ../out").sets(&far),
+            row("-Rv 700 od").sets(&far).walks(&[
+                "mode of 'od' changed from 0755 (rwxr-xr-x) to 0700 (rwx------)",
+                "mode of 'od/keep' changed from 0644 (rw-r--r--) to 0700 (rwx------)",
+                "mode of 'od/sub' changed from 0755 (rwxr-xr-x) to 0700 (rwx------)",
+            ]),
+            row("700 ../none").fails(&["cannot access '../none': No such file or directory"]),
+            row("--no-preserve-root 700 f").sets(&[("f", 0o700)]),
+        ],
+    );
+}
+
 /// The accepted divergences. Promise class: normative compatibility vector for
 /// the tool's own answers. The comments say what GNU does.
 #[test]
 fn each_divergence_is_as_stated() {
-    let denied = |name: &str| format!("cannot access '{name}': Capability denied");
     let mut rows = vec![
         // GNU is ended by SIGPIPE, or says this where the signal is ignored.
         row("-v 7 f g")
             .into(Gone)
             .sets(&[("f", 0o7), ("g", 0o7)])
             .fails(&["write error: Broken pipe"]),
-        // The tool holds the working directory. GNU cannot find the second `.`, and
-        // cannot look at it again after the change to 1600.
-        row("-v 000 . .").sets(&[(".", 0)]).prints(&[
-            "mode of '.' changed from 0755 (rwxr-xr-x) to 0000 (---------)",
-            "mode of '.' retained as 0000 (---------)",
-        ]),
-        row("-c 1600 .")
-            .sets(&[(".", 0o1600)])
-            .prints(&["mode of '.' changed from 0755 (rwxr-xr-x) to 1600 (rw------T)"]),
     ];
     // Without `u`, `g`, `o` or `a`, GNU leaves the bits of the umask alone. The
     // tool names the first action that depends on them, and changes nothing.
@@ -1703,25 +1739,6 @@ fn each_divergence_is_as_stated() {
              write 'a{action}' to ignore it"
         )]));
     }
-    // Paths that the host refuses: absolute ones, `..`, and links that lead out
-    // of the working directory. GNU finds nothing at the first two, and changes
-    // what the others name.
-    for name in [
-        "/no/such/path",
-        "/none/",
-        "d/../f",
-        "..",
-        "of",
-        "od",
-        "od/keep",
-    ] {
-        rows.push(row(&format!("700 {name}")).fails(&[&denied(name)]));
-    }
-    rows.push(
-        row("-Rfv 700 od")
-            .prints(&["'od' could not be accessed"])
-            .fails(&[]),
-    );
     // GNU obeys all of these.
     for letter in ['h', 'H', 'L', 'P'] {
         let message = format!("invalid option -- '{letter}'");
@@ -1736,8 +1753,9 @@ fn each_divergence_is_as_stated() {
         "--reference=g",
         "--dereference",
         "--no-dereference",
-        "--preserve-root",
-        "--no-preserve-root",
+        "--pres",
+        "--no-pres",
+        "--preserve-root=x",
         "--help",
         "--version",
     ] {
@@ -1966,6 +1984,17 @@ fn ken_run_with(
     args: &[&str],
     library: Option<&str>,
 ) -> (Option<i32>, String, String) {
+    ken_run_at_root(dir, redirection, args, library, Path::new("/"))
+}
+
+/// As `ken_run_with`. A library of `support/stated_root.rs` takes `root` for `/`.
+fn ken_run_at_root(
+    dir: &Path,
+    redirection: &str,
+    args: &[&str],
+    library: Option<&str>,
+    root: &Path,
+) -> (Option<i32>, String, String) {
     let out = tempfile::tempdir_in("/tmp").unwrap();
     let create = |name: &str| File::create(out.path().join(name)).unwrap();
     let mut command = Command::new("/bin/sh");
@@ -1978,6 +2007,7 @@ fn ken_run_with(
         .args(args)
         .current_dir(dir)
         .env_remove("RUST_MIN_STACK")
+        .env("STATED_ROOT", root)
         .stdin(Stdio::null())
         .stdout(create("stdout"))
         .stderr(create("stderr"));
@@ -2066,4 +2096,74 @@ fn ken_run_does_not_see_a_closed_standard_output() {
     let ran = ken_run(dir.path(), ">&-", &["-v", "600", "f"]);
     assert_eq!(ran, (Some(0), String::new(), String::new()));
     assert_eq!(tree(dir.path())["f"].0, "0600");
+}
+
+/// AC-3 of APP-COREUTILS-ABSOLUTE-PATHS. Promise class: normative compatibility vector (GNU's
+/// words, recorded where `/` was that folder too).
+///
+/// MEASURED: with a library that gives the folder `d` or `d/s` as `/`, the exit code, both
+/// streams and all modes. CLAIMED: `-R --preserve-root` changes nothing in the root, by
+/// whatever name and also inside a tree, and goes on with the rest. THE GAP: the operand `/`
+/// itself has no row, since no test may name it.
+#[test]
+fn ken_run_keeps_the_root() {
+    let kept = |name: &str| {
+        format!(
+            "chmod: it is dangerous to operate recursively on '{name}' (same as '/')\n\
+             chmod: use --no-preserve-root to override this failsafe\n"
+        )
+    };
+    let f = [("f", 0o700)];
+    for (root, args, sets, stderr) in [
+        (
+            "d",
+            &["--preserve-root", "-R", "700", "d", "f"][..],
+            &f[..],
+            kept("d"),
+        ),
+        (
+            "d",
+            &["-Rf", "700", "./d//", "f", "--preserve-root"],
+            &f,
+            kept("./d/"),
+        ),
+        (
+            "d",
+            &["--preserve-root", "-R", "700", "ld"],
+            &[],
+            kept("ld"),
+        ),
+        (
+            "d/s",
+            &["--preserve-root", "-R", "700", "d"],
+            &[("d", 0o700), ("d/x", 0o700)],
+            kept("d/s"),
+        ),
+        (
+            "d",
+            &["--preserve-root", "700", "d"],
+            &[("d", 0o700)],
+            String::new(),
+        ),
+        ("d", &["-R", "700", "d"], &OPENED, String::new()),
+        (
+            "d",
+            &["--preserve-root", "--no-preserve-root", "-R", "700", "d"],
+            &OPENED,
+            String::new(),
+        ),
+    ] {
+        let outer = tempfile::tempdir_in("/tmp").unwrap();
+        let folder = outer.path().join("root");
+        std::fs::create_dir(&folder).unwrap();
+        set_mode(&folder, 0o755);
+        make(&folder, &FIXTURE);
+        let library = Some(stated_root::SOURCE);
+        let (code, stdout, seen) = ken_run_at_root(&folder, "", args, library, &folder.join(root));
+        assert_eq!(seen, stderr, "{args:?}");
+        let expected = i32::from(!stderr.is_empty());
+        assert_eq!((code, stdout), (Some(expected), String::new()), "{args:?}");
+        let differences = differences(&tree(outer.path()), &expected_tree(&FIXTURE, sets));
+        assert!(differences.is_empty(), "{args:?}\n  {differences}");
+    }
 }

@@ -43,17 +43,17 @@ that is proved here for any numbers.
 
 ## The entry point
 
-The program declares `program capabilities FS AFull FollowWithinScope`: it reads
-FILE and creates or empties the file of `-o`, both under the working directory,
-also through a symbolic link that stays there. `RootExecution Allow` lets root
-run it. If `POSIXLY_CORRECT` is in the environment, even empty, the first
-operand ends the options.
+The program declares `program capabilities FS AFull "/" FollowWithinScope`: it
+reads FILE and creates or empties the file of `-o`, wherever its user may, and
+it follows every symbolic link. `RootExecution Allow` lets root run it. If
+`POSIXLY_CORRECT` is in the environment, even empty, the first operand ends the
+options.
 
 FILE is read before the output is opened, so `shuf f -o f` works. With `-n 0`
 nothing is read, not even opened, but the output is.
 
 ```ken
-program capabilities FS AFull FollowWithinScope, RootExecution Allow
+program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
 
 import Algorithm.Sorting.Dedup (dedup)
 
@@ -82,7 +82,7 @@ import Capability.System.IO
     foldFile,
     foldStdin,
     loop_doublings,
-    writeBytesAt)
+    writeNextBytes)
 
 import Capability.System.Resource
   (ResourceBracketResult,
@@ -969,7 +969,6 @@ proc write_shuffled
               None ↦ shuffled a draws items;
               Some most ↦ first_items a most (shuffled a draws items)
             })
-            0
             b""
       })
 
@@ -1131,8 +1130,7 @@ proc repeat_places
         (div_int two_to_64 size)
         loop_doublings
         wanted
-        0
-        (λ_ _. host_pure AFull Outcome (Trouble (write_error b"File too large")))
+        (λ_. host_pure AFull Outcome (Trouble (write_error b"File too large")))
   }
 
 -- Writes up to 128 lines, whose draws fill one call.
@@ -1143,8 +1141,7 @@ proc repeat_more
       (share : Int)
       (depth : Nat)
       (left : Option Int)
-      (offset : Int)
-      (next : Option Int → Int → HostIO AFull Outcome)
+      (next : Option Int → HostIO AFull Outcome)
     : HostIO AFull Outcome
     visits [FS, Console, Entropy] =
   match depth {
@@ -1156,8 +1153,7 @@ proc repeat_more
         share
         half
         left
-        offset
-        (λstill reached. repeat_more writer line_of size share half still reached next);
+        (λstill. repeat_more writer line_of size share half still next);
     Zero ↦
       match none_wanted left {
         True ↦ host_pure AFull Outcome Written;
@@ -1184,7 +1180,7 @@ proc repeat_more
                       AFull
                       (Option Bytes)
                       Outcome
-                      (writer offset text)
+                      (writer text)
                       (λfailed.
                         match failed {
                           Some why ↦ host_pure AFull Outcome (Trouble (write_error why));
@@ -1194,7 +1190,6 @@ proc repeat_more
                                 None ↦ None Int;
                                 Some most ↦ Some Int (sub_int most (how_many Int 0 now))
                               })
-                              (add_int offset (bytes_length text))
                         })
               })
       }
@@ -1359,8 +1354,8 @@ so a file and standard output share the code above. A `withResource` or
 every body here returns its result as an error.
 
 ```ken
--- Writes at an offset. None if all was written, or else the reason.
-const Writer : Type = Int → Bytes → HostIO AFull (Option Bytes)
+-- None if all was written, or else the reason.
+const Writer : Type = Bytes → HostIO AFull (Option Bytes)
 
 -- Trouble holds the message.
 data Outcome = Written | Trouble Bytes
@@ -1371,7 +1366,6 @@ proc write_lines
       (ending : Bytes)
       (text_of : a → Bytes)
       (items : List a)
-      (offset : Int)
       (text : Bytes)
     : HostIO AFull Outcome
     visits [FS, Console] =
@@ -1379,39 +1373,27 @@ proc write_lines
     Nil ↦
       match eq_int (bytes_length text) 0 {
         True ↦ host_pure AFull Outcome Written;
-        False ↦ write_then writer offset text (host_pure AFull Outcome Written)
+        False ↦ write_then writer text (host_pure AFull Outcome Written)
       };
     Cons item rest ↦
       let more : Bytes =
         bytes_concat text (bytes_concat (text_of item) ending)
       in
         match leq_int chunk_capacity (bytes_length more) {
-          False ↦ write_lines a writer ending text_of rest offset more;
-          True ↦
-            write_then
-              writer
-              offset
-              more
-              (write_lines
-                a
-                writer
-                ending
-                text_of
-                rest
-                (add_int offset (bytes_length more))
-                b"")
+          False ↦ write_lines a writer ending text_of rest more;
+          True ↦ write_then writer more (write_lines a writer ending text_of rest b"")
         }
   }
 
 proc write_then
-      (writer : Writer) (offset : Int) (text : Bytes) (later : HostIO AFull Outcome)
+      (writer : Writer) (text : Bytes) (later : HostIO AFull Outcome)
     : HostIO AFull Outcome
     visits [FS, Console] =
   host_bind
     AFull
     (Option Bytes)
     Outcome
-    (writer offset text)
+    (writer text)
     (λfailed.
       match failed {
         None ↦ later;
@@ -1423,8 +1405,7 @@ proc to_output
     : HostIO AFull ExitCode
     visits [FS, Console, Entropy] =
   match output {
-    None ↦
-      host_bind AFull Outcome ExitCode (body (λ_ text. put text)) (λoutcome. finish outcome);
+    None ↦ host_bind AFull Outcome ExitCode (body put) (λoutcome. finish outcome);
     Some name ↦
       match name {
         b"" ↦ complain (about name (io_error_text IOError.NotFound));
@@ -1504,64 +1485,50 @@ proc put (text : Bytes) : HostIO AFull (Option Bytes) visits [Console] =
         }))
 ```
 
-`writeBytesAt` takes at most what the buffer holds. A long line makes a longer
+`writeNextBytes` takes at most what the buffer holds. A long line makes a longer
 text, so `write_file` cuts it into pieces, with a loop like the one in `draw`.
 
 ```ken
 proc write_file
-      (file : Resource ResourceKind.FsHandle)
-      (buffer : BufferHandle)
-      (offset : Int)
-      (text : Bytes)
+      (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle) (text : Bytes)
     : HostIO AFull (Option Bytes)
     visits [FS] =
   write_pieces
     file
     buffer
     loop_doublings
-    offset
     text
-    (λ_ _. host_pure AFull (Option Bytes) (Some Bytes b"File too large"))
+    (λ_. host_pure AFull (Option Bytes) (Some Bytes b"File too large"))
 
 proc write_pieces
       (file : Resource ResourceKind.FsHandle)
       (buffer : BufferHandle)
       (depth : Nat)
-      (offset : Int)
       (text : Bytes)
-      (next : Int → Bytes → HostIO AFull (Option Bytes))
+      (next : Bytes → HostIO AFull (Option Bytes))
     : HostIO AFull (Option Bytes)
     visits [FS] =
   match depth {
     Suc half ↦
-      write_pieces
-        file
-        buffer
-        half
-        offset
-        text
-        (λreached left. write_pieces file buffer half reached left next);
+      write_pieces file buffer half text (λleft. write_pieces file buffer half left next);
     Zero ↦
       let left : Int =
         sub_int (bytes_length text) chunk_capacity
       in
         match leq_int left 0 {
-          True ↦
-            write_piece file buffer offset text (host_pure AFull (Option Bytes) (None Bytes));
+          True ↦ write_piece file buffer text (host_pure AFull (Option Bytes) (None Bytes));
           False ↦
             write_piece
               file
               buffer
-              offset
               (part text 0 chunk_capacity)
-              (next (add_int offset chunk_capacity) (part text chunk_capacity left))
+              (next (part text chunk_capacity left))
         }
   }
 
 proc write_piece
       (file : Resource ResourceKind.FsHandle)
       (buffer : BufferHandle)
-      (offset : Int)
       (piece : Bytes)
       (later : HostIO AFull (Option Bytes))
     : HostIO AFull (Option Bytes)
@@ -1570,7 +1537,7 @@ proc write_piece
     AFull
     (Result ResourceError Unit)
     (Option Bytes)
-    (writeBytesAt AFull file offset buffer piece)
+    (writeNextBytes AFull file buffer piece)
     (λwritten.
       match written {
         Err e ↦ host_pure AFull (Option Bytes) (Some Bytes (resource_reason e));
@@ -1650,14 +1617,8 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   `cannot get random numbers: Operation not supported`. If the host's random
   octets never change, a short choice from a range ends after 1024 rounds with
   `the random numbers keep repeating`. Both exit 1.
-- **Only paths under the working directory.** An absolute path, a path through
-  `..` and a symbolic link that leaves that directory fail with `Capability
-  denied`. GNU follows them.
-- **A named pipe** as the output fails with `Illegal seek` once its other end is
-  open, because files are written at an offset. GNU writes to it. FILE, standard
-  input and standard output may be pipes.
-- **`-o .` and `-o new/`**, where `new` is not there, give `Invalid argument` and
-  `No such file or directory`. GNU gives `Is a directory` for both.
+- **`-o new/`**, where `new` is not there, gives `No such file or directory`. GNU
+  gives `Is a directory`.
 - **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
   signal, so the tool prints `write error: Broken pipe` and exits 1.
 - **Closed standard streams.** A closed standard input is empty and a closed

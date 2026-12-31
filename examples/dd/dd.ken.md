@@ -70,7 +70,7 @@ All operands are read before any file is touched. An operand that is refused
 leaves every file as it was and makes none.
 
 ```ken
-program capabilities FS AFull FollowWithinScope, RootExecution Allow
+program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -97,12 +97,14 @@ import Capability.System.IO
     loop_doublings,
     readAt,
     readFileChunk,
+    readNextUpTo,
     readStdinUpTo,
     repeat_turns,
     setLength,
     spanBytes,
     sync,
-    writeAt)
+    writeAt,
+    writeNext)
 
 import Capability.System.Resource
   (ResourceBracketResult,
@@ -2115,8 +2117,8 @@ fn first_octets (count : Int) (text : Bytes) : Bytes =
 ## Opening the files
 
 The input is opened first and then the output, as in GNU. So an input that is
-missing leaves the output as it was. A named pipe is refused before the output
-is touched. The output file is cut where the writing starts, unless `notrunc` is
+missing leaves the output as it was. A named pipe waits for its other end. The
+output file is cut where the writing starts, unless `notrunc` is
 given. If that is inside the first block, GNU cuts the file at 0.
 
 ```ken
@@ -2134,51 +2136,32 @@ proc open_files
   match input_name settings {
     None ↦ open_output cap settings (None Input);
     Some name ↦
-      unless_pipe
+      with_file
         cap
         name
-        (with_file
-          cap
-          name
-          ResourceOpenMode.ResourceRead
-          (λfile. open_output cap settings (Some Input (MkInput name file))))
+        ResourceOpenMode.ResourceRead
+        (λfile. open_output cap settings (Some Input (MkInput name file)))
   }
 
 data Input = MkInput Bytes File
 
-data Output = MkOutput (Cap AFull) Bytes File
+-- The last part says whether the file is written in order.
+data Output = MkOutput (Cap AFull) Bytes File Bool
 
--- Opening a named pipe would wait for its other end.
-proc unless_pipe
-      (cap : Cap AFull) (name : Bytes) (otherwise : HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
-    visits [FS, Console, Clock] =
-  host_bind
-    AFull
-    (Result FileError FileMetadata)
-    ExitCode
-    (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap name))
-    (λentry.
-      match entry {
-        Err _ ↦ otherwise;
-        Ok metadata ↦
-          match is_pipe (metadata_kind metadata) {
-            False ↦ otherwise;
-            True ↦
-              complain (bytes_concat (failed_to_open name) b": a named pipe is not supported")
-          }
-      })
-
-fn is_pipe (kind : FileKind) : Bool =
-  match kind {
-    FileKind.KFifo ↦ True;
-    FileKind.KFile ↦ False;
-    FileKind.KDirectory ↦ False;
-    FileKind.KSocket ↦ False;
-    FileKind.KBlockDevice ↦ False;
-    FileKind.KCharDevice ↦ False;
-    FileKind.KSymlink ↦ False;
-    FileKind.KOther ↦ False
+-- Whether a file has no offsets. Such a file is read and written in order.
+fn has_no_offsets (facts : Facts) : Bool =
+  match facts {
+    MkFacts kind _ _ ↦
+      match kind {
+        FileKind.KFifo ↦ True;
+        FileKind.KSocket ↦ True;
+        FileKind.KCharDevice ↦ True;
+        FileKind.KFile ↦ False;
+        FileKind.KDirectory ↦ False;
+        FileKind.KBlockDevice ↦ False;
+        FileKind.KSymlink ↦ False;
+        FileKind.KOther ↦ False
+      }
   }
 
 proc with_file
@@ -2244,14 +2227,11 @@ proc open_output
           match bool_and (ends_in_slash name) (bool_not (has MustExist settings)) {
             True ↦ refuse_folder cap name;
             False ↦
-              unless_pipe
+              with_file
                 cap
                 name
-                (with_file
-                  cap
-                  name
-                  (output_mode settings)
-                  (λfile. cut_output cap settings input name file))
+                (output_mode settings)
+                (λfile. cut_output cap settings input name file)
           }
       }
   }
@@ -2356,7 +2336,7 @@ fn number_or_0 (amount : Option Amount) : Int =
   }
 
 -- A file that cannot be cut there is reported, and the copy goes on, as in GNU. But the
--- exit code is 1 then, whatever follows.
+-- exit code is 1 then, whatever follows. Only a regular file has a length to cut.
 proc cut_output
       (cap : Cap AFull)
       (settings : List Setting)
@@ -2365,50 +2345,55 @@ proc cut_output
       (file : File)
     : HostIO AFull ExitCode
     visits [FS, Console, Clock] =
-  match has KeepLength settings {
-    True ↦ copy_to cap settings input name file;
-    False ↦
-      host_bind
-        AFull
-        (Result ResourceError Unit)
-        ExitCode
-        (setLength AFull file (cut_offset settings))
-        (λcut_there.
-          match cut_there {
-            Ok _ ↦ copy_to cap settings input name file;
-            Err e ↦
-              host_bind
-                AFull
-                (Result IOError Unit)
-                ExitCode
-                (report
-                  (bytes_join
-                    (Cons Bytes b"failed to truncate to "
-                    (Cons Bytes (decimal (cut_offset settings))
-                    (Cons Bytes b" bytes in output file "
-                    (Cons Bytes (shell_escape_always_bytes name)
-                    (Cons Bytes b": "
-                    (Cons Bytes (resource_reason e)
-                    (Nil Bytes)))))))))
-                (λ_.
-                  host_bind
-                    AFull
-                    ExitCode
-                    ExitCode
-                    (copy_to cap settings input name file)
-                    (λ_. host_pure AFull ExitCode (ExitCode.Failure 1)))
-          })
-  }
+  host_bind
+    AFull
+    Facts
+    ExitCode
+    (facts_of file)
+    (λfacts.
+      let output : Output =
+        MkOutput cap name file (has_no_offsets facts)
+      in
+        match bool_or (has KeepLength settings) (has_no_offsets facts) {
+          True ↦ copy_to settings input output;
+          False ↦
+            host_bind
+              AFull
+              (Result ResourceError Unit)
+              ExitCode
+              (setLength AFull file (cut_offset settings))
+              (λcut_there.
+                match cut_there {
+                  Ok _ ↦ copy_to settings input output;
+                  Err e ↦
+                    host_bind
+                      AFull
+                      (Result IOError Unit)
+                      ExitCode
+                      (report
+                        (bytes_join
+                          (Cons Bytes b"failed to truncate to "
+                          (Cons Bytes (decimal (cut_offset settings))
+                          (Cons Bytes b" bytes in output file "
+                          (Cons Bytes (shell_escape_always_bytes name)
+                          (Cons Bytes b": "
+                          (Cons Bytes (resource_reason e)
+                          (Nil Bytes)))))))))
+                      (λ_.
+                        host_bind
+                          AFull
+                          ExitCode
+                          ExitCode
+                          (copy_to settings input output)
+                          (λ_. host_pure AFull ExitCode (ExitCode.Failure 1)))
+                })
+        })
 
 proc copy_to
-      (cap : Cap AFull)
-      (settings : List Setting)
-      (input : Option Input)
-      (name : Bytes)
-      (file : File)
+      (settings : List Setting) (input : Option Input) (output : Output)
     : HostIO AFull ExitCode
     visits [FS, Console, Clock] =
-  with_two_buffers (copy_all settings input (Some Output (MkOutput cap name file)))
+  with_two_buffers (copy_all settings input (Some Output output))
 
 -- One buffer to read into, and one to write from.
 data Buffers = MkBuffers BufferHandle BufferHandle
@@ -2501,16 +2486,17 @@ If the blocks that are written have another size, a file is read so that a piece
 ends where a block does. Then `feed` never has to cut.
 
 ```ken
-data Source = FromStream | FromFile File BufferHandle
+data Source = FromStream | FromFile File BufferHandle | InOrder File BufferHandle
 
--- Reads at most so many octets, of a file at an offset.
+-- Reads at most so many octets, of a file with offsets at one.
 proc read_some
       (source : Source) (offset : Int) (count : Int)
     : HostIO AFull InputChunk
     visits [FS, Console] =
   match source {
     FromStream ↦ readStdinUpTo AFull count;
-    FromFile file buffer ↦ read_file file buffer offset count
+    FromFile file buffer ↦ read_file file buffer offset count;
+    InOrder file buffer ↦ readNextUpTo AFull file buffer count
   }
 
 proc read_file
@@ -2702,7 +2688,8 @@ used for this, since the host opens none for appending. `append_file` finds the
 file by its name each time, as `examples/tee` does with `-a`.
 
 ```ken
-data Target = ToStream | ToFile File BufferHandle Bool | ToEnd (Cap AFull) Bytes File Bool
+-- A file is written in order or at an offset, and then blocks of NUL may be passed over.
+data Target = ToStream | ToFile File BufferHandle Bool Bool | ToEnd (Cap AFull) Bytes File Bool
 
 -- The offset of the next block, and whether the last block was passed over.
 data Spot = MkSpot Int Bool
@@ -2730,12 +2717,12 @@ proc write_block
               Ok _ ↦ MkWrote spot;
               Err cause ↦ NotWrote spot 0 cause
             }));
-    ToFile file buffer passes ↦
+    ToFile file buffer in_order passes ↦
       match spot {
         MkSpot offset _ ↦
           match bool_and passes (only_nul block) {
             True ↦ passed_over offset block;
-            False ↦ write_from file buffer offset block
+            False ↦ write_from in_order file buffer offset block
           }
       };
     ToEnd cap name file passes ↦
@@ -2822,14 +2809,14 @@ fn all_nul (text : List UInt8) : Bool =
   }
 
 proc write_from
-      (file : File) (buffer : BufferHandle) (offset : Int) (block : Bytes)
+      (in_order : Bool) (file : File) (buffer : BufferHandle) (offset : Int) (block : Bytes)
     : HostIO AFull Wrote
     visits [FS] =
   host_bind
     AFull
     (Turn Int Wrote)
     Wrote
-    (repeat_growing Int Wrote (write_some file buffer offset block) 0)
+    (repeat_growing Int Wrote (write_some in_order file buffer offset block) 0)
     (λturn.
       host_pure
         AFull
@@ -2843,7 +2830,12 @@ fn spot_after (offset : Int) (count : Int) : Spot = MkSpot (add_int offset count
 
 -- Writes what is left after `count` octets, as much as one write takes.
 proc write_some
-      (file : File) (buffer : BufferHandle) (offset : Int) (block : Bytes) (count : Int)
+      (in_order : Bool)
+      (file : File)
+      (buffer : BufferHandle)
+      (offset : Int)
+      (block : Bytes)
+      (count : Int)
     : HostIO AFull (Turn Int Wrote)
     visits [FS] =
   match bytes_slice block count (at_most buffer_size (sub_int (bytes_length block) count)) {
@@ -2865,7 +2857,10 @@ proc write_some
                     AFull
                     (Result ResourceError WriteProgress)
                     (Turn Int Wrote)
-                    (writeAt AFull file (add_int offset count) buffer span)
+                    (match in_order {
+                      True ↦ writeNext AFull file buffer span;
+                      False ↦ writeAt AFull file (add_int offset count) buffer span
+                    })
                     (λprogress.
                       match progress {
                         Err e ↦ wrote (failed_write offset count e);
@@ -3369,8 +3364,8 @@ proc copy_all
           copy_after_skip
             settings
             started
-            (job_of settings input output buffers)
-            (is_some Input input)
+            (job_of settings input input_facts output buffers)
+            (bool_and (is_some Input input) (bool_not (has_no_offsets input_facts)))
             input_facts))
 
 const no_facts : Facts = MkFacts FileKind.KOther (MkIdentity 0 0 (None Int)) 0
@@ -3399,6 +3394,7 @@ fn writes_whole (settings : List Setting) : Bool =
 fn job_of
       (settings : List Setting)
       (input : Option Input)
+      (facts : Facts)
       (output : Option Output)
       (buffers : Buffers)
     : Job =
@@ -3422,7 +3418,11 @@ fn job_of
         MkJob
           (match input {
             None ↦ MkReading FromStream console_limit (has FullBlock settings) 0;
-            Some (MkInput _ file) ↦ MkReading (FromFile file first) most True shapes
+            Some (MkInput _ file) ↦
+              match has_no_offsets facts {
+                False ↦ MkReading (FromFile file first) most True shapes;
+                True ↦ MkReading (InOrder file first) most (has FullBlock settings) 0
+              }
           })
           size
           (extent_of size (has CountOctets settings) (place_of CountOf settings))
@@ -3454,10 +3454,15 @@ fn job_of
                   (extent_of size (has SkipOctets settings) (place_of SkipOf settings))))))
           (match output {
             None ↦ ToStream;
-            Some (MkOutput cap name file) ↦
+            Some (MkOutput cap name file in_order) ↦
               match has Append settings {
                 True ↦ ToEnd cap name file (has Sparse settings);
-                False ↦ ToFile file second (has Sparse settings)
+                False ↦
+                  ToFile
+                    file
+                    second
+                    in_order
+                    (bool_and (has Sparse settings) (bool_not in_order))
               }
           })
           (match input {
@@ -3466,7 +3471,7 @@ fn job_of
           })
           (match output {
             None ↦ b"standard output";
-            Some (MkOutput _ name _) ↦ name
+            Some (MkOutput _ name _ _) ↦ name
           })
   }
 
@@ -3484,7 +3489,7 @@ fn is_quiet (settings : List Setting) : Bool =
   }
 
 proc copy_after_skip
-      (settings : List Setting) (started : Int) (job : Job) (from_file : Bool) (facts : Facts)
+      (settings : List Setting) (started : Int) (job : Job) (by_offset : Bool) (facts : Facts)
     : HostIO AFull ExitCode
     visits [FS, Console, Clock] =
   match job {
@@ -3517,7 +3522,7 @@ proc copy_after_skip
                 b": cannot seek: Value too large for defined data type")
               (at_first 0 0);
           True ↦
-            match from_file {
+            match by_offset {
               True ↦
                 match leq_int skipped largest_offset {
                   False ↦
@@ -3725,7 +3730,7 @@ proc end_output
         MkState _ _ _ tally carry _ spot ↦
           match target {
             ToStream ↦ closing_lines settings started tally carry fine;
-            ToFile file _ _ ↦
+            ToFile file _ _ _ ↦
               finish
                 settings
                 started
@@ -4372,9 +4377,6 @@ test rows:
   end can differ.
 - **A block of more than 1 GiB** is refused, unless `count=0`. GNU takes it if
   the system has the memory.
-- **Only paths under the working directory.** An absolute path, such as
-  `/dev/zero`, a path through `..` and a symbolic link that leads out of that
-  directory fail with `Capability denied`. GNU opens them.
 - **An offset that the file system does not have,** which on ext4 is one above
   about 2^44. GNU moves there, reports `cannot seek: Invalid argument` or
   `cannot skip: Invalid argument`, and exits 1. The host has no such move and
@@ -4401,7 +4403,10 @@ test rows:
   `partial read` if a whole block follows, although no more was asked for. It
   does not warn if standard input is a file. The tool cannot tell which it has
   and warns only if a read gives less than was asked for. `RT-CONSOLE-STANDARD-INPUT-METADATA` would lift this.
-- **A named pipe** as `if` or `of` is refused. GNU waits for its other end.
+- **`of` as a pipe or a terminal.** With `seek` the tool begins to write at
+  once. GNU reads from a pipe what it is to skip, and so waits for ever if
+  nobody else writes to it. With `oflag=append` the tool prints `Illegal seek`
+  and exits 1, since the host appends only to a file with offsets. GNU writes.
 - **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
   signal, so the tool stops and exits 1.
 - **Closed standard streams.** A closed standard input reads as empty, and a

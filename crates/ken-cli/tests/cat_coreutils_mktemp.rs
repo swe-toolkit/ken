@@ -104,16 +104,6 @@ impl Row {
         self
     }
 
-    fn temporary(mut self, folder: &str) -> Row {
-        self.environment.insert("TMPDIR", folder.into());
-        self
-    }
-
-    fn without_temporary(mut self) -> Row {
-        self.environment.remove("TMPDIR");
-        self
-    }
-
     fn prints(mut self, line: &str) -> Row {
         self.output.extend(format!("{line}\n").bytes());
         self
@@ -664,6 +654,14 @@ fn slashes_at_the_end_match_gnu() {
     check_group("slashes_at_the_end_match_gnu", "slashes");
 }
 
+/// APP-COREUTILS-ABSOLUTE-PATHS, AC-1. Promise class: normative compatibility vector. Whole
+/// paths, `..` and a link that leads out of the working directory, in TEMPLATE, DIR and
+/// `TMPDIR`. Without `TMPDIR` the entry would be in `/tmp`, so only `-u` has rows for that.
+#[test]
+fn paths_that_lead_anywhere_match_gnu() {
+    check_group("paths_that_lead_anywhere_match_gnu", "anywhere");
+}
+
 /// AC-1. Promise class: normative compatibility vector. How options are read.
 #[test]
 fn options_match_gnu() {
@@ -689,41 +687,7 @@ fn lost_output_matches_gnu() {
 #[test]
 fn each_divergence_is_as_stated() {
     let row = |args: &str| Row::new("", args);
-    let file = |template: &str| {
-        format!("failed to create file via template '{template}': Capability denied")
-    };
-    let folder = |template: &str| {
-        format!("failed to create directory via template '{template}': Capability denied")
-    };
     let rows = vec![
-        // GNU makes each of these entries.
-        row("")
-            .without_temporary()
-            .fails(&file("/tmp/tmp.XXXXXXXXXX")),
-        row("-d")
-            .temporary("")
-            .fails(&folder("/tmp/tmp.XXXXXXXXXX")),
-        row("")
-            .temporary("<W>/t")
-            .fails(&file("<W>/t/tmp.XXXXXXXXXX")),
-        row("-p <W>/d aXXX").fails(&file("<W>/d/aXXX")),
-        row("<W>/aXXX").fails(&file("<W>/aXXX")),
-        row("d/../aXXXX").fails(&file("d/../aXXXX")),
-        row("-d ../aXXXX").fails(&folder("../aXXXX")),
-        row("out/aXXX")
-            .given("link out ../else")
-            .fails(&file("out/aXXX")),
-        Row {
-            exit: 1,
-            ..row("-q <W>/aXXX")
-        },
-        // With `-u` a name is printed there, as with GNU.
-        row("-u").temporary("<W>/t").prints("<W>/t/tmp.##########"),
-        row("-u").without_temporary().prints("/tmp/tmp.##########"),
-        row("-u d/../aXXX").prints("d/../a###"),
-        row("-u out/aXXX")
-            .given("link out ../else")
-            .prints("out/a###"),
         // The two texts are the tool's own. `--help` is in `ken_run_gives_the_same`.
         row("--version").prints("mktemp (Ken examples)"),
         row("-V a b").prints("mktemp (Ken examples)"),
@@ -871,17 +835,17 @@ fn character(octet: u8) -> Option<u8> {
 #[test]
 fn each_octet_gives_its_character() {
     let place = Place::new(&[]);
-    // 77 is odd, so this meets every octet once in 256.
-    let octets: Vec<u8> = (0..1024u32).map(|n| (n * 77 + 5) as u8).collect();
-    // One request gives 992 characters, so this name takes two. The host refuses to look at
-    // an absolute path, so the name may be longer than a file system allows.
-    let template = format!("/{}", "X".repeat(1500));
+    // 77 is odd, so this meets every octet once in 256. The rest give no character.
+    let mut octets: Vec<u8> = (0..256u32).map(|n| (n * 77 + 5) as u8).collect();
+    octets.resize(1024, 255);
+    // One request gives 248 characters, so this name takes two.
+    let template = "X".repeat(255);
     let ran = with_fixed_octets(&place, &["-u", &template], Some(&octets));
     let characters = octets[..256].iter().filter_map(|octet| character(*octet));
     // The first character that is drawn stands last.
-    let mut expected: Vec<u8> = characters.cycle().take(1500).collect();
+    let mut expected: Vec<u8> = characters.cycle().take(255).collect();
     expected.reverse();
-    let expected = format!("/{}\n", String::from_utf8(expected).unwrap());
+    let expected = format!("{}\n", String::from_utf8(expected).unwrap());
     assert_eq!(ran, (Some(0), expected, String::new()));
 }
 

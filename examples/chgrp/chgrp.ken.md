@@ -59,11 +59,11 @@ reads the group, and
 goes through a tree, the contents of a folder before the folder. This page says
 that the first operand is a group, and has the help.
 
-`FollowWithinScope` lets the host follow a link that stays in the working
-folder, and `RootExecution Allow` lets root run the tool.
+The tool may change what its user may, wherever that is. `FollowWithinScope`
+lets the host follow links, and `RootExecution Allow` lets root run the tool.
 
 ```ken
-program capabilities FS AFull FollowWithinScope, RootExecution Allow
+program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Filesystem.OwnerChange (GroupWord, MkTool, change_owners)
 
@@ -128,14 +128,13 @@ works. But a link in the place of a folder leads nowhere: the names below it are
 refused with `Capability denied`, and the exit code is 1. An entry that becomes a
 link itself is changed as a link, or not at all.
 
-**Two kinds of links are followed, and these can be led anywhere** in the working
-folder:
+**Two kinds of links are followed, and these can be led anywhere:**
 
-- **With `-L` every link is followed**, so each name goes from the working folder,
-  through whatever is there then. If `ann` can write to a folder in `home`, then
-  `ann` can lead a `chgrp -RL` of root to any other file below the working folder,
+- **With `-L` every link is followed**, so each name goes from the working
+  folder or the root, through whatever is there then. If `ann` can write to a
+  folder in `home`, then `ann` can lead a `chgrp -RL` of root to any other file,
   and no message tells. So do not use `-RL` as root on a tree in which somebody
-  else can write, above all not with `/` as the working folder.
+  else can write.
 - **With `-H` and without `-h`** the target of a link in the tree gets the group,
   as with GNU. Whoever can write to the tree can make such a link.
 
@@ -144,14 +143,9 @@ folder:
 Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row unless it
 says otherwise.
 
-- **Only paths under the working folder.** An absolute operand, one that goes
-  through `..`, and a link that leads out of the folder fail with `Capability
-  denied`. So `/` itself is no operand, and `--preserve-root` matters only if
-  `/` is the working folder. Then `.` is refused as by GNU. No test names an
-  absolute path, so that part has no row.
 - **A tree in which somebody else can write.** With `-RL` the tool [can be led to
-  other files](#what-another-process-can-change) of the working folder, without a
-  message. GNU goes on from open folders and is not led away.
+  other files](#what-another-process-can-change), without a message. GNU goes on
+  from open folders and is not led away.
 - **A folder that somebody replaces by a link** during `-R`. The tool refuses the
   names below it: `changing group of 'd/s/f': Capability denied`, with exit 1. GNU
   has the folder open and goes on in it.

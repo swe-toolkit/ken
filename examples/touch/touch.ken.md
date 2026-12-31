@@ -27,9 +27,6 @@ DATE is a number of seconds since 1970 such as `@1577934245.5`, or a calendar
 date such as `2020-01-02` or `2020-01-02 03:04:05.5 +02:00`. The section
 [Dates](#dates) has the whole form.
 
-**Every FILE must be under the working directory, and its path relative.** The
-host refuses the others with `Capability denied`.
-
 **A date without a zone is a date in UTC.** If `TZ` names another zone, the tool
 refuses such a date, since it would set a wrong time.
 
@@ -51,13 +48,13 @@ The options say which times to set and where they come from. Then the tool goes
 through the files in order. One that fails gets a message, and the others are
 still done.
 
-`FollowWithinScope` lets the host go through a link, if it stays in the working
-directory. The clock gives only the year for a STAMP without one. It does not
-give the time "now": that is left to the host, as
+The tool may touch what its user may, wherever that is, and `FollowWithinScope`
+lets the host go through links. The clock gives only the year for a STAMP
+without one. It does not give the time "now": that is left to the host, as
 [Which time to set](#which-time-to-set) explains.
 
 ```ken
-program capabilities FS AFull FollowWithinScope, RootExecution Allow
+program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -1685,7 +1682,7 @@ proc explain
           host_pure
             AFull
             (Option Bytes)
-            (match is_directory_answer (cause_of problem) {
+            (match is_errno 21 (cause_of problem) {
               True ↦ Some Bytes (not_set path unset);
               False ↦ Some Bytes (not_opened path (cause_of problem))
             })
@@ -1699,10 +1696,6 @@ proc explain
         (λcause. Some Bytes (not_opened path cause))
         (λ_. host_pure AFull (Option Bytes) (Some Bytes (not_set path unset)))
   }
-
--- EISDIR, and EINVAL, which is the host's answer for the working directory itself.
-fn is_directory_answer (cause : IOError) : Bool =
-  bool_or (is_errno 21 cause) (is_errno 22 cause)
 
 fn is_errno (number : Int) (cause : IOError) : Bool =
   match io_error_errno cause {
@@ -1808,10 +1801,6 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 - **The old form `touch MMDDhhmm[YY] FILE`.** GNU reads the first word as a date if
   `_POSIX2_VERSION` names an old standard, such as `199209`. The tool does not look
   at that variable, and the word is always the name of a file.
-- **Only paths under the working directory.** An absolute path and a path through
-  `..` fail with `Capability denied`, also if they lead back inside, and so does a
-  path that a link leads outside. With `-c` this holds for a missing file too, where
-  GNU is silent.
 - **A link to a file whose text ends in a slash,** such as `s -> f/`. The message is
   `cannot touch 's': Not a directory`, and GNU's begins with `setting times of`. Both
   exit with 1 and change nothing.

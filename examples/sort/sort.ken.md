@@ -75,13 +75,12 @@ sort, and lines that compare equal keep their order.
 
 ## The program
 
-The program declares `program capabilities FS AFull FollowWithinScope`. It reads
-files and creates or replaces the one of `-o`, all under the working directory,
-also through a symbolic link that stays there. `RootExecution Allow` lets root
-run it.
+The program declares `program capabilities FS AFull "/" FollowWithinScope`: it
+reads files and creates or replaces the one of `-o`, wherever its user may, and
+it follows every symbolic link. `RootExecution Allow` lets root run it.
 
 ```ken
-program capabilities FS AFull FollowWithinScope, RootExecution Allow
+program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
 
 import Algorithm.Sorting.Comparators
   (Total, Transitive, all_equivalent, by_key, then_by, turned)
@@ -95,6 +94,8 @@ import Capability.Console.Text (write)
 import Capability.Filesystem.Authority (file_metadata)
 
 import Capability.Parsing.Numeric (render_decimal)
+
+import Capability.Filesystem.TreeWalk (target_metadata)
 
 import Capability.Process.Environment (environment_value)
 
@@ -122,11 +123,11 @@ import Capability.System.IO
     InputOctets,
     Turn,
     loop_doublings,
-    readFileChunk,
+    readNextChunk,
     readStdinChunk,
     repeat_turns,
     setLength,
-    writeBytesAt)
+    writeNextBytes)
 
 import Capability.System.Resource
   (ResourceBracketResult,
@@ -135,6 +136,7 @@ import Capability.System.Resource
     ResourceUnreleased,
     resource_as_error,
     resource_bracket_end,
+    resourceMetadata,
     withBuffer,
     withResource)
 
@@ -2609,7 +2611,7 @@ proc read_random
           cap
           name
           ResourceOpenMode.ResourceRead
-          (λfile. resource_as_error AFull InputChunk (readFileChunk AFull file buffer 0)))
+          (λfile. resource_as_error AFull InputChunk (readNextChunk AFull file buffer)))
         (λdone.
           host_pure
             AFull
@@ -3753,7 +3755,7 @@ proc arrange
                 inputs
                 b"'standard output'"
                 (host_pure AFull (Option Bytes) (None Bytes))
-                (λ_ text. put text);
+                put;
             Some name ↦
               with_file
                 cap
@@ -3879,7 +3881,8 @@ fn write_error (failure : ResourceError) : Bytes =
   bytes_concat b"write error: " (resource_reason failure)
 
 -- The message for the first input that cannot be opened. The host takes an empty name
--- for the working directory, so the tool answers for one itself.
+-- for the working directory, so the tool answers for one itself. A named pipe is not
+-- opened here, since that would take it from its writer.
 proc first_unreadable
       (cap : Cap AFull) (inputs : List Bytes)
     : HostIO AFull (Option Bytes)
@@ -3897,6 +3900,29 @@ proc first_unreadable
         _ ↦
           host_bind
             AFull
+            (Option Bytes)
+            (Option Bytes)
+            (unreadable cap name)
+            (λproblem.
+              match problem {
+                None ↦ first_unreadable cap more;
+                Some _ ↦ host_pure AFull (Option Bytes) problem
+              })
+      }
+  }
+
+proc unreadable (cap : Cap AFull) (name : Bytes) : HostIO AFull (Option Bytes) visits [FS] =
+  host_bind
+    AFull
+    (Result IOError FileMetadata)
+    (Option Bytes)
+    (target_metadata AFull cap name)
+    (λfound.
+      match is_pipe found {
+        True ↦ host_pure AFull (Option Bytes) (None Bytes);
+        False ↦
+          host_bind
+            AFull
             (Result FileError (ResourceBracketResult Unit Unit))
             (Option Bytes)
             (withResource
@@ -3908,14 +3934,29 @@ proc first_unreadable
               ResourceOpenMode.ResourceRead
               (λ_. resource_as_error AFull Unit (host_pure AFull Unit MkUnit)))
             (λopened.
-              match opened {
-                Ok _ ↦ first_unreadable cap more;
-                Err (MkFileError _ _ cause) ↦
-                  host_pure
-                    AFull
-                    (Option Bytes)
-                    (Some Bytes (about b"cannot read: " name (io_error_text cause)))
-              })
+              host_pure
+                AFull
+                (Option Bytes)
+                (match opened {
+                  Ok _ ↦ None Bytes;
+                  Err (MkFileError _ _ cause) ↦
+                    Some Bytes (about b"cannot read: " name (io_error_text cause))
+                }))
+      })
+
+fn is_pipe (found : Result IOError FileMetadata) : Bool =
+  match found {
+    Err _ ↦ False;
+    Ok metadata ↦
+      match metadata_kind metadata {
+        FileKind.KFifo ↦ True;
+        FileKind.KFile ↦ False;
+        FileKind.KDirectory ↦ False;
+        FileKind.KSocket ↦ False;
+        FileKind.KBlockDevice ↦ False;
+        FileKind.KCharDevice ↦ False;
+        FileKind.KSymlink ↦ False;
+        FileKind.KOther ↦ False
       }
   }
 ```
@@ -3924,11 +3965,8 @@ proc first_unreadable
 makes the message for a failed read from its reason.
 
 ```ken
--- The chunk at an offset.
-const Source : Type = Int → HostIO AFull InputChunk
-
--- The offset of the next read, and what is carried.
-data Position = MkPosition Int Carry
+-- Reads the next chunk.
+const Source : Type = HostIO AFull InputChunk
 
 proc read_input
       (cap : Cap AFull)
@@ -3940,7 +3978,7 @@ proc read_input
     : HostIO AFull (Result Bytes Seen)
     visits [FS, Console] =
   match name {
-    b"-" ↦ read_all plan refused seen (λ_. readStdinChunk AFull);
+    b"-" ↦ read_all plan refused seen (readStdinChunk AFull);
     b"" ↦
       host_pure
         AFull
@@ -3962,7 +4000,7 @@ proc read_input
             resource_as_error
               AFull
               (Result Bytes Seen)
-              (read_all plan refused seen (readFileChunk AFull file buffer))))
+              (read_all plan refused seen (readNextChunk AFull file buffer))))
         (λdone.
           host_pure
             AFull
@@ -3987,15 +4025,15 @@ proc read_all
     visits [FS, Console] =
   host_bind
     AFull
-    (Turn Position (Result Bytes Seen))
+    (Turn Carry (Result Bytes Seen))
     (Result Bytes Seen)
     (repeat_turns
       AFull
-      Position
+      Carry
       (Result Bytes Seen)
       (read_chunk plan refused source)
       loop_doublings
-      (MkPosition 0 (MkCarry seen b"")))
+      (MkCarry seen b""))
     (λturn.
       host_pure
         AFull
@@ -4006,39 +4044,29 @@ proc read_all
         }))
 
 proc read_chunk
-      (plan : Plan) (refused : Bytes → Bytes) (source : Source) (position : Position)
-    : HostIO AFull (Turn Position (Result Bytes Seen))
+      (plan : Plan) (refused : Bytes → Bytes) (source : Source) (carry : Carry)
+    : HostIO AFull (Turn Carry (Result Bytes Seen))
     visits [FS, Console] =
-  match position {
-    MkPosition offset carry ↦
-      host_bind
+  host_bind
+    AFull
+    InputChunk
+    (Turn Carry (Result Bytes Seen))
+    source
+    (λchunk.
+      host_pure
         AFull
-        InputChunk
-        (Turn Position (Result Bytes Seen))
-        (source offset)
-        (λchunk.
-          host_pure
-            AFull
-            (Turn Position (Result Bytes Seen))
-            (match chunk {
-              InputEnd ↦ Done Position (Result Bytes Seen) (Ok Bytes Seen (at_end plan carry));
-              InputFailed e ↦
-                Done
-                  Position
-                  (Result Bytes Seen)
-                  (Err Bytes Seen (refused (resource_reason e)));
-              InputOctets octets ↦
-                match take_chunk plan carry octets {
-                  Done (MkCarry finished _) ↦
-                    Done Position (Result Bytes Seen) (Ok Bytes Seen finished);
-                  Again next ↦
-                    Again
-                      Position
-                      (Result Bytes Seen)
-                      (MkPosition (add_int offset (bytes_length octets)) next)
-                }
-            }))
-  }
+        (Turn Carry (Result Bytes Seen))
+        (match chunk {
+          InputEnd ↦ Done Carry (Result Bytes Seen) (Ok Bytes Seen (at_end plan carry));
+          InputFailed e ↦
+            Done Carry (Result Bytes Seen) (Err Bytes Seen (refused (resource_reason e)));
+          InputOctets octets ↦
+            match take_chunk plan carry octets {
+              Done (MkCarry finished _) ↦
+                Done Carry (Result Bytes Seen) (Ok Bytes Seen finished);
+              Again next ↦ Again Carry (Result Bytes Seen) next
+            }
+        }))
 
 proc check_input
       (cap : Cap AFull)
@@ -4197,8 +4225,7 @@ which of the two GNU would say, if every later write fails as well.
 -- What came of a write. ReaderGone is for a pipe that nobody reads any more.
 data Written = AllWritten | NotWritten Bytes | ReaderGone
 
--- Writes at an offset.
-const Writer : Type = Int → Bytes → HostIO AFull Written
+const Writer : Type = Bytes → HostIO AFull Written
 
 -- The text that waits, whether its last line has 4,096 octets or more, how many octets at
 -- its end are marks, and the entries after it.
@@ -4229,9 +4256,6 @@ fn filled
           }
       }
   }
-
--- The offset of the next write, and what waits.
-data Unwritten = MkUnwritten Int Waiting
 
 proc read_and_write
       (cap : Cap AFull)
@@ -4273,7 +4297,7 @@ proc emptied
     AFull
     (Result ResourceError Unit)
     (Option Bytes)
-    (setLength AFull file 0)
+    (without_text file)
     (λdone.
       host_pure
         AFull
@@ -4286,6 +4310,38 @@ proc emptied
               (around (shell_escape_bytes name) b": error truncating: " (resource_reason e))
         }))
 
+-- Only a regular file has a length. GNU writes to a pipe or a device as it is.
+proc without_text
+      (file : Resource ResourceKind.FsHandle)
+    : HostIO AFull (Result ResourceError Unit)
+    visits [FS] =
+  host_bind
+    AFull
+    (Result ResourceError FileMetadata)
+    (Result ResourceError Unit)
+    (resourceMetadata AFull file)
+    (λobserved.
+      match observed {
+        Err e ↦ host_pure AFull (Result ResourceError Unit) (Err ResourceError Unit e);
+        Ok metadata ↦
+          match is_regular metadata {
+            True ↦ setLength AFull file 0;
+            False ↦ host_pure AFull (Result ResourceError Unit) (Ok ResourceError Unit MkUnit)
+          }
+      })
+
+fn is_regular (metadata : FileMetadata) : Bool =
+  match metadata_kind metadata {
+    FileKind.KFile ↦ True;
+    FileKind.KDirectory ↦ False;
+    FileKind.KSymlink ↦ False;
+    FileKind.KOther ↦ False;
+    FileKind.KFifo ↦ False;
+    FileKind.KSocket ↦ False;
+    FileKind.KBlockDevice ↦ False;
+    FileKind.KCharDevice ↦ False
+  }
+
 proc write_entries
       (plan : Plan) (output : Bytes) (writer : Writer) (entries : List Entry)
     : HostIO AFull ExitCode
@@ -4294,15 +4350,15 @@ proc write_entries
     MkPlan _ _ show _ _ ↦
       host_bind
         AFull
-        (Turn Unwritten Written)
+        (Turn Waiting Written)
         ExitCode
         (repeat_turns
           AFull
-          Unwritten
+          Waiting
           Written
           (write_next show output writer)
           loop_doublings
-          (MkUnwritten 0 (fill show (MkWaiting b"" False 0 entries))))
+          (fill show (MkWaiting b"" False 0 entries)))
         (λturn.
           match turn {
             Done written ↦
@@ -4316,11 +4372,11 @@ proc write_entries
   }
 
 proc write_next
-      (show : Bytes → Shown) (output : Bytes) (writer : Writer) (unwritten : Unwritten)
-    : HostIO AFull (Turn Unwritten Written)
+      (show : Bytes → Shown) (output : Bytes) (writer : Writer) (waiting : Waiting)
+    : HostIO AFull (Turn Waiting Written)
     visits [FS, Console] =
-  match unwritten {
-    MkUnwritten offset (MkWaiting text long marks entries) ↦
+  match waiting {
+    MkWaiting text long marks entries ↦
       let
         left : Int = sub_int (bytes_length text) chunk_capacity;
         last : Bool = leq_int left 0;
@@ -4344,33 +4400,31 @@ proc write_next
           })
       in
         match text {
-          b"" ↦ host_pure AFull (Turn Unwritten Written) (Done Unwritten Written AllWritten);
+          b"" ↦ host_pure AFull (Turn Waiting Written) (Done Waiting Written AllWritten);
           _ ↦
             host_bind
               AFull
               Written
-              (Turn Unwritten Written)
-              (writer offset piece)
+              (Turn Waiting Written)
+              (writer piece)
               (λwritten.
                 host_pure
                   AFull
-                  (Turn Unwritten Written)
+                  (Turn Waiting Written)
                   (match written {
                     NotWritten why ↦
-                      Done Unwritten Written (NotWritten (write_problem call output why));
-                    ReaderGone ↦ Done Unwritten Written ReaderGone;
+                      Done Waiting Written (NotWritten (write_problem call output why));
+                    ReaderGone ↦ Done Waiting Written ReaderGone;
                     AllWritten ↦
                       match last {
-                        True ↦ Done Unwritten Written AllWritten;
+                        True ↦ Done Waiting Written AllWritten;
                         False ↦
                           Again
-                            Unwritten
+                            Waiting
                             Written
-                            (MkUnwritten
-                              (add_int offset chunk_capacity)
-                              (fill
-                                show
-                                (MkWaiting (part text chunk_capacity left) long marks entries)))
+                            (fill
+                              show
+                              (MkWaiting (part text chunk_capacity left) long marks entries))
                       }
                   }))
         }
@@ -4406,24 +4460,25 @@ fn write_problem (call : Bytes) (output : Bytes) (why : Bytes) : Bytes =
     (Nil Bytes)))))))
 
 proc write_piece
-      (file : Resource ResourceKind.FsHandle)
-      (buffer : BufferHandle)
-      (offset : Int)
-      (text : Bytes)
+      (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle) (text : Bytes)
     : HostIO AFull Written
     visits [FS] =
   host_bind
     AFull
     (Result ResourceError Unit)
     Written
-    (writeBytesAt AFull file offset buffer text)
+    (writeNextBytes AFull file buffer text)
     (λwritten.
       host_pure
         AFull
         Written
         (match written {
           Ok _ ↦ AllWritten;
-          Err e ↦ NotWritten (resource_reason e)
+          Err e ↦
+            match resource_io_error e {
+              None ↦ NotWritten (resource_reason e);
+              Some cause ↦ failed_write cause
+            }
         }))
 
 proc put (text : Bytes) : HostIO AFull Written visits [Console] =
@@ -4438,12 +4493,14 @@ proc put (text : Bytes) : HostIO AFull Written visits [Console] =
         Written
         (match written {
           Ok _ ↦ AllWritten;
-          Err cause ↦
-            match is_broken_pipe cause {
-              True ↦ ReaderGone;
-              False ↦ NotWritten (io_error_text cause)
-            }
+          Err cause ↦ failed_write cause
         }))
+
+fn failed_write (cause : IOError) : Written =
+  match is_broken_pipe cause {
+    True ↦ ReaderGone;
+    False ↦ NotWritten (io_error_text cause)
+  }
 
 fn is_broken_pipe (cause : IOError) : Bool =
   match io_error_errno cause {
@@ -4522,10 +4579,6 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 - **All input is held in memory,** except by `-c` and `-C`. GNU puts what does
   not fit into files in the directory of `-T`. This tool makes no such file, so
   it does not matter whether that directory exists.
-- **Only paths under the working directory,** also for `-o`. An absolute path, a
-  path through `..` and a symbolic link that leads out of that directory fail
-  with `Capability denied`. GNU follows them. So `--random-source=/dev/urandom`
-  is refused; without that option the octets come from the host.
 - **`-m` with `-o` and an input that cannot be read** leaves the file of `-o` as
   it was. GNU has emptied it by then.
 - **Three limits of the machine.** GNU refuses a `--batch-size` above the limit
@@ -4544,11 +4597,6 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   written, where GNU names one that fits in 64 bits.
 - **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
   signal, so the tool exits 2. Neither prints anything.
-- **A named pipe** as an input fails with `read failed: p: Illegal seek`,
-  because a file is read at an offset. As the file of `--files0-from` or
-  `--random-source` it cannot be read either. As the file of `-o` it fails with
-  `p: error truncating: Invalid argument`. GNU reads and writes it. Both wait
-  until another program opens its other end. Standard input may be a pipe.
 - **Closed standard streams.** A closed standard input is empty and a closed
   standard output takes everything, with exit code 0. GNU prints
   `Bad file descriptor` and exits 2.

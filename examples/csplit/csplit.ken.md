@@ -2,8 +2,8 @@
 
 `csplit [OPTION]... FILE PATTERN...` cuts FILE into numbered pieces at the
 places that its patterns name, as GNU `csplit` 9.7 does with `LC_ALL=C`. It
-prints the size of each piece. When FILE is `-`, it reads standard input. Run it
-from the filesystem grant root:
+prints the size of each piece. When FILE is `-`, it reads standard input. Names
+count from the directory where the tool starts:
 
 ```sh
 ken run examples/csplit/csplit.ken.md -- [OPTION]... FILE PATTERN...
@@ -47,18 +47,18 @@ ken run examples/csplit/csplit.ken.md -- [OPTION]... FILE PATTERN...
 
 ## The entry point
 
-The program writes and removes files under the working directory, so it declares
-`program capabilities FS AFull FollowWithinScope`. It reads and writes through a
-symbolic link that stays there. `RootExecution Allow` lets root run it. It reads
-the options, opens FILE, reads the patterns, and only then makes the first piece.
-So a missing file is reported before a bad pattern, as in GNU.
+The program declares `program capabilities FS AFull "/" FollowWithinScope`: it
+reads, writes and removes files wherever its user may, and it follows every
+symbolic link. `RootExecution Allow` lets root run it. It reads the options,
+opens FILE, reads the patterns, and only then makes the first piece. So a
+missing file is reported before a bad pattern, as in GNU.
 
 The expressions are read and searched by `Data.Text.BasicRegex`, whose search is
 proved to find a match exactly when there is one. This file has no matching code
 of its own.
 
 ```ken
-program capabilities FS AFull FollowWithinScope, RootExecution Allow
+program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -89,10 +89,10 @@ import Capability.System.IO
     InputOctets,
     Turn,
     loop_doublings,
-    readFileChunk,
+    readNextChunk,
     readStdinChunk,
     repeat_turns,
-    writeBytesAt)
+    writeNextBytes)
 
 import Capability.System.Resource
   (ResourceBracketResult,
@@ -800,18 +800,17 @@ lines that it has read and not passed.
 ```ken
 const chunk_capacity : Int = 8192
 
--- Reads the chunk at an offset. Standard input ignores the offset.
-const Source : Type = Int → HostIO AFull InputChunk
+-- Reads the next chunk.
+const Source : Type = HostIO AFull InputChunk
 
--- The start of a line whose end has not been read, the offset of the next read,
--- and whether the input has ended.
-data Supply = MkSupply Bytes Int Bool
+-- The start of a line whose end has not been read, and whether the input has ended.
+data Supply = MkSupply Bytes Bool
 
 -- `behind`, the newest first; `ahead`, the oldest first; the number of the last
 -- line that was passed; and the supply.
 data Text = MkText (List Bytes) (List Bytes) Int Supply
 
-const at_the_start : Text = MkText (Nil Bytes) (Nil Bytes) 0 (MkSupply b"" 0 False)
+const at_the_start : Text = MkText (Nil Bytes) (Nil Bytes) 0 (MkSupply b"" False)
 
 -- Makes sure that there is a line ahead, unless the input has no more.
 proc ready
@@ -824,7 +823,7 @@ proc ready
         Cons _ _ ↦ host_pure AFull (Result Bytes Text) (Ok Bytes Text text);
         Nil ↦
           match supply {
-            MkSupply _ _ ended ↦
+            MkSupply _ ended ↦
               match ended {
                 True ↦ host_pure AFull (Result Bytes Text) (Ok Bytes Text text);
                 False ↦
@@ -849,12 +848,12 @@ proc read_more
     : HostIO AFull (Turn Supply (Result Bytes Text))
     visits [FS, Console] =
   match supply {
-    MkSupply started offset _ ↦
+    MkSupply started _ ↦
       host_bind
         AFull
         InputChunk
         (Turn Supply (Result Bytes Text))
-        (source offset)
+        source
         (λobserved.
           host_pure
             AFull
@@ -872,33 +871,30 @@ proc read_more
                   (Ok
                     Bytes
                     Text
-                    (MkText behind (last_line started) passed (MkSupply b"" offset True)));
+                    (MkText behind (last_line started) passed (MkSupply b"" True)));
               InputOctets chunk ↦
-                let after : Int =
-                  add_int offset (bytes_length chunk)
-                in
-                  match finished_lines (split_lines (bytes_to_list chunk)) {
-                    MkLines lines rest ↦
-                      match lines {
-                        Nil ↦
-                          Again
-                            Supply
-                            (Result Bytes Text)
-                            (MkSupply (bytes_concat started rest) after False);
-                        Cons first more ↦
-                          Done
-                            Supply
-                            (Result Bytes Text)
-                            (Ok
-                              Bytes
-                              Text
-                              (MkText
-                                behind
-                                (Cons Bytes (bytes_concat started first) more)
-                                passed
-                                (MkSupply rest after False)))
-                      }
-                  }
+                match finished_lines (split_lines (bytes_to_list chunk)) {
+                  MkLines lines rest ↦
+                    match lines {
+                      Nil ↦
+                        Again
+                          Supply
+                          (Result Bytes Text)
+                          (MkSupply (bytes_concat started rest) False);
+                      Cons first more ↦
+                        Done
+                          Supply
+                          (Result Bytes Text)
+                          (Ok
+                            Bytes
+                            Text
+                            (MkText
+                              behind
+                              (Cons Bytes (bytes_concat started first) more)
+                              passed
+                              (MkSupply rest False)))
+                    }
+                }
             }))
   }
 
@@ -954,14 +950,13 @@ piece is still being cut is a `write error for` the piece, and one that fails at
 the end is reported like a failed close, with the name alone. 4096 octets is the
 block of the file systems tried here. GNU may use another size on another one.
 
-A writer takes which of the two it is, the offset in the piece and the octets, and
-answers with a message if it fails. The lines that `%REGEXP%` skips go to a writer
-that drops them.
+A writer takes which of the two it is and the octets, and answers with a message
+if it fails. The lines that `%REGEXP%` skips go to a writer that drops them.
 
 ```ken
 data Moment = Cutting | Closing
 
-const Writer : Type = Moment → Int → Bytes → HostIO AFull (Option Bytes)
+const Writer : Type = Moment → Bytes → HostIO AFull (Option Bytes)
 
 const block : Int = 4096
 
@@ -1024,7 +1019,7 @@ proc write_full
               AFull
               (Option Bytes)
               (Turn Out (Result Bytes Out))
-              (writer Cutting written (part waiting 0 block))
+              (writer Cutting (part waiting 0 block))
               (λfailed.
                 host_pure
                   AFull
@@ -1059,9 +1054,7 @@ proc add_all
           })
   }
 
-fn drop_octets
-      (_moment : Moment) (_offset : Int) (_octets : Bytes)
-    : HostIO AFull (Option Bytes) =
+fn drop_octets (_moment : Moment) (_octets : Bytes) : HostIO AFull (Option Bytes) =
   host_pure AFull (Option Bytes) (None Bytes)
 ```
 
@@ -1786,13 +1779,7 @@ proc next_piece
                       AFull
                       Passage
                       (Turn Run ExitCode)
-                      (make_cut
-                        source
-                        suppress
-                        pattern
-                        repetition
-                        text
-                        (λmoment offset octets. drop_octets moment offset octets))
+                      (make_cut source suppress pattern repetition text drop_octets)
                       (λpassage. after_move cap manner (with_read_error passage run) passage)
                 }
             }
@@ -2141,7 +2128,7 @@ proc open_input
     : HostIO AFull ExitCode
     visits [FS, Console] =
   match file {
-    b"-" ↦ body (λ_. readStdinChunk AFull);
+    b"-" ↦ body (readStdinChunk AFull);
     b"" ↦ complain (cannot_open file IOError.NotFound);
     _ ↦
       host_bind
@@ -2156,14 +2143,14 @@ proc open_input
           file
           ResourceOpenMode.ResourceRead
           (λopened.
-            resource_as_error AFull ExitCode (body (readFileChunk AFull opened buffer))))
+            resource_as_error AFull ExitCode (body (readNextChunk AFull opened buffer))))
         (λreleased.
           match released {
             Ok bracket ↦ input_closed (resource_bracket_end ExitCode bracket);
             Err (MkFileError _ _ cause) ↦
               match is_directory cause {
                 False ↦ complain (cannot_open file cause);
-                True ↦ body (λ_. unreadable cause)
+                True ↦ body (unreadable cause)
               }
           })
   }
@@ -2243,12 +2230,12 @@ proc write_whole
             True ↦ host_pure AFull Passage passage;
             False ↦
               match out {
-                MkOut waiting written ↦
+                MkOut waiting _ ↦
                   host_bind
                     AFull
                     (Option Bytes)
                     Passage
-                    (writer Closing written waiting)
+                    (writer Closing waiting)
                     (λfailed.
                       host_pure
                         AFull
@@ -2276,7 +2263,6 @@ proc file_writer
       (buffer : BufferHandle)
       (file : Resource ResourceKind.FsHandle)
       (moment : Moment)
-      (offset : Int)
       (octets : Bytes)
     : HostIO AFull (Option Bytes)
     visits [FS] =
@@ -2284,7 +2270,7 @@ proc file_writer
     AFull
     (Result ResourceError Unit)
     (Option Bytes)
-    (writeBytesAt AFull file offset buffer octets)
+    (writeNextBytes AFull file buffer octets)
     (λwritten.
       host_pure
         AFull
@@ -2447,11 +2433,6 @@ last:
   `Regular expression too big`. The reader stops at 255, and GNU at 32767.
 - **More than 255 digits** are refused with the limit in the message. GNU fails
   later, when it makes the first name.
-- **Only paths under the working directory.** An absolute path, a path through
-  `..` and a symbolic link that leaves that directory fail with `Capability
-  denied`, for FILE and for a piece. GNU follows them.
-- **FILE that is a pipe** fails with `read error: Illegal seek`. GNU reads it.
-  Standard input may be a pipe.
 - **A closed standard input** reads as empty. GNU fails with `read error: Bad
   file descriptor`.
 - **A pipe whose reader has gone.** The tool keeps the pieces, reports `write

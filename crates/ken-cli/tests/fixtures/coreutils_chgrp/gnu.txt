@@ -2623,3 +2623,85 @@ given mode q/shut 400
 call q/shut - 996
 call q - 996
 exit 1
+== anywhere
+$ python ../w/f
+call f - 996
+$ -v python ../w/f ../w/other
+> changed group of '../w/f' from node to python
+> group of '../w/other' retained as python
+call f - 996
+call hard - 996
+$ -R python d/../d
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -R python ../w/d
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ python o
+given link o ../w/f 60.000000000
+call f - 996
+$ -h python o
+given link o ../w/f 60.000000000
+call o - 996
+$ -RL python od
+given link od/x ../../w/d/sub 60.000000000
+call od/z - 996
+call d/sub/b - 996
+call d/sub - 996
+call od - 996
+$ -RH python o
+given link o ../w/d/sub 60.000000000
+call d/sub/b - 996
+call d/sub - 996
+$ -R python o
+given link o ../w/d 60.000000000
+call o - 996
+$ --reference=../w/other f
+call f - 996
+$ python ../w/none
+! chgrp: cannot access '../w/none': No such file or directory
+exit 1
+$ -R --preserve-root -v python d ../w
+given root
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+! chgrp: it is dangerous to operate recursively on '../w' (same as '/')
+! chgrp: use --no-preserve-root to override this failsafe
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -R --preserve-root -v python ../w/d/..
+given root
+! chgrp: it is dangerous to operate recursively on '../w/d/..' (same as '/')
+! chgrp: use --no-preserve-root to override this failsafe
+exit 1
+$ -R --preserve-root -v python ../w
+bare
+given file z x 644 60.000000000 60.000000000
+> changed group of '../w/z' from node to python
+> changed group of '../w' from node to python
+call z - 996
+call . - 996
+$ -R --preserve-root -v python .
+bare
+given file z x 644 60.000000000 60.000000000
+> changed group of './z' from node to python
+> changed group of '.' from node to python
+call z - 996
+call . - 996

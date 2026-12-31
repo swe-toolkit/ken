@@ -41,11 +41,11 @@ unknown option or a missing operand leaves every file as it was and creates none
 The files are then changed in order, and one that fails does not stop the later
 ones.
 
-`FollowWithinScope` lets the host follow a link that stays in the working
-directory, since GNU changes what a link leads to.
+The tool may change what its user may, wherever that is. `FollowWithinScope`
+lets the host follow links, since GNU changes what a link leads to.
 
 ```ken
-program capabilities FS AFull FollowWithinScope, RootExecution Allow
+program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -940,8 +940,7 @@ proc open_file (change : Change) (name : Bytes) : HostIO AFull (Option Bytes) vi
             AFull
             (Option Bytes)
             (match done {
-              Err failure ↦
-                not_opened existing_only name (opening_error existing_only (cause_of failure));
+              Err failure ↦ not_opened existing_only name (cause_of failure);
               Ok bracket ↦
                 match bracket_end (Option Bytes) bracket {
                   MkEnd problem unclosed ↦
@@ -951,15 +950,6 @@ proc open_file (change : Change) (name : Bytes) : HostIO AFull (Option Bytes) vi
                     }
                 }
             }))
-  }
-
--- The host has no name to open for the working directory itself and answers
--- `InvalidInput`. Without `-c` the look has refused it before, and that error has
--- another cause.
-fn opening_error (existing_only : Bool) (cause : IOError) : IOError =
-  match bool_and existing_only (has_errno 22 cause) {
-    True ↦ IOError.IsDirectory;
-    False ↦ cause
   }
 
 fn open_mode (existing_only : Bool) : ResourceOpenMode =
@@ -1272,8 +1262,6 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 
 - **`-o` and long options** are refused as unknown ones are, `--help` and
   `--version` included.
-- **Only paths under the working directory.** An absolute path, a path through `..`
-  and a link that leads out of that directory fail with `Capability denied`.
 - **A directory as RFILE** fails with `cannot get the size of 'd': Invalid argument`.
   GNU says that on tmpfs. On ext4 it goes on with a length of 2^63 - 1.
 - **A named pipe as RFILE** fails with `cannot get the size of 'p': Illegal seek`.
@@ -1292,11 +1280,11 @@ otherwise.
 - **An open that creates cannot be told not to wait.** Without `-c` the tool has to
   look at a FILE first, to refuse a pipe that nobody reads. GNU opens it without
   waiting and gets an error, as the tool does with `-c`.
-- **The tool builds natively.** `ken native-build` took 42 s of processor time. The
+- **The tool builds natively.** `ken native-build` took 25 s of processor time. The
   program equals `ken run` in exit status and output, and in the files it leaves,
-  for 8 command lines: a size, a change of size, a new FILE, `-c`, `-r`, a size that
-  is no number, a directory and no operand. The rows of this tool's test run it
-  under `ken run` only.
+  for 11 command lines: a size, a change of size, a new FILE, `-c`, `-r`, a size that
+  is no number, a directory, no operand, an absolute path, one with `..` and a link.
+  The rows of this tool's test run it under `ken run` only.
 - **A `match` in a proof does not refine a hypothesis bound before it.** So
   `checked_length_in_range` takes its hypotheses after the `match`, in its result.
 - **Copied code.** The option loop follows `examples/shuf`. No catalog package holds
