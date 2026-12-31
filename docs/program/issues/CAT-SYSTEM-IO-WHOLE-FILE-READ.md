@@ -1,7 +1,7 @@
 ---
 id: CAT-SYSTEM-IO-WHOLE-FILE-READ
 title: "Eleven coreutils examples hand-write the same hundred-line bracketed whole-file read, and twenty-three hand-write the same stderr-line-then-exit `complain`. Deliver both once in the catalog and move two witness tools onto them"
-status: ready
+status: closed
 owner: foundation
 size: M
 tier: T2
@@ -11,6 +11,11 @@ blocks: []
 github: null
 origin: "Operator 2026-12-06: Foundation components with Ergo reuse findings; 2026-12-11: verified coreutils. Steward measured on main f6a57456b 2026-12-20: read_chunk in 11 examples, read_whole in 9, proc complain in 23 (wc and tac copies byte-identical). Foundation runway after CAT-DATA-BINARY-BASE64. Steward-framed 2026-12-20."
 ---
+
+**Closed 2026-12-31, overtaken.** `foldFile` in `Capability.System.IO` and
+`Capability.Process.Report` do its two jobs. What is still missing in the second
+is in `CAT-PROCESS-REPORT-FOR-EVERY-TOOL`. The exit code 3 that this
+frame asks for is not GNU's.
 
 # One whole-file read for the coreutils tools
 

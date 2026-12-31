@@ -2,7 +2,7 @@
 id: LANG-NATIVE-DEPENDENT-MOTIVE-ERASED-PREMISE
 title: "native-build refuses a match whose result type carries an equation or proof about its index (E0075 unsupported_dependent_motive), so a function that recurses on an indexed value under a premise does not build. ken run accepts it"
 status: ready
-owner: foundation
+owner: runtime
 size: M
 tier: T1
 gate: architect

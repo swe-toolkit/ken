@@ -1,13 +1,13 @@
 ---
 id: APP-COREUTILS-ONE-OPTION-READER
-title: "35 coreutils read their options with code of their own. They move to the catalog's reader, in batches, and answer as before"
+title: "46 coreutils read their options with code of their own. They move to the catalog's reader, in batches, and answer as before"
 status: ready
 owner: ergo
 size: L
 tier: T2
 gate: architect
-depends_on: [CAT-COMMAND-LINE-DESCRIBED-OPTIONS]
-blocks: []
+depends_on: [CAT-COMMAND-LINE-DESCRIBED-OPTIONS, CAT-PROCESS-REPORT-FOR-EVERY-TOOL, CAT-DATA-TEXT-COUNT-TEXT]
+blocks: [APP-COREUTILS-FILE-KIND-FROM-ONE-PLACE, APP-COREUTILS-PIECES-THAT-BELONG-IN-THE-CATALOG]
 github: null
 origin: "Operator 2026-12-31: \"yes, schedule it ahead of the next parity tool\". Steward-framed the same day. L3b."
 ---
@@ -17,8 +17,8 @@ origin: "Operator 2026-12-31: \"yes, schedule it ahead of the next parity tool\"
 ## Objective
 
 No page in `examples/` has its own code for `--`, shared letters, shortened long
-names or the messages for wrong options. Each tool describes its options and
-keeps its answers.
+names or the messages for wrong options, nor for its messages, its exit code or
+a number with a unit. Each tool describes its options and keeps its answers.
 
 ## Fixed inputs
 
@@ -29,6 +29,13 @@ keeps its answers.
   `ln`, `mkdir`, `mktemp`, `mv`, `nproc`, `pr`, `printenv`, `pwd`, `readlink`,
   `realpath`, `rm`, `rmdir`, `shuf`, `sleep`, `sort`, `split`, `stat`, `tail`,
   `timeout`, `touch`, `tr`, `truncate`, `uname`, `uniq`, `wc`, `yes`.
+- **Eleven more read options themselves** and were missed by that search:
+  `base32`, `base64`, `date`, `du`, `env`, `expand`, `numfmt`, `seq`,
+  `sha256sum`, `tee`, `unexpand`. So 46 tools.
+- **The same lines hold more than options:** the messages, the lost output and
+  the exit code (`CAT-PROCESS-REPORT-FOR-EVERY-TOOL`, 21 pages) and the numbers
+  with units (`CAT-DATA-TEXT-COUNT-TEXT`, 13 pages). A page is opened once and
+  takes all three.
 - **Tools with a grammar of their own** keep it for that part: `dd` (`if=FILE`),
   `chmod` (`-w` as a mode), `head`, `tail` and `split` (`-5`), `sort` (`+1`),
   `uniq` (`-1`, `+1`).
@@ -54,4 +61,6 @@ take the description when their page is touched.
 
 - A row can only be kept with a special case for one tool inside the reader.
 
-Checks: 6 fired: 35 names, counted from the search; `cat` is the 36th.
+Checks: 6 fired: 35 names from the first search, 11 more from the review of
+2026-12-31 (`/workspaces/ken/tmp/stw-reuse-review/REPORT.md`); `cat` comes
+before them.
