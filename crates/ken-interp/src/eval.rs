@@ -46,8 +46,8 @@ mod stack_tests;
 mod stuck_match_tests;
 mod value;
 
-use ken_host::{OpenRequest as HostOpenRequest, PathComponent, RemoveKind, RootedHandle};
 pub use deferred::Deferred;
+use ken_host::{OpenRequest as HostOpenRequest, PathComponent, RemoveKind, RootedHandle};
 pub use value::{Fields, PairPart};
 
 pub const INTERPRETER_TARGET_ABI_MANIFEST_HASH: [u8; 32] = ken_host::TARGET_ABI_MANIFEST_HASH;

@@ -148,9 +148,7 @@ pub(super) fn holds_unshared_spine(value: &EvalVal) -> bool {
         EvalVal::Ctor { args, .. }
         | EvalVal::StuckPrim { args, .. }
         | EvalVal::StuckMatch { parts: args, .. } => Rc::strong_count(&args.0) == 1,
-        EvalVal::Pair { fst, snd } => [fst, snd]
-            .iter()
-            .any(|part| Rc::strong_count(&part.0) == 1),
+        EvalVal::Pair { fst, snd } => [fst, snd].iter().any(|part| Rc::strong_count(&part.0) == 1),
         EvalVal::Deferred(deferred) => deferred.is_unshared(),
         _ => false,
     }

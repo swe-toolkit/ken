@@ -92,18 +92,22 @@ impl Program {
         let [interpreted, native] = [self.interpreted(arguments), self.native(arguments)];
         // A program that uses up its time has no status.
         let codes = [&interpreted, &native].map(|output| output.status.code());
+        let said = [&interpreted, &native].map(|output| String::from_utf8_lossy(&output.stderr));
+        // A native fault ends with 1, as an answer of 1 does.
+        let trapped = said[1].contains("ken native trap");
         match expected {
-            Some(status) => assert_eq!(codes, [Some(status); 2], "{name}, {arguments:?}"),
+            Some(status) => {
+                assert_eq!(codes, [Some(status); 2], "{name}, {arguments:?}");
+                assert!(!trapped, "{name}, {arguments:?}: {}", said[1]);
+            }
             None => {
                 assert_eq!(
                     codes,
                     [Some(101), Some(1)],
                     "{name}, {arguments:?}: a fault"
                 );
-                let said = [&interpreted, &native]
-                    .map(|output| String::from_utf8_lossy(&output.stderr).into_owned());
                 assert!(said[0].contains("zero divisor"), "{name}: {}", said[0]);
-                assert!(said[1].contains("ken native trap"), "{name}: {}", said[1]);
+                assert!(trapped, "{name}: {}", said[1]);
             }
         }
     }

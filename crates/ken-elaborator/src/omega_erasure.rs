@@ -2164,7 +2164,8 @@ impl StrictHead<'_> {
             domains.push((**domain).clone());
             body = inner;
         }
-        // All evidence here is written out, so a match on it is reduced next.
+        // All evidence here is written out, so a match on it is reduced next. A match on
+        // a child's data can stay; what is written into its arms is a whole term.
         let written_out: Levels = results.iter().map(|result| depth + result).collect();
         for result in results.iter().rev() {
             let index = binders - 1 - result;
