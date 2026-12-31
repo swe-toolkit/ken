@@ -111,6 +111,8 @@ fn performed_by(operation: HostOpV1) -> Program {
         | HostOpV1::FsHandleMetadata
         | HostOpV1::FsReadAt
         | HostOpV1::FsWriteAt
+        | HostOpV1::FsReadNext
+        | HostOpV1::FsWriteNext
         | HostOpV1::FsSetLength
         | HostOpV1::FsSync
         | HostOpV1::FsOpenDirectory

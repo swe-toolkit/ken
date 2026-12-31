@@ -2534,3 +2534,92 @@ given fails 1
 ! chgrp: changing group of 'f': Operation not permitted
 refused f - 999 1
 exit 1
+== links that cannot be followed
+$ -RLh 996 q
+given dir q 755 60.000000000 60.000000000
+given dir shut 755 60.000000000 60.000000000
+given link q/loop loop 60.000000000
+given link q/l ../shut/z 60.000000000
+given mode shut 0
+! chgrp: cannot access 'q/l': Permission denied
+! chgrp: cannot access 'q/loop': Too many levels of symbolic links
+call q - 996
+exit 1
+$ -RPh 996 q
+given dir q 755 60.000000000 60.000000000
+given dir shut 755 60.000000000 60.000000000
+given link q/loop loop 60.000000000
+given link q/l ../shut/z 60.000000000
+given mode shut 0
+call q/l - 996
+call q/loop - 996
+call q - 996
+$ -RHh 996 q
+given dir q 755 60.000000000 60.000000000
+given dir shut 755 60.000000000 60.000000000
+given link q/loop loop 60.000000000
+given link q/l ../shut/z 60.000000000
+given mode shut 0
+call q/l - 996
+call q/loop - 996
+call q - 996
+$ -RL 996 q
+given dir q 755 60.000000000 60.000000000
+given dir shut 755 60.000000000 60.000000000
+given link q/loop loop 60.000000000
+given link q/l ../shut/z 60.000000000
+given mode shut 0
+! chgrp: cannot access 'q/l': Permission denied
+! chgrp: cannot access 'q/loop': Too many levels of symbolic links
+call q - 996
+exit 1
+$ -RP 996 q
+given dir q 755 60.000000000 60.000000000
+given dir shut 755 60.000000000 60.000000000
+given link q/loop loop 60.000000000
+given link q/l ../shut/z 60.000000000
+given mode shut 0
+call q/l - 996
+call q/loop - 996
+call q - 996
+$ -RH 996 q
+given dir q 755 60.000000000 60.000000000
+given dir shut 755 60.000000000 60.000000000
+given link q/loop loop 60.000000000
+given link q/l ../shut/z 60.000000000
+given mode shut 0
+! chgrp: cannot dereference 'q/l': Permission denied
+! chgrp: cannot dereference 'q/loop': Too many levels of symbolic links
+call q - 996
+exit 1
+$ -RLhv 996 q
+given dir q 755 60.000000000 60.000000000
+given dir shut 755 60.000000000 60.000000000
+given link q/loop loop 60.000000000
+given link q/l ../shut/z 60.000000000
+given mode shut 0
+> failed to change group of 'q/l' to 996
+> failed to change group of 'q/loop' to 996
+> changed group of 'q' from node to 996
+! chgrp: cannot access 'q/l': Permission denied
+! chgrp: cannot access 'q/loop': Too many levels of symbolic links
+call q - 996
+exit 1
+$ -RLh 996 q
+given dir q 755 60.000000000 60.000000000
+given file q/a x 644 60.000000000 60.000000000
+given link q/n nowhere 60.000000000
+call q/n - 996
+call q/a - 996
+call q - 996
+$ -RLh 996 q
+given dir q 755 60.000000000 60.000000000
+given dir q/shut 755 60.000000000 60.000000000
+given file q/shut/a x 644 60.000000000 60.000000000
+given link q/shut/k a 60.000000000
+given mode q/shut 400
+! chgrp: cannot access 'q/shut/k': Permission denied
+! chgrp: changing group of 'q/shut/a': Permission denied
+call q/shut - 996
+call q - 996
+exit 1

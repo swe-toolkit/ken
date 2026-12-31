@@ -422,6 +422,28 @@ fn both (divisor : Int) : {pair} = (div_int (6 : Int) divisor, (3 : Int))
     }
 }
 
+/// LANG-NATIVE-PAIR-BEHIND-A-LET AC-3: a recursive function gets a record whose number has
+/// a name in front of it, because the record reads it more than once. The division is in the
+/// field that nobody reads, or in the number itself, and it runs before the write or after it.
+#[test]
+fn a_record_behind_a_let_faults_where_it_is_made() {
+    let helpers = "record Made { low : Int, high : Int, unread : Int }
+fn go (m : Made) (n : Nat) (acc : Int) : Int =
+  match n { Zero ↦ add_int acc m.low; Suc k ↦ go m k (add_int acc m.high) }
+fn by (n : Int) : Made = { low = mul_int n 3, high = add_int n 4, unread = div_int 6 n }
+";
+    for (number, status) in [("(mul_int d 1)", 18), ("(div_int 6 d)", 23)] {
+        let value = format!("(go (by {number}) (Suc (Suc Zero)) 0)");
+        let source = program(Place::Procedure, helpers, &format!("after (leave {value})"));
+        assert_faults_after("", &source, "x", status);
+        let later = format!(
+            "host_bind APartial (Result IOError Unit) ExitCode (put \"x\") (λ_. leave {value})"
+        );
+        let source = program(Place::Procedure, helpers, &later);
+        assert_faults_after("x", &source, "x", status);
+    }
+}
+
 #[test]
 fn a_function_value_faults_only_when_it_is_called() {
     let source = program(

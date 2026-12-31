@@ -260,13 +260,12 @@ impl<'e> Admission<'e> {
     }
 
     /// The first line of the table in section 4.1 that fits, before each step of
-    /// unfolding: a class is a pair one step later, but it is stored under names of
-    /// its own. The outermost `parameters` variables are those of the family whose
-    /// field has this type.
+    /// unfolding: a class is a pair one step later, but the table refuses a class. The
+    /// outermost `parameters` variables are those of the family whose field has this type.
     fn shape(&mut self, context: &Context, parameters: usize, ty: &Term) -> Admitted {
         let mut ty = ty.clone();
-        // Whether only bare names were unfolded. The native build finds a pair behind
-        // no other name: an applied one may be a class.
+        // Whether only bare names were unfolded: section 4.1 refuses a pair behind a
+        // name with arguments.
         let mut bare = true;
         loop {
             let (head, arguments) = peel_app(&ty);

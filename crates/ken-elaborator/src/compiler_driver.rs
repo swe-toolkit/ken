@@ -39,6 +39,7 @@ mod delegated_tests;
 mod library_classes;
 mod library_effects;
 mod library_import;
+mod library_instances;
 mod library_modules;
 mod library_types;
 #[cfg(test)]
@@ -51,13 +52,15 @@ mod native_library;
 #[cfg(test)]
 mod px10_plan_census_tests;
 use bracket_regions::collect_normalized_bracket_regions;
+use library_import::{import_libraries, ImportingProgram};
 use constructor_digests::constructor_digests;
 pub use bracket_regions::NormalizedBracketRegion;
 pub use library_classes::{DeclaredClass, DeclaredInstance, InstanceHead};
 pub use library_effects::{DeclaredEffects, DeclaredFact, Premises};
 pub use library_import::{
-    import_libraries, ImportedLibraries, ImportingProgram, LibraryImport, LibraryImportCheck,
+    Companions, ImportedLibraries, LibraryImport, LibraryImportCheck,
 };
+pub use library_instances::MissingInstance;
 pub use native_library::{
     build_native_library, CheckedLibraryExport, MissingIntroduction, NativeLibraryBuildOutput,
     NativeLibraryCompanion, NativeLibraryExport, UnnamedReason, UnnamedType,
@@ -3002,9 +3005,12 @@ fn require_native_package_name(package_name: &str) -> Result<(), NativeProgramBu
 /// constructs it from source text; a fixture caller supplies kernel-checked
 /// declarations with compiler-internal identities.
 /// It carries no plan, marker, seed, or independently authored admission.
+///
+/// `E` is how it has the environment that it was elaborated in: owned, borrowed, or
+/// not at all.
 #[doc(hidden)]
-pub struct ElaboratedNativeProgramV1 {
-    env: ElabEnv,
+pub struct ElaboratedNativeProgramV1<E = ElabEnv> {
+    env: E,
     sources: Vec<CompilerSource>,
     declarations: Vec<ElabResult>,
     examples: Vec<ElabResult>,
@@ -3039,49 +3045,114 @@ impl ElaboratedNativeProgramV1 {
             libraries: ImportedLibraries::default(),
         }
     }
+}
 
-    /// Retain the already-loaded entry's own results, excluding dependencies
-    /// and document fences; source text is not elaborated a second time.
-    pub fn from_loaded_unit(
-        env: ElabEnv,
-        source: CompilerSource,
-        entry: &str,
-    ) -> Result<Self, NativeProgramBuildError> {
-        let declarations = env
-            .module_state
-            .root_results_for_report(entry)
-            .ok_or(NativeProgramBuildError::Admission(
-                ProgramAdmissionError::MissingMain,
-            ))?
-            .to_vec();
-        Ok(Self {
-            env,
-            sources: vec![source],
+impl ElaboratedNativeProgramV1<()> {
+    /// `env` is the environment that this was elaborated in.
+    fn within<E>(self, env: E) -> ElaboratedNativeProgramV1<E> {
+        let Self {
+            env: (),
+            sources,
             declarations,
+            examples,
+            example_ids,
+            selection,
+            libraries,
+        } = self;
+        ElaboratedNativeProgramV1 {
+            env,
+            sources,
+            declarations,
+            examples,
+            example_ids,
+            selection,
+            libraries,
+        }
+    }
+}
+
+/// The source of a program or a library, as a file on the disk gives it.
+#[derive(Clone, Debug)]
+pub enum NativeSourceV1 {
+    /// A file that is no module of a catalog.
+    Isolated(CompilerSource),
+    /// The module `entry` of the catalog `root`. The text of `source` is its own.
+    Unit {
+        source: CompilerSource,
+        root: std::path::PathBuf,
+        entry: String,
+    },
+}
+
+impl NativeSourceV1 {
+    /// Elaborate it in `env`, which holds the prelude, after the libraries that it calls.
+    fn elaborate_in(
+        &self,
+        env: &mut ElabEnv,
+        companions: &Companions,
+    ) -> Result<ElaboratedNativeProgramV1<()>, NativeProgramBuildError> {
+        let (source, root, entry) = match self {
+            Self::Isolated(source) => {
+                return elaborate_sources_in(env, vec![source.clone()], companions)
+            }
+            Self::Unit {
+                source,
+                root,
+                entry,
+            } => (source, root, entry),
+        };
+        let roots = [root.clone()];
+        let program = ImportingProgram {
+            roots: &roots,
+            program: crate::modules::Program::Unit(entry),
+        };
+        let libraries = import_libraries(env, companions, &[program])?;
+        let elaborated = env.elaborate_module_from_roots_v1(&roots, entry);
+        elaborated.map_err(|error| libraries.explain(env, error))?;
+        // The entry's own results, without those of its dependencies and fences.
+        let declarations = env.module_state.root_results_for_report(entry);
+        let declarations = declarations.ok_or(NativeProgramBuildError::Admission(
+            ProgramAdmissionError::MissingMain,
+        ))?;
+        Ok(ElaboratedNativeProgramV1 {
+            env: (),
+            sources: vec![source.clone()],
+            declarations: declarations.to_vec(),
             examples: Vec::new(),
             example_ids: BTreeSet::new(),
-            selection: NativeMainSelection::LoadedUnit(entry.to_string()),
-            libraries: ImportedLibraries::default(),
+            selection: NativeMainSelection::LoadedUnit(entry.clone()),
+            libraries,
         })
     }
 
-    /// `libraries` were imported into the environment before the program was
-    /// elaborated in it.
-    pub fn with_libraries(self, libraries: ImportedLibraries) -> Self {
-        Self { libraries, ..self }
+    /// Elaborate it in an environment of its own, everything from source.
+    pub fn elaborate(
+        &self,
+        companions: &Companions,
+    ) -> Result<ElaboratedNativeProgramV1, NativeProgramBuildError> {
+        let mut env = ElabEnv::new()
+            .map_err(CompilerDriverError::Elaboration)
+            .map_err(NativeProgramBuildError::Driver)?;
+        let elaborated = self.elaborate_in(&mut env, companions)?;
+        Ok(elaborated.within(env))
+    }
+
+    /// Elaborate the program in `env` and prepare its native build. Nothing after this
+    /// asks the environment anything.
+    pub fn prepare_in(
+        &self,
+        package_name: &str,
+        env: &mut ElabEnv,
+        companions: &Companions,
+        report: bool,
+    ) -> Result<NativeProgramPreparationV1, NativeProgramBuildError> {
+        let elaborated = self.elaborate_in(env, companions)?;
+        prepare_native_program_from_elaborated(package_name, elaborated.within(&*env), report)
     }
 }
 
 fn elaborate_native_program_sources(
     sources: Vec<CompilerSource>,
-) -> Result<ElaboratedNativeProgramV1, NativeProgramBuildError> {
-    elaborate_native_program_with_libraries(sources, &[])
-}
-
-/// Elaborate the sources of a program after the libraries that it calls.
-pub fn elaborate_native_program_with_libraries(
-    sources: Vec<CompilerSource>,
-    imports: &[LibraryImport],
 ) -> Result<ElaboratedNativeProgramV1, NativeProgramBuildError> {
     if sources.is_empty() {
         return Err(NativeProgramBuildError::Driver(
@@ -3091,6 +3162,16 @@ pub fn elaborate_native_program_with_libraries(
     let mut env = ElabEnv::new()
         .map_err(CompilerDriverError::Elaboration)
         .map_err(NativeProgramBuildError::Driver)?;
+    let elaborated = elaborate_sources_in(&mut env, sources, &Companions::default())?;
+    Ok(elaborated.within(env))
+}
+
+/// Elaborate the sources of a program in `env` after the libraries that it calls.
+fn elaborate_sources_in(
+    env: &mut ElabEnv,
+    sources: Vec<CompilerSource>,
+    companions: &Companions,
+) -> Result<ElaboratedNativeProgramV1<()>, NativeProgramBuildError> {
     let programs = sources.iter().map(|source| ImportingProgram {
         roots: &source.roots,
         program: crate::modules::Program::Isolated {
@@ -3098,7 +3179,7 @@ pub fn elaborate_native_program_with_libraries(
             literate: source.name.ends_with(".ken.md"),
         },
     });
-    let libraries = import_libraries(&mut env, imports, &programs.collect::<Vec<_>>())?;
+    let libraries = import_libraries(env, companions, &programs.collect::<Vec<_>>())?;
     let mut declarations = Vec::new();
     let mut examples = Vec::new();
     let mut example_ids = BTreeSet::new();
@@ -3109,11 +3190,11 @@ pub fn elaborate_native_program_with_libraries(
             &source.text,
             source.name.ends_with(".ken.md"),
         )
-        .map_err(|error| libraries.explain(&env, error))?;
+        .map_err(|error| libraries.explain(env, error))?;
         let (source_declarations, source_examples, source_example_ids) =
-            elaborate_package_source(&mut env, source, &mut headed_source).map_err(
+            elaborate_package_source(env, source, &mut headed_source).map_err(
                 |error| match error {
-                    CompilerDriverError::Elaboration(error) => libraries.explain(&env, error),
+                    CompilerDriverError::Elaboration(error) => libraries.explain(env, error),
                     error => NativeProgramBuildError::Driver(error),
                 },
             )?;
@@ -3122,7 +3203,7 @@ pub fn elaborate_native_program_with_libraries(
         example_ids.extend(source_example_ids);
     }
     Ok(ElaboratedNativeProgramV1 {
-        env,
+        env: (),
         sources,
         declarations,
         examples,
@@ -3157,16 +3238,6 @@ pub fn prepare_native_program_from_elaborated_v1(
     prepare_native_program_from_elaborated(package_name, elaborated, false)
 }
 
-/// Continue native preparation from one already-loaded catalog entry, with
-/// the ordinary optional resolution report at the existing write point.
-pub fn prepare_native_program_from_loaded_unit_v1(
-    package_name: &str,
-    elaborated: ElaboratedNativeProgramV1,
-    report: bool,
-) -> Result<NativeProgramPreparationV1, NativeProgramBuildError> {
-    prepare_native_program_from_elaborated(package_name, elaborated, report)
-}
-
 /// Select the transparent, acyclic sort-valued declarations whose stuck
 /// applications may stay folded during native executable-body normalization.
 fn native_body_type_level_folds(env: &GlobalEnv) -> BTreeSet<GlobalId> {
@@ -3187,9 +3258,9 @@ fn native_body_type_level_folds(env: &GlobalEnv) -> BTreeSet<GlobalId> {
         .collect()
 }
 
-fn prepare_native_program_from_elaborated(
+fn prepare_native_program_from_elaborated<E: std::borrow::Borrow<ElabEnv>>(
     package_name: &str,
-    elaborated: ElaboratedNativeProgramV1,
+    elaborated: ElaboratedNativeProgramV1<E>,
     report: bool,
 ) -> Result<NativeProgramPreparationV1, NativeProgramBuildError> {
     let ElaboratedNativeProgramV1 {
@@ -3201,6 +3272,7 @@ fn prepare_native_program_from_elaborated(
         selection,
         libraries,
     } = elaborated;
+    let env: &ElabEnv = env.borrow();
     let manifest = CompilerManifest::new(package_name, Vec::new());
     require_native_package_name(package_name)?;
     let mut admitted_ids = declarations
@@ -3215,18 +3287,18 @@ fn prepare_native_program_from_elaborated(
     let obligations = PackageObligations::of(&declarations, &examples);
     let mut results = declarations;
     results.extend(examples);
-    let open_obligation_reports = crate::render_open_obligations_of_run(&env, &results);
+    let open_obligation_reports = crate::render_open_obligations_of_run(env, &results);
     let selected = match &selection {
         NativeMainSelection::Isolated => crate::program_admission::MainSelection::Isolated,
         NativeMainSelection::LoadedUnit(entry) => {
             crate::program_admission::MainSelection::LoadedUnit(entry)
         }
     };
-    let checked = crate::program_admission::admit_selected_main(&env, selected)
+    let checked = crate::program_admission::admit_selected_main(env, selected)
         .map_err(NativeProgramBuildError::Admission)?;
     let resolution_report = if report {
         Some(
-            crate::resolution_report::resolution_report(&env, &root_results, "native-build", None)
+            crate::resolution_report::resolution_report(env, &root_results, "native-build", None)
                 .map_err(CompilerDriverError::Elaboration)
                 .map_err(NativeProgramBuildError::Driver)?,
         )
@@ -3237,10 +3309,10 @@ fn prepare_native_program_from_elaborated(
     // empty effect row is still a HostIO computation (`Ret`), so it must use
     // the same finite checked-host producer boundary as effectful programs.
     let main_has_host_effect = true;
-    let (mut symbols, mut symbol_table) = stable_symbols_for_env(package_name, &env, true)
+    let (mut symbols, mut symbol_table) = stable_symbols_for_env(package_name, env, true)
         .map_err(NativeProgramBuildError::Driver)?;
     let constructor_digests =
-        constructor_digests(&package_identity(package_name), &env, &symbols, &libraries)
+        constructor_digests(&package_identity(package_name), env, &symbols, &libraries)
             .map_err(NativeProgramBuildError::Driver)?;
     libraries.name(&mut symbols, &mut symbol_table);
     let plan =
@@ -3267,7 +3339,7 @@ fn prepare_native_program_from_elaborated(
     let mut package = emit_package_with_libraries(
         &manifest,
         &sources,
-        &env,
+        env,
         &admitted_ids,
         &obligations,
         &example_ids,
@@ -3302,7 +3374,7 @@ fn prepare_native_program_from_elaborated(
         body_views: normalized_body_view_selection,
     } = normalize_native_closure(
         &manifest,
-        &env,
+        env,
         &package,
         &symbols,
         &symbol_table,
@@ -3754,6 +3826,11 @@ fn normalize_native_closure(
     // takes the environment to stay as it is.
     let mut finished = Vec::new();
     let mut checked = std::borrow::Cow::Borrowed(&env.env);
+    // Each definition by its symbol, with the one that it is a form of, its signature and
+    // the body to normalize.
+    let mut forms = Vec::new();
+    let mut taken_apart = BTreeMap::new();
+    let mut with_parts = Vec::new();
     for symbol in &executable_declarations {
         let id = symbols
             .iter()
@@ -3781,7 +3858,32 @@ fn normalize_native_closure(
             ));
         };
         let body = root.body_of(*id, body);
-        work.enter_definition(*id);
+        let checked_as = (*id, level_params.clone(), ty.clone());
+        forms.push((symbol.clone(), *id, checked_as, std::borrow::Cow::Borrowed(body)));
+        // Another object calls the root under its own signature.
+        if *id == root.id || !level_params.is_empty() || !env.env.is_recursive_transparent(*id) {
+            continue;
+        }
+        let second = crate::omega_erasure::take_apart(&mut checked, *id, ty, body);
+        debug_assert!(
+            second.is_ok(),
+            "{symbol} has no second form: {:?}",
+            second.as_ref().err()
+        );
+        // Without one its calls stay as they are.
+        if let Ok(Some((second, body))) = second {
+            // No name in a source holds a space.
+            let mut components = symbol.components.clone();
+            components.push("with parts".to_string());
+            let made = StableSymbol::new(SymbolNamespace::Declaration, components);
+            let checked_as = (second.id, Vec::new(), second.ty.clone());
+            forms.push((made.clone(), *id, checked_as, std::borrow::Cow::Owned(body)));
+            with_parts.push((symbol.clone(), made));
+            taken_apart.insert(*id, second);
+        }
+    }
+    for (symbol, form_of, checked_as, body) in &forms {
+        work.enter_definition(*form_of);
         let mut normalize = |work: &crate::omega_erasure::KeptWork| {
             let mut normalize = |body: &Term| {
                 crate::omega_erasure::normalize_runtime_body(
@@ -3827,8 +3929,7 @@ fn normalize_native_closure(
         } else {
             (bound, Vec::new())
         };
-        let checked_as = (*id, level_params.clone(), ty.clone());
-        finished.push((symbol.clone(), checked_as, normalized_body));
+        finished.push((symbol.clone(), checked_as.clone(), normalized_body));
         for (at, definition) in defined.into_iter().enumerate() {
             // No name in a source holds a space.
             let mut components = symbol.components.clone();
@@ -3836,6 +3937,12 @@ fn normalize_native_closure(
             let made = StableSymbol::new(SymbolNamespace::Declaration, components);
             let checked_as = (definition.id, Vec::new(), definition.ty);
             finished.push((made, checked_as, definition.body));
+        }
+    }
+    // Every body is a normal form now, so an argument shows whether it is a pair.
+    if !taken_apart.is_empty() {
+        for (_, _, body) in &mut finished {
+            *body = crate::omega_erasure::pass_parts(body, &taken_apart);
         }
     }
     let mut names = (symbols.clone(), symbol_table.clone());
@@ -3853,9 +3960,22 @@ fn normalize_native_closure(
     }
     let (symbols, symbol_table) = (&names.0, &names.1);
     barriers.extend(made.iter().map(|(id, _)| *id));
-    let made: Vec<_> = made.into_iter().map(|(_, symbol)| symbol).collect();
     let semantic = &mut normalized.artifact.semantic;
-    add_kept_function_metadata(&manifest.package_name, "MadeFunction", &made, semantic);
+    // The second form of a function recurs with it, and no other made one recurs.
+    for (symbol, second) in &with_parts {
+        for group in semantic.recursion_metadata.values_mut() {
+            if group.group_members.contains(symbol) {
+                group.group_members.push(second.clone());
+            }
+        }
+    }
+    let made: Vec<_> = made.into_iter().map(|(_, symbol)| symbol).collect();
+    let alone: Vec<_> = made
+        .iter()
+        .filter(|symbol| !with_parts.iter().any(|(_, second)| second == *symbol))
+        .cloned()
+        .collect();
+    add_kept_function_metadata(&manifest.package_name, "MadeFunction", &alone, semantic);
     executable_declarations.extend(made.iter().cloned());
     closure.reachable_declarations = executable_declarations.clone();
     closure.report.reachable_declarations = executable_declarations.clone();
@@ -5498,6 +5618,14 @@ fn checked_host_operation_pairs(
         (
             prelude.private_fs_write_at_id,
             ken_host::HostOpV1::FsWriteAt,
+        ),
+        (
+            prelude.private_fs_read_next_id,
+            ken_host::HostOpV1::FsReadNext,
+        ),
+        (
+            prelude.private_fs_write_next_id,
+            ken_host::HostOpV1::FsWriteNext,
         ),
         (
             prelude.private_buffer_freeze_id,

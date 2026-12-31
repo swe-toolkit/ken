@@ -6999,6 +6999,8 @@ pub struct FSIds {
     pub private_buffer_allocate_id: GlobalId,
     pub private_fs_read_at_id: GlobalId,
     pub private_fs_write_at_id: GlobalId,
+    pub private_fs_read_next_id: GlobalId,
+    pub private_fs_write_next_id: GlobalId,
     pub private_buffer_freeze_id: GlobalId,
     pub private_buffer_thaw_id: GlobalId,
     pub private_mapping_allocate_id: GlobalId,
@@ -7156,6 +7158,8 @@ impl FSIds {
             private_buffer_allocate_id: prelude.private_buffer_allocate_id,
             private_fs_read_at_id: prelude.private_fs_read_at_id,
             private_fs_write_at_id: prelude.private_fs_write_at_id,
+            private_fs_read_next_id: prelude.private_fs_read_next_id,
+            private_fs_write_next_id: prelude.private_fs_write_next_id,
             private_buffer_freeze_id: prelude.private_buffer_freeze_id,
             private_buffer_thaw_id: prelude.private_buffer_thaw_id,
             private_mapping_allocate_id: prelude.private_mapping_allocate_id,
@@ -9057,6 +9061,30 @@ fn fs_dispatch<H: HostHandler>(
             },
             fs.op_write_file_id,
         )
+    } else if op_id == fs.private_fs_read_next_id || op_id == fs.private_fs_write_next_id {
+        let buffer_start =
+            narrow_host_u64(args.get(3)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
+        let length =
+            narrow_host_u64(args.get(4)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
+        if op_id == fs.private_fs_read_next_id {
+            (
+                ken_host::HostOpV1::FsReadNext,
+                ken_host::CanonicalRequestV1::FsReadNext {
+                    buffer_start,
+                    length,
+                },
+                fs.op_read_file_id,
+            )
+        } else {
+            (
+                ken_host::HostOpV1::FsWriteNext,
+                ken_host::CanonicalRequestV1::FsWriteNext {
+                    buffer_start,
+                    length,
+                },
+                fs.op_write_file_id,
+            )
+        }
     } else if op_id == fs.private_buffer_thaw_id {
         let start = match narrow_host_u64(args.get(2)?, ken_host::ResourceErrorV1::InvalidBounds) {
             Ok(start) => start,
@@ -9596,6 +9624,8 @@ fn fs_dispatch<H: HostHandler>(
             | ken_host::HostOpV1::BufferAllocate
             | ken_host::HostOpV1::FsReadAt
             | ken_host::HostOpV1::FsWriteAt
+            | ken_host::HostOpV1::FsReadNext
+            | ken_host::HostOpV1::FsWriteNext
             | ken_host::HostOpV1::BufferFreeze
             | ken_host::HostOpV1::BufferThaw
             | ken_host::HostOpV1::MappingAllocate
@@ -9715,7 +9745,8 @@ fn fs_dispatch<H: HostHandler>(
         None
     };
     let resource_inputs = match operation {
-        ken_host::HostOpV1::ResourceStreamRead
+        ken_host::HostOpV1::FsReadNext
+        | ken_host::HostOpV1::ResourceStreamRead
         | ken_host::HostOpV1::NetReceive
         | ken_host::HostOpV1::NetReceiveNonblocking
         | ken_host::HostOpV1::NetDatagramReceiveFrom
@@ -9729,7 +9760,8 @@ fn fs_dispatch<H: HostHandler>(
             }
             _ => return Some(Err(())),
         },
-        ken_host::HostOpV1::ResourceStreamWrite
+        ken_host::HostOpV1::FsWriteNext
+        | ken_host::HostOpV1::ResourceStreamWrite
         | ken_host::HostOpV1::NetSend
         | ken_host::HostOpV1::NetSendNonblocking
         | ken_host::HostOpV1::NetDatagramSendTo
@@ -9907,6 +9939,7 @@ fn validate_transfer_request_bound(
         Some(ken_host::TransferRequestBoundV1::ReadAt(transferred)) => {
             match request {
                 ken_host::CanonicalRequestV1::FsReadAt { length, .. }
+                | ken_host::CanonicalRequestV1::FsReadNext { length, .. }
                 | ken_host::CanonicalRequestV1::ResourceStreamRead { length, .. }
                 | ken_host::CanonicalRequestV1::NetReceive { length, .. }
                 | ken_host::CanonicalRequestV1::NetReceiveNonblocking { length, .. }
@@ -9919,6 +9952,7 @@ fn validate_transfer_request_bound(
         }
         Some(ken_host::TransferRequestBoundV1::WriteAt(transferred)) => match request {
             ken_host::CanonicalRequestV1::FsWriteAt { length, .. }
+            | ken_host::CanonicalRequestV1::FsWriteNext { length, .. }
             | ken_host::CanonicalRequestV1::ResourceStreamWrite { length, .. }
             | ken_host::CanonicalRequestV1::NetSend { length, .. }
             | ken_host::CanonicalRequestV1::NetSendNonblocking { length, .. }
@@ -11476,6 +11510,8 @@ mod px5b_effect_observation_tests {
             private_buffer_allocate_id: id(),
             private_fs_read_at_id: id(),
             private_fs_write_at_id: id(),
+            private_fs_read_next_id: id(),
+            private_fs_write_next_id: id(),
             private_buffer_freeze_id: id(),
             private_buffer_thaw_id: id(),
             private_mapping_allocate_id: id(),

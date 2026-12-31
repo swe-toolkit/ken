@@ -29,7 +29,7 @@ const IN_ORDER: bool = false;
 const FIXTURES: [&str; 1] = [include_str!("fixtures/coreutils_chown/gnu.txt")];
 
 /// The groups of the fixture, each with its test.
-const GROUPS: [(&str, &str); 6] = [
+const GROUPS: [(&str, &str); 7] = [
     (
         "the_commands_of_the_frame_match_gnu",
         "commands of the frame",
@@ -42,6 +42,10 @@ const GROUPS: [(&str, &str); 6] = [
     ),
     ("the_root_is_kept_as_by_gnu", "the root"),
     ("answers_to_root_match_gnu", "as root"),
+    (
+        "links_that_cannot_be_followed_match_gnu",
+        "links that cannot be followed",
+    ),
 ];
 
 fn check(test: &str) {
@@ -89,6 +93,13 @@ fn the_root_is_kept_as_by_gnu() {
 #[test]
 fn answers_to_root_match_gnu() {
     check("answers_to_root_match_gnu");
+}
+
+/// AC-2 of APP-COREUTILS-CP-CHOWN-AND-INSTALL-DIFFERENCES. Promise class: normative compatibility
+/// vector. With `-L` the look at the target of a link fails, also with `-h`, and else the change.
+#[test]
+fn links_that_cannot_be_followed_match_gnu() {
+    check("links_that_cannot_be_followed_match_gnu");
 }
 
 /// Promise class: durable invariant. A group without a test would never run.

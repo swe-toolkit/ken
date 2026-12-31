@@ -234,6 +234,7 @@ fn tables(elab: &ElabEnv) -> BTreeMap<&'static str, Vec<String>> {
         prelude_numbers,
         unit_numbers,
         instances_ahead,
+        library_providers,
         library_names,
         root_export_ids,
         root_scope,
@@ -321,6 +322,7 @@ fn tables(elab: &ElabEnv) -> BTreeMap<&'static str, Vec<String>> {
         ("package homes", table(package_home_ids)),
         ("numbers of units", table(unit_numbers)),
         ("instances ahead", set(instances_ahead)),
+        ("library providers", table(library_providers)),
         ("names of libraries", table(library_names)),
         (
             "public numbers of the program",
@@ -432,6 +434,7 @@ fn every_kind_of_declaration_loads_as_from_source() {
             "constructors of libraries",
             // Only a build with a library loads a module ahead of its import.
             "instances ahead",
+            "library providers",
             "literate sources",
             "names of libraries",
             "package homes",
@@ -1156,8 +1159,8 @@ fn a_damaged_file_and_the_file_of_another_key_are_not_opened() {
 /// with the files of the run before; the module that imports the library is not
 /// among them, and both answers are equal. CLAIMED: no file says something about
 /// a library, which no key names. THE GAP: the library here is one definition,
-/// installed as `import_libraries` does it; only a native build does that, and it
-/// uses no saved modules. Promise class: durable invariant.
+/// installed as `import_libraries` does it, and the loader is not told of it, as a
+/// native build does (`Sources::with_libraries`). Promise class: durable invariant.
 #[test]
 fn a_module_that_imports_a_library_is_not_saved() {
     let user = "import Library (step)\npub fn twice (x : Int) : Int = step (step x)\n";

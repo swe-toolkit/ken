@@ -1,7 +1,8 @@
 # System.IO
 
-`System.IO` exposes explicitly positioned, single-transfer buffer I/O.
-`readAt` and `writeAt` never maintain a hidden file cursor. `readAt` returns
+`System.IO` exposes single-transfer buffer I/O, at an explicit offset or in order.
+`readAt` and `writeAt` neither use nor move the file's position; `readNext` and
+`writeNext` transfer [in order](#in-order). `readAt` returns
 `ReadProgress.ReadEof` or a positive `ReadProgress.ReadSome`; `writeAt`
 returns a positive `WriteProgress.Wrote`, while a zero host write is the
 distinct `NoProgress` error. `spanBytes` (`freeze`)
@@ -66,8 +67,10 @@ export write_all_exact_prefix_prop,
   write_all_advance_start_prop,
   write_all_advance_start,
   readAt,
+  readNext,
   readDirectoryBatch,
   writeAt,
+  writeNext,
   setLength,
   sync,
   writeAll,
@@ -96,6 +99,7 @@ export write_all_exact_prefix_prop,
   readStdinChunk,
   readStdinUpTo,
   readFileChunk,
+  readNextChunk,
   FileFold,
   FileFolded,
   FileUnopenable,
@@ -608,9 +612,25 @@ pub fn turn_onward
   }
 ```
 
+## In order
+
+`readNext` and `writeNext` answer as `readAt` and `writeAt` do and take the same
+window and span, but no offset. An open file has one position. It is 0 when the file
+is opened, and each of the two starts there and moves it by the octets that it
+transferred. An error or the end does not move it.
+
+- **They work on every file, also one that has no offsets.** A pipe, a socket and a
+  terminal refuse `readAt` and `writeAt` with "Illegal seek", number 29. They can
+  only be read and written in order.
+- **`readNext` waits for octets, and `writeNext` for room.** `ReadEof` on a pipe says
+  that every writer has gone. On a terminal it says that this read found the end; the
+  next one may give more.
+- **Two openings of one file have two positions.** A held standard stream shares its
+  position with `read`, and with every process that has the same stream.
+
 ## Reading a chunk
 
-`readStdinChunk` and `readFileChunk` each read once and answer alike:
+`readStdinChunk`, `readNextChunk` and `readFileChunk` each read once and answer alike:
 `InputOctets` with at least one octet, `InputEnd`, or `InputFailed` with the
 reason. A console error is given as `ResourceError.ResourceHostIO`, so a
 program can take its input from either and need not know which.
@@ -618,10 +638,13 @@ program can take its input from either and need not know which.
 `readStdinChunk` asks for 4096 octets, and `readStdinUpTo` for `limit`, which must
 be at least 1. What a read takes from standard input it returns, so a program that
 wants only a part of it leaves the rest to the next command by asking for no more.
-`readFileChunk` reads at the offset it is given and asks for as many as `buffer`
-holds. It copies them out before it returns, so the buffer can be used again at
-once. A read may give fewer octets than were asked for. That is not the end of the
-input.
+`readNextChunk` reads an open file in order, and `readFileChunk` at the offset it is
+given. Both ask for as many as `buffer` holds and copy them out before they return,
+so the buffer can be used again at once. A read may give fewer octets than were asked
+for. That is not the end of the input.
+
+A program that reads a named file from its start to its end uses `readNextChunk`: it
+also reads a pipe and a terminal.
 
 ```ken
 pub data InputChunk = InputEnd | InputOctets Bytes | InputFailed ResourceError
@@ -654,25 +677,42 @@ pub proc readFileChunk
     (Result ResourceError ReadProgress)
     InputChunk
     (readAt a file offset buffer (MkBufferWindow (0 : Int) beyond_any_buffer))
-    (λobserved.
-      match observed {
-        Err error ↦ host_pure a InputChunk (InputFailed error);
-        Ok ReadProgress.ReadEof ↦ host_pure a InputChunk InputEnd;
-        Ok (ReadProgress.ReadSome span _) ↦
-          host_bind
+    (chunk_read a buffer)
+
+pub proc readNextChunk
+      (a : Auth) (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
+    : HostIO a InputChunk
+    visits [FS] =
+  host_bind
+    a
+    (Result ResourceError ReadProgress)
+    InputChunk
+    (readNext a file buffer (MkBufferWindow (0 : Int) beyond_any_buffer))
+    (chunk_read a buffer)
+
+-- Copies out of `buffer` what a read has put there.
+proc chunk_read
+      (a : Auth) (buffer : BufferHandle) (observed : Result ResourceError ReadProgress)
+    : HostIO a InputChunk
+    visits [FS] =
+  match observed {
+    Err error ↦ host_pure a InputChunk (InputFailed error);
+    Ok ReadProgress.ReadEof ↦ host_pure a InputChunk InputEnd;
+    Ok (ReadProgress.ReadSome span _) ↦
+      host_bind
+        a
+        (Result ResourceError Bytes)
+        InputChunk
+        (spanBytes a buffer span)
+        (λfrozen.
+          host_pure
             a
-            (Result ResourceError Bytes)
             InputChunk
-            (spanBytes a buffer span)
-            (λfrozen.
-              host_pure
-                a
-                InputChunk
-                (match frozen {
-                  Err error ↦ InputFailed error;
-                  Ok octets ↦ InputOctets octets
-                }))
-      })
+            (match frozen {
+              Err error ↦ InputFailed error;
+              Ok octets ↦ InputOctets octets
+            }))
+  }
 
 const chunk_capacity : Int = 4096
 

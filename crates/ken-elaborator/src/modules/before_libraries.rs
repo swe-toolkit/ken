@@ -178,7 +178,7 @@ impl ModulesOfProgram {
 }
 
 /// An import comes to a loaded module: from here on its instances count, with those of
-/// the modules that it imports.
+/// the modules that it imports, or that it brings if it is a compiled library.
 pub(super) fn reach(elab: &mut ElabEnv, module: &str) {
     let state = &mut elab.module_state;
     if state.instances_ahead.is_empty() {
@@ -190,6 +190,8 @@ pub(super) fn reach(elab: &mut ElabEnv, module: &str) {
         if seen.insert(name) {
             let imports = state.loaded_unit_dependencies.get(name);
             open.extend(imports.into_iter().flatten().map(String::as_str));
+            let brought = state.library_providers.get(name);
+            open.extend(brought.into_iter().flatten().map(String::as_str));
             if state.instances_ahead.contains(name) {
                 let packages = &mut elab.class_env.source_instance_packages;
                 packages.insert(name.to_string());

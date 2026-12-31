@@ -329,19 +329,23 @@ this section defines no entry syntax (MRES-4a/4e).
 
 #### 3.2.2 Saved modules
 
-`ken check` and `ken run` may save an imported unit that they have checked from
-source, and either may load it in a later run instead of elaborating it again.
-This never changes the answer: standard output, standard error, exit status and
-a resolution report are those of a run that elaborates every unit from source,
-and a program that is run has the same effects. Without saved units the run only
-takes longer.
+`ken check`, `ken run` and a `ken native-build` of a program may save an
+imported unit that they have checked from source, and any of them may load it
+in a later run instead of elaborating it again. This never changes the
+answer: standard output, standard error, exit status and a resolution report
+are those of a run that elaborates every unit from source, and a program that
+is run has the same effects, and a native build writes the same files, octet
+for octet. Without saved units the run only takes longer. A library build
+(`--library`) elaborates every unit from source, because its files go to
+others.
 
 **What acceptance means.** `ken check` accepts a program by exit status 0, and
-`ken run` by starting it. Then the file named on the command line was elaborated
-from source in this run, and this run's kernel admitted every declaration that
-it depends on, with its body. So everything that a started program can evaluate
-is there. The other declarations of the imported units were admitted by
-the same `ken` executable, from the same source, when they were saved. A saved
+`ken run` by starting it, and `ken native-build` by writing the program. Then
+the file named on the command line was elaborated from source in this run,
+and this run's kernel admitted every declaration that it depends on, with
+its body. So everything that a started or built program can evaluate is
+there. The other declarations of the imported units were admitted by the
+same `ken` executable, from the same source, when they were saved. A saved
 unit is no assumption: the kernel admits a declaration from it by the same
 judgment as one from source (`../10-kernel/18-judgments.md` §4), and a
 declaration that is not admitted is not in the environment. Every declaration
@@ -349,7 +353,10 @@ without a body is admitted, so the list of what is assumed is complete.
 
 A run that leaves declarations out gives the answer only if it accepts the
 program and nothing depended on their absence. Otherwise the program is checked
-again with every saved declaration.
+again with every saved declaration. A native build with an imported library
+leaves no declaration out: the library is compared with what the program has
+of the same modules (`../40-runtime/49-library-artifact-contract.md` §6), and
+one that is not there cannot be compared.
 
 **When a saved unit holds.** It holds for exactly:
 

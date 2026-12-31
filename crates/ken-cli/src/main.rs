@@ -394,34 +394,30 @@ fn digest_of_hexadecimal(text: &str) -> Option<[u8; 32]> {
     octets.collect::<Option<Vec<_>>>()?.try_into().ok()
 }
 
-/// A module of a catalog, elaborated after the libraries that it calls.
-fn load_with_libraries(
-    imports: &[ken_elaborator::compiler_driver::LibraryImport],
-    root: &Path,
-    entry: &str,
-) -> Result<
-    (
-        ken_elaborator::ElabEnv,
-        ken_elaborator::compiler_driver::ImportedLibraries,
-    ),
-    ken_elaborator::compiler_driver::NativeProgramBuildError,
-> {
-    use ken_elaborator::compiler_driver::{
-        import_libraries, CompilerDriverError, ImportingProgram, NativeProgramBuildError,
-    };
+/// What a native build is told to compile. Its text is called `name` in the package.
+fn native_source(
+    discovered: &ken_elaborator::modules::DiscoveredSourcePath,
+    name: &str,
+    text: &str,
+) -> ken_elaborator::compiler_driver::NativeSourceV1 {
+    use ken_elaborator::compiler_driver::{CompilerSource, NativeSourceV1};
+    use ken_elaborator::modules::SourcePathKind;
 
-    let mut env = ken_elaborator::ElabEnv::new()
-        .map_err(CompilerDriverError::Elaboration)
-        .map_err(NativeProgramBuildError::Driver)?;
-    let roots = [root.to_path_buf()];
-    let program = ImportingProgram {
-        roots: &roots,
-        program: ken_elaborator::modules::Program::Unit(entry),
+    let extension = match is_literate(discovered) {
+        true => "ken.md",
+        false => "ken",
     };
-    let libraries = import_libraries(&mut env, imports, &[program])?;
-    let elaborated = env.elaborate_module_from_roots_v1(&roots, entry);
-    elaborated.map_err(|error| libraries.explain(&env, error))?;
-    Ok((env, libraries))
+    let source = CompilerSource::new(format!("{name}.{extension}"), text);
+    match &discovered.kind {
+        SourcePathKind::CatalogUnit(unit) => NativeSourceV1::Unit {
+            source,
+            root: unit.root.clone(),
+            entry: unit.entry.clone(),
+        },
+        SourcePathKind::Isolated(root) => {
+            NativeSourceV1::Isolated(source.with_roots(root.iter().cloned().collect()))
+        }
+    }
 }
 
 fn native_build_file(
@@ -482,99 +478,31 @@ fn native_build_file(
         }
         std::process::exit(1);
     });
-    let format = if discovered.canonical.to_string_lossy().ends_with(".ken.md") {
-        ken_cli::SourceFormat::LiterateKen
-    } else {
-        ken_cli::SourceFormat::Ken
-    };
-    let output = match &discovered.kind {
-        ken_elaborator::modules::SourcePathKind::CatalogUnit(unit) => {
-            use ken_elaborator::compiler_driver::{
-                self, CompilerDriverError, CompilerSource, ElaboratedNativeProgramV1,
-                NativeProgramBuildError,
-            };
-            (|| {
-                let (env, libraries) = load_with_libraries(imports, &unit.root, &unit.entry)?;
-                let name = match format {
-                    ken_cli::SourceFormat::Ken => "src/main.ken",
-                    ken_cli::SourceFormat::LiterateKen => "src/main.ken.md",
-                };
-                let source = CompilerSource::new(name, &source);
-                let carrier =
-                    ElaboratedNativeProgramV1::from_loaded_unit(env, source, &unit.entry)?
-                        .with_libraries(libraries);
-                let preparation = compiler_driver::prepare_native_program_from_loaded_unit_v1(
-                    "native-program",
-                    carrier,
-                    report.is_some(),
-                )?;
-                if let Some(report) = &mut report {
-                    report.write(preparation.resolution_report().expect("report requested"));
-                }
-                compiler_driver::complete_native_program_preparation(
-                    preparation,
-                    PathBuf::from(output_dir),
-                    profile,
-                )
-            })()
+    let folder = module_folder(&mut report.as_mut());
+    let output = (|| {
+        use ken_elaborator::compiler_driver::{
+            complete_native_program_preparation, Companions, CompilerDriverError,
+            NativeProgramBuildError,
+        };
+        let companions = Companions::read(imports)?;
+        let program = native_source(&discovered, "src/main", &source);
+        // Everything that asks the environment something, so that the run is repeated if
+        // a declaration was left out that it asks about.
+        let prepare = |env: &mut ken_elaborator::ElabEnv| {
+            program.prepare_in("native-program", env, &companions, report.is_some())
+        };
+        let prepared = elaborate_with_folder(folder, &discovered, &source, &companions, &prepare);
+        let (env, preparation) = prepared
+            .map_err(CompilerDriverError::Elaboration)
+            .map_err(NativeProgramBuildError::Driver)?;
+        // The object needs a lot of memory too.
+        drop(env);
+        let preparation = preparation?;
+        if let Some(report) = &mut report {
+            report.write(preparation.resolution_report().expect("report requested"));
         }
-        ken_elaborator::modules::SourcePathKind::Isolated(root) => {
-            let roots: Vec<_> = root.iter().cloned().collect();
-            if !imports.is_empty() {
-                use ken_elaborator::compiler_driver::{self, CompilerSource};
-                let name = match format {
-                    ken_cli::SourceFormat::Ken => "src/main.ken",
-                    ken_cli::SourceFormat::LiterateKen => "src/main.ken.md",
-                };
-                let source = CompilerSource::new(name, &source).with_roots(roots);
-                compiler_driver::elaborate_native_program_with_libraries(vec![source], imports)
-                    .and_then(|program| {
-                        compiler_driver::prepare_native_program_from_loaded_unit_v1(
-                            "native-program",
-                            program,
-                            report.is_some(),
-                        )
-                    })
-                    .and_then(|preparation| {
-                        if let Some(report) = &mut report {
-                            report.write(preparation.resolution_report().expect("report requested"));
-                        }
-                        compiler_driver::complete_native_program_preparation(
-                            preparation,
-                            PathBuf::from(output_dir),
-                            profile,
-                        )
-                    })
-            } else if let Some(report) = &mut report {
-                let name = match format {
-                    ken_cli::SourceFormat::Ken => "src/main.ken",
-                    ken_cli::SourceFormat::LiterateKen => "src/main.ken.md",
-                };
-                let preparation = ken_elaborator::compiler_driver::prepare_native_program_sources_with_resolution_report(
-                    "native-program",
-                    vec![ken_elaborator::compiler_driver::CompilerSource::new(name, &source)
-                        .with_roots(roots.clone())],
-                );
-                preparation.and_then(|preparation| {
-                    report.write(preparation.resolution_report().expect("report requested"));
-                    ken_elaborator::compiler_driver::complete_native_program_preparation(
-                        preparation,
-                        PathBuf::from(output_dir),
-                        profile,
-                    )
-                })
-            } else {
-                ken_cli::build_native_program_with_roots(
-                    &source,
-                    format,
-                    &roots,
-                    "native-program",
-                    PathBuf::from(output_dir),
-                    profile,
-                )
-            }
-        }
-    };
+        complete_native_program_preparation(preparation, PathBuf::from(output_dir), profile)
+    })();
     match output {
         Ok(output) => {
             for report in &output.open_obligation_reports {
@@ -598,11 +526,7 @@ fn native_build_library(
     args: &[OsString],
     mut report: Option<resolution_report::ReportFile>,
 ) -> i32 {
-    use ken_elaborator::compiler_driver::{
-        self, CompilerDriverError, CompilerSource, ElaboratedNativeProgramV1,
-        NativeProgramBuildError,
-    };
-    use ken_elaborator::modules::SourcePathKind;
+    use ken_elaborator::compiler_driver::{build_native_library, Companions, NativeSourceV1};
 
     if args.iter().any(|argument| argument == "--import-library") {
         return library_usage(CliError::NativeBuildLibraryWithImport);
@@ -628,26 +552,18 @@ fn native_build_library(
         }
     };
     let file = discovered.canonical.file_name().unwrap_or_default().to_string_lossy();
-    let (extension, stem) = match file.strip_suffix(".ken.md") {
-        Some(stem) => ("ken.md", stem),
-        None => ("ken", file.strip_suffix(".ken").unwrap_or(&file)),
+    let stem = file.strip_suffix(".ken.md").or(file.strip_suffix(".ken"));
+    let source = native_source(&discovered, "src/library", &text);
+    let name = match &source {
+        NativeSourceV1::Unit { entry, .. } => entry,
+        NativeSourceV1::Isolated(_) => stem.unwrap_or(&file),
     };
-    let source = CompilerSource::new(format!("src/library.{extension}"), text);
-    let built = match &discovered.kind {
-        SourcePathKind::CatalogUnit(unit) => (|| {
-            let (env, libraries) = load_with_libraries(imports, &unit.root, &unit.entry)?;
-            let library = ElaboratedNativeProgramV1::from_loaded_unit(env, source, &unit.entry)?;
-            Ok((unit.entry.as_str(), library.with_libraries(libraries)))
-        })(),
-        SourcePathKind::Isolated(root) => {
-            let source = source.with_roots(root.iter().cloned().collect());
-            compiler_driver::elaborate_native_program_with_libraries(vec![source], imports)
-                .map(|library| (stem, library))
-        }
-    }
-    .and_then(|(name, library)| {
-        compiler_driver::build_native_library(name, library, &exports, output_dir, report.is_some())
-    });
+    // From source: these files go to others, and a saved module is for this user alone.
+    let built = Companions::read(imports)
+        .and_then(|companions| source.elaborate(&companions))
+        .and_then(|library| {
+            build_native_library(name, library, &exports, output_dir, report.is_some())
+        });
     match built {
         Ok(output) => {
             if let (Some(report), Some(text)) = (&mut report, &output.resolution_report) {
@@ -681,10 +597,18 @@ fn native_build_library(
                     ),
                 }
             }
-            for name in &output.unfound_instances {
+            for unfound in &output.unfound_instances {
                 eprintln!(
-                    "note: a program that imports {module} does not find {name} with `where`: \
-                     its class has no parameter"
+                    "note: a program that imports {module} does not find {} with `where`, though \
+                     it does from source: {}",
+                    unfound.name, unfound.reason
+                );
+            }
+            for missing in &output.missing_instances {
+                eprintln!(
+                    "note: a program that imports {module} does not find the instance {}, though \
+                     it does from source: {}",
+                    missing.name, missing.reason
                 );
             }
             println!("{}", output.archive_path.display());
@@ -951,7 +875,7 @@ fn elaborate_cli_file(
         }
         std::process::exit(1);
     });
-    let literate = discovered.canonical.to_string_lossy().ends_with(".ken.md");
+    let literate = is_literate(&discovered);
 
     // The elaboration of the program, in an environment that has the prelude.
     let elaborate = |elab_env: &mut ken_elaborator::ElabEnv| match &discovered.kind {
@@ -974,7 +898,7 @@ fn elaborate_cli_file(
         }
     };
     let folder = module_folder(&mut report);
-    let checked = elaborate_with_folder(folder, &discovered.kind, &src, literate, &elaborate);
+    let checked = elaborate_with_folder(folder, &discovered, &src, &Default::default(), &elaborate);
     let (elab_env, results_result) = match checked {
         Ok(checked) => checked,
         Err(e) => {
@@ -1009,6 +933,10 @@ fn elaborate_cli_file(
     (discovered.kind, elab_env, results)
 }
 
+fn is_literate(source: &ken_elaborator::modules::DiscoveredSourcePath) -> bool {
+    source.canonical.to_string_lossy().ends_with(".ken.md")
+}
+
 /// Where saved modules are, if this run may use them. Only Linux names the running
 /// executable, which names the folder.
 #[cfg(target_os = "linux")]
@@ -1033,19 +961,19 @@ fn module_folder(_report: &mut Option<&mut resolution_report::ReportFile>) -> Op
     None
 }
 
-/// Elaborate the program `text` with the saved modules in `folder`, or without a
-/// folder from source.
-fn elaborate_with_folder(
+/// Elaborate the program `text`, which may use the libraries of `companions`, with the
+/// saved modules in `folder`, or without a folder from source.
+fn elaborate_with_folder<T, E>(
     folder: Option<Folder>,
-    kind: &ken_elaborator::modules::SourcePathKind,
+    program: &ken_elaborator::modules::DiscoveredSourcePath,
     text: &str,
-    literate: bool,
-    elaborate: &ken_cli::Elaborate<'_>,
-) -> ken_cli::Elaborated {
+    companions: &ken_elaborator::compiler_driver::Companions,
+    elaborate: &ken_cli::Elaborate<'_, T, E>,
+) -> ken_cli::Elaborated<T, E> {
     match folder {
         None => ken_cli::elaborate_from_source(elaborate),
         #[cfg(target_os = "linux")]
-        Some(path) => elaborate_with_saved_modules(&path, kind, text, literate, elaborate),
+        Some(path) => elaborate_with_saved_modules(&path, program, text, companions, elaborate),
         #[cfg(not(target_os = "linux"))]
         Some(path) => match path {},
     }
@@ -1058,15 +986,16 @@ fn elaborate_with_folder(
 /// declaration that the program reaches, and a run in which it asked for one that
 /// was left out does not count.
 #[cfg(target_os = "linux")]
-fn elaborate_with_saved_modules(
+fn elaborate_with_saved_modules<T, E>(
     path: &Path,
-    kind: &ken_elaborator::modules::SourcePathKind,
+    program: &ken_elaborator::modules::DiscoveredSourcePath,
     text: &str,
-    literate: bool,
-    elaborate: &ken_cli::Elaborate<'_>,
-) -> ken_cli::Elaborated {
+    companions: &ken_elaborator::compiler_driver::Companions,
+    elaborate: &ken_cli::Elaborate<'_, T, E>,
+) -> ken_cli::Elaborated<T, E> {
     use ken_elaborator::modules::{self, SourcePathKind};
-    let (root, program) = match kind {
+    let literate = is_literate(program);
+    let (root, program) = match &program.kind {
         SourcePathKind::CatalogUnit(unit) => {
             (Some(&unit.root), modules::Program::Unit(&unit.entry))
         }
@@ -1075,7 +1004,7 @@ fn elaborate_with_saved_modules(
         }
     };
     let roots: Vec<PathBuf> = root.into_iter().cloned().collect();
-    let sources = modules::Sources::read(&roots, program);
+    let sources = modules::Sources::read(&roots, program).with_libraries(companions.modules());
     let keys = sources.keys();
     // A program without imports has no use for the folder, and finding the name of
     // this compiler takes a while.
@@ -1190,15 +1119,14 @@ fn run_file(
         }
         std::process::exit(1);
     });
-    let format = if discovered.canonical.to_string_lossy().ends_with(".ken.md") {
+    let format = if is_literate(&discovered) {
         ken_cli::SourceFormat::LiterateKen
     } else {
         ken_cli::SourceFormat::Ken
     };
     let folder = module_folder(&mut report.as_mut());
-    let literate = format == ken_cli::SourceFormat::LiterateKen;
     let environment_for = |elaborate: &ken_cli::Elaborate<'_>| {
-        elaborate_with_folder(folder, &discovered.kind, &source, literate, elaborate)
+        elaborate_with_folder(folder, &discovered, &source, &Default::default(), elaborate)
     };
     // SAFETY: no thread of this process changes the environment. `role` and
     // `run_parent` do, both on the main thread before any other is started.

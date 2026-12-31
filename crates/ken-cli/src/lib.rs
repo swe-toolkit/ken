@@ -61,22 +61,15 @@ pub fn build_native_program_with_roots(
 
 /// The answer of an elaboration, beside the environment that it was made in. An
 /// error is one of the prelude.
-pub type Elaborated = Result<
-    (
-        ken_elaborator::ElabEnv,
-        Result<Vec<ken_elaborator::ElabResult>, ken_elaborator::ElabError>,
-    ),
-    ken_elaborator::ElabError,
->;
+pub type Elaborated<T = Vec<ken_elaborator::ElabResult>, E = ken_elaborator::ElabError> =
+    Result<(ken_elaborator::ElabEnv, Result<T, E>), ken_elaborator::ElabError>;
 
 /// Elaborates a program in the environment that it is given.
-pub type Elaborate<'e> = dyn Fn(
-        &mut ken_elaborator::ElabEnv,
-    ) -> Result<Vec<ken_elaborator::ElabResult>, ken_elaborator::ElabError>
-    + 'e;
+pub type Elaborate<'e, T = Vec<ken_elaborator::ElabResult>, E = ken_elaborator::ElabError> =
+    dyn Fn(&mut ken_elaborator::ElabEnv) -> Result<T, E> + 'e;
 
 /// Elaborate a program and everything that it imports from source.
-pub fn elaborate_from_source(elaborate: &Elaborate<'_>) -> Elaborated {
+pub fn elaborate_from_source<T, E>(elaborate: &Elaborate<'_, T, E>) -> Elaborated<T, E> {
     let mut env = ken_elaborator::ElabEnv::new()?;
     let results = elaborate(&mut env);
     Ok((env, results))

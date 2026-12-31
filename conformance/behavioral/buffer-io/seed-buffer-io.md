@@ -1,15 +1,16 @@
-# Buffer I/O and multi-resource conformance — seed cases (PX8-T)
+# Buffer I/O and filesystem transfers — seed cases (PX8-T and RT-FS)
 
-Format: `../../README.md`. These cases pin the PX8 contracts consumed by the
-runtime and Foundation lanes: role-labelled multi-resource observations, the
-direct lifetime body for external Ward, positioned positive progress,
-`writeAll`, resource-kind mismatch, deterministic buffer admission limits, and
-PX8-SPAN-PROV's exact-acquisition binding for `BufferSpan`.
+Format: `../../README.md`. These cases pin PX8 buffer and multi-resource
+contracts, plus RT-FS-TRANSFERS-IN-ORDER's per-opening stream operations.
+They cover role-labelled observations, the direct lifetime body for external
+Ward, positioned and in-order progress, `writeAll`, resource-kind mismatch,
+deterministic buffer admission limits, and exact-acquisition binding for
+`BufferSpan`.
 
-The cases are contract roots, not claims that PX8 is already built. Every case
-names the producer whose arrival makes it reachable. A schema-unit value or a
-hand-fed successful result cannot satisfy a case that requires the real host,
-export, derived-Ken, or external-Ward route.
+The cases are contract roots, not claims that their named producers are
+already built. Every case names the producer whose arrival makes it reachable.
+A schema-unit value or a hand-fed successful result cannot satisfy a case that
+requires the real host, export, derived-Ken, or external-Ward route.
 
 ## Producer grounding and locked vocabulary
 
@@ -37,8 +38,7 @@ The train does not make the remaining PX8 contracts current by itself. The
 surface progress sums, `writeAll`, bounded native lowering, deterministic
 `BufferLimitsV1` admission, and external Ward monitor execution remain behind
 the named PX8-R, PX8-F, and external-Ward reachability gates below. These cases
-do not
-hand-feed those missing routes.
+do not hand-feed those missing routes.
 
 The PX8 operations below use only `File`, `Buffer`, and `Target` from the
 global `ResourceBindingRole` inventory in `71 §2.3`; readiness uses the
@@ -81,6 +81,8 @@ successful BufferAllocate  -> [(Target, buffer_r)]
 FsHandleMetadata           -> [(Target, file_r)]
 FsReadAt                   -> [(File, file_r), (Buffer, buffer_r)]
 FsWriteAt                  -> [(File, file_r), (Buffer, buffer_r)]
+FsReadNext                 -> [(File, file_r), (Buffer, buffer_r)]
+FsWriteNext                -> [(File, file_r), (Buffer, buffer_r)]
 BufferFreeze               -> [(Target, buffer_r)]
 ResourceRelease            -> [(Target, released_r)]
 ```
@@ -107,6 +109,8 @@ ResourceLifetimeObligation {
         (FsHandleMetadata, Target),
         (FsReadAt, File),
         (FsWriteAt, File),
+        (FsReadNext, File),
+        (FsWriteNext, File),
         (ResourceRelease, Target),
       ],
     },
@@ -116,6 +120,8 @@ ResourceLifetimeObligation {
       require_same_at: [
         (FsReadAt, Buffer),
         (FsWriteAt, Buffer),
+        (FsReadNext, Buffer),
+        (FsWriteNext, Buffer),
         (BufferFreeze, Target),
         (ResourceRelease, Target),
       ],
@@ -1072,6 +1078,194 @@ or a result that claims success with a nonempty remainder does not conform.
 - why: all individual capacities are below the per-buffer maximum, so only the
   invocation-wide live-capacity accounting varies.
 
+## FS-ORDER. Per-opening transfers and pipe behavior
+
+These cases are authored contract roots from `38 §1.3.1/§1.7.1/§1.7.2/§1.18`.
+
+### FS-ORDER-A. buffer-io/read-next-pipe-through-eof-in-order
+
+- spec: `38 §1.3.1/§1.7.1/§1.7.2`
+- given: a FIFO writer sends `ABCDEF` then closes. The target opens it with
+  `ResourceOpenMode.ResourceRead` and uses a fresh capacity-`2` buffer with a
+  positive `BufferWindow(0, 2)` for repeated `readNext` calls through `ReadEof`.
+- expect: each `ReadSome span n` has `0 < n ≤ 2` and span length `n`.
+  Concatenating the span bytes yields exactly `ABCDEF` in order, with no
+  duplication or loss. The position starts at `0`, advances by each `n`, and
+  is `6` at `ReadEof`; the EOF result itself does not advance it.
+- expect: at least three `ReadSome` results are necessary; exact chunk sizes
+  before EOF are not fixed. Each positive-window `readNext` call emits one
+  `FsReadNext` event with bindings `[(File, file_r), (Buffer, buffer_r)]`,
+  naming the acquired file and buffer in that order.
+- why: this checks ordered, repeated stream progress through end without
+  over-pinning a host read's short-read size.
+
+### FS-ORDER-B. buffer-io/positioned-pipe-read-does-not-consume
+
+- spec: `38 §1.7.1`
+- given: a FIFO writer supplies `AB` and remains open. The target opens the
+  read end and uses a positive one-byte window.
+- expect: `readAt file 0` returns
+  `ResourceHostIO (IOError.Other 29)` and consumes no octet. The next
+  `readNext` returns `A`, advances the position from `0` to `1`, and the next
+  one-byte `readNext` returns `B` and advances it to `2`.
+- why: the first sequential octet proves the positioned refusal neither
+  consumed data nor moved the opening's position.
+
+### FS-ORDER-C. buffer-io/regular-file-read-next-around-read-at
+
+- spec: `38 §1.7.1/§1.7.2`
+- given: a regular file contains `ABCDE`; one read handle and a one-byte
+  buffer window are used for `readNext`, then `readAt file 4`, then
+  `readNext` again.
+- expect: the first `readNext` returns `A` and moves the position `0 → 1`;
+  `readAt file 4` returns `E` and leaves it at `1`; the second `readNext`
+  returns `B` and moves it `1 → 2`. Each result is one positive octet.
+- why: a `readAt` implementation that uses or moves the sequential position
+  returns a different second `readNext` octet.
+
+### FS-ORDER-D. buffer-io/separate-openings-have-independent-positions
+
+- spec: `38 §1.7.1`
+- given: a regular file contains `AB`. Open it twice with separate
+  `ResourceOpenMode.ResourceRead` acquisitions, each with its own position
+  initially `0`; use one-byte `readNext` windows.
+- expect: the first read from each opening returns `A`; the next read from
+  each returns `B`. Each position independently advances `0 → 1 → 2`.
+- why: if both handles share one opening position, the first pair returns
+  `A` and then `B`, not `A` from both openings.
+
+### FS-ORDER-E. buffer-io/held-stdin-shares-console-read-position
+
+- spec: `38 §1.7.1/§1.18`; Console `read` contract in `38 §2.3`
+- given: standard input is a pipe containing `AB`.
+  `read ConsoleStream.Stdin 1` returns `ReadResult.Chunk` containing `A`;
+  then `withStandardStream ConsoleStream.Stdin` supplies the held handle used
+  by a one-byte `readNext`.
+- expect: `readNext` returns `B`, not `A`: the duplicate shares the position
+  advanced by `ConsoleOp.Read`. Its position advances by the one octet it
+  transfers.
+- why: reopening or resetting the held stream's position would return `A`
+  again and fail this same-stream sequence.
+
+### FS-ORDER-F. buffer-io/write-next-waits-for-room-on-full-pipe
+
+- spec: `38 §1.3.1/§1.7.1/§1.7.2`
+- given: with full FS authority, a named pipe has a reader and is filled
+  until no room remains. A `ResourceOpenMode.ResourceWriteExisting` acquisition
+  opens it while full. The target thaws `Z` into a fresh one-byte buffer span
+  and calls `writeNext`.
+- expect: `ResourceWriteExisting` returns a handle without waiting, even
+  though the pipe is full. After the open, `O_NONBLOCK` is cleared before the
+  handle is returned; if clearing it fails, the open fails without a handle.
+  `writeNext` remains pending until the reader drains one octet, then returns
+  `Wrote 1`; the stream contains `Z` after the previously queued bytes.
+- expect: the `FsWriteNext` event has bindings
+  `[(File, file_r), (Buffer, buffer_r)]`, naming the acquired file and buffer
+  in that order.
+- expect: the opening's position advances by one only on that successful
+  transfer. It does not return `WouldBlock` from the nonblocking open mode.
+- control: with the host's flag-clear operation injected to fail, the open
+  returns an error and supplies no handle.
+- control: on an empty regular file, two one-byte `writeNext` calls on the
+  same `ResourceOpenMode.ResourceWriteExisting` opening, thawing `A` then `B`,
+  return `Wrote 1` and `Wrote 1`. A separate read opening uses `readAt` at
+  offsets `0` and `1` to observe `A` then `B`; the writer position advances
+  `0 → 1 → 2`.
+- why: this distinguishes the nonblocking open from the later blocking
+  transfer and makes cleared `O_NONBLOCK` observable at the API boundary.
+
+### FS-ORDER-G. buffer-io/write-next-after-reader-departure-is-broken-pipe
+
+- spec: `38 §1.7.1/§1.7.2`
+- given: with full FS authority, open a pipe for writing with
+  `ResourceOpenMode.ResourceWriteExisting` while a reader exists, then have
+  the reader close. Keep a claimed or ignored `SIGPIPE` disposition so the
+  host error is observable, and call `writeNext` with a one-byte span.
+- expect: it returns `ResourceHostIO (IOError.BrokenPipe)`, with no successful
+  transfer and no position advance.
+- why: mapping a departed reader to zero progress or successful `Wrote` would
+  violate the error/progress partition.
+
+### FS-ORDER-H. buffer-io/in-order-transfers-require-their-rights
+
+- spec: `38 §1.7.1/§1.7.2`
+- given: call `readNext` on a handle opened with
+  `ResourceOpenMode.ResourceMetadata` and `writeNext` on a handle opened with
+  `ResourceOpenMode.ResourceRead`, each with a valid positive buffer request.
+- expect: each returns `ResourceError.RightNotHeld` before host I/O, with no
+  bytes transferred and no position advance. Same-object controls opened
+  with `ResourceOpenMode.ResourceRead` and
+  `ResourceOpenMode.ResourceWriteExisting` respectively can transfer one
+  octet.
+- why: a handle-kind or buffer-admission refusal is not a substitute for
+  the exact missing-right result; the controls rule out always-refuse.
+
+### FS-ORDER-I. buffer-io/pipe-waits-and-nonwaiting-opens
+
+- spec: `38 §1.3.1/§1.7.1`
+- given: with the authority required by each operation, run each pipe action
+  in a fresh process with the counterpart gated absent until the test releases
+  it.
+- expect, blocking waits:
+  - `ResourceRead` open stays pending until a writer opens the FIFO;
+  - `readFile` stays pending until a writer appears, then reads through end;
+  - `ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrKeep` on an
+    existing FIFO stays pending until a reader opens it;
+  - `readNext` on an open pipe with a writer but no octets stays pending
+    until the writer supplies data;
+  - `writeNext` on a full pipe stays pending until a reader makes room, as
+    in `write-next-waits-for-room-on-full-pipe`.
+- expect, nonwaiting actions:
+  - `ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateNew` on an
+    existing FIFO returns `AlreadyExists` without waiting;
+  - `ResourceOpenMode.ResourceMetadata` on a FIFO with no peer returns
+    metadata of kind `KFifo` without waiting;
+  - `ResourceOpenMode.ResourceWriteExisting` with no reader returns a host
+    error without waiting; the precise host error is not pinned by this
+    contract;
+  - `append_file` on the existing pipe returns `IOError.Other 29`, and
+    `writeFile` with `CreatePolicy.CreateOrTruncate` returns
+    `IOError.InvalidInput`; neither waits for a reader.
+- expect, signals: exercise each blocking wait above twice. A signal whose
+  default action terminates the process ends the wait by terminating it. A
+  claimed signal leaves the operation pending until the counterpart action;
+  then it returns the result specified above. No blocking operation returns
+  `WouldBlock`.
+- why: the matrix separates waits at open from waits at transfer and pins
+  the named nonwait modes without inventing an error for the host refusal.
+
+### FS-ORDER-J. buffer-io/read-file-on-pipe-reads-through-end
+
+- spec: `38 §1.3.1`
+- given: start `readFile` on a named pipe before a writer exists. Then open
+  the writer, send `pipe-data`, and close it.
+- expect: `readFile` waits for the writer and returns exactly `pipe-data`
+  after reading through end. It does not return the positioned-transfer
+  `Other 29` refusal.
+- why: a one-read or positioned implementation loses the remaining stream
+  or fails instead of applying the whole-file pipe contract.
+
+### FS-ORDER-K. buffer-io/open-terminal-does-not-acquire-controlling-terminal
+
+- status: **native-only**
+- spec: `38 §1.3.1`
+- given: a native test process starts without a controlling terminal. The
+  harness creates a PTY and opens its fixture endpoints with `O_NOCTTY`; the
+  target opens the PTY slave through the typed FS API. Read field 7 (`tty_nr`)
+  of `/proc/self/stat` before and after the target open.
+- expect: field 7 is `0` both before and after. The runtime's leaf open under
+  test uses `O_NOCTTY`; every fixture leaf open does too. Opening the PTY does
+  not give the program a controlling terminal.
+- why: the field is the OS-observable terminal association; a successful open
+  alone cannot distinguish an `O_NOCTTY` omission.
+
+## Clean-room provenance for FS-ORDER
+
+These authored expectations are derived from first-party `38` and `71` text,
+Architect ruling `evt_61m1t57f4q262`, and the settled AC-1 contract in
+`evt_456a1jny25ha7`. No permissive or copyleft reference was consulted; no
+tests or builds were run.
+
 ## Coverage map
 
 | PX8-T acceptance criterion | Cases |
@@ -1096,6 +1290,12 @@ or a result that claims success with a nonempty remainder does not conform.
 | AC-3 absolute same-shape freeze pair | SP-A freeze: interpreter GREEN; native blocked by [[RT-COMPMATCH-TREE-SCRUTINEE]] |
 | AC-3 absolute same-shape write pair | SP-A write: interpreter GREEN; native blocked by [[RT-COMPMATCH-TREE-SCRUTINEE]] |
 | AC-3 close/reallocate generation non-revival | SP-C: interpreter GREEN; native blocked by [[RT-COMPMATCH-TREE-SCRUTINEE]] |
+
+| RT-FS-TRANSFERS-IN-ORDER contract | Cases |
+|---|---|
+| in-order read/write progress and per-opening positions | FS-ORDER-A–H |
+| waits, nonwaiting opens, and pipe whole-file read | FS-ORDER-I–J |
+| terminal open leaves no controlling terminal | FS-ORDER-K |
 
 ## Cross-case, verdict-flip, and reachability sweep
 
@@ -1173,3 +1373,8 @@ or a result that claims success with a nonempty remainder does not conform.
   direct-body rebaseline. Its independent checked no-acquire control retains the
   pinned canonical hash because it has no resource-lifetime body. A schema-unit
   comparison or newly invented fixture cannot replace either producer.
+- **FS-ORDER separates each opening's position from stream transfer.** A/B
+  prove a positioned pipe refusal consumes nothing; C/D/E discriminate file,
+  independent-opening, and held-stdin positions. F–K cover writes, rights,
+  pipe waits and refusals, whole-file reads, and the native controlling-terminal
+  boundary. The cases do not fix unspecified short-read chunk sizes.

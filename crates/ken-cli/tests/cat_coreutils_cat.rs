@@ -13,6 +13,7 @@
 
 use std::fs::File;
 use std::io::Write;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -142,13 +143,13 @@ fn run_program(mut command: Command, case: Case) -> Ran {
 
 // An LD_PRELOAD library with two faults, each on the file its variable names.
 //
-// KEN_TEST_FAIL_READ: the first positioned read that transfers octets
-// succeeds, and every later one fails with EIO.
+// KEN_TEST_FAIL_READ: the first read that transfers octets succeeds, and every
+// later one fails with EIO.
 //
 // KEN_TEST_FAIL_CLOSE: the release of the file fails with EIO. The host
 // closes the file's descriptor without going through libc, so `close` cannot
 // be interposed. Instead, the first read of the file, which the host makes
-// through libc `pread64` on that descriptor, installs a seccomp filter: from
+// through libc `read` on that descriptor, installs a seccomp filter: from
 // then on, close of that descriptor number fails with EIO and leaves it open,
 // so its number is never reused. Once the filter is in place the library
 // creates the file that KEN_TEST_CLOSE_ARMED names, and `run` checks for it.
@@ -224,20 +225,12 @@ static ssize_t note(int fd, ssize_t result) {
   return result;
 }
 
-ssize_t pread(int fd, void *buf, size_t count, off_t offset) {
-  static ssize_t (*next)(int, void *, size_t, off_t) = 0;
-  if (!next) next = dlsym(RTLD_NEXT, "pread");
+ssize_t read(int fd, void *buf, size_t count) {
+  static ssize_t (*next)(int, void *, size_t) = 0;
+  if (!next) next = dlsym(RTLD_NEXT, "read");
   arm_close(fd);
   if (read_fails(fd)) return -1;
-  return note(fd, next(fd, buf, count, offset));
-}
-
-ssize_t pread64(int fd, void *buf, size_t count, off64_t offset) {
-  static ssize_t (*next)(int, void *, size_t, off64_t) = 0;
-  if (!next) next = dlsym(RTLD_NEXT, "pread64");
-  arm_close(fd);
-  if (read_fails(fd)) return -1;
-  return note(fd, next(fd, buf, count, offset));
+  return note(fd, next(fd, buf, count));
 }
 "#,
     )
@@ -766,7 +759,97 @@ fn a_reader_that_has_gone_ends_the_run_in_silence() {
     assert_ran(&ran, &args, 1, b"", "");
 }
 
-/// The native program ends as `ken run` does. The large file holds every octet
+/// Scripts that run the tool as `"$@"` in a folder with the files `f` and `large`,
+/// and what GNU `cat` leaves on standard output there.
+const FROM_ELSEWHERE: &[(&str, &str)] = &[
+    // A writer that pauses, and numbers that go on behind the pipe.
+    (
+        "mkfifo p; { printf 'a\\n'; sleep 0.3; printf 'b'; } > p & \"$@\" -n p f",
+        "     1\ta\n     2\tb1\n     3\t2\n",
+    ),
+    ("\"$@\" <(printf x; sleep 0.3; printf y) <(printf z)", "xyz"),
+    (
+        "{ printf in; sleep 0.3; printf put; } | \"$@\" /dev/stdin - f",
+        "input1\n2\n",
+    ),
+    // More than a pipe holds.
+    ("\"$@\" <(cat large) | cmp - large && echo same", "same\n"),
+    (
+        "\"$@\" large < f | cmp - large && \"$@\" /dev/stdin < f",
+        "1\n2\n",
+    ),
+    (
+        "mkdir d; cd d; ln -s \"$OLDPWD/f\" out; \"$@\" \"$OLDPWD/f\" ../f out",
+        "1\n2\n1\n2\n1\n2\n",
+    ),
+];
+
+/// Pipes, and names that lead out of the folder, with `tool` as the words that run it.
+/// A pipe without a writer blocks, so `timeout` ends each script.
+fn reads_from_elsewhere(tool: &[&std::ffi::OsStr], large: &[u8]) {
+    let limit = RUN.as_secs().to_string();
+    for (script, expected) in FROM_ELSEWHERE {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        std::fs::write(dir.path().join("f"), "1\n2\n").unwrap();
+        std::fs::write(dir.path().join("large"), large).unwrap();
+        let ran = Command::new("timeout")
+            .args([&limit, "bash", "-c", script, "bash"])
+            .args(tool)
+            .current_dir(dir.path())
+            .env_remove("RUST_MIN_STACK")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout),
+            *expected,
+            "{tool:?}: {script}: {ran:?}"
+        );
+        assert!(
+            ran.status.success() && ran.stderr.is_empty(),
+            "{tool:?}: {script}: {ran:?}"
+        );
+    }
+
+    // A terminal by its name: one line, and its end.
+    let (mut controller, _device, name) = terminal();
+    controller.write_all(b"line\n\x04").unwrap();
+    let ran = Command::new("timeout")
+        .arg(&limit)
+        .args(tool)
+        .arg(&name)
+        .env_remove("RUST_MIN_STACK")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        "line\n",
+        "{tool:?}: {ran:?}"
+    );
+    assert!(
+        ran.status.success() && ran.stderr.is_empty(),
+        "{tool:?}: {ran:?}"
+    );
+}
+
+/// The two ends of a new terminal, and the name of the one that a program opens.
+fn terminal() -> (File, File, PathBuf) {
+    let mut ends = [0; 2];
+    let none = std::ptr::null_mut();
+    // SAFETY: `ends` has room for the two descriptors, and the call may be told nothing
+    // else. Each descriptor then has one owner.
+    let [controller, device] = unsafe {
+        let made = libc::openpty(&mut ends[0], &mut ends[1], none, none.cast(), none.cast());
+        assert_eq!(made, 0, "openpty: {}", std::io::Error::last_os_error());
+        ends.map(|end| File::from(OwnedFd::from_raw_fd(end)))
+    };
+    let name = std::fs::read_link(format!("/proc/self/fd/{}", device.as_raw_fd())).unwrap();
+    (controller, device, name)
+}
+
+/// The native program ends as `ken run` does, and both read pipes and a terminal by
+/// their names. The large file holds every octet
 /// value, in an order that differs from chunk to chunk.
 #[test]
 fn the_native_program_equals_the_interpreter() {
@@ -830,4 +913,12 @@ fn the_native_program_equals_the_interpreter() {
             assert!(native.stdout == large, "the large file is written whole");
         }
     }
+
+    let (tool, native) = (tool(), artifact.join("ken-starter"));
+    let ken = env!("CARGO_BIN_EXE_ken");
+    reads_from_elsewhere(
+        &[ken.as_ref(), "run".as_ref(), tool.as_ref(), "--".as_ref()],
+        &large,
+    );
+    reads_from_elsewhere(&[native.as_ref()], &large);
 }

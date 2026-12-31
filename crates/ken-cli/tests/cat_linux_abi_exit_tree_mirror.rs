@@ -471,6 +471,8 @@ fn fs_request(event: &EffectEvent) -> bool {
                 | Op::FsHandleMetadata
                 | Op::FsReadAt
                 | Op::FsWriteAt
+                | Op::FsReadNext
+                | Op::FsWriteNext
                 | Op::FsSetLength
                 | Op::FsSync
         )

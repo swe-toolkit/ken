@@ -4869,6 +4869,92 @@ mod tests {
         );
     }
 
+    /// **Promise class: durable invariant.** SOURCE: the closed route control of a carried
+    /// loop header: a word that is not the authored one selects the planned default.
+    /// MEASURED: the program of the row above, linked and run, with the authored control
+    /// word on its first edge and with the other one: the exit code, and the trap that the
+    /// final value of the run names in the artifact's own catalog. CLAIMED: a program with
+    /// a wrong control word stops in the planned `ITree` trap and does not go on. THE GAP:
+    /// one edge of one program, and one wrong word.
+    ///
+    /// The word is changed by an environment variable of the compiler, so each program is
+    /// built and run in a process of its own.
+    #[cfg(all(target_os = "linux", feature = "px8-ds-test-support"))]
+    #[test]
+    fn a_wrong_control_word_stops_the_program_in_the_planned_trap() {
+        const CHILD: &str = "KEN_RT_CONTROL_WORD_RUN_CHILD";
+        const CONTROL: &str = "KEN_RT_ITREE_D1_ROUTE_CONTROL";
+        if let Some(word) = std::env::var_os(CHILD) {
+            let route = crate::cranelift_backend::emit_px8tr_nested_post_effect_object(
+                STARTER_ENTRY_SYMBOL,
+                false,
+            )
+            .expect("the mixed checked fixture emits");
+            let traps = route.artifact.trap_catalog.clone();
+            let output_dir = temp_output_dir("control-word-run");
+            let executable = link_process_starter_object_artifact(
+                route.artifact,
+                &output_dir,
+                crate::boundary_resource_profile::starter_smoke_profile(),
+            )
+            .expect("the fixture links");
+            let trace_path = output_dir.join("observation.trace");
+            let output = Command::new(&executable)
+                .env_clear()
+                .env("KEN_HOST_OBSERVATION_PATH", &trace_path)
+                .output()
+                .expect("the program runs");
+            let trace = ken_host::decode_linked_effect_trace(&fs::read(&trace_path).unwrap())
+                .expect("its trace decodes");
+            let trap = (trace.terminal_value < 0).then(|| {
+                decode_signed_root_trap(trace.terminal_value, &traps)
+                    .expect("the final value names a trap of this artifact")
+                    .trap
+            });
+            let stopped = RuntimeTrap {
+                code: RuntimeTrapCode::PatternMatchFailure,
+                message: "PX8-TR checked ITree recursor default".to_string(),
+            };
+            let (code, expected) = if word == "authored" {
+                (0, None)
+            } else {
+                (1, Some(stopped))
+            };
+            assert_eq!(output.status.code(), Some(code), "{output:?}");
+            assert_eq!(trap, expected, "{output:?}");
+            return;
+        }
+
+        for word in ["authored", "changed"] {
+            let mut child = Command::new(std::env::current_exe().expect("unit-test binary"));
+            child
+                .arg("--exact")
+                .arg(
+                    "object_linker_packaging::tests::\
+                     a_wrong_control_word_stops_the_program_in_the_planned_trap",
+                )
+                .arg("--nocapture")
+                .env(CHILD, word)
+                .env_remove(CONTROL)
+                .env_remove("RUST_MIN_STACK");
+            if word == "changed" {
+                child.env(CONTROL, "initial-checked-to-direct");
+            }
+            let output = child.output().expect("spawn the isolated build");
+            let (said, errors) = (
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            );
+            assert!(output.status.success(), "{word}:\n{said}\n{errors}");
+            assert!(said.contains("1 passed"), "{word}: the child ran no row:\n{said}");
+            assert_eq!(
+                errors.contains("RT_CHECKED_SUCCESSOR_CONTROL_APPLIED"),
+                word == "changed",
+                "{word}: whether the control word of the first edge was changed"
+            );
+        }
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn linked_transport_classifies_all_terminal_arms() {

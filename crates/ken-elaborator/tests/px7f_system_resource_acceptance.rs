@@ -30,6 +30,8 @@ fn system_resource_is_opaque_and_only_the_bracket_mints_it() {
         "PrivateDirectoryHandle",
         "private_with_directory_after_open",
         "PrivateFsEnterDirectory",
+        "PrivateFsReadNext",
+        "PrivateFsWriteNext",
         "DirectoryGrant",
         "PrivateDirectoryGrant",
         "private_with_capability_after_open",

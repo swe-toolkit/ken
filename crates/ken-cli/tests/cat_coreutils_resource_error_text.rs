@@ -22,7 +22,7 @@ const RUN: Duration = Duration::from_secs(240);
 /// Promise class: normative compatibility vector. The words are each tool's
 /// documented text for a failure without a cause.
 /// MEASURED: the exit code, stdout and stderr of one run in which every
-/// positioned read of `f` reports one octet more than was asked for, or, for
+/// read of `f` reports one octet more than was asked for, or, for
 /// `tee`, every positioned write to `f` reports none. CLAIMED: the tool
 /// prints its own words when `resource_io_error` gives `None`. THE GAP: the
 /// host turns the two reports into `InvalidBounds` and `NoProgress`. The
@@ -72,9 +72,9 @@ fn causeless(source: &str, args: &[&str], code: i32, stdout: &str, stderr: &str)
 }
 
 // An LD_PRELOAD library that miscounts transfers on the file named by
-// KEN_TEST_MISCOUNT: a positioned read moves nothing and reports one octet
-// more than was asked for, and a positioned write moves nothing and reports
-// that.
+// KEN_TEST_MISCOUNT: a read, at an offset or in order, moves nothing and reports
+// one octet more than was asked for, and a positioned write moves nothing and
+// reports that.
 fn miscount_preload(dir: &Path) -> PathBuf {
     let source = dir.join("miscount.c");
     let library = dir.join("libmiscount.so");
@@ -93,6 +93,13 @@ static int is_target(int fd) {
   struct stat have, want;
   return path && fstat(fd, &have) == 0 && stat(path, &want) == 0 &&
          have.st_dev == want.st_dev && have.st_ino == want.st_ino;
+}
+
+ssize_t read(int fd, void *buf, size_t count) {
+  static ssize_t (*next)(int, void *, size_t) = 0;
+  if (is_target(fd)) return (ssize_t)count + 1;
+  if (!next) next = dlsym(RTLD_NEXT, "read");
+  return next(fd, buf, count);
 }
 
 ssize_t pread64(int fd, void *buf, size_t count, off64_t offset) {

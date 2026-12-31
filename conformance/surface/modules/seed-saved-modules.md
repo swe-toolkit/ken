@@ -3,13 +3,14 @@
 Format: `../../README.md`.
 Spec: `33 §3.2.2`; kernel admission is `18 §4`.
 
-These are black-box expectations for `ken check` and `ken run`; no official
-conformance runner result is claimed. The cases are authored contract
-expectations, not reports of execution. The cache encoding, saved-file names,
-cache-hit count, retention period, and timing are not observable contract:
-saved units may be absent or deleted at any time. Where the spec requires
-source-equivalent behavior, compare each command with the same command run
-using `KEN_MODULE_CACHE=off`; no case requires a cache hit.
+These are black-box expectations for `ken check`, `ken run`, and
+`ken native-build`; no official conformance runner result is claimed. The
+cases are authored contract expectations, not reports of execution. The cache
+encoding, saved-file names, cache-hit count, retention period, and timing are
+not observable contract: saved units may be absent or deleted at any time.
+Where the spec requires source-equivalent behavior, compare each command with
+the same command run using `KEN_MODULE_CACHE=off`; no case requires a cache
+hit.
 
 ## Source-equivalent checking
 
@@ -218,11 +219,114 @@ using `KEN_MODULE_CACHE=off`; no case requires a cache hit.
 - why: unavailable or untrusted cache storage is equivalent to having no
   saved units, not a new program result or a reason to trust shared files.
 
+## Native-build source equivalence
+
+### surface/modules/saved-native-build-artifacts-match-source
+
+- promise class: durable invariant.
+- spec: `33 §3.2.2`; report behavior is `70 §1.4`.
+- given: Create a valid `program.ken` that imports `Near`, which imports
+  `Far`, and whose entry calls an imported declaration. Use the same
+  `ken` executable, source, working directory, resource profile,
+  output-directory path, and report path. Invoke `ken native-build` with
+  `--resolution-report=<path>` immediately after the subcommand, first
+  with `KEN_MODULE_CACHE=off`, then with a private absolute user-owned
+  cache path twice. Before each invocation, remove and recreate the
+  output directory and remove the report. Snapshot every relative path
+  and its bytes.
+- expect: All invocations accept. Each output directory is nonempty and
+  its relative file set and bytes match the source-only run. Each
+  invocation's stdout, stderr, status, and report bytes also match.
+  Do not require that either configured run hit a saved unit.
+- control: The source-only run writes a nonempty output directory and a
+  complete report. Keep all command inputs fixed; only the cache setting
+  differs.
+- why: A native build may use saved imported units, but its artifacts and
+  command answer remain source-equivalent.
+
+### surface/modules/saved-library-build-artifacts-match-source
+
+- promise class: durable invariant.
+- spec: `33 §3.2.2`; library-build arguments are `49 §6`.
+- given: Create a valid library root that imports `Near`, which imports
+  `Far`. Using the same executable, source tree, working directory,
+  explicit resource profile, and output-directory path, build it with
+  `ken native-build` and `--library <name>` in the position of §49 §6,
+  first with `KEN_MODULE_CACHE=off`, then with a private absolute
+  user-owned cache path twice. Remove and recreate the output directory
+  between invocations. Snapshot the full relative file set and bytes.
+- expect: Every invocation accepts and writes a nonempty library output.
+  The relative file set and bytes, stdout, stderr, and status match the
+  source-only build. Do not require that a configured run hit a saved
+  unit.
+- control: The source-only library build produces the output used as the
+  comparator. All inputs and output paths remain fixed; only the cache
+  setting differs.
+- why: A library's files go to other users, so cache configuration cannot
+  change the files it publishes.
+
+## Native builds with imported libraries
+
+### surface/modules/native-build-with-library-rechecks-export-type-module
+
+- promise class: discriminating.
+- spec: `33 §3.2.2`; library sharing and comparison are `49 §§2.3, 6`;
+  report behavior is `70 §1.4`.
+- given: Build and pin `L` against `Some.Shared` with `Used = Int`.
+  Its public type definition `Used` stands in the declared type of export
+  `good`. The program imports `L.good` and `Some.Shared.next`, but does not
+  use `Some.Shared.Used` directly. Use this fixture:
+
+  ```ken
+  -- Some/Shared.ken
+  pub fn next (n : Int) : Int = add_int n (1 : Int)
+  pub const Used : Type = Int
+
+  -- L.ken
+  import Some.Shared (Used)
+  pub fn good (n : Used) : Int = add_int n (10 : Int)
+
+  -- program.ken
+  import L (good)
+  import Some.Shared (next)
+  fn answer (n : Int) : Int = next (good n)
+
+  -- cache-probe.ken
+  import Some.Shared (next)
+  fn probe (n : Int) : Int = next n
+  ```
+
+  For each `Shared` version, use a fresh private absolute cache path.
+  Run `ken check` on the probe with that path, then use the same path for
+  `ken native-build` with `--import-library`, `--resolution-report=<path>`,
+  and a valid fixed pin for `L`. Compare that run with the equivalent
+  `KEN_MODULE_CACHE=off` run. Change only `Used`'s definition from `Int`
+  to `Bool` in the program's `Shared` source; keep `L`, its archive,
+  companion, and pin fixed. Keep the executable, profile, program,
+  output-directory path, report path, and other command arguments fixed
+  within each source version. Reset the output directory and report before
+  each native-build invocation.
+- expect: With `Used = Int`, both builds accept and their output file
+  sets, file bytes, standard streams, status, and resolution-report bytes
+  match. With `Used = Bool`, both builds refuse with matching status,
+  stdout, and stderr. The refusal names export `good`, the differing
+  declaration `Some.Shared.Used`, and provider `L`; do not pin diagnostic
+  wording or output-directory cleanup. Both probe checks accept, but do
+  not establish that a saved unit was retained or loaded.
+- control: The matching `Used = Int` source is the positive control. Only
+  the right-hand side of `Some.Shared.Used` changes in the mismatch case.
+- why: `Used` stands in the declared type of `L.good`, so the library and
+  the program's loaded `Some.Shared` declaration must agree. The correct
+  `Used = Bool` pair refuses; a cache path that loads a unit omitting
+  `Used` could accept it. That is the verdict this case distinguishes.
+
 ## Evidence boundary
 
-The expected outcomes follow `/spec`. No reference implementation or
-`local/refs/` material was consulted. These cases do not specify cache file
-format, which executable bytes are hashed, or whether a cache hit occurs; they
-pin the externally observable source-equivalence and refusal boundaries. The
-spec exposes no cache-read witness, so an answer-equivalent cache read cannot
-be distinguished from a miss by this black-box suite.
+The expected outcomes follow `/spec`.
+No reference implementation or `local/refs/` material was consulted. These
+cases do not specify cache file format, which executable bytes are hashed,
+or whether a cache hit occurs; they pin externally observable output,
+report, and refusal behavior. The spec exposes no cache-read witness, so a
+result-equivalent cache read cannot be distinguished from a miss by this
+black-box suite. The `--library` row checks observable output, not the
+internal source-elaboration route.

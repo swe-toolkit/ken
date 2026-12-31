@@ -45,6 +45,29 @@ pub struct DeclaredInstance {
     pub rows: Vec<Labels>,
 }
 
+/// The name by which a program imports the instance with this symbol, which is of one of
+/// `classes`. The symbol has the full name of the class and that of the type, or the type
+/// itself if it is no declaration; the source names an instance after the last part of each
+/// (`33 §5.3`). Both can hold `_instance_` themselves, so the first one need not end the
+/// class: the longest name among `classes` that fits does.
+pub(super) fn instance_name<'c>(
+    symbol: &StableSymbol,
+    classes: impl IntoIterator<Item = &'c str>,
+) -> Option<String> {
+    let last = |name: &str| name.rsplit('.').next().unwrap_or(name).to_string();
+    let path = symbol.components.get(1..)?.join(".");
+    let split = classes.into_iter().filter_map(|class| {
+        let head = path.strip_prefix(class)?.strip_prefix("_instance_")?;
+        Some((class, head))
+    });
+    let (class, head) = split.max_by_key(|(class, _)| class.len())?;
+    let head = match head.starts_with('(') {
+        true => head.to_string(),
+        false => last(head),
+    };
+    Some(format!("{}_instance_{head}", last(class)))
+}
+
 /// For which type an instance is, as far as its checked type does not say it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InstanceHead {
@@ -484,7 +507,6 @@ pub(super) fn register_instances(
         let by_name = classes.instances.entry((info.class_name.clone(), head));
         by_name.or_insert_with(|| info.clone());
         classes.instances_by_id.insert(key, info);
-        classes.source_instance_packages.insert(package);
     }
     Ok(())
 }

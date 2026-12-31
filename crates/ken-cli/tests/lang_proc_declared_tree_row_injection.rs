@@ -150,7 +150,8 @@ fn expected_host_trees(op: ken_host::HostOpV1) -> (HostTree, HostTree) {
         FsReadFile | FsWriteFile | FsAppendFile | FsMetadata | FsOpenDirectory | FsReadDirectoryBatch
         | FsCreateDirectory | FsRemoveFile | FsRemoveDirectory | FsRename | FsChangeMode | FsReadLink
         | FsCreateSymbolicLink | FsCreateHardLink | FsSetTimes | FsChangeOwner | FsEnterDirectory
-        | FsOpen | FsOpenStandardStream | FsHandleMetadata | FsReadAt | FsWriteAt | FsSetLength | FsSync
+        | FsOpen | FsOpenStandardStream | FsHandleMetadata | FsReadAt | FsWriteAt | FsReadNext
+        | FsWriteNext | FsSetLength | FsSync
         | ResourceRelease | BufferAllocate | BufferFreeze | MappingAllocate | MappingReadView | MappingWriteView
         | MappingAcquireFile | ResourceStreamRead | ResourceStreamWrite | ProcessPlanOpen
         | ProcessPlanPush | ProcessSpawn | ProcessTakePipe | ProcessWait | ProcessSignal

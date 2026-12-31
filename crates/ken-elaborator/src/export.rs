@@ -629,6 +629,8 @@ pub(crate) const fn host_operation_family_v1(
         | ken_host::HostOpV1::FsHandleMetadata
         | ken_host::HostOpV1::FsReadAt
         | ken_host::HostOpV1::FsWriteAt
+        | ken_host::HostOpV1::FsReadNext
+        | ken_host::HostOpV1::FsWriteNext
         | ken_host::HostOpV1::FsSetLength
         | ken_host::HostOpV1::FsSync
         | ken_host::HostOpV1::ResourceRelease
@@ -767,6 +769,8 @@ pub const fn canonical_host_perform_signature_v1(operation: ken_host::HostOpV1) 
         ken_host::HostOpV1::FsHandleMetadata => "FsHandleMetadata",
         ken_host::HostOpV1::FsReadAt => "FsReadAt",
         ken_host::HostOpV1::FsWriteAt => "FsWriteAt",
+        ken_host::HostOpV1::FsReadNext => "FsReadNext",
+        ken_host::HostOpV1::FsWriteNext => "FsWriteNext",
         ken_host::HostOpV1::FsSetLength => "FsSetLength",
         ken_host::HostOpV1::FsSync => "FsSync",
         ken_host::HostOpV1::ResourceRelease => "ResourceRelease",
@@ -1065,7 +1069,7 @@ const FS_HANDLE_ACQUIRED_AT: [ken_host::HostOpV1; 2] = [
     ken_host::HostOpV1::FsOpenStandardStream,
 ];
 
-const FS_HANDLE_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 4] = [
+const FS_HANDLE_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 6] = [
     ResourceLifetimeBindingPoint {
         operation: ken_host::HostOpV1::FsHandleMetadata,
         role: ken_host::ResourceBindingRole::Target,
@@ -1079,18 +1083,34 @@ const FS_HANDLE_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 4] = [
         role: ken_host::ResourceBindingRole::File,
     },
     ResourceLifetimeBindingPoint {
+        operation: ken_host::HostOpV1::FsReadNext,
+        role: ken_host::ResourceBindingRole::File,
+    },
+    ResourceLifetimeBindingPoint {
+        operation: ken_host::HostOpV1::FsWriteNext,
+        role: ken_host::ResourceBindingRole::File,
+    },
+    ResourceLifetimeBindingPoint {
         operation: ken_host::HostOpV1::ResourceRelease,
         role: ken_host::ResourceBindingRole::Target,
     },
 ];
 
-const BUFFER_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 13] = [
+const BUFFER_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 15] = [
     ResourceLifetimeBindingPoint {
         operation: ken_host::HostOpV1::FsReadAt,
         role: ken_host::ResourceBindingRole::Buffer,
     },
     ResourceLifetimeBindingPoint {
         operation: ken_host::HostOpV1::FsWriteAt,
+        role: ken_host::ResourceBindingRole::Buffer,
+    },
+    ResourceLifetimeBindingPoint {
+        operation: ken_host::HostOpV1::FsReadNext,
+        role: ken_host::ResourceBindingRole::Buffer,
+    },
+    ResourceLifetimeBindingPoint {
+        operation: ken_host::HostOpV1::FsWriteNext,
         role: ken_host::ResourceBindingRole::Buffer,
     },
     ResourceLifetimeBindingPoint {
@@ -1256,6 +1276,8 @@ fn validate_resource_use_acquisitions(alphabet: &BTreeSet<String>) -> Result<(),
             &[
                 ken_host::HostOpV1::FsReadAt,
                 ken_host::HostOpV1::FsWriteAt,
+                ken_host::HostOpV1::FsReadNext,
+                ken_host::HostOpV1::FsWriteNext,
                 ken_host::HostOpV1::BufferFreeze,
                 ken_host::HostOpV1::BufferThaw,
                 ken_host::HostOpV1::NetReceive,
@@ -1280,6 +1302,8 @@ fn validate_resource_use_acquisitions(alphabet: &BTreeSet<String>) -> Result<(),
                 ken_host::HostOpV1::FsHandleMetadata,
                 ken_host::HostOpV1::FsReadAt,
                 ken_host::HostOpV1::FsWriteAt,
+                ken_host::HostOpV1::FsReadNext,
+                ken_host::HostOpV1::FsWriteNext,
             ],
         ) {
             return Err(ExportError::ResourceLifetimeUseWithoutAcquire {
@@ -1884,6 +1908,8 @@ mod resource_lifetime_hash_tests {
             "FsOpen".to_string(),
             "FsReadAt".to_string(),
             "FsWriteAt".to_string(),
+            "FsReadNext".to_string(),
+            "FsWriteNext".to_string(),
             "ResourceRelease".to_string(),
         ]);
         let full = project_resource_lifetime_obligation(&full_alphabet)
@@ -1906,6 +1932,8 @@ mod resource_lifetime_hash_tests {
                 binding(ken_host::HostOpV1::FsHandleMetadata, ken_host::ResourceBindingRole::Target),
                 binding(ken_host::HostOpV1::FsReadAt, ken_host::ResourceBindingRole::File),
                 binding(ken_host::HostOpV1::FsWriteAt, ken_host::ResourceBindingRole::File),
+                binding(ken_host::HostOpV1::FsReadNext, ken_host::ResourceBindingRole::File),
+                binding(ken_host::HostOpV1::FsWriteNext, ken_host::ResourceBindingRole::File),
                 binding(ken_host::HostOpV1::ResourceRelease, ken_host::ResourceBindingRole::Target),
             ]
         );
@@ -1916,10 +1944,59 @@ mod resource_lifetime_hash_tests {
             [
                 binding(ken_host::HostOpV1::FsReadAt, ken_host::ResourceBindingRole::Buffer),
                 binding(ken_host::HostOpV1::FsWriteAt, ken_host::ResourceBindingRole::Buffer),
+                binding(ken_host::HostOpV1::FsReadNext, ken_host::ResourceBindingRole::Buffer),
+                binding(ken_host::HostOpV1::FsWriteNext, ken_host::ResourceBindingRole::Buffer),
                 binding(ken_host::HostOpV1::BufferFreeze, ken_host::ResourceBindingRole::Target),
                 binding(ken_host::HostOpV1::ResourceRelease, ken_host::ResourceBindingRole::Target),
             ]
         );
+    }
+
+    /// Promise class: durable invariant (`71 §2.3`).
+    ///
+    /// MEASURED: the two plans of an alphabet that reads a file in order and never at an
+    /// offset, and the refusal of each transfer in order without a file and without a
+    /// buffer. CLAIMED: an outside monitor is told to check these uses as it is for the
+    /// transfers at an offset. THE GAP: the alphabets are written here.
+    #[test]
+    fn a_transfer_in_order_is_a_use_of_its_file_and_its_buffer() {
+        use ken_host::{HostOpV1 as Op, ResourceBindingRole as Role, ResourceKindV1 as Kind};
+        let alphabet = |names: &[&str]| -> BTreeSet<String> {
+            names.iter().map(|name| name.to_string()).collect()
+        };
+        let read = alphabet(&["BufferAllocate", "FsOpen", "FsReadNext", "ResourceRelease"]);
+        let plans = project_resource_lifetime_obligation(&read)
+            .unwrap()
+            .unwrap()
+            .plans;
+        for (plan, kind, role) in [
+            (&plans[0], Kind::FsHandle, Role::File),
+            (&plans[1], Kind::Buffer, Role::Buffer),
+        ] {
+            assert_eq!(plan.resource_kind, kind);
+            assert_eq!(
+                plan.require_same_at,
+                [(Op::FsReadNext, role), (Op::ResourceRelease, Role::Target)]
+                    .map(|(operation, role)| ResourceLifetimeBindingPoint { operation, role })
+            );
+        }
+        for (name, operation) in [
+            ("FsReadNext", Op::FsReadNext),
+            ("FsWriteNext", Op::FsWriteNext),
+        ] {
+            for (acquired, resource_kind) in
+                [("FsOpen", Kind::Buffer), ("BufferAllocate", Kind::FsHandle)]
+            {
+                let refused = project_resource_lifetime_obligation(&alphabet(&[acquired, name]));
+                assert_eq!(
+                    refused.unwrap_err(),
+                    ExportError::ResourceLifetimeUseWithoutAcquire {
+                        resource_kind,
+                        operation
+                    }
+                );
+            }
+        }
     }
 
     /// Promise class: durable invariant (`71 §2.3`).
@@ -2510,6 +2587,8 @@ proc second (_value : Unit)
         let new_operations = [
             (ken_host::HostOpV1::FsReadAt, "FsReadAt"),
             (ken_host::HostOpV1::FsWriteAt, "FsWriteAt"),
+            (ken_host::HostOpV1::FsReadNext, "FsReadNext"),
+            (ken_host::HostOpV1::FsWriteNext, "FsWriteNext"),
             (ken_host::HostOpV1::BufferAllocate, "BufferAllocate"),
             (ken_host::HostOpV1::BufferFreeze, "BufferFreeze"),
             (ken_host::HostOpV1::BufferThaw, "BufferThaw"),
@@ -2600,6 +2679,8 @@ proc second (_value : Unit)
             (ken_host::HostOpV1::FsSetTimes, 0x031b, "FsSetTimes"),
             (ken_host::HostOpV1::FsChangeOwner, 0x031c, "FsChangeOwner"),
             (ken_host::HostOpV1::FsEnterDirectory, 0x031d, "FsEnterDirectory"),
+            (ken_host::HostOpV1::FsReadNext, 0x031e, "FsReadNext"),
+            (ken_host::HostOpV1::FsWriteNext, 0x031f, "FsWriteNext"),
             (ken_host::HostOpV1::FsChangeMode, 0x030a, "FsChangeMode"),
             (ken_host::HostOpV1::FsOpen, 0x030b, "FsOpen"),
             (

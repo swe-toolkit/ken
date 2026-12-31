@@ -83,7 +83,7 @@ and its size, device and inode. The host fixes the rights of the handle:
 
 | Stream | What the handle allows |
 |---|---|
-| `ConsoleStream.Stdin` | reading at an offset, and describing |
+| `ConsoleStream.Stdin` | reading, and describing |
 | `ConsoleStream.Stdout`, `ConsoleStream.Stderr` | describing only |
 
 - **No capability is needed.** The caller of the program handed the file over. The
@@ -92,8 +92,11 @@ and its size, device and inode. The host fixes the rights of the handle:
 - **A read at an offset leaves the stream's position alone,** so `read` goes on
   where it was. The offset counts from the start of the file, not from that
   position: it also reaches what an earlier reader has already taken.
-- **Only a file has offsets.** A pipe, a socket and a terminal answer
-  `ResourceHostIO` with "Illegal seek", number 29. Ask for the kind first.
+- **Only a file has offsets.** A pipe, a socket and a terminal answer a read at an
+  offset with `ResourceHostIO` and "Illegal seek", number 29. `readNext` reads them,
+  and a file as well.
+- **`readNext` shares the stream's position.** It goes on where `read` stopped, and
+  the other way round.
 - **The bracket closes its own handle,** not the stream. A closed stream is
   `/dev/null`.
 

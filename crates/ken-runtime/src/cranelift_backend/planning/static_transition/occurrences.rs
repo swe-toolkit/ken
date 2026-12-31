@@ -107,10 +107,35 @@ pub(super) fn origin_of(node: StaticNodeId) -> StaticOriginId {
     StaticOriginId(node.0)
 }
 
+/// How long what this occurrence evaluates to may live.
 pub(super) fn derive_occurrence_lifetime(
     plan: &StaticTransitionPlan<'_>,
     origin: StaticOriginId,
+) -> Result<PlannedReferentLifetime, CraneliftBackendError> {
+    lifetime_by_cells(plan, origin, &[], &|cell| written_cell_lifetime(plan, cell))
+}
+
+/// The lifetime of a written constructor or record. It is one answer for every
+/// reader, the one its own ownership record is planned from: a binder around
+/// the cell counts as unknown here, whatever the reader knows about it. A
+/// reader with a longer answer would plan a persistent cell around this one.
+fn written_cell_lifetime(
+    plan: &StaticTransitionPlan<'_>,
+    cell: StaticOriginId,
+) -> Result<PlannedReferentLifetime, CraneliftBackendError> {
+    plan.semantic.child_origins(cell)?.iter().try_fold(
+        PlannedReferentLifetime::Persistent,
+        |lifetime, child| Ok(lifetime.max(derive_occurrence_lifetime(plan, *child)?)),
+    )
+}
+
+/// The walk behind [`derive_occurrence_lifetime`]. `cell` answers for each
+/// written constructor or record it reaches, and the walk does not enter one.
+pub(super) fn lifetime_by_cells(
+    plan: &StaticTransitionPlan<'_>,
+    origin: StaticOriginId,
     environment: &[PlannedReferentLifetime],
+    cell: &dyn Fn(StaticOriginId) -> Result<PlannedReferentLifetime, CraneliftBackendError>,
 ) -> Result<PlannedReferentLifetime, CraneliftBackendError> {
     let expr = plan.planned_occurrence_expr(origin)?;
     let child = |position| plan.semantic.child_origin(origin, position);
@@ -121,7 +146,7 @@ pub(super) fn derive_occurrence_lifetime(
         | RuntimeExpr::CheckedRecursiveInvocation { .. }
         | RuntimeExpr::CheckedComputationalIHSlots { .. }
         | RuntimeExpr::CheckedComputationalIHInvocation { .. } => {
-            derive_occurrence_lifetime(plan, child(0)?, environment)?
+            lifetime_by_cells(plan, child(0)?, environment, cell)?
         }
         RuntimeExpr::Value(value) => runtime_value_lifetime(value),
         RuntimeExpr::Var(index) => environment
@@ -129,51 +154,28 @@ pub(super) fn derive_occurrence_lifetime(
             .copied()
             .unwrap_or(PlannedReferentLifetime::ActivationOwned),
         RuntimeExpr::Let { .. } => {
-            let value = derive_occurrence_lifetime(plan, child(0)?, environment)?;
+            let value = lifetime_by_cells(plan, child(0)?, environment, cell)?;
             let mut nested = Vec::with_capacity(environment.len() + 1);
             nested.push(value);
             nested.extend_from_slice(environment);
-            derive_occurrence_lifetime(plan, child(1)?, &nested)?
+            lifetime_by_cells(plan, child(1)?, &nested, cell)?
         }
-        RuntimeExpr::If { .. } => derive_occurrence_lifetime(plan, child(1)?, environment)?
-            .max(derive_occurrence_lifetime(plan, child(2)?, environment)?),
-        RuntimeExpr::Construct { args, .. } => (0..args.len()).try_fold(
-            PlannedReferentLifetime::Persistent,
-            |lifetime, position| {
-                Ok(lifetime.max(derive_occurrence_lifetime(
-                    plan,
-                    child(position)?,
-                    environment,
-                )?))
-            },
-        )?,
-        RuntimeExpr::Record { fields } => (0..fields.len()).try_fold(
-            PlannedReferentLifetime::Persistent,
-            |lifetime, position| {
-                Ok(lifetime.max(derive_occurrence_lifetime(
-                    plan,
-                    child(position)?,
-                    environment,
-                )?))
-            },
-        )?,
+        RuntimeExpr::If { .. } => lifetime_by_cells(plan, child(1)?, environment, cell)?
+            .max(lifetime_by_cells(plan, child(2)?, environment, cell)?),
+        RuntimeExpr::Construct { .. } | RuntimeExpr::Record { .. } => cell(origin)?,
         RuntimeExpr::Match { cases, .. } => {
-            let scrutinee = derive_occurrence_lifetime(plan, child(0)?, environment)?;
+            let scrutinee = lifetime_by_cells(plan, child(0)?, environment, cell)?;
             let mut lifetime = PlannedReferentLifetime::Persistent;
             for (index, case) in cases.iter().enumerate() {
                 let mut nested = Vec::with_capacity(case.binders + environment.len());
                 nested.extend((0..case.binders).map(|_| scrutinee));
                 nested.extend_from_slice(environment);
-                lifetime = lifetime.max(derive_occurrence_lifetime(
-                    plan,
-                    child(1 + index)?,
-                    &nested,
-                )?);
+                lifetime = lifetime.max(lifetime_by_cells(plan, child(1 + index)?, &nested, cell)?);
             }
             lifetime
         }
         RuntimeExpr::ComputationalMatch { cases, .. } => {
-            let scrutinee = derive_occurrence_lifetime(plan, child(0)?, environment)?;
+            let scrutinee = lifetime_by_cells(plan, child(0)?, environment, cell)?;
             let mut lifetime = PlannedReferentLifetime::Persistent;
             for (index, case) in cases.iter().enumerate() {
                 let mut nested = Vec::with_capacity(
@@ -185,15 +187,11 @@ pub(super) fn derive_occurrence_lifetime(
                 );
                 nested.extend((0..case.argument_binders).map(|_| scrutinee));
                 nested.extend_from_slice(environment);
-                lifetime = lifetime.max(derive_occurrence_lifetime(
-                    plan,
-                    child(1 + index)?,
-                    &nested,
-                )?);
+                lifetime = lifetime.max(lifetime_by_cells(plan, child(1 + index)?, &nested, cell)?);
             }
             lifetime
         }
-        RuntimeExpr::Project { .. } => derive_occurrence_lifetime(plan, child(0)?, environment)?,
+        RuntimeExpr::Project { .. } => lifetime_by_cells(plan, child(0)?, environment, cell)?,
         RuntimeExpr::Trap(_) => PlannedReferentLifetime::Persistent,
         RuntimeExpr::PrimitiveCall { .. }
         | RuntimeExpr::Closure { .. }
@@ -232,14 +230,14 @@ pub(super) fn build_occurrence_authority_plan(
                         .semantic
                         .function_owner(child_origin)?
                         .ok_or_else(|| planner_error("source child has no function owner"))?,
-                    lifetime: derive_occurrence_lifetime(plan, child_origin, &[])?,
+                    lifetime: derive_occurrence_lifetime(plan, child_origin)?,
                 })
             })
             .collect::<Result<Vec<_>, CraneliftBackendError>>()?;
         records.push(PlannedOccurrenceAuthority {
             origin,
             owner,
-            lifetime: derive_occurrence_lifetime(plan, origin, &[])?,
+            lifetime: derive_occurrence_lifetime(plan, origin)?,
             children,
         });
     }

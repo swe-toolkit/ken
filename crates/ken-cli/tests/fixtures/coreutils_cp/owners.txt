@@ -844,3 +844,175 @@ stdin n\n
 given as root
 ! cp: overwrite 'p'?\s\c
 exit 1
+== folders that are there
+$ -rp d/. od
+made file od/a x 644 60.000000000 60.000000000
+made link od/ld ../od 60.000000000 60.000000000
+made link od/lo ../out 60.000000000 60.000000000
+made dir od/sub 755 60.000000000 60.000000000
+made file od/sub/b x 644 60.000000000 60.000000000
+call od/sub 1000 1000
+call od/lo 1000 1000
+call od/ld 1000 1000
+$ -a -T d od
+made file od/a x 644 60.000000000 60.000000000
+made link od/ld ../od 60.000000000 60.000000000
+made link od/lo ../out 60.000000000 60.000000000
+made dir od/sub 755 60.000000000 60.000000000
+made file od/sub/b x 644 60.000000000 60.000000000
+call od/sub 1000 1000
+call od/lo 1000 1000
+call od/ld 1000 1000
+$ -rp d/. od
+given fails 30
+! cp: failed to preserve ownership for 'od/./sub': Read-only file system
+! cp: failed to preserve ownership for od/./lo: Read-only file system
+! cp: failed to preserve ownership for od/./ld: Read-only file system
+made file od/a x 644 60.000000000 60.000000000
+made link od/ld ../od now now
+made link od/lo ../out now now
+made dir od/sub 700 60.000000000 60.000000000
+made file od/sub/b x 644 60.000000000 60.000000000
+refused od/sub 1000 1000 30
+refused od/lo 1000 1000 30
+refused od/ld 1000 1000 30
+exit 1
+$ -a -T q r
+given dir q 700 60.000000000 60.000000000
+given file q/f x 644 60.000000000 60.000000000
+given dir r 755 60.000000000 60.000000000
+given file r/f old 644 60.000000000 60.000000000
+given as root
+given fails 1
+now dir r 700 60.000000000 60.000000000
+now file r/f x 644 60.000000000 60.000000000
+$ -rp q/. r
+given dir q 700 60.000000000 60.000000000
+given dir q/s 700 60.000000000 60.000000000
+given dir r 755 60.000000000 60.000000000
+given dir r/s 755 60.000000000 60.000000000
+given as root
+given fails 1
+now dir r 700 60.000000000 60.000000000
+now dir r/s 700 60.000000000 60.000000000
+$ -a -T d od
+given mode d 700
+given as root
+given fails 1
+! cp: failed to preserve ownership for 'od/sub/b': Operation not permitted
+! cp: failed to preserve ownership for 'od/sub': Operation not permitted
+! cp: failed to preserve ownership for 'od/a': Operation not permitted
+! cp: failed to preserve ownership for od/lo: Operation not permitted
+! cp: failed to preserve ownership for od/ld: Operation not permitted
+now dir od 700 60.000000000 60.000000000
+made file od/a x 600 60.000000000 60.000000000
+made link od/ld ../od now now
+made link od/lo ../out now now
+made dir od/sub 700 60.000000000 60.000000000
+made file od/sub/b x 600 60.000000000 60.000000000
+refused od/sub/b 1000 1000 1
+refused od/sub 1000 1000 1
+refused od/a 1000 1000 1
+refused od/lo 1000 1000 1
+refused od/ld 1000 1000 1
+exit 1
+$ -a -T d od
+given owner od 1001 996
+given mode d 700
+given as root
+given fails 1
+! cp: failed to preserve ownership for 'od/sub/b': Operation not permitted
+! cp: failed to preserve ownership for 'od/sub': Operation not permitted
+! cp: failed to preserve ownership for 'od/a': Operation not permitted
+! cp: failed to preserve ownership for od/lo: Operation not permitted
+! cp: failed to preserve ownership for od/ld: Operation not permitted
+! cp: failed to preserve ownership for 'od': Operation not permitted
+now dir od 700 60.000000000 60.000000000
+made file od/a x 600 60.000000000 60.000000000
+made link od/ld ../od now now
+made link od/lo ../out now now
+made dir od/sub 700 60.000000000 60.000000000
+made file od/sub/b x 600 60.000000000 60.000000000
+refused od/sub/b 1000 1000 1
+refused od/sub 1000 1000 1
+refused od/a 1000 1000 1
+refused od/lo 1000 1000 1
+refused od/ld 1000 1000 1
+refused od 1000 1000 1
+exit 1
+$ -a -T d od
+given owner od 1000 996
+given mode od 777
+given fails 5
+! cp: failed to preserve ownership for 'od/sub': Input/output error
+! cp: failed to preserve ownership for od/lo: Input/output error
+! cp: failed to preserve ownership for od/ld: Input/output error
+! cp: failed to preserve ownership for 'od': Input/output error
+now dir od 700 60.000000000 60.000000000
+made file od/a x 644 60.000000000 60.000000000
+made link od/ld ../od now now
+made link od/lo ../out now now
+made dir od/sub 700 60.000000000 60.000000000
+made file od/sub/b x 644 60.000000000 60.000000000
+refused od/sub 1000 1000 5
+refused od/lo 1000 1000 5
+refused od/ld 1000 1000 5
+refused od 1000 1000 5
+exit 1
+$ -a -T d od
+given owner od 1000 996
+given mode od 777
+given fails 1
+now dir od 755 60.000000000 60.000000000
+made file od/a x 644 60.000000000 60.000000000
+made link od/ld ../od 60.000000000 60.000000000
+made link od/lo ../out 60.000000000 60.000000000
+made dir od/sub 755 60.000000000 60.000000000
+made file od/sub/b x 644 60.000000000 60.000000000
+refused od/sub 1000 1000 1
+refused od/sub - 1000 1
+refused od/lo 1000 1000 1
+refused od/ld 1000 1000 1
+refused od 1000 1000 1
+refused od - 1000 1
+$ -r --preserve=ownership -T d od
+given owner od 1001 996
+given mode od 777
+given as root
+given fails 1
+! cp: failed to preserve ownership for 'od/sub/b': Operation not permitted
+! cp: failed to preserve ownership for 'od/sub': Operation not permitted
+! cp: failed to preserve ownership for 'od/a': Operation not permitted
+! cp: failed to preserve ownership for od/lo: Operation not permitted
+! cp: failed to preserve ownership for od/ld: Operation not permitted
+! cp: failed to preserve ownership for 'od': Operation not permitted
+made file od/a x 600 now now
+made link od/ld ../od now now
+made link od/lo ../out now now
+made dir od/sub 700 now now
+made file od/sub/b x 600 now now
+refused od/sub/b 1000 1000 1
+refused od/sub 1000 1000 1
+refused od/a 1000 1000 1
+refused od/lo 1000 1000 1
+refused od/ld 1000 1000 1
+refused od 1000 1000 1
+exit 1
+$ -p --parents d/sub/b od
+given dir od/d 700 60.000000000 60.000000000
+now dir od/d 755 60.000000000 60.000000000
+made dir od/d/sub 755 60.000000000 60.000000000
+made file od/d/sub/b x 644 60.000000000 60.000000000
+call od/d/sub 1000 1000
+call od/d 1000 1000
+$ -rp --parents d/. od
+given dir od/d 700 60.000000000 60.000000000
+now dir od/d 755 60.000000000 60.000000000
+made file od/d/a x 644 60.000000000 60.000000000
+made link od/d/ld ../od 60.000000000 60.000000000
+made link od/d/lo ../out 60.000000000 60.000000000
+made dir od/d/sub 755 60.000000000 60.000000000
+made file od/d/sub/b x 644 60.000000000 60.000000000
+call od/d/sub 1000 1000
+call od/d/lo 1000 1000
+call od/d/ld 1000 1000

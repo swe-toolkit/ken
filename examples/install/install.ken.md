@@ -2426,11 +2426,7 @@ proc make_last
                   match is_errno 20 cause {
                     True ↦ cannot_make name (cause_of failure) report;
                     False ↦
-                      complain
-                        AFull
-                        tool_name
-                        (cannot_change (quote_operand_bytes name) cause)
-                        report
+                      complain AFull tool_name (cannot_settle manner.owner name cause) report
                   };
                 Ok entry ↦
                   match is_directory entry.kind {
@@ -2442,7 +2438,14 @@ proc make_last
                         name
                         entry
                         report
-                        (settle cap manner.actions name entry (entry_bits entry) report)
+                        (settle
+                          cap
+                          manner.actions
+                          manner.owner
+                          name
+                          entry
+                          (entry_bits entry)
+                          report)
                   }
               })
       })
@@ -2542,8 +2545,7 @@ proc settle_new
     (look cap (without_final_slashes name))
     (λfound.
       match found {
-        Err cause ↦
-          complain AFull tool_name (cannot_change (quote_operand_bytes name) cause) report;
+        Err cause ↦ complain AFull tool_name (cannot_settle owner name cause) report;
         Ok entry ↦
           settle_owner
             (change_entry_owner AFull cap (without_final_slashes name))
@@ -2551,7 +2553,7 @@ proc settle_new
             name
             entry
             report
-            (settle cap actions name entry (only_special (entry_bits entry)) report)
+            (settle cap actions owner name entry (only_special (entry_bits entry)) report)
       })
 
 -- Gives a directory its owner, if it has another one, and goes on. `change` gives it to a user
@@ -2581,14 +2583,7 @@ proc settle_owner
               match done {
                 Ok _ ↦ next;
                 Err failure ↦
-                  complain
-                    AFull
-                    tool_name
-                    (around
-                      b"cannot change owner and permissions of "
-                      (quote_operand_bytes name)
-                      (reason (cause_of failure)))
-                    report
+                  complain AFull tool_name (cannot_settle owner name (cause_of failure)) report
               })
       }
   }
@@ -2611,6 +2606,7 @@ fn only_special (mode : ModeBits) : ModeBits =
 proc settle
       (cap : Cap AFull)
       (actions : List Action)
+      (owner : NewOwner)
       (name : Bytes)
       (entry : Entry)
       (before : ModeBits)
@@ -2632,13 +2628,23 @@ proc settle
             match done {
               Ok _ ↦ host_pure AFull Report report;
               Err failure ↦
-                complain
-                  AFull
-                  tool_name
-                  (cannot_change (quote_operand_bytes name) (cause_of failure))
-                  report
+                complain AFull tool_name (cannot_settle owner name (cause_of failure)) report
             })
     }
+
+-- What GNU says of a directory whatever has failed: the look at it, its owner or its mode.
+fn cannot_settle (owner : NewOwner) (name : Bytes) (cause : IOError) : Bytes =
+  match owner {
+    MkNewOwner user group _ ↦
+      match bool_or (is_some Int user) (is_some Int group) {
+        True ↦
+          around
+            b"cannot change owner and permissions of "
+            (quote_operand_bytes name)
+            (reason cause);
+        False ↦ cannot_change (quote_operand_bytes name) cause
+      }
+  }
 ```
 
 ## What a path names
@@ -3170,6 +3176,9 @@ where it says otherwise:
   the exit is 1, and the directory stays open to its owner only. GNU has made
   the directory with its mode and needs no second step, unless MODE has a
   set-user-ID, set-group-ID or sticky bit.
+- **A new directory whose owner is refused** has mode 700. With GNU it has what MODE
+  gives to the owner, and the sticky bit: 1700 for `-m 1777`, and 400 for `-m 444`.
+  The message and the exit code are the same.
 - **A pipe whose reader has gone.** Both make every copy. GNU is then ended by
   SIGPIPE, without a word. `ken` ignores that signal, so the tool reports `write
   error: Broken pipe` and exits 1.

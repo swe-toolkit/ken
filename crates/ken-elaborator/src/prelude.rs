@@ -375,6 +375,8 @@ pub fn empty_prelude_env() -> PreludeEnv {
         private_buffer_allocate_id: z,
         private_fs_read_at_id: z,
         private_fs_write_at_id: z,
+        private_fs_read_next_id: z,
+        private_fs_write_next_id: z,
         private_buffer_freeze_id: z,
         private_buffer_thaw_id: z,
         private_mapping_allocate_id: z,
@@ -579,6 +581,8 @@ pub struct PreludeEnv {
     pub private_buffer_allocate_id: GlobalId,
     pub private_fs_read_at_id: GlobalId,
     pub private_fs_write_at_id: GlobalId,
+    pub private_fs_read_next_id: GlobalId,
+    pub private_fs_write_next_id: GlobalId,
     pub private_buffer_freeze_id: GlobalId,
     pub private_buffer_thaw_id: GlobalId,
     pub private_mapping_allocate_id: GlobalId,
@@ -1003,6 +1007,8 @@ struct PreludeOperationIds {
     private_buffer_allocate_id: GlobalId,
     private_fs_read_at_id: GlobalId,
     private_fs_write_at_id: GlobalId,
+    private_fs_read_next_id: GlobalId,
+    private_fs_write_next_id: GlobalId,
     private_buffer_freeze_id: GlobalId,
     private_buffer_thaw_id: GlobalId,
     private_mapping_allocate_id: GlobalId,
@@ -1035,6 +1041,8 @@ struct PreludeResourceIds {
     private_buffer_allocate_id: GlobalId,
     private_fs_read_at_id: GlobalId,
     private_fs_write_at_id: GlobalId,
+    private_fs_read_next_id: GlobalId,
+    private_fs_write_next_id: GlobalId,
     private_buffer_freeze_id: GlobalId,
     private_buffer_thaw_id: GlobalId,
     private_mapping_allocate_id: GlobalId,
@@ -2747,7 +2755,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
                 named(vec![resource_socket_stream_t.clone(), socket_shutdown_t]),
                 named(vec![socket_target_t]),
                 named(vec![resource_fs_handle_t.clone(), int_t.clone()]),
-                named(vec![resource_fs_handle_t]),
+                named(vec![resource_fs_handle_t.clone()]),
                 // PX11-DATAGRAM-SOCKETS, after the seven stream constructors
                 // and the two later descriptor operations.
                 named(vec![cap_a(), socket_address_t.clone()]),
@@ -2799,7 +2807,11 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
                 named(vec![monotonic_timer_t]),
                 named(vec![signals_t]),
                 named(vec![signal_claim_t]),
-                named(vec![resource_buffer_t, int_t.clone(), bytes_t.clone()]),
+                named(vec![
+                    resource_buffer_t.clone(),
+                    int_t.clone(),
+                    bytes_t.clone(),
+                ]),
                 // `ReadLink`: the capability and the path.
                 named(vec![cap_a(), bytes_t.clone()]),
                 // Spec 38 §1.17: the three facts have no operand.
@@ -2844,6 +2856,21 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
                 // Spec 38 §1.14.3: the path of a directory, and whether a final link is
                 // itself the entry.
                 named(vec![cap_a(), bytes_t.clone(), bool_t]),
+                // Spec 38 §1.7.1: a transfer at the file's own position. The write
+                // carries the acquisition that its span came from.
+                named(vec![
+                    resource_fs_handle_t.clone(),
+                    resource_buffer_t.clone(),
+                    int_t.clone(),
+                    int_t.clone(),
+                ]),
+                named(vec![
+                    resource_fs_handle_t,
+                    resource_buffer_t.clone(),
+                    int_t.clone(),
+                    int_t.clone(),
+                    resource_buffer_t,
+                ]),
             ]
         },
     })
@@ -2942,6 +2969,8 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         "PrivateSystemNiceness",
         "PrivateProcessChangeNiceness",
         "PrivateFsEnterDirectory",
+        "PrivateFsReadNext",
+        "PrivateFsWriteNext",
     ]
     .into_iter()
     .zip(fs_ctor_ids)
@@ -2962,6 +2991,8 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
     let private_buffer_allocate_id = elab.globals["PrivateBufferAllocate"];
     let private_fs_read_at_id = elab.globals["PrivateFsReadAt"];
     let private_fs_write_at_id = elab.globals["PrivateFsWriteAt"];
+    let private_fs_read_next_id = elab.globals["PrivateFsReadNext"];
+    let private_fs_write_next_id = elab.globals["PrivateFsWriteNext"];
     let private_buffer_freeze_id = elab.globals["PrivateBufferFreeze"];
     let private_buffer_thaw_id = elab.globals["PrivateBufferThaw"];
     let private_mapping_allocate_id = elab.globals["PrivateMappingAllocate"];
@@ -3018,6 +3049,8 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         private_buffer_allocate_id,
         private_fs_read_at_id,
         private_fs_write_at_id,
+        private_fs_read_next_id,
+        private_fs_write_next_id,
         private_buffer_freeze_id,
         private_buffer_thaw_id,
         private_mapping_allocate_id,
@@ -3061,6 +3094,8 @@ fn register_prelude_resource_shapes(elab: &mut ElabEnv, type0: &Term) -> Result<
         private_buffer_allocate_id: op.private_buffer_allocate_id,
         private_fs_read_at_id: op.private_fs_read_at_id,
         private_fs_write_at_id: op.private_fs_write_at_id,
+        private_fs_read_next_id: op.private_fs_read_next_id,
+        private_fs_write_next_id: op.private_fs_write_next_id,
         private_buffer_freeze_id: op.private_buffer_freeze_id,
         private_buffer_thaw_id: op.private_buffer_thaw_id,
         private_mapping_allocate_id: op.private_mapping_allocate_id,
@@ -3209,7 +3244,9 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
            ChangeOwner cap path owner group entry |-> Result FileError Unit; \
            PrivateSystemNiceness |-> Result IOError Int; \
            PrivateProcessChangeNiceness cap lowers amount |-> Result ResourceError Unit; \
-           PrivateFsEnterDirectory cap path entry |-> Result FileError (DirectoryGrant a) \
+           PrivateFsEnterDirectory cap path entry |-> Result FileError (DirectoryGrant a); \
+           PrivateFsReadNext file buffer buffer_start length |-> Result ResourceError ReadProgress; \
+           PrivateFsWriteNext file buffer buffer_start length span_origin |-> Result ResourceError WriteProgress \
          }"
     )
     .map_err(|e| ElabError::Internal(format!("prelude fs_resp failed: {}", e)))?;
@@ -3847,6 +3884,8 @@ fn register_prelude_program(elab: &mut ElabEnv, auth_t: &Term, cap_id: GlobalId)
         "PrivateBufferAllocate",
         "PrivateFsReadAt",
         "PrivateFsWriteAt",
+        "PrivateFsReadNext",
+        "PrivateFsWriteNext",
         "PrivateBufferFreeze",
         "PrivateMappingAllocate",
         "PrivateMappingReadView",
@@ -4362,6 +4401,8 @@ fn assemble_prelude_env(runtime_roles: Box<CanonicalRuntimeRoles>, core: Prelude
         private_buffer_allocate_id: fs_ids.private_buffer_allocate_id,
         private_fs_read_at_id: fs_ids.private_fs_read_at_id,
         private_fs_write_at_id: fs_ids.private_fs_write_at_id,
+        private_fs_read_next_id: fs_ids.private_fs_read_next_id,
+        private_fs_write_next_id: fs_ids.private_fs_write_next_id,
         private_buffer_freeze_id: fs_ids.private_buffer_freeze_id,
         private_buffer_thaw_id: fs_ids.private_buffer_thaw_id,
         private_mapping_allocate_id: fs_ids.private_mapping_allocate_id,
@@ -4700,6 +4741,57 @@ fn register_post_bracket_io(elab: &mut ElabEnv) -> Result<(), ElabError> {
              (Result ResourceError WriteProgress) r)",
     )
     .map_err(|e| ElabError::Internal(format!("prelude writeAt failed: {e}")))?;
+    // The same transfers at the file's own position. The window is admitted as by
+    // `readAt`; there is no offset to admit.
+    elab.elaborate_decl(
+        "proc readNext (a : Auth) (file : Resource ResourceKind.FsHandle) \
+           (buffer : BufferHandle) (window : BufferWindow) \
+           : HostIO a (Result ResourceError ReadProgress) visits [FS] = \
+         match leq_int (0 : Int) (buffer_window_start window) { \
+           False |-> private_read_at_result a \
+             (Err ResourceError ReadProgress InvalidBounds); \
+           True |-> match leq_int (0 : Int) (buffer_window_length window) { \
+             False |-> private_read_at_result a \
+               (Err ResourceError ReadProgress InvalidBounds); \
+             True |-> match leq_int (buffer_window_start window) \
+               (buffer_handle_capacity buffer) { \
+               False |-> private_read_at_result a \
+                 (Err ResourceError ReadProgress InvalidBounds); \
+               True |-> let effective = buffer_min_int \
+                   (buffer_window_length window) \
+                   (sub_int (buffer_handle_capacity buffer) \
+                     (buffer_window_start window)) in \
+                 match eq_int effective (0 : Int) { \
+                   True |-> private_read_at_result a \
+                     (Ok ResourceError ReadProgress ReadEof); \
+                   False |-> Vis (Coproduct (FSOp a) AmbientOp) \
+                     (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp) \
+                     (Result ResourceError ReadProgress) \
+                     (InL (FSOp a) AmbientOp (PrivateFsReadNext a file \
+                       (buffer_handle_resource buffer) \
+                       (buffer_window_start window) effective)) \
+                     (\\r. private_read_at_result a r) \
+                 } \
+             } \
+           } \
+         }",
+    )
+    .map_err(|e| ElabError::Internal(format!("prelude readNext failed: {e}")))?;
+    elab.elaborate_decl(
+        "proc writeNext (a : Auth) (file : Resource ResourceKind.FsHandle) \
+           (buffer : BufferHandle) (span : BufferSpan) \
+           : HostIO a (Result ResourceError WriteProgress) visits [FS] = \
+         Vis (Coproduct (FSOp a) AmbientOp) \
+           (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp) \
+           (Result ResourceError WriteProgress) \
+           (InL (FSOp a) AmbientOp (PrivateFsWriteNext a file \
+             (buffer_handle_resource buffer) \
+             (buffer_span_start span) (buffer_span_length span) (buffer_span_origin span))) \
+           (\\r. Ret (Coproduct (FSOp a) AmbientOp) \
+             (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp) \
+             (Result ResourceError WriteProgress) r)",
+    )
+    .map_err(|e| ElabError::Internal(format!("prelude writeNext failed: {e}")))?;
     elab.elaborate_decl(
         "proc spanBytes (a : Auth) (buffer : BufferHandle) (span : BufferSpan) \
            : HostIO a (Result ResourceError Bytes) visits [FS] = \

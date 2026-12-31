@@ -23,8 +23,8 @@ from ci_audit_exclusions import INVENTORY as UNTRACED_INVENTORY
 from ci_group_selection import projection
 from ci_read_audit import (CONTEXT_AFTER, CONTEXT_BEFORE, CONTEXT_LAST, ERROR_TRACE_BYTES, AuditError,
                            OpaqueRecordError, Policy, Read, RuntimeFindings, audit_build, audit_runtime,
-                           audit_trace, below, dep_inputs, emit_findings, main, opaque_context, root_fd_probe,
-                           shortened, tracked_inputs, trace_events, trace_paths, trace_records)
+                           audit_trace, below, dep_inputs, emit_findings, main, opaque_context, result_class,
+                           root_fd_probe, shortened, tracked_inputs, trace_events, trace_paths, trace_records)
 
 
 class SetupTests(unittest.TestCase):
@@ -1683,6 +1683,49 @@ class PolicyTests(unittest.TestCase):
             for fd in (rd, wr):
                 if fd is not None:
                     os.close(fd)
+
+    RESTARTS = ('ERESTARTSYS (To be restarted if SA_RESTART is set)',
+                'ERESTARTNOINTR (To be restarted)',
+                'ERESTARTNOHAND (To be restarted if no handler)',
+                'ERESTART_RESTARTBLOCK (Interrupted by signal)')
+
+    def test_a_call_that_a_signal_ends_is_an_error_and_the_restarted_one_reads(self):
+        # Reduced from UNION-75 shard 10: a signal comes while the open of a pipe waits.
+        # The descriptor of the open after it is live; none is recorded for the first.
+        for restart in self.RESTARTS:
+            for ended in (f'1 openat(3</tmp/x>, "p", O_RDONLY|O_NOFOLLOW) = ? {restart}\n',
+                          '1 openat(3</tmp/x>, "p", O_RDONLY|O_NOFOLLOW <unfinished ...>\n'
+                          f'1 <... openat resumed>) = ? {restart}\n'):
+                trace = (ended + '1 --- SIGTERM {si_signo=SIGTERM, si_code=SI_USER, si_pid=2, si_uid=0} ---\n'
+                         '1 openat(3</tmp/x>, "p", O_RDONLY|O_NOFOLLOW) = 4</tmp/x/p>\n'
+                         '1 +++ exited with 0 +++\n')
+                with self.subTest(trace=ended):
+                    reads = list(trace_events(trace.splitlines(), '/checkout'))
+                    self.assertEqual([(r.path, result_class(r.result), r.fd) for r in reads],
+                                     [('/tmp/x/p', restart.split()[0], None), ('/tmp/x/p', 'ok', 4)])
+
+    def test_a_call_that_a_signal_ends_still_names_what_it_asked_for(self):
+        for restart in self.RESTARTS:
+            name = restart.split()[0]
+            trace = (f'1 openat(AT_FDCWD</checkout>, "catalog/uncovered", O_RDONLY) = ? {restart}\n'
+                     f'1 openat(AT_FDCWD</checkout>, "library/covered/x", O_RDONLY) = ? {restart}')
+            with self.subTest(result=restart):
+                self.assertEqual(self.structural_fixture(trace)[0],
+                                 {('uncovered read', 'probe', 'catalog/uncovered'): {('openat', name)}})
+
+    def test_a_process_creation_that_a_signal_ends_has_no_child(self):
+        trace = ('1 clone(child_stack=NULL, flags=SIGCHLD) = ? ERESTARTNOINTR (To be restarted)\n'
+                 '1 clone(child_stack=NULL, flags=SIGCHLD) = 2\n'
+                 '2 +++ exited with 0 +++\n1 +++ exited with 0 +++\n')
+        self.assertEqual(list(trace_events(trace.splitlines(), '/checkout')), [])
+        with self.assertRaisesRegex(AuditError, 'missing reap records for TIDs 2'):
+            list(trace_events(trace.replace('2 +++ exited with 0 +++\n', '').splitlines(), '/checkout'))
+
+    def test_no_other_result_without_a_value_is_an_error_of_the_call(self):
+        for result in ('? EWHATEVER (Not a restart)', '? ERESTART', '? ERESTARTSYSTEM (no)', '? 3', '? <other>'):
+            trace = f'1 openat(3</tmp/x>, "p", O_RDONLY) = {result}\n1 +++ exited with 0 +++\n'
+            with self.subTest(result=result), self.assertRaisesRegex(AuditError, 'unrecognized file result'):
+                list(trace_events(trace.splitlines(), '/checkout'))
 
     def test_reaped_getdents_attempt_is_membership_not_content(self):
         policy = self.policy()

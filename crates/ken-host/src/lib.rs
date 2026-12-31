@@ -409,7 +409,7 @@ mod linux {
 
     /// The flags of every leaf open.
     fn open_flags(request: OpenRequest) -> OFlags {
-        match request {
+        let flags = match request {
             OpenRequest::Read => OFlags::RDONLY | OFlags::NOFOLLOW,
             OpenRequest::ReadDirectory => OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW,
             OpenRequest::Metadata => OFlags::PATH | OFlags::NOFOLLOW,
@@ -427,7 +427,23 @@ mod linux {
                 OFlags::WRONLY | OFlags::CREATE | OFlags::APPEND | OFlags::NOFOLLOW
             }
         }
-        .union(OFlags::CLOEXEC)
+        .union(OFlags::CLOEXEC);
+        if flags.intersects(OFlags::PATH | OFlags::DIRECTORY) {
+            return flags;
+        }
+        // A program that opens a terminal does not get it as its controlling
+        // terminal. The opens above cannot do that.
+        flags.union(OFlags::NOCTTY)
+    }
+
+    /// `WriteExisting` does not wait in its open, for the reader of a FIFO. The
+    /// transfers of a resource do, so the flag ends here.
+    fn waiting(fd: OwnedFd, request: OpenRequest) -> io::Result<OwnedFd> {
+        if request == OpenRequest::WriteExisting {
+            let flags = fs::fcntl_getfl(&fd)?;
+            fs::fcntl_setfl(&fd, flags.difference(OFlags::NONBLOCK))?;
+        }
+        Ok(fd)
     }
 
     /// The mode of a file that the open creates, before the umask. It is an
@@ -524,6 +540,7 @@ mod linux {
             Mode::empty(),
         )
         .map_err(io::Error::from)
+        .and_then(|fd| waiting(fd, request))
     }
 
     pub(super) fn holds_fifo(handle: &Handle) -> io::Result<bool> {
@@ -552,8 +569,9 @@ mod linux {
             open_flags(request),
             creation_mode(request),
         )
-        .map(|fd| ResourceHandle(fd.into()))
         .map_err(io::Error::from)
+        .and_then(|fd| waiting(fd, request))
+        .map(|fd| ResourceHandle(fd.into()))
     }
 
     pub(super) fn refuse_held_link(held: ResourceHandle) -> io::Result<ResourceHandle> {
@@ -738,6 +756,19 @@ mod linux {
         handle.0.write_at(bytes, offset)
     }
 
+    /// One `read(2)`, at the position of the open file.
+    pub(super) fn resource_read_next(
+        handle: &ResourceHandle,
+        bytes: &mut [u8],
+    ) -> io::Result<usize> {
+        (&handle.0).read(bytes)
+    }
+
+    /// One `write(2)`, at the position of the open file.
+    pub(super) fn resource_write_next(handle: &ResourceHandle, bytes: &[u8]) -> io::Result<usize> {
+        (&handle.0).write(bytes)
+    }
+
     pub(super) fn resource_set_length(handle: &ResourceHandle, length: u64) -> io::Result<()> {
         handle.0.set_len(length)
     }
@@ -765,9 +796,10 @@ mod linux {
         );
     }
 
+    /// The octets from the handle's position to the end. Its callers have just opened
+    /// it, so that is the whole file, or what a pipe gives until its writers close.
     pub(super) fn read(handle: &Handle) -> io::Result<Vec<u8>> {
         let mut file = &*handle.0;
-        file.seek(SeekFrom::Start(0))?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
         Ok(bytes)
@@ -1472,8 +1504,8 @@ pub fn is_fifo_at(parent: &RootedHandle, leaf: &PathComponent) -> HostResult<boo
     }
 }
 
-/// The error for a FIFO that is read or appended to as a whole file: the one that
-/// seeking in it gives.
+/// The error for a FIFO that is appended to as a whole file: the one that seeking in
+/// it gives.
 pub fn fifo_has_no_offset_v1() -> io::Error {
     io::Error::from_raw_os_error(libc::ESPIPE)
 }
@@ -1790,6 +1822,34 @@ pub fn process_stream_write_v1(
     bytes: &[u8],
 ) -> std::io::Result<usize> {
     process_v1::stream_write_v1(fd, bytes)
+}
+
+/// Read once at the position of the open file, which moves by what was read.
+pub fn resource_read_next_v1(handle: &ResourceHandleV1, bytes: &mut [u8]) -> HostResult<usize> {
+    assert_current_target_abi()?;
+    #[cfg(target_os = "linux")]
+    {
+        linux::resource_read_next(&handle.inner, bytes).map_err(Into::into)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (handle, bytes);
+        unsupported()
+    }
+}
+
+/// Write once at the position of the open file, which moves by what was written.
+pub fn resource_write_next_v1(handle: &ResourceHandleV1, bytes: &[u8]) -> HostResult<usize> {
+    assert_current_target_abi()?;
+    #[cfg(target_os = "linux")]
+    {
+        linux::resource_write_next(&handle.inner, bytes).map_err(Into::into)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (handle, bytes);
+        unsupported()
+    }
 }
 
 pub fn resource_set_length_v1(handle: &ResourceHandleV1, length: u64) -> HostResult<()> {
@@ -2468,7 +2528,7 @@ mod tests {
         // trips `parse_probe`'s "duplicate probe fact". Those pre-existing gates
         // are the real first line for duplicates; this anchor is not, and does
         // not claim to be.
-        const EXPECTED_ABI_FACT_NAMES: [&str; 52] = [
+        const EXPECTED_ABI_FACT_NAMES: [&str; 54] = [
             "POINTER_WIDTH",
             "POINTER_ALIGNMENT",
             "C_CHAR_WIDTH",
@@ -2493,6 +2553,7 @@ mod tests {
             "O_EXCL",
             "O_TRUNC",
             "O_NONBLOCK",
+            "O_NOCTTY",
             "O_DIRECTORY",
             "O_NOFOLLOW",
             "O_PATH",
@@ -2516,6 +2577,7 @@ mod tests {
             "SYS_FCHOWNAT",
             "SYS_STATX",
             "SYS_FSTATFS",
+            "SYS_FCNTL",
             "SYS_GETDENTS64",
             "SYS_MMAP",
             "SYS_MUNMAP",
@@ -3006,7 +3068,8 @@ mod tests {
         write_new(&created, b"one").expect("write");
         let file_handle = open_at(&root, &file, OpenRequest::ReadWrite).expect("reopen file");
         append(&file_handle, b"-two").expect("append");
-        assert_eq!(read(&file_handle).expect("read"), b"one-two");
+        let appended = open_at(&root, &file, OpenRequest::Read).expect("open the whole file");
+        assert_eq!(read(&appended).expect("read"), b"one-two");
         assert_eq!(metadata(&file_handle).expect("metadata").size, 7);
 
         let renamed = PathComponent::new(b"renamed").expect("renamed");

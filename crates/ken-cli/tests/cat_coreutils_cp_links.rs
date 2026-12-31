@@ -206,6 +206,17 @@ fn a_file_onto_itself_matches_gnu() {
     );
 }
 
+/// RT-FS-NAMES-FROM-AN-OPEN-FOLDER. Promise class: normative compatibility vector. What goes on
+/// inside an open folder and what by its path: second names in two operands and over a link,
+/// links that lead to the file in the way, and a DEST that is a link or the copy itself.
+#[test]
+fn copies_from_an_open_folder_match_gnu() {
+    check_group(
+        "copies_from_an_open_folder_match_gnu",
+        "from an open folder",
+    );
+}
+
 /// Promise class: durable invariant of the comparison itself. MEASURED: which access times it
 /// takes for the folder `n/ls` of `-aL d n`, whose source is `d/s`. CLAIMED: only GNU's `now`
 /// and the time of that source. Three other folders have the same modification time.
@@ -343,6 +354,7 @@ fn each_divergence_is_as_stated() {
     let inside =
         |from: &str, to: &str| format!("cannot copy a directory, '{from}', into itself, '{to}'");
     let no_times = |name: &str| format!("preserving times for '{name}': Operation not permitted");
+    let folder = |name: &str| format!("dir {name} 755 60.000000000 60.000000000");
     let rows = [
         // GNU makes a pipe.
         row("-a p n").fails(pipe),
@@ -403,6 +415,36 @@ fn each_divergence_is_as_stated() {
             .fails(&no_times("n/q"))
             .changes("made dir n 555 now now")
             .changes("made file n/q q 644 now now"),
+        // GNU has made `h/g` for the way and makes it once more for the copy: `cannot create
+        // directory 'h/g/.': File exists`, exit 1, and `h/g` stays empty.
+        row("-r --parents g/. h")
+            .given(&folder("g"))
+            .given(&folder("h"))
+            .given("file g/f one 644 60.000000000 60.000000000")
+            .changes("made dir h/g 755 now now")
+            .changes("made file h/g/f one 644 now now"),
+        // GNU gives `h/a` its name back and ends with 1: `cannot create hard link 'h/a' to 'h/a':
+        // No such file or directory`.
+        row("-dvb --backup=numbered a a h")
+            .given(&folder("h"))
+            .prints("'a' -> 'h/a'")
+            .prints("'a' -> 'h/a' (backup: 'h/a.~1~')")
+            .changes("made file h/a aaa 640 now now")
+            .changes("made same h/a.~1~ h/a"),
+        // GNU: `cannot remove 'h/ld/': Not a directory`.
+        row("-T -f -b a h/ld/")
+            .given(&folder("h"))
+            .given("link h/ld ../d 60.000000000")
+            .fails("cannot remove 'h/ld/': Is a directory"),
+        // GNU has renamed `h/g/up` first, and gives it its name back with one more line, `'h/g/up~'
+        // -> 'h/g/up' (unbackup)`.
+        row("-rvub -L g h")
+            .given(&folder("g"))
+            .given("link g/up . 60.000000000")
+            .given(&folder("h"))
+            .given(&folder("h/g"))
+            .given("file h/g/up old 644 50.000000000 50.000000000")
+            .fails("cannot copy cyclic symbolic link 'g/up'"),
     ];
     check_rows("each_divergence_is_as_stated", &rows);
 }
@@ -455,6 +497,19 @@ fn a_link_to_the_folder_is_as_stated() {
             .prints("'in/cur' -> 'cur/./cur'")
             .prints("removed 'cur/./cur'")
             .changes("made file cur n 644 now now"),
+        file("-rvT --remove-destination in cur/.")
+            .given(&format!("file in/z zz 644 {old}"))
+            .prints("'in/cur' -> 'cur/./cur'")
+            .prints("removed 'cur/./cur'")
+            .prints("'in/z' -> 'cur/./z'")
+            .changes("made file cur n 644 now now")
+            .changes("made file z zz 644 now now"),
+        // GNU renames `cur`, then finds neither the way to the copy nor the one back to the
+        // backup, and exits with 1.
+        file("-rbvT in cur/.")
+            .prints("'in/cur' -> 'cur/./cur' (backup: 'cur/./cur~')")
+            .changes("made file cur n 644 now now")
+            .changes("made link cur~ . now 60.000000000"),
         // GNU does the same and then says `preserving permissions for 'cur/.': Not a directory`.
         file("-abv in/. cur")
             .prints("'in/./cur' -> 'cur/./cur' (backup: 'cur/./cur~')")

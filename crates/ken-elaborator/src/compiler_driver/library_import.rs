@@ -21,7 +21,7 @@ use sha2::{Digest, Sha256};
 
 use super::constructor_digests::{constructor_digest, Origin};
 use super::library_classes::{
-    register_classes, register_instances, stated_instances, Contained, Overlap,
+    instance_name, register_classes, register_instances, stated_instances, Contained, Overlap,
 };
 use super::library_effects::{
     checked_declarations, described, read_fact, DeclarationTable, DeclaredFact,
@@ -42,11 +42,12 @@ use crate::ast::{Fixity, FixityAssoc};
 use crate::checked_core::{
     canonical_operation_bytes, decode_stable_symbol, CanonicalCursor, CanonicalSink,
 };
-use crate::elab::sigma_chain_fields;
+use crate::classes::InstanceHeadKey;
+use crate::elab::{alias_head_root, sigma_chain_fields};
 use crate::modules::{LibraryRecord, LibraryUnit, ModulesOfProgram, Program, PublicType};
 use crate::saved_export::{
-    collect_heads, is_of_prelude, is_own, of_library, Assumption, DeclaredNames, LibraryReader,
-    ModuleDeclarations, ReadLibrary, SavedExportError, Shared,
+    collect_heads, is_of_prelude, is_own, library_of, of_library, Assumption, DeclaredNames,
+    LibraryReader, ModuleDeclarations, ReadLibrary, SavedExportError, Shared,
 };
 
 /// One library of a build request.
@@ -336,13 +337,20 @@ impl ImportedLibraries {
     }
 
     /// `error` of a program that uses the libraries. Where the kernel compares two types,
-    /// it says which declarations of one name in them are not the same.
+    /// it says which declarations of one name in them are not the same. Where the program
+    /// declares an instance for a class and a type of others, it says whose there is.
     pub fn explain(&self, env: &ElabEnv, error: ElabError) -> NativeProgramBuildError {
         let pairs = match &error {
             ElabError::KernelRejected {
                 error: ken_kernel::KernelError::TypeMismatch { expected, found },
                 ..
             } if !self.is_empty() => self.namesakes(env, expected, found),
+            ElabError::OrphanInstance {
+                class, head_type, ..
+            } => self
+                .present_instance(env, class, head_type)
+                .into_iter()
+                .collect(),
             _ => Vec::new(),
         };
         let error = CompilerDriverError::Elaboration(error);
@@ -370,6 +378,18 @@ impl ImportedLibraries {
             None => "this program".into(),
         };
         Some((name.to_string(), owner))
+    }
+
+    /// Which library has an instance of `class` for `head` already, both by their full names.
+    fn present_instance(&self, env: &ElabEnv, class: &str, head: &str) -> Option<String> {
+        let [class, head] = [class, head].map(|name| env.globals.get(name).copied());
+        let key = (
+            class?,
+            InstanceHeadKey::Global(alias_head_root(&env.env, head?)),
+        );
+        let id = env.class_env.instances_by_id.get(&key)?.instance_id;
+        let (_, owner) = self.declared.get(&id)?;
+        Some(format!("the instance of {owner} is there already"))
     }
 
     fn namesakes(&self, env: &ElabEnv, expected: &Term, found: &Term) -> Vec<String> {
@@ -517,60 +537,80 @@ fn map_children(term: &Term, map: &mut dyn FnMut(&Term) -> Term) -> Term {
 
 /// A program of a build request, before any of it is elaborated.
 #[derive(Clone, Copy, Debug)]
-pub struct ImportingProgram<'p> {
+pub(super) struct ImportingProgram<'p> {
     pub roots: &'p [PathBuf],
     pub program: Program<'p>,
+}
+
+/// The companion files of a build request, which are read once and before anything is
+/// elaborated.
+#[derive(Default)]
+pub struct Companions {
+    /// With the path of the module that each library is.
+    libraries: Vec<(LibraryImport, String, Companion)>,
+}
+
+fn refused(
+    import: &LibraryImport,
+) -> impl FnOnce((LibraryImportCheck, String)) -> NativeProgramBuildError {
+    let library = import.companion.display().to_string();
+    move |(check, reason)| NativeProgramBuildError::LibraryImport {
+        library,
+        check,
+        reason,
+    }
+}
+
+impl Companions {
+    pub fn read(imports: &[LibraryImport]) -> Result<Self, NativeProgramBuildError> {
+        let libraries = imports.iter().map(|import| {
+            let (path, companion) = Companion::expected(import).map_err(refused(import))?;
+            Ok((import.clone(), path, companion))
+        });
+        let libraries = libraries.collect::<Result<Vec<_>, NativeProgramBuildError>>()?;
+        for (place, (import, path, companion)) in libraries.iter().enumerate() {
+            let named = libraries
+                .iter()
+                .map(|(_, path, companion)| (path, companion.hash));
+            companion
+                .check_libraries(path, place, &named.collect::<Vec<_>>())
+                .map_err(refused(import))?;
+        }
+        Ok(Self { libraries })
+    }
+
+    /// The paths of the modules that the libraries are.
+    pub fn modules(&self) -> impl Iterator<Item = &str> {
+        self.libraries.iter().map(|(_, path, _)| path.as_str())
+    }
 }
 
 /// The checks of section 6 for each library in turn, and before each one the load of the
 /// modules that `programs` import and that need no library still to come. The exports are
 /// then loaded modules of `env`, which must not hold any source of the programs yet.
-pub fn import_libraries(
+pub(super) fn import_libraries(
     env: &mut ElabEnv,
-    imports: &[LibraryImport],
+    companions: &Companions,
     programs: &[ImportingProgram<'_>],
 ) -> Result<ImportedLibraries, NativeProgramBuildError> {
     let mut libraries = ImportedLibraries::default();
-    if imports.is_empty() {
+    if companions.libraries.is_empty() {
         return Ok(libraries);
-    }
-    let refused = |import: &LibraryImport| {
-        let library = import.companion.display().to_string();
-        move |(check, reason): (LibraryImportCheck, String)| {
-            NativeProgramBuildError::LibraryImport {
-                library,
-                check,
-                reason,
-            }
-        }
-    };
-    let companions = imports.iter().map(|import| {
-        let companion = Companion::expected(import).map_err(refused(import))?;
-        Ok((import, companion))
-    });
-    let companions = companions.collect::<Result<Vec<_>, NativeProgramBuildError>>()?;
-    for (place, (import, (path, companion))) in companions.iter().enumerate() {
-        let named = companions
-            .iter()
-            .map(|(_, (path, companion))| (path, companion.hash));
-        companion
-            .check_libraries(path, place, &named.collect::<Vec<_>>())
-            .map_err(refused(import))?;
     }
     let modules = programs
         .iter()
         .map(|program| ModulesOfProgram::read(program.roots, program.program));
     let modules = modules.collect::<Vec<_>>();
-    let paths = companions.iter().map(|(_, (path, _))| path.clone());
-    let paths = paths.collect::<Vec<_>>();
+    let paths = companions.modules().map(str::to_string).collect::<Vec<_>>();
     let mut brought = Brought::default();
-    for (place, (import, (path, companion))) in companions.into_iter().enumerate() {
+    for (place, (import, path, companion)) in companions.libraries.iter().enumerate() {
         let to_come = paths[place..].iter().cloned().collect();
         for program in &modules {
             let loaded = program.load(env, &to_come);
             loaded.map_err(|error| libraries.explain(env, error))?;
         }
         let from = companion.modules.values().cloned().collect::<BTreeSet<_>>();
+        let (path, companion) = (path.clone(), companion.clone());
         import_library(env, import, path, companion, &mut brought, &mut libraries)
             .map_err(refused(import))?;
         // Such a module would be loaded after the library, and then have a second copy
@@ -637,12 +677,16 @@ fn import_library(
 
     let folder = import.companion.parent().unwrap_or(Path::new(""));
 
+    let classes = companion.classes(env);
     let names = companion
         .exports
         .iter()
-        .map(|export| export.name(&module))
+        .map(|export| companion.name(export, &module, &classes))
         .collect::<Result<Vec<_>, _>>()
         .map_err(at(Check::SavedExport))?;
+    if names.iter().collect::<BTreeSet<_>>().len() != names.len() {
+        return Err((Check::Companion, "two exports have one name".into()));
+    }
     let present = present_modules(env, &companion, brought).map_err(at(Check::SavedExport))?;
     let listed = brought.libraries.iter();
     let listed = listed.filter(|(library, _)| companion.libraries.contains_key(*library));
@@ -680,7 +724,14 @@ fn import_library(
                 reader.statement(assumption)
             );
             if let Some(module) = companion.modules.get(&assumption.symbol) {
-                reason += &format!("; a program that imports {module} assumes it itself");
+                let is_loaded = env.module_state.has_loaded(module);
+                reason += &match present.get(&assumption.symbol) {
+                    _ if !is_loaded => {
+                        format!("; a program that imports {module} assumes it itself")
+                    }
+                    Some(_) => format!("; the module {module} of this program has another one"),
+                    None => format!("; the module {module} of this program does not have it"),
+                };
             }
             return Err((Check::Trust, reason));
         }
@@ -720,10 +771,12 @@ fn import_library(
     env.class_env.global_modules.extend(new);
 
     let all = declared.reached(&env.env, roots.iter().copied());
-    let all = all
-        .map_err(|error| (Check::Shape, error.to_string()))?
-        .into_iter();
+    let all = all.map_err(|error| (Check::Shape, error.to_string()))?;
+    // The request for the library can have named more.
+    let used = all.keys().filter_map(library_of).map(str::to_string);
+    let used = used.collect::<BTreeSet<_>>();
     let contained = all
+        .into_iter()
         .filter(|(symbol, _)| is_own(symbol))
         .map(|(symbol, (id, _))| (symbol, id));
     let contained = contained.collect::<Contained>();
@@ -808,7 +861,7 @@ fn import_library(
     })?;
     records.retain(|record| is_new(record.id) || undescribed.contains(&record.id));
     let package = |symbol: &StableSymbol| companion.modules.get(symbol).unwrap_or(&module).clone();
-    register_instances(env, &declared, &contained, facts, package).map_err(|overlap| {
+    register_instances(env, &declared, &contained, facts, &package).map_err(|overlap| {
         let Overlap {
             class,
             head,
@@ -907,12 +960,18 @@ fn import_library(
     let are_values = are_types.iter().map(|is_type| !is_type);
     let exports = exports.into_iter().zip(are_values);
     let exports = exports.filter_map(|(export, is_value)| is_value.then_some(export));
+    let instances = facts
+        .iter()
+        .filter(|(_, fact)| matches!(fact, DeclaredFact::Instance(_)));
+    let providers = instances.map(|(symbol, _)| package(symbol));
+    let providers = providers.chain(used).collect();
     let unit = LibraryUnit {
         exports: exports.collect(),
         types: public,
         records,
         declarations,
         constructor_names,
+        providers,
         results,
     };
     crate::modules::install_library_unit(env, &module, unit).map_err(at(Check::Companion))?;
@@ -1110,6 +1169,7 @@ fn declared_since(
 
 /// A companion file whose form and own hash are right (section 2.2). Nothing else is
 /// known of its fields yet.
+#[derive(Clone)]
 struct Companion {
     package_identity: StableSymbol,
     core_semantic_hash: u64,
@@ -1131,6 +1191,7 @@ struct Companion {
     hash: [u8; 32],
 }
 
+#[derive(Clone)]
 struct CompanionExport {
     symbol: StableSymbol,
     /// `None` for an entry of the table of exports that the program compiles.
@@ -1139,6 +1200,7 @@ struct CompanionExport {
     fixity: Fixity,
 }
 
+#[derive(Clone)]
 struct NativeExport {
     /// The spelled types, the answer's last.
     shape: Vec<String>,
@@ -1167,20 +1229,6 @@ impl CompanionExport {
             (None, Ok(_)) => Err("it has no native name, and its type crosses".to_string()),
             (None, Err(_)) => Ok(None),
         }
-    }
-
-    /// The stable symbol is the package, then the module path or nothing, then the
-    /// name of the declaration.
-    fn name(&self, module: &str) -> Result<String, String> {
-        let refused = || format!("{} is no declaration of {module}", self.symbol);
-        let [package, path @ .., name] = &self.symbol.components[..] else {
-            return Err(refused());
-        };
-        let own = path.is_empty() || path.iter().map(String::as_str).eq(module.split('.'));
-        if self.symbol.namespace != SymbolNamespace::Declaration || package != module || !own {
-            return Err(refused());
-        }
-        Ok(name.clone())
     }
 
     /// The root of its saved export (section 6).
@@ -1309,10 +1357,6 @@ impl Companion {
             "exports without a native name",
             |cursor| read_export(cursor, false),
         )?);
-        let names = exports.iter().map(|export| export.symbol.components.last());
-        if names.collect::<BTreeSet<_>>().len() != exports.len() {
-            return Err("two exports have one name".into());
-        }
         let before_types = octets.len() - cursor.remaining();
         let types = read_types(cursor)?;
         let after_types = octets.len() - cursor.remaining();
@@ -1384,6 +1428,57 @@ impl Companion {
             imports,
             hash,
         })
+    }
+
+    /// The full names of the classes that the instances of this library can be of: those it
+    /// states, and those of the libraries with which it was built. `env` has these already.
+    fn classes(&self, env: &ElabEnv) -> Vec<String> {
+        let stated = self.declarations.iter().filter_map(|(symbol, fact)| {
+            let path = symbol.components.get(1..)?;
+            matches!(fact, DeclaredFact::Class(_)).then(|| path.join("."))
+        });
+        let of_others = env.class_env.class_entries().filter(|class| {
+            let id = class.projection.type_id;
+            let library = env.module_state.library_names.get(&id);
+            let library = library.and_then(library_of);
+            library.is_some_and(|library| self.libraries.contains_key(library))
+        });
+        let of_others = of_others.map(|class| class.projection.owner_name.to_string());
+        stated.chain(of_others).collect()
+    }
+
+    /// The name of `export` in the library `module`. The stable symbol is the package, then
+    /// the module path or nothing, then the name of the declaration. An instance has the
+    /// symbol of its class in front, which can be another module's.
+    fn name(
+        &self,
+        export: &CompanionExport,
+        module: &str,
+        classes: &[String],
+    ) -> Result<String, String> {
+        let symbol = &export.symbol;
+        let refused = || format!("{symbol} is no declaration of {module}");
+        let [package, path @ .., last] = &symbol.components[..] else {
+            return Err(refused());
+        };
+        let saved = export.saved_symbol();
+        let mut entries = self.declarations.iter();
+        let is_instance =
+            entries.any(|(of, fact)| *of == saved && matches!(fact, DeclaredFact::Instance(_)));
+        let classes = classes.iter().map(String::as_str);
+        let of_instance = is_instance.then(|| instance_name(&saved, classes));
+        let of_instance = of_instance.flatten();
+        let is_own = match of_instance {
+            Some(_) => {
+                let declaring = self.modules.get(&saved);
+                declaring.is_none_or(|declaring| declaring == module)
+            }
+            None => path.is_empty() || path.iter().map(String::as_str).eq(module.split('.')),
+        };
+        if symbol.namespace != SymbolNamespace::Declaration || package != module || !is_own {
+            return Err(refused());
+        }
+        Ok(of_instance.unwrap_or_else(|| last.clone()))
     }
 
     /// Step 2 of section 6 for the libraries with which `module` was built, the one at

@@ -44,6 +44,7 @@ use super::{
 };
 use super::closure::{derive_case_producer_fact, CaseProducerSet};
 use super::joins_traps::JoinScalarSpill;
+use super::occurrences::lifetime_by_cells;
 use super::responses::DeferredResponseSubCase;
 use crate::boundary_value::{BoundaryClass, BoundaryTag};
 use crate::cranelift_backend::surface::{unsupported, LoweringCause};
@@ -4156,8 +4157,8 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
             N::nullary(R::DirectoryEnd),
         ]));
     const UNIT: SynthesizedAggregateNode = N::nullary(R::Unit);
-    /// `ResourceStreamRead` success: the `FsReadAt` shape, with the span bound
-    /// to the seat's operand 1 (the stream read's buffer token).
+    /// `ResourceStreamRead` and `FsReadNext` success: the `FsReadAt` shape, with
+    /// the span bound to the seat's operand 1 (their buffer token).
     const STREAM_READ_PROGRESS: SynthesizedAggregateNode =
         N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
             N::nullary(R::ReadEof),
@@ -4430,8 +4431,10 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
             (RESOURCE_SURFACE, UNIT)
         }
         Op::ProcessWait => (RESOURCE_SURFACE, CHILD_EXIT),
-        Op::ResourceStreamRead | Op::NetReceive => (RESOURCE_SURFACE, STREAM_READ_PROGRESS),
-        Op::ResourceStreamWrite | Op::NetSend => (RESOURCE_SURFACE, WROTE),
+        Op::FsReadNext | Op::ResourceStreamRead | Op::NetReceive => {
+            (RESOURCE_SURFACE, STREAM_READ_PROGRESS)
+        }
+        Op::FsWriteNext | Op::ResourceStreamWrite | Op::NetSend => (RESOURCE_SURFACE, WROTE),
         Op::NetListen | Op::NetConnect | Op::NetAccept => (RESOURCE_SURFACE, N::Absent),
         Op::NetShutdown => (RESOURCE_SURFACE, UNIT),
         Op::NetLocalAddress | Op::NetDatagramLocalAddress => (RESOURCE_SURFACE, SOCKET_ADDRESS),
@@ -12645,6 +12648,51 @@ pub(in crate::cranelift_backend::planning::static_transition) fn validate_aggreg
     }
     Ok(())
 }
+/// A persistent cell may not hold a cell that the table puts in the arena of
+/// the invocation. The other checks compare a record with its own children's
+/// owners; this one asks the table about the cells a child can evaluate to.
+///
+/// A child that may live only as long as the activation is left to the owners:
+/// where they exclude the arena, its representation is why, not its lifetime.
+fn validate_persistent_cells_hold_no_arena_cell(
+    plan: &StaticTransitionPlan<'_>,
+    records: &[PlannedAggregateOwnership],
+) -> Result<(), CraneliftBackendError> {
+    let planned = records
+        .iter()
+        .filter_map(|record| match record.producer {
+            AggregateOccurrenceProducer::Source(origin) => Some((origin, record.allocation)),
+            AggregateOccurrenceProducer::SynthesizedUse { .. } => None,
+        })
+        .collect::<BTreeMap<_, _>>();
+    let lifetime_of = |cell| match planned.get(&cell) {
+        Some(PlannedAggregateAllocation::PersistentGround) => {
+            Ok(PlannedReferentLifetime::Persistent)
+        }
+        Some(PlannedAggregateAllocation::InvocationAggregate) => {
+            Ok(PlannedReferentLifetime::ActivationOwned)
+        }
+        None => Err(planner_error("a written cell has no ownership record")),
+    };
+    for (parent, _) in planned
+        .iter()
+        .filter(|(_, allocation)| **allocation == PlannedAggregateAllocation::PersistentGround)
+    {
+        for child in &occurrence_authority(plan, *parent)?.children {
+            if child.lifetime == PlannedReferentLifetime::Persistent
+                && lifetime_by_cells(plan, child.origin, &[], &lifetime_of)?
+                    != PlannedReferentLifetime::Persistent
+            {
+                return Err(planner_error(format!(
+                    "the persistent cell {parent:?} holds in field {} a cell planned in the \
+                     arena of the invocation: {:?}",
+                    child.position, child.origin,
+                )));
+            }
+        }
+    }
+    Ok(())
+}
 pub(in crate::cranelift_backend::planning::static_transition) fn validate_aggregate_ownership_plan(
     plan: &StaticTransitionPlan<'_>,
     records: &[PlannedAggregateOwnership],
@@ -12687,7 +12735,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn validate_aggreg
             ));
         }
     }
-    Ok(())
+    validate_persistent_cells_hold_no_arena_cell(plan, records)
 }
 pub(in crate::cranelift_backend::planning::static_transition) fn lifetime_referent_affinity(
     lifetime: PlannedReferentLifetime,
@@ -15874,7 +15922,7 @@ mod tests {
 #[cfg(test)]
 mod checked_ih_captured_env_schema {
     use super::super::continuations::{set_envelope_defect, EnvelopeDefect};
-    use super::super::tests::unit;
+    use super::super::tests::{substrate_constructor, unit};
     use super::*;
     use crate::cranelift_backend::planning::static_transition::plan_static_transition_graph;
     use crate::RuntimeValue;
@@ -17102,6 +17150,101 @@ mod checked_ih_captured_env_schema {
             plan.boundary_closure_environment(owner, seat)
                 .expect("a removed environment is an ordinary absence"),
             None
+        );
+    }
+
+    /// `Outer (match Choice Left { Choice kept ↦ Inner field })`, planned, with
+    /// where the ownership plan puts `Outer` and `Inner` in its table.
+    fn a_cell_built_in_a_case(field: RuntimeExpr) -> (StaticTransitionPlan<'static>, usize, usize) {
+        let cell = |name: &str, field| RuntimeExpr::Construct {
+            constructor: format!("ctor:fixture::Rebuilt::{name}"),
+            args: vec![field],
+        };
+        let source = Box::leak(Box::new(cell(
+            "Outer",
+            RuntimeExpr::Match {
+                scrutinee: Box::new(cell("Choice", substrate_constructor("Left"))),
+                cases: vec![crate::RuntimeMatchCase {
+                    constructor: "ctor:fixture::Rebuilt::Choice".to_string(),
+                    binders: 1,
+                    body: cell("Inner", field),
+                }],
+                default: crate::RuntimeTrap {
+                    code: crate::RuntimeTrapCode::PatternMatchFailure,
+                    message: "rebuilt cell fixture".to_string(),
+                },
+                borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
+            },
+        )));
+        let plan = plan_static_transition_graph(source, &BTreeMap::new())
+            .expect("the rebuilt cell fixture plans");
+        let at = |name: &str| {
+            let is_named = |record: &PlannedAggregateOwnership| {
+                let AggregateOccurrenceProducer::Source(origin) = record.producer else {
+                    return false;
+                };
+                matches!(
+                    plan.planned_occurrence_expr(origin),
+                    Ok(RuntimeExpr::Construct { constructor, .. }) if constructor.ends_with(name)
+                )
+            };
+            plan.aggregate_ownership.iter().position(is_named).expect("the cell has a record")
+        };
+        let (outer, inner) = (at("::Outer"), at("::Inner"));
+        (plan, outer, inner)
+    }
+
+    /// Promise class: durable invariant.
+    ///
+    /// MEASURED: `Inner` holds the binder of the case around it, whose value is
+    /// a constant. Both cells are planned in the arena of the invocation.
+    /// CLAIMED: a written cell has one lifetime, its own record's, so the cell
+    /// around it is never planned to live longer.
+    /// THE GAP: one shape of one binder; `rt_native_rebuilt_value_after_a_bracket`
+    /// runs whole programs.
+    #[test]
+    fn a_cell_that_holds_a_binder_and_the_cell_around_it_share_a_region() {
+        let (plan, outer, inner) = a_cell_built_in_a_case(RuntimeExpr::Var(0));
+        for index in [outer, inner] {
+            assert_eq!(
+                plan.aggregate_ownership[index].allocation,
+                PlannedAggregateAllocation::InvocationAggregate
+            );
+        }
+    }
+
+    /// Promise class: durable invariant.
+    ///
+    /// MEASURED: a persistent `Outer` whose field is a match that answers the
+    /// persistent `Inner` is accepted. With only the record of `Inner` moved to
+    /// the arena, the same table is refused, and the refusal names the field.
+    /// CLAIMED: a plan that puts an arena cell into a persistent one is refused
+    /// by the build and not found by the running program.
+    /// THE GAP: the check shares its walk with the lifetimes, so it does not see
+    /// a mistake of that walk itself. It is called here directly, because the
+    /// rebuild comparison refuses an edited table first.
+    #[test]
+    fn a_persistent_cell_around_an_arena_cell_is_refused() {
+        let (plan, outer, inner) = a_cell_built_in_a_case(substrate_constructor("Right"));
+        let mut records = plan.aggregate_ownership.to_vec();
+        for index in [outer, inner] {
+            assert_eq!(
+                records[index].allocation,
+                PlannedAggregateAllocation::PersistentGround
+            );
+        }
+        validate_persistent_cells_hold_no_arena_cell(&plan, &records)
+            .expect("a persistent cell may hold a persistent cell");
+
+        records[inner].allocation = PlannedAggregateAllocation::InvocationAggregate;
+        let refusal = format!(
+            "{:?}",
+            validate_persistent_cells_hold_no_arena_cell(&plan, &records)
+                .expect_err("a persistent cell may not hold an arena cell")
+        );
+        assert!(
+            refusal.contains("holds in field 0 a cell planned in the arena of the invocation"),
+            "{refusal}"
         );
     }
 

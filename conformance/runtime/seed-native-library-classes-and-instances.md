@@ -1,11 +1,15 @@
 # Native-library classes and instances — seed cases
 
 Format: `../README.md`.
-Spec: Chapter 49 §§2.2, 2.3, 4.1, 6, and 7.2 at exact Spec tip
-`9f32a6b628cfffc5f7f4570be2166960ec021077`; Chapter 33 §5.3.
-Architect rulings: `evt_79p35a9mm2x6c`, `evt_1bfc07wey9bva`, and
-`evt_4ek9yjhjecebv`.
-Spec-author handoffs: `evt_ajxrvy3dktd9` and `evt_6s3j05xbnjnza`.
+Spec: Chapter 49 §§2.2, 2.3, 4.1, 6, and 7.2 at exact Spec tips
+`0d694832bba80f374105b2314039f87c69a07137` and
+`f5d29bc80407511ee1b74538cad2bf8b60ea3281`; Chapter 33 §§3.2, 4, 5.3,
+5.5.1; Chapter 39 §6.7.
+Architect rulings: `evt_79p35a9mm2x6c`, `evt_1bfc07wey9bva`,
+`evt_4ek9yjhjecebv`, `evt_6xhteqpycaadv`, and `evt_2myjzknj7604h`.
+Spec-author handoffs: `evt_ajxrvy3dktd9`, `evt_6s3j05xbnjnza`,
+`evt_5ek9fgts7nbac`, and `evt_5df8pd0a4k2jb`.
+Spec-leader handoffs: `evt_7c8za35gncbb9` and `evt_d0kc5bbve86k`.
 
 These are authored acceptance expectations, not execution evidence. The
 live companion version is 7; version refusal is in
@@ -14,8 +18,8 @@ entry populations and matching hashes and request pins. The rows tagged
 `(gated: LANG-NATIVE-LIBRARY-INSTANCES)` depend on automatic export of a
 library's own instances. Other rows are complete in package A.
 
-First-party provenance is the exact Spec tip and the cited rulings and
-handoff. No external references, `local/refs`, or copyleft material were
+First-party provenance is the exact Spec tips and the cited rulings and
+handoffs. No external references, `local/refs`, or copyleft material were
 consulted. No tests, builds, official conformance-runner result, CI, or
 landing is claimed.
 
@@ -164,6 +168,27 @@ landing is claimed.
 - why: A tag-1 head key uses the stated parameter name, not only its type
   or the class identity.
 
+### runtime/native-library/instance-import-name-is-derived-from-symbol
+
+(gated: LANG-NATIVE-LIBRARY-INSTANCES)
+
+- promise class: durable invariant.
+- spec: §49 §2.3; §33 §§3.2, 4.
+- given: In one fixture L declares public class `Tag`, public data type
+  `Flag`, and `instance Tag Flag`; it exposes the class and type under
+  public aliases `Shown` and `Ready`. In a separate file-module fixture,
+  use public class `Tag` and `instance Tag a`, where `a` is not a type
+  declaration and is the head's final symbol component. C requests each
+  instance by its generated name.
+- expect: The first name is `Tag_instance_Flag`, not
+  `Shown_instance_Ready`. The second name is `Tag_instance_a`. Each
+  request by the generated name resolves to its instance.
+- controls: Keep checked symbols and instance declarations fixed while
+  changing only public aliases. The generated name stays fixed; an
+  alias-derived spelling does not bind the instance.
+- why: Instance import names come from checked symbols, not from the
+  public names by which their class and head are exposed.
+
 ### runtime/native-library/instance-parameter-count-includes-dictionary-parameter
 
 - promise class: normative compatibility vector.
@@ -290,6 +315,42 @@ landing is claimed.
 - why: Passing on the rest of an unknown dictionary requires following
   every remaining field of the listed instance.
 
+### runtime/native-library/pair-constant-effectful-field-is-not-pure
+
+- promise class: discriminating.
+- spec: §49 §§6, 7.2.
+- given: Use class `Acts a` with `go` a `proc` field carrying
+  `[Console]` and a pure `size` field. Its `Acts Bool` instance has
+  `go = say` and `size = 7`; its field rows are `[Console]` and empty.
+  L defines the constant
+  `both : (k : Int) × Acts Bool = (1, Acts_instance_Bool)` and exports
+  `sly` with source form
+  `pub fn sly (n : Int) : HostIO AFull (Result IOError Unit) =` and body
+  `(both.2).go n`. Its own row omits `Console`. Keep all other v7
+  entries, hashes, and pins valid.
+- expect: The producer refuses `sly` at step 4, naming the reached
+  `Console` effect (E0092). No companion is written.
+- controls: An otherwise identical same-call fixture with `Console`
+  stated in the export's own row is admitted. Keep the class, instance,
+  and constant pair fixed.
+- why: The read through a constant pair reaches `go`, not the field
+  suggested by counting projections from the pair's root.
+
+### runtime/native-library/pair-constant-pure-field-remains-admitted
+
+- promise class: durable invariant.
+- spec: §49 §6.
+- given: Keep the same `Acts Bool` instance and constant `both`. Export a
+  pure function whose body is `(both.2).size`; its own row is empty, and
+  the instance's `go` and `size` rows are `[Console]` and empty,
+  respectively. Keep the remaining v7 entries, hashes, and pins valid.
+- expect: The producer admits the export, and the library consumer
+  returns `7`, matching the source build.
+- controls: Keep the pair and instance fixed; select `size` rather than
+  `go`. The `Console`-effectful field is not reached by this read.
+- why: A known-length pair read follows the pure field actually selected
+  and does not conservatively count the effectful field.
+
 ## Module and source boundaries
 
 ### runtime/native-library/root-file-orphan-check-is-order-independent
@@ -402,6 +463,63 @@ landing is claimed.
   omission is reported only for eligible public instances that cannot be
   reconstructed.
 
+### runtime/native-library/library-import-provider-outcomes-match-source
+
+(gated: LANG-NATIVE-LIBRARY-INSTANCES)
+
+- promise class: durable invariant.
+- spec: §49 §§2.3, 6; §33 §5.5.1; §39 §6.7.
+- given: File module `Some.Tags` defines public class `Tag` and its
+  `Tag Bool` instance. L imports `Some.Tags`, exports the public class and
+  a function with type `Int → Int where Tag Bool`, but its saved-export
+  closure contains no `Tag Bool` instance. `Some.App` imports the class
+  and function from L and calls the function with `where Tag Bool`.
+  Compare L built from source and as a library. A second variant imports
+  file module `Some.Other`, which imports `Some.Tags`, into the program
+  but not into `Some.App`. A control imports `Some.Tags` directly into
+  `Some.App`. In a separate reverse fixture, a property class has source
+  providers in `Some.A` and `Some.B`; source lookup selects `Some.A` but
+  reports `UnadmittedInstance` because the provider is not sole. The
+  linked companion lists only the `Some.A` provider.
+- expect: In the forward fixtures, source builds accept and answer as from
+  source. With L as a library and no other program import bringing
+  `Some.Tags`, `where Tag Bool` fails with `NoInstance`. If another
+  program import brings `Some.Tags` but `Some.App` does not import it,
+  the library build fails with `UnadmittedInstance`. A direct import into
+  `Some.App` supplies the instance. In the reverse fixture, source lookup
+  reports `UnadmittedInstance`; the library build resolves `where` and
+  reports the same selected instance identity.
+- controls: Keep the class, instance, saved files, and consumer body fixed
+  in each source/library pair. The direct-import variant changes only the
+  `where` module's provider import. The reverse pair observes provider
+  identity as well as the pass/refusal difference.
+- why: Source imports expose providers from imported modules; a library
+  import uses only providers in its saved exports and dependency closure.
+
+### runtime/native-library/public-instance-with-private-class-premise
+
+(gated: LANG-NATIVE-LIBRARY-INSTANCES)
+
+- promise class: durable invariant.
+- spec: §49 §§2.3, 6; §33 §§4, 5.4, 5.5.1; §39 §6.7.
+- given: L declares public class `Outer`, private class `Inner`, and
+  `instance Inner Bool`. It also declares public `instance Outer Int
+  where Inner Bool`. An exported root reaches `Outer`. In one fixture no
+  other saved export uses `Inner_instance_Bool`; in its twin an exported
+  helper's body uses that private instance. C uses `where Outer Int`.
+- expect: The public `Outer Int` instance is exported in both fixtures.
+  The private `Inner Bool` instance has no export binding or visibility
+  note. In the twin, it has declaration metadata because the helper's
+  saved closure reaches it. Without the helper, `where Outer Int` fails
+  with `NoInstance` for `Inner Bool`; with it, the private prerequisite
+  is available through the saved closure and `where Outer Int` resolves.
+- controls: Keep `Outer`, `Inner`, both instance declarations, and the
+  consumer fixed. Only the helper that brings the private instance into
+  the saved closure changes.
+- why: Public-instance visibility follows `Outer`; its private-class
+  prerequisite is not exported on its own, but may be brought by another
+  saved-export root.
+
 ### runtime/native-library/file-module-record-reached-through-instance
 
 - promise class: durable invariant.
@@ -481,6 +599,10 @@ unrelated admission or source check to fail.
   and same-spelled negative controls must fail.
 - `big-effect-walk-passes-unknown-rest`: ignore the rest of the unknown
   dictionary; the `Console` reach assertion must fail.
+- `pair-constant-effectful-field-is-not-pure`: count the field from the
+  pair root; the missing-`Console` refusal must fail.
+- `pair-constant-pure-field-remains-admitted`: follow the wrong field for
+  a known-length pair read; the pure admission must fail.
 - `transitive-instance-reaches-fixed-point` (gated:
   `LANG-NATIVE-LIBRARY-INSTANCES`): select instances only once; the
   `Inner Bool` reach fails.
@@ -488,13 +610,24 @@ unrelated admission or source check to fail.
   `LANG-NATIVE-LIBRARY-INSTANCES`): export a private-class instance name
   or omit the required public-instance consequence note; the corresponding
   source visibility or note assertion fails.
+- `instance-import-name-is-derived-from-symbol` (gated:
+  `LANG-NATIVE-LIBRARY-INSTANCES`): derive the import name from public
+  aliases instead of checked symbols; the alias control fails.
+- `library-import-provider-outcomes-match-source` (gated:
+  `LANG-NATIVE-LIBRARY-INSTANCES`): treat every imported module as a
+  direct provider for the `where` module; the `NoInstance`/
+  `UnadmittedInstance` pair fails.
+- `public-instance-with-private-class-premise` (gated:
+  `LANG-NATIVE-LIBRARY-INSTANCES`): export the private prerequisite's
+  instance name or omit it from the helper's saved closure; the visibility
+  or resolution pair fails.
 
 ## Provenance and evidence boundary
 
-The seed is grounded in Chapter 49 at exact Spec tip
-`9f32a6b628cfffc5f7f4570be2166960ec021077`, Architect rulings
-`evt_79p35a9mm2x6c`, `evt_1bfc07wey9bva`, and `evt_4ek9yjhjecebv`, and the
+The seed is grounded in the exact Spec tips
+`0d694832bba80f374105b2314039f87c69a07137` and
+`f5d29bc80407511ee1b74538cad2bf8b60ea3281`, the Architect rulings, and the
 first-party Spec-author and Spec-leader handoffs cited above. The conformance
-cases are authored expectations; no tests, builds, reference
-implementations, CI, or landing are claimed. No external references or
-`local/refs` were consulted.
+cases are authored expectations; no tests, builds, reference implementations,
+CI, or landing are claimed. No external references or `local/refs` were
+consulted.

@@ -531,3 +531,56 @@ given as root
 > removed 'c'
 > 'f' -> 'c'
 made file c x 755 now now
+== folders and their names
+$ -d -g 1000 n
+! install: cannot change owner and permissions of 'n': No such file or directory
+exit 1
+$ -d n
+! install: cannot change permissions of 'n': No such file or directory
+exit 1
+$ -d -g 1000 loop
+given link loop loop 60.000000000
+! install: cannot change owner and permissions of 'loop': Too many levels of symbolic links
+exit 1
+$ -d -o 1000 loop
+given link loop loop 60.000000000
+! install: cannot change owner and permissions of 'loop': Too many levels of symbolic links
+exit 1
+$ -d loop
+given link loop loop 60.000000000
+! install: cannot change permissions of 'loop': Too many levels of symbolic links
+exit 1
+$ -d -m 700 -g 1000 od
+given owner od 1001 1000
+! install: cannot change owner and permissions of 'od': Operation not permitted
+exit 1
+$ -d -m 700 od
+given owner od 1001 1000
+! install: cannot change permissions of 'od': Operation not permitted
+exit 1
+$ -d -g 1000 n/
+! install: cannot change owner and permissions of 'n/': No such file or directory
+exit 1
+$ -d -g 996 l
+! install: cannot create directory 'l': File exists
+exit 1
+$ -dv -g 1000 n a/b
+> install: creating directory 'a'
+> install: creating directory 'a/b'
+! install: cannot change owner and permissions of 'n': No such file or directory
+made dir a 755 now now
+made dir a/b 755 now now
+exit 1
+$ -g 1000 f nowhere/f
+! install: cannot create regular file 'nowhere/f': No such file or directory
+exit 1
+$ -m 600 -g 0 f c
+! install: cannot change ownership of 'c': Operation not permitted
+made file c x 600 now now
+refused c - 0 1
+exit 1
+$ -d -g 0 new
+! install: cannot change owner and permissions of 'new': Operation not permitted
+made dir new 700 now now
+refused new - 0 1
+exit 1

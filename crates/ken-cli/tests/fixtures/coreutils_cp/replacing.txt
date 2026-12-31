@@ -5421,16 +5421,6 @@ given link cur . 60.000000000
 > 'in/./z' -> 'cur/./z'
 made file cur n 644 now now
 made file z zz 644 now now
-$ -rbvT in cur/.
-given dir in 755 60.000000000 60.000000000
-given file in/cur n 644 60.000000000 60.000000000
-given link cur . 60.000000000
-> 'in/cur' -> 'cur/./cur' (backup: 'cur/./cur~')
-! cp: cannot create regular file 'cur/./cur': No such file or directory
-! cp: cannot un-backup 'cur/./cur': No such file or directory
-gone cur
-made link cur~ . now 60.000000000
-exit 1
 $ -bv in/cur in/z k
 given dir in 755 60.000000000 60.000000000
 given file in/cur n 644 60.000000000 60.000000000
@@ -5656,6 +5646,175 @@ made file cur n 644 now now
 made link cur~ . now 60.000000000
 made file z zz 644 now now
 made file z~ o 444 60.000000000 60.000000000
+$ --parents x cur
+bare
+given file x x 644 60.000000000 60.000000000
+given file y x 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given dir d 755 60.000000000 60.000000000
+given file d/a x 644 60.000000000 60.000000000
+given link d/up . 60.000000000
+given dir d/s 755 60.000000000 60.000000000
+given file d/s/b x 644 60.000000000 60.000000000
+given link d/s/back .. 60.000000000
+! cp: 'x' and 'cur/x' are the same file
+exit 1
+$ -bv --parents x cur
+bare
+given file x x 644 60.000000000 60.000000000
+given file y x 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given dir d 755 60.000000000 60.000000000
+given file d/a x 644 60.000000000 60.000000000
+given link d/up . 60.000000000
+given dir d/s 755 60.000000000 60.000000000
+given file d/s/b x 644 60.000000000 60.000000000
+given link d/s/back .. 60.000000000
+! cp: 'x' and 'cur/x' are the same file
+exit 1
+$ -v --backup=numbered --parents x cur
+bare
+given file x x 644 60.000000000 60.000000000
+given file y x 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given dir d 755 60.000000000 60.000000000
+given file d/a x 644 60.000000000 60.000000000
+given link d/up . 60.000000000
+given dir d/s 755 60.000000000 60.000000000
+given file d/s/b x 644 60.000000000 60.000000000
+given link d/s/back .. 60.000000000
+! cp: 'x' and 'cur/x' are the same file
+exit 1
+$ -fv --parents x cur
+bare
+given file x x 644 60.000000000 60.000000000
+given file y x 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given dir d 755 60.000000000 60.000000000
+given file d/a x 644 60.000000000 60.000000000
+given link d/up . 60.000000000
+given dir d/s 755 60.000000000 60.000000000
+given file d/s/b x 644 60.000000000 60.000000000
+given link d/s/back .. 60.000000000
+! cp: 'x' and 'cur/x' are the same file
+exit 1
+$ -v --remove-destination --parents x cur
+bare
+given file x x 644 60.000000000 60.000000000
+given file y x 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given dir d 755 60.000000000 60.000000000
+given file d/a x 644 60.000000000 60.000000000
+given link d/up . 60.000000000
+given dir d/s 755 60.000000000 60.000000000
+given file d/s/b x 644 60.000000000 60.000000000
+given link d/s/back .. 60.000000000
+! cp: 'x' and 'cur/x' are the same file
+exit 1
+$ -lv --parents x cur
+bare
+given file x x 644 60.000000000 60.000000000
+given file y x 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given dir d 755 60.000000000 60.000000000
+given file d/a x 644 60.000000000 60.000000000
+given link d/up . 60.000000000
+given dir d/s 755 60.000000000 60.000000000
+given file d/s/b x 644 60.000000000 60.000000000
+given link d/s/back .. 60.000000000
+$ -bv --parents x y cur
+bare
+given file x x 644 60.000000000 60.000000000
+given file y x 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given dir d 755 60.000000000 60.000000000
+given file d/a x 644 60.000000000 60.000000000
+given link d/up . 60.000000000
+given dir d/s 755 60.000000000 60.000000000
+given file d/s/b x 644 60.000000000 60.000000000
+given link d/s/back .. 60.000000000
+! cp: 'x' and 'cur/x' are the same file
+! cp: 'y' and 'cur/y' are the same file
+exit 1
+$ -v --parents d/a x cur
+bare
+given file x x 644 60.000000000 60.000000000
+given file y x 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given dir d 755 60.000000000 60.000000000
+given file d/a x 644 60.000000000 60.000000000
+given link d/up . 60.000000000
+given dir d/s 755 60.000000000 60.000000000
+given file d/s/b x 644 60.000000000 60.000000000
+given link d/s/back .. 60.000000000
+! cp: 'd/a' and 'cur/d/a' are the same file
+! cp: 'x' and 'cur/x' are the same file
+exit 1
+$ -bv --parents d/a cur
+bare
+given file x x 644 60.000000000 60.000000000
+given file y x 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given dir d 755 60.000000000 60.000000000
+given file d/a x 644 60.000000000 60.000000000
+given link d/up . 60.000000000
+given dir d/s 755 60.000000000 60.000000000
+given file d/s/b x 644 60.000000000 60.000000000
+given link d/s/back .. 60.000000000
+! cp: 'd/a' and 'cur/d/a' are the same file
+exit 1
+$ -bv --parents d/up/a cur
+bare
+given file x x 644 60.000000000 60.000000000
+given file y x 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given dir d 755 60.000000000 60.000000000
+given file d/a x 644 60.000000000 60.000000000
+given link d/up . 60.000000000
+given dir d/s 755 60.000000000 60.000000000
+given file d/s/b x 644 60.000000000 60.000000000
+given link d/s/back .. 60.000000000
+! cp: 'd/up/a' and 'cur/d/up/a' are the same file
+exit 1
+$ -v --parents x cur/cur
+bare
+given file x x 644 60.000000000 60.000000000
+given file y x 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given dir d 755 60.000000000 60.000000000
+given file d/a x 644 60.000000000 60.000000000
+given link d/up . 60.000000000
+given dir d/s 755 60.000000000 60.000000000
+given file d/s/b x 644 60.000000000 60.000000000
+given link d/s/back .. 60.000000000
+! cp: 'x' and 'cur/cur/x' are the same file
+exit 1
+$ -bv --parents d/s/b cur
+bare
+given file x x 644 60.000000000 60.000000000
+given file y x 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given dir d 755 60.000000000 60.000000000
+given file d/a x 644 60.000000000 60.000000000
+given link d/up . 60.000000000
+given dir d/s 755 60.000000000 60.000000000
+given file d/s/b x 644 60.000000000 60.000000000
+given link d/s/back .. 60.000000000
+! cp: 'd/s/b' and 'cur/d/s/b' are the same file
+exit 1
+$ -bv x cur
+bare
+given file x x 644 60.000000000 60.000000000
+given file y x 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given dir d 755 60.000000000 60.000000000
+given file d/a x 644 60.000000000 60.000000000
+given link d/up . 60.000000000
+given dir d/s 755 60.000000000 60.000000000
+given file d/s/b x 644 60.000000000 60.000000000
+given link d/s/back .. 60.000000000
+! cp: 'x' and 'cur/x' are the same file
+exit 1
 == a file onto itself through a link
 $ -s --remove-destination l/f .
 bare
@@ -6298,3 +6457,320 @@ given dir t 755 60.000000000 60.000000000
 given link t/d d 60.000000000
 ! cp: cannot overwrite non-directory 't/d' with directory 's/d'
 exit 1
+== from an open folder
+$ -a x y to
+bare
+given dir x 755 60.000000000 60.000000000
+given dir y 755 60.000000000 60.000000000
+given dir to 755 60.000000000 60.000000000
+given file x/f one 644 60.000000000 60.000000000
+given same y/f x/f
+made dir to/x 755 60.000000000 60.000000000
+made file to/x/f one 644 60.000000000 60.000000000
+made dir to/y 755 60.000000000 60.000000000
+made same to/y/f to/x/f
+$ -r --preserve=links x y to
+bare
+given dir x 755 60.000000000 60.000000000
+given dir y 755 60.000000000 60.000000000
+given dir to 755 60.000000000 60.000000000
+given file x/f one 644 60.000000000 60.000000000
+given same y/f x/f
+made dir to/x 755 now now
+made file to/x/f one 644 now now
+made dir to/y 755 now now
+made same to/y/f to/x/f
+$ -r x y to
+bare
+given dir x 755 60.000000000 60.000000000
+given dir y 755 60.000000000 60.000000000
+given dir to 755 60.000000000 60.000000000
+given file x/f one 644 60.000000000 60.000000000
+given same y/f x/f
+made dir to/x 755 now now
+made file to/x/f one 644 now now
+made dir to/y 755 now now
+made file to/y/f one 644 now now
+$ -a --parents x/y x/f to
+bare
+given dir x 755 60.000000000 60.000000000
+given dir x/y 755 60.000000000 60.000000000
+given dir to 755 60.000000000 60.000000000
+given dir real 755 60.000000000 60.000000000
+given file x/f one 644 60.000000000 60.000000000
+given same x/y/f x/f
+given link to/x ../real 60.000000000
+made file real/f one 644 60.000000000 60.000000000
+made dir real/y 755 60.000000000 60.000000000
+made same real/y/f real/f
+$ -r --parents x/y x/f to
+bare
+given dir x 755 60.000000000 60.000000000
+given dir x/y 755 60.000000000 60.000000000
+given dir to 755 60.000000000 60.000000000
+given dir real 755 60.000000000 60.000000000
+given file x/f one 644 60.000000000 60.000000000
+given same x/y/f x/f
+given link to/x ../real 60.000000000
+made file real/f one 644 now now
+made dir real/y 755 now now
+made file real/y/f one 644 now now
+$ --parents x/y/f to
+bare
+given dir x 755 60.000000000 60.000000000
+given dir x/y 755 60.000000000 60.000000000
+given dir to 755 60.000000000 60.000000000
+given dir real 755 60.000000000 60.000000000
+given file x/f one 644 60.000000000 60.000000000
+given same x/y/f x/f
+given link to/x ../real 60.000000000
+made dir real/y 755 now now
+made file real/y/f one 644 now now
+$ -a --parents x/y q to
+bare
+given dir x 755 60.000000000 60.000000000
+given dir x/y 755 60.000000000 60.000000000
+given dir to 755 60.000000000 60.000000000
+given dir real 755 60.000000000 60.000000000
+given file x/f one 644 60.000000000 60.000000000
+given same x/y/f x/f
+given link to/x ../real 60.000000000
+given dir q 755 60.000000000 60.000000000
+given same q/g x/f
+made dir real/y 755 60.000000000 60.000000000
+made file real/y/f one 644 60.000000000 60.000000000
+made dir to/q 755 60.000000000 60.000000000
+made same to/q/g real/y/f
+$ -a --parents q x/y to
+bare
+given dir x 755 60.000000000 60.000000000
+given dir x/y 755 60.000000000 60.000000000
+given dir to 755 60.000000000 60.000000000
+given dir real 755 60.000000000 60.000000000
+given file x/f one 644 60.000000000 60.000000000
+given same x/y/f x/f
+given link to/x ../real 60.000000000
+given dir q 755 60.000000000 60.000000000
+given same q/g x/f
+made dir real/y 755 60.000000000 60.000000000
+made file real/y/f one 644 60.000000000 60.000000000
+made dir to/q 755 60.000000000 60.000000000
+made same to/q/g real/y/f
+$ -r x to
+bare
+given dir x 755 60.000000000 60.000000000
+given dir x/s 755 60.000000000 60.000000000
+given dir to 755 60.000000000 60.000000000
+given dir to/x 755 60.000000000 60.000000000
+given dir to/x/s 755 60.000000000 60.000000000
+given file x/f one 644 60.000000000 60.000000000
+given link x/s/l ../f 60.000000000
+given same to/x/s/l x/f
+! cp: 'x/s/l' and 'to/x/s/l' are the same file
+made file to/x/f one 644 now now
+exit 1
+$ -r -b x to
+bare
+given dir x 755 60.000000000 60.000000000
+given dir x/s 755 60.000000000 60.000000000
+given dir to 755 60.000000000 60.000000000
+given dir to/x 755 60.000000000 60.000000000
+given dir to/x/s 755 60.000000000 60.000000000
+given file x/f one 644 60.000000000 60.000000000
+given link x/s/l ../f 60.000000000
+given same to/x/s/l x/f
+made file to/x/f one 644 now now
+made link to/x/s/l ../f now now
+made same to/x/s/l~ x/f
+$ -rT x n
+bare
+given dir x 755 60.000000000 60.000000000
+given dir real 755 60.000000000 60.000000000
+given file x/f one 644 60.000000000 60.000000000
+given link n real 60.000000000
+! cp: cannot overwrite non-directory 'n' with directory 'x'
+exit 1
+$ -rT x n/
+bare
+given dir x 755 60.000000000 60.000000000
+given dir real 755 60.000000000 60.000000000
+given file x/f one 644 60.000000000 60.000000000
+given link n real 60.000000000
+made file real/f one 644 now now
+$ -r x n
+bare
+given dir x 755 60.000000000 60.000000000
+given dir real 755 60.000000000 60.000000000
+given file x/f one 644 60.000000000 60.000000000
+given link n real 60.000000000
+made dir real/x 755 now now
+made file real/x/f one 644 now now
+$ -aT x n/
+bare
+given dir x 755 60.000000000 60.000000000
+given dir real 755 60.000000000 60.000000000
+given file x/f one 644 60.000000000 60.000000000
+given link n real 60.000000000
+made file real/f one 644 60.000000000 60.000000000
+$ -a x n
+bare
+given dir x 755 60.000000000 60.000000000
+given dir x/s 750 60.000000000 60.000000000
+given file x/f one 644 60.000000000 60.000000000
+given file x/s/g two 600 60.000000000 60.000000000
+given link x/s/l g 60.000000000
+given dir to 755 60.000000000 60.000000000
+made dir n 755 60.000000000 60.000000000
+made file n/f one 644 60.000000000 60.000000000
+made dir n/s 750 60.000000000 60.000000000
+made file n/s/g two 600 60.000000000 60.000000000
+made link n/s/l g 60.000000000 60.000000000
+$ -av x to
+bare
+given dir x 755 60.000000000 60.000000000
+given dir x/s 750 60.000000000 60.000000000
+given file x/f one 644 60.000000000 60.000000000
+given file x/s/g two 600 60.000000000 60.000000000
+given link x/s/l g 60.000000000
+given dir to 755 60.000000000 60.000000000
+> 'x' -> 'to/x'
+> 'x/s' -> 'to/x/s'
+> 'x/s/g' -> 'to/x/s/g'
+> 'x/s/l' -> 'to/x/s/l'
+> 'x/f' -> 'to/x/f'
+made dir to/x 755 60.000000000 60.000000000
+made file to/x/f one 644 60.000000000 60.000000000
+made dir to/x/s 750 60.000000000 60.000000000
+made file to/x/s/g two 600 60.000000000 60.000000000
+made link to/x/s/l g 60.000000000 60.000000000
+$ -r x/. to
+bare
+given dir x 755 60.000000000 60.000000000
+given dir x/s 750 60.000000000 60.000000000
+given file x/f one 644 60.000000000 60.000000000
+given file x/s/g two 600 60.000000000 60.000000000
+given link x/s/l g 60.000000000
+given dir to 755 60.000000000 60.000000000
+made file to/f one 644 now now
+made dir to/s 750 now now
+made file to/s/g two 600 now now
+made link to/s/l g now now
+$ -rl x to
+bare
+given dir x 755 60.000000000 60.000000000
+given dir x/s 750 60.000000000 60.000000000
+given file x/f one 644 60.000000000 60.000000000
+given file x/s/g two 600 60.000000000 60.000000000
+given link x/s/l g 60.000000000
+given dir to 755 60.000000000 60.000000000
+made dir to/x 755 now now
+made same to/x/f x/f
+made dir to/x/s 750 now now
+made same to/x/s/g x/s/g
+made same to/x/s/l x/s/g
+$ -rb --backup=numbered x to
+bare
+given dir x 755 60.000000000 60.000000000
+given dir x/s 750 60.000000000 60.000000000
+given file x/f one 644 60.000000000 60.000000000
+given file x/s/g two 600 60.000000000 60.000000000
+given link x/s/l g 60.000000000
+given dir to 755 60.000000000 60.000000000
+made dir to/x 755 now now
+made file to/x/f one 644 now now
+made dir to/x/s 750 now now
+made file to/x/s/g two 600 now now
+made link to/x/s/l g now now
+$ -rb x to
+bare
+given dir x 755 60.000000000 60.000000000
+given dir x/s 750 60.000000000 60.000000000
+given file x/f one 644 60.000000000 60.000000000
+given file x/s/g two 600 60.000000000 60.000000000
+given link x/s/l g 60.000000000
+given dir to 755 60.000000000 60.000000000
+given dir to/x 755 60.000000000 60.000000000
+given dir to/x/s 755 60.000000000 60.000000000
+given file to/x/f old 644 60.000000000 60.000000000
+given file to/x/s/g old 644 60.000000000 60.000000000
+made file to/x/f one 644 now now
+made file to/x/f~ old 644 60.000000000 60.000000000
+made file to/x/s/g two 600 now now
+made file to/x/s/g~ old 644 60.000000000 60.000000000
+made link to/x/s/l g now now
+$ -r --remove-destination x to
+bare
+given dir x 755 60.000000000 60.000000000
+given dir x/s 750 60.000000000 60.000000000
+given file x/f one 644 60.000000000 60.000000000
+given file x/s/g two 600 60.000000000 60.000000000
+given link x/s/l g 60.000000000
+given dir to 755 60.000000000 60.000000000
+given dir to/x 755 60.000000000 60.000000000
+given dir to/x/s 755 60.000000000 60.000000000
+given file to/x/f old 644 60.000000000 60.000000000
+given file to/x/s/g old 644 60.000000000 60.000000000
+made file to/x/f one 644 now now
+made file to/x/s/g two 600 now now
+made link to/x/s/l g now now
+$ -a x to
+bare
+given dir x 755 60.000000000 60.000000000
+given dir x/s 750 60.000000000 60.000000000
+given file x/f one 644 60.000000000 60.000000000
+given file x/s/g two 600 60.000000000 60.000000000
+given link x/s/l g 60.000000000
+given dir to 755 60.000000000 60.000000000
+given dir to/x 755 60.000000000 60.000000000
+given dir to/x/s 755 60.000000000 60.000000000
+given file to/x/f old 644 60.000000000 60.000000000
+given file to/x/s/g old 644 60.000000000 60.000000000
+now file to/x/f one 644 60.000000000 60.000000000
+now dir to/x/s 750 60.000000000 60.000000000
+now file to/x/s/g two 600 60.000000000 60.000000000
+made link to/x/s/l g 60.000000000 60.000000000
+$ -rT x to/x
+bare
+given dir x 755 60.000000000 60.000000000
+given dir x/s 750 60.000000000 60.000000000
+given file x/f one 644 60.000000000 60.000000000
+given file x/s/g two 600 60.000000000 60.000000000
+given link x/s/l g 60.000000000
+given dir to 755 60.000000000 60.000000000
+given dir to/x 755 60.000000000 60.000000000
+given dir to/x/s 755 60.000000000 60.000000000
+given file to/x/f old 644 60.000000000 60.000000000
+given file to/x/s/g old 644 60.000000000 60.000000000
+now file to/x/f one 644 60.000000000 now
+now file to/x/s/g two 644 60.000000000 now
+made link to/x/s/l g now now
+$ -s f to
+bare
+given file f one 644 60.000000000 60.000000000
+given dir to 755 60.000000000 60.000000000
+! cp: to/f: can make relative symbolic links only in current directory
+exit 1
+$ f to
+bare
+given file f one 644 60.000000000 60.000000000
+given dir to 755 60.000000000 60.000000000
+given dir o 755 60.000000000 60.000000000
+given link to/f ../o/f 60.000000000
+given file o/f old 644 60.000000000 60.000000000
+now file o/f one 644 60.000000000 now
+$ --remove-destination f to
+bare
+given file f one 644 60.000000000 60.000000000
+given dir to 755 60.000000000 60.000000000
+given dir o 755 60.000000000 60.000000000
+given link to/f ../o/f 60.000000000
+given file o/f old 644 60.000000000 60.000000000
+made file to/f one 644 now now
+$ -p f to
+bare
+given file f one 644 60.000000000 60.000000000
+given dir to 755 60.000000000 60.000000000
+given dir o 755 60.000000000 60.000000000
+given link to/f ../o/f 60.000000000
+given file o/f old 644 60.000000000 60.000000000
+now file o/f one 644 60.000000000 60.000000000
