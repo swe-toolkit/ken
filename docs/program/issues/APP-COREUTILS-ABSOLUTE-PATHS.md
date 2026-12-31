@@ -7,7 +7,7 @@ size: M
 tier: T2
 gate: architect
 depends_on: [APP-COREUTILS-RUN-AS-ROOT, RT-FS-ABSOLUTE-PATHS, RT-FS-TRANSFERS-IN-ORDER, RT-FS-NAMES-FROM-AN-OPEN-FOLDER]
-blocks: []
+blocks: [APP-COREUTILS-CP-AND-INSTALL-READ-PIPES-AND-DEVICES]
 github: null
 origin: "Operator 2026-12-30: \"Being able to open absolute paths is a requirement for the language to be fit for its purpose.\" Steward-framed the same day. L3b."
 ---

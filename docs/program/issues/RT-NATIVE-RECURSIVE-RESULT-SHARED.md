@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-RECURSIVE-RESULT-SHARED
 title: "A recursive result used twice in a match arm runs once per use in a native build, so the work doubles at every level. Bind it once at the start of the arm's method"
-status: ready
+status: active
 owner: runtime
 size: S
 tier: T1
