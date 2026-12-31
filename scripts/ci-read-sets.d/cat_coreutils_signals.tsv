@@ -1,0 +1,8 @@
+crates/ken-cli/tests/cat_coreutils_signals.rs	catalog/packages/	ken-cli::cat_coreutils_signals
+crates/ken-cli/tests/cat_coreutils_signals.rs	examples/env/env.ken.md	ken-cli::cat_coreutils_signals
+crates/ken-cli/tests/cat_coreutils_signals.rs	examples/nice/nice.ken.md	ken-cli::cat_coreutils_signals
+crates/ken-cli/tests/cat_coreutils_signals.rs	examples/timeout/timeout.ken.md	ken-cli::cat_coreutils_signals
+crates/ken-cli/tests/cat_coreutils_signals.rs	membership:examples	ken-cli::cat_coreutils_signals
+crates/ken-cli/tests/cat_coreutils_signals.rs	membership:examples/env	ken-cli::cat_coreutils_signals
+crates/ken-cli/tests/cat_coreutils_signals.rs	membership:examples/nice	ken-cli::cat_coreutils_signals
+crates/ken-cli/tests/cat_coreutils_signals.rs	membership:examples/timeout	ken-cli::cat_coreutils_signals

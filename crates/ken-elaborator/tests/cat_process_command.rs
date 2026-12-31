@@ -29,7 +29,10 @@ fn the_shared_package_adds_no_trust() {
         "Capability.Process.Environment",
         "Capability.Process.Exit",
         "Capability.System.ErrorText",
+        "Capability.System.IO",
+        "Capability.System.Readiness",
         "Capability.System.Resource",
+        "Capability.Time.Monotonic",
         "Core.Classes.LawfulClasses",
         "Core.Logic.Transport",
         "Data.Collections.Derived",
@@ -50,8 +53,9 @@ fn the_shared_package_adds_no_trust() {
 ///
 /// MEASURED: a client that states the laws for all their arguments, with public names only.
 /// CLAIMED: a tool that uses `command_exit_code` reports success only for a command that has
-/// ended by itself with 0, and a name with a slash is never looked for in `PATH`. THE GAP: that
-/// the tools use it, and what the system does with the paths, is shown by their rows.
+/// ended by itself with 0, `run_command` answers a signal with that signal alone and sets no
+/// time, and a name with a slash is never looked for in `PATH`. THE GAP: that the tools use it,
+/// and what the system does with the paths and the signals, is shown by their rows.
 #[test]
 fn a_client_gets_the_laws() {
     let mut env = ElabEnv::new().expect("prelude");
@@ -59,7 +63,9 @@ fn a_client_gets_the_laws() {
     env.elaborate_file(
         "import Capability.Filesystem.Path.Posix (path_slash_byte)\n\
          import Capability.Process.Command\n\
-           (command_exit_code, command_paths, is_zero)\n\
+           (CommandReply, MkCommandReply, SignalCame, command_exit_code, command_paths,\n\
+             hand_on, is_zero)\n\
+         import Capability.Process.Child (ChildSignal)\n\
          import Core.Classes.LawfulClasses (DecEq_instance_UInt8)\n\
          import Data.Collections.Derived (contains)\n\
          theorem only_zero (c : UInt8)\n\
@@ -70,6 +76,10 @@ fn a_client_gets_the_laws() {
              : Equal ExitCode (command_exit_code (ChildExit.Signaled s)) ExitCode.Success\n\
                → Bottom =\n\
            command_exit_code::signal_is_failure s\n\
+         theorem that_signal (u : Unit) (s : ChildSignal)\n\
+             : Equal (CommandReply Unit) (hand_on u (SignalCame s))\n\
+               (MkCommandReply Unit u (Cons ChildSignal s (Nil ChildSignal)) (None Int)) =\n\
+           hand_on::same_signal u s\n\
          theorem one_path (n : Bytes) (e : List (Prod Bytes Bytes))\n\
              (slash : Equal Bool\n\
                (contains UInt8 DecEq_instance_UInt8 path_slash_byte (bytes_to_list n)) True)\n\
