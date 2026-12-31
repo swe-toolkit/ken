@@ -106,12 +106,12 @@ fn the_order_of_the_calls_counts() {
                 .filter(|l| is_call(l))
                 .cloned()
                 .collect();
-            assert!(same_order_of_calls(&answer.changes, &calls, &[]));
+            assert!(same_order_of_calls(&answer.changes, &calls, &[], &[]));
             for at in 1..calls.len() {
                 let mut turned = calls.clone();
                 turned.swap(at - 1, at);
                 if turned != calls {
-                    assert!(!same_order_of_calls(&turned, &calls, &[]), "{row:?}");
+                    assert!(!same_order_of_calls(&turned, &calls, &[], &[]), "{row:?}");
                     exchanged += 1;
                 }
             }
