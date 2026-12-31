@@ -2846,17 +2846,14 @@ proc outer (n : Nat) : HostIO AFull Closed visits [FS] =
     }
 
     /// The stack that the long loop gets, stated because it is the claim. The same loop
-    /// with something left to do after its call ends in a fault at 4 MiB and at every
-    /// size below it, and ends well at 8 MiB. This one ends well at 128 KiB (x86-64,
-    /// 2026-12-30).
-    const STACK_BYTES: libc::rlim_t = 1024 * 1024;
+    /// with something left to do after its call ends in a fault at 4 MiB and at this size,
+    /// and ends well at 8 MiB. This one ends well at 128 KiB (x86-64, 2026-12-31).
+    const STACK_BYTES: usize = 1024 * 1024;
 
     /// MEASURED: a loop over 20,000 trees ends with the right total on the stated stack.
     /// CLAIMED: the loop stays a loop, with a fold in the argument of its call too.
     #[test]
     fn a_long_loop_needs_no_deep_stack() {
-        use std::os::unix::process::CommandExt;
-
         let definitions = format!(
             "{TREES}{}
 fn add (a : Nat) (b : Nat) : Nat = match a {{ Zero ↦ b; Suc m ↦ add m (Suc b) }}
@@ -2868,31 +2865,18 @@ fn flat (n : Nat) (trees : List T) : List T =
         );
         let answer = "match eq_int (total (flat (ten (ten (ten (ten (Suc (Suc Zero)))))) (Nil T)) 10) 20010 { True ↦ 42; False ↦ 9 }";
         let directory = program(&definitions, answer);
-        // The trees need more room than the other rows do.
+        // The trees need more room than the other rows do. The stack stands here too:
+        // without it a native program has 1 GiB, and the shell's limit does not reach it.
         let larger = PROFILE
             .replace("65536", "1048576")
-            .replace("262144", "4194304");
+            .replace("262144", "4194304")
+            .replacen('{', &format!(r#"{{"stack":{{"bytes":{STACK_BYTES}}},"#), 1);
         std::fs::write(directory.path().join("profile.json"), larger).unwrap();
         let built = native_build(directory.path());
         assert!(built.status.success(), "{built:?}");
-        let mut native = Command::new(directory.path().join("native/ken-starter"));
-        // SAFETY: the forked process alone gets the stated stack, and leaves no core file
-        // if it is too small, through async-signal-safe calls before exec.
-        unsafe {
-            native.pre_exec(|| {
-                let limit = |bytes| libc::rlimit {
-                    rlim_cur: bytes,
-                    rlim_max: bytes,
-                };
-                if libc::setrlimit(libc::RLIMIT_STACK, &limit(STACK_BYTES)) != 0
-                    || libc::setrlimit(libc::RLIMIT_CORE, &limit(0)) != 0
-                {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-        let ended = native.output().unwrap();
+        let ended = Command::new(directory.path().join("native/ken-starter"))
+            .output()
+            .unwrap();
         assert_eq!(ended.status.code(), Some(42), "{ended:?}");
     }
 }
