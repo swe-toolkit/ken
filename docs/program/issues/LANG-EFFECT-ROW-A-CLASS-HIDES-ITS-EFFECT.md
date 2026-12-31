@@ -41,8 +41,12 @@ there to stop (36 §1).
 - **Cause of the first gap, by reading:** `declared_type_carried_row`
   (`crates/ken-elaborator/src/elab.rs:19173`) has arms for data types, records and
   type definitions, and none for a class. So the name `Acts` carries no row.
-- **33 §5.2:** a `proc` field is a checked promise that it may have effects. A field
-  without a keyword is unclassified and gives no signal; that stays.
+- **The rule is made:** `evt_1072026xyynj7` replaces the ruling before it. The
+  read of a field decides, by the checked type of the base; a read by position
+  releases the rows of all fields.
+- **33 §5.2:** a `proc` field is a checked promise that it may have effects. A
+  field without a keyword releases the row that its type writes; that is new
+  with the ruling.
 - **`Traversable.traverse`** in `Core.Classes.EffectfulClasses` is a `proc` field
   whose type writes no effect. The catalog must go on checking.
 
@@ -50,9 +54,10 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Deliverable
 
-**AC-0, before code: the Architect rules** what row a class carries when its `proc`
-field writes no effect, and whether a read by position asks the field's keyword as a
-read by name does.
+**AC-0 is done:** `evt_1072026xyynj7`, with the text for 33 §5.2. **One gap
+stays, and is stated:** a class value used at another class of the same shape
+passes the check, because the kernel compares by structure. One row shows it as
+a transition sentinel.
 
 ## Acceptance
 

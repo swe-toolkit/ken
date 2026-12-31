@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-A-SIGNAL-REACHES-THE-COMMAND
 title: "A signal that ends nice, env or timeout leaves the command running, and a command can outlive its limit"
-status: ready
+status: active
 owner: ergo
 size: S
 tier: T1

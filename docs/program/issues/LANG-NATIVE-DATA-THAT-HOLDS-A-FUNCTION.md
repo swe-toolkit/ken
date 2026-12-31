@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-RECURSIVE-FUNCTION-ANSWERS-ITS-TYPE-PARAMETER]
-blocks: []
+blocks: [LANG-NATIVE-FUNCTIONS-IN-A-LIST-MADE-AT-RUN-TIME]
 github: null
 origin: "foundation-implementer 2026-12-31, evt_48w223jd6rvh0: `run` of the catalog's `Dfa` stays refused with its types filled in. Steward reduced and framed it the same day. L3."
 ---

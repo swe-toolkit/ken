@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-FUNCTION-PARAMETER-FORWARDED]
-blocks: []
+blocks: [LANG-NATIVE-CHOSEN-FUNCTION-LOSES-ITS-FAULT]
 github: null
 origin: "foundation-implementer 2026-12-29, evt_znng9xth2n3n (CAT-COLLECTIONS-BALANCED-MAP). Steward-reproduced and framed 2026-12-29. L1b."
 ---

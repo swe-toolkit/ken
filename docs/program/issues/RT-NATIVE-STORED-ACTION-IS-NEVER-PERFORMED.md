@@ -74,7 +74,14 @@ action kept in a list after them. The stored action can be one plain write.
   UNION-73-B and 74 remove the file. The text is written by UNION-50, 54, 56 and
   74, and by FOLD-IN-A-REPEATED-CALL at `1d14c8ca0`. The trap is there from
   UNION-56 on. Six of these programs were run again for this frame.
-- **Not known:** whether the three shapes have one cause.
+- **Candidate 1,** `5bb8bddd9978a01e64c24c825466887804b2baba` (Architect
+  `evt_7jmsy10gv3hj4`): a stored action is no longer performed. The programs of the
+  second and third table still trap; they are candidate 2.
+- **More programs for candidate 2:** five of `evt_27kvqwjr6kjvp` section 2 and
+  seven of `evt_1mdn01qs33x87` (`v_*` in `/workspaces/ken/.scratch/arch-two/p/`,
+  which need LOOK-UP-BEHIND-TWO-CHOICES). Smallest: `u_onebind_one`. A stored
+  choice with an open in an arm and a step after it traps in 7 of 7; other
+  stored actions in none of 6.
 - **Two places to look, by reading only.** A stored step can get a response owner of
   its own (`lower_static_response_effect`), so `answers_of` is never asked: the
   "third way" of `evt_57pjjm4d03nnc`. And `require_bracket_clause_on_stack` accepts
@@ -91,6 +98,9 @@ If a fixed input is false on the base, stop and report the mismatch.
   same output and the same folder afterwards, or is refused with a stated text. A row
   for each, and the same with the action kept in a record, a pair and a function's
   answer.
+- **AC-1b (candidate 2).** The twelve programs named under the fixed inputs too. The
+  five rows `.._is_refused` in `rt_native_chosen_action_in_a_bracket` are labelled as
+  transition sentinels, or go if their program builds.
 - **AC-2.** The `b_` programs that are right today stay right.
 - **AC-3.** Random programs that store actions, at least 400, each with a choice in
   the performed step or in the stored one: none performs a stored step, none

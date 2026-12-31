@@ -1,7 +1,7 @@
 ---
 id: DOC-COMPILED-LIBRARIES-AND-NATIVE-BUILD
 title: "The product documentation says nothing about compiled libraries or saved checks, and its native-build command no longer works. Document building and importing a library, the resource profile with its stack line, and saved modules"
-status: active
+status: merged
 owner: doc
 size: S
 tier: T2
