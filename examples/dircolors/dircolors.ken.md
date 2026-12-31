@@ -37,12 +37,12 @@ shells, and all others are not. The last option for a shell wins.
 
 ## The program
 
-The program declares `program capabilities FS APartial FollowWithinScope`: it
-reads one file under the working directory. `RootExecution Allow` lets root
-run it. `main` reads the options and then decides on one job.
+The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+it reads one file, which may be any that its user can read. `RootExecution
+Allow` lets root run it. `main` reads the options and then decides on one job.
 
 ```ken
-program capabilities FS APartial FollowWithinScope, RootExecution Allow
+program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Terminals (coloured_terminals)
 
@@ -1029,11 +1029,6 @@ Measured against coreutils 9.7 with `LC_ALL=C`. All but the last have test rows:
   another answer than from GNU. `Data.Text.ShellPattern` says which, under
   "Lists with another answer than in C".
 - **`--help` and `--version`** print this tool's own text.
-- **Only paths under the working directory.** An absolute path, a path through
-  `..` and a symbolic link that leads out of that directory fail with `Capability
-  denied`. GNU follows them.
-- **A named pipe** as FILE is refused with `read error: Illegal seek`, because a
-  file is read at an offset. GNU reads it. Standard input may be a pipe.
 - **A pipe whose reader has gone.** GNU is ended by SIGPIPE, without a word.
   `ken` ignores that signal, so the tool reports `write error: Broken pipe` and
   exits with 1.

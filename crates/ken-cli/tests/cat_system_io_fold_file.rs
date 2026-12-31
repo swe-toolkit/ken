@@ -127,12 +127,12 @@ fn a_small_file_folds_to_its_exact_octets() {
 /// Promise class: durable invariant.
 /// MEASURED: a file of two buffers and one octet, every octet distinct from
 /// its neighbours across each chunk boundary, prints exactly its octets.
-/// CLAIMED: `fold` sees every chunk once, in offset order. THE GAP: a fold
+/// CLAIMED: `fold` sees every chunk once, in the file's order. THE GAP: a fold
 /// that dropped, repeated or reordered a chunk changes these octets; one that
 /// is called with the right chunks but discards them is the small-file row's
 /// to catch.
 #[test]
-fn a_file_of_several_chunks_folds_in_offset_order() {
+fn a_file_of_several_chunks_folds_in_order() {
     let root = grant_root();
     let contents: Vec<u8> = (0..2 * CHUNK + 1).map(|i| (i % 251) as u8).collect();
     assert_ne!(contents[CHUNK - 1], contents[CHUNK]);
@@ -141,22 +141,20 @@ fn a_file_of_several_chunks_folds_in_offset_order() {
     assert_eq!(fold(root.path(), "chunks"), folded(&contents));
 }
 
-/// A library in `root` in which `body` stands for the host's positioned reads,
-/// and `next` for the real one.
-fn positioned_reads(root: &Path, body: &str) -> PathBuf {
-    let one = |name: &str, offset: &str| {
-        format!(
-            "ssize_t {name}(int fd, void *buf, size_t count, {offset} offset) {{\n\
-             static ssize_t (*next)(int, void *, size_t, {offset}) = 0;\n\
-             if (!next) next = dlsym(RTLD_NEXT, \"{name}\");\n{body}\n}}\n"
-        )
-    };
+/// A library in `root` in which `body` stands for the host's reads of `file`, with
+/// `next` for the real one and `offset` for where the read begins.
+fn changed_reads(root: &Path, body: &str) -> PathBuf {
     let (source, library) = (root.join("reads.c"), root.join("reads.so"));
     let text = format!(
-        "#define _GNU_SOURCE\n#include <dlfcn.h>\n#include <errno.h>\n#include <sys/types.h>\n\
-         #include <unistd.h>\n{}{}",
-        one("pread", "off_t"),
-        one("pread64", "off64_t")
+        "#define _GNU_SOURCE\n#include <dlfcn.h>\n#include <errno.h>\n#include <sys/stat.h>\n\
+         #include <unistd.h>\n\
+         ssize_t read(int fd, void *buf, size_t count) {{\n\
+         static ssize_t (*next)(int, void *, size_t) = 0;\n\
+         if (!next) next = dlsym(RTLD_NEXT, \"read\");\n\
+         struct stat opened, named;\n\
+         if (fstat(fd, &opened) || stat(\"file\", &named) || opened.st_ino != named.st_ino ||\n\
+         opened.st_dev != named.st_dev) return next(fd, buf, count);\n\
+         off_t offset = lseek(fd, 0, SEEK_CUR);\n(void)offset;\n{body}\n}}\n"
     );
     std::fs::write(&source, text).unwrap();
     let status = Command::new("cc")
@@ -173,20 +171,20 @@ fn positioned_reads(root: &Path, body: &str) -> PathBuf {
 /// MEASURED: a file read at most 61 octets at a time folds to exactly its
 /// octets, and one whose read at offset 61 fails prints `unreadable`, the
 /// reason and the first 61 octets. CLAIMED: a short read is not the end of the
-/// input, the offset moves by what was read, and a failure keeps the state
+/// input, the next one goes on where it ended, and a failure keeps the state
 /// reached. THE GAP: the reads are made short and made to fail by a preload.
 #[test]
 fn short_reads_fold_whole_and_a_later_failure_keeps_the_state() {
     let root = grant_root();
     let contents: Vec<u8> = (0..200).map(|i| b'a' + i % 26).collect();
     std::fs::write(root.path().join("file"), &contents).unwrap();
-    let short = "return next(fd, buf, count > 61 ? 61 : count, offset);";
-    let library = positioned_reads(root.path(), short);
+    let short = "return next(fd, buf, count > 61 ? 61 : count);";
+    let library = changed_reads(root.path(), short);
     let found = run(root.path(), &["file"], Stdio::null(), Some(&library));
     assert_eq!(found, folded(&contents));
 
     let failing = format!("if (offset == 61) {{ errno = EACCES; return -1; }}\n{short}");
-    let library = positioned_reads(root.path(), &failing);
+    let library = changed_reads(root.path(), &failing);
     let found = run(root.path(), &["file"], Stdio::null(), Some(&library));
     let expected = [
         b"unreadable ResourceHostIO PermissionDenied ",

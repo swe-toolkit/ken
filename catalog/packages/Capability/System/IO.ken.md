@@ -100,6 +100,7 @@ export write_all_exact_prefix_prop,
   readStdinUpTo,
   readFileChunk,
   readNextChunk,
+  readNextUpTo,
   FileFold,
   FileFolded,
   FileUnopenable,
@@ -107,7 +108,6 @@ export write_all_exact_prefix_prop,
   FileExceeded,
   foldFile,
   foldStdin,
-  MkFoldReached,
   DirectoryListing,
   DirectoryListed,
   DirectoryUnreadable,
@@ -630,18 +630,20 @@ transferred. An error or the end does not move it.
 
 ## Reading a chunk
 
-`readStdinChunk`, `readNextChunk` and `readFileChunk` each read once and answer alike:
-`InputOctets` with at least one octet, `InputEnd`, or `InputFailed` with the
-reason. A console error is given as `ResourceError.ResourceHostIO`, so a
+`readStdinChunk`, `readNextChunk` and `readFileChunk` each read once and answer
+alike: `InputOctets` with at least one octet, `InputEnd`, or `InputFailed` with
+the reason. A console error is given as `ResourceError.ResourceHostIO`, so a
 program can take its input from either and need not know which.
 
-`readStdinChunk` asks for 4096 octets, and `readStdinUpTo` for `limit`, which must
-be at least 1. What a read takes from standard input it returns, so a program that
-wants only a part of it leaves the rest to the next command by asking for no more.
-`readNextChunk` reads an open file in order, and `readFileChunk` at the offset it is
-given. Both ask for as many as `buffer` holds and copy them out before they return,
-so the buffer can be used again at once. A read may give fewer octets than were asked
-for. That is not the end of the input.
+`readStdinChunk` asks for 4096 octets, and `readStdinUpTo` for `limit`, which
+must be at least 1. What a read takes from standard input it returns, so a
+program that wants only a part of it leaves the rest to the next command by
+asking for no more. `readNextChunk` reads an open file in order, and
+`readFileChunk` at the offset it is given. Both ask for as many as `buffer`
+holds and copy them out before they return, so the buffer can be used again at
+once. `readNextUpTo` asks for `limit` at most, which must be at least 1, so that
+a pipe keeps the rest for its next reader. A read may give fewer octets than
+were asked for. That is not the end of the input.
 
 A program that reads a named file from its start to its end uses `readNextChunk`: it
 also reads a pipe and a terminal.
@@ -683,11 +685,17 @@ pub proc readNextChunk
       (a : Auth) (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
     : HostIO a InputChunk
     visits [FS] =
+  readNextUpTo a file buffer beyond_any_buffer
+
+pub proc readNextUpTo
+      (a : Auth) (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle) (limit : Int)
+    : HostIO a InputChunk
+    visits [FS] =
   host_bind
     a
     (Result ResourceError ReadProgress)
     InputChunk
-    (readNext a file buffer (MkBufferWindow (0 : Int) beyond_any_buffer))
+    (readNext a file buffer (MkBufferWindow (0 : Int) limit))
     (chunk_read a buffer)
 
 -- Copies out of `buffer` what a read has put there.
@@ -722,11 +730,12 @@ const beyond_any_buffer : Int = 9007199254740992
 
 ## Folding a whole input
 
-`foldFile` opens a named file for reading under a capability and reads it from
-offset 0 to its end, through a buffer of its own. `foldStdin` reads standard input
-to its end. Each chunk is handed to `fold` with the state so far, once and in
-order. A fold keeps only its state, so an input need not fit in memory to be
-counted or summarized.
+`foldFile` opens a named file for reading under a capability and reads it [in
+order](#in-order) to its end, through a buffer of its own. So the name may also
+be that of a pipe or a terminal. `foldStdin` reads standard input to its end.
+Each chunk is handed to `fold` with the state so far, once and in order. A fold
+keeps only its state, so an input need not fit in memory to be counted or
+summarized.
 
 The result fails closed, and it keeps the state reached:
 
@@ -760,7 +769,7 @@ pub proc foldStdin
       (a : Auth) (state : Type) (initial : state) (fold : state → Bytes → state)
     : HostIO a (FileFold state)
     visits [Console] =
-  fold_source a state (λ_. readStdinChunk a) initial fold
+  fold_source a state (readStdinChunk a) initial fold
 
 pub proc foldFile
       (a : Auth)
@@ -814,7 +823,7 @@ proc fold_opened
         resource_as_error
           a
           (FileFold state)
-          (fold_source a state (readFileChunk a file buffer) initial fold)))
+          (fold_source a state (readNextChunk a file buffer) initial fold)))
     (λbuffered.
       host_pure
         a
@@ -826,91 +835,63 @@ proc fold_opened
         }))
 ```
 
-Both folds are `fold_source` over a function that reads the chunk at an offset.
-Standard input has no offset and ignores it. `file_fold_chunk` is all that is done
-with a chunk: it is the only place where the offset moves and where `fold` is
-called.
+Both folds are `fold_source` over an action that reads the next chunk.
+`file_fold_chunk` is all that is done with a chunk: it is the only place where
+`fold` is called.
 
 ```ken
 fn fold_source
       (a : Auth)
       (state : Type)
-      (source : Int → HostIO a InputChunk)
+      (source : HostIO a InputChunk)
       (initial : state)
       (fold : state → Bytes → state)
     : HostIO a (FileFold state) =
   host_bind
     a
-    (Turn (FoldReached state) (FileFold state))
+    (Turn state (FileFold state))
     (FileFold state)
     (repeat_turns
       a
-      (FoldReached state)
+      state
       (FileFold state)
       (fold_source_step a state source fold)
       loop_doublings
-      (MkFoldReached state (0 : Int) initial))
+      initial)
     (λturn. host_pure a (FileFold state) (file_fold_ended state turn))
 
 fn fold_source_step
       (a : Auth)
       (state : Type)
-      (source : Int → HostIO a InputChunk)
+      (source : HostIO a InputChunk)
       (fold : state → Bytes → state)
-      (reached : FoldReached state)
-    : HostIO a (Turn (FoldReached state) (FileFold state)) =
-  match reached {
-    MkFoldReached offset seen ↦
-      host_bind
-        a
-        InputChunk
-        (Turn (FoldReached state) (FileFold state))
-        (source offset)
-        (λchunk.
-          host_pure
-            a
-            (Turn (FoldReached state) (FileFold state))
-            (file_fold_chunk state fold (MkFoldReached state offset seen) chunk))
-  }
-
--- The offset of the next chunk, and the fold over those before it.
-
-pub data FoldReached state = MkFoldReached Int state
+      (seen : state)
+    : HostIO a (Turn state (FileFold state)) =
+  host_bind
+    a
+    InputChunk
+    (Turn state (FileFold state))
+    source
+    (λchunk. host_pure a (Turn state (FileFold state)) (file_fold_chunk state fold seen chunk))
 
 pub fn file_fold_chunk
-      (state : Type)
-      (fold : state → Bytes → state)
-      (reached : FoldReached state)
-      (chunk : InputChunk)
-    : Turn (FoldReached state) (FileFold state) =
-  match reached {
-    MkFoldReached offset seen ↦
-      match chunk {
-        InputEnd ↦ Done (FoldReached state) (FileFold state) (FileFolded state seen);
-        InputFailed error ↦
-          Done (FoldReached state) (FileFold state) (FileUnreadable state seen error);
-        InputOctets octets ↦
-          Again
-            (FoldReached state)
-            (FileFold state)
-            (MkFoldReached state (add_int offset (bytes_length octets)) (fold seen octets))
-      }
+      (state : Type) (fold : state → Bytes → state) (seen : state) (chunk : InputChunk)
+    : Turn state (FileFold state) =
+  match chunk {
+    InputEnd ↦ Done state (FileFold state) (FileFolded state seen);
+    InputFailed error ↦ Done state (FileFold state) (FileUnreadable state seen error);
+    InputOctets octets ↦ Again state (FileFold state) (fold seen octets)
   }
 
-pub fn file_fold_ended
-      (state : Type) (turn : Turn (FoldReached state) (FileFold state))
-    : FileFold state =
+pub fn file_fold_ended (state : Type) (turn : Turn state (FileFold state)) : FileFold state =
   match turn {
     Done outcome ↦ outcome;
-    Again reached ↦
-      match reached {
-        MkFoldReached _ seen ↦ FileExceeded state seen
-      }
+    Again seen ↦ FileExceeded state seen
   }
 ```
 
 Three laws state what a fold comes to, for any chunks. `file_fold_chunks` is what
-the loop makes of `chunks` followed by `last`, from the start of the input.
+the loop makes of `chunks` followed by `last`, from the state `seen`.
 
 - The chunks and then the end give `FileFolded` of the fold over the chunks
   (`file_fold_to_the_end`).
@@ -919,25 +900,25 @@ the loop makes of `chunks` followed by `last`, from the start of the input.
 - The chunks alone, when the bound runs out, give `FileExceeded` of the same state
   (`file_fold_to_the_bound`).
 
-Each is proved by induction on the chunks, for any offset and state to start from.
+Each is proved by induction on the chunks, for any state to start from.
 
 ```ken
 pub fn file_fold_chunks
       (state : Type)
       (fold : state → Bytes → state)
-      (reached : FoldReached state)
+      (seen : state)
       (chunks : List Bytes)
       (last : List InputChunk)
     : FileFold state =
   file_fold_ended
     state
     (turn_answers
-      (FoldReached state)
+      state
       (FileFold state)
       InputChunk
       (file_fold_chunk state fold)
       (input_chunks chunks last)
-      reached)
+      seen)
 
 pub fn input_chunks (chunks : List Bytes) (last : List InputChunk) : List InputChunk =
   match chunks {
@@ -946,35 +927,19 @@ pub fn input_chunks (chunks : List Bytes) (last : List InputChunk) : List InputC
   }
 
 pub theorem file_fold_to_the_end
-      (state : Type)
-      (fold : state → Bytes → state)
-      (offset : Int)
-      (seen : state)
-      (chunks : List Bytes)
+      (state : Type) (fold : state → Bytes → state) (seen : state) (chunks : List Bytes)
     : Equal
         (FileFold state)
-        (file_fold_chunks
-          state
-          fold
-          (MkFoldReached state offset seen)
-          chunks
-          (Cons InputChunk InputEnd (Nil InputChunk)))
+        (file_fold_chunks state fold seen chunks (Cons InputChunk InputEnd (Nil InputChunk)))
         (FileFolded state (foldl Bytes state fold seen chunks)) =
   match chunks {
     Nil ↦ Refl;
-    Cons octets rest ↦
-      file_fold_to_the_end
-        state
-        fold
-        (add_int offset (bytes_length octets))
-        (fold seen octets)
-        rest
+    Cons octets rest ↦ file_fold_to_the_end state fold (fold seen octets) rest
   }
 
 pub theorem file_fold_to_a_failure
       (state : Type)
       (fold : state → Bytes → state)
-      (offset : Int)
       (seen : state)
       (chunks : List Bytes)
       (error : ResourceError)
@@ -983,41 +948,24 @@ pub theorem file_fold_to_a_failure
         (file_fold_chunks
           state
           fold
-          (MkFoldReached state offset seen)
+          seen
           chunks
           (Cons InputChunk (InputFailed error) (Nil InputChunk)))
         (FileUnreadable state (foldl Bytes state fold seen chunks) error) =
   match chunks {
     Nil ↦ Refl;
-    Cons octets rest ↦
-      file_fold_to_a_failure
-        state
-        fold
-        (add_int offset (bytes_length octets))
-        (fold seen octets)
-        rest
-        error
+    Cons octets rest ↦ file_fold_to_a_failure state fold (fold seen octets) rest error
   }
 
 pub theorem file_fold_to_the_bound
-      (state : Type)
-      (fold : state → Bytes → state)
-      (offset : Int)
-      (seen : state)
-      (chunks : List Bytes)
+      (state : Type) (fold : state → Bytes → state) (seen : state) (chunks : List Bytes)
     : Equal
         (FileFold state)
-        (file_fold_chunks state fold (MkFoldReached state offset seen) chunks (Nil InputChunk))
+        (file_fold_chunks state fold seen chunks (Nil InputChunk))
         (FileExceeded state (foldl Bytes state fold seen chunks)) =
   match chunks {
     Nil ↦ Refl;
-    Cons octets rest ↦
-      file_fold_to_the_bound
-        state
-        fold
-        (add_int offset (bytes_length octets))
-        (fold seen octets)
-        rest
+    Cons octets rest ↦ file_fold_to_the_bound state fold (fold seen octets) rest
   }
 ```
 

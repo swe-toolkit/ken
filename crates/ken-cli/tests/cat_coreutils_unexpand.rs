@@ -130,13 +130,13 @@ fn run_with(
 
 // An LD_PRELOAD library with two faults, each on the file its variable names.
 //
-// KEN_TEST_FAIL_READ: the first positioned read that transfers octets
-// succeeds, and every later one fails with EIO.
+// KEN_TEST_FAIL_READ: the first read that transfers octets succeeds, and every
+// later one fails with EIO.
 //
 // KEN_TEST_FAIL_CLOSE: the release of the file fails with EIO. The host
 // closes the file's descriptor without going through libc, so `close` cannot
 // be interposed. Instead, the first read of the file, which the host makes
-// through libc `pread64` on that descriptor, installs a seccomp filter: from
+// through libc `read` on that descriptor, installs a seccomp filter: from
 // then on, close of that descriptor number fails with EIO and leaves it open,
 // so its number is never reused. Once the filter is in place the library
 // creates the file that KEN_TEST_CLOSE_ARMED names, and `run` checks for it.
@@ -212,20 +212,12 @@ static ssize_t note(int fd, ssize_t result) {
   return result;
 }
 
-ssize_t pread(int fd, void *buf, size_t count, off_t offset) {
-  static ssize_t (*next)(int, void *, size_t, off_t) = 0;
-  if (!next) next = dlsym(RTLD_NEXT, "pread");
+ssize_t read(int fd, void *buf, size_t count) {
+  static ssize_t (*next)(int, void *, size_t) = 0;
+  if (!next) next = dlsym(RTLD_NEXT, "read");
   arm_close(fd);
   if (read_fails(fd)) return -1;
-  return note(fd, next(fd, buf, count, offset));
-}
-
-ssize_t pread64(int fd, void *buf, size_t count, off64_t offset) {
-  static ssize_t (*next)(int, void *, size_t, off64_t) = 0;
-  if (!next) next = dlsym(RTLD_NEXT, "pread64");
-  arm_close(fd);
-  if (read_fails(fd)) return -1;
-  return note(fd, next(fd, buf, count, offset));
+  return note(fd, next(fd, buf, count));
 }
 "#,
     )

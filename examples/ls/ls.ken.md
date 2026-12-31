@@ -1,8 +1,7 @@
 # `ls`: list directory contents
 
 `ls [OPTION]... [FILE]...` prints what GNU `ls` 9.7 prints when `LC_ALL=C` is
-set and the zone is UTC. Each FILE is a file or a directory under the working
-directory. Run it from the directory whose contents it may see:
+set and the zone is UTC. FILE is any path:
 
 ```sh
 ken run examples/ls/ls.ken.md -- [OPTION]... [FILE]...
@@ -43,17 +42,17 @@ lists the working directory.
 
 ## The program
 
-The program declares `program capabilities FS APartial FollowWithinScope`. The
-filesystem capability is scoped to the working directory, a link that stays
-there is followed, and opening a directory for reading needs `Enumerate`, which
-`APartial` holds. `RootExecution Allow` lets root run it. The names of users
-and groups come from the system, and the clock tells which files are recent.
+The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+it can look at every name that its user can look at, and it follows every
+symbolic link. Opening a directory for reading needs `Enumerate`, which
+`APartial` holds. `RootExecution Allow` lets root run it. The names of users and
+groups come from the system, and the clock tells which files are recent.
 
 `main` asks whether standard output is a terminal, reads the options, then what
 the environment says, and ends the run at the first thing that it cannot accept.
 
 ```ken
-program capabilities FS APartial FollowWithinScope, RootExecution Allow
+program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
 
 import Algorithm.Sorting.Comparators (Total, Transitive, by_key, then_by, turned)
 
@@ -2286,11 +2285,10 @@ fn any_fits (patterns : List Bytes) (name : Bytes) : Bool =
 
 ## Operands
 
-An empty operand names no file. The filesystem capability would take it for the
-working directory, so the tool refuses it before it looks at anything. An
-operand that cannot be looked at is reported at once, in the order of the
-command line. The files come first, and then the directories, each group in its
-own order.
+An empty operand names no file. The host would take it for the working
+directory, so the tool refuses it before it looks at anything. An operand that
+cannot be looked at is reported at once, in the order of the command line. The
+files come first, and then the directories, each group in its own order.
 
 A link that is followed only [if it leads to a directory](#what-was-asked-for)
 stands for itself if it leads to something else, to nothing, or back to itself.
@@ -2371,7 +2369,7 @@ proc look_at_operand
                 APartial
                 Entry
                 (Result IOError Entry)
-                (described cap how operand operand facts NotKnown)
+                (described cap how operand operand facts)
                 (λentry. host_pure APartial (Result IOError Entry) (Ok IOError Entry entry))
           })
   }
@@ -2682,7 +2680,6 @@ proc list_read
                 cap
                 how
                 path
-                (parent_known directory)
                 (chosen_entries (choice_of how) listed)
                 (Nil Entry)
                 before)
@@ -2846,73 +2843,58 @@ that may be read but not searched is listed with `ls`, and is an error with `ls
 An entry that cannot be looked at is reported and still has its line, with a `?`
 for each thing that is not known.
 
-**`..` of the working directory is out of sight.** It lies outside the
-capability, so its line has only `?`. That is no failure: there is no message,
-and the exit code stays 0. For any other directory the tool finds where `..` is.
-If a link is on the way, that takes a look at the path, by
-`Capability.Filesystem.Path.Resolve`.
-
 ```ken
 -- An entry: its name and its path, its kind, what is known of it, what it leads to if it is a
--- link, its rank in the order, where its `..` is, and the address of its hyperlink.
-data Entry =
-  MkEntry Bytes Bytes FileKind (Option FileMetadata) Target (List Int) Parent (Option Bytes)
+-- link, its rank in the order, and the address of its hyperlink.
+data Entry = MkEntry Bytes Bytes FileKind (Option FileMetadata) Target (List Int) (Option Bytes)
 
 -- The text of a link, and what it leads to. Each is looked up only if the listing shows it.
 data Target = MkTarget (Option Bytes) Behind
 
--- `OutOfSight` is outside the working directory. `NotFound` is also what nobody looked for.
-data Behind = Leads FileMetadata | NotFound | OutOfSight
-
-data Parent = AboveScope | ParentAt Bytes | NotKnown
+-- `NotFound` is also what nobody looked for.
+data Behind = Leads FileMetadata | NotFound
 
 const no_target : Target = MkTarget (None Bytes) NotFound
 
 fn behind_facts (behind : Behind) : Option FileMetadata =
   match behind {
     Leads facts ↦ Some FileMetadata facts;
-    NotFound ↦ None FileMetadata;
-    OutOfSight ↦ None FileMetadata
+    NotFound ↦ None FileMetadata
   }
 
 fn entry_name (entry : Entry) : Bytes =
   match entry {
-    MkEntry name _ _ _ _ _ _ _ ↦ name
+    MkEntry name _ _ _ _ _ _ ↦ name
   }
 
 fn entry_path (entry : Entry) : Bytes =
   match entry {
-    MkEntry _ path _ _ _ _ _ _ ↦ path
+    MkEntry _ path _ _ _ _ _ ↦ path
   }
 
 fn entry_kind (entry : Entry) : FileKind =
   match entry {
-    MkEntry _ _ kind _ _ _ _ _ ↦ kind
+    MkEntry _ _ kind _ _ _ _ ↦ kind
   }
 
 fn entry_facts (entry : Entry) : Option FileMetadata =
   match entry {
-    MkEntry _ _ _ facts _ _ _ _ ↦ facts
+    MkEntry _ _ _ facts _ _ _ ↦ facts
   }
 
 fn entry_target (entry : Entry) : Target =
   match entry {
-    MkEntry _ _ _ _ target _ _ _ ↦ target
+    MkEntry _ _ _ _ target _ _ ↦ target
   }
 
 fn entry_rank (entry : Entry) : List Int =
   match entry {
-    MkEntry _ _ _ _ _ rank _ _ ↦ rank
-  }
-
-fn parent_known (entry : Entry) : Parent =
-  match entry {
-    MkEntry _ _ _ _ _ _ parent _ ↦ parent
+    MkEntry _ _ _ _ _ rank _ ↦ rank
   }
 
 fn entry_address (entry : Entry) : Option Bytes =
   match entry {
-    MkEntry _ _ _ _ _ _ _ address ↦ address
+    MkEntry _ _ _ _ _ _ address ↦ address
   }
 
 fn entry_is_directory (entry : Entry) : Bool = is_directory (entry_kind entry)
@@ -2998,7 +2980,6 @@ proc look_at_entries
       (cap : Cap APartial)
       (how : How)
       (directory : Bytes)
-      (parent : Parent)
       (listed : List DirEntry)
       (newest : List Entry)
       (run : Run)
@@ -3013,7 +2994,7 @@ proc look_at_entries
             APartial
             Sight
             Looked
-            (look_at_entry cap how directory parent name kind)
+            (look_at_entry cap how directory name kind)
             (λsight.
               match sight {
                 MkSight seen problem ↦
@@ -3025,14 +3006,7 @@ proc look_at_entries
                     (λentry.
                       match problem {
                         None ↦
-                          look_at_entries
-                            cap
-                            how
-                            directory
-                            parent
-                            rest
-                            (Cons Entry entry newest)
-                            run;
+                          look_at_entries cap how directory rest (Cons Entry entry newest) run;
                         Some message ↦
                           host_bind
                             APartial
@@ -3044,7 +3018,6 @@ proc look_at_entries
                                 cap
                                 how
                                 directory
-                                parent
                                 rest
                                 (Cons Entry entry newest)
                                 later)
@@ -3057,46 +3030,41 @@ proc look_at_entries
 data Sight = MkSight Entry (Option Bytes)
 
 proc look_at_entry
-      (cap : Cap APartial)
-      (how : How)
-      (directory : Bytes)
-      (parent : Parent)
-      (name : Bytes)
-      (kind : FileKind)
+      (cap : Cap APartial) (how : How) (directory : Bytes) (name : Bytes) (kind : FileKind)
     : HostIO APartial Sight
     visits [FS] =
-  let
-    path : Bytes = joined directory name;
-    below : Parent = parent_of_child kind directory
+  let path : Bytes =
+    joined directory name
   in
     match must_look how kind {
-      False ↦ host_pure APartial Sight (MkSight (unseen how name path kind below) (None Bytes));
+      False ↦ host_pure APartial Sight (MkSight (unseen how name path kind) (None Bytes));
       True ↦
         host_bind
           APartial
-          Glance
+          (Result IOError FileMetadata)
           Sight
-          (glance_at cap how directory parent name path)
-          (λglance.
-            match glance {
-              Hidden ↦
-                host_pure
-                  APartial
-                  Sight
-                  (MkSight (unseen how name path kind below) (None Bytes));
-              Failed reason ↦
+          (look_at_given
+            cap
+            (match follows_all how {
+              True ↦ AllLinks;
+              False ↦ NoLinks
+            })
+            path)
+          (λseen.
+            match seen {
+              Err reason ↦
                 host_pure
                   APartial
                   Sight
                   (MkSight
-                    (unseen how name path kind below)
+                    (unseen how name path kind)
                     (Some Bytes (cannot_access (short_path directory name) reason)));
-              Seen facts ↦
+              Ok facts ↦
                 host_bind
                   APartial
                   Entry
                   Sight
-                  (described cap how name path facts below)
+                  (described cap how name path facts)
                   (λentry. host_pure APartial Sight (MkSight entry (None Bytes)))
             })
     }
@@ -3113,16 +3081,7 @@ fn short_path (directory : Bytes) (name : Bytes) : Bytes =
       }
   }
 
--- A directory that is no link lies in the one where it is listed.
-fn parent_of_child (kind : FileKind) (directory : Bytes) : Parent =
-  match is_directory kind {
-    True ↦ ParentAt (joined directory b".");
-    False ↦ NotKnown
-  }
-
-fn unseen
-      (how : How) (name : Bytes) (path : Bytes) (kind : FileKind) (parent : Parent)
-    : Entry =
+fn unseen (how : How) (name : Bytes) (path : Bytes) (kind : FileKind) : Entry =
   MkEntry
     name
     path
@@ -3130,120 +3089,11 @@ fn unseen
     (None FileMetadata)
     no_target
     (rank how name (None FileMetadata))
-    parent
     (None Bytes)
-
-data Glance = Hidden | Failed IOError | Seen FileMetadata
-
-proc glance_at
-      (cap : Cap APartial)
-      (how : How)
-      (directory : Bytes)
-      (parent : Parent)
-      (name : Bytes)
-      (path : Bytes)
-    : HostIO APartial Glance
-    visits [FS] =
-  match name {
-    b".." ↦ glance_at_parent cap directory parent;
-    _ ↦
-      host_bind
-        APartial
-        (Result IOError FileMetadata)
-        Glance
-        (look_at_given
-          cap
-          (match follows_all how {
-            True ↦ AllLinks;
-            False ↦ NoLinks
-          })
-          path)
-        (λseen. host_pure APartial Glance (glance_of seen))
-  }
-
-fn glance_of (seen : Result IOError FileMetadata) : Glance =
-  match seen {
-    Err reason ↦ Failed reason;
-    Ok facts ↦ Seen facts
-  }
-
--- `..` can be reached only through a directory that may be searched, as `.` can.
-proc glance_at_parent
-      (cap : Cap APartial) (directory : Bytes) (parent : Parent)
-    : HostIO APartial Glance
-    visits [FS] =
-  host_bind
-    APartial
-    (Result IOError FileMetadata)
-    Glance
-    (look cap (joined directory b"."))
-    (λitself.
-      match itself {
-        Err reason ↦ host_pure APartial Glance (Failed reason);
-        Ok _ ↦
-          host_bind
-            APartial
-            Parent
-            Glance
-            (find_parent cap directory parent)
-            (λfound.
-              match found {
-                AboveScope ↦ host_pure APartial Glance Hidden;
-                NotKnown ↦ host_pure APartial Glance Hidden;
-                ParentAt path ↦
-                  host_bind
-                    APartial
-                    (Result IOError FileMetadata)
-                    Glance
-                    (look cap path)
-                    (λseen. host_pure APartial Glance (glance_of seen))
-              })
-      })
-
--- The names that `resolve` gives are those from the working directory down, since that is
--- what it takes for the root.
-proc find_parent
-      (cap : Cap APartial) (directory : Bytes) (parent : Parent)
-    : HostIO APartial Parent
-    visits [FS] =
-  match parent {
-    AboveScope ↦ host_pure APartial Parent AboveScope;
-    ParentAt path ↦ host_pure APartial Parent (ParentAt path);
-    NotKnown ↦
-      host_bind
-        APartial
-        Answer
-        Parent
-        (resolve APartial (job_in APartial cap AllPresent b"/") Follow directory)
-        (λanswer.
-          host_pure
-            APartial
-            Parent
-            (match answer {
-              Resolved names _ ↦
-                match names {
-                  Nil ↦ AboveScope;
-                  Cons _ above ↦ ParentAt (path_from_here (reverse Name above))
-                };
-              Fails _ ↦ AboveScope;
-              CannotTell ↦ AboveScope
-            }))
-  }
-
-fn path_from_here (names : List Name) : Bytes =
-  match names {
-    Nil ↦ b".";
-    Cons _ _ ↦ path_render (MkPath False (segments_of names))
-  }
 
 -- The text and the target of a link are looked up if the listing shows them.
 proc described
-      (cap : Cap APartial)
-      (how : How)
-      (name : Bytes)
-      (path : Bytes)
-      (facts : FileMetadata)
-      (parent : Parent)
+      (cap : Cap APartial) (how : How) (name : Bytes) (path : Bytes) (facts : FileMetadata)
     : HostIO APartial Entry
     visits [FS] =
   let
@@ -3255,7 +3105,7 @@ proc described
         host_pure
           APartial
           Entry
-          (MkEntry name path kind known no_target (rank how name known) parent (None Bytes));
+          (MkEntry name path kind known no_target (rank how name known) (None Bytes));
       True ↦
         host_bind
           APartial
@@ -3279,7 +3129,6 @@ proc described
                     known
                     (MkTarget text behind)
                     (rank how name known)
-                    parent
                     (None Bytes))))
     }
 
@@ -3327,18 +3176,8 @@ proc behind_if_needed
             Behind
             (match seen {
               Ok facts ↦ Leads facts;
-              Err reason ↦
-                match is_out_of_sight reason {
-                  True ↦ OutOfSight;
-                  False ↦ NotFound
-                }
+              Err _ ↦ NotFound
             }))
-  }
-
-fn is_out_of_sight (reason : IOError) : Bool =
-  match io_error_errno reason {
-    Some _ ↦ False;
-    None ↦ bytes_deceq_eq (io_error_text reason) (io_error_text IOError.CapabilityDenied)
   }
 
 -- The entry itself, also if it is a link.
@@ -3524,7 +3363,7 @@ fn is_by_width (how : How) : Bool =
 
 fn wider_if_unquoted (how : How) (entry : Entry) : Entry =
   match entry {
-    MkEntry name path kind facts target _ parent address ↦
+    MkEntry name path kind facts target _ address ↦
       let text : Text =
         written how False name
       in
@@ -3539,7 +3378,6 @@ fn wider_if_unquoted (how : How) (entry : Entry) : Entry =
               True ↦ width_of (text_octets text);
               False ↦ add_int (width_of (text_octets text)) 1
             }))
-          parent
           address
   }
 
@@ -5916,11 +5754,6 @@ fn link_paint (colours : Colours) (entry : Entry) (behind : Behind) : Paint =
               match bool_or as_target (is_colour orphan) {
                 True ↦ orphan;
                 False ↦ link
-              };
-            OutOfSight ↦
-              match as_target {
-                True ↦ NoPaint;
-                False ↦ link
               }
           }
       }
@@ -5939,7 +5772,6 @@ fn target_paint (how : How) (entry : Entry) (target : Bytes) (behind : Behind) :
             (metadata_kind facts)
             (Some FileMetadata facts)
             (has_several_names entry);
-        OutOfSight ↦ NoPaint;
         NotFound ↦
           match colours {
             MkColours _ _ _ _ links _ ↦
@@ -6628,8 +6460,7 @@ without links, `.` and `..`, in which each octet but letters, digits, `-`, `.`,
 `_`, `~` and `/` is written as `%` and two digits. So the address of a link is
 that of its target, and the target has the same.
 
-`Capability.Filesystem.Path.Resolve` finds the path. A link that leaves the
-working directory has no address, since the tool cannot see where it leads.
+`Capability.Filesystem.Path.Resolve` finds the path.
 
 ```ken
 -- What an address begins with, and the path of the working directory.
@@ -6717,8 +6548,8 @@ proc with_address
 
 fn entry_at (address : Bytes) (entry : Entry) : Entry =
   match entry {
-    MkEntry name path kind facts target rank parent _ ↦
-      MkEntry name path kind facts target rank parent (Some Bytes address)
+    MkEntry name path kind facts target rank _ ↦
+      MkEntry name path kind facts target rank (Some Bytes address)
   }
 
 fn percent_encoded (path : Bytes) : Bytes =
@@ -7175,24 +7006,8 @@ Measured against coreutils 9.7 with `LC_ALL=C` and `TZ=UTC`:
   file then. What it prints for a file that has some was not measured.
 - **`-Z`** prints a `?` for each entry, as GNU does on a system without security
   contexts. What GNU prints on one with contexts was not measured.
-- **`--hyperlink` of a link that leaves the working directory.** Such a name has
-  no hyperlink, and neither has the text after its `->`. GNU follows the link.
 - **`--hyperlink` of a link into itself,** such as `e -> e/x`. GNU does not come
   to an end. The tool prints the name without a hyperlink.
-- **Only paths under the working directory.** The capability is scoped to the
-  working directory, so an absolute path or a path through `..` is refused, and
-  the tool prints `ls: cannot access NAME: Capability denied` and exits 2, where
-  GNU lists it.
-- **Links that leave the working directory.** An operand that is such a link is
-  refused the same way when it is to be followed. With `-L` an entry that is one
-  is reported and has `?` in the long format. With `-F` and `-l` its target has
-  no mark. In colour such a link is like any other link, also if it leads
-  nowhere, and its target has no colour. With `ln=target` neither has one.
-- **`..` of the working directory.** It lies outside the capability. With `-la`
-  its line is `d????????? ? ? ? ?            ? ..`, and its blocks are not in
-  the total. There is no message, and the exit code is 0. In an order by time or
-  size it stands where a file of 1970 with no octets would. Its colour is that
-  of a directory with a usual mode.
 - **Access control lists.** GNU prints a `+` after the mode of a file that has
   one. No value of the line depends on it, and the host has no way to ask for
   it, so the tool never prints one.
@@ -7227,8 +7042,8 @@ Measured against coreutils 9.7 with `LC_ALL=C` and `TZ=UTC`:
 
 ## Authoring findings
 
-- **The working directory is the capability's root.** The empty path names it
-  too, where GNU refuses an empty operand, so the tool checks for one itself.
+- **The host takes an empty path for the working directory,** where GNU refuses
+  an empty operand, so the tool checks for one itself.
 - **`IOError.NotDirectory` alone does not identify a file operand.**
   `file_metadata` describes an entry and does not follow it if it is a link.
   `ResourceOpenMode.ResourceMetadata` follows the link, and fails on one that

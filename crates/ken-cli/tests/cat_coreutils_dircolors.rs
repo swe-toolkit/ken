@@ -137,12 +137,6 @@ fn each_divergence_is_as_stated() {
     let rows = [
         row("--version").prints("dircolors (Ken examples)"),
         row("--vers -x").prints("dircolors (Ken examples)"),
-        // GNU reads all of these.
-        row("-b dir/../plain").fails("dir/../plain: Capability denied"),
-        row("-b /dev/null").fails("/dev/null: Capability denied"),
-        row("-b out")
-            .given("link out ../else/f 100.000000000")
-            .fails("out: Capability denied"),
     ];
     check_rows("each_divergence_is_as_stated", &rows);
 }
@@ -218,11 +212,8 @@ fn streams_and_pipes_are_as_stated() {
     let plain = "exec \"$0\" run \"$@\"";
     let closed_output = format!("{plain} >&-");
     let closed_input = format!("{plain} <&-");
-    // The writer ends by itself if the tool never opens the pipe.
-    let from_a_pipe = "mkfifo p && { timeout 60 cp f p & exec \"$0\" run \"$@\"; }";
     let lost = |why| vec![format!("dircolors: write error: {why}")];
     let empty = ["LS_COLORS='';", "export LS_COLORS"].map(str::to_owned);
-    let refused = "dircolors: p: read error: Illegal seek".to_owned();
     for (stdout, script, operand, code, told) in [
         (full.into(), plain, "f", 1, lost("No space left on device")),
         // GNU is ended by a signal, without a word.
@@ -230,8 +221,6 @@ fn streams_and_pipes_are_as_stated() {
         // GNU says `Bad file descriptor` and exits with 1.
         (Stdio::null(), &closed_output, "f", 0, Vec::new()),
         (Stdio::piped(), &closed_input, "-", 0, empty.to_vec()),
-        // GNU reads it.
-        (Stdio::piped(), from_a_pipe, "p", 1, vec![refused]),
     ] {
         let seen = ken_run(place.path(), stdout, script, &["-b", operand]);
         assert_eq!(seen, (code, told), "{script} {operand}");

@@ -49,10 +49,10 @@ of the text. Every file check but `-h` and `-L` follows symbolic links.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial FollowWithinScope`. It
-opens a file only to describe it, which needs no permission to read it, and it
-follows a symbolic link that stays below the working directory. `RootExecution
-Allow` lets root run it.
+The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+it can look at every name that its user can look at, and it follows every
+symbolic link. It opens a file only to describe it, which needs no permission to
+read it. `RootExecution Allow` lets root run it.
 
 The arguments are read once, from left to right, and each question is asked as
 soon as it is read. So the first problem from the left is the one that is
@@ -60,7 +60,7 @@ reported, whether it is a number, a file or the grammar. As in GNU, both sides
 of `-a` and `-o` are always asked: `test a -o x -eq 1` exits 2.
 
 ```ken
-program capabilities FS APartial FollowWithinScope, RootExecution Allow
+program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (is_terminal, write)
 
@@ -785,14 +785,13 @@ tool opens the path with `ResourceOpenMode.ResourceMetadata`. Under
 `FollowWithinScope` that open follows the link, and `resourceMetadata` describes
 what it leads to (`spec/30-surface/38-ffi-io.md`).
 
-An open that fails has three meanings:
+An open that fails has two meanings:
 
 - **The file is not there.** These are the reasons `No such file or directory`,
   `Not a directory`, `Permission denied`, `File name too long` and `Too many
   levels of symbolic links`. GNU treats each of them as "no".
-- **The host refuses the path,** with `Capability denied`. Then the tool does
-  not know, and says so.
-- **Anything else** is treated in the same way.
+- **Anything else** says nothing about the file. Then the tool does not know,
+  and says so.
 
 The host reads an empty path as the working directory. For GNU nothing has that
 name, so the tool does not ask.
@@ -1154,10 +1153,6 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row, and each
 exits 2 with a message, also under `!` and beside `-a` and `-o`.
 
 - **`-r`, `-w`, `-x`, `-O`, `-G`** are not answered.
-- **Paths outside the working directory.** An absolute path, and one with a
-  `..`, fails with `Capability denied`. GNU answers.
-- **Links that lead out.** So does a link whose target is absolute, even below
-  the working directory, or leaves it with `..`. `-h` and `-L` still answer.
 - **`-t N`** for a descriptor from 3 up is not answered.
 
 Three things have no row: the first two need another user, and the third needs a

@@ -641,6 +641,38 @@ fn refusals_match_gnu() {
     );
 }
 
+/// Promise class: normative compatibility vector. Names that lead out of the folder, and
+/// links with a whole path.
+#[test]
+fn names_outside_the_folder_are_answered() {
+    check_rows(
+        "outside",
+        vec![
+            yes(&["-c", "/dev/null"]),
+            yes(&["-d", "/"]),
+            yes(&["-e", "../outside"]),
+            yes(&["-d", ".."]),
+            no(&["-e", "../none"]),
+            no(&["-e", "../outside/"]),
+            yes(&["-f", "d/../f"]),
+            yes(&["-f", "ld/../f"]),
+            yes(&["-f", "lout"]),
+            yes(&["-f", "labs"]),
+            yes(&["-u", "labs"]),
+            yes(&["-h", "lout"]),
+            yes(&["-L", "labs"]),
+            no(&["-L", "../outside"]),
+            yes(&["lout", "-nt", "none"]),
+            yes(&["f", "-ef", "labs"]),
+            yes(&["lout", "-ef", "../outside"]),
+            no(&["lout", "-ef", "labs"]),
+            // A link on the proc file system, which leads to a pipe.
+            yes(&["-e", "/proc/self/fd/1"]),
+            no(&["-e", "/proc/self/fd/none"]),
+        ],
+    );
+}
+
 /// AC-2 and the accepted divergences. Promise class: normative compatibility
 /// vector for the tool's own answers. A question that the host does not answer
 /// ends with exit code 2 and a message, never with a "no", wherever it stands.
@@ -669,19 +701,8 @@ fn an_unanswered_question_exits_2() {
         asks(&[flag, "f"], "f", &format!("{flag} is not supported"));
     }
     asks(&["-x", "e"], "e", "-x is not supported");
-    // GNU answers yes to these.
-    let denied = "Capability denied";
-    asks(&["-c", "/dev/null"], "/dev/null", denied);
-    asks(&["-e", "../outside"], "../outside", denied);
-    asks(&["-f", "d/../f"], "d/../f", denied);
-    asks(&["-f", "lout"], "lout", denied);
-    asks(&["-f", "labs"], "labs", denied);
-    asks(&["lout", "-nt", "none"], "lout", denied);
-    asks(&["f", "-ef", "labs"], "labs", denied);
     // GNU answers no to this.
     asks(&["-t", "99"], "99", "Operation not supported");
-    // The links themselves are inside.
-    rows.extend([yes(&["-h", "lout"]), yes(&["-L", "labs"])]);
     check_rows("unanswered", rows);
 }
 

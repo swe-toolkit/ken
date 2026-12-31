@@ -1,8 +1,8 @@
 # `stat`: print a file's metadata under a FORMAT
 
 `stat` prints what GNU `stat` 9.7 prints for each FILE with `LC_ALL=C` and
-the zone UTC, when a FORMAT is given or the terse form is asked for. Run it
-from the directory whose files it may see:
+the zone UTC, when a FORMAT is given or the terse form is asked for. FILE is
+any path:
 
 ```sh
 ken run examples/stat/stat.ken.md -- -c FORMAT FILE...
@@ -37,13 +37,14 @@ messages.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial`, and the capability
-is scoped to the working directory. `RootExecution Allow` lets root run it.
-`file_metadata` needs no permission to read the file itself, reports a final
-symbolic link as the link, and does not wait for a FIFO's writer.
+The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+it can look at every name that its user can look at. `RootExecution Allow` lets
+root run it. `file_metadata` needs no permission to read the file itself,
+reports a final symbolic link as the link, and does not wait for a FIFO's
+writer.
 
 ```ken
-program capabilities FS APartial, RootExecution Allow
+program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -1012,9 +1013,6 @@ Measured against coreutils 9.7 with `LC_ALL=C` and `TZ=UTC`:
 - **Times are always UTC**, whatever `TZ` says.
 - **Years outside 0000 to 9999** print as seconds, such as
   `253402300800.000000000`. GNU prints the date.
-- **Only paths under the working directory.** An absolute path, a path through
-  `..`, and a path through a symbolic link, `link/` included, fail with
-  `Capability denied`. GNU follows them.
 - **A field the host did not supply** prints `?`, except the birth time. No
   file tried here lacked another field, so GNU's text for one was not
   measured, and no row pins this.

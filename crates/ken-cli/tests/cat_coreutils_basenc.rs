@@ -62,18 +62,10 @@ fn fill(dir: &Path) {
     }
     std::fs::set_permissions(dir.join("un"), PermissionsExt::from_mode(0)).unwrap();
     std::fs::create_dir(dir.join("d")).unwrap();
-    let links = [
-        ("a", "link"),
-        ("loop", "loop"),
-        ("none", "lost"),
-        ("/etc/hostname", "away"),
-    ];
+    let links = [("a", "link"), ("loop", "loop"), ("none", "lost")];
     for (to, link) in links {
         std::os::unix::fs::symlink(to, dir.join(link)).unwrap();
     }
-    let pipe = std::ffi::CString::new(dir.join("pipe").as_os_str().as_bytes()).unwrap();
-    // SAFETY: `pipe` is a NUL-terminated path that outlives the call.
-    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
 }
 
 enum Stdin {
@@ -328,11 +320,6 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
         if let Regular(text) = &row.stdin {
             std::fs::write(dir.path().join("in"), text).unwrap();
         }
-        // Opening a named pipe waits for its other end, in GNU too. This is
-        // both ends, and it does not wait.
-        let mut both_ends = File::options();
-        both_ends.read(true).write(true);
-        let _pipe = both_ends.open(dir.path().join("pipe")).unwrap();
         let at = |name: &str| out.path().join(name);
         let mut other_end = None;
         let stdin = match &row.stdin {
@@ -1358,9 +1345,6 @@ fn failed_writes_and_closes_match_gnu() {
 fn each_divergence_is_as_stated() {
     let unknown =
         |args: &str, name: &str| of(args, "").misuses(&format!("unrecognized option '{name}'"));
-    let denied = |name: &str| {
-        of(&format!("--base16 {name}"), "").reports(&[&format!("{name}: Capability denied")])
-    };
     let rows = vec![
         // GNU prints its own texts.
         unknown("--help", "--help"),
@@ -1369,10 +1353,6 @@ fn each_divergence_is_as_stated() {
         unknown("--vers", "--vers"),
         // GNU says that the option takes no argument.
         unknown("--help=x", "--help=x"),
-        // GNU opens them.
-        denied("/etc/hostname"),
-        denied("d/../a"),
-        denied("away"),
         // GNU gives the octet B1 and exits 0.
         of("--base32hex -d", "")
             .with_in("W4")
@@ -1384,8 +1364,6 @@ fn each_divergence_is_as_stated() {
         of("--base64url -d", "ManM")
             .with_in("TWFuTQ/=")
             .reports(&["invalid input"]),
-        // GNU reads a named pipe.
-        of("--base16 pipe", "").reports(&["read error: Illegal seek"]),
     ];
     check_rows("each_divergence_is_as_stated", rows);
 }

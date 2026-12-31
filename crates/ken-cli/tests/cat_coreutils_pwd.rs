@@ -10,8 +10,8 @@
 //! checks the tool once, forks, and runs the checked program in one child for
 //! each row, on the real host, with the library function behind `ken run`. That
 //! function takes the environment and the path of the working directory as
-//! values, so `/d` need not exist. That the command passes on the directory it is
-//! started in is seen only through `ken run`, in folders that the test makes.
+//! values. That the command passes on the directory it is started in is seen only
+//! through `ken run`.
 #![cfg(target_os = "linux")]
 
 #[path = "support/exact_environment.rs"]
@@ -21,7 +21,7 @@ use std::ffi::{CString, OsStr};
 use std::fs::File;
 use std::io::Write;
 use std::os::fd::{AsRawFd, OwnedFd};
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -113,6 +113,7 @@ fn run_row(
         }
     }
     drop(streams);
+    std::env::set_current_dir(OsStr::from_bytes(directory)).map_err(|error| error.to_string())?;
     let args: Vec<Vec<u8>> = args.iter().map(|arg| arg.to_vec()).collect();
     let environment: Vec<(Vec<u8>, Vec<u8>)> = environment
         .iter()
@@ -309,12 +310,48 @@ fn around(before: &[u8], inside: &Path, after: &[u8]) -> Vec<u8> {
     [before, inside.as_os_str().as_bytes(), after].concat()
 }
 
-const REAL: &[u8] = b"/d/real";
-
 const WARNING: &[u8] = b"pwd: ignoring non-option arguments\n";
 
-/// The tool's own words where it cannot know the answer.
-const UNKNOWN: &[u8] = b"pwd: cannot tell whether PWD names the working directory; try -P\n";
+/// The folder that the rows write as `/d`.
+struct Folder {
+    _made: tempfile::TempDir,
+    path: Vec<u8>,
+}
+
+impl Folder {
+    fn new() -> Folder {
+        let made = tempfile::tempdir_in("/tmp").unwrap();
+        let root = made.path().canonicalize().unwrap();
+        for name in ["real/sub", "real/.x", "real/..x/...", "\u{e9}\n s"] {
+            std::fs::create_dir_all(root.join(name)).unwrap();
+        }
+        std::os::unix::fs::symlink("real", root.join("link")).unwrap();
+        Folder {
+            path: root.into_os_string().into_vec(),
+            _made: made,
+        }
+    }
+
+    /// `text` with this folder for each `/d` that is a name of its own.
+    fn at(&self, text: &[u8]) -> Vec<u8> {
+        let mut octets = Vec::new();
+        let mut rest = text;
+        while let Some(first) = rest.first() {
+            let named = rest.strip_prefix(b"/d");
+            match named.filter(|more| matches!(more.first(), None | Some(b'/' | b'\n'))) {
+                Some(more) => {
+                    octets.extend(&self.path);
+                    rest = more;
+                }
+                None => {
+                    octets.push(*first);
+                    rest = &rest[1..];
+                }
+            }
+        }
+        octets
+    }
+}
 
 /// The lines GNU writes for an option it does not know.
 macro_rules! misuse {
@@ -327,7 +364,9 @@ macro_rules! misuse {
 /// at its end, so an answer shows which of the two paths was printed.
 #[test]
 fn options_are_read_as_by_gnu() {
-    let (physical, logical): (&[u8], &[u8]) = (b"/d/real\n", b"/d/real//\n");
+    let folder = Folder::new();
+    let real = folder.at(b"/d/real");
+    let (physical, logical) = (&folder.at(b"/d/real\n")[..], &folder.at(b"/d/real//\n")[..]);
     let x = misuse!("invalid option -- 'x'");
     let foo = misuse!("unrecognized option '--foo'");
     let cases: &[Case] = &[
@@ -390,13 +429,14 @@ fn options_are_read_as_by_gnu() {
         (&[b"--", b"-P"], 0, logical, WARNING),
         (&[b"-x"], 1, b"", x),
     ];
-    let pwd: Entry = (b"PWD", b"/d/real//");
+    let of_real = folder.at(b"/d/real//");
+    let pwd: Entry = (b"PWD", &of_real);
     check_rows(
         "options_are_read_as_by_gnu",
         &[
-            Table((&[pwd], REAL), Stdout::Kept, cases),
+            Table((&[pwd], &real), Stdout::Kept, cases),
             Table(
-                (&[(b"POSIXLY_CORRECT", b""), pwd], REAL),
+                (&[(b"POSIXLY_CORRECT", b""), pwd], &real),
                 Stdout::Kept,
                 posix,
             ),
@@ -408,52 +448,79 @@ fn options_are_read_as_by_gnu() {
 const LONGEST: usize = 4095;
 
 /// AC-1. Promise class: normative compatibility vector. Each row is `-L` with
-/// one value of `PWD`, and `None` is no `PWD`. In the rows that print the
-/// directory, `PWD` is unusable by its text alone.
+/// one value of `PWD`, and `None` is no `PWD`. GNU prints `PWD` if it leads to the
+/// directory and has no component `.` or `..`, and otherwise the directory.
 #[test]
 fn pwd_is_printed_or_passed_over_as_by_gnu() {
+    let folder = Folder::new();
+    let at = |text: &[u8]| folder.at(text);
+    let (real, link) = (&at(b"/d/real")[..], &at(b"/d/link")[..]);
     let slashes_and = |count: usize, path: &[u8]| [&vec![b'/'; count - path.len()], path].concat();
     let and_slashes = |path: &[u8], count: usize| [path, &vec![b'/'; count - path.len()]].concat();
-    let link: &[u8] = b"/d/link";
     let too_long = [
-        slashes_and(LONGEST + 1, REAL),
-        and_slashes(REAL, LONGEST + 1),
+        slashes_and(LONGEST + 1, real),
+        and_slashes(real, LONGEST + 1),
         and_slashes(link, LONGEST + 1),
     ];
-    let longest = [slashes_and(LONGEST, REAL), and_slashes(REAL, LONGEST)];
-    // The directory, and the values of `PWD` for which GNU prints the directory.
-    let mut passed_over: Vec<(&[u8], Option<&[u8]>)> = vec![
-        (REAL, None),
-        (REAL, Some(b"")),
-        (REAL, Some(b"real")),
-        (REAL, Some(b"./real")),
-        (REAL, Some(b"real/")),
-        (REAL, Some(b" /d/real")),
-        (REAL, Some(b"/d/real/.")),
-        (REAL, Some(b"/d/real/./")),
-        (REAL, Some(b"/d/./real")),
-        (REAL, Some(b"/./d/real")),
-        (REAL, Some(b"/d/link/.")),
-        (REAL, Some(b"/d/link/../link")),
-        (REAL, Some(b"/d/real/.x/..")),
-        (REAL, Some(b"/d/real/.x/../")),
-        (REAL, Some(b"/d/real/..")),
-        (REAL, Some(b"/..")),
-        (REAL, Some(b"/.")),
-        (b"/", None),
-        (b"/", Some(b"/.")),
-        (b"/", Some(b"/..")),
-        (b"/", Some(b"/tmp/..")),
+    let longest = [
+        slashes_and(LONGEST, real),
+        and_slashes(real, LONGEST),
+        and_slashes(link, LONGEST),
     ];
-    passed_over.extend(too_long.iter().map(|path| (REAL, Some(&path[..]))));
+    // The directory, and the values of `PWD` for which GNU prints the directory.
+    let unusable: [&[u8]; 16] = [
+        b"",
+        b"real",
+        b"./real",
+        b"real/",
+        b" /d/real",
+        b"/d/real/.",
+        b"/d/real/./",
+        b"/d/./real",
+        b"/./d/real",
+        b"/d/link/.",
+        b"/d/link/../link",
+        b"/d/real/.x/..",
+        b"/d/real/.x/../",
+        b"/d/real/..",
+        b"/..",
+        b"/.",
+    ];
+    let elsewhere: [&[u8]; 14] = [
+        b"/",
+        b"/d",
+        b"/d/rea",
+        b"/d/realx",
+        b"/d/real\n",
+        b"/d/real/sub",
+        b"/d/link/sub",
+        b"/d/.real",
+        b"/d/..real",
+        b"/d/...",
+        b"/dreal",
+        b"/D/real",
+        b"/dev/null",
+        b"/proc/self/none",
+    ];
+    let mut passed_over: Vec<(Vec<u8>, Option<Vec<u8>>)> = vec![(real.into(), None)];
+    let values = unusable.iter().chain(&elsewhere).map(|value| at(value));
+    passed_over.extend(values.chain(too_long).map(|pwd| (real.into(), Some(pwd))));
+    let at_root: [&[u8]; 4] = [b"/.", b"/..", b"/tmp/..", b"/tmp"];
+    passed_over.push((b"/".to_vec(), None));
+    passed_over.extend(at_root.map(|pwd| (b"/".to_vec(), Some(pwd.to_vec()))));
     // The directory, and the values of `PWD` that GNU prints as they stand.
-    let mut printed: Vec<(&[u8], &[u8])> = vec![
-        (REAL, REAL),
-        (REAL, b"/d/real/"),
-        (REAL, b"/d/real//"),
-        (REAL, b"/d//real"),
-        (REAL, b"//d/real"),
-        (REAL, b"///d//real///"),
+    let as_it_stands: [(&[u8], &[u8]); 21] = [
+        (b"/d/real", b"/d/real"),
+        (b"/d/real", b"/d/real/"),
+        (b"/d/real", b"/d/real//"),
+        (b"/d/real", b"/d//real"),
+        (b"/d/real", b"//d/real"),
+        (b"/d/real", b"///d//real///"),
+        (b"/d/real", b"/d/link"),
+        (b"/d/real", b"/d/link/"),
+        (b"/d/real", b"//d//link//"),
+        (b"/d/real", b"/proc/self/cwd"),
+        (b"/d/real/sub", b"/d/link/sub"),
         (b"/d/real/.x", b"/d/real/.x"),
         (b"/d/real/.x", b"/d/real/.x/"),
         (b"/d/real/..x", b"/d/real/..x"),
@@ -463,15 +530,18 @@ fn pwd_is_printed_or_passed_over_as_by_gnu() {
         (b"/", b"/"),
         (b"/", b"//"),
         (b"/", b"///"),
+        (b"/", b"/proc/self/root"),
     ];
-    printed.extend(longest.iter().map(|path| (REAL, &path[..])));
+    let mut printed: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    printed.extend(as_it_stands.map(|(directory, pwd)| (at(directory), at(pwd))));
+    printed.extend(longest.map(|pwd| (real.into(), pwd)));
     let rows = passed_over
-        .into_iter()
-        .map(|(directory, pwd)| (directory, pwd, directory))
+        .iter()
+        .map(|(directory, pwd)| (&directory[..], pwd.as_deref(), &directory[..]))
         .chain(
             printed
-                .into_iter()
-                .map(|(directory, pwd)| (directory, Some(pwd), pwd)),
+                .iter()
+                .map(|(directory, pwd)| (&directory[..], Some(&pwd[..]), &pwd[..])),
         );
     check_logical(
         "pwd_is_printed_or_passed_over_as_by_gnu",
@@ -513,58 +583,26 @@ fn a_failed_write_is_reported_as_by_gnu() {
         (&[b"-L"], 1, b"", full),
         (&[b"-x"], 1, b"", misuse!("invalid option -- 'x'")),
     ];
-    let pwd: &[Entry] = &[(b"PWD", b"/d/real//")];
+    let folder = Folder::new();
+    let (real, link) = (folder.at(b"/d/real"), folder.at(b"/d/link"));
+    let pwd: &[Entry] = &[(b"PWD", &link)];
     check_rows(
         "a_failed_write_is_reported_as_by_gnu",
-        &[Table((pwd, REAL), Stdout::Full, to_full)],
-    );
-}
-
-/// AC-2. Promise class: normative compatibility vector; the tool's own answer, a
-/// stated divergence. GNU looks `PWD` up. Where it leads to the directory, as
-/// `/d/link` may, GNU prints it, and otherwise the directory, with exit 0.
-#[test]
-fn another_path_in_pwd_is_refused_as_stated() {
-    let link_of_longest_length = [&b"/d/link"[..], &vec![b'/'; LONGEST - 7]].concat();
-    let values: [&[u8]; 14] = [
-        b"/d/link",
-        b"/d/link/",
-        b"/",
-        b"/d",
-        b"/d/rea",
-        b"/d/realx",
-        b"/d/real\n",
-        b"/d/real/sub",
-        b"/d/.real",
-        b"/d/..real",
-        b"/d/...",
-        b"/dreal",
-        b"/D/real",
-        &link_of_longest_length,
-    ];
-    let refused = values.map(|pwd| (REAL, Some(pwd), 1, Vec::new(), UNKNOWN));
-    let at_root = (&b"/"[..], Some(&b"/tmp"[..]), 1, Vec::new(), UNKNOWN);
-    check_logical(
-        "another_path_in_pwd_is_refused_as_stated",
-        refused.into_iter().chain([at_root]),
+        &[Table((pwd, &real), Stdout::Full, to_full)],
     );
 }
 
 /// Promise class: normative compatibility vector; the tool's own answers, each a
-/// stated divergence. GNU warns first too, but then prints one of the two paths.
-/// It takes `--logical` and `--physical`, and any start of them, prints its help
+/// stated divergence. GNU takes `--logical` and `--physical`, and any start of them, prints its help
 /// and version, and refuses a value with `option '--logical' doesn't allow an
 /// argument`. It ends by SIGPIPE where the reader has gone. It reports `Bad file
 /// descriptor`, with exit 1, where stdout is only for reading.
 #[test]
 fn each_other_divergence_is_as_stated() {
-    let link: &[Entry] = &[(b"PWD", b"/d/link")];
-    let posix: &[Entry] = &[(b"PWD", b"/d/link"), (b"POSIXLY_CORRECT", b"1")];
-    let in_words = [WARNING, UNKNOWN].concat();
+    let folder = Folder::new();
+    let real = folder.at(b"/d/real");
+    let link: &[Entry] = &[(b"PWD", &folder.at(b"/d/link"))];
     let long: &[Case] = &[
-        (&[b"-L", b"x"], 1, b"", &in_words),
-        // `-P` never needs `PWD`.
-        (&[b"-L", b"-P"], 0, b"/d/real\n", b""),
         (
             &[b"--logical"],
             1,
@@ -601,10 +639,9 @@ fn each_other_divergence_is_as_stated() {
     check_rows(
         "each_other_divergence_is_as_stated",
         &[
-            Table((link, REAL), Stdout::Kept, long),
-            Table((posix, REAL), Stdout::Kept, &[(&[], 1, b"", UNKNOWN)]),
-            Table((link, REAL), Stdout::Gone, &[(&[], 1, b"", gone)]),
-            Table((link, REAL), Stdout::ReadOnly, &[(&[], 0, b"", b"")]),
+            Table((link, &real), Stdout::Kept, long),
+            Table((link, &real), Stdout::Gone, &[(&[], 1, b"", gone)]),
+            Table((link, &real), Stdout::ReadOnly, &[(&[], 0, b"", b"")]),
         ],
     );
 }
@@ -634,12 +671,11 @@ fn the_command_prints_the_directory_it_is_started_in() {
     );
 }
 
-/// AC-2. Promise class: normative compatibility vector; the tool's own answers,
-/// two stated divergences. GNU prints the path of the link in the first run. In
-/// the second it cannot look `PWD` up, and prints the path without the extra
-/// slash.
+/// AC-2. Promise class: normative compatibility vector. In the first run `PWD`
+/// goes through a link. In the second nobody may search a directory on the way,
+/// so `PWD` cannot be looked up, and the path comes without the extra slash.
 #[test]
-fn what_gnu_would_look_up_is_as_stated() {
+fn the_command_looks_pwd_up_as_gnu_does() {
     let made = tempfile::tempdir_in("/tmp").unwrap();
     let folder = made.path().canonicalize().unwrap();
     let (real, link) = (folder.join("real"), folder.join("link"));
@@ -647,9 +683,10 @@ fn what_gnu_would_look_up_is_as_stated() {
     std::fs::create_dir_all(&inner).unwrap();
     std::os::unix::fs::symlink("real", &link).unwrap();
     let of_link = around(b"PWD=", &link, b"");
-    check_command(&link, &[&of_link], nothing, &(&[b"-L"], 1, b"", UNKNOWN));
+    let printed = around(b"", &link, b"\n");
+    check_command(&link, &[&of_link], nothing, &(&[b"-L"], 0, &printed, b""));
     let extra = around(b"", &real, b"//inner");
-    let printed = [&extra[..], b"\n"].concat();
+    let printed = around(b"", &inner, b"\n");
     let of_inner = [b"PWD=", &extra[..]].concat();
     let path = CString::new(real.as_os_str().as_bytes()).unwrap();
     // The child is in `inner` when it takes away the right to search `real`.

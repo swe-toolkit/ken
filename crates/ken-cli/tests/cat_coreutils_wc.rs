@@ -723,14 +723,17 @@ fn errors_match_gnu() {
 }
 
 /// Promise class: normative compatibility vector. Links that stay in the
-/// folder. A link that is itself an operand is counted alone here, because it
-/// takes part in the width in the tool's own way.
+/// folder. The width of the columns comes from the files that they lead to.
 #[test]
 fn links_in_the_folder_match_gnu() {
     check_rows(
         "links_in_the_folder_match_gnu",
         vec![
             row(&["-l", "link"], "2 link\n"),
+            row(
+                &["link", "b"],
+                " 2  3 14 link\n 1  3  7 b\n 3  6 21 total\n",
+            ),
             row(
                 &["ld/g", "b"],
                 " 1  2  8 ld/g\n 1  3  7 b\n 2  5 15 total\n",
@@ -793,20 +796,6 @@ Count each FILE, or standard input for - or no FILE. The default is -lwc.
             // GNU adds `wc: using avx2 hardware support`, or what else the
             // processor has.
             row(&["--debug", "-l", "a"], "2 a\n"),
-            // GNU follows these.
-            row(&["-l", "../x", "/dev/null", "a"], " 2 a\n 2 total\n")
-                .reports(&["../x: Capability denied", "/dev/null: Capability denied"]),
-            row(&["-l", "out"], "")
-                .linked(&[("out", "/dev/null")])
-                .reports(&["out: Capability denied"]),
-            // GNU uses the size of `a` for the width: ` 2  3 14 link`, and the
-            // lines under it.
-            row(
-                &["link", "b"],
-                "      2       3      14 link\n      1       3       7 b\n      3       6      21 total\n",
-            ),
-            row(&["--files0-from=/dev/null"], "")
-                .reports(&["cannot open '/dev/null' for reading: Capability denied"]),
         ],
     );
 }
@@ -861,24 +850,22 @@ fn exit_code(started: Instant, mut child: std::process::Child) -> Option<i32> {
     status.code()
 }
 
-/// Runs the tool through `ken run` with this body for the host's positioned
-/// reads, where `next` is the real one, and returns its result and streams.
+/// Runs the tool through `ken run` with this body for the host's reads of `f`, where
+/// `next` is the real one and `offset` where the read begins, and returns its result and streams.
 fn with_reads(body: &str, args: &[&str], f: &[u8]) -> (Option<i32>, String, String) {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     fill(dir.path());
     std::fs::write(dir.path().join("f"), f).unwrap();
-    let one = |name: &str, offset: &str| {
-        format!(
-            "ssize_t {name}(int fd, void *buf, size_t count, {offset} offset) {{\n\
-             static ssize_t (*next)(int, void *, size_t, {offset}) = 0;\n\
-             if (!next) next = dlsym(RTLD_NEXT, \"{name}\");\n{body}\n}}\n"
-        )
-    };
     let source = format!(
-        "#define _GNU_SOURCE\n#include <dlfcn.h>\n#include <errno.h>\n#include <sys/types.h>\n\
-         #include <unistd.h>\n{}{}",
-        one("pread", "off_t"),
-        one("pread64", "off64_t")
+        "#define _GNU_SOURCE\n#include <dlfcn.h>\n#include <errno.h>\n#include <sys/stat.h>\n\
+         #include <unistd.h>\n\
+         ssize_t read(int fd, void *buf, size_t count) {{\n\
+         static ssize_t (*next)(int, void *, size_t) = 0;\n\
+         if (!next) next = dlsym(RTLD_NEXT, \"read\");\n\
+         struct stat opened, named;\n\
+         if (fstat(fd, &opened) || stat(\"f\", &named) || opened.st_ino != named.st_ino ||\n\
+         opened.st_dev != named.st_dev) return next(fd, buf, count);\n\
+         off_t offset = lseek(fd, 0, SEEK_CUR);\n(void)offset;\n{body}\n}}\n"
     );
     let started = Instant::now();
     let stdout = File::create(dir.path().join("stdout")).unwrap();
@@ -906,7 +893,7 @@ fn ken_run_counts_the_same_in_short_reads() {
     }
     input.truncate(2 * CHUNK - 1);
     input.extend_from_slice(b"\nthird chunk\x0cwords\nand an unterminated tail");
-    let short = "return next(fd, buf, count > 61 ? 61 : count, offset);";
+    let short = "return next(fd, buf, count > 61 ? 61 : count);";
     let expected = " 411 2405 8234 1764 f\n";
     let ran = with_reads(short, &["-lwcL", "f"], &input);
     assert_eq!(ran, (Some(0), expected.into(), String::new()));
@@ -927,15 +914,14 @@ fn ken_run_counts_nothing_when_a_list_in_a_file_fails() {
 /// The host's read after the first `CHUNK` octets of a file fails. A smaller file
 /// is read to its end.
 const SECOND_CHUNK_FAILS: &str =
-    "if (offset == 4096) { errno = EIO; return -1; }\nreturn next(fd, buf, count, offset);";
+    "if (offset == 4096) { errno = EIO; return -1; }\nreturn next(fd, buf, count);";
 
 /// Promise class: normative compatibility vector (GNU's answer for this list).
 /// The first read gives both names, and the second one fails. The row shows
 /// that the tool counts nothing after a later read of a small list either.
 #[test]
 fn ken_run_counts_nothing_when_a_later_read_of_a_list_fails() {
-    let failing =
-        "if (offset > 0) { errno = EIO; return -1; }\nreturn next(fd, buf, count, offset);";
+    let failing = "if (offset > 0) { errno = EIO; return -1; }\nreturn next(fd, buf, count);";
     let args = &["--files0-from=f", "--total=always"];
     let ran = with_reads(failing, args, b"a\0b\0");
     let message = "wc: cannot read file names from 'f'\n";

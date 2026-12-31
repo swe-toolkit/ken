@@ -1,16 +1,16 @@
 # Join two sorted files on their first field
 
-Run from the filesystem grant root:
+Run:
 
 ```sh
 ken run examples/join/join.ken -- [-a N] [-v N] FILE1 FILE2
 ```
 
-Both files are relative to that root. `join` prints one line for each pair of
-records, one from each file, whose keys are equal, as `LC_ALL=C join` does when
-both files are sorted on their first field. Each printed line is the key, the
-rest of the `FILE1` record's fields and the rest of the `FILE2` record's
-fields, one space apart, followed by one LF.
+Each file is any path. `join` prints one line for each pair of records, one from
+each file, whose keys are equal, as `LC_ALL=C join` does when both files are
+sorted on their first field. Each printed line is the key, the rest of the
+`FILE1` record's fields and the rest of the `FILE2` record's fields, one space
+apart, followed by one LF.
 
 The records are those that `Data.Text.Lines.lines` cuts from the whole file,
 each record taken without its LF, and a nonempty unterminated
@@ -50,10 +50,10 @@ after the files, so `-v1 -a1` prints what `-v1` prints. An unpaired record
 prints its fields one space apart, so a blank-only record prints as an empty
 line.
 
-Each file is read with `System.IO.readRange` from offset 0, through a
-4096-octet buffer. Each chunk is appended to the octets read before it, and
-the records are cut once the whole file is read, so a record that spans two
-reads is one record. `FILE1` is read before `FILE2`.
+Each file is read in order with `System.IO.foldFile`, at most 4096 octets at a
+time, so it may also be a pipe. Each chunk is appended to the octets read before
+it, and the records are cut once the whole file is read, so a record that spans
+two reads is one record. `FILE1` is read before `FILE2`.
 
 - **0:** The rows were printed.
 - **1:** A file could not be opened or read, a file number other than `1` or
@@ -67,11 +67,10 @@ reads is one record. `FILE1` is read before `FILE2`.
   or `-v`, a lone `-` or `-a` or `-v` with no number after it.
 - **3:** A console write failed.
 
-The entrypoint declares `program capabilities FS APartial FollowWithinScope`, so
-it can read with the supplied capability but cannot write files, and it follows
-a symbolic link that stays under the working directory. A link that leaves it is
-refused. `RootExecution Allow` lets root run it. It uses the interpreter and
-makes no native parity claim.
+The entrypoint declares `program capabilities FS APartial "/"
+FollowWithinScope`, so it can read any file that its user can read and cannot
+write one, and it follows every symbolic link. `RootExecution Allow` lets root
+run it. It uses the interpreter and makes no native parity claim.
 
 These behave differently from GNU `join`:
 
@@ -94,5 +93,6 @@ average about 4.5), `join` took 340 s with a peak RSS of 989 MiB, and its output
 equalled `LC_ALL=C join`. This is an end-to-end figure: reading, cutting
 records, the order check, the walk and the writes were not timed separately, so
 no share of it is attributed to one stage. The fix belongs to the package or the
-runtime, not to this tool. A file of 2^53 octets or more is refused as exceeding
-the requested range.
+runtime, not to this tool. A file that has not ended after 2^54 reads is refused
+as exceeding the requested range. A read takes at least a microsecond, so that
+is more than 500 years away.

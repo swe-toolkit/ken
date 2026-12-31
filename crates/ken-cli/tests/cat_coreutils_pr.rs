@@ -671,8 +671,7 @@ fn the_file_is_not_held() {
 fn each_divergence_is_as_stated() {
     let (dir, late_dir) = (folder(), tempfile::tempdir_in("/dev/shm").unwrap());
     let (unsupported, late) = (unsupported_rows(), late_rows(late_dir.path()));
-    let outside = tempfile::tempdir_in("/tmp").unwrap();
-    let (others, _pipe) = other_rows(dir.path(), outside.path());
+    let others = other_rows();
     check_tables(
         "each_divergence_is_as_stated",
         &[
@@ -731,38 +730,17 @@ fn unsupported_rows() -> Vec<Row> {
 
 /// GNU dies of SIGPIPE where the reader has gone. With that signal ignored it goes on,
 /// and also reports `missing`. It reports `Bad file descriptor`, with exit 1, where stdout
-/// is only for reading or stdin is closed. It reads a named pipe, and a file outside the
-/// folder that `out` leads to.
-///
-/// The file returned is the other end of the named pipe, without which opening it waits.
-fn other_rows(dir: &Path, outside: &Path) -> (Vec<Row>, File) {
-    std::fs::write(outside.join("f"), "f\n").unwrap();
-    std::os::unix::fs::symlink(outside.join("f"), dir.join("out")).unwrap();
-    let pipe = CString::new(dir.join("pipe").into_os_string().into_vec()).unwrap();
-    // SAFETY: `pipe` is a string that ends with a null octet.
-    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
-    let both = File::options()
-        .read(true)
-        .write(true)
-        .open(dir.join("pipe"));
-    let absolute = format!("{}/f", outside.display());
+/// is only for reading or stdin is closed.
+fn other_rows() -> Vec<Row> {
     let mut closed = Row::new("", "-t - nonl").gives(b"no newline\n");
     closed.stdin = None;
-    let rows = vec![
+    vec![
         Row::new("", "-t n5 missing")
             .into(Stdout::Gone)
             .fails(&["write error: Broken pipe"]),
         Row::new("", "-t n5").into(Stdout::ReadOnly),
         closed,
-        Row::new("", "-t pipe nonl").fails(&["pipe: Illegal seek"]),
-        Row::new("", "-t out nonl")
-            .gives(b"no newline\n")
-            .fails(&["out: Capability denied"]),
-        Row::new("", &format!("-t {absolute} nonl"))
-            .gives(b"no newline\n")
-            .fails(&[&format!("{absolute}: Capability denied")]),
-    ];
-    (rows, both.unwrap())
+    ]
 }
 
 /// GNU writes the header with `10000-01-01 00:00`, and then `nonl`. Only some filesystems

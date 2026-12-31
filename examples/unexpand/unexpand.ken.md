@@ -47,16 +47,16 @@ writes them after the last input.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial FollowWithinScope`: it
-opens files for reading under the working directory and cannot write files. It
-follows a symbolic link that stays there. `RootExecution Allow` lets root run
-it. It uses the interpreter and makes no native parity claim.
+The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+it can read any file that its user can read and cannot write one, and it follows
+every symbolic link. `RootExecution Allow` lets root run it. It uses the
+interpreter and makes no native parity claim.
 
 `main` reads all the options before it opens a file. It builds the tab size
 once, and every chunk of every input is converted with it.
 
 ```ken
-program capabilities FS APartial FollowWithinScope, RootExecution Allow
+program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -73,7 +73,7 @@ import Capability.System.IO
     InputOctets,
     Turn,
     loop_doublings,
-    readFileChunk,
+    readNextChunk,
     readStdinChunk,
     repeat_turns)
 
@@ -474,16 +474,15 @@ proc convert_operand
     : HostIO APartial Outcome
     visits [FS, Console] =
   match equals (t "-") (bytes_to_list operand) {
-    True ↦ convert_source step (λ_. readStdinChunk APartial) state;
+    True ↦ convert_source step (readStdinChunk APartial) state;
     False ↦ convert_file cap step state operand
   }
 ```
 
 `convert_source` reads a file or standard input chunk by chunk, with `repeat_turns`
 from `Capability.System.IO`. `convert_chunk` writes what a chunk gives before the
-next is read, so memory does not grow with the input. Standard input has no offset,
-so its source ignores the one it is given. A second `-` finds standard input at its
-end and adds nothing.
+next is read, so memory does not grow with the input. A second `-` finds standard
+input at its end and adds nothing.
 
 The loop makes at most 2^54 reads. Past that the input would be reported with
 `File too large`, and the exit code would be 1. No real run gets there. Under
@@ -491,79 +490,70 @@ The loop makes at most 2^54 reads. Past that the input would be reported with
 bound is over 50 million years away.
 
 ```ken
--- The offset of the next chunk, and the state before it.
-data Place = MkPlace Int UnexpandState
-
--- `source` reads the chunk at an offset.
+-- `source` reads the next chunk.
 proc convert_source
       (step : UnexpandState → List UInt8 → UnexpandStep)
-      (source : Int → HostIO APartial InputChunk)
+      (source : HostIO APartial InputChunk)
       (state : UnexpandState)
     : HostIO APartial Outcome
     visits [FS, Console] =
   host_bind
     APartial
-    (Turn Place Outcome)
+    (Turn UnexpandState Outcome)
     Outcome
     (repeat_turns
       APartial
-      Place
+      UnexpandState
       Outcome
       (convert_chunk step source)
       loop_doublings
-      (MkPlace (0 : Int) state))
+      state)
     (λturn.
       host_pure
         APartial
         Outcome
         (match turn {
           Done outcome ↦ outcome;
-          Again (MkPlace _ reached) ↦ Unreadable reached file_too_large
+          Again reached ↦ Unreadable reached file_too_large
         }))
 
 proc convert_chunk
       (step : UnexpandState → List UInt8 → UnexpandStep)
-      (source : Int → HostIO APartial InputChunk)
-      (place : Place)
-    : HostIO APartial (Turn Place Outcome)
+      (source : HostIO APartial InputChunk)
+      (state : UnexpandState)
+    : HostIO APartial (Turn UnexpandState Outcome)
     visits [FS, Console] =
-  match place {
-    MkPlace offset state ↦
-      host_bind
-        APartial
-        InputChunk
-        (Turn Place Outcome)
-        (source offset)
-        (λchunk.
-          match chunk {
-            InputEnd ↦ stop (Converted state);
-            InputFailed e ↦ stop (Unreadable state (resource_reason e));
-            InputOctets octets ↦
-              match step state (bytes_to_list octets) {
-                MkUnexpandStep emitted carried ↦
-                  host_bind
-                    APartial
-                    Bool
-                    (Turn Place Outcome)
-                    (put emitted)
-                    (λwritten.
-                      match written {
-                        False ↦ stop WriteFailed;
-                        True ↦
-                          host_pure
-                            APartial
-                            (Turn Place Outcome)
-                            (Again
-                              Place
-                              Outcome
-                              (MkPlace (add_int offset (bytes_length octets)) carried))
-                      })
-              }
-          })
-  }
+  host_bind
+    APartial
+    InputChunk
+    (Turn UnexpandState Outcome)
+    source
+    (λchunk.
+      match chunk {
+        InputEnd ↦ stop (Converted state);
+        InputFailed e ↦ stop (Unreadable state (resource_reason e));
+        InputOctets octets ↦
+          match step state (bytes_to_list octets) {
+            MkUnexpandStep emitted carried ↦
+              host_bind
+                APartial
+                Bool
+                (Turn UnexpandState Outcome)
+                (put emitted)
+                (λwritten.
+                  match written {
+                    False ↦ stop WriteFailed;
+                    True ↦
+                      host_pure
+                        APartial
+                        (Turn UnexpandState Outcome)
+                        (Again UnexpandState Outcome carried)
+                  })
+          }
+      })
 
-fn stop (outcome : Outcome) : HostIO APartial (Turn Place Outcome) =
-  host_pure APartial (Turn Place Outcome) (Done Place Outcome outcome)
+fn stop (outcome : Outcome) : HostIO APartial (Turn UnexpandState Outcome) =
+  host_pure APartial (Turn UnexpandState Outcome) (Done UnexpandState Outcome outcome)
 
 -- The size of the buffer for a file.
 const chunk_capacity : Int = 4096
@@ -571,12 +561,12 @@ const chunk_capacity : Int = 4096
 
 ## Reading a file
 
-A file is opened for reading and read with `readFileChunk` through a 4096-octet
-buffer. `withResource` and `withBuffer` release the file and the buffer.
-When a release fails, they return the error of the body that ran, but not
-its value. The state must survive a failed release, so each body here
-returns its `Outcome` as its error, with `resource_as_error` from
-`Capability.System.Resource`.
+A file is opened for reading and read in order, with `readNextChunk` through a
+4096-octet buffer. So FILE may also be a pipe or a terminal. `withResource` and
+`withBuffer` release the file and the buffer. When a release fails, they return
+the error of the body that ran, but not its value. The state must survive a
+failed release, so each body here returns its `Outcome` as its error, with
+`resource_as_error` from `Capability.System.Resource`.
 
 ```ken
 proc convert_file
@@ -629,7 +619,7 @@ proc convert_open
           resource_as_error
             APartial
             Outcome
-            (convert_source step (readFileChunk APartial file buffer) state)))
+            (convert_source step (readNextChunk APartial file buffer) state)))
       (λbuffered.
         host_pure
           APartial
@@ -754,12 +744,7 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   does not finish. GNU stops with `memory exhausted`.
 - **A failed write** exits 3 without a message for stdout. GNU exits 1 and
   prints `unexpand: write error` with the reason.
-- **Paths outside the grant.** The host refuses an absolute path, one that goes
-  through `..` and one with a symbolic link that leaves the working directory,
-  and the tool prints `unexpand: /tmp: Capability denied`. GNU opens such a
-  path, or gives the error it meets on the way. The refusal has no errno, so the
-  text is Ken's own.
-- **An empty name** names the grant root to the host, so the tool prints
+- **An empty name** names the working directory to the host, so the tool prints
   `unexpand: '': Is a directory`. GNU prints `No such file or directory`.
 - **Closed standard input** reads as empty, and the exit is 0. GNU prints
   `unexpand: -: Bad file descriptor` twice and exits 1.

@@ -3,7 +3,7 @@
 `head [OPTION]... [FILE]...` writes the first 10 lines of each FILE, as GNU
 `head` 9.7 does with `LC_ALL=C`. With more than one FILE, a header with its name
 comes before each. With no FILE, or where FILE is `-`, it reads standard input.
-Run it from the directory that holds the files:
+FILE is any path:
 
 ```sh
 ken run examples/head/head.ken.md -- [OPTION]... [FILE]...
@@ -41,14 +41,14 @@ pieces](#where-the-reads-split-does-not-show), and that is proved here.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial FollowWithinScope`: it
-can read files under the working directory and cannot write them, and it follows
-a symbolic link that stays under that directory. `RootExecution Allow` lets root
-run it. If `POSIXLY_CORRECT` is in the environment, even empty, the first
-operand ends the options.
+The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+it can read any file that its user can read and cannot write one, and it follows
+every symbolic link. `RootExecution Allow` lets root run it. If
+`POSIXLY_CORRECT` is in the environment, even empty, the first operand ends the
+options.
 
 ```ken
-program capabilities FS APartial FollowWithinScope, RootExecution Allow
+program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -77,7 +77,7 @@ import Capability.System.IO
     InputOctets,
     Turn,
     loop_doublings,
-    readFileChunk,
+    readNextUpTo,
     readStdinUpTo,
     repeat_turns)
 
@@ -1138,7 +1138,7 @@ proc head_operand
         MkProgress headed fine output unused ↦
           head_source
             plan
-            (λ_ most. readStdinUpTo APartial most)
+            (λmost. readStdinUpTo APartial most)
             b"standard input"
             unused
             (MkProgress headed fine output b"")
@@ -1160,11 +1160,7 @@ proc head_operand
             resource_as_error
               APartial
               Went
-              (head_file
-                plan
-                name
-                progress
-                (λoffset _. readFileChunk APartial file buffer offset))))
+              (head_file plan name progress (λmost. readNextUpTo APartial file buffer most))))
         (λdone.
           match done {
             Err (MkFileError _ _ cause) ↦ failed (cannot_open name cause) progress;
@@ -1236,7 +1232,7 @@ proc head_source
                     APartial
                     Copied
                     Went
-                    (copy item source (MkCopying owed held 0 ready))
+                    (copy item source (MkCopying owed held ready))
                     (λcopied.
                       match copied {
                         CopyHalted halt ↦ host_pure APartial Went (Halted halt);
@@ -1289,8 +1285,8 @@ fn cannot_read (name : Bytes) (why : Bytes) : Bytes =
 
 A chunk is at most 4096 octets. What `select` gives of it is written before the
 next is read, and no read follows the last octet that is owed. So `head -n 1` of
-an input that never ends does end. `-c N` asks standard input for no more than is
-still owed, so the next command goes on just after it.
+an input that never ends does end. With `-c N` no more is asked for
+than is still owed, so that the next reader of a pipe goes on just after it.
 
 If the last octet that is owed is not the last of its chunk, the rest of the chunk
 is kept, and a second `-` starts with it, as GNU does for a regular file.
@@ -1302,13 +1298,12 @@ its value, so every body here returns its result with `resource_as_error`.
 ```ken
 const chunk_capacity : Int = 4096
 
--- Reads the chunk at an offset, of so many octets at most. Standard input ignores the
--- offset, and a file the number.
-const Source : Type = Int → Int → HostIO APartial InputChunk
+-- Reads the next chunk, of so many octets at most.
+const Source : Type = Int → HostIO APartial InputChunk
 
--- What is owed, octets that were read and not used yet, the offset of the next
--- read, and the record of standard output.
-data Copying = MkCopying Owed Bytes Int Output
+-- What is owed, octets that were read and not used yet, and the record of standard
+-- output.
+data Copying = MkCopying Owed Bytes Output
 
 -- The record of standard output, the octets that were read and not used, and why
 -- a read failed. Or standard output ended the run.
@@ -1337,7 +1332,7 @@ proc copy_turn
     : HostIO APartial (Turn Copying Copied)
     visits [FS, Console] =
   match copying {
-    MkCopying owed held offset output ↦
+    MkCopying owed held output ↦
       match owed {
         Nothing ↦ copied (MkCopied output held (None Bytes));
         Everything ↦ copy_chunk item source copying;
@@ -1354,13 +1349,13 @@ proc copy_chunk
     : HostIO APartial (Turn Copying Copied)
     visits [FS, Console] =
   match copying {
-    MkCopying owed held offset output ↦
+    MkCopying owed held output ↦
       host_bind
         APartial
         InputChunk
         (Turn Copying Copied)
         (match held {
-          b"" ↦ source offset (most_wanted item owed);
+          b"" ↦ source (most_wanted item owed);
           _ ↦ host_pure APartial InputChunk (InputOctets held)
         })
         (λobserved.
@@ -1388,7 +1383,6 @@ proc copy_chunk
                               (MkCopying
                                 still
                                 (unused_part still chunk (bytes_length text))
-                                (add_int offset (bytes_length chunk))
                                 last))
                       })
               }
@@ -1427,7 +1421,7 @@ fn unused_part (still : Owed) (chunk : Bytes) (used : Int) : Bytes =
 
 fn too_long (reached : Copying) : Copied =
   match reached {
-    MkCopying _ held _ output ↦ MkCopied output held (Some Bytes b"File too large")
+    MkCopying _ held output ↦ MkCopied output held (Some Bytes b"File too large")
   }
 ```
 
@@ -1600,13 +1594,8 @@ Measured against coreutils 9.7 with `LC_ALL=C`. All but the last have test rows:
   that too when they are the text of one operand and nothing came before. When
   they include a header or a second operand, it says `write error` at the end.
 - **`--help` and `--version`** print this tool's own text.
-- **Only paths under the working directory.** An absolute path, a path through
-  `..` and a symbolic link that leads out of that directory fail with
-  `Capability denied`. GNU follows them.
 - **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
   signal, so the tool exits 1. Neither prints anything.
-- **A named pipe** prints `error reading 'p': Illegal seek`, because a file is read
-  at an offset. GNU reads it. Standard input may be a pipe.
 - **Closed standard streams.** A closed standard input is empty and a closed
   standard output takes everything, with exit 0. GNU prints
   `Bad file descriptor` and exits 1.

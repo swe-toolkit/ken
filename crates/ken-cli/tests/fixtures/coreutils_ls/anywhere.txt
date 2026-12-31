@@ -1,0 +1,284 @@
+# Names that lead out of the start folder, and what GNU coreutils 9.7 `ls` gave for them,
+# recorded and written as in `gnu.txt`. `..` is the folder above the start folder, and `<T>`
+# stands for its whole path.
+@@ outside
++ dir .. 755 1700000900
++ dir . 755 1700000000
++ file a hello 644 1000 size=30
++ file z x 644 -1000 size=0
++ dir d 755 1700000000
++ file d/x x 644 1700000000
++ dir ../side 750 1700000100 u=0 g=0
++ file ../side/run x 755 1700000200 size=7000
++ file ../side/f x 640 1700000300 u=0
++ dir ../side/deep 755 1700000400
++ link far ../side 1700000500
++ link whole <T>/side/run 1700000500 size=9
++ link back ../w/a 1700000500
++ link lost ../none 1700000500
++ link up ../side/deep/../.. 1700000500
+== anywhere
+$ ls ../side
+| deep
+| f
+| run
+$ ls -l <T>/side <T>/side/run ../side/f d/../a
+| -rw-r----- 1 root ann     1 Nov 14  2023 ../side/f
+| -rwxr-xr-x 1 ann  ann  7000 Nov 14  2023 <T>/side/run
+| -rw-r--r-- 1 ann  ann    30 Jan  1  1970 d/../a
+|
+| <T>/side:
+| total 16
+| drwxr-xr-x 2 ann  ann 4096 Nov 14  2023 deep
+| -rw-r----- 1 root ann    1 Nov 14  2023 f
+| -rwxr-xr-x 1 ann  ann 7000 Nov 14  2023 run
+$ ls -d .. ../side/ <T>/w far/
+| ..
+| ../side/
+| <T>/w
+| far/
+$ ls -ld .. ../side far far/ whole up up/
+| drwxr-xr-x 4 ann  ann  4096 Nov 14  2023 ..
+| drwxr-x--- 3 root root 4096 Nov 14  2023 ../side
+| lrwxrwxrwx 1 ann  ann     7 Nov 14  2023 far -> ../side
+| drwxr-x--- 3 root root 4096 Nov 14  2023 far/
+| lrwxrwxrwx 1 ann  ann    18 Nov 14  2023 up -> ../side/deep/../..
+| drwxr-xr-x 4 ann  ann  4096 Nov 14  2023 up/
+| lrwxrwxrwx 1 ann  ann     9 Nov 14  2023 whole -> <T>/side/run
+$ ls far/deep/../f ../none <T>/none far/f/
+| far/deep/../f
+! ls: cannot access '../none': No such file or directory
+! ls: cannot access '<T>/none': No such file or directory
+! ls: cannot access 'far/f/': Not a directory
+exit 2
+$ ls -R ../side
+| ../side:
+| deep
+| f
+| run
+|
+| ../side/deep:
+$ ls -la
+| total 16
+| drwxr-xr-x 3 ann ann 4096 Nov 14  2023 .
+| drwxr-xr-x 4 ann ann 4096 Nov 14  2023 ..
+| -rw-r--r-- 1 ann ann   30 Jan  1  1970 a
+| lrwxrwxrwx 1 ann ann    6 Nov 14  2023 back -> ../w/a
+| drwxr-xr-x 2 ann ann 4096 Nov 14  2023 d
+| lrwxrwxrwx 1 ann ann    7 Nov 14  2023 far -> ../side
+| lrwxrwxrwx 1 ann ann    7 Nov 14  2023 lost -> ../none
+| lrwxrwxrwx 1 ann ann   18 Nov 14  2023 up -> ../side/deep/../..
+| lrwxrwxrwx 1 ann ann    9 Nov 14  2023 whole -> <T>/side/run
+| -rw-r--r-- 1 ann ann    0 Dec 31  1969 z
+$ ls -laF
+| total 16
+| drwxr-xr-x 3 ann ann 4096 Nov 14  2023 ./
+| drwxr-xr-x 4 ann ann 4096 Nov 14  2023 ../
+| -rw-r--r-- 1 ann ann   30 Jan  1  1970 a
+| lrwxrwxrwx 1 ann ann    6 Nov 14  2023 back -> ../w/a
+| drwxr-xr-x 2 ann ann 4096 Nov 14  2023 d/
+| lrwxrwxrwx 1 ann ann    7 Nov 14  2023 far -> ../side/
+| lrwxrwxrwx 1 ann ann    7 Nov 14  2023 lost -> ../none
+| lrwxrwxrwx 1 ann ann   18 Nov 14  2023 up -> ../side/deep/../../
+| lrwxrwxrwx 1 ann ann    9 Nov 14  2023 whole -> <T>/side/run*
+| -rw-r--r-- 1 ann ann    0 Dec 31  1969 z
+$ ls -laR d ../side
+| ../side:
+| total 24
+| drwxr-x--- 3 root root 4096 Nov 14  2023 .
+| drwxr-xr-x 4 ann  ann  4096 Nov 14  2023 ..
+| drwxr-xr-x 2 ann  ann  4096 Nov 14  2023 deep
+| -rw-r----- 1 root ann     1 Nov 14  2023 f
+| -rwxr-xr-x 1 ann  ann  7000 Nov 14  2023 run
+|
+| ../side/deep:
+| total 8
+| drwxr-xr-x 2 ann  ann  4096 Nov 14  2023 .
+| drwxr-x--- 3 root root 4096 Nov 14  2023 ..
+|
+| d:
+| total 12
+| drwxr-xr-x 2 ann ann 4096 Nov 14  2023 .
+| drwxr-xr-x 3 ann ann 4096 Nov 14  2023 ..
+| -rw-r--r-- 1 ann ann    1 Nov 14  2023 x
+$ ls -la far/
+| total 24
+| drwxr-x--- 3 root root 4096 Nov 14  2023 .
+| drwxr-xr-x 4 ann  ann  4096 Nov 14  2023 ..
+| drwxr-xr-x 2 ann  ann  4096 Nov 14  2023 deep
+| -rw-r----- 1 root ann     1 Nov 14  2023 f
+| -rwxr-xr-x 1 ann  ann  7000 Nov 14  2023 run
+$ ls -la <T>/side/deep
+| total 8
+| drwxr-xr-x 2 ann  ann  4096 Nov 14  2023 .
+| drwxr-x--- 3 root root 4096 Nov 14  2023 ..
+$ ls -at
+| ..
+| back
+| far
+| lost
+| up
+| whole
+| .
+| d
+| a
+| z
+$ ls -aS
+| .
+| ..
+| d
+| a
+| up
+| whole
+| far
+| lost
+| back
+| z
+$ ls -ais
+| total 16
+| 102 4 .
+| 101 4 ..
+| 103 4 a
+| 113 0 back
+| 105 4 d
+| 111 0 far
+| 114 0 lost
+| 115 0 up
+| 112 0 whole
+| 104 0 z
+$ ls -L
+| a
+| back
+| d
+| far
+| lost
+| up
+| whole
+| z
+$ ls -lL
+| total 28
+| -rw-r--r-- 1 ann  ann    30 Jan  1  1970 a
+| -rw-r--r-- 1 ann  ann    30 Jan  1  1970 back
+| drwxr-xr-x 2 ann  ann  4096 Nov 14  2023 d
+| drwxr-x--- 3 root root 4096 Nov 14  2023 far
+| l????????? ? ?    ?       ?            ? lost
+| drwxr-xr-x 4 ann  ann  4096 Nov 14  2023 up
+| -rwxr-xr-x 1 ann  ann  7000 Nov 14  2023 whole
+| -rw-r--r-- 1 ann  ann     0 Dec 31  1969 z
+! ls: cannot access 'lost': No such file or directory
+exit 1
+$ ls -LF
+| a
+| back
+| d/
+| far/
+| lost@
+| up/
+| whole*
+| z
+! ls: cannot access 'lost': No such file or directory
+exit 1
+$ ls -lF
+| total 8
+| -rw-r--r-- 1 ann ann   30 Jan  1  1970 a
+| lrwxrwxrwx 1 ann ann    6 Nov 14  2023 back -> ../w/a
+| drwxr-xr-x 2 ann ann 4096 Nov 14  2023 d/
+| lrwxrwxrwx 1 ann ann    7 Nov 14  2023 far -> ../side/
+| lrwxrwxrwx 1 ann ann    7 Nov 14  2023 lost -> ../none
+| lrwxrwxrwx 1 ann ann   18 Nov 14  2023 up -> ../side/deep/../../
+| lrwxrwxrwx 1 ann ann    9 Nov 14  2023 whole -> <T>/side/run*
+| -rw-r--r-- 1 ann ann    0 Dec 31  1969 z
+$ ls -H far whole lost
+| whole
+|
+| far:
+| deep
+| f
+| run
+! ls: cannot access 'lost': No such file or directory
+exit 2
+$ ls -LR -I up
+| .:
+| a
+| back
+| d
+| far
+| lost
+| whole
+| z
+|
+| ./d:
+| x
+|
+| ./far:
+| deep
+| f
+| run
+|
+| ./far/deep:
+! ls: cannot access 'lost': No such file or directory
+exit 1
+$ ls --group-directories-first -a
+| .
+| ..
+| d
+| far
+| up
+| a
+| back
+| lost
+| whole
+| z
+$ LS_COLORS=or=31:mi=35 ls -la -I whole --color
+| total 16
+| drwxr-xr-x 3 ann ann 4096 Nov 14  2023 \x1b[0m\x1b[01;34m.\x1b[0m
+| drwxr-xr-x 4 ann ann 4096 Nov 14  2023 \x1b[01;34m..\x1b[0m
+| -rw-r--r-- 1 ann ann   30 Jan  1  1970 a
+| lrwxrwxrwx 1 ann ann    6 Nov 14  2023 \x1b[01;36mback\x1b[0m -> ../w/a
+| drwxr-xr-x 2 ann ann 4096 Nov 14  2023 \x1b[01;34md\x1b[0m
+| lrwxrwxrwx 1 ann ann    7 Nov 14  2023 \x1b[01;36mfar\x1b[0m -> \x1b[01;34m../side\x1b[0m
+| lrwxrwxrwx 1 ann ann    7 Nov 14  2023 \x1b[31mlost\x1b[0m -> \x1b[35m../none\x1b[0m
+| lrwxrwxrwx 1 ann ann   18 Nov 14  2023 \x1b[01;36mup\x1b[0m -> \x1b[01;34m../side/deep/../..\x1b[0m
+| -rw-r--r-- 1 ann ann    0 Dec 31  1969 z
+$ LS_COLORS=ln=target:or=31:fi=32:di=34:ex=33 ls -a --color
+| \x1b[0m\x1b[34m.\x1b[0m
+| \x1b[34m..\x1b[0m
+| \x1b[32ma\x1b[0m
+| \x1b[32mback\x1b[0m
+| \x1b[34md\x1b[0m
+| \x1b[34mfar\x1b[0m
+| \x1b[31mlost\x1b[0m
+| \x1b[34mup\x1b[0m
+| \x1b[33mwhole\x1b[0m
+| \x1b[32mz\x1b[0m
+$ ls --color far/ ../side
+| ../side:
+| deep
+| f
+| run
+|
+| far/:
+| deep
+| f
+| run
+$ ls --hyperlink -a
+| \x1b]8;;file://HOST/DIR\x07.\x1b]8;;\x07
+| \x1b]8;;file://HOST/TOP\x07..\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/a\x07a\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/a\x07back\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d\x07d\x1b]8;;\x07
+| \x1b]8;;file://HOST/TOP/side\x07far\x1b]8;;\x07
+| \x1b]8;;file://HOST/TOP/none\x07lost\x1b]8;;\x07
+| \x1b]8;;file://HOST/TOP\x07up\x1b]8;;\x07
+| \x1b]8;;file://HOST/TOP/side/run\x07whole\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/z\x07z\x1b]8;;\x07
+$ ls --hyperlink -l far whole back lost
+| lrwxrwxrwx 1 ann ann 6 Nov 14  2023 \x1b]8;;file://HOST/DIR/a\x07back\x1b]8;;\x07 -> \x1b]8;;file://HOST/DIR/a\x07../w/a\x1b]8;;\x07
+| lrwxrwxrwx 1 ann ann 7 Nov 14  2023 \x1b]8;;file://HOST/TOP/side\x07far\x1b]8;;\x07 -> \x1b]8;;file://HOST/TOP/side\x07../side\x1b]8;;\x07
+| lrwxrwxrwx 1 ann ann 7 Nov 14  2023 \x1b]8;;file://HOST/TOP/none\x07lost\x1b]8;;\x07 -> \x1b]8;;file://HOST/TOP/none\x07../none\x1b]8;;\x07
+| lrwxrwxrwx 1 ann ann 9 Nov 14  2023 \x1b]8;;file://HOST/TOP/side/run\x07whole\x1b]8;;\x07 -> \x1b]8;;file://HOST/TOP/side/run\x07<T>/side/run\x1b]8;;\x07
+$ ls --hyperlink ../side/f <T>/side/deep d/../a
+| \x1b]8;;file://HOST/TOP/side/f\x07../side/f\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/a\x07d/../a\x1b]8;;\x07
+|
+| \x1b]8;;file://HOST/TOP/side/deep\x07<T>/side/deep\x1b]8;;\x07:

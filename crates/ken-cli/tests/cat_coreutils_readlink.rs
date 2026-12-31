@@ -90,20 +90,8 @@ impl Row {
         self
     }
 
-    /// Refuses this path, which leads to a name that the tool cannot look at.
-    fn refuses(self, path: &str) -> Row {
-        self.fails(&format!(
-            "{path}: leads outside the working directory, where this tool cannot look"
-        ))
-    }
-
     fn prints(mut self, line: &str) -> Row {
         self.output.extend(format!("{line}\n").bytes());
-        self
-    }
-
-    fn below_a_closed_folder(mut self) -> Row {
-        self.closed_above = true;
         self
     }
 
@@ -159,6 +147,7 @@ fn gnu_rows() -> Vec<Row> {
         let row = rows.last_mut().expect("a row before its lines");
         match mark {
             "posix" => row.posix = true,
+            "closed" => row.closed_above = true,
             "full" => row.stdout = Out::Full,
             "out" => row.output = unescaped(text),
             "!" => row.errors.extend([&unescaped(text)[..], b"\n"].concat()),
@@ -480,6 +469,20 @@ fn options_and_messages_match_gnu() {
     check_groups("options_and_messages_match_gnu", &groups);
 }
 
+/// Promise class: normative compatibility vector. Paths and links that lead out of the start
+/// folder.
+#[test]
+fn paths_that_lead_anywhere_match_gnu() {
+    check_groups("paths_that_lead_anywhere_match_gnu", &["anywhere"]);
+}
+
+/// Promise class: normative compatibility vector. Nobody may search the folder above the start
+/// folder. Then the system refuses every whole path that goes through it.
+#[test]
+fn a_closed_folder_above_matches_gnu() {
+    check_groups("a_closed_folder_above_matches_gnu", &["closed above"]);
+}
+
 /// AC-1. Promise class: normative compatibility vector. A link's text is read up to a whole
 /// path of 4,095 octets, the most that the system can name. A whole path that is longer is
 /// not printed, but with `-m`. The rows run in a deep folder, so the operands are short.
@@ -537,35 +540,8 @@ fn each_divergence_is_as_stated() {
     let row = |args: &str| Row::new("", args);
     let endless = "Too many levels of symbolic links";
     let place = Place::new();
-    for line in ["link grow grow/x", "link away /usr", "link beside ../other"] {
-        place.make(line);
-    }
+    place.make("link grow grow/x");
     let mut rows = vec![
-        // GNU looks at each of these names. The message comes without `-v`, and with `-q`.
-        row("/usr/bin").refuses("/usr/bin"),
-        row("///d").refuses("///d"),
-        row("../other lf").refuses("../other").prints("f"),
-        row("away/bin").refuses("away/bin"),
-        row("away/").refuses("away/"),
-        row("beside/x").refuses("beside/x"),
-        row("root/usr").refuses("root/usr"),
-        row("-q /usr/bin").refuses("/usr/bin"),
-        row("-v /usr/bin").refuses("/usr/bin"),
-        row("-f away").refuses("away"),
-        row("-e beside").refuses("beside"),
-        row("-m /usr/x").refuses("/usr/x"),
-        row("-qf /usr").refuses("/usr"),
-        // The link itself is below the working directory.
-        row("away beside root")
-            .prints("/usr")
-            .prints("../other")
-            .prints("/"),
-        // GNU says `Permission denied` for all of these but the first and the last.
-        row("lf").prints("f").below_a_closed_folder(),
-        row("<W>/lf").prints("f").below_a_closed_folder(),
-        row("-f lf").prints("<W>/f").below_a_closed_folder(),
-        row("-e ld/g").prints("<W>/d/g").below_a_closed_folder(),
-        row("-m ld").prints("<W>/d").below_a_closed_folder(),
         row("--version").prints("readlink (Ken examples)"),
         // GNU is ended by SIGPIPE.
         row("lf").into(Out::Gone).fails("write error: Broken pipe"),

@@ -75,6 +75,12 @@
 + link k41 k40
 + mode shut 0
 + mode noread 311
++ dir <B>/side
++ dir <B>/side/e
++ file <B>/side/f
++ link <B>/side/l f
++ link away <B>/side
++ link beside ../../side
 == frame
 $ 
 ! readlink: missing operand
@@ -1212,3 +1218,57 @@ full
 ! readlink: nosuch: No such file or directory
 ! readlink: write error
 exit 1
+== anywhere
+$ <B>/side/l ../../side/l away/l away beside/l beside
+out f\nf\nf\n<B>/side\nf\n../../side\n
+exit 0
+$ -v <B>/side/f ../../side .. / away/none away/ beside/f/
+! readlink: <B>/side/f: Invalid argument
+! readlink: ../../side: Invalid argument
+! readlink: ..: Invalid argument
+! readlink: /: Invalid argument
+! readlink: away/none: No such file or directory
+! readlink: away/: Invalid argument
+! readlink: beside/f/: Not a directory
+exit 1
+$ -f <B>/side/l ../../side/l away beside/e / ..
+out <B>/side/f\n<B>/side/f\n<B>/side\n<B>/side/e\n/\n<B>/top\n
+exit 0
+$ -e away/l away/none
+out <B>/side/f\n
+exit 1
+$ -m away/none/x <B>/none/../y
+out <B>/side/none/x\n<B>/y\n
+exit 0
+$ -v -f <B>/none/x
+! readlink: <B>/none/x: No such file or directory
+exit 1
+== closed above
+$ lf
+closed
+out f\n
+exit 0
+$ -v <W>/lf
+closed
+! readlink: <W>/lf: Permission denied
+exit 1
+$ -v -f lf
+closed
+! readlink: lf: Permission denied
+exit 1
+$ -v -e ld/g
+closed
+! readlink: ld/g: Permission denied
+exit 1
+$ -m ld
+closed
+out <W>/ld\n
+exit 0
+$ -v ../w/lf
+closed
+! readlink: ../w/lf: Permission denied
+exit 1
+$ -v <B>/side/l
+closed
+out f\n
+exit 0

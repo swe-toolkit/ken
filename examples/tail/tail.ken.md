@@ -2,8 +2,8 @@
 
 `tail [OPTION]... [FILE]...` writes the last 10 lines of each FILE, as GNU `tail`
 9.7 does with `LC_ALL=C`. With more than one FILE, a header with its name comes
-before each. With no FILE, or where FILE is `-`, it reads standard input. Run it
-from the directory that holds the files:
+before each. With no FILE, or where FILE is `-`, it reads standard input. FILE is
+any path:
 
 ```sh
 ken run examples/tail/tail.ken.md -- [OPTION]... [FILE]...
@@ -55,10 +55,9 @@ follows it.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial FollowWithinScope`: it
-can read files under the working directory and cannot write them, and it follows
-a symbolic link that stays under that directory. `RootExecution Allow` lets root
-run it.
+The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+it can read any file that its user can read and cannot write one, and it follows
+every symbolic link. `RootExecution Allow` lets root run it.
 
 If `POSIXLY_CORRECT` is in the environment, even empty, the first operand ends the
 options. `_POSIX2_VERSION` says which [old forms](#the-old-form) the first
@@ -66,7 +65,7 @@ argument may have. If it is a number from 200112 to 200808, `+N` is a file name.
 Only if it is below 200112 are a lone `-` and `-c` old forms.
 
 ```ken
-program capabilities FS APartial FollowWithinScope, RootExecution Allow
+program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -99,6 +98,7 @@ import Capability.System.IO
     loop_doublings,
     readAt,
     readFileChunk,
+    readNextChunk,
     readStdinChunk,
     repeat_turns,
     spanBytes)
@@ -128,7 +128,13 @@ import Data.Binary.BytesJoin (bytes_join)
 import Data.Collections.Derived (contains, filter, list_append)
 
 import Data.Filesystem.Metadata
-  (metadata_device_major, metadata_device_minor, metadata_inode, metadata_kind, metadata_size)
+  (metadata_device_major,
+    metadata_device_minor,
+    metadata_inode,
+    metadata_kind,
+    metadata_size,
+    metadata_special_major,
+    metadata_special_minor)
 
 import Data.Numeric.Nat.Arithmetic (mul)
 
@@ -3134,12 +3140,48 @@ proc tail_file
     Went
     (resourceMetadata APartial file)
     (λdescribed.
-      tail_source
+      tail_opened
         plan
         (file_way plan (known_size described))
-        (read_file file buffer)
         name
-        progress)
+        progress
+        buffer
+        file
+        described)
+
+-- Goes the way through a file. A pipe and a terminal have no offsets, so they are read as
+-- standard input is.
+proc tail_opened
+      (plan : Plan)
+      (way : Way)
+      (name : Bytes)
+      (progress : Progress)
+      (buffer : BufferHandle)
+      (file : Resource ResourceKind.FsHandle)
+      (described : Result ResourceError FileMetadata)
+    : HostIO APartial Went
+    visits [FS, Console] =
+  match has_offsets described {
+    True ↦ tail_source plan way (read_file file buffer) name progress;
+    False ↦
+      tail_source plan (stream_way plan) (λ_. readNextChunk APartial file buffer) name progress
+  }
+
+fn has_offsets (described : Result ResourceError FileMetadata) : Bool =
+  match described {
+    Err _ ↦ True;
+    Ok metadata ↦
+      match metadata_kind metadata {
+        FileKind.KFile ↦ True;
+        FileKind.KDirectory ↦ True;
+        FileKind.KBlockDevice ↦ True;
+        FileKind.KSymlink ↦ True;
+        FileKind.KOther ↦ True;
+        FileKind.KFifo ↦ False;
+        FileKind.KSocket ↦ False;
+        FileKind.KCharDevice ↦ False
+      }
+  }
 
 -- Failing to close a file is reported as failing to read it.
 proc not_closed
@@ -3249,14 +3291,15 @@ fn cannot_read (name : Bytes) (why : Bytes) : Bytes =
 
 There are three ways to the text that is wanted:
 
-- **Copy.** Every `+N`, and the last octets of a large file. A file is read from an
-  offset, so `-c` never reads what it skips. The lines of a file and all items of
-  standard input are skipped as they are read. The tool holds one chunk.
-- **Hold.** The last items of standard input, or of a file of at most 4096
-  octets. The tool keeps chunks and trims them with `needed` when at least 16
-  have come since it last did, and at least as many as it then kept. So it holds
-  at most twice what may still be written and 64 KiB, and no octet is scanned
-  often.
+- **Copy.** Every `+N`, and the last octets of a large file. A file is read from
+  an offset, so `-c` never reads what it skips. The lines of a file and all
+  items of standard input and of a pipe are skipped as they are read. The tool
+  holds one chunk.
+- **Hold.** The last items of standard input or of a pipe, or of a file of at
+  most 4096 octets. The tool keeps chunks and trims them with `needed` when at
+  least 16 have come since it last did, and at least as many as it then kept. So
+  it holds at most twice what may still be written and 64 KiB, and no octet is
+  scanned often.
 - **Look back.** The last lines of a larger file. Blocks of 4096 octets are read
   from the end until `take_back` finds the start. That part of its block is
   written, and the file is copied from the end of the block on. So the tool
@@ -4356,8 +4399,9 @@ const never_seen : Int = sub_int 0 1
 ### Opening a name
 
 The first time, the wanted part is written as without `-f`, and the file is
-followed from where that ended. A file that takes a name later is written from
-its start.
+followed from where that ended. Only a regular file can be followed, and
+`/dev/null`, with which `tail -f /dev/null` waits until it is stopped. A file
+that takes a name later is written from its start.
 
 ```ken
 proc opened
@@ -4394,27 +4438,44 @@ proc opened
         GivenUp ↦ host_pure APartial Settled (MkSettled state progress)
       })
 
--- None if it is not a regular file.
+-- None if it cannot be followed.
 fn file_identity (described : Result ResourceError FileMetadata) : Option Identity =
   match described {
     Err _ ↦ None Identity;
     Ok metadata ↦
       match metadata_kind metadata {
-        FileKind.KFile ↦
-          Some
-            Identity
-            (MkIdentity
-              (metadata_device_major metadata)
-              (metadata_device_minor metadata)
-              (metadata_inode metadata));
+        FileKind.KFile ↦ Some Identity (identity_of metadata);
+        FileKind.KCharDevice ↦
+          match is_null_device metadata {
+            True ↦ Some Identity (identity_of metadata);
+            False ↦ None Identity
+          };
         FileKind.KDirectory ↦ None Identity;
         FileKind.KFifo ↦ None Identity;
         FileKind.KSocket ↦ None Identity;
         FileKind.KBlockDevice ↦ None Identity;
-        FileKind.KCharDevice ↦ None Identity;
         FileKind.KSymlink ↦ None Identity;
         FileKind.KOther ↦ None Identity
       }
+  }
+
+fn identity_of (metadata : FileMetadata) : Identity =
+  MkIdentity
+    (metadata_device_major metadata)
+    (metadata_device_minor metadata)
+    (metadata_inode metadata)
+
+-- `/dev/null` is the device 1, 3 on Linux. It is always empty, so it is followed as a
+-- file that does not change.
+fn is_null_device (metadata : FileMetadata) : Bool =
+  bool_and
+    (is_number 1 (metadata_special_major metadata))
+    (is_number 3 (metadata_special_minor metadata))
+
+fn is_number (wanted : Int) (found : Option Int) : Bool =
+  match found {
+    None ↦ False;
+    Some number ↦ eq_int number wanted
   }
 
 proc taken_over
@@ -4469,12 +4530,14 @@ proc opened_first
         APartial
         Went
         Settled
-        (tail_source
+        (tail_opened
           plan
           (first_way plan (known_size described))
-          (read_file file buffer)
           name
-          progress)
+          progress
+          buffer
+          file
+          described)
         (λwent.
           match went {
             Halted halt ↦ run_over (give_up halt);
@@ -5484,17 +5547,15 @@ options that follow. All have test rows, but for the last two and where it says 
 - **A `-s` below 0 that C rounds to 0**, such as `-1e-400`, is refused. GNU
   takes it.
 - **`--help` and `--version`** print this tool's own text.
-- **Only paths under the working directory.** An absolute path, a path through
-  `..` and a symbolic link that leads out of that directory fail with
-  `Capability denied`. GNU follows them.
 - **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
   signal, so the tool exits 1. Neither prints anything.
 - **A reader that goes while nothing is written.** GNU looks at a pipe that it
   writes to, and ends as soon as nobody reads it. Ken's host cannot ask that, so
   the tool learns it at its next write. After `tail -f f | head -n 1` it goes on
   until `f` changes.
-- **A named pipe** prints `error reading 'p': Illegal seek`, because a file is
-  read at an offset. GNU reads it. Standard input may be a pipe.
+- **Following a named pipe or a terminal.** With `-f` it is written to its end,
+  and then `cannot follow end of this type of file; giving up on this name` is
+  printed. GNU goes on with what a later writer gives.
 - **Closed standard streams.** A closed standard input is empty and a closed
   standard output takes everything, with exit 0. GNU prints
   `Bad file descriptor` and exits 1.

@@ -90,20 +90,8 @@ impl Row {
         self
     }
 
-    /// Refuses this path, which leads to a name that the tool cannot look at.
-    fn refuses(self, path: &str) -> Row {
-        self.fails(&format!(
-            "{path}: leads outside the working directory, where this tool cannot look"
-        ))
-    }
-
     fn prints(mut self, line: &str) -> Row {
         self.output.extend(format!("{line}\n").bytes());
-        self
-    }
-
-    fn below_a_closed_folder(mut self) -> Row {
-        self.closed_above = true;
         self
     }
 
@@ -159,6 +147,7 @@ fn gnu_rows() -> Vec<Row> {
         let row = rows.last_mut().expect("a row before its lines");
         match mark {
             "posix" => row.posix = true,
+            "closed" => row.closed_above = true,
             "full" => row.stdout = Out::Full,
             "out" => row.output = unescaped(text),
             "!" => row.errors.extend([&unescaped(text)[..], b"\n"].concat()),
@@ -544,6 +533,20 @@ fn options_and_messages_match_gnu() {
     check_groups("options_and_messages_match_gnu", &groups);
 }
 
+/// Promise class: normative compatibility vector. Paths and links that lead out of the start
+/// folder.
+#[test]
+fn paths_that_lead_anywhere_match_gnu() {
+    check_groups("paths_that_lead_anywhere_match_gnu", &["anywhere"]);
+}
+
+/// Promise class: normative compatibility vector. Nobody may search the folder above the start
+/// folder. Then the system refuses every whole path that goes through it.
+#[test]
+fn a_closed_folder_above_matches_gnu() {
+    check_groups("a_closed_folder_above_matches_gnu", &["closed above"]);
+}
+
 /// AC-1. Promise class: normative compatibility vector. Whole paths of 4,095 octets, the
 /// most that the system takes, and more. The rows run in a deep folder, so the operands
 /// are short. GNU was measured in a folder of its own with these same lengths.
@@ -592,43 +595,10 @@ fn each_divergence_is_as_stated() {
         "link turns turns/",
         "link wa wb/x",
         "link wb wa",
-        "link away /usr",
-        "link beside ../other",
     ] {
         place.make(line);
     }
     let mut rows = vec![
-        // GNU looks at each of these names.
-        row("/usr").refuses("/usr"),
-        row("///d").refuses("///d"),
-        row("/usr/bin/.. d").refuses("/usr/bin/..").prints("<W>/d"),
-        row("d ../other ld")
-            .refuses("../other")
-            .prints("<W>/d")
-            .prints("<W>/d"),
-        row("away").refuses("away"),
-        row("beside").refuses("beside"),
-        row("root/usr").refuses("root/usr"),
-        row("updir/other").refuses("updir/other"),
-        row("-e /usr").refuses("/usr"),
-        row("-m /usr/x").refuses("/usr/x"),
-        row("-m beside/..").refuses("beside/.."),
-        row("-s /usr").refuses("/usr"),
-        row("-s away").refuses("away"),
-        row("-L away/..").refuses("away/.."),
-        row("-q /usr").refuses("/usr"),
-        row("--relative-to=/usr d").refuses("/usr"),
-        row("--relative-base=../other d").refuses("../other"),
-        // No name is looked at here, so nothing is refused.
-        row("-ms ///d").prints("/d"),
-        row("-ms /usr/../lib/x away")
-            .prints("/lib/x")
-            .prints("<W>/away"),
-        // GNU says `Permission denied` for all of these but the one with `-m`.
-        row("d").prints("<W>/d").below_a_closed_folder(),
-        row("-e ld/a").prints("<W>/d/a").below_a_closed_folder(),
-        row("-s ld").prints("<W>/ld").below_a_closed_folder(),
-        row("-m ld").prints("<W>/d").below_a_closed_folder(),
         row("--version").prints("realpath (Ken examples)"),
         // GNU is ended by SIGPIPE.
         row("d").into(Out::Gone).fails("write error: Broken pipe"),

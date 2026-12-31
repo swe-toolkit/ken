@@ -1,15 +1,15 @@
 # Sort dependency pairs
 
-Run from the filesystem grant root:
+Run:
 
 ```sh
 ken run examples/tsort/tsort.ken -- FILE
 ```
 
-`FILE` is relative to that root. It holds tokens separated by spaces, tabs and
-line feeds, read as pairs `x y`: x comes before y. `tsort` prints every
-distinct token once, one per line, in the order GNU `tsort` prints them. A
-pair `x x` names x and adds no edge.
+`FILE` is any path. It holds tokens separated by spaces, tabs and line feeds,
+read as pairs `x y`: x comes before y. `tsort` prints every distinct token once,
+one per line, in the order GNU `tsort` prints them. A pair `x x` names x and
+adds no edge.
 
 The tokens are numbered in order of first appearance, and those numbers,
 `Fin n`, are the vertices of an `Algorithm.Graphs.Dependency` graph. The order
@@ -41,11 +41,10 @@ with exit status 1.
 - **2:** Invalid invocation.
 - **3:** A console write failed.
 
-The entrypoint declares `program capabilities FS APartial FollowWithinScope`, so
-it can read with the supplied capability but cannot write files, and it follows
-a symbolic link that stays under the working directory. A link that leaves it is
-refused. `RootExecution Allow` lets root run it. It uses the interpreter and
-makes no native parity claim.
+The entrypoint declares `program capabilities FS APartial "/"
+FollowWithinScope`, so it can read any file that its user can read and cannot
+write one, and it follows every symbolic link. `RootExecution Allow` lets root
+run it. It uses the interpreter and makes no native parity claim.
 
 **Time grows with the cube of the token count (GAP).** The checks behind the
 `TopoOrder` compare tokens through `DecEq (Fin n)`, which walks the unary
@@ -65,8 +64,7 @@ The fix belongs to the package's checks or the runtime, not to this tool.
   GNU exits 1; the tool keeps head's exit-code scheme.
 - A NUL octet is part of a token. GNU ends a token's text at the NUL.
 - A file that cannot be opened or read is reported with GNU's wording and the
-  system's reason. Ken's own refusals, such as for an absolute path, `..` or a
-  symbolic link that leaves the working directory, print `Capability denied` or
-  `Capability revoked`; GNU opens such a path. A failure that carries no host
-  error says `read error`.
-- A file of 2^53 octets or more is refused as exceeding the requested range.
+  system's reason. A failure that carries no host error says `read error`.
+- A file that has not ended after 2^54 reads is refused as exceeding the
+  requested range. A read takes at least a microsecond, so that is more than 500
+  years away.

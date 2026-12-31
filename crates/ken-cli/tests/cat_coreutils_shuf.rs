@@ -694,8 +694,7 @@ fn each_divergence_is_as_stated() {
         of("../x").reports("../x: Capability denied"),
         of("link").reports("link: Capability denied"),
         of("-o link f").reports("link: Capability denied"),
-        // GNU reads a named pipe, and writes to one.
-        of("pipe").reports("read error: Illegal seek"),
+        // GNU writes to a named pipe.
         of("-o pipe f").reports("write error: Illegal seek"),
         // GNU prints `Is a directory` for both, and makes nothing either.
         of("-o . f").reports(".: Invalid argument"),

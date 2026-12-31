@@ -1,14 +1,14 @@
 # Checksum files with BSD and System V sums
 
-Run from the filesystem grant root:
+Run:
 
 ```sh
 ken run examples/sum/sum.ken -- [-r|-s] FILE...
 ```
 
-Each `FILE` is relative to that root. For each one, in order, `sum` prints
-one line: the checksum, the number of blocks and the name as given. The name
-is printed even for a single file.
+Each `FILE` is any path. For each one, in order, `sum` prints one line: the
+checksum, the number of blocks and the name as given. The name is printed even
+for a single file.
 
 - **BSD**, the default and `-r`: the checksum zero-padded to five digits, a
   space, the count of 1024-octet blocks right-aligned in five columns, a space
@@ -24,12 +24,12 @@ with 1024 or 512. GNU coreutils 9.7 prints the same lines for every file the
 tests name, including `seq 1 20000` (108894 octets), which gives
 `01918   107` under `-r` and `52859 213` under `-s`.
 
-Each file is read with `System.IO.readRange` from offset 0, through a
-4096-octet buffer. Each chunk is fed to `bsd_sum_from` or `sysv_total_from`
-from the state the chunk before left, starting from 0. The BSD state is
-already the checksum; `sysv_finish` is applied to the System V total once,
-after the last chunk. Two laws of the package make this equal to the checksum
-of the whole file:
+Each file is read in order with `System.IO.foldFile`, at most 4096 octets at a
+time, so it may also be a pipe. Each chunk is fed to `bsd_sum_from` or
+`sysv_total_from` from the state the chunk before left, starting from 0. The BSD
+state is already the checksum; `sysv_finish` is applied to the System V total
+once, after the last chunk. Two laws of the package make this equal to the
+checksum of the whole file:
 
 - `bsd_sum_chunked`: summing two lists one after the other from any state
   reaches the same state as summing their concatenation;
@@ -50,11 +50,10 @@ is kept beside the state and gives the block count at the end.
 
 Options may be clustered (`-rs`), may come after the files, and may repeat; the
 last one chooses the algorithm, as in GNU. The entrypoint declares `program
-capabilities FS APartial FollowWithinScope`, so it can read with the supplied
-capability but cannot write files, and it follows a symbolic link that stays
-under the working directory. A link that leaves it is refused. `RootExecution
-Allow` lets root run it. It uses the interpreter and makes no native parity
-claim.
+capabilities FS APartial "/" FollowWithinScope`, so it can read any file that
+its user can read and cannot write one, and it follows every symbolic link.
+`RootExecution Allow` lets root run it. It uses the interpreter and makes no
+native parity claim.
 
 It differs from GNU `sum` in these ways:
 
@@ -62,16 +61,15 @@ It differs from GNU `sum` in these ways:
   a file name. `--` is not accepted either.
 - An unknown option, `--help` and `--version` included, exits 2 with usage.
   GNU exits 1 for an unknown option; this tool keeps the cksum scheme.
-- `REASON` is the system's wording for the error, as in GNU. Ken's own refusals,
-  such as for an absolute path, `..` or a symbolic link that leaves the working
-  directory, print `Capability denied` or `Capability revoked`; GNU opens such a
-  path. A failure that carries no host error is reported as `cannot read file`.
+- `REASON` is the system's wording for the error, as in GNU. A failure that
+  carries no host error is reported as `cannot read file`.
 
 **Time and memory.** Run locally with the debug build of `ken` on a shared
 machine, one run at a time, the 108894-octet file took 22 to 25 s under either
-algorithm with a peak RSS of 74 MiB, and a 16384-octet file about 9 s. About
-6 s of that is checking and start-up, so the cost is roughly 0.16 ms per
-octet. This is an end-to-end figure; reading, conversion to a list and
-summing were not timed separately. Memory stays flat, because only the
-state and the octet count are carried between chunks. A file of 2^53 octets
-or more is refused as exceeding the requested range.
+algorithm with a peak RSS of 74 MiB, and a 16384-octet file about 9 s. About 6 s
+of that is checking and start-up, so the cost is roughly 0.16 ms per octet. This
+is an end-to-end figure; reading, conversion to a list and summing were not
+timed separately. Memory stays flat, because only the state and the octet count
+are carried between chunks. A file that has not ended after 2^54 reads is
+refused as exceeding the requested range. A read takes at least a microsecond,
+so that is more than 500 years away.

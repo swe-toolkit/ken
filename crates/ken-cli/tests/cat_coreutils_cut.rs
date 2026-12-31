@@ -106,8 +106,7 @@ fn unescaped(text: &str) -> Vec<u8> {
     octets
 }
 
-/// The folder of every row: the files of the fixture, `d`, `loop` and `link`, and for the
-/// divergences `away`, which leads out of it, and the named pipe `pipe`.
+/// The folder of every row: the files of the fixture, `d`, `loop` and `link`.
 fn fill(dir: &Path) {
     let files = FIXTURE
         .lines()
@@ -120,12 +119,9 @@ fn fill(dir: &Path) {
         std::fs::write(dir.join(name), unescaped(word()).repeat(times)).unwrap();
     }
     std::fs::create_dir(dir.join("d")).unwrap();
-    for (to, link) in [("loop", "loop"), ("f", "link"), ("/dev/null", "away")] {
+    for (to, link) in [("loop", "loop"), ("f", "link")] {
         std::os::unix::fs::symlink(to, dir.join(link)).unwrap();
     }
-    let pipe = std::ffi::CString::new(dir.join("pipe").as_os_str().as_bytes()).unwrap();
-    // SAFETY: `pipe` is a NUL-terminated path that outlives the call.
-    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
 }
 
 enum Stdin {
@@ -444,11 +440,6 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
     eprintln!("{name}: checked: {:?}", started.elapsed());
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     fill(dir.path());
-    // Opening a named pipe waits for its other end, in GNU too. This is both ends, and it does
-    // not wait.
-    let mut both_ends = File::options();
-    both_ends.read(true).write(true);
-    let _pipe = both_ends.open(dir.path().join("pipe")).unwrap();
     let mut failures = Vec::new();
     let mut longest = Duration::ZERO;
     for row in rows {
@@ -776,8 +767,6 @@ LIST is numbers from 1 and ranges N-M, N- and -M, with commas between them.\n\
 /// what GNU does. A row retires when the host gains what it lacks here.
 #[test]
 fn each_divergence_is_as_stated() {
-    let denied =
-        |name: &str| row(&format!("-b1 {name}")).reports(&format!("{name}: Capability denied"));
     let mut gone = row("-b1 f nofile");
     gone.stdout_is = Stdout::Gone;
     gone.exit = 1;
@@ -786,13 +775,6 @@ fn each_divergence_is_as_stated() {
         row("--version").prints("cut (Ken examples)\n"),
         row("--help").prints(HELP),
         row("-f a --he").prints(HELP),
-        // GNU opens them.
-        denied("/dev/null"),
-        denied("../x"),
-        denied("d/../f"),
-        denied("away"),
-        // GNU reads a named pipe.
-        row("-b1 pipe").reports("pipe: Illegal seek"),
         // GNU is ended by SIGPIPE.
         gone,
     ];

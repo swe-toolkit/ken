@@ -10,9 +10,8 @@ ken run examples/pwd/pwd.ken.md -- [-LP]... [--] [ARG]...
 - **`-P`** prints the path that the system has for the directory. It holds no
   symbolic link. This is what happens without an option too.
 - **`-L`** prints the value of `PWD` instead, if that names the directory. A shell
-  keeps there the path by which its user came, links included. In some cases
-  the tool [cannot know](#the-value-of-pwd) whether `PWD` names the directory.
-  It then says so and prints no path.
+  keeps there the path by which its user came, links included. Otherwise it prints
+  what `-P` does.
 
 An ARG is ignored, with a warning.
 
@@ -28,55 +27,68 @@ An ARG is ignored, with a warning.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial`, as the other
-coreutils examples do, and never uses the filesystem. `RootExecution Allow`
-lets root run it. The path of the working directory comes with the arguments
-and the environment.
+The program declares `program capabilities FS APartial "/" FollowWithinScope`.
+It uses the file system only to see what `PWD` leads to. `RootExecution Allow`
+lets root run it. The path of the working directory comes with the arguments and
+the environment.
 
 If `POSIXLY_CORRECT` is in the environment, even empty, `-L` is what happens
 without an option.
 
 ```ken
-program capabilities FS APartial, RootExecution Allow
+program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
+
+import Capability.Filesystem.Authority (file_metadata)
+
+import Capability.Filesystem.TreeWalk (is_same_file)
 
 import Capability.Process.Arguments (process_arguments)
 
 import Capability.Process.Environment (environment_value, process_environment)
 
-import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
 import Capability.Process.WorkingDirectory (process_working_directory)
 
 import Capability.System.ErrorText (NoneLost, after_write, write_error_text)
 
-import Core.Classes.LawfulClasses (bool_not, bool_or, uint8_deceq_eq)
-
-import Core.Logic.Compare (list_eq)
+import Core.Classes.LawfulClasses (bool_not, bool_or)
 
 import Data.Sums.Combinators (is_some)
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps APartial)
+      (input : ProcessInput) (caps : ProgramCaps APartial)
     : HostIO APartial ExitCode
-    visits [Console] =
+    visits [FS, Console] =
   let
     env : List (Prod Bytes Bytes) = process_environment input;
     posix : Bool = is_some Bytes (environment_value b"POSIXLY_CORRECT" env)
   in
-    match read_options posix (MkOptions posix False) (process_arguments input) {
-      Err problem ↦ misuse problem;
-      Ok options ↦
-        match options {
-          MkOptions logical ignored ↦
-            warn_then
-              ignored
-              (answer
-                (path_to_print
-                  logical
-                  (environment_value b"PWD" env)
-                  (process_working_directory input)))
+    match caps {
+      ProgramCaps.MkProgramCaps cap ↦
+        match read_options posix (MkOptions posix False) (process_arguments input) {
+          Err problem ↦ misuse problem;
+          Ok options ↦
+            match options {
+              MkOptions logical ignored ↦
+                host_bind
+                  APartial
+                  Unit
+                  ExitCode
+                  (warn_if ignored)
+                  (λ_.
+                    host_bind
+                      APartial
+                      Bytes
+                      ExitCode
+                      (path_to_print
+                        cap
+                        (path_to_look_up logical (environment_value b"PWD" env))
+                        (process_working_directory input))
+                      (λpath. answer path))
+            }
         }
     }
 ```
@@ -174,43 +186,81 @@ fn quoted (before : Bytes) (text : Bytes) : Bytes = bytes_concat before (bytes_c
 ## The value of `PWD`
 
 `PWD` is only a text that the tool was given, and it can be wrong: a program may
-have changed its directory since. GNU looks both paths up and compares what it
-finds. A Ken program can look only at files under the directory it was started
-in, so this tool compares the texts:
+have changed its directory since. As GNU does, the tool prints it only if it
 
-1. **`PWD` cannot be used.** It is not set, does not start with `/`, has a
-   component `.` or `..`, or is too long for the system, which takes no path of
-   4,096 octets or more. The path of the directory is printed, as by GNU.
-2. **`PWD` is the path of the directory,** apart from repeated or final slashes.
-   It is printed as it stands, also as by GNU.
-3. **`PWD` is another path.** It may lead to the directory through a link, or it
-   may lead somewhere else, or nowhere. GNU prints `PWD` in the first case and
-   the path of the directory in the others. The tool cannot tell them apart, so
-   it prints neither.
+- starts with `/`, has no component `.` or `..`, and is not too long for the system,
+  which takes no path of 4,096 octets or more;
+- leads to the working directory. The tool looks at what `PWD` and `.` lead to, and
+  compares the numbers of the device and of the inode.
 
-So a printed path always names the directory: it is the system's own path, or
-that path with more slashes. The message about the third case names `-P`, which
-never needs `PWD`.
+In every other case it prints the path that the system has for the directory. So a
+printed path always names the directory.
 
 ```ken
--- `None` if the tool cannot know the path.
-fn path_to_print (logical : Bool) (pwd : Option Bytes) (directory : Bytes) : Option Bytes =
+fn path_to_look_up (logical : Bool) (pwd : Option Bytes) : Option Bytes =
   match logical {
-    False ↦ Some Bytes directory;
+    False ↦ None Bytes;
     True ↦
       match pwd {
-        None ↦ Some Bytes directory;
+        None ↦ None Bytes;
         Some path ↦
           match usable path {
-            False ↦ Some Bytes directory;
-            True ↦
-              match same_but_for_slashes path directory {
-                True ↦ Some Bytes path;
-                False ↦ None Bytes
-              }
+            False ↦ None Bytes;
+            True ↦ pwd
           }
       }
   }
+
+proc path_to_print
+      (cap : Cap APartial) (pwd : Option Bytes) (directory : Bytes)
+    : HostIO APartial Bytes
+    visits [FS] =
+  match pwd {
+    None ↦ host_pure APartial Bytes directory;
+    Some path ↦
+      host_bind
+        APartial
+        Bool
+        Bytes
+        (leads_here cap path)
+        (λhere.
+          host_pure
+            APartial
+            Bytes
+            (match here {
+              True ↦ path;
+              False ↦ directory
+            }))
+  }
+
+-- With `/.` at its end a path names what a link leads to, if that is a directory.
+proc leads_here (cap : Cap APartial) (path : Bytes) : HostIO APartial Bool visits [FS] =
+  host_bind
+    APartial
+    (Result FileError FileMetadata)
+    Bool
+    (host_fs
+      APartial
+      (Result FileError FileMetadata)
+      (file_metadata APartial cap (bytes_concat path b"/.")))
+    (λthere.
+      host_bind
+        APartial
+        (Result FileError FileMetadata)
+        Bool
+        (host_fs APartial (Result FileError FileMetadata) (file_metadata APartial cap b"."))
+        (λhere.
+          host_pure
+            APartial
+            Bool
+            (match there {
+              Err _ ↦ False;
+              Ok one ↦
+                match here {
+                  Err _ ↦ False;
+                  Ok other ↦ is_same_file one other
+                }
+            })))
 
 fn usable (path : Bytes) : Bool =
   match leq_int (4096 : Int) (bytes_length path) {
@@ -266,24 +316,6 @@ fn component_ends (path : List UInt8) : Bool =
         _ ↦ False
       }
   }
-
-fn same_but_for_slashes (a : Bytes) (b : Bytes) : Bool =
-  list_eq UInt8 uint8_deceq_eq (squeezed (bytes_to_list a)) (squeezed (bytes_to_list b))
-
--- Without each slash that stands before another one or at the end.
-fn squeezed (path : List UInt8) : List UInt8 =
-  match path {
-    Nil ↦ Nil UInt8;
-    Cons octet rest ↦
-      match octet {
-        47 ↦
-          match component_ends rest {
-            True ↦ squeezed rest;
-            False ↦ Cons UInt8 octet (squeezed rest)
-          };
-        _ ↦ Cons UInt8 octet (squeezed rest)
-      }
-  }
 ```
 
 ## Writing
@@ -295,44 +327,13 @@ and the report, so the report always has the reason. A message that cannot be
 written is dropped, and the exit is the same.
 
 ```ken
-proc warn_then
-      (ignored : Bool) (next : HostIO APartial ExitCode)
-    : HostIO APartial ExitCode
-    visits [Console] =
+proc warn_if (ignored : Bool) : HostIO APartial Unit visits [Console] =
   match ignored {
-    False ↦ next;
-    True ↦ say_then b"ignoring non-option arguments" next
+    False ↦ host_pure APartial Unit MkUnit;
+    True ↦ say b"ignoring non-option arguments"
   }
 
-proc answer (path : Option Bytes) : HostIO APartial ExitCode visits [Console] =
-  match path {
-    None ↦ complain b"cannot tell whether PWD names the working directory; try -P";
-    Some text ↦
-      host_bind
-        APartial
-        (Result IOError Unit)
-        ExitCode
-        (host_console
-          APartial
-          (Result IOError Unit)
-          (write ConsoleStream.Stdout (bytes_concat text b"\n")))
-        (λwritten.
-          match write_error_text (after_write written NoneLost) {
-            None ↦ host_pure APartial ExitCode ExitCode.Success;
-            Some problem ↦ complain problem
-          })
-  }
-
-proc misuse (problem : Bytes) : HostIO APartial ExitCode visits [Console] =
-  complain (bytes_concat problem b"\nTry 'pwd --help' for more information.")
-
-proc complain (problem : Bytes) : HostIO APartial ExitCode visits [Console] =
-  say_then problem (host_pure APartial ExitCode (ExitCode.Failure 1))
-
-proc say_then
-      (text : Bytes) (next : HostIO APartial ExitCode)
-    : HostIO APartial ExitCode
-    visits [Console] =
+proc answer (path : Bytes) : HostIO APartial ExitCode visits [Console] =
   host_bind
     APartial
     (Result IOError Unit)
@@ -340,28 +341,46 @@ proc say_then
     (host_console
       APartial
       (Result IOError Unit)
+      (write ConsoleStream.Stdout (bytes_concat path b"\n")))
+    (λwritten.
+      match write_error_text (after_write written NoneLost) {
+        None ↦ host_pure APartial ExitCode ExitCode.Success;
+        Some problem ↦ complain problem
+      })
+
+proc misuse (problem : Bytes) : HostIO APartial ExitCode visits [Console] =
+  complain (bytes_concat problem b"\nTry 'pwd --help' for more information.")
+
+proc complain (problem : Bytes) : HostIO APartial ExitCode visits [Console] =
+  host_bind
+    APartial
+    Unit
+    ExitCode
+    (say problem)
+    (λ_. host_pure APartial ExitCode (ExitCode.Failure 1))
+
+proc say (text : Bytes) : HostIO APartial Unit visits [Console] =
+  host_bind
+    APartial
+    (Result IOError Unit)
+    Unit
+    (host_console
+      APartial
+      (Result IOError Unit)
       (write ConsoleStream.Stderr (bytes_concat b"pwd: " (bytes_concat text b"\n"))))
-    (λ_. next)
+    (λ_. host_pure APartial Unit MkUnit)
 ```
 
 ## Exit codes
 
 - **0:** The path was written.
-- **1:** An option was refused, the tool cannot tell whether `PWD` names the
-  directory, or standard output could not be written. Stderr says which.
+- **1:** An option was refused, or standard output could not be written. Stderr says
+  which.
 
 ## Divergences from GNU
 
 Measured against coreutils 9.7 with `LC_ALL=C`:
 
-- **Another path in `PWD`** is refused under `-L`, with exit 1, [because the tool
-  cannot look it up](#the-value-of-pwd). GNU prints it if it leads to the
-  directory, and otherwise prints the path of the directory.
-- **A directory above that may not be searched.** GNU cannot look up any `PWD`
-  that passes through it, so under `-L` it prints the path of the directory. The
-  tool does not look, and cannot tell. It prints a `PWD` that differs from that
-  path only in slashes as it stands, so its answer may have slashes that GNU's
-  has not.
 - **Long options** are refused like unknown ones, with exit 1. GNU has
   `--logical` for `-L`, `--physical` for `-P`, `--help` and `--version`.
 - **A directory that was removed.** `ken run` ends before the tool starts, with
@@ -375,9 +394,9 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
 
 ## Authoring findings
 
-- **The tool builds natively.** `ken native-build` took 100 s of processor time. The
-  program gave the same answers as GNU for no option, `-P`, `-LP`, a wrong option
-  and an operand, and the same refusal of another path in `PWD` as `ken run`. The
-  test rows run in the interpreter only.
+- **The tool builds natively.** The native program gave the same answers as GNU
+  for six values of `PWD`, each without an option, with `-L`, `-P` and `-LP`,
+  with an operand and with a wrong option. The test rows run in the interpreter
+  only.
 - **The checking dominates.** A run took about 12 s of processor time, nearly all
   of it before `main` starts.

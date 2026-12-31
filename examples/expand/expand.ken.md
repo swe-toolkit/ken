@@ -26,31 +26,33 @@ and writes the result.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial FollowWithinScope`: it
-opens FILE for reading under the working directory and cannot write files. It
-follows a symbolic link that stays there. `RootExecution Allow` lets root run
-it. `main` reads the options, then expands the file.
+The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+it can read any file that its user can read and cannot write one, and it follows
+every symbolic link. `RootExecution Allow` lets root run it. `main` reads the
+options, then expands the file.
 
 ```ken
-program capabilities FS APartial FollowWithinScope, RootExecution Allow
+program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-import Capability.System.Buffer (BufferHandle, freeze)
+import Capability.System.Buffer (BufferHandle)
 
 import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
 
 import Capability.System.IO
-  (ReadRangeComplete,
-    ReadRangeEnd,
-    ReadRangeEof,
-    ReadRangeError,
-    ReadRangeFailed,
-    ReadRangeShort,
-    ReadRangeStepFailed,
-    readRange)
+  (Again,
+    Done,
+    InputChunk,
+    InputEnd,
+    InputFailed,
+    InputOctets,
+    Turn,
+    loop_doublings,
+    readNextChunk,
+    repeat_turns)
 
 import Capability.System.Resource
   (ResourceBodyOk,
@@ -273,26 +275,20 @@ const ten : Nat = Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero)))))))))
 
 ## Reading and expanding
 
-FILE is opened for reading and read with `readRange` from offset 0, through
-a 4096-octet buffer, as `examples/tr/tr.ken` reads its file. Each chunk
-goes through `expand_step` with `-i` and the size fixed, and its emissions
-are written to stdout before the next read. The `ExpandState`, the true
-column and whether the line so far is all blanks, is the read's
-accumulator, starting at `expand_start`. So a line that crosses a read
-boundary is expanded as one line, which `expand_chunked` makes exact. End
-of file writes nothing more: the state holds no bytes.
+FILE is opened for reading and read in order, through a 4096-octet buffer. So it
+may also be a pipe or a terminal. Each chunk goes through `expand_step` with
+`-i` and the size fixed, and its emissions are written to stdout before the next
+read. The `ExpandState`, the true column and whether the line so far is all
+blanks, is carried from chunk to chunk, starting at `expand_start`. So a line
+that crosses a read boundary is expanded as one line, which `expand_chunked`
+makes exact. End of file writes nothing more: the state holds no bytes.
 
 ```ken
-data ExpandExit = ExpandFreezeFailed ResourceError | ExpandWriteFailed IOError
-
 -- A failure holds the reason to print.
 data Outcome = Printed | Unreadable Bytes | WriteFailed
 
 -- The client buffer's capacity in octets.
 const chunk_capacity : Int = 4096
-
--- 2^53, below readRange's bound of 2^54 reads. A file this long is refused.
-const range_length : Int = 9007199254740992
 
 proc expand_file
       (cap : Cap APartial) (initial : Bool) (size : Nat) (path : Bytes)
@@ -346,87 +342,66 @@ proc expand_read
     visits [FS, Console] =
   host_bind
     APartial
-    (Result (ReadRangeError ExpandState ExpandExit) (ReadRangeEnd ExpandState))
+    (Turn ExpandState Outcome)
     (ResourceBodyResult Unit Outcome)
-    (readRange
+    (repeat_turns
       APartial
-      ExpandExit
       ExpandState
-      file
-      buffer
-      (0 : Int)
-      range_length
-      expand_start
-      (expand_chunk initial size buffer))
-    (λended.
+      Outcome
+      (expand_chunk initial size (readNextChunk APartial file buffer))
+      loop_doublings
+      expand_start)
+    (λturn.
       host_pure
         APartial
         (ResourceBodyResult Unit Outcome)
-        (ResourceBodyOk Unit Outcome (ended_outcome ended)))
+        (ResourceBodyOk
+          Unit
+          Outcome
+          (match turn {
+            Done outcome ↦ outcome;
+            Again _ ↦ Unreadable file_too_large
+          })))
 
--- One readRange step: write this chunk's emissions, then carry the state on.
+-- Writes what the next chunk gives, then carries the state on.
 proc expand_chunk
-      (initial : Bool)
-      (size : Nat)
-      (buffer : BufferHandle)
-      (offset : Int)
-      (state : ExpandState)
-      (span : BufferSpan)
-    : HostIO APartial (Result ExpandExit ExpandState)
+      (initial : Bool) (size : Nat) (source : HostIO APartial InputChunk) (state : ExpandState)
+    : HostIO APartial (Turn ExpandState Outcome)
     visits [FS, Console] =
   host_bind
     APartial
-    (Result ResourceError Bytes)
-    (Result ExpandExit ExpandState)
-    (freeze APartial buffer span)
-    (λfrozen.
-      match frozen {
-        Err e ↦
-          host_pure
-            APartial
-            (Result ExpandExit ExpandState)
-            (Err ExpandExit ExpandState (ExpandFreezeFailed e));
-        Ok octets ↦
+    InputChunk
+    (Turn ExpandState Outcome)
+    source
+    (λchunk.
+      match chunk {
+        InputEnd ↦ stop Printed;
+        InputFailed e ↦ stop (Unreadable (resource_reason e));
+        InputOctets octets ↦
           match expand_step initial size state (bytes_to_list octets) {
             MkExpandStep emitted next ↦
               host_bind
                 APartial
                 (Result IOError Unit)
-                (Result ExpandExit ExpandState)
+                (Turn ExpandState Outcome)
                 (host_console
                   APartial
                   (Result IOError Unit)
                   (write ConsoleStream.Stdout (list_to_bytes emitted)))
                 (λwritten.
                   match written {
-                    Err e ↦
-                      host_pure
-                        APartial
-                        (Result ExpandExit ExpandState)
-                        (Err ExpandExit ExpandState (ExpandWriteFailed e));
+                    Err _ ↦ stop WriteFailed;
                     Ok _ ↦
                       host_pure
                         APartial
-                        (Result ExpandExit ExpandState)
-                        (Ok ExpandExit ExpandState next)
+                        (Turn ExpandState Outcome)
+                        (Again ExpandState Outcome next)
                   })
           }
       })
 
--- End of file is the only success. Complete or Short would mean the file has
--- 2^53 octets or more; neither is reachable below that size, and both fail
--- closed.
-fn ended_outcome
-      (ended : Result (ReadRangeError ExpandState ExpandExit) (ReadRangeEnd ExpandState))
-    : Outcome =
-  match ended {
-    Ok (ReadRangeEof _ _) ↦ Printed;
-    Ok (ReadRangeComplete _) ↦ Unreadable file_too_large;
-    Ok (ReadRangeShort _ _) ↦ Unreadable file_too_large;
-    Err (ReadRangeFailed _ _ e) ↦ Unreadable (resource_reason e);
-    Err (ReadRangeStepFailed (ExpandFreezeFailed e)) ↦ Unreadable (resource_reason e);
-    Err (ReadRangeStepFailed (ExpandWriteFailed _)) ↦ WriteFailed
-  }
+fn stop (outcome : Outcome) : HostIO APartial (Turn ExpandState Outcome) =
+  host_pure APartial (Turn ExpandState Outcome) (Done ExpandState Outcome outcome)
 
 fn bracket_outcome (bracket : ResourceBracketResult Unit Outcome) : Outcome =
   match bracket {
