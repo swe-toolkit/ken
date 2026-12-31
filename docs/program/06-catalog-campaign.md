@@ -426,7 +426,10 @@ no driving application is not framed.
    **Verified coreutils** (operator, 2026-12-11) follow: `wc`, `head`,
    `sort` and `uniq` first, in the spirit of the Rust coreutils effort,
    with each tool's semantic properties proved in the packages it
-   imports.
+   imports. **Since 2026-12-31** (operator) the program has three parts:
+   breadth, feature parity with GNU, and proofs. A tool is finished when its
+   recorded GNU rows hold and its page proves what comes out for what goes in,
+   what an error does, and the exit code, against `CAT-HOST-MODEL`.
 2. **Stateful service: `kv_service`.** A versioned key-value API over HTTP/1.1
    with JSON bodies on a Unix stream socket, grown from `examples/line_service`.
    Its domain invariant: a write names the version it replaces, and a stale

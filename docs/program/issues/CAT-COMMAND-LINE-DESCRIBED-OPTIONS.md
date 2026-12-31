@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: [APP-COREUTILS-A-SIGNAL-REACHES-THE-COMMAND, LANG-AUTHORITY-LEVELS-SAY-WHAT-THEY-ALLOW]
-blocks: [APP-COREUTILS-ONE-OPTION-READER]
+blocks: [APP-COREUTILS-ONE-OPTION-READER, APP-COREUTILS-CAT-IS-PROVED]
 github: null
 origin: "Operator 2026-12-31, reviewing examples/cat: \"Every programming language in use professionally that I am aware of has a library to support this. Is there a catalog library for argument parsing?\" Then: \"yes, schedule it ahead of the next parity tool\". L3b."
 ---
