@@ -1323,3 +1323,85 @@ given mode q/shut 400
 call q/shut - 996
 call q - 996
 exit 1
+== anywhere
+$ :python ../w/f
+call f - 996
+$ -v :python ../w/f ../w/other
+> changed ownership of '../w/f' from node:node to :python
+> ownership of '../w/other' retained as node:python
+call f - 996
+call hard - 996
+$ -R :python d/../d
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -R :python ../w/d
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ :python o
+given link o ../w/f 60.000000000
+call f - 996
+$ -h :python o
+given link o ../w/f 60.000000000
+call o - 996
+$ -RL :python od
+given link od/x ../../w/d/sub 60.000000000
+call od/z - 996
+call d/sub/b - 996
+call d/sub - 996
+call od - 996
+$ -RH :python o
+given link o ../w/d/sub 60.000000000
+call d/sub/b - 996
+call d/sub - 996
+$ -R :python o
+given link o ../w/d 60.000000000
+call o - 996
+$ --reference=../w/other f
+call f 1000 996
+$ :python ../w/none
+! chown: cannot access '../w/none': No such file or directory
+exit 1
+$ -R --preserve-root -v :python d ../w
+given root
+> changed ownership of 'd/ld' from node:node to :python
+> changed ownership of 'd/a' from node:node to :python
+> changed ownership of 'd/lo' from node:node to :python
+> changed ownership of 'd/sub/b' from node:node to :python
+> changed ownership of 'd/sub' from node:node to :python
+> changed ownership of 'd' from node:node to :python
+! chown: it is dangerous to operate recursively on '../w' (same as '/')
+! chown: use --no-preserve-root to override this failsafe
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -R --preserve-root -v :python ../w/d/..
+given root
+! chown: it is dangerous to operate recursively on '../w/d/..' (same as '/')
+! chown: use --no-preserve-root to override this failsafe
+exit 1
+$ -R --preserve-root -v :python ../w
+bare
+given file z x 644 60.000000000 60.000000000
+> changed ownership of '../w/z' from node:node to :python
+> changed ownership of '../w' from node:node to :python
+call z - 996
+call . - 996
+$ -R --preserve-root -v :python .
+bare
+given file z x 644 60.000000000 60.000000000
+> changed ownership of './z' from node:node to :python
+> changed ownership of '.' from node:node to :python
+call z - 996
+call . - 996

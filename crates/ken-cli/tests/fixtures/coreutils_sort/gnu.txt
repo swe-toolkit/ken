@@ -2,8 +2,8 @@
 # empty folder `dir` and a symbolic link `lf` to `f`.
 # Below a command: what the folder has besides, or how it is run; the lines on stdout and,
 # after `!`, on stderr, where `|` marks a last line without an end; the entries that changed;
-# and the exit code if it is not 0. `{x*3}` stands for xxx. `given fill NAME TEXT COUNT` is a
-# file with the text so many times. `in TEXT` is standard input, `limit N` the size that no file
+# and the exit code if it is not 0. `pipe` is what went into a named pipe. `{x*3}` stands
+# for xxx. `given fill NAME TEXT COUNT` is a file with the text so many times. `in TEXT` is standard input, `limit N` the size that no file
 # may pass, and `p2v TEXT` the value of _POSIX2_VERSION. With `posix`, POSIXLY_CORRECT is set.
 + f b\s3\na\s10\nc\s2\na\s9\n
 + t x:3:q\ny:10:p\nx:2:r\nz::a\n
@@ -665,6 +665,9 @@ exit 2
 == frame 3
 $ -o O f
 file O a\s10\na\s9\nb\s3\nc\s2\n
+$ -o p f
+given mkfifo p
+pipe p a\s10\na\s9\nb\s3\nc\s2\n
 $ -o f f
 file f a\s10\na\s9\nb\s3\nc\s2\n
 $ -of f

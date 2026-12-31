@@ -204,6 +204,14 @@ static long change(int folder, const char *path, unsigned to_user, unsigned to_g
   return answer;
 }
 
+/* Our tools hold `/` open and ask about that. */
+static struct statx root;
+
+static int is_root(const struct statx *seen) {
+  return root_is_here && seen->stx_ino == root.stx_ino &&
+         seen->stx_dev_major == root.stx_dev_major && seen->stx_dev_minor == root.stx_dev_minor;
+}
+
 static const char *place(const char *path) {
   return root_is_here && path && !strcmp(path, "/") ? "." : path;
 }
@@ -239,6 +247,8 @@ static void on_call(int signal, siginfo_t *info, void *context) {
   case SYS_statx: {
     struct statx *seen = (struct statx *)five;
     result = ask(SYS_statx, one, place((char *)two), three, four, five);
+    if (!result && is_root(seen))
+      result = ask(SYS_statx, AT_FDCWD, ".", 0, four, five);
     if (result < 0) { result = -errno; break; }
     struct owner *file =
         owner_of(makedev(seen->stx_dev_major, seen->stx_dev_minor), seen->stx_ino);
@@ -287,6 +297,7 @@ static void read_stated(const char *name) {
    child process that runs the program. */
 void start_owners(const char *stated, const char *log) {
   read_stated(stated);
+  if (ask(SYS_statx, AT_FDCWD, "/", 0, STATX_ALL, &root) < 0) _exit(99);
   int opened = open(log, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
   log_file = fcntl(opened, F_DUPFD_CLOEXEC, 500);
   close(opened);

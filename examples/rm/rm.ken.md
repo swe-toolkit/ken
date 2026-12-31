@@ -35,8 +35,14 @@ what it leads to, both for a FILE and for an entry inside a tree.
 The operands are removed in order, and one that fails does not stop the later
 ones. A refused option ends the run before anything is removed.
 
+The tool may remove what its user may, wherever that is. But it is not declared
+with `FollowWithinScope`: the host then refuses every path that goes through a
+link. For a tool that removes trees that is a guard. Where a link on the way to
+a FILE is to be followed, [Operands](#operands) finds the place without links
+first.
+
 ```ken
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS AFull "/", RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -44,6 +50,11 @@ import Capability.Filesystem.Authority
   (FS, file_metadata, remove_directory, remove_file, withDirectory)
 
 import Capability.Filesystem.Path.Posix (Path, MkPath, path_parse, path_render)
+
+import Capability.Filesystem.Path.Resolve
+  (AllPresent, Answer, CannotTell, Fails, Follow, Name, Resolved, job_in, resolve, whole_text)
+
+import Capability.Filesystem.TreeWalk (entry_metadata, is_same_file, one_last_slash)
 
 import Capability.Process.Environment (environment_value)
 
@@ -77,7 +88,7 @@ import Capability.System.Resource
 
 import Core.Classes.LawfulClasses (bool_and, bool_or)
 
-import Data.Collections.Derived (map)
+import Data.Collections.Derived (map, reverse)
 
 import Data.Filesystem.Metadata (metadata_kind)
 
@@ -94,7 +105,7 @@ proc main
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
-        MkProcessInput argv env _ ↦
+        MkProcessInput argv env working ↦
           match parse
             (is_some Bytes (environment_value b"POSIXLY_CORRECT" env))
             (MkOptions False False False False)
@@ -113,7 +124,13 @@ proc main
                     AFull
                     Status
                     ExitCode
-                    (remove_operands cap options bound operands (MkStatus False NoneLost))
+                    (remove_operands
+                      cap
+                      working
+                      options
+                      bound
+                      operands
+                      (MkStatus False NoneLost))
                     (λstatus. finish status)
               }
           }
@@ -125,6 +142,7 @@ data Status = MkStatus Bool LostOutput
 
 proc remove_operands
       (cap : Cap AFull)
+      (working : Bytes)
       (options : Options)
       (limit : Nat)
       (operands : List Bytes)
@@ -138,8 +156,8 @@ proc remove_operands
         AFull
         Status
         Status
-        (remove_operand cap options limit operand status)
-        (λnext. remove_operands cap options limit rest next)
+        (remove_operand cap working options limit operand status)
+        (λnext. remove_operands cap working options limit rest next)
   }
 ```
 
@@ -308,13 +326,22 @@ prints `removed 'd/a'` and `removed directory 'd/'`.
 
 - **An empty operand** is reported as missing. The host takes an empty path for
   the working directory, so it must not be asked.
-- **An absolute operand** is refused with `Capability denied`. The host would
-  refuse it too. An operand of slashes alone has no components, and what is left
-  of it would again be the empty path.
+- **The root,** also by another name for the same directory. With `-r`:
+
+      rm: it is dangerous to operate recursively on '//' (same as '/')
+      rm: use --no-preserve-root to override this failsafe
+
+  This tool has no such option, so there is no way around it.
 - **An operand that ends in `.` or `..`** is a directory that GNU does not
   remove, and `-r` says so:
 
       rm: refusing to remove '.' or '..' directory: skipping 'd/..'
+
+**A link on the way to an operand is followed**, as in `ld/a`, but only once and
+before anything is removed. `find` asks for the entry by the operand's own path. The
+host refuses that if the path goes through a link. Then `resolve` finds the folder's
+path without links, and all that follows uses that one. If somebody puts a link into
+it later, the host refuses the path, and nothing behind the link is removed.
 
 **A trailing slash asks for a directory.** The host is asked about the entry
 without the slash, so a link is seen as a link, and anything but a directory is
@@ -323,44 +350,178 @@ to a directory that GNU would empty, and the tool does not hide that it did not.
 
 ```ken
 proc remove_operand
-      (cap : Cap AFull) (options : Options) (limit : Nat) (operand : Bytes) (status : Status)
+      (cap : Cap AFull)
+      (working : Bytes)
+      (options : Options)
+      (limit : Nat)
+      (operand : Bytes)
+      (status : Status)
     : HostIO AFull Status
     visits [FS, Console] =
   let label : Bytes =
-    list_to_bytes (one_last_slash (bytes_to_list operand))
+    one_last_slash operand
   in
     match path_parse operand {
       MkPath absolute segments ↦
-        match absolute {
-          True ↦ report label (io_error_text IOError.CapabilityDenied) status;
-          False ↦
-            match segments {
-              Nil ↦ fail options label IOError.NotFound status;
-              Cons _ _ ↦
-                match ending segments {
-                  Name ↦
-                    remove_entry
-                      cap
-                      options
-                      limit
-                      limit
-                      limit
-                      (ends_in_slash (bytes_to_list operand))
-                      (joined segments)
-                      label
-                      status;
-                  Dot ↦ keep_dot cap options (joined segments) label status;
-                  DotDot ↦ keep_parent cap options (joined (all_but_last segments)) label status
-                }
+        match segments {
+          Nil ↦
+            match absolute {
+              False ↦ fail options label IOError.NotFound status;
+              True ↦ keep_root options label status
+            };
+          Cons _ _ ↦
+            match ending segments {
+              Plain ↦
+                host_bind
+                  AFull
+                  Found
+                  Status
+                  (find cap working (recursive options) absolute segments)
+                  (λfound.
+                    match found {
+                      Nowhere reason ↦ fail options label reason status;
+                      IsRoot ↦ refuse_root label status;
+                      At path ↦
+                        remove_entry
+                          cap
+                          options
+                          limit
+                          limit
+                          limit
+                          (ends_in_slash (bytes_to_list operand))
+                          path
+                          label
+                          status
+                    });
+              Dot ↦ keep_dots cap working options False absolute segments label status;
+              DotDot ↦ keep_dots cap working options True absolute segments label status
             }
         }
     }
 
-data Ending = Name | Dot | DotDot
+-- An operand of slashes alone.
+proc keep_root
+      (options : Options) (label : Bytes) (status : Status)
+    : HostIO AFull Status
+    visits [Console] =
+  match recursive options {
+    True ↦ refuse_root label status;
+    False ↦
+      match empty_too options {
+        True ↦ fail options label IOError.NotEmpty status;
+        False ↦ fail options label IOError.IsDirectory status
+      }
+  }
+
+-- Where an operand is, by a path without links but for its last name. `keep` says whether
+-- the root is to be told from other directories.
+data Found = At Bytes | IsRoot | Nowhere IOError
+
+proc find
+      (cap : Cap AFull)
+      (working : Bytes)
+      (keep : Bool)
+      (absolute : Bool)
+      (segments : List (List UInt8))
+    : HostIO AFull Found
+    visits [FS] =
+  let path : Bytes =
+    path_render (MkPath absolute segments)
+  in
+    host_bind
+      AFull
+      (Result IOError FileMetadata)
+      Found
+      (entry_metadata AFull cap path)
+      (λseen.
+        match seen {
+          Ok metadata ↦ unless_root cap keep path metadata;
+          Err reason ↦
+            match is_barred reason {
+              False ↦ host_pure AFull Found (Nowhere reason);
+              True ↦
+                host_bind
+                  AFull
+                  Answer
+                  Found
+                  (resolve
+                    AFull
+                    (job_in AFull cap AllPresent working)
+                    Follow
+                    (path_render (MkPath absolute (all_but_last segments))))
+                  (λanswer.
+                    match answer {
+                      Fails problem ↦ host_pure AFull Found (Nowhere problem);
+                      CannotTell ↦ host_pure AFull Found (Nowhere reason);
+                      Resolved place _ ↦
+                        find_in
+                          cap
+                          keep
+                          (below (whole_text (reverse Name place)) (last_name segments))
+                    })
+            }
+        })
+
+proc find_in (cap : Cap AFull) (keep : Bool) (path : Bytes) : HostIO AFull Found visits [FS] =
+  host_bind
+    AFull
+    (Result IOError FileMetadata)
+    Found
+    (entry_metadata AFull cap path)
+    (λseen.
+      match seen {
+        Err reason ↦ host_pure AFull Found (Nowhere reason);
+        Ok metadata ↦ unless_root cap keep path metadata
+      })
+
+-- Only `-r` keeps the root by its device and inode, as in GNU.
+proc unless_root
+      (cap : Cap AFull) (keep : Bool) (path : Bytes) (metadata : FileMetadata)
+    : HostIO AFull Found
+    visits [FS] =
+  match keep {
+    False ↦ host_pure AFull Found (At path);
+    True ↦
+      host_bind
+        AFull
+        (Result IOError FileMetadata)
+        Found
+        (entry_metadata AFull cap b"/")
+        (λroot.
+          host_pure
+            AFull
+            Found
+            (match root {
+              Err reason ↦ Nowhere reason;
+              Ok top ↦
+                match is_same_file top metadata {
+                  True ↦ IsRoot;
+                  False ↦ At path
+                }
+            }))
+  }
+
+fn below (folder : Bytes) (name : Bytes) : Bytes =
+  match folder {
+    b"/" ↦ bytes_concat folder name;
+    _ ↦ bytes_concat folder (bytes_concat b"/" name)
+  }
+
+fn last_name (segments : List (List UInt8)) : Bytes =
+  match segments {
+    Nil ↦ b"";
+    Cons segment rest ↦
+      match rest {
+        Nil ↦ list_to_bytes segment;
+        Cons _ _ ↦ last_name rest
+      }
+  }
+
+data Ending = Plain | Dot | DotDot
 
 fn ending (segments : List (List UInt8)) : Ending =
   match segments {
-    Nil ↦ Name;
+    Nil ↦ Plain;
     Cons segment rest ↦
       match rest {
         Nil ↦ segment_ending segment;
@@ -372,7 +533,7 @@ fn segment_ending (segment : List UInt8) : Ending =
   match list_to_bytes segment {
     b"." ↦ Dot;
     b".." ↦ DotDot;
-    _ ↦ Name
+    _ ↦ Plain
   }
 
 fn all_but_last (segments : List (List UInt8)) : List (List UInt8) =
@@ -385,8 +546,6 @@ fn all_but_last (segments : List (List UInt8)) : List (List UInt8) =
       }
   }
 
-fn joined (segments : List (List UInt8)) : Bytes = path_render (MkPath False segments)
-
 fn ends_in_slash (octets : List UInt8) : Bool =
   match octets {
     Nil ↦ False;
@@ -396,103 +555,65 @@ fn ends_in_slash (octets : List UInt8) : Bool =
         Cons _ _ ↦ ends_in_slash rest
       }
   }
-
--- The octets, with the slashes at their end written as one.
-fn one_last_slash (octets : List UInt8) : List UInt8 =
-  match octets {
-    Nil ↦ Nil UInt8;
-    Cons octet rest ↦
-      match is_byte octet (47 : Int) {
-        False ↦ Cons UInt8 octet (one_last_slash rest);
-        True ↦ slash_before octet (one_last_slash rest)
-      }
-  }
-
-fn slash_before (slash : UInt8) (rest : List UInt8) : List UInt8 =
-  match rest {
-    Nil ↦ Cons UInt8 slash rest;
-    Cons next more ↦
-      match more {
-        Nil ↦
-          match is_byte next (47 : Int) {
-            True ↦ rest;
-            False ↦ Cons UInt8 slash rest
-          };
-        Cons _ _ ↦ Cons UInt8 slash rest
-      }
-  }
 ```
 
 Without `-r`, GNU reports the state of the directory that `.` or `..` names.
 `-d` removes only empty directories, so it reports `Directory not empty` where
-there is something in it, and refuses otherwise. A `..` always has something in
-it: the directory it was reached from. The host refuses a path with `..`, so
-what comes before the `..` is looked at instead. It has to be there and be a
-directory, or the operand names nothing. A link there would have to be followed.
+there is something in it, and refuses otherwise, also if it may not be read. A
+`..` always has something in it: the directory it was reached from.
 
 ```ken
-proc keep_dot
-      (cap : Cap AFull) (options : Options) (path : Bytes) (label : Bytes) (status : Status)
+proc keep_dots
+      (cap : Cap AFull)
+      (working : Bytes)
+      (options : Options)
+      (parent : Bool)
+      (absolute : Bool)
+      (segments : List (List UInt8))
+      (label : Bytes)
+      (status : Status)
     : HostIO AFull Status
     visits [FS, Console] =
   host_bind
     AFull
-    (Result IOError Kind)
+    Found
     Status
-    (look cap path)
+    (find cap working False absolute segments)
     (λfound.
       match found {
-        Err reason ↦ fail options label reason status;
-        Ok _ ↦
+        Nowhere reason ↦ fail options label reason status;
+        IsRoot ↦ refuse_dots label status;
+        At path ↦
           match recursive options {
             True ↦ refuse_dots label status;
             False ↦
               match empty_too options {
                 False ↦ fail options label IOError.IsDirectory status;
                 True ↦
-                  host_bind
-                    AFull
-                    Listing
-                    Status
-                    (list_directory cap path)
-                    (λlisting.
-                      match listing {
-                        Unread reason ↦ report label reason status;
-                        Names names ↦
-                          match names {
-                            Nil ↦ refuse_dots label status;
-                            Cons _ _ ↦ fail options label IOError.NotEmpty status
-                          }
-                      })
+                  match parent {
+                    True ↦ fail options label IOError.NotEmpty status;
+                    False ↦ keep_directory cap options path label status
+                  }
               }
           }
       })
 
-proc keep_parent
-      (cap : Cap AFull) (options : Options) (below : Bytes) (label : Bytes) (status : Status)
+proc keep_directory
+      (cap : Cap AFull) (options : Options) (path : Bytes) (label : Bytes) (status : Status)
     : HostIO AFull Status
     visits [FS, Console] =
   host_bind
     AFull
-    (Result IOError Kind)
+    Listing
     Status
-    (look cap below)
-    (λfound.
-      match found {
-        Err reason ↦ fail options label reason status;
-        Ok kind ↦
-          match kind {
-            Leaf ↦ fail options label IOError.NotDirectory status;
-            Link ↦ fail options label IOError.CapabilityDenied status;
-            Directory ↦
-              match recursive options {
-                True ↦ refuse_dots label status;
-                False ↦
-                  match empty_too options {
-                    True ↦ fail options label IOError.NotEmpty status;
-                    False ↦ fail options label IOError.IsDirectory status
-                  }
-              }
+    (list_directory cap path)
+    (λlisting.
+      match listing {
+        Unread _ ↦ refuse_dots label status;
+        Names names ↦
+          match names {
+            Nil ↦ refuse_dots label status;
+            Cons _ _ ↦ fail options label IOError.NotEmpty status
           }
       })
 ```
@@ -972,6 +1093,14 @@ fn is_absence (reason : IOError) : Bool =
     Unsaid ↦ False
   }
 
+fn is_barred (reason : IOError) : Bool =
+  match finding reason {
+    Barred ↦ True;
+    Missing ↦ False;
+    NoDirectory ↦ False;
+    Unsaid ↦ False
+  }
+
 -- What a reason says of the entry: that there is none, that it is no directory,
 -- that the host does not go there, or nothing.
 data Finding = Missing | NoDirectory | Barred | Unsaid
@@ -999,6 +1128,19 @@ proc report
     visits [Console] =
   complain
     (bytes_concat (around b"cannot remove " (shell_escape_always_bytes label) b": ") reason)
+    status
+
+proc refuse_root (label : Bytes) (status : Status) : HostIO AFull Status visits [Console] =
+  complain
+    (bytes_concat
+      (around
+        b"it is dangerous to operate recursively on "
+        (shell_escape_always_bytes label)
+        (match label {
+          b"/" ↦ b"";
+          _ ↦ b" (same as '/')"
+        }))
+      b"\nrm: use --no-preserve-root to override this failsafe")
     status
 
 proc refuse_dots (label : Bytes) (status : Status) : HostIO AFull Status visits [Console] =
@@ -1100,22 +1242,11 @@ fn t (text : String) : Bytes = bytes_encode text
 Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row, and each
 refusal is reported under `-f` too.
 
-- **Only paths under the working directory.** An absolute operand, and one with
-  a `..` before its last component, fails with `Capability denied`, and nothing
-  is removed.
-- **Links before the last component.** So does an operand that goes through a
-  symbolic link, such as `ld/a`. GNU removes the file behind the link.
 - **A link with a slash after it.** `rm -r ld/` prints `Not a directory` and
   removes nothing. GNU prints the same, but first empties the directory that
   `ld` leads to. The tool prints this for every link with a slash. GNU gives
   another reason without `-r` if the link leads to a directory, and says nothing
   under `-f` in most cases.
-- **`d/..` for a directory `d` that may not be searched.** GNU looks through `d`, and
-  prints `Permission denied`. The tool looks at `d` itself, so `rm -r d/..` prints
-  `refusing to remove`, and `rm d/..` prints `Is a directory`.
-- **`rm -d d/.` for a directory `d` that may be searched but not read.** The tool
-  prints `Permission denied`, and GNU `refusing to remove`. Here, and for `d/..`,
-  both exit 1 and remove nothing.
 - **No question.** At a terminal GNU asks before it removes a write-protected
   file. The tool never asks. It removes the file, as GNU does when standard
   input is not a terminal, and for root.

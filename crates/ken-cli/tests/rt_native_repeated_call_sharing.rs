@@ -23,8 +23,8 @@
 //! **CLAIMED:** native preparation does not copy a call that leads back into
 //! the definition it normalizes. **GAP:** a repeated argument whose value is a
 //! function or a host computation is still copied, and no row runs one deep. A
-//! recursive result (`recursive result for x`) that is used more than once
-//! still runs once per use.
+//! recursive result (`recursive result for x`) that is used more than once is in
+//! `rt_native_recursive_result_shared`.
 
 #![cfg(target_os = "linux")]
 

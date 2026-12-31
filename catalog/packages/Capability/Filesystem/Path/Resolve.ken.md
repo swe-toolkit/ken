@@ -165,9 +165,9 @@ proc follow
 ```
 
 A program that is to come back to a file later, when a link on the way may be
-gone, needs a path without links that the host takes. `path_without_links` gives
-the one below the working directory. That directory itself is `.`, and a file
-that is not below it gives `Capability denied`, as the host does.
+gone, needs a path without links. `path_without_links` gives it, as seen from
+the working directory if the file is below that. The directory itself is `.`.
+Any other file gets its whole path.
 
 ```ken
 pub proc path_without_links
@@ -188,7 +188,7 @@ pub proc path_without_links
           CannotTell ↦ Err IOError Bytes IOError.CapabilityDenied;
           Resolved place _ ↦
             match names_after (names_of directory) (reverse Name place) {
-              None ↦ Err IOError Bytes IOError.CapabilityDenied;
+              None ↦ Ok IOError Bytes (whole_text (reverse Name place));
               Some names ↦ Ok IOError Bytes (text_below names)
             }
         }))

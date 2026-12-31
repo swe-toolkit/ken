@@ -762,6 +762,14 @@ fn wait_for(child: libc::pid_t, limit: Duration) {
     }
 }
 
+/// APP-COREUTILS-ABSOLUTE-PATHS, AC-1. Promise class: normative compatibility vector. Whole
+/// paths, `..` and links that lead out of the working directory, for FILE and for the file
+/// of `-r`.
+#[test]
+fn paths_that_lead_anywhere_match_gnu() {
+    check_group("paths_that_lead_anywhere_match_gnu", "anywhere");
+}
+
 /// AC-1. Promise class: normative compatibility vector. Files of every kind, new files with
 /// the umask, `-c`, and the errors of the kernel with the message that names the step.
 #[test]
@@ -870,26 +878,6 @@ fn each_divergence_is_as_stated() {
             .with("_POSIX2_VERSION", "199209")
             .makes("01020304", NOW)
             .sets("f", NOW),
-        // GNU goes where these paths lead.
-        row("<W>/f").fails("cannot touch '<W>/f': Capability denied"),
-        row("<W>/new").fails("cannot touch '<W>/new': Capability denied"),
-        row("d/../f").fails("cannot touch 'd/../f': Capability denied"),
-        row("../else/").fails("cannot touch '../else/': Capability denied"),
-        row("-c <W>/f").fails("setting times of '<W>/f': Capability denied"),
-        row("-c ../none").fails("setting times of '../none': Capability denied"),
-        row("-h ../else/f").fails("setting times of '../else/f': Capability denied"),
-        row("-r <W>/g f").fails("failed to get attributes of '<W>/g': Capability denied"),
-        row("-h -r ../else/f f")
-            .fails("failed to get attributes of '../else/f': Capability denied"),
-        row("out")
-            .given("link out ../else/f")
-            .fails("cannot touch 'out': Capability denied"),
-        row("out")
-            .given("link out ../else/new")
-            .fails("cannot touch 'out': Capability denied"),
-        row("-r out f")
-            .given("link out ../else/f")
-            .fails("failed to get attributes of 'out': Capability denied"),
         // GNU says `setting times of 's'` here. `f` is a file.
         row("s")
             .given("link s f/")

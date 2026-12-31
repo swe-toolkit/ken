@@ -72,9 +72,8 @@ fn causeless(source: &str, args: &[&str], code: i32, stdout: &str, stderr: &str)
 }
 
 // An LD_PRELOAD library that miscounts transfers on the file named by
-// KEN_TEST_MISCOUNT: a read, at an offset or in order, moves nothing and reports
-// one octet more than was asked for, and a positioned write moves nothing and
-// reports that.
+// KEN_TEST_MISCOUNT, at an offset or in order: a read moves nothing and reports one
+// octet more than was asked for, and a write moves nothing and reports that.
 fn miscount_preload(dir: &Path) -> PathBuf {
     let source = dir.join("miscount.c");
     let library = dir.join("libmiscount.so");
@@ -99,6 +98,13 @@ ssize_t read(int fd, void *buf, size_t count) {
   static ssize_t (*next)(int, void *, size_t) = 0;
   if (is_target(fd)) return (ssize_t)count + 1;
   if (!next) next = dlsym(RTLD_NEXT, "read");
+  return next(fd, buf, count);
+}
+
+ssize_t write(int fd, const void *buf, size_t count) {
+  static ssize_t (*next)(int, const void *, size_t) = 0;
+  if (is_target(fd)) return 0;
+  if (!next) next = dlsym(RTLD_NEXT, "write");
   return next(fd, buf, count);
 }
 

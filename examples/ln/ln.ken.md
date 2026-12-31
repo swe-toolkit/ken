@@ -52,15 +52,15 @@ the new link is in its place.
 
 ## The program
 
-`FollowWithinScope` lets the host go through a link on the way to a name, as in
-`ln f linkdir/n`, if it stays in the working directory. `Entropy` is for the
-[spare name](#replacing-an-entry) that `-f` needs.
+The tool may make a link wherever its user may. `FollowWithinScope` lets the
+host go through a link on the way to a name, as in `ln f linkdir/n`. `Entropy`
+is for the [spare name](#replacing-an-entry) that `-f` needs.
 
 DIR of `-t` is looked at first. GNU does that while it reads the options, so a
 missing DIR is reported before a wrong option that comes after it.
 
 ```ken
-program capabilities FS AFull FollowWithinScope, RootExecution Allow
+program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -69,22 +69,10 @@ import Capability.Filesystem.Authority
 
 import Capability.Filesystem.Path.Name (base_name, dir_name)
 
-import Capability.Filesystem.Path.Posix (MkPath, path_render)
-
 import Capability.Filesystem.Path.Resolve
-  (Answer,
-    CannotTell,
-    Fails,
-    Follow,
-    LastMayMiss,
-    Name,
-    Resolved,
-    job_in,
-    resolve,
-    same_name,
-    segments_of,
-    steps_of,
-    travel)
+  (Answer, CannotTell, Fails, Follow, LastMayMiss, Name, Resolved, job_in, resolve, whole_text)
+
+import Capability.Filesystem.TreeWalk (name_below, target_metadata)
 
 import Capability.Process.Environment (environment_value)
 
@@ -100,17 +88,6 @@ import Capability.System.ErrorText
     io_error_errno,
     io_error_text,
     write_error_text)
-
-import Capability.System.Resource
-  (ResourceBodyErr,
-    ResourceBodyResult,
-    ResourceBracketBodyAndReleaseError,
-    ResourceBracketBodyError,
-    ResourceBracketOk,
-    ResourceBracketReleaseError,
-    ResourceBracketResult,
-    resourceMetadata,
-    withResource)
 
 import Core.Classes.LawfulClasses (DecEq_instance_Bytes, bool_and, bytes_deceq_eq)
 
@@ -738,12 +715,7 @@ proc onto_or_into
                     True ↦ attempt run source existing (Within name (own_name source)) progress;
                     False ↦ recover run source existing (Given name) cause progress
                   };
-                Err hidden ↦
-                  match is_denied hidden {
-                    -- It may be a directory, so it is not taken for a name.
-                    True ↦ fail (cannot_make run source (Given name) hidden) progress;
-                    False ↦ recover run source existing (Given name) cause progress
-                  }
+                Err _ ↦ recover run source existing (Given name) cause progress
               })
       }
   }
@@ -811,14 +783,18 @@ proc file_behind
               False ↦
                 host_bind
                   AFull
-                  Way
+                  Answer
                   (Result Bytes Bytes)
-                  (way_inside cap working source)
-                  (λway.
-                    match way {
-                      Path path ↦ host_pure AFull (Result Bytes Bytes) (Ok Bytes Bytes path);
-                      NoFile cause ↦ refused (cannot_access source cause);
-                      OutOfSight ↦ refused (cannot_access source IOError.CapabilityDenied)
+                  (resolve AFull (job_in AFull cap LastMayMiss working) Follow source)
+                  (λanswer.
+                    match answer {
+                      Resolved place _ ↦
+                        host_pure
+                          AFull
+                          (Result Bytes Bytes)
+                          (Ok Bytes Bytes (whole_text (reverse Name place)));
+                      Fails cause ↦ refused (cannot_access source cause);
+                      CannotTell ↦ refused (cannot_access source IOError.CapabilityDenied)
                     })
             }
         })
@@ -836,13 +812,13 @@ proc make
         match no_new_name spot {
           Some cause ↦ answer (Err IOError Unit cause);
           None ↦
-            match is_dots (spelled spot) {
+            match names_a_directory (spelled spot) {
               True ↦
                 host_bind
                   AFull
                   (Result IOError Entry)
                   (Result IOError Unit)
-                  (examine cap spot)
+                  (target_entry cap (spelled spot))
                   (λfound.
                     match found {
                       Err cause ↦ answer (Err IOError Unit cause);
@@ -866,9 +842,9 @@ proc make
     }
 ```
 
-A path that ends in `.` or `..` names a directory, so it is never free. The host
-refuses to make such a name in words of its own, so `make` looks for the directory
-instead.
+A path that ends in `.` or `..`, and `/`, name a directory, so they are never
+free. The host refuses to make such a name in words of its own, so `make` looks
+for the directory instead.
 
 ## When a link was not made
 
@@ -1011,11 +987,11 @@ proc replace_other
       fail
         (bytes_concat (two_names b"" source b" and " (spelled spot)) b" are the same file")
         progress;
-    Untold ↦
+    Untold problem ↦
       fail
-        (bytes_concat
-          (two_names b"cannot replace " (spelled spot) b": " source)
-          b" leads outside and may be the same file")
+        (because
+          (bytes_concat b"cannot replace " (shell_escape_always_bytes (spelled spot)))
+          problem)
         progress;
     Different ↦
       match is_errno 17 cause {
@@ -1158,61 +1134,46 @@ the same for the directory in LINK. But it opens a DIRECTORY, and there a link c
 as the directory that it leads to. So with a link `ld` to `d`, `ln -sf d/x ld` is
 refused and `ln -sf d/x ld/x` is not.
 
-The host refuses to look at an absolute path and at one with a `..`. Then the tool finds
-the place before the last name of TARGET's directory and looks at the entry there, as
-GNU would. If the two directories differ, it also compares the one that TARGET's
-directory leads to, and [refuses](#divergences-from-gnu) more than GNU does. **An error
-here never means another file:** if one of the two directories cannot be examined, the
-entry stays.
+**An error here never means another file:** if one of the two directories cannot
+be examined, the entry stays.
 
-With `-s` the file is the one that TARGET leads to from the working directory, not
-from the directory of the link. An old entry that is itself a link never is that
-file.
-
-**TARGET of a symbolic link may lead outside the working directory,** where the
-tool cannot look. From out there a path can still lead back to the old entry. The
-tool then follows TARGET from the directory of the new link. If that ends at the old
-entry itself, the new link would lead to itself, and the entry stays. Another name of
-its file is no such end. If the tool cannot follow TARGET from there either, it [refuses](#divergences-from-gnu) to replace a file, but not to replace a
-link.
+With `-s` the file is the one that TARGET leads to from the working directory,
+not from the directory of the link. An old entry that is itself a link never is
+that file. **So `ln -sf x d` loses the file `d/x`,** as with GNU: the working
+directory holds no `x`, and a link to itself takes the file's place. There is no
+message, and the exit code is 0.
 
 ```ken
-data Sameness = Same | Different | Untold
+data Sameness = Same | Different | Untold IOError
 
 proc compare
       (run : Run) (source : Bytes) (file : Option Entry) (spot : Spot) (present : Entry)
     : HostIO AFull Sameness
     visits [FS] =
   match run {
-    MkRun cap working _ ↦
+    MkRun cap _ _ ↦
       match file {
-        Some entry ↦ compare_names cap working source entry spot present;
+        Some entry ↦ compare_names cap source entry spot present;
         None ↦
           match is_link present {
             True ↦ host_pure AFull Sameness Different;
             False ↦
               host_bind
                 AFull
-                Sight
+                (Result IOError Entry)
                 Sameness
-                (look cap working source)
-                (λsight.
-                  match sight {
-                    Seen entry ↦ compare_names cap working source entry spot present;
-                    Nothing ↦ host_pure AFull Sameness Different;
-                    Hidden ↦ compare_from_link cap working source spot present
+                (follow cap source)
+                (λfound.
+                  match found {
+                    Ok entry ↦ compare_names cap source entry spot present;
+                    Err _ ↦ host_pure AFull Sameness Different
                   })
           }
       }
   }
 
 proc compare_names
-      (cap : Cap AFull)
-      (working : Bytes)
-      (source : Bytes)
-      (entry : Entry)
-      (spot : Spot)
-      (present : Entry)
+      (cap : Cap AFull) (source : Bytes) (entry : Entry) (spot : Spot) (present : Entry)
     : HostIO AFull Sameness
     visits [FS] =
   match one_file entry present {
@@ -1226,200 +1187,56 @@ proc compare_names
             True ↦
               host_bind
                 AFull
-                Sight
+                (Result IOError Entry)
                 Sameness
-                (directory_of_link cap working spot)
-                (λother.
+                (examine cap (Given (dir_name source)))
+                (λone.
                   host_bind
                     AFull
-                    Sight
+                    (Result IOError Entry)
                     Sameness
-                    (directory_itself cap working source)
-                    (λone.
-                      match same_if_one one other {
-                        Same ↦ host_pure AFull Sameness Same;
-                        Untold ↦ host_pure AFull Sameness Untold;
-                        Different ↦
-                          host_bind
-                            AFull
-                            Sight
-                            Sameness
-                            (directory_of cap working source)
-                            (λled_to. host_pure AFull Sameness (same_if_one led_to other))
-                      }))
+                    (directory_of_link cap spot)
+                    (λother. host_pure AFull Sameness (same_if_one one other)))
           }
       }
   }
 
--- What GNU looks at: the directory as it is spelled, and so a link itself. Where the host
--- refuses the spelling, the place before the last name is found first.
-proc directory_itself
-      (cap : Cap AFull) (working : Bytes) (path : Bytes)
-    : HostIO AFull Sight
-    visits [FS] =
-  let directory : Bytes =
-    dir_name path
-  in
-    match base_name directory {
-      b".." ↦ look_inside cap working directory;
-      _ ↦
-        host_bind
-          AFull
-          Way
-          Sight
-          (way_inside cap working (dir_name directory))
-          (λway.
-            match way {
-              OutOfSight ↦ look_inside cap working directory;
-              NoFile _ ↦ look_inside cap working directory;
-              Path parent ↦
-                host_bind
-                  AFull
-                  (Result IOError Entry)
-                  Sight
-                  (examine cap (Within parent (base_name directory)))
-                  (λfound.
-                    match found {
-                      Ok entry ↦ host_pure AFull Sight (Seen entry);
-                      Err _ ↦ host_pure AFull Sight Hidden
-                    })
-            })
-    }
-
--- The directory as it is spelled, or else the one that it leads to. `examine` would answer
--- for another directory if the path ends in `..`.
-proc directory_of
-      (cap : Cap AFull) (working : Bytes) (path : Bytes)
-    : HostIO AFull Sight
-    visits [FS] =
-  let directory : Bytes =
-    dir_name path
-  in
-    match base_name directory {
-      b".." ↦ look_inside cap working directory;
-      _ ↦
-        host_bind
-          AFull
-          (Result IOError Entry)
-          Sight
-          (examine cap (Given directory))
-          (λfound.
-            match found {
-              Ok entry ↦ host_pure AFull Sight (Seen entry);
-              Err _ ↦ look_inside cap working directory
-            })
-    }
-
 -- GNU opens a DIRECTORY, so a link there is followed. A LINK that is given in full keeps
 -- its directory as it is spelled.
 proc directory_of_link
-      (cap : Cap AFull) (working : Bytes) (spot : Spot)
-    : HostIO AFull Sight
+      (cap : Cap AFull) (spot : Spot)
+    : HostIO AFull (Result IOError Entry)
     visits [FS] =
   match spot {
-    Given path ↦ directory_of cap working path;
-    Within directory _ ↦ look_inside cap working directory
+    Given path ↦ examine cap (Given (dir_name path));
+    Within directory _ ↦ follow cap directory
   }
 
 -- A file was seen in each of the two directories. So where one is not seen now, that does
 -- not mean that there is none.
-fn same_if_one (one : Sight) (other : Sight) : Sameness =
+fn same_if_one (one : Result IOError Entry) (other : Result IOError Entry) : Sameness =
   match one {
-    Nothing ↦ Untold;
-    Hidden ↦ Untold;
-    Seen left ↦
+    Err cause ↦ Untold cause;
+    Ok left ↦
       match other {
-        Nothing ↦ Untold;
-        Hidden ↦ Untold;
-        Seen right ↦
+        Err cause ↦ Untold cause;
+        Ok right ↦
           match one_file left right {
             True ↦ Same;
             False ↦ Different
           }
       }
   }
-
-proc compare_from_link
-      (cap : Cap AFull) (working : Bytes) (source : Bytes) (spot : Spot) (present : Entry)
-    : HostIO AFull Sameness
-    visits [FS] =
-  match is_absolute source {
-    True ↦ host_pure AFull Sameness Untold;
-    False ↦
-      let from_link : Bytes =
-        spelled (Within (dir_name (spelled spot)) source)
-      in
-        host_bind
-          AFull
-          Sight
-          Sameness
-          (look cap working from_link)
-          (λsight.
-            match sight {
-              Hidden ↦ host_pure AFull Sameness Untold;
-              Nothing ↦ host_pure AFull Sameness Different;
-              Seen entry ↦
-                match one_file entry present {
-                  False ↦ host_pure AFull Sameness Different;
-                  True ↦
-                    match has_one_name present {
-                      True ↦ host_pure AFull Sameness Same;
-                      False ↦ compare_places cap working from_link spot
-                    }
-                }
-            })
-  }
-
--- Whether the path leads to the old entry itself and not to another name of its file.
-proc compare_places
-      (cap : Cap AFull) (working : Bytes) (path : Bytes) (spot : Spot)
-    : HostIO AFull Sameness
-    visits [FS] =
-  host_bind
-    AFull
-    Way
-    Sameness
-    (way_inside cap working path)
-    (λway.
-      match way {
-        OutOfSight ↦ host_pure AFull Sameness Untold;
-        NoFile _ ↦ host_pure AFull Sameness Untold;
-        Path place ↦
-          match bytes_deceq_eq (base_name place) (base_name (spelled spot)) {
-            False ↦ host_pure AFull Sameness Different;
-            True ↦
-              host_bind
-                AFull
-                Sight
-                Sameness
-                (look_inside cap working (dir_name place))
-                (λone.
-                  host_bind
-                    AFull
-                    Sight
-                    Sameness
-                    (look_inside cap working (dir_name (spelled spot)))
-                    (λother. host_pure AFull Sameness (same_if_one one other)))
-          }
-      })
-
-fn is_absolute (path : Bytes) : Bool =
-  match bytes_to_list path {
-    Nil ↦ False;
-    Cons first _ ↦ eq_int (uint8_to_int first) 47
-  }
 ```
 
 ## What a name is
 
 `examine` tells what an entry is, without following a last link. `follow` tells what
-is at the end of the links. Both answer for three kinds of path themselves:
+is at the end of the links. Both answer for two kinds of path themselves:
 
 - **An empty path** names no file. The host would take it for the working directory.
 - **A path of 4,096 octets or more** is too long for the kernel. The host walks a
   path name by name, so it would not notice.
-- **`..` at the end** is refused by the host, although it names a directory that is
-  there. The tool asks for `.` in its place, which is a directory just as well.
 
 ```ken
 data EntryKind = Directory | Link | Other
@@ -1505,10 +1322,7 @@ proc examine (cap : Cap AFull) (spot : Spot) : HostIO AFull (Result IOError Entr
         AFull
         (Result FileError FileMetadata)
         (Result IOError Entry)
-        (host_fs
-          AFull
-          (Result FileError FileMetadata)
-          (file_metadata AFull cap (dot_for_dots (spelled spot))))
+        (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap (spelled spot)))
         (λfound.
           host_pure
             AFull
@@ -1519,58 +1333,29 @@ proc examine (cap : Cap AFull) (spot : Spot) : HostIO AFull (Result IOError Entr
             }))
   }
 
--- Opening for metadata needs no permission on the file, and does not wait for a
--- named pipe.
 proc follow (cap : Cap AFull) (path : Bytes) : HostIO AFull (Result IOError Entry) visits [FS] =
   match unusable path {
     Some cause ↦ host_pure AFull (Result IOError Entry) (Err IOError Entry cause);
-    None ↦
-      host_bind
-        AFull
-        (Result FileError (ResourceBracketResult (Result IOError Entry) (Result IOError Entry)))
-        (Result IOError Entry)
-        (withResource
-          AFull
-          (Result IOError Entry)
-          (Result IOError Entry)
-          cap
-          (dot_for_dots path)
-          ResourceOpenMode.ResourceMetadata
-          (λfile.
-            host_bind
-              AFull
-              (Result ResourceError FileMetadata)
-              (ResourceBodyResult (Result IOError Entry) (Result IOError Entry))
-              (resourceMetadata AFull file)
-              (λfound.
-                -- A failed release would drop a value, but not an error.
-                host_pure
-                  AFull
-                  (ResourceBodyResult (Result IOError Entry) (Result IOError Entry))
-                  (ResourceBodyErr
-                    (Result IOError Entry)
-                    (Result IOError Entry)
-                    (match found {
-                      Err _ ↦ Err IOError Entry input_output;
-                      Ok metadata ↦ Ok IOError Entry (entry_of metadata)
-                    })))))
-        (λopened.
-          host_pure
-            AFull
-            (Result IOError Entry)
-            (match opened {
-              Err problem ↦ Err IOError Entry (cause_of problem);
-              Ok bracket ↦
-                match bracket {
-                  ResourceBracketOk value ↦ value;
-                  ResourceBracketBodyError value ↦ value;
-                  ResourceBracketReleaseError _ ↦ Err IOError Entry input_output;
-                  ResourceBracketBodyAndReleaseError value _ ↦ value
-                }
-            }))
+    None ↦ target_entry cap path
   }
 
-const input_output : IOError = IOError.Other 5
+proc target_entry
+      (cap : Cap AFull) (path : Bytes)
+    : HostIO AFull (Result IOError Entry)
+    visits [FS] =
+  host_bind
+    AFull
+    (Result IOError FileMetadata)
+    (Result IOError Entry)
+    (target_metadata AFull cap path)
+    (λfound.
+      host_pure
+        AFull
+        (Result IOError Entry)
+        (match found {
+          Err cause ↦ Err IOError Entry cause;
+          Ok metadata ↦ Ok IOError Entry (entry_of metadata)
+        }))
 
 const name_too_long : IOError = IOError.Other 36
 
@@ -1607,110 +1392,6 @@ fn no_new_name (spot : Spot) : Option IOError =
   }
 ```
 
-The host refuses an absolute path and one with a `..`, even if it leads to a place
-inside. For the text of a symbolic link, and for `-L`, that is not enough. There
-`Capability.Filesystem.Path.Resolve` takes the names one by one and gives the place
-without links.
-
-```ken
-data Sight = Seen Entry | Nothing | Hidden
-
-proc look (cap : Cap AFull) (working : Bytes) (path : Bytes) : HostIO AFull Sight visits [FS] =
-  host_bind
-    AFull
-    (Result IOError Entry)
-    Sight
-    (follow cap path)
-    (λfound.
-      match found {
-        Ok entry ↦ host_pure AFull Sight (Seen entry);
-        Err cause ↦
-          match is_denied cause {
-            False ↦ host_pure AFull Sight Nothing;
-            True ↦ look_inside cap working path
-          }
-      })
-
--- The same by way of the resolver.
-proc look_inside
-      (cap : Cap AFull) (working : Bytes) (path : Bytes)
-    : HostIO AFull Sight
-    visits [FS] =
-  host_bind
-    AFull
-    Way
-    Sight
-    (way_inside cap working path)
-    (λway.
-      match way {
-        OutOfSight ↦ host_pure AFull Sight Hidden;
-        NoFile _ ↦ host_pure AFull Sight Nothing;
-        Path inside ↦
-          host_bind
-            AFull
-            (Result IOError Entry)
-            Sight
-            (examine cap (Given inside))
-            (λthere.
-              host_pure
-                AFull
-                Sight
-                (match there {
-                  Ok entry ↦ Seen entry;
-                  Err unseen ↦
-                    match is_errno 2 unseen {
-                      True ↦ Nothing;
-                      False ↦ Hidden
-                    }
-                }))
-      })
-
--- The path from the working directory without links, for a file below it. The working
--- directory itself has the path `.`.
-data Way = Path Bytes | NoFile IOError | OutOfSight
-
-proc way_inside
-      (cap : Cap AFull) (working : Bytes) (path : Bytes)
-    : HostIO AFull Way
-    visits [FS] =
-  host_bind
-    AFull
-    Answer
-    Way
-    (resolve AFull (job_in AFull cap LastMayMiss working) Follow path)
-    (λanswer.
-      host_pure
-        AFull
-        Way
-        (match answer {
-          Fails cause ↦ NoFile cause;
-          CannotTell ↦ OutOfSight;
-          Resolved place _ ↦
-            way_between
-              (reverse Name (travel (Nil Name) (steps_of working)))
-              (reverse Name place)
-        }))
-
--- What the names of a place are after those of the working directory.
-fn way_between (working : List Name) (place : List Name) : Way =
-  match working {
-    Nil ↦
-      match place {
-        Nil ↦ Path b".";
-        Cons _ _ ↦ Path (path_render (MkPath False (segments_of place)))
-      };
-    Cons first rest ↦
-      match place {
-        Nil ↦ NoFile IOError.IsDirectory;
-        Cons name more ↦
-          match same_name first name {
-            True ↦ way_between rest more;
-            False ↦ OutOfSight
-          }
-      }
-  }
-```
-
 ### Names
 
 The name of a link in a directory is the last name of TARGET. The directory loses
@@ -1721,20 +1402,7 @@ says `'d/f' => 'f'`, and `ln -v f` says `'./f' => 'f'`.
 fn spelled (spot : Spot) : Bytes =
   match spot {
     Given path ↦ path;
-    Within directory name ↦ around (without_final_slashes directory) b"/" name
-  }
-
-fn without_final_slashes (path : Bytes) : Bytes =
-  list_to_bytes (reverse UInt8 (skip_slashes (reverse UInt8 (bytes_to_list path))))
-
-fn skip_slashes (octets : List UInt8) : List UInt8 =
-  match octets {
-    Nil ↦ Nil UInt8;
-    Cons first rest ↦
-      match first {
-        47 ↦ skip_slashes rest;
-        _ ↦ octets
-      }
+    Within directory name ↦ name_below directory name
   }
 
 -- The last name, or nothing for a path of slashes only.
@@ -1744,26 +1412,12 @@ fn own_name (path : Bytes) : Bytes =
     _ ↦ base_name path
   }
 
-fn is_dots (path : Bytes) : Bool =
+fn names_a_directory (path : Bytes) : Bool =
   match base_name path {
+    b"/" ↦ True;
     b"." ↦ True;
     b".." ↦ True;
     _ ↦ False
-  }
-
--- `d/.` for `d/..`, and every other path as it is.
-fn dot_for_dots (path : Bytes) : Bytes =
-  match base_name path {
-    b".." ↦
-      list_to_bytes
-        (reverse UInt8 (without_first (skip_slashes (reverse UInt8 (bytes_to_list path)))));
-    _ ↦ path
-  }
-
-fn without_first (octets : List UInt8) : List UInt8 =
-  match octets {
-    Nil ↦ Nil UInt8;
-    Cons _ rest ↦ rest
   }
 ```
 
@@ -1835,13 +1489,6 @@ fn is_errno (number : Int) (cause : IOError) : Bool =
   match io_error_errno cause {
     None ↦ False;
     Some errno ↦ eq_int errno number
-  }
-
--- Ken's own refusals have no number: the path leaves the working directory.
-fn is_denied (cause : IOError) : Bool =
-  match io_error_errno cause {
-    None ↦ True;
-    Some _ ↦ False
   }
 
 fn cannot_access (path : Bytes) (cause : IOError) : Bytes =
@@ -2015,34 +1662,6 @@ Two more names can change after the tool has looked:
 
 Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 
-- **Only paths under the working directory.** An absolute path and a path through
-  `..` fail with `Capability denied`, and so does a path that a link leads outside.
-  This holds for LINK, DIRECTORY and the TARGET of a hard link. **The TARGET of a
-  symbolic link is only a text and may lead anywhere.**
-- **A LINK that is itself a link and leads outside** is refused, with `-f` too. It
-  may lead to a directory, and then GNU makes the new link in there. With `-n` or
-  `-T` such a link is replaced.
-- **`-sf` over a file, with a TARGET that leads outside,** is refused, and the file
-  stays:
-
-      ln: cannot replace 'g': '../x' leads outside and may be the same file
-
-  From outside, a link could lead back to `g`. Then `g` would be replaced by a link
-  to itself, and its contents would be gone. GNU looks there and refuses only in
-  that case. An old link is replaced all the same, and so is a file if TARGET, seen
-  from the directory of the new link, leads to a place inside.
-- **`-sf` with a TARGET that leads out of the working directory and is the old entry
-  itself as seen from the directory of the new link,** as in `ln -sf ../d/x d`. The
-  file stays, with GNU's `are the same file`. From the working directory GNU finds no
-  such file, and replaces this one by a link that leads to itself.
-
-  **For a TARGET that stays inside, the tool does the same as GNU, and the file is
-  lost.** With a file `d/x`, `ln -sf x d` puts a link to itself in its place, and its
-  contents are gone. There is no message, and the exit code is 0.
-- **`-sf` with an absolute TARGET, or one through `..`, whose directory is given by
-  a link,** as in `ln -sf "$PWD/ld/x" d/x` where `ld` leads to `d`. The file stays,
-  with GNU's `are the same file`. If the file has a second name, GNU replaces this
-  one by a link that leads to itself or to nothing.
 - **Options.** `-b`, `-d`, `-F`, `-i`, `-r`, `-S`, `--backup`, `--directory`,
   `--interactive`, `--relative` and `--suffix` are refused by name, before anything
   is made.
@@ -2065,5 +1684,5 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   links of a run would go into one directory, whatever takes its name.
 - **A `let` that holds an action runs it.** In a `proc`, `let x : HostIO … = fail …`
   is not a name for an action to run later.
-- **Copied code.** The option loop follows `examples/mv`, and `follow` follows
-  `examples/chmod`. No catalog package holds either.
+- **Copied code.** The option loop follows `examples/mv`. No catalog package holds
+  one.

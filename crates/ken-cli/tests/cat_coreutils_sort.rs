@@ -111,7 +111,8 @@ struct Row {
     stdout: Out,
     output: Vec<u8>,
     errors: Vec<u8>,
-    /// `file NAME TEXT` for each file that is new or has another text now.
+    /// `file NAME TEXT` for each file that is new or has another text now, and `pipe NAME TEXT`
+    /// for a named pipe.
     changes: Vec<String>,
     exit: i32,
     /// Where to write how much memory the row takes, if that is measured.
@@ -243,7 +244,7 @@ fn gnu_rows() -> Vec<Row> {
             "out|" => row.output.extend(unescaped(text)),
             "!" => row.errors.extend([&unescaped(text)[..], b"\n"].concat()),
             "!|" => row.errors.extend(unescaped(text)),
-            "file" => row.changes.push(line.to_owned()),
+            "file" | "pipe" => row.changes.push(line.to_owned()),
             "exit" => row.exit = text.parse().unwrap(),
             other => panic!("mark {other}"),
         }
@@ -262,7 +263,7 @@ struct Place {
     modes: Vec<(PathBuf, u32)>,
     faults: Vec<(String, i32)>,
     /// The named pipes, open at both ends, so that nothing waits when it opens one.
-    pipes: Vec<File>,
+    pipes: Vec<(Vec<u8>, File)>,
 }
 
 impl Place {
@@ -303,12 +304,12 @@ impl Place {
                 symlink(OsStr::from_bytes(&unescaped(text)), path(name)).unwrap()
             }
             ["mkfifo", name] => {
-                let path = path(name);
+                let (file, path) = (name, path(name));
                 let name = std::ffi::CString::new(path.clone().into_os_string().into_vec());
                 // SAFETY: `name` is a string that ends in a zero octet.
                 assert_eq!(unsafe { libc::mkfifo(name.unwrap().as_ptr(), 0o600) }, 0);
                 let both = File::options().read(true).write(true).open(path);
-                self.pipes.push(both.unwrap());
+                self.pipes.push((unescaped(file), both.unwrap()));
             }
             ["chmod", mode, name] => {
                 let mode = u32::from_str_radix(mode, 8).unwrap();
@@ -374,6 +375,7 @@ fn changed(before: &Entries, changes: &[String]) -> Entries {
     for line in changes {
         match line.split(' ').collect::<Vec<_>>()[..] {
             ["file", name, text] => after.insert(unescaped(name), ('f', unescaped(text))),
+            ["pipe", name, text] => after.insert(unescaped(name), ('p', unescaped(text))),
             _ => panic!("change: {line}"),
         };
     }
@@ -577,11 +579,10 @@ fn check_part(name: &str, group: &str, part: usize, parts: usize) {
 
 /// What a pipe holds now. A child of another test may still have its other end, so there may
 /// be no end to wait for.
-fn waiting_text(pipe: std::io::PipeReader) -> Vec<u8> {
+fn waiting_text(mut pipe: impl Read + AsRawFd) -> Vec<u8> {
     // SAFETY: the descriptor is open.
     unsafe { libc::fcntl(pipe.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) };
     let mut text = vec![0; 65536];
-    let mut pipe = pipe;
     let length = pipe.read(&mut text).unwrap_or(0);
     text.truncate(length);
     text
@@ -652,7 +653,10 @@ fn run(program: &mut Option<Program>, row: &Row) -> Seen {
     let exit = wait_for(child, limit);
     // So that the folder can be read and removed.
     place.swap_modes();
-    let after = place.entries();
+    let mut after = place.entries();
+    for (name, pipe) in std::mem::take(&mut place.pipes) {
+        after.insert(name, ('p', waiting_text(pipe)));
+    }
     assert_eq!(place.beside(), 2, "{row:?} made an entry outside");
     let read = |name: &str| std::fs::read(at(name)).unwrap_or_default();
     Seen {
@@ -1197,34 +1201,6 @@ fn each_divergence_is_as_stated() {
             .prints("b\n_\nc\n_\n")
             .warns("text ordering performed using simple byte comparison")
             .warns("obsolescent key '+0 -99999999999999999999' used; consider '-k 1,99999999999999999999' instead"),
-        // GNU goes where these paths lead.
-        row("/dev/null").fails("cannot read: /dev/null: Capability denied"),
-        row("dir/../f").fails("cannot read: dir/../f: Capability denied"),
-        row("-c dir/../f").fails("open failed: dir/../f: Capability denied"),
-        row("-R --random-source=/dev/urandom f")
-            .fails("open failed: /dev/urandom: Capability denied"),
-        row("--files0-from=/dev/stdin").fails("open failed: /dev/stdin: Capability denied"),
-        row("-o dir/../O f").fails("open failed: dir/../O: Capability denied"),
-        row("out")
-            .given("link out ../else/x")
-            .fails("cannot read: out: Capability denied"),
-        row("-o out f")
-            .given("link out ../else/x")
-            .fails("open failed: out: Capability denied"),
-        // GNU reads it. Both wait until its other end is open.
-        row("p")
-            .given("mkfifo p")
-            .fails("read failed: p: Illegal seek"),
-        row("--files0-from=p")
-            .given("mkfifo p")
-            .fails("cannot read file names from 'p'"),
-        row("-R --random-source=p f")
-            .given("mkfifo p")
-            .fails("'p': read error: Illegal seek"),
-        // GNU writes to it.
-        row("-o p f")
-            .given("mkfifo p")
-            .fails("p: error truncating: Invalid argument"),
         // GNU has emptied `f` by then.
         row("-m -o f f dir").fails("read failed: dir: Is a directory"),
         // GNU gives the limit of open files in a second line, and has the same words for

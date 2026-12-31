@@ -4,7 +4,7 @@
 each FILE, as GNU `tee` 9.7 does with `LC_ALL=C`. Each piece of input is
 written to every output before the next is read, so the tool works in the
 middle of a live pipeline. An output that fails is reported, and the others
-go on. Run it from the filesystem grant root:
+go on. A FILE is looked for from the directory where the tool starts:
 
 ```sh
 ken run examples/tee/tee.ken.md -- [-a] [-p] [FILE]...
@@ -24,16 +24,16 @@ ken run examples/tee/tee.ken.md -- [-a] [-p] [FILE]...
 
 ## The entry point
 
-The program declares `program capabilities FS AFull FollowWithinScope`, because
-it creates and writes files under the working directory, also through a symbolic
-link that stays there. `RootExecution Allow` lets root run it. It uses the
-interpreter and makes no native parity claim.
+The program declares `program capabilities FS AFull "/" FollowWithinScope`: it
+creates and writes files wherever its user may, and follows symbolic links.
+`RootExecution Allow` lets root run it. It uses the interpreter and makes no
+native parity claim.
 
 `main` reads all the options before it opens a file. Then every FILE is
 opened, in order, before the first read.
 
 ```ken
-program capabilities FS AFull FollowWithinScope, RootExecution Allow
+program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -56,7 +56,7 @@ import Capability.System.IO
     loop_doublings,
     readStdinChunk,
     repeat_turns,
-    writeBytesAt)
+    writeNextBytes)
 
 import Capability.System.Resource
   (ResourceBracketResult,
@@ -191,14 +191,14 @@ fn is_byte (code : Int) (octet : UInt8) : Bool = eq_int (uint8_to_int octet) cod
 ## Outputs
 
 An `Output` is a number, a name for messages and a writer. The writer takes
-the offset of a chunk in the input and the chunk. Standard output is number
+a chunk of the input. Standard output is number
 0 and comes first, as in GNU. The three writers are:
 
 - `write_stdout` writes the chunk to standard output. The host delivers it at
   once, so a reader downstream need not wait for the end of the line.
-- `write_replaced` writes at the chunk's offset in an open file. Each output
-  has its own open file, so a FILE named twice gets the input once, written
-  twice in the same place.
+- `write_replaced` writes at the position of an open file, so FILE may also be a
+  pipe or a terminal, as in `tee /dev/stderr`. Each output has its own open file,
+  so a FILE named twice gets the input once, written twice in the same place.
 - `write_appended` appends to the file by name. The host opens the file for
   appending each time, so octets that another program adds meanwhile are
   kept, and a FILE named twice gets every chunk twice.
@@ -206,7 +206,7 @@ the offset of a chunk in the input and the chunk. Standard output is number
 ```ken
 data Written = Kept | Lost Bytes | ReaderGone
 
-data Output = MkOutput Int Bytes (Int → Bytes → HostIO AFull Written)
+data Output = MkOutput Int Bytes (Bytes → HostIO AFull Written)
 
 proc write_stdout (chunk : Bytes) : HostIO AFull Written visits [Console] =
   host_bind
@@ -241,17 +241,14 @@ fn stdout_failure (cause : IOError) : Written =
   }
 
 proc write_replaced
-      (buffer : BufferHandle)
-      (file : Resource ResourceKind.FsHandle)
-      (offset : Int)
-      (chunk : Bytes)
+      (buffer : BufferHandle) (file : Resource ResourceKind.FsHandle) (chunk : Bytes)
     : HostIO AFull Written
     visits [FS] =
   host_bind
     AFull
     (Result ResourceError Unit)
     Written
-    (writeBytesAt AFull file offset buffer chunk)
+    (writeNextBytes AFull file buffer chunk)
     (λwritten.
       host_pure
         AFull
@@ -323,7 +320,7 @@ proc open_appended
                 rest
                 (Cons
                   Output
-                  (MkOutput (1 : Int) name (λ_ chunk. write_appended cap name chunk))
+                  (MkOutput (1 : Int) name (λchunk. write_appended cap name chunk))
                   opened)
                 code;
             ReaderGone ↦ open_appended cap pipe rest opened failed;
@@ -503,86 +500,75 @@ The loop makes at most 2^54 reads. Past that the run would end with
 processor time, so the bound is over 50 million years away.
 
 ```ken
--- The offset of the next chunk, and how the outputs stand.
-data Copying = MkCopying Int Progress
-
 proc copy_input
       (pipe : Bool) (opened : List Output) (code : ExitCode)
     : HostIO AFull Progress
     visits [FS, Console] =
   host_bind
     AFull
-    (Turn Copying Progress)
+    (Turn Progress Progress)
     Progress
     (repeat_turns
       AFull
-      Copying
+      Progress
       Progress
       (copy_chunk pipe)
       loop_doublings
-      (MkCopying
-        (0 : Int)
-        (MkProgress
-          (Cons
-            Output
-            (MkOutput (0 : Int) (t "standard output") (λ_ chunk. write_stdout chunk))
-            (reverse Output opened))
-          code)))
+      (MkProgress
+        (Cons
+          Output
+          (MkOutput (0 : Int) (t "standard output") (λchunk. write_stdout chunk))
+          (reverse Output opened))
+        code))
     (λturn.
       match turn {
         Done progress ↦ host_pure AFull Progress progress;
-        Again (MkCopying _ (MkProgress outputs _)) ↦ read_failed outputs file_too_large
+        Again (MkProgress outputs _) ↦ read_failed outputs file_too_large
       })
 
 proc copy_chunk
-      (pipe : Bool) (copying : Copying)
-    : HostIO AFull (Turn Copying Progress)
+      (pipe : Bool) (progress : Progress)
+    : HostIO AFull (Turn Progress Progress)
     visits [FS, Console] =
-  match copying {
-    MkCopying offset progress ↦
-      match progress {
-        MkProgress outputs code ↦
-          match outputs {
-            Nil ↦ stop (host_pure AFull Progress progress);
-            Cons _ _ ↦
-              host_bind
-                AFull
-                InputChunk
-                (Turn Copying Progress)
-                (readStdinChunk AFull)
-                (λchunk.
-                  match chunk {
-                    InputFailed e ↦ stop (read_failed outputs (resource_reason e));
-                    InputEnd ↦ stop (host_pure AFull Progress progress);
-                    InputOctets octets ↦
-                      host_bind
+  match progress {
+    MkProgress outputs code ↦
+      match outputs {
+        Nil ↦ stop (host_pure AFull Progress progress);
+        Cons _ _ ↦
+          host_bind
+            AFull
+            InputChunk
+            (Turn Progress Progress)
+            (readStdinChunk AFull)
+            (λchunk.
+              match chunk {
+                InputFailed e ↦ stop (read_failed outputs (resource_reason e));
+                InputEnd ↦ stop (host_pure AFull Progress progress);
+                InputOctets octets ↦
+                  host_bind
+                    AFull
+                    Progress
+                    (Turn Progress Progress)
+                    (write_each pipe octets outputs code)
+                    (λwritten.
+                      host_pure
                         AFull
-                        Progress
-                        (Turn Copying Progress)
-                        (write_each pipe offset octets outputs code)
-                        (λwritten.
-                          host_pure
-                            AFull
-                            (Turn Copying Progress)
-                            (Again
-                              Copying
-                              Progress
-                              (MkCopying (add_int offset (bytes_length octets)) written)))
-                  })
-          }
+                        (Turn Progress Progress)
+                        (Again Progress Progress written))
+              })
       }
   }
 
 proc stop
       (ending : HostIO AFull Progress)
-    : HostIO AFull (Turn Copying Progress)
+    : HostIO AFull (Turn Progress Progress)
     visits [FS, Console] =
   host_bind
     AFull
     Progress
-    (Turn Copying Progress)
+    (Turn Progress Progress)
     ending
-    (λprogress. host_pure AFull (Turn Copying Progress) (Done Copying Progress progress))
+    (λprogress. host_pure AFull (Turn Progress Progress) (Done Progress Progress progress))
 
 proc read_failed
       (outputs : List Output) (why : Bytes)
@@ -604,7 +590,7 @@ list of outputs ends the copy.
 
 ```ken
 proc write_each
-      (pipe : Bool) (offset : Int) (chunk : Bytes) (outputs : List Output) (code : ExitCode)
+      (pipe : Bool) (chunk : Bytes) (outputs : List Output) (code : ExitCode)
     : HostIO AFull Progress
     visits [FS, Console] =
   match outputs {
@@ -616,7 +602,7 @@ proc write_each
             AFull
             Written
             Progress
-            (write_chunk offset chunk)
+            (write_chunk chunk)
             (λwritten.
               match written {
                 Kept ↦
@@ -624,13 +610,13 @@ proc write_each
                     AFull
                     Progress
                     Progress
-                    (write_each pipe offset chunk rest code)
+                    (write_each pipe chunk rest code)
                     (λothers. host_pure AFull Progress (with_output output others));
                 Lost why ↦
-                  complain Progress (about name why) (write_each pipe offset chunk rest failed);
+                  complain Progress (about name why) (write_each pipe chunk rest failed);
                 ReaderGone ↦
                   match pipe {
-                    True ↦ write_each pipe offset chunk rest code;
+                    True ↦ write_each pipe chunk rest code;
                     False ↦ host_pure AFull Progress (MkProgress (Nil Output) reader_gone)
                   }
               })
@@ -709,13 +695,9 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
 - **`POSIXLY_CORRECT`** is ignored. With it GNU ends the options at the first
   operand, so `tee f -a` replaces `f` and writes a file `-a`, where the tool adds
   to `f`.
-- **Paths outside the grant.** The host refuses an absolute path, such as
-  `/dev/null`, or one that leaves the working directory through `..` or a
-  symbolic link. The tool prints `tee: /dev/null: Capability denied`. GNU writes
-  to all of these. The refusal has no errno, so the text is Ken's own.
-- **A FILE that is a pipe** opens, but has no offsets to write at, so the
-  tool prints `Illegal seek` for it and exits 1, with and without `-a`. GNU
-  writes to it.
+- **`-a` with a FILE that is a pipe or a terminal.** The host appends only to a
+  file with offsets, so the tool prints `Illegal seek` for it and exits 1. GNU
+  writes to it. Without `-a` the tool does too.
 - **A file removed while the tool runs** is created again under `-a`, with
   the chunks from then on. GNU goes on writing to the removed file.
 - **Failed closes** are reported from the last FILE to the first. GNU goes
@@ -726,14 +708,11 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
 
 ## Authoring findings
 
-- **`writeBytesAt` is slow per octet.** It took about 70 microseconds for
-  each octet and file with the debug build, on a busy machine: copying
-  160,000 octets took 12 s more of processor time with one FILE than with
-  none, and 46 s more with four. Each call copies the chunk into the buffer
-  again, although every file gets the same octets, and then counts the
-  octets left as a `Nat`. `append_file`, which takes the octets whole, took
-  about 11 microseconds. A write that takes a filled buffer would let the
-  tool fill it once for all the files.
+- **Each FILE costs the chunk once more.** `writeNextBytes` copies it into the
+  buffer for every file, although all of them get the same octets. For 160 KiB
+  that took about 0.6 s of processor time for each FILE, with an optimized
+  build. `writeNext` takes a filled buffer, so the tool could fill it once, if
+  it also went on after a write that took only a part.
 - **`append_file` has no handle.** It opens the file by name for each chunk,
   which is why a removed file comes back. No `ResourceOpenMode` opens for
   appending, so the tool cannot hold such a file open.

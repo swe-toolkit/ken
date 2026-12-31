@@ -3672,3 +3672,110 @@ given file .cp~ old 600 60.000000000 60.000000000
 given fault rename 1
 ! cp: cannot create symbolic link 'b' to 'a': Operation not permitted
 exit 1
+== anywhere
+$ ../w/a n
+made file n aaa 640 now now
+$ d/../a n
+made file n aaa 640 now now
+$ a ../w/n
+made file n aaa 640 now now
+$ -p ../w/a ../w/e/n
+made file e/n aaa 640 90.000000001 100.123456789
+$ -v a b ../w/e
+> 'a' -> '../w/e/a'
+> 'b' -> '../w/e/b'
+made file e/a aaa 640 now now
+made file e/b bbbbb 755 now now
+$ -r d ../w/e
+made dir e/d 700 now now
+made link e/d/dang none now now
+made file e/d/hx xx 600 now now
+made link e/d/ls s now now
+made link e/d/lx x now now
+made dir e/d/s 755 now now
+made file e/d/s/y yy 644 now now
+made file e/d/x xx 600 now now
+$ -a ../w/d n
+made dir n 700 97.000000008 140.000000000
+made link n/dang none 60.000000000 60.000000000
+made file n/hx xx 600 101.000000011 110.000000000
+made link n/ls s 60.000000000 60.000000000
+made link n/lx x 60.000000000 60.000000000
+made dir n/s 755 99.000000010 140.000000000
+made file n/s/y yy 644 102.000000012 120.000000000
+made same n/x n/hx
+$ -b a ../w/b
+made file b aaa 640 now now
+made file b~ bbbbb 755 91.000000002 200.000000000
+$ a ../w/ha
+! cp: 'a' and '../w/ha' are the same file
+exit 1
+$ ../w/none n
+! cp: cannot stat '../w/none': No such file or directory
+exit 1
+$ a ../w/none/n
+! cp: cannot create regular file '../w/none/n': No such file or directory
+exit 1
+$ -L out n
+given link out ../w/a 60.000000000
+made file n aaa 640 now now
+$ -a out n
+given link out ../w/a 60.000000000
+made link n ../w/a 60.000000000 60.000000000
+$ -l out n
+given link out ../w/a 60.000000000
+made same n a
+$ -l a ../w/n
+made same n a
+$ -s ../w/a n
+made link n ../w/a now now
+$ -s d/../a n
+made link n d/../a now now
+$ -s d/../a e
+! cp: e/a: can make relative symbolic links only in current directory
+exit 1
+$ a out
+given link out ../w/b 60.000000000
+now file b aaa 755 91.000000002 now
+$ -v a out
+given link out ../w/e 60.000000000
+> 'a' -> 'out/a'
+made file e/a aaa 640 now now
+$ -rT d out
+given link out ../w/e 60.000000000
+! cp: cannot overwrite non-directory 'out' with directory 'd'
+exit 1
+$ -r out n
+given link out ../w/d 60.000000000
+made link n ../w/d now now
+$ -r out/ n
+given link out ../w/d 60.000000000
+made dir n 700 now now
+made link n/dang none now now
+made file n/hx xx 600 now now
+made link n/ls s now now
+made link n/lx x now now
+made dir n/s 755 now now
+made file n/s/y yy 644 now now
+made file n/x xx 600 now now
+$ --parents d/../a e
+made file e/a aaa 640 now now
+made dir e/d 700 now now
+$ -v --parents ../w/d/x e
+> ../w -> e/../w
+> ../w/d -> e/../w/d
+> '../w/d/x' -> 'e/../w/d/x'
+made dir w 755 now now
+made dir w/d 700 now now
+made file w/d/x xx 600 now now
+$ -v --parents out/x e
+given link out ../w/d 60.000000000
+> out -> e/out
+> 'out/x' -> 'e/out/x'
+made dir e/out 700 now now
+made file e/out/x xx 600 now now
+$ -rp --parents out/s e
+given link out ../w/d 60.000000000
+made dir e/out 700 97.000000008 140.000000000
+made dir e/out/s 755 99.000000010 140.000000000
+made file e/out/s/y yy 644 102.000000012 120.000000000

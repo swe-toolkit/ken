@@ -33,12 +33,12 @@ makes the tool remove a file or a symbolic link.
 The operands are taken in order, and one that fails does not stop the later ones.
 A refused option ends the run before anything is removed.
 
-`FollowWithinScope` lets the host follow a link on the way to a directory, as long
-as it stays below the working directory. So `rmdir l/b` removes `a/b` if `l` leads
-to `a`, as in GNU.
+The tool may remove a directory wherever its user may. `FollowWithinScope` lets
+the host follow a link on the way to it. So `rmdir l/b` removes `a/b` if `l`
+leads to `a`, as in GNU.
 
 ```ken
-program capabilities FS AFull FollowWithinScope, RootExecution Allow
+program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -326,7 +326,7 @@ it was removed. `path` is the text and `pieces` is the same text, cut.
 - **A path of 4096 octets or more** is `File name too long` for Linux, whatever it
   names. The host goes from name to name, and would find the directory and remove
   it, where GNU keeps it.
-- **An absolute path** is refused with `Capability denied`, as the host would.
+- **The root**, as in `/` and `//`, is `Device or resource busy` for Linux.
 - **A path that ends in `.` or `..`** is never handed to `remove_directory`. The
   kernel removes nothing by these names. It looks through the directory `d` in
   `d/.` or `d/..`, and says `Invalid argument` or `Directory not empty`, or why it
@@ -352,18 +352,14 @@ proc attempt
     True ↦
       match bytes_to_list path {
         Nil ↦ because IOError.NotFound;
-        Cons first _ ↦
-          match is_slash first {
-            True ↦ because IOError.CapabilityDenied;
-            False ↦
-              match pieces {
-                Nil ↦ because IOError.NotFound;
-                Cons last before ↦
-                  match ending last {
-                    Name ↦ remove cap path pieces;
-                    Dot ↦ look_through cap (directory_text before) IOError.InvalidInput;
-                    DotDot ↦ look_through cap (directory_text before) IOError.NotEmpty
-                  }
+        Cons _ _ ↦
+          match pieces {
+            Nil ↦ because (IOError.Other 16);
+            Cons last before ↦
+              match ending last {
+                Name ↦ remove cap path pieces;
+                Dot ↦ look_through cap (directory_text last before) IOError.InvalidInput;
+                DotDot ↦ look_through cap (directory_text last before) IOError.NotEmpty
               }
           }
       }
@@ -405,12 +401,23 @@ fn ending (piece : List UInt8) : Ending =
       }
   }
 
--- With a slash at the end, so that a link is followed and a file is refused. No
--- pieces are the working directory, which the host calls the empty path.
-fn directory_text (pieces : List (List UInt8)) : Bytes =
+-- With a slash at the end, so that a link is followed and a file is refused. Without
+-- pieces it is the root if a slash stands in front of the last one, and otherwise the
+-- working directory, which the host calls the empty path.
+fn directory_text (last : List UInt8) (pieces : List (List UInt8)) : Bytes =
   match pieces {
-    Nil ↦ b"";
+    Nil ↦
+      match starts_in_slash (reverse_onto UInt8 last (Nil UInt8)) {
+        True ↦ b"/";
+        False ↦ b""
+      };
     Cons _ _ ↦ bytes_concat (text_of pieces) b"/"
+  }
+
+fn starts_in_slash (octets : List UInt8) : Bool =
+  match octets {
+    Nil ↦ False;
+    Cons octet _ ↦ is_slash octet
   }
 
 proc look_through
@@ -728,13 +735,6 @@ fn is_byte (octet : UInt8) (code : Int) : Bool = eq_int (uint8_to_int octet) cod
 
 Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row.
 
-- **Only paths under the working directory.** An absolute operand, one with a `..`
-  before its last name, and one that goes through a link that leads out of the
-  directory fail with `Capability denied`. Nothing is removed. A link whose text
-  is absolute counts as one that leads out.
-- **A link to a file outside, with a slash after it.** The host does not say what
-  the link leads to, so the tool prints `Symbolic link not followed`. GNU prints
-  `Not a directory`.
 - **Long options** are refused in the words GNU has for an option that it does not
   know. This includes `--parents`, `--verbose`, `--ignore-fail-on-non-empty` and
   `--help`, and what GNU takes as a short form of them.
@@ -755,8 +755,8 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row.
   and the owner are in the metadata, but not who runs the program. The tool asks for
   a name inside, since only `Permission denied` is about the directory. Looking at
   `d/.` would do as well.
-- **The tool builds natively.** `ken native-build` took 27 s of processor time. The
+- **The tool builds natively.** `ken native-build` took 8 s of processor time. The
   program equals `ken run` in exit status and output, and in what it leaves behind,
-  for 8 command lines: `-p`, `-v`, a directory that is not empty, a missing one, a
-  file, no operand and two options it does not know. The rows of this tool's test
-  run it under `ken run` only.
+  for 11 command lines: `-p`, `-v`, a directory that is not empty, a missing one, a
+  file, no operand, two options it does not know, an absolute path, one with `..`
+  and a link. The rows of this tool's test run it under `ken run` only.

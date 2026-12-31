@@ -22,12 +22,8 @@ TEMPLATE the tool makes `tmp.XXXXXXXXXX` in the directory that `TMPDIR` names.
 | `-t` | make the entry in `TMPDIR`; TEMPLATE may not name another directory |
 | `--help`, `-V`, `--version` | print this tool's text and exit |
 
-**The entry must be under the working directory, and its path relative.** The
-host refuses every absolute path, also one that leads back inside. On most
-systems `TMPDIR` holds an absolute path or is not set, which stands for `/tmp`.
-**So a plain `mktemp` makes nothing there** and fails with `Capability denied`.
-`-p DIR` and a TEMPLATE with a relative path work. With `-u` the name is printed
-in every case.
+Without `-p` and `-t`, a TEMPLATE counts from the working directory. A plain
+`mktemp` makes its file in `TMPDIR`, or in `/tmp` if that is empty or not set.
 
 ## Contents
 
@@ -47,11 +43,12 @@ in every case.
 The options and TEMPLATE give a plan, which needs no host. The tool then looks
 for a free name and prints it.
 
-`FollowWithinScope` lets the host go through a link on the way to a name, if it
-stays in the working directory. `Entropy` gives the random octets.
+The tool may make an entry wherever its user may, and `FollowWithinScope` lets
+the host go through links on the way to a name. `Entropy` gives the random
+octets.
 
 ```ken
-program capabilities FS AFull FollowWithinScope, RootExecution Allow
+program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -897,8 +894,7 @@ A file gets the mode 0600 and a directory 0700, less the bits of the umask, from
 the first moment on. There is no time at which another user could open it.
 
 With `-u` the tool only looks whether something has the name. Nothing keeps the
-name free after that, so another program may take it. Outside the working
-directory the host does not look, and the name is printed all the same.
+name free after that, so another program may take it.
 
 ```ken
 data Attempt = Made | Taken | Refused IOError
@@ -990,7 +986,7 @@ fn when_made (made : Result FileError Unit) : Attempt =
       }
   }
 
--- Ken's own refusals have no number: the path leaves the working directory.
+-- Only a missing entry leaves its name free.
 fn when_free (found : Result FileError FileMetadata) : Attempt =
   match found {
     Ok _ ↦ Taken;
@@ -998,7 +994,7 @@ fn when_free (found : Result FileError FileMetadata) : Attempt =
       match problem {
         MkFileError _ _ cause ↦
           match io_error_errno cause {
-            None ↦ Made;
+            None ↦ Refused cause;
             Some errno ↦
               match errno {
                 2 ↦ Made;
@@ -1142,12 +1138,6 @@ proc complain (message : Bytes) : HostIO AFull ExitCode visits [Console] =
 
 Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 
-- **Only paths under the working directory.** An absolute path and a path
-  through `..` fail with `Capability denied`, also if they lead back inside, and
-  so does a path that a link leads outside. GNU makes the entry there. So the
-  tool makes nothing in `/tmp`, nor where `TMPDIR` holds an absolute path.
-- **`-u` does not look at such a path.** It prints a name there without knowing
-  whether the name is free.
 - **A pipe whose reader has gone.** GNU is ended by SIGPIPE without a word, and
   the new entry stays. `ken` ignores that signal, so the tool removes the entry,
   reports `write error: Broken pipe` and exits 1, as GNU does where SIGPIPE is

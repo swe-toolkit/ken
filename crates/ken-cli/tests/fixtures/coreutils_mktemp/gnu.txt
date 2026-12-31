@@ -913,3 +913,81 @@ given fault unlinkat 13
 ! mktemp: write error: No space left on device
 made d 700 a###
 exit 1
+== anywhere
+$ <W>/aXXX
+out <W>/a###
+made f 600 a###
+$ -d <W>/d/aXXX
+out <W>/d/a###
+made d 700 d/a###
+$ -p <W>/d aXXX
+out <W>/d/a###
+made f 600 d/a###
+$ --tmpdir=<W>/d
+out <W>/d/tmp.##########
+made f 600 d/tmp.##########
+$ d/../aXXXX
+out d/../a####
+made f 600 a####
+$ -d ../w/d/aXXXX
+out ../w/d/a####
+made d 700 d/a####
+$ out/aXXX
+given link out ../w/d
+out out/a###
+made f 600 d/a###
+$ -d -p out aXXX
+given link out ../w/d
+out out/a###
+made d 700 d/a###
+$
+env TMPDIR <W>/t
+out <W>/t/tmp.##########
+made f 600 t/tmp.##########
+$ -d
+env TMPDIR <W>/t
+out <W>/t/tmp.##########
+made d 700 t/tmp.##########
+$ -t aXXX
+env TMPDIR <W>/t
+out <W>/t/a###
+made f 600 t/a###
+$ -p t aXXX
+env TMPDIR <W>/d
+out t/a###
+made f 600 t/a###
+$
+env TMPDIR <W>/none
+! mktemp: failed to create file via template '<W>/none/tmp.XXXXXXXXXX': No such file or directory
+exit 1
+$ -q
+env TMPDIR <W>/none
+exit 1
+$ <W>/none/aXXX
+! mktemp: failed to create file via template '<W>/none/aXXX': No such file or directory
+exit 1
+$ -p ../none aXXX
+! mktemp: failed to create file via template '../none/aXXX': No such file or directory
+exit 1
+$ -p <W>/f aXXX
+! mktemp: failed to create file via template '<W>/f/aXXX': Not a directory
+exit 1
+$ -p t <W>/aXXX
+! mktemp: invalid template, '<W>/aXXX'; with --tmpdir, it may not be absolute
+exit 1
+$ -q <W>/none/aXXX
+exit 1
+$ -u
+env TMPDIR <W>/t
+out <W>/t/tmp.##########
+$ -u
+unset TMPDIR
+out /tmp/tmp.##########
+$ -u
+env TMPDIR ""
+out /tmp/tmp.##########
+$ -u d/../aXXX
+out d/../a###
+$ -u out/aXXX
+given link out ../w/d
+out out/a###

@@ -49,12 +49,12 @@ import Capability.Filesystem.TreeWalk
     TakeAsEntry,
     Walked,
     Unfinished,
-    begins_with_slash,
     entry_metadata,
     file_error_cause,
     is_link,
     is_same_file,
     names_what_is_there,
+    one_last_slash,
     target_metadata,
     walk_tree)
 
@@ -142,7 +142,7 @@ pub proc change_owners
   match tool {
     MkTool name help first_operand ↦
       match input {
-        MkProcessInput argv environment folder ↦
+        MkProcessInput argv environment _ ↦
           match read_up_to_ending Choice Settings name
             (long_names help)
             no_letter_takes
@@ -167,7 +167,6 @@ pub proc change_owners
                             cap
                             name
                             first_operand
-                            (is_root folder)
                             switches
                             from
                             reference
@@ -182,12 +181,6 @@ pub proc change_owners
 -- What stays the same for all operands: the name of the tool, the switches, whether links are
 -- followed for the change, the owner of `--from`, and the new one.
 data Job = MkJob Bytes Switches Bool NewOwner NewOwner
-
-fn is_root (folder : Bytes) : Bool =
-  match folder {
-    b"/" ↦ True;
-    _ ↦ False
-  }
 
 -- What all these owners ask for together. Of two users or two groups the later one counts.
 proc with_from
@@ -254,7 +247,6 @@ proc with_operands
       (cap : Cap a)
       (name : Bytes)
       (first_operand : FirstOperand)
-      (in_root : Bool)
       (switches : Switches)
       (from : NewOwner)
       (reference : Option Bytes)
@@ -266,8 +258,7 @@ proc with_operands
     None ↦ finish_early a name (Refusal b"-R --dereference requires either -H or -L");
     Some followed ↦
       let on_files : List Bytes → NewOwner → Report → HostIO a ExitCode =
-        λfiles owner now.
-          change_files a cap (MkJob name switches followed from owner) in_root files now
+        λfiles owner now. change_files a cap (MkJob name switches followed from owner) files now
       in
         match operands {
           Nil ↦ finish_early a name (misuse name b"missing operand");
@@ -534,33 +525,27 @@ fn after_choice
 
 ### The operands
 
-**`--preserve-root` matters only in one place.** A program has no right outside
-its working directory, so the host refuses `/` as an operand. But if the working
-directory is `/`, then `.` is the root, and so is a link that leads to it. The
-tool compares each folder with that one before it goes in.
+**With `--preserve-root` and `-R` the root is kept,** also under another name,
+such as `//` or a link that leads to it. The tool compares each folder with `/`,
+by device and inode, before it goes in.
 
 ```ken
 proc change_files
-      (a : Auth)
-      (cap : Cap a)
-      (job : Job)
-      (in_root : Bool)
-      (files : List Bytes)
-      (report : Report)
+      (a : Auth) (cap : Cap a) (job : Job) (files : List Bytes) (report : Report)
     : HostIO a ExitCode
     visits [FS, System, Console] =
   match job {
     MkJob name switches _ _ _ ↦
       match switches {
         MkSwitches walk _ _ _ _ keep_root ↦
-          match bool_and walk (bool_and keep_root in_root) {
+          match bool_and walk keep_root {
             False ↦ change_and_finish a cap job (enters walk) files report;
             True ↦
               host_bind
                 a
                 (Result IOError FileMetadata)
                 ExitCode
-                (entry_metadata a cap b".")
+                (entry_metadata a cap b"/")
                 (λfound.
                   match found {
                     Err cause ↦
@@ -662,26 +647,6 @@ fn walk_follows (switches : Switches) : Follows =
         False ↦ NoLinks
       }
   }
-
--- Slashes at the end of an operand become one, as in GNU's messages.
-fn one_last_slash (name : Bytes) : Bytes =
-  let backwards : List UInt8 =
-    reverse UInt8 (bytes_to_list name)
-  in
-    match begins_with_slash backwards {
-      False ↦ name;
-      True ↦ bytes_concat (list_to_bytes (reverse UInt8 (without_slashes backwards))) b"/"
-    }
-
-fn without_slashes (octets : List UInt8) : List UInt8 =
-  match octets {
-    Nil ↦ octets;
-    Cons octet rest ↦
-      match eq_int (uint8_to_int octet) 47 {
-        True ↦ without_slashes rest;
-        False ↦ octets
-      }
-  }
 ```
 
 ### An entry
@@ -757,12 +722,18 @@ proc on_meeting
             (bytes_join
               (Cons Bytes b"it is dangerous to operate recursively on "
               (Cons Bytes (shell_escape_always_bytes name)
-              (Cons Bytes b" (same as '/')\n"
+              (Cons Bytes (same_as_root name)
               (Cons Bytes tool
               (Cons Bytes b": use --no-preserve-root to override this failsafe"
               (Nil Bytes)))))))
             report
       }
+  }
+
+fn same_as_root (name : Bytes) : Bytes =
+  match name {
+    b"/" ↦ b"\n";
+    _ ↦ b" (same as '/')\n"
   }
 
 -- `.` is the operand after its contents. If the walk went in through a link that is itself to

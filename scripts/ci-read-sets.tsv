@@ -62,6 +62,7 @@ crates/ken-cli/tests/cat_ken_fmt.rs	catalog/	ken-cli::cat_ken_fmt
 crates/ken-cli/tests/cat_ken_fmt.rs	examples/rosetta/	ken-cli::cat_ken_fmt
 crates/ken-cli/tests/cat_kv_service_memory.rs	catalog/packages/	ken-cli::cat_kv_service_memory
 crates/ken-cli/tests/cat_kv_service_memory.rs	examples/kv_service/kv_service.ken	ken-cli::cat_kv_service_memory
+crates/ken-cli/tests/cat_kv_service_memory.rs	examples/kv_service/native_profile.json	ken-cli::cat_kv_service_memory
 crates/ken-cli/tests/cat_linux_abi_exit_datagram_probe.rs	catalog/packages/	ken-cli::cat_linux_abi_exit_datagram_probe
 crates/ken-cli/tests/cat_linux_abi_exit_datagram_probe.rs	examples/datagram_probe/datagram_probe.ken	ken-cli::cat_linux_abi_exit_datagram_probe
 crates/ken-cli/tests/cat_linux_abi_exit_datagram_probe_trace.rs	catalog/packages/	ken-cli::cat_linux_abi_exit_datagram_probe_trace

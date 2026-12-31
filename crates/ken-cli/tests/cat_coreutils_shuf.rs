@@ -14,7 +14,7 @@
 #![cfg(target_os = "linux")]
 
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
@@ -302,14 +302,15 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
     let mut longest = Duration::ZERO;
     for row in rows {
         let begun = Instant::now();
-        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let outer = tempfile::tempdir_in("/tmp").unwrap();
+        let dir = tempfile::tempdir_in(outer.path()).unwrap();
         let out = tempfile::tempdir_in("/tmp").unwrap();
         fill(dir.path());
         // Opening a named pipe waits for its other end, in GNU too. This is
         // both ends, and it does not wait.
         let mut both_ends = File::options();
         both_ends.read(true).write(true);
-        let _pipe = both_ends.open(dir.path().join("pipe")).unwrap();
+        let mut pipe = both_ends.open(dir.path().join("pipe")).unwrap();
         std::fs::write(out.path().join("stdin"), row.input).unwrap();
         // The child writes through its copy of this process's standard
         // streams. Holding both locks across the fork, with nothing buffered,
@@ -360,7 +361,10 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
             wrong.push(format!("stdout {difference}"));
         }
         if let Some((name, expected)) = &row.file {
-            let seen = std::fs::read(dir.path().join(name)).ok();
+            let seen = match *name {
+                "pipe" => Some(held_by(&mut pipe)),
+                _ => std::fs::read(dir.path().join(name)).ok(),
+            };
             match (&seen, expected) {
                 (None, None) => {}
                 (Some(seen), Some(expected)) => {
@@ -379,6 +383,14 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
         started.elapsed()
     );
     failures
+}
+
+/// What the pipe holds. The octet more means that the read waits for nothing.
+fn held_by(pipe: &mut File) -> Vec<u8> {
+    pipe.write_all(b".").unwrap();
+    let mut text = [0; 4096];
+    let length = pipe.read(&mut text).unwrap();
+    text[..length - 1].to_vec()
 }
 
 /// The child's exit code, or None if it was killed, by this watchdog or
@@ -662,6 +674,8 @@ fn output_files_and_failed_writes_match_gnu() {
         of("-n 0 -o none/x no").reports("none/x: No such file or directory"),
         of("-r -o none/x e").reports("none/x: No such file or directory"),
         of("-o d f").reports("d: Is a directory"),
+        of("-o . f").reports(".: Is a directory"),
+        of("-o pipe f").writes("pipe", lines(b"a\nb\nc\n")),
         of("-o d/ f").reports("d/: Is a directory"),
         of("-o f/x g").reports("f/x: Not a directory"),
         of("-o ro f").reports("ro: Permission denied"),
@@ -679,8 +693,7 @@ fn output_files_and_failed_writes_match_gnu() {
 }
 
 /// Promise class: transition sentinel for the divergences in the tool's text.
-/// Each row says what GNU does. A row retires when the tool gains the option or
-/// the host follows such a path.
+/// Each row says what GNU does. A row retires when the tool gains the option.
 #[test]
 fn each_divergence_is_as_stated() {
     let of = |args: &str| row(&words(args), b"");
@@ -689,15 +702,7 @@ fn each_divergence_is_as_stated() {
         of("--echo a").misuses("unrecognized option '--echo'"),
         of("--random-source=f f").misuses("unrecognized option '--random-source=f'"),
         of("--help").misuses("unrecognized option '--help'"),
-        // GNU follows them.
-        of("/dev/null").reports("/dev/null: Capability denied"),
-        of("../x").reports("../x: Capability denied"),
-        of("link").reports("link: Capability denied"),
-        of("-o link f").reports("link: Capability denied"),
-        // GNU writes to a named pipe.
-        of("-o pipe f").reports("write error: Illegal seek"),
-        // GNU prints `Is a directory` for both, and makes nothing either.
-        of("-o . f").reports(".: Invalid argument"),
+        // GNU prints `Is a directory`, and makes nothing either.
         of("-o new/ f")
             .reports("new/: No such file or directory")
             .leaves_out("new"),
@@ -713,7 +718,8 @@ fn ken_run(
     redirection: &str,
     library: Option<PathBuf>,
 ) -> (Option<i32>, String, String) {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let outer = tempfile::tempdir_in("/tmp").unwrap();
+    let dir = tempfile::tempdir_in(outer.path()).unwrap();
     fill(dir.path());
     let out = tempfile::tempdir_in("/tmp").unwrap();
     let output = |name: &str| File::create(out.path().join(name)).unwrap();

@@ -1016,17 +1016,12 @@ pub fn run_row(
         refuse(call, *number)?;
     }
     stated_owners::start(&kept.join("stated"), &kept.join("owners"));
-    // The library then says that this is the root.
-    let folder = match place.stated.iter().any(|line| line == "root") {
-        true => b"/",
-        false => place.inner.as_os_str().as_bytes(),
-    };
     let seen = ken_cli::run_elaborated_program_effect_observation(
         env,
         results,
         &row.args,
         &environment,
-        folder,
+        place.inner.as_os_str().as_bytes(),
         &mut ken_interp::PosixHost::new(),
     )
     .map_err(|error| format!("run error: {error:?}"))?;

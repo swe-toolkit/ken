@@ -1459,3 +1459,117 @@ given fault renameat 16
 ! ln: failed to create symbolic link 'd/f': Device or resource busy
 ~ d/g g
 exit 1
+== anywhere
+$ <W>/f n
+= n f
+$ e/../f n
+= n f
+$ ../w/f n
+= n f
+$ ../x n
+! ln: failed to access '../x': No such file or directory
+exit 1
+$ f <W>/n
+= n f
+$ f ../w/n
+= n f
+$ -s f <W>/n
+~ n f
+$ -sf f <W>/g
+~ g f
+$ -v -t <W>/d f g
+out '<W>/d/f' => 'f'
+out '<W>/d/g' => 'g'
+= d/f f
+= d/g g
+$ -v f g <W>/e
+out '<W>/e/f' => 'f'
+out '<W>/e/g' => 'g'
+= e/f f
+= e/g g
+$ -v f d/../e/..
+! ln: failed to create hard link 'd/../e/../f': File exists
+exit 1
+$ -v <W>/d/x
+out './x' => '<W>/d/x'
+= x d/x
+$ -L <W>/lf n
+= n f
+$ f <W>
+! ln: failed to create hard link '<W>/f': File exists
+exit 1
+$ f out
+given ln -s ../else out
+= ../else/f f
+$ f out
+given ln -s ../else/nosuch out
+! ln: failed to create hard link 'out': File exists
+exit 1
+$ -sf f out
+given ln -s ../else/nosuch out
+~ out f
+$ -sfn f out
+given ln -s ../else out
+~ out f
+$ -s f out/../w/e
+given ln -s ../else out
+~ e/f f
+$ -L out n
+given ln -s ../else/nosuch out
+! ln: failed to access 'out': No such file or directory
+exit 1
+$ -L out n
+given ln -s ../w/f out
+= n f
+$ -Lf out g
+given ln -s <W>/f out
+= g f
+$ -s <W>/nosuch n
+~ n <W>/nosuch
+$ -s <W>/f <W>/d
+~ d/f <W>/f
+$ -sf <W>/nosuch g
+~ g <W>/nosuch
+$ -sf ../x g
+~ g ../x
+$ -sf ../w/f g
+~ g ../w/f
+$ -sf ../d/x d
+given ln d/x h
+~ d/x ../d/x
+$ -sf ../d/x d
+~ d/x ../d/x
+$ -sf ../d/x ld
+given ln d/x h
+~ d/x ../d/x
+$ -sf ../y d/sub/x
+given mkdir d/sub
+given ln d/x d/sub/x
+given ln -s sub/x d/y
+~ d/sub/x ../y
+$ -sf <W>/ld/x d/x
+given ln d/x h
+~ d/x <W>/ld/x
+$ -sf <W>/ld/x d/x
+! ln: '<W>/ld/x' and 'd/x' are the same file
+exit 1
+$ -sf ../w/ld/x d
+given ln d/x h
+~ d/x ../w/ld/x
+$ -sf <W>/ld/x ld
+given ln d/x h
+~ d/x <W>/ld/x
+$ -sf ../w/ld/x ld
+given ln d/x h
+~ d/x ../w/ld/x
+$ -sfn ../x ld
+~ ld ../x
+$ -sfn <W>/e ld
+~ ld <W>/e
+$ -f <W>/f f
+! ln: '<W>/f' and 'f' are the same file
+exit 1
+$ -f <W>/f h
+given ln f h
+$ -f ../w/h f
+given ln f h

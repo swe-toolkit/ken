@@ -3570,3 +3570,67 @@ $ ro_d --backup=simple --preserve-timestamps d/hx d/dang p -v -D
 env POSIXLY_CORRECT ""
 ! install: target '-D': No such file or directory
 exit 1
+== anywhere
+$ ../w/a n
+made file n aaa 755 now now
+$ d/../a n
+made file n aaa 755 now now
+$ a ../w/n
+made file n aaa 755 now now
+$ -v a b ../w/e
+> 'a' -> '../w/e/a'
+> 'b' -> '../w/e/b'
+made file e/a aaa 755 now now
+made file e/b bbbbb 755 now now
+$ -v -t ../w/e a
+> 'a' -> '../w/e/a'
+made file e/a aaa 755 now now
+$ -dv ../w/n
+> install: creating directory '../w/n'
+made dir n 755 now now
+$ -dv n/../m
+> install: creating directory 'n'
+> install: creating directory 'n/../m'
+made dir m 755 now now
+made dir n 755 now now
+$ -D a n/../m
+made file m aaa 755 now now
+made dir n 755 now now
+$ -Dv a ../w/n/m
+> install: creating directory '../w/n'
+> 'a' -> '../w/n/m'
+made dir n 755 now now
+made file n/m aaa 755 now now
+$ -b a ../w/b
+made file b aaa 755 now now
+made file b~ bbbbb 755 91.000000002 200.000000000
+$ -C a ../w/b
+made file b aaa 755 now now
+$ ../w/a ha
+made file ha aaa 755 now now
+$ ../w/none n
+! install: cannot stat '../w/none': No such file or directory
+exit 1
+$ a ../w/none/n
+! install: cannot create regular file '../w/none/n': No such file or directory
+exit 1
+$ -d ../w/a
+! install: cannot create directory '../w/a': File exists
+exit 1
+$ out n
+given link out ../w/a 60.000000000
+made file n aaa 755 now now
+$ a out
+given link out ../w/b 60.000000000
+made file out aaa 755 now now
+$ -v a out
+given link out ../w/e 60.000000000
+> 'a' -> 'out/a'
+made file e/a aaa 755 now now
+$ -t out a b
+given link out ../w/d 60.000000000
+made file d/a aaa 755 now now
+made file d/b bbbbb 755 now now
+$ -d out/n
+given link out ../w/e 60.000000000
+made dir e/n 755 now now

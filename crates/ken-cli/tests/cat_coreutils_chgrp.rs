@@ -29,7 +29,7 @@ const IN_ORDER: bool = false;
 const FIXTURES: [&str; 1] = [include_str!("fixtures/coreutils_chgrp/gnu.txt")];
 
 /// The groups of the fixture, each with its test.
-const GROUPS: [(&str, &str); 8] = [
+const GROUPS: [(&str, &str); 9] = [
     (
         "the_commands_of_the_frame_match_gnu",
         "commands of the frame",
@@ -43,6 +43,7 @@ const GROUPS: [(&str, &str); 8] = [
     ("links_and_loops_match_gnu", "links and loops"),
     ("owners_of_links_match_gnu", "owners of links"),
     ("answers_to_root_match_gnu", "as root"),
+    ("paths_that_lead_anywhere_match_gnu", "anywhere"),
     (
         "links_that_cannot_be_followed_match_gnu",
         "links that cannot be followed",
@@ -109,6 +110,14 @@ fn links_that_cannot_be_followed_match_gnu() {
     check("links_that_cannot_be_followed_match_gnu");
 }
 
+/// APP-COREUTILS-ABSOLUTE-PATHS, AC-1. Promise class: normative compatibility vector. Operands
+/// through `..` and through links that lead out of the working directory and back.
+/// `--preserve-root` refuses the root by such a name too.
+#[test]
+fn paths_that_lead_anywhere_match_gnu() {
+    check("paths_that_lead_anywhere_match_gnu");
+}
+
 /// Promise class: durable invariant. A group without a test would never run.
 #[test]
 fn every_recorded_row_belongs_to_a_test() {
@@ -132,36 +141,18 @@ fn row(args: &str) -> Row {
     Row::new("", args)
 }
 
-/// Promise class: normative compatibility vector for what the tool itself says, and transition
-/// sentinel for the paths that the host refuses. The page states each of these differences.
+/// Promise class: normative compatibility vector for what the tool itself says. The page
+/// states each of these differences.
 #[test]
 fn each_divergence_is_as_stated() {
     if !is_behind_owners("each_divergence_is_as_stated") {
         return;
     }
     let link = |name: &str, text: &str| format!("link {name} {text} 60.000000000");
-    let denied = |name: &str| format!("cannot access '{name}': Capability denied");
     let nowhere = |name: &str| format!("cannot dereference '{name}': No such file or directory");
     let failed = |name: &str| format!("failed to change group of '{name}' to python");
     let rows = [
         row("--version").prints("chgrp (Ken examples)"),
-        // GNU follows these.
-        row("python ../else/f").fails(&denied("../else/f")),
-        row("-R python d/../d").fails(&denied("d/../d")),
-        row("python out-of-here")
-            .given(&link("out-of-here", "../else/f"))
-            .fails("cannot dereference 'out-of-here': Capability denied"),
-        row("-RL python od")
-            .given(&link("od/x", "../../else"))
-            .fails(&denied("od/x"))
-            .changes("call od/z - 996")
-            .changes("call od - 996"),
-        row("--reference=../else/f f")
-            .fails("failed to get attributes of '../else/f': Capability denied"),
-        // GNU changes the link itself here too.
-        row("-h python out-of-here")
-            .given(&link("out-of-here", "../else/f"))
-            .changes("call out-of-here - 996"),
         // GNU prints `from` and a number that it did not set.
         row("-v python n").prints(&failed("n")).fails(&nowhere("n")),
         row("-RHv python n")

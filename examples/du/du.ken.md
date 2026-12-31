@@ -47,6 +47,8 @@ import Capability.Console.Text (write)
 
 import Capability.Filesystem.Authority (file_metadata, withDirectory)
 
+import Capability.Filesystem.TreeWalk (one_last_slash)
+
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
 import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
@@ -404,31 +406,9 @@ proc visit_operand
       (cap : Cap APartial) (operand : Bytes)
     : HostIO APartial Visited
     visits [FS] =
-  match bytes_to_list operand {
-    Nil ↦ host_pure APartial Visited (absent (t "du: invalid zero-length file name"));
-    Cons first rest ↦
-      visit cap depth_bound (list_to_bytes (one_slash_at_end (Cons UInt8 first rest)))
-  }
-
--- The octets, with the slashes at the end written as one.
-fn one_slash_at_end (octets : List UInt8) : List UInt8 =
-  match octets {
-    Nil ↦ Nil UInt8;
-    Cons octet rest ↦
-      match all_slashes octets {
-        True ↦ Cons UInt8 octet (Nil UInt8);
-        False ↦ Cons UInt8 octet (one_slash_at_end rest)
-      }
-  }
-
-fn all_slashes (octets : List UInt8) : Bool =
-  match octets {
-    Nil ↦ True;
-    Cons octet rest ↦
-      match is_byte octet (47 : Int) {
-        False ↦ False;
-        True ↦ all_slashes rest
-      }
+  match operand {
+    b"" ↦ host_pure APartial Visited (absent (t "du: invalid zero-length file name"));
+    _ ↦ visit cap depth_bound (one_last_slash operand)
   }
 
 -- What stands before a child's name in its label.

@@ -75,6 +75,7 @@ export write_all_exact_prefix_prop,
   sync,
   writeAll,
   writeBytesAt,
+  writeNextBytes,
   spanBytes,
   ReadRangeComplete,
   ReadRangeEof,
@@ -627,6 +628,115 @@ transferred. An error or the end does not move it.
   next one may give more.
 - **Two openings of one file have two positions.** A held standard stream shares its
   position with `read`, and with every process that has the same stream.
+
+## Writing bytes in order
+
+`writeNextBytes` writes a `Bytes` value at the position of an open file, so also to a
+pipe or a terminal. As `writeBytesAt` it takes no more bytes than `buffer` holds and
+gives `InvalidBounds` for more, before it writes anything. After a write failure any
+prefix already written stays written.
+
+A write may take fewer octets than it was given. Then the rest is written next, until
+nothing is left. Each write takes at least one octet, so the loop's bound of 2^54
+writes is out of reach: no buffer is that long.
+
+```ken
+pub proc writeNextBytes
+      (a : Auth) (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle) (bytes : Bytes)
+    : HostIO a (Result ResourceError Unit)
+    visits [FS] =
+  host_bind
+    a
+    (Turn Bytes (Result ResourceError Unit))
+    (Result ResourceError Unit)
+    (write_next_piece a file buffer bytes)
+    (λturn.
+      match turn {
+        Done written ↦ host_pure a (Result ResourceError Unit) written;
+        Again left ↦
+          host_bind
+            a
+            (Turn Bytes (Result ResourceError Unit))
+            (Result ResourceError Unit)
+            (repeat_turns
+              a
+              Bytes
+              (Result ResourceError Unit)
+              (write_next_piece a file buffer)
+              loop_doublings
+              left)
+            (λlast.
+              host_pure
+                a
+                (Result ResourceError Unit)
+                (match last {
+                  Done written ↦ written;
+                  Again _ ↦ Err ResourceError Unit ResourceError.NoProgress
+                }))
+      })
+
+-- One write. `Again` has what it did not take.
+proc write_next_piece
+      (a : Auth) (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle) (bytes : Bytes)
+    : HostIO a (Turn Bytes (Result ResourceError Unit))
+    visits [FS] =
+  match bytes_length bytes {
+    0 ↦
+      host_pure
+        a
+        (Turn Bytes (Result ResourceError Unit))
+        (Done Bytes (Result ResourceError Unit) (Ok ResourceError Unit MkUnit));
+    _ ↦
+      host_bind
+        a
+        (Result ResourceError BufferSpan)
+        (Turn Bytes (Result ResourceError Unit))
+        (thaw a buffer (0 : Int) bytes)
+        (λstaged.
+          match staged {
+            Err error ↦
+              host_pure
+                a
+                (Turn Bytes (Result ResourceError Unit))
+                (Done Bytes (Result ResourceError Unit) (Err ResourceError Unit error));
+            Ok span ↦
+              host_bind
+                a
+                (Result ResourceError WriteProgress)
+                (Turn Bytes (Result ResourceError Unit))
+                (writeNext a file buffer span)
+                (λtaken.
+                  host_pure
+                    a
+                    (Turn Bytes (Result ResourceError Unit))
+                    (written_so_far bytes taken))
+          })
+  }
+
+-- The host never reports more than it was given; if it did, that would be an error.
+fn written_so_far
+      (bytes : Bytes) (taken : Result ResourceError WriteProgress)
+    : Turn Bytes (Result ResourceError Unit) =
+  match taken {
+    Err error ↦ Done Bytes (Result ResourceError Unit) (Err ResourceError Unit error);
+    Ok (WriteProgress.Wrote count) ↦
+      let taken_octets : Int =
+        transfer_count_int count
+      in
+        match bytes_slice bytes taken_octets (sub_int (bytes_length bytes) taken_octets) {
+          None ↦
+            Done
+              Bytes
+              (Result ResourceError Unit)
+              (Err ResourceError Unit ResourceError.InvalidBounds);
+          Some left ↦
+            match bytes_length left {
+              0 ↦ Done Bytes (Result ResourceError Unit) (Ok ResourceError Unit MkUnit);
+              _ ↦ Again Bytes (Result ResourceError Unit) left
+            }
+        }
+  }
+```
 
 ## Reading a chunk
 

@@ -3642,6 +3642,144 @@ fn normalize_arm(
     Term::lam(normal, body)
 }
 
+/// Bind each recursive result that one run of its arm can read more than once, at the
+/// start of the arm. The erasure makes a call of each read, and two calls at every level
+/// double the work with each.
+///
+/// A result that one run reads once at most stays where it is read, and one that the
+/// arm does not mention is not computed. A bound one is computed on every path, also on
+/// one that does not read it: a use in one arm of a nested match counts as read
+/// (`42 §3.3`). When a result with a single read has to be computed is the question of
+/// `LANG-NATIVE-UNREAD-CHILD-RESULT-HIDES-A-FAULT`, and not answered here.
+fn share_results(
+    env: &GlobalEnv,
+    checked: &GlobalEnv,
+    ctx: &mut Scope,
+    work: &KeptWork,
+    fam: GlobalId,
+    methods: &mut [Term],
+) {
+    let head = StrictHead {
+        env,
+        checked,
+        work,
+        once: true,
+        choices: true,
+    };
+    let depth = ctx.len();
+    for (method, results) in methods.iter_mut().zip(results_of_arms(env, fam)) {
+        let mut body = &*method;
+        for _ in 0..results.binders {
+            let Term::Lam(domain, inner) = body else {
+                break;
+            };
+            ctx.push((**domain).clone());
+            body = inner;
+        }
+        if ctx.len() == depth + results.binders {
+            if let Some(shared) = share_in_arm(&head, ctx, body, &results) {
+                *method = (0..results.binders).fold(shared, |body, i| {
+                    let domain = ctx.lookup(i).expect("a binder of the arm");
+                    Term::lam(domain.clone(), body)
+                });
+            }
+        }
+        ctx.truncate(depth);
+    }
+}
+
+/// The recursive results among the binders of an arm.
+struct ArmResults {
+    /// How many binders the arm has.
+    binders: usize,
+    /// The place of each result among them, and of the field that it comes from.
+    results: Vec<(usize, usize)>,
+}
+
+/// For each arm of a match on `fam`: its induction hypotheses and, if `fam` is the
+/// evidence of a container, the fields that hold the results of its elements. The
+/// container's own fields stand before those, in their order.
+fn results_of_arms(env: &GlobalEnv, fam: GlobalId) -> Vec<ArmResults> {
+    let Some(ind) = env.inductive(fam) else {
+        return Vec::new();
+    };
+    let is_evidence = env.all_support_origin(fam).is_some();
+    let of_arm = |(ordinal, c): (usize, &ConstructorDecl)| {
+        let fields = c.args.len();
+        let own = recursive_shapes(env, c, fam, ind.params.len()).unwrap_or_default();
+        let evidence = match is_evidence {
+            true => all_support_evidence_positions(env, fam, ordinal).unwrap_or_default(),
+            false => Vec::new(),
+        };
+        let first = fields - evidence.len();
+        let evidence = evidence.iter().enumerate();
+        let evidence = evidence.map(|(i, field)| (first + i, *field));
+        let hypotheses = own.iter().enumerate();
+        let hypotheses = hypotheses.map(|(i, shape)| (fields + i, shape.position));
+        ArmResults {
+            binders: fields + own.len(),
+            results: evidence.chain(hypotheses).collect(),
+        }
+    };
+    ind.constructors.iter().enumerate().map(of_arm).collect()
+}
+
+/// `body`, which stands under the binders of its arm, with a `let` for each result that
+/// one run of it can read more than once, or `None` if there is none.
+fn share_in_arm(
+    head: &StrictHead<'_>,
+    ctx: &Scope,
+    body: &Term,
+    results: &ArmResults,
+) -> Option<Term> {
+    let index = |binder: usize| results.binders - 1 - binder;
+    let type_of = |ctx: &Scope, i: usize| Some(weaken(ctx.lookup(i)?, i as i64 + 1));
+    let shared = results.results.iter().filter_map(|&(result, field)| {
+        let i = index(result);
+        if path_uses(head.env, body, i, 0) < 2 && !head.repeats(body, i, 0) {
+            return None;
+        }
+        let ty = type_of(ctx, i)?;
+        let is_one = is_one_result(head.checked, ctx, &ty, &type_of(ctx, index(field))?);
+        (is_one && head.bindable(ctx, &ty)).then_some((i, ty))
+    });
+    let shared = shared.collect::<Vec<_>>();
+    // Native lowering accepts no binding in front of a function.
+    if shared.is_empty() || is_function(head.checked, ctx, body) {
+        return None;
+    }
+    // The first result is the outermost.
+    let shared = shared.into_iter().rev();
+    Some(shared.fold(body.clone(), |body, (i, ty)| {
+        // Variable 0 takes the place of variable `i`, which is `i + 1` under the `let`.
+        let under = shift(&shift(&body, 1, 0), 1, i + 2);
+        Term::Let {
+            ty: Box::new(ty),
+            val: Box::new(Term::var(i)),
+            body: Box::new(subst_var(&under, i + 1, &Term::var(0))),
+        }
+    }))
+}
+
+fn is_function(checked: &GlobalEnv, ctx: &Scope, t: &Term) -> bool {
+    let ty = infer_node(checked, ctx, t);
+    matches!(t, Term::Lam(..)) || ty.is_ok_and(|ty| matches!(whnf(checked, ctx, &ty), Term::Pi(..)))
+}
+
+/// Whether a recursive result is one value: the result of one child. The evidence of a
+/// container, or of a pair with more than one child, holds several, and native code has
+/// no value for them together. `field` is the type of the field the result comes from.
+/// Where the field and its result are both pairs it may be one or two, so the answer
+/// is no.
+fn is_one_result(checked: &GlobalEnv, ctx: &Scope, result: &Term, field: &Term) -> bool {
+    let result = whnf(checked, ctx, result);
+    match application_head(&result) {
+        Term::IndFormer { id, .. } => checked.all_support_origin(*id).is_none(),
+        Term::Sigma(..) => !matches!(whnf(checked, ctx, field), Term::Sigma(..)),
+        _ => true,
+    }
+}
+
 /// A call of a function that is compiled once, written out and normalized, if the
 /// constants it gives leave less for native code to refuse than the function holds.
 ///
@@ -3850,7 +3988,14 @@ fn normalize_components(
             let mut arm = |ctx: &mut Scope, (method, results): (&Term, &Results)| {
                 normalize_arm(env, checked, ctx, method, 0, results, folds, work, memo)
             };
-            let methods = methods.iter().zip(&results).map(|m| arm(ctx, m)).collect();
+            let mut methods: Vec<_> = methods
+                .iter()
+                .zip(&results)
+                .map(|m| arm(ctx, m))
+                .collect();
+            if work.once && !memo.in_type {
+                share_results(env, checked, ctx, work, *fam, &mut methods);
+            }
             Term::Elim {
                 fam: *fam,
                 level_args: level_args.clone(),
@@ -5527,45 +5672,84 @@ mod tests {
             ("let q : Int = div_int 14 n in λx. q", "let g : Int → Int = fold p in λx. 7", 2),
             ("λx. add_int x n", "let g : Int → Int = fold p in λx. 7", 0),
         ] {
-            let mut elaborated = ElabEnv::new().expect("checked prelude");
-            elaborated
-                .elaborate_file(&format!(
-                    "data Box a = MkBox a\n\
-                     data Rose = Tip Int | Join Int (Box Rose)\n\
-                     fn fold (t : Rose) : Int → Int = match t {{ Tip n ↦ {leaf}; \
-                     Join k b ↦ match b {{ MkBox p ↦ {node} }} }}\n\
-                     fn other (n : Int) : Int = div_int 1 n"
-                ))
-                .expect("checked declarations");
-            let env = &elaborated.env;
-            let fold = elaborated.globals["fold"];
-            let (_, body) = env.transparent_body(fold).expect("fold has a body");
-            let folds = BTreeSet::new();
-            let (_, other) = env
-                .transparent_body(elaborated.globals["other"])
-                .expect("other has a body");
-            let mut work = KeptWork::of(
-                env,
-                env,
-                &[(fold, &body), (elaborated.globals["other"], &other)],
-                &folds,
-                elaborated.prelude_env.itree_id,
-                KeptFunctions::default(),
-                ChoiceFamilies::of(&elaborated.prelude_env),
-            );
-            work.enter_definition(fold);
-            let normalized = normalize_runtime_body(
-                env,
-                env,
-                &mut Context::new(),
-                &body,
-                &folds,
-                &work,
-                &mut ClassifyMemo::new(),
-            );
+            let normalized = normalized_fold(&format!(
+                "fn fold (t : Rose) : Int → Int = match t {{ Tip n ↦ {leaf}; \
+                 Join k b ↦ match b {{ MkBox p ↦ {node} }}; Fork _ ↦ λx. x }}"
+            ));
             assert_eq!(runtime_lets(&normalized), expected, "{leaf}; {node}: {normalized:?}");
-            assert!(work.faults.results.borrow().is_empty(), "marks outlive their arm");
         }
+    }
+
+    /// The normalized body of the function `fold` that `source` declares over `Rose`.
+    fn normalized_fold(source: &str) -> Term {
+        let mut elaborated = ElabEnv::new().expect("checked prelude");
+        elaborated
+            .elaborate_file(&format!(
+                "data Box a = MkBox a\n\
+                 data Rose = Tip Int | Join Int (Box Rose) | Fork (Box ((_ : Rose) × Rose))\n\
+                 {source}\n\
+                 fn other (n : Int) : Int = div_int 1 n"
+            ))
+            .expect("checked declarations");
+        let env = &elaborated.env;
+        let fold = elaborated.globals["fold"];
+        let (_, body) = env.transparent_body(fold).expect("fold has a body");
+        let folds = BTreeSet::new();
+        let (_, other) = env
+            .transparent_body(elaborated.globals["other"])
+            .expect("other has a body");
+        let mut work = KeptWork::of(
+            env,
+            env,
+            &[(fold, &body), (elaborated.globals["other"], &other)],
+            &folds,
+            elaborated.prelude_env.itree_id,
+            KeptFunctions::default(),
+            ChoiceFamilies::of(&elaborated.prelude_env),
+        );
+        work.enter_definition(fold);
+        let normalized = normalize_runtime_body(
+            env,
+            env,
+            &mut Context::new(),
+            &body,
+            &folds,
+            &work,
+            &mut ClassifyMemo::new(),
+        );
+        assert!(work.faults.results.borrow().is_empty(), "marks outlive their arm");
+        normalized
+    }
+
+    /// Durable invariant (`42 §3.3`; Architect evt_5mpvtbc1ft7qp). MEASURED: how many
+    /// bindings the normalized body of a fold has that reads its recursive result not at
+    /// all, once, once in each of two arms, twice, twice in one arm, and through two
+    /// `let`s; of one whose leaf can fault; and of one over a pair of two children, whose
+    /// results stand in one variable. CLAIMED: a result that one run can read more than
+    /// once is bound once, and nothing else is. THE GAP: that native code then runs it
+    /// once is in `rt_native_recursive_result_shared`.
+    #[test]
+    fn a_recursive_result_is_bound_once_if_one_run_can_read_it_twice() {
+        for (leaf, node, expected) in [
+            ("n", "k", 0),
+            ("n", "fold p", 0),
+            ("n", "match leq_int k 0 { True ↦ fold p; False ↦ add_int (fold p) 1 }", 0),
+            ("n", "add_int (fold p) (fold p)", 1),
+            ("n", "match leq_int k 0 { True ↦ k; False ↦ add_int (fold p) (fold p) }", 1),
+            ("n", "let u : Int = fold p in let v : Int = fold p in add_int u v", 1),
+            ("div_int 7 n", "let u : Int = fold p in add_int u u", 1),
+        ] {
+            let normalized = normalized_fold(&format!(
+                "fn fold (t : Rose) : Int = match t {{ Tip n ↦ {leaf}; \
+                 Join k b ↦ match b {{ MkBox p ↦ {node} }}; Fork _ ↦ 0 }}"
+            ));
+            assert_eq!(runtime_lets(&normalized), expected, "{leaf}; {node}: {normalized:?}");
+        }
+        let two = "fn fold (t : Rose) : Int = match t { Tip n ↦ n; Join k _ ↦ k; \
+                   Fork b ↦ match b { MkBox p ↦ \
+                   add_int (recursive result for p).1 (recursive result for p).2 } }";
+        let normalized = normalized_fold(two);
+        assert_eq!(runtime_lets(&normalized), 0, "{normalized:?}");
     }
 
     /// Durable invariant (Architect evt_24bn7qxqh7aeb): a `match` whose methods

@@ -72,7 +72,7 @@ These records go through the whole program. They stand first because in Ken
 nothing above a `record` can use what comes below it.
 
 ```ken
-program capabilities FS AFull FollowWithinScope, RootExecution Allow
+program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -103,6 +103,8 @@ import Capability.Filesystem.Backup
 import Capability.Filesystem.Path.Name (base_name, dir_name)
 
 import Capability.Filesystem.Path.Resolve (path_without_links)
+
+import Capability.Filesystem.TreeWalk (name_below)
 
 import Capability.Parsing.Numeric (render_decimal)
 
@@ -2923,8 +2925,7 @@ The name inside a directory is the directory without the slashes at its end, a
 slash, and the last component of the source.
 
 ```ken
-fn inside (directory : Bytes) (name : Bytes) : Bytes =
-  around (without_final_slashes directory) b"/" name
+fn inside (directory : Bytes) (name : Bytes) : Bytes = name_below directory name
 
 fn without_final_slashes (path : Bytes) : Bytes =
   list_to_bytes (reverse UInt8 (skip_slashes (backwards path)))
@@ -3162,10 +3163,6 @@ where it says otherwise:
     gives the file its name back.
   - `install -b l a`, where `l` leads to `a~`, copies the text of `a~`, and the
     old `a` is the new `a~`. With GNU the text of `a~` is lost.
-- **Only paths under the working directory.** An absolute path, a path through
-  `..` and a symbolic link that leads out of that directory fail with
-  `Capability denied`. With `-d` and `-D` the directories before the `..` have
-  been made by then.
 - **`-D -t ''`** says `failed to access ''`. GNU does not find the sources then.
 - **`--debug`** always says `copy offload: avoided, reflink: no, sparse
   detection: no`, which is true here. GNU has other words for its own ways to

@@ -3,10 +3,9 @@
 //!
 //! Each row names its tool. What a tool prints, how it exits and which files it
 //! changes is what GNU coreutils 9.7 did with `LC_ALL=C` for the same arguments
-//! and files, recorded as constants; no test runs a GNU program. Two things are
-//! the tools' own: the tools that can write refuse a link that leaves the working
-//! directory, where GNU follows it, and some tools report every file that they
-//! cannot open as `cannot read file: NAME`.
+//! and files, recorded as constants; no test runs a GNU program. One thing is the
+//! tools' own: some of them report every file that they cannot open as `cannot read
+//! file: NAME`.
 //!
 //! A tool is checked once. Then a forked child runs each of its rows on the real
 //! host, with the library function behind `ken run`.
@@ -161,10 +160,10 @@ const READING: &[Row] = &[
     (
         "csplit",
         "away 1",
-        1,
+        0,
+        "0\n8\n",
         "",
-        "csplit: cannot open 'away' for reading: Capability denied\n",
-        &[],
+        &["xx00 ", "xx01 outside\n"],
     ),
     ("cut", "-f 1 l", 0, "a b\n", "", &[]),
     ("cut", "-f 1 ld/f", 0, "a b\n", "", &[]),
@@ -315,14 +314,7 @@ const READING: &[Row] = &[
         "shuf: loop: Too many levels of symbolic links\n",
         &[],
     ),
-    (
-        "shuf",
-        "-n 9 away",
-        1,
-        "",
-        "shuf: away: Capability denied\n",
-        &[],
-    ),
+    ("shuf", "-n 9 away", 0, "outside\n", "", &[]),
     ("sort", "l", 0, "a b\n", "", &[]),
     ("sort", "ld/f", 0, "a b\n", "", &[]),
     (
@@ -341,14 +333,7 @@ const READING: &[Row] = &[
         "sort: cannot read: loop: Too many levels of symbolic links\n",
         &[],
     ),
-    (
-        "sort",
-        "away",
-        2,
-        "",
-        "sort: cannot read: away: Capability denied\n",
-        &[],
-    ),
+    ("sort", "away", 0, "outside\n", "", &[]),
     ("split", "-l 1 l", 0, "", "", &["xaa a b\n"]),
     ("split", "-l 1 ld/f", 0, "", "", &["xaa a b\n"]),
     (
@@ -367,14 +352,7 @@ const READING: &[Row] = &[
         "split: cannot open 'loop' for reading: Too many levels of symbolic links\n",
         &[],
     ),
-    (
-        "split",
-        "-l 1 away",
-        1,
-        "",
-        "split: cannot open 'away' for reading: Capability denied\n",
-        &[],
-    ),
+    ("split", "-l 1 away", 0, "", "", &["xaa outside\n"]),
     ("sum", "l", 0, "08271     1 l\n", "", &[]),
     ("sum", "ld/f", 0, "08271     1 ld/f\n", "", &[]),
     (
@@ -495,14 +473,7 @@ const READING: &[Row] = &[
         "uniq: loop: Too many levels of symbolic links\n",
         &[],
     ),
-    (
-        "uniq",
-        "away",
-        1,
-        "",
-        "uniq: away: Capability denied\n",
-        &[],
-    ),
+    ("uniq", "away", 0, "outside\n", "", &[]),
     ("ls", "l", 0, "l\n", "", &[]),
     ("ls", "ld/f", 0, "ld/f\n", "", &[]),
     ("ls", "dl", 0, "dl\n", "", &[]),
@@ -654,22 +625,8 @@ const WRITING: &[Row] = &[
         "tee: loop: Too many levels of symbolic links\n",
         &[],
     ),
-    (
-        "tee",
-        "away",
-        1,
-        "in\n",
-        "tee: away: Capability denied\n",
-        &[],
-    ),
-    (
-        "tee",
-        "awayd/f",
-        1,
-        "in\n",
-        "tee: awayd/f: Capability denied\n",
-        &[],
-    ),
+    ("tee", "away", 0, "in\n", "", &["out/f in\n"]),
+    ("tee", "awayd/f", 0, "in\n", "", &["out/f in\n"]),
     ("tee", "-a l", 0, "in\n", "", &["f a b\nin\n"]),
     ("tee", "-a ld/f", 0, "in\n", "", &["d/f a b\nin\n"]),
     ("tee", "-a ld/n", 0, "in\n", "", &["d/n in\n"]),
@@ -682,22 +639,8 @@ const WRITING: &[Row] = &[
         "tee: loop: Too many levels of symbolic links\n",
         &[],
     ),
-    (
-        "tee",
-        "-a away",
-        1,
-        "in\n",
-        "tee: away: Capability denied\n",
-        &[],
-    ),
-    (
-        "tee",
-        "-a awayd/f",
-        1,
-        "in\n",
-        "tee: awayd/f: Capability denied\n",
-        &[],
-    ),
+    ("tee", "-a away", 0, "in\n", "", &["out/f outside\nin\n"]),
+    ("tee", "-a awayd/f", 0, "in\n", "", &["out/f outside\nin\n"]),
     ("shuf", "-o l one", 0, "", "", &["f one\n"]),
     ("shuf", "-o ld/f one", 0, "", "", &["d/f one\n"]),
     ("shuf", "-o ld/n one", 0, "", "", &["d/n one\n"]),
@@ -710,22 +653,8 @@ const WRITING: &[Row] = &[
         "shuf: loop: Too many levels of symbolic links\n",
         &[],
     ),
-    (
-        "shuf",
-        "-o away one",
-        1,
-        "",
-        "shuf: away: Capability denied\n",
-        &[],
-    ),
-    (
-        "shuf",
-        "-o awayd/f one",
-        1,
-        "",
-        "shuf: awayd/f: Capability denied\n",
-        &[],
-    ),
+    ("shuf", "-o away one", 0, "", "", &["out/f one\n"]),
+    ("shuf", "-o awayd/f one", 0, "", "", &["out/f one\n"]),
     ("uniq", "one l", 0, "", "", &["f one\n"]),
     ("uniq", "one ld/f", 0, "", "", &["d/f one\n"]),
     ("uniq", "one ld/n", 0, "", "", &["d/n one\n"]),
@@ -738,22 +667,8 @@ const WRITING: &[Row] = &[
         "uniq: loop: Too many levels of symbolic links\n",
         &[],
     ),
-    (
-        "uniq",
-        "one away",
-        1,
-        "",
-        "uniq: away: Capability denied\n",
-        &[],
-    ),
-    (
-        "uniq",
-        "one awayd/f",
-        1,
-        "",
-        "uniq: awayd/f: Capability denied\n",
-        &[],
-    ),
+    ("uniq", "one away", 0, "", "", &["out/f one\n"]),
+    ("uniq", "one awayd/f", 0, "", "", &["out/f one\n"]),
     ("split", "-l 9 one l", 0, "", "", &["f one\n"]),
     ("split", "-l 9 one ld/f", 0, "", "", &["d/faa one\n"]),
     ("split", "-l 9 one ld/n", 0, "", "", &["d/naa one\n"]),
@@ -766,22 +681,8 @@ const WRITING: &[Row] = &[
         "split: loopaa: Too many levels of symbolic links\n",
         &[],
     ),
-    (
-        "split",
-        "-l 9 one away",
-        1,
-        "",
-        "split: awayaa: Capability denied\n",
-        &[],
-    ),
-    (
-        "split",
-        "-l 9 one awayd/f",
-        1,
-        "",
-        "split: awayd/faa: Capability denied\n",
-        &[],
-    ),
+    ("split", "-l 9 one away", 0, "", "", &["out/f one\n"]),
+    ("split", "-l 9 one awayd/f", 0, "", "", &["out/faa one\n"]),
     (
         "csplit",
         "-s -n 1 -f l one 1",
@@ -825,18 +726,18 @@ const WRITING: &[Row] = &[
     (
         "csplit",
         "-s -n 1 -f away one 1",
-        1,
+        0,
         "",
-        "csplit: away0: Capability denied\n",
-        &[],
+        "",
+        &["away1 one\n", "out/f "],
     ),
     (
         "csplit",
         "-s -n 1 -f awayd/f one 1",
-        1,
+        0,
         "",
-        "csplit: awayd/f0: Capability denied\n",
-        &[],
+        "",
+        &["out/f0 ", "out/f1 one\n"],
     ),
     (
         "split",
@@ -863,6 +764,95 @@ const WRITING: &[Row] = &[
         "csplit: '9': line number out of range\n",
         &["-l0", "f "],
     ),
+];
+
+/// The same operands as in `ANYWHERE`, for the tools that change files. Every one of them lies in
+/// `<B>`, also where it is taken from a folder that a link leads to.
+const CHANGING: &[Row] = &[
+    ("tee", "<B>/out/n ../out/m", 0, "in\n", "", &["out/m in\n", "out/n in\n"]),
+    ("tee", "away", 0, "in\n", "", &["out/f in\n"]),
+    ("tee", "awayd/f", 0, "in\n", "", &["out/f in\n"]),
+    ("tee", "-a away", 0, "in\n", "", &["out/f outside\nin\n"]),
+    ("shuf", "-o <B>/out/n one", 0, "", "", &["out/n one\n"]),
+    ("shuf", "-o ../out/f one", 0, "", "", &["out/f one\n"]),
+    ("shuf", "p", 0, "p q\n", "", &[]),
+    ("uniq", "<B>/out/f <B>/out/n", 0, "", "", &["out/n outside\n"]),
+    ("uniq", "../out/f ../out/n", 0, "", "", &["out/n outside\n"]),
+    ("uniq", "away", 0, "outside\n", "", &[]),
+    ("uniq", "p n", 0, "", "", &["n p q\n"]),
+    ("sort", "<B>/out/f ../out/f away", 0, "outside\noutside\noutside\n", "", &[]),
+    ("sort", "-o <B>/out/n one", 0, "", "", &["out/n one\n"]),
+    ("sort", "-o ../out/f one f", 0, "", "", &["out/f a b\none\n"]),
+    ("sort", "-o away one", 0, "", "", &["out/f one\n"]),
+    ("sort", "p one", 0, "one\np q\n", "", &[]),
+    ("split", "-b 4 <B>/out/f <B>/out/x", 0, "", "", &["out/xaa outs", "out/xab ide\n"]),
+    ("split", "-b 4 ../out/f ../out/x", 0, "", "", &["out/xaa outs", "out/xab ide\n"]),
+    ("split", "-b 4 away awayd/x", 0, "", "", &["out/xaa outs", "out/xab ide\n"]),
+    ("split", "-b 2 p n", 0, "", "", &["naa p ", "nab q\n"]),
+    ("csplit", "-s -n 1 -f <B>/out/x <B>/out/f 1", 0, "", "", &["out/x0 ", "out/x1 outside\n"]),
+    ("csplit", "-s -n 1 -f ../out/x ../out/f 1", 0, "", "", &["out/x0 ", "out/x1 outside\n"]),
+    ("csplit", "-s -n 1 -f awayd/x away 1", 0, "", "", &["out/x0 ", "out/x1 outside\n"]),
+    ("csplit", "-s -n 1 p 1", 0, "", "", &["xx0 ", "xx1 p q\n"]),
+    ("dd", "if=<B>/out/f of=<B>/out/n status=none", 0, "", "", &["out/n outside\n"]),
+    ("dd", "if=../out/f of=../out/n bs=1 skip=3 status=none", 0, "", "", &["out/n side\n"]),
+    ("dd", "if=away of=awayd/n status=none", 0, "", "", &["out/n outside\n"]),
+    ("dd", "if=one of=away conv=notrunc status=none", 0, "", "", &["out/f one\nide\n"]),
+    ("dd", "if=p of=n status=none", 0, "", "", &["n p q\n"]),
+    ("dd", "if=p bs=1 skip=2 status=none", 0, "q\n", "", &[]),
+    ("touch", "<B>/out/n ../out/m awayd/k", 0, "", "", &["out/k ", "out/m ", "out/n "]),
+    ("touch", "away", 0, "", "", &[]),
+    ("touch", "../none/n", 1, "", "touch: cannot touch '../none/n': No such file or directory\n", &[]),
+    ("truncate", "-s 3 <B>/out/f", 0, "", "", &["out/f out"]),
+    ("truncate", "-s 3 ../out/f", 0, "", "", &["out/f out"]),
+    ("truncate", "-s 3 away", 0, "", "", &["out/f out"]),
+    ("truncate", "-r <B>/out/f f", 0, "", "", &["f a b\n\0\0\0\0"]),
+    ("mkdir", "<B>/out/n ../out/m awayd/k", 0, "", "", &["out/k /", "out/m /", "out/n /"]),
+    ("mkdir", "-pv <B>/out/n/m ../out/m/k awayd/k/i", 0, "mkdir: created directory '<B>/out/n'\nmkdir: created directory '<B>/out/n/m'\nmkdir: created directory '../out/m'\nmkdir: created directory '../out/m/k'\nmkdir: created directory 'awayd/k'\nmkdir: created directory 'awayd/k/i'\n", "", &["out/k /", "out/k/i /", "out/m /", "out/m/k /", "out/n /", "out/n/m /"]),
+    ("mkdir", "away ../out ld/..", 1, "", "mkdir: cannot create directory 'away': File exists\nmkdir: cannot create directory '../out': File exists\nmkdir: cannot create directory 'ld/..': File exists\n", &[]),
+    ("mkdir", "-p ld awayd <B>/out/. dl/x", 1, "", "mkdir: cannot create directory 'dl': File exists\n", &[]),
+    ("rmdir", "-v ../out/none <B>/in/d awayd/f", 1, "rmdir: removing directory, '../out/none'\nrmdir: removing directory, '<B>/in/d'\nrmdir: removing directory, 'awayd/f'\n", "rmdir: failed to remove '../out/none': No such file or directory\nrmdir: failed to remove '<B>/in/d': Directory not empty\nrmdir: failed to remove 'awayd/f': Not a directory\n", &[]),
+    ("rmdir", "<B>/in/d/s ../in/ld/s/. away/", 1, "", "rmdir: failed to remove '<B>/in/d/s': Directory not empty\nrmdir: failed to remove '../in/ld/s/.': Invalid argument\nrmdir: failed to remove 'away/': Not a directory\n", &[]),
+    ("rmdir", "awayd/", 1, "", "rmdir: failed to remove 'awayd/': Symbolic link not followed\n", &[]),
+    ("ln", "<B>/out/f n", 0, "", "", &["n outside\n"]),
+    ("ln", "../out/f ../out/n", 0, "", "", &["out/n outside\n"]),
+    ("ln", "f awayd", 1, "", "ln: failed to create hard link 'awayd/f': File exists\n", &[]),
+    ("ln", "-L away n", 0, "", "", &["n outside\n"]),
+    ("ln", "-sf <B>/in/f f", 1, "", "ln: '<B>/in/f' and 'f' are the same file\n", &[]),
+    ("ln", "-sf ../nowhere g", 0, "", "", &["g -> ../nowhere"]),
+    ("ln", "-sf ../out/f away", 0, "", "", &[]),
+    ("ln", "-s f <B>/out/n", 0, "", "", &["out/n -> f"]),
+    ("ln", "-f away f", 0, "", "", &["f -> ../out/f"]),
+    ("mv", "<B>/out/f n", 0, "", "", &["-out/f", "n outside\n"]),
+    ("mv", "f ../out/f", 0, "", "", &["-f", "out/f a b\n"]),
+    ("mv", "f awayd", 0, "", "", &["-f", "out/f a b\n"]),
+    ("mv", "away awayd", 0, "", "", &["-away", "out/away -> ../out/f"]),
+    ("mv", "f away", 0, "", "", &["-f", "away a b\n"]),
+    ("mv", "../in/f f", 1, "", "mv: '../in/f' and 'f' are the same file\n", &[]),
+    ("mv", "l f", 1, "", "mv: 'l' and 'f' are the same file\n", &[]),
+    ("mv", "-T d awayd", 1, "", "mv: cannot overwrite non-directory 'awayd' with directory 'd'\n", &[]),
+    ("rm", "<B>/out/f ../in/f", 0, "", "", &["-f", "-out/f"]),
+    ("rm", "-v away awayd/f", 0, "removed 'away'\nremoved 'awayd/f'\n", "", &["-away", "-out/f"]),
+    ("rm", "-r <B>/out ../in/d awayd", 0, "", "", &["-awayd", "-d", "-d/f", "-d/s", "-d/s/x", "-out", "-out/f"]),
+    ("rm", "-r ld/. ld/s/..", 1, "", "rm: refusing to remove '.' or '..' directory: skipping 'ld/.'\nrm: refusing to remove '.' or '..' directory: skipping 'ld/s/..'\n", &[]),
+    ("rm", "../out dl/x lk/x", 1, "", "rm: cannot remove '../out': Is a directory\nrm: cannot remove 'dl/x': No such file or directory\nrm: cannot remove 'lk/x': Not a directory\n", &[]),
+    ("cp", "<B>/out/f <B>/out/n", 0, "", "", &["out/n outside\n"]),
+    ("cp", "../out/f awayd", 1, "", "cp: '../out/f' and 'awayd/f' are the same file\n", &[]),
+    ("cp", "f away", 0, "", "", &["out/f a b\n"]),
+    ("cp", "-r <B>/out ../in/n", 0, "", "", &["n /", "n/f outside\n"]),
+    ("cp", "-r ../in/d awayd", 0, "", "", &["out/d /", "out/d/f a b\n", "out/d/s /", "out/d/s/x x\n"]),
+    ("cp", "-s ../out/f n", 0, "", "", &["n -> ../out/f"]),
+    ("cp", "-s <B>/out/f d", 1, "", "cp: cannot create symbolic link 'd/f' to '<B>/out/f': File exists\n", &[]),
+    ("cp", "-l away n", 0, "", "", &["n outside\n"]),
+    ("cp", "-v --parents ../out/f d", 0, "../out -> d/../out\n'../out/f' -> 'd/../out/f'\n", "", &[]),
+    ("cp", "-v --parents <B>/out/f d", 0, "/tmp -> d/tmp\n<B> -> d<B>\n<B>/out -> d<B>/out\n'<B>/out/f' -> 'd<B>/out/f'\n", "", &["d/tmp /", "d<B> /", "d<B>/out /", "d<B>/out/f outside\n"]),
+    ("cp", "--parents ld/f awayd", 0, "", "", &["out/ld /", "out/ld/f a b\n"]),
+    ("install", "<B>/out/f <B>/out/n", 0, "", "", &["out/n outside\n"]),
+    ("install", "../out/f ../in/n", 0, "", "", &["n outside\n"]),
+    ("install", "away awayd/n", 0, "", "", &["out/n outside\n"]),
+    ("install", "f away", 0, "", "", &["away a b\n"]),
+    ("install", "-d <B>/out/a/b ../out/c awayd/e/../g", 0, "", "", &["out/a /", "out/a/b /", "out/c /", "out/e /", "out/g /"]),
+    ("install", "-D f ../out/a/n", 0, "", "", &["out/a /", "out/a/n a b\n"]),
+    ("install", "-t awayd f g", 0, "", "", &["out/f a b\n", "out/g a b\n"]),
 ];
 
 /// What each link leads to, and its name.
@@ -1024,7 +1014,11 @@ fn check(files: &'static [&'static str]) {
             let mut failures = Vec::new();
             for file in files {
                 let tool = file.split('/').nth(1).unwrap();
-                let rows = READING.iter().chain(ANYWHERE).chain(WRITING);
+                let rows = READING
+                    .iter()
+                    .chain(ANYWHERE)
+                    .chain(WRITING)
+                    .chain(CHANGING);
                 let rows: Vec<&Row> = rows.filter(|row| row.0 == tool).collect();
                 assert!(!rows.is_empty(), "{tool} has no row");
                 failures.extend(differing_rows(tool, file, &rows));
@@ -1051,10 +1045,13 @@ fn differing_rows(tool: &str, file: &str, rows: &[&Row]) -> Vec<String> {
         let whole = whole.to_str().unwrap();
         let filled = args.replace("<B>", whole);
         let row_ended = Arc::new(AtomicBool::new(false));
-        let writer = args.split(' ').any(|arg| arg == "p").then(|| {
-            let (pipe, row_ended) = (base.path().join("in/p"), row_ended.clone());
-            std::thread::spawn(move || write_to_pipe(pipe, &row_ended))
-        });
+        let writer = args
+            .split(' ')
+            .any(|arg| arg == "p" || arg == "if=p")
+            .then(|| {
+                let (pipe, row_ended) = (base.path().join("in/p"), row_ended.clone());
+                std::thread::spawn(move || write_to_pipe(pipe, &row_ended))
+            });
         let before = left(base.path());
         let at = |name: &str| out.path().join(name);
         std::fs::write(at("stdin"), "in\n").unwrap();
@@ -1104,7 +1101,10 @@ fn differing_rows(tool: &str, file: &str, rows: &[&Row]) -> Vec<String> {
             }
             continue;
         }
-        let mut expected: Vec<String> = changed.iter().map(|&change| change.into()).collect();
+        let mut expected: Vec<String> = changed
+            .iter()
+            .map(|change| change.replace("<B>", whole))
+            .collect();
         expected.sort();
         let seen = changes(&before, &left(base.path()));
         for (what, seen, expected) in [
@@ -1162,9 +1162,7 @@ fn wait_for(child: libc::pid_t) -> Option<i32> {
 }
 
 /// AC-1. Promise class: normative compatibility vector (what GNU does with a link
-/// and with a path that leads anywhere). The rows for `away` of the tools that can write
-/// are a transition sentinel for the stated divergence; they retire when these tools may
-/// open files outside their directory.
+/// and with a path that leads anywhere).
 #[test]
 fn encoders_follow_links() {
     check(&[
@@ -1250,8 +1248,8 @@ fn sorted_inputs_and_folders_follow_links() {
 /// MEASURED: for a name to write to that is a link or lies behind one, the exit
 /// code, both streams, and every name in and beside the working directory, a link
 /// with what it leads to. CLAIMED: the text goes into the file that the link leads
-/// to, the link stays, nothing outside the working directory changes, and `split`
-/// does not overwrite its own input through a link. THE GAP: `csplit` removes the
+/// to, also outside the working directory, the link stays, and `split` does not
+/// overwrite its own input through a link. THE GAP: `csplit` removes the
 /// link when it cleans up after a failure, as GNU does.
 #[test]
 fn outputs_go_through_links() {
@@ -1262,4 +1260,36 @@ fn outputs_go_through_links() {
         "examples/tee/tee.ken.md",
         "examples/uniq/uniq.ken.md",
     ]);
+}
+
+/// AC-1 of APP-COREUTILS-ABSOLUTE-PATHS. Promise class: as for `encoders_follow_links`.
+///
+/// MEASURED: the exit code, both streams, and every name in and beside the working directory
+/// with its text or what it leads to. CLAIMED: the tool changes the entry that GNU changes, and
+/// no other. THE GAP: modes, times and owners are not compared here.
+#[test]
+fn entries_are_made_and_changed_anywhere() {
+    check(&[
+        "examples/dd/dd.ken.md",
+        "examples/mkdir/mkdir.ken.md",
+        "examples/touch/touch.ken.md",
+        "examples/truncate/truncate.ken.md",
+    ]);
+}
+
+/// Promise class: as for `entries_are_made_and_changed_anywhere`.
+#[test]
+fn entries_are_linked_moved_and_removed_anywhere() {
+    check(&[
+        "examples/ln/ln.ken.md",
+        "examples/mv/mv.ken.md",
+        "examples/rm/rm.ken.md",
+        "examples/rmdir/rmdir.ken.md",
+    ]);
+}
+
+/// Promise class: as for `entries_are_made_and_changed_anywhere`.
+#[test]
+fn copies_come_from_anywhere_and_go_anywhere() {
+    check(&["examples/cp/cp.ken.md", "examples/install/install.ken.md"]);
 }
