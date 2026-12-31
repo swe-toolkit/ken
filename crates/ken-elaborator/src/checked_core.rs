@@ -5521,7 +5521,7 @@ fn decode_supported_match_view(
     plan: Option<&ErasureDecodeContext<'_>>,
     node_id: Option<u32>,
 ) -> Result<CheckedCoreBodyTerm, CheckedCoreBodyViewError> {
-    let header = decode_match_header(cursor, semantic, owner)?;
+    let header = decode_match_header(cursor, semantic, owner, type_context)?;
     let answer = match_pair_answer(semantic, &header)
         .map_err(|reason| malformed_body(owner, reason))?;
     let mut branches = Vec::with_capacity(header.method_count);
@@ -5565,6 +5565,7 @@ fn decode_match_header<'a>(
     cursor: &mut CanonicalCursor<'_>,
     semantic: &'a CheckedCoreSemanticInputs,
     owner: &StableSymbol,
+    type_context: &[Vec<u8>],
 ) -> Result<MatchDecodeHeader<'a>, CheckedCoreBodyViewError> {
     let family_symbol =
         decode_stable_symbol(cursor).map_err(|reason| malformed_body(owner, reason))?;
@@ -5599,11 +5600,12 @@ fn decode_match_header<'a>(
     }
 
     let motive = capture_canonical_term(cursor).map_err(|reason| malformed_body(owner, reason))?;
+    let shape = inspect_non_dependent_motive(semantic, type_context, &motive, data.index_count + 1)
+        .map_err(|reason| malformed_body(owner, reason))?;
     let computational_recursive_hypotheses =
-        validate_supported_match_motive(semantic, owner, &family_symbol, data, &motive)?;
+        validate_supported_match_motive(semantic, owner, &family_symbol, shape)?;
     let convoy_erased_proof_binder = matches!(
-        inspect_non_dependent_motive(semantic, &motive, data.index_count + 1)
-            .map_err(|reason| malformed_body(owner, reason))?,
+        shape,
         Some(MotiveShape::Convoyed | MotiveShape::IndexConvoyed)
     );
 
@@ -5873,8 +5875,7 @@ fn validate_supported_match_motive(
     semantic: &CheckedCoreSemanticInputs,
     owner: &StableSymbol,
     family: &StableSymbol,
-    data: &DataMetadata,
-    motive: &[u8],
+    shape: Option<MotiveShape>,
 ) -> Result<bool, CheckedCoreBodyViewError> {
     // A generated terminal `All` family is the kernel-proven lockstep carrier
     // for a source recursive field. Its motive necessarily depends on the
@@ -5882,9 +5883,7 @@ fn validate_supported_match_motive(
     if semantic.all_support_origins.contains_key(family) {
         return Ok(true);
     }
-    match inspect_non_dependent_motive(semantic, motive, data.index_count + 1)
-        .map_err(|reason| malformed_body(owner, reason))?
-    {
+    match shape {
         Some(
             MotiveShape::ConstantType
             | MotiveShape::Convoyed
@@ -5901,7 +5900,7 @@ fn validate_supported_match_motive(
                 .map_err(|reason| malformed_body(owner, reason))?;
             if owner_type
                 .as_deref()
-                .map(|ty| delivered_sort_kind(semantic, ty))
+                .map(|ty| delivered_sort_kind(semantic, SortScope::EMPTY, ty))
                 .transpose()
                 .map_err(|reason| malformed_body(owner, reason))?
                 .flatten()
@@ -6093,7 +6092,8 @@ fn parameter_irrelevant_dependent_motive_body(
             if depth >= data.parameter_count {
                 for &position in &dependent_parameters {
                     if canonical_term_contains_free_var(&domain, depth - 1 - position)?
-                        && delivered_sort_kind(semantic, &domain)? != Some(SortKind::Omega)
+                        && delivered_sort_kind(semantic, SortScope::EMPTY, &domain)?
+                            != Some(SortKind::Omega)
                     {
                         return Ok(false);
                     }
@@ -6193,8 +6193,10 @@ fn index_convoy_telescope(
         && !mentions_motive_binder(&result, binders + 2)?)
 }
 
+/// `type_context` has the types of the binders around the match, the innermost first.
 fn inspect_non_dependent_motive(
     semantic: &CheckedCoreSemanticInputs,
+    type_context: &[Vec<u8>],
     motive: &[u8],
     binders: usize,
 ) -> Result<Option<MotiveShape>, String> {
@@ -6233,7 +6235,14 @@ fn inspect_non_dependent_motive(
         }
         delivered_sort_literal(semantic, &codomain)?
     } else {
-        delivered_sort_kind(semantic, &body)?
+        delivered_sort_kind(
+            semantic,
+            SortScope {
+                outer: type_context,
+                inner: binders,
+            },
+            &body,
+        )?
     };
     if cursor.remaining() != 0 {
         return Err(format!(
@@ -6710,11 +6719,39 @@ fn delivered_definition(
     Ok((cursor.remaining() == 0).then_some((level_params, body)))
 }
 
+/// Where a type is read: the types of the binders outside of it, the innermost first, and
+/// how many binders stand between them and the type. Those have no readable sort.
+#[derive(Clone, Copy)]
+struct SortScope<'a> {
+    outer: &'a [Vec<u8>],
+    inner: usize,
+}
+
+impl<'a> SortScope<'a> {
+    const EMPTY: Self = Self {
+        outer: &[],
+        inner: 0,
+    };
+
+    fn under_a_binder(self) -> Self {
+        Self {
+            inner: self.inner + 1,
+            ..self
+        }
+    }
+
+    fn binder_type(self, variable: u64) -> Option<&'a [u8]> {
+        let index = usize::try_from(variable).ok()?.checked_sub(self.inner)?;
+        self.outer.get(index).map(Vec::as_slice)
+    }
+}
+
 /// Kind follows the kernel: Pi takes the codomain's kind; Sigma is Omega
 /// only when both components are Omega. Neither arguments nor levels are
 /// re-checked here. Unreadable terms and missing declarations fail closed.
 fn delivered_sort_kind(
     semantic: &CheckedCoreSemanticInputs,
+    scope: SortScope<'_>,
     ty: &[u8],
 ) -> Result<Option<SortKind>, String> {
     let mut cursor = CanonicalCursor::new(ty);
@@ -6735,18 +6772,23 @@ fn delivered_sort_kind(
         }
         "pi" => {
             skip_term(&mut cursor)?;
-            delivered_sort_kind(semantic, &capture_canonical_term(&mut cursor)?)?
+            let codomain = capture_canonical_term(&mut cursor)?;
+            delivered_sort_kind(semantic, scope.under_a_binder(), &codomain)?
         }
         "sigma" => {
-            let first = delivered_sort_kind(semantic, &capture_canonical_term(&mut cursor)?)?;
-            let second = delivered_sort_kind(semantic, &capture_canonical_term(&mut cursor)?)?;
+            let first = capture_canonical_term(&mut cursor)?;
+            let first = delivered_sort_kind(semantic, scope, &first)?;
+            let second = capture_canonical_term(&mut cursor)?;
+            let second = delivered_sort_kind(semantic, scope.under_a_binder(), &second)?;
             match (first, second) {
                 (Some(SortKind::Omega), Some(SortKind::Omega)) => Some(SortKind::Omega),
                 (Some(_), Some(_)) => Some(SortKind::Type),
                 _ => None,
             }
         }
-        "app" | "ind_former" | "const" => return head_spine_sort_kind(semantic, ty),
+        "app" | "ind_former" | "const" | "var" => {
+            return head_spine_sort_kind(semantic, scope, ty);
+        }
         _ => return Ok(None),
     };
     Ok(if cursor.remaining() == 0 { kind } else { None })
@@ -6821,31 +6863,55 @@ fn checked_type_level_term(
 
 fn head_spine_sort_kind(
     semantic: &CheckedCoreSemanticInputs,
+    scope: SortScope<'_>,
     ty: &[u8],
 ) -> Result<Option<SortKind>, String> {
     let mut cursor = CanonicalCursor::new(ty);
-    let Some((head, arity)) = head_and_arity(&mut cursor)? else {
+    if let Some((head, arity)) = head_and_arity(&mut cursor)? {
+        if cursor.remaining() != 0 {
+            return Ok(None);
+        }
+        return match delivered_declaration_type(semantic, &head)? {
+            Some(head_type) => applied_sort_kind(semantic, &head_type, arity),
+            None => Ok(None),
+        };
+    }
+    let mut cursor = CanonicalCursor::new(ty);
+    let mut arity = 0;
+    let variable = loop {
+        match cursor.read_tag_ref()? {
+            "app" => arity += 1,
+            "var" => break cursor.read_u64()?,
+            _ => return Ok(None),
+        }
+    };
+    let Some(binder_type) = scope.binder_type(variable) else {
         return Ok(None);
     };
+    // No proposition can be passed where the binder's type ends in `Type`. A variable that
+    // stands for a proposition stays unread.
+    let kind = applied_sort_kind(semantic, binder_type, arity)?;
+    Ok(kind.filter(|kind| *kind == SortKind::Type))
+}
+
+/// The sort that a head of type `head_type` has with `arity` arguments.
+fn applied_sort_kind(
+    semantic: &CheckedCoreSemanticInputs,
+    head_type: &[u8],
+    arity: usize,
+) -> Result<Option<SortKind>, String> {
+    let mut cursor = CanonicalCursor::new(head_type);
+    for _ in 0..arity {
+        if cursor.read_tag_ref()? != "pi" {
+            return Ok(None);
+        }
+        skip_term(&mut cursor)?;
+    }
+    let sort = capture_canonical_term(&mut cursor)?;
     if cursor.remaining() != 0 {
         return Ok(None);
     }
-    let Some(mut head_type) = delivered_declaration_type(semantic, &head)? else {
-        return Ok(None);
-    };
-    for _ in 0..arity {
-        let mut binder = CanonicalCursor::new(&head_type);
-        if binder.read_tag()? != "pi" {
-            return Ok(None);
-        }
-        skip_term(&mut binder)?;
-        let codomain = capture_canonical_term(&mut binder)?;
-        if binder.remaining() != 0 {
-            return Ok(None);
-        }
-        head_type = codomain;
-    }
-    delivered_sort_literal(semantic, &head_type)
+    delivered_sort_literal(semantic, &sort)
 }
 
 /// Return the exact checked result type of a constant Match
@@ -7061,7 +7127,7 @@ pub(crate) fn checked_stored_answer(
         let mut cursor = CanonicalCursor::new(&sigma);
         cursor.expect_tag("sigma")?;
         let first = capture_canonical_term(&mut cursor)?;
-        match delivered_sort_kind(semantic, &sigma[cursor.pos..])? {
+        match delivered_sort_kind(semantic, SortScope::EMPTY, &sigma[cursor.pos..])? {
             Some(SortKind::Omega) => current = first,
             Some(SortKind::Type) => return Ok(Some(StoredAnswer::Pair)),
             None => return Ok(None),
@@ -7132,7 +7198,7 @@ pub(crate) fn ways_to_children(
             pending.push((second, way));
         }
         if in_first {
-            match delivered_sort_kind(semantic, second)? {
+            match delivered_sort_kind(semantic, SortScope::EMPTY, second)? {
                 // A pair with a proof behind it is stored as its first part.
                 Some(SortKind::Omega) if !in_second => {}
                 Some(SortKind::Type) => to_first.child.push(PairPart::First),
@@ -8782,7 +8848,10 @@ fn target (n : Int) : Int = n
         ] {
             let bytes = canonical_term_bytes(&t, &table).unwrap();
             assert_eq!(record_head_symbol_from_type(&bytes), Ok(None));
-            assert_eq!(delivered_sort_kind(&semantic, &bytes).unwrap(), None);
+            assert_eq!(
+                delivered_sort_kind(&semantic, SortScope::EMPTY, &bytes).unwrap(),
+                None
+            );
         }
         let bytes = canonical_term_bytes(&Term::app(x, Term::var(0)), &table).unwrap();
         assert_eq!(
@@ -8897,6 +8966,26 @@ fn target (n : Int) : Int = n
         (bool_ty, false_ctor, true_ctor)
     }
 
+    /// The shape of a motive with no binder around its match.
+    fn closed_motive_shape(
+        semantic: &CheckedCoreSemanticInputs,
+        motive: &[u8],
+        binders: usize,
+    ) -> Result<Option<MotiveShape>, String> {
+        inspect_non_dependent_motive(semantic, &[], motive, binders)
+    }
+
+    fn validate_closed_motive(
+        semantic: &CheckedCoreSemanticInputs,
+        owner: &StableSymbol,
+        family: &StableSymbol,
+        data: &DataMetadata,
+        motive: &[u8],
+    ) -> Result<bool, CheckedCoreBodyViewError> {
+        let shape = closed_motive_shape(semantic, motive, data.index_count + 1).unwrap();
+        validate_supported_match_motive(semantic, owner, family, shape)
+    }
+
     fn constant_type_motive(scrut_ty: Term, ret_ty: Term) -> Term {
         Term::Ascript(
             Box::new(Term::lam(scrut_ty.clone(), ret_ty)),
@@ -8940,6 +9029,7 @@ fn target (n : Int) : Int = n
         assert_eq!(
             delivered_sort_kind(
                 &semantic,
+                SortScope::EMPTY,
                 &canonical_term_bytes(&bare_head, &table).unwrap()
             )
             .unwrap(),
@@ -8950,7 +9040,7 @@ fn target (n : Int) : Int = n
         let motive = Term::lam(ty.clone(), result.clone());
         let bytes = canonical_term_bytes(&motive, &table).unwrap();
         assert_eq!(
-            inspect_non_dependent_motive(&semantic, &bytes, 1).unwrap(),
+            closed_motive_shape(&semantic, &bytes, 1).unwrap(),
             Some(MotiveShape::ProofOnly)
         );
         let owner_decl = Decl::Opaque {
@@ -8964,7 +9054,7 @@ fn target (n : Int) : Int = n
             canonical_decl_bytes(&owner_decl, &table).unwrap(),
         );
         assert_eq!(
-            validate_supported_match_motive(
+            validate_closed_motive(
                 &semantic,
                 &owner,
                 &head,
@@ -8981,7 +9071,7 @@ fn target (n : Int) : Int = n
         );
         semantic.declarations.remove(&head);
         assert_eq!(
-            inspect_non_dependent_motive(&semantic, &bytes, 1).unwrap(),
+            closed_motive_shape(&semantic, &bytes, 1).unwrap(),
             None,
             "a missing delivered head may not be supplied by producer metadata"
         );
@@ -8991,7 +9081,7 @@ fn target (n : Int) : Int = n
             Term::pi(Term::Var(0), Term::Type(Level::zero())),
         );
         assert_eq!(
-            inspect_non_dependent_motive(
+            closed_motive_shape(
                 &semantic,
                 &canonical_term_bytes(&dependent_type, &table).unwrap(),
                 1,
@@ -9003,7 +9093,12 @@ fn target (n : Int) : Int = n
         );
         let sigma = Term::Sigma(Box::new(ty), Box::new(result));
         assert_eq!(
-            delivered_sort_kind(&semantic, &canonical_term_bytes(&sigma, &table).unwrap()).unwrap(),
+            delivered_sort_kind(
+                &semantic,
+                SortScope::EMPTY,
+                &canonical_term_bytes(&sigma, &table).unwrap()
+            )
+            .unwrap(),
             None,
             "a Sigma with an unreadable component must not default to Type"
         );
@@ -9078,7 +9173,7 @@ fn target (n : Int) : Int = n
         );
         let prop_motive = encode(&motive(constant(GlobalId(2))));
         assert_eq!(
-            inspect_non_dependent_motive(&semantic, &prop_motive, 1).unwrap(),
+            closed_motive_shape(&semantic, &prop_motive, 1).unwrap(),
             Some(MotiveShape::ProofOnly)
         );
         let data = DataMetadata {
@@ -9089,7 +9184,7 @@ fn target (n : Int) : Int = n
             lowerability: LowerabilityStatus::Supported,
         };
         assert_eq!(
-            validate_supported_match_motive(&semantic, &owner, &head, &data, &prop_motive),
+            validate_closed_motive(&semantic, &owner, &head, &data, &prop_motive),
             Ok(true),
             "the proof owner's own declared type must also resolve the alias"
         );
@@ -9116,8 +9211,7 @@ fn target (n : Int) : Int = n
             canonical_decl_bytes(&head_decl(constant(GlobalId(3))), &table).unwrap(),
         );
         assert_eq!(
-            inspect_non_dependent_motive(&semantic, &encode(&motive(constant(GlobalId(3)))), 1)
-                .unwrap(),
+            closed_motive_shape(&semantic, &encode(&motive(constant(GlobalId(3)))), 1).unwrap(),
             None,
             "a transparent alias to a non-sort must fail closed"
         );
@@ -9127,7 +9221,7 @@ fn target (n : Int) : Int = n
         );
         semantic.declarations.remove(&prop);
         assert_eq!(
-            inspect_non_dependent_motive(&semantic, &prop_motive, 1).unwrap(),
+            closed_motive_shape(&semantic, &prop_motive, 1).unwrap(),
             None,
             "a missing delivered Prop declaration cannot be supplied by metadata"
         );
@@ -9135,7 +9229,7 @@ fn target (n : Int) : Int = n
         // named refusal, not become Ok(true). This is the missing-delivery
         // neighbour of the same motive and proof owner admitted above.
         assert_eq!(
-            validate_supported_match_motive(&semantic, &owner, &head, &data, &prop_motive),
+            validate_closed_motive(&semantic, &owner, &head, &data, &prop_motive),
             Err(CheckedCoreBodyViewError::UnreadableMatchMotiveSort {
                 symbol: owner.clone(),
                 family: head.clone(),
@@ -9181,7 +9275,7 @@ fn target (n : Int) : Int = n
                 decode_level_params(&mut declaration).unwrap();
                 let owner_type = capture_canonical_term(&mut declaration).unwrap();
                 assert_eq!(
-                    delivered_sort_kind(semantic, &owner_type).unwrap(),
+                    delivered_sort_kind(semantic, SortScope::EMPTY, &owner_type).unwrap(),
                     Some(SortKind::Omega),
                     "the prelude theorem's delivered declared type is proof-sorted"
                 );
@@ -9203,7 +9297,7 @@ fn target (n : Int) : Int = n
                 skip_terms(&mut eliminator).unwrap();
                 let motive = capture_canonical_term(&mut eliminator).unwrap();
                 assert_eq!(
-                    inspect_non_dependent_motive(semantic, &motive, 1).unwrap(),
+                    closed_motive_shape(semantic, &motive, 1).unwrap(),
                     Some(MotiveShape::ProofOnly),
                     "the prelude's elaborated dependent proof motive takes ProofOnly"
                 );
@@ -9214,7 +9308,7 @@ fn target (n : Int) : Int = n
                 let motive_body = capture_canonical_term(&mut ascription).unwrap();
                 assert!(canonical_term_contains_free_var(&motive_body, 0).unwrap());
                 assert_eq!(
-                    validate_supported_match_motive(
+                    validate_closed_motive(
                         semantic,
                         &owner,
                         &family,
@@ -10603,6 +10697,127 @@ fn target (n : Int) : Int = n
         )
     }
 
+    /// Durable invariant (`14-inductive.md` §3: a match may answer data or a proof).
+    /// MEASURED: the shape of a motive whose answer names the binders around the match, which
+    /// stand in turn for data and for propositions, so that a wrong index finds the other
+    /// sort. CLAIMED: only a variable that stands for a type of data is read. THE GAP: these
+    /// motives are written by hand; whole programs are in
+    /// `rt_native_answers_a_type_parameter.rs`.
+    #[test]
+    fn a_variable_is_read_where_the_binder_around_the_match_is_a_type() {
+        let (mut semantic, table) = indexed_type_fixture();
+        let bytes = |term: &Term| canonical_term_bytes(term, &table).unwrap();
+        let (ty, prop) = (Term::ty(Level::zero()), Term::Omega(Level::zero()));
+        let nat = Term::indformer(GlobalId(1), vec![]);
+        let outer = [
+            prop.clone(),
+            ty.clone(),
+            Term::pi(ty.clone(), prop),
+            Term::pi(ty.clone(), ty.clone()),
+            nat.clone(),
+        ]
+        .map(|binder| bytes(&binder));
+        // Each under one binder, that of the motive. `up` puts one more around a variable.
+        let [p, b, g, f, x] = [1, 2, 3, 4, 5].map(Term::var);
+        let up = |variable: &Term| match variable {
+            Term::Var(index) => Term::var(index + 1),
+            _ => unreachable!(),
+        };
+        let proof = Term::Eq(
+            Box::new(nat.clone()),
+            Box::new(Term::var(0)),
+            Box::new(Term::var(0)),
+        );
+        let over = |domain: &Term, answer: Term| bytes(&Term::lam(domain.clone(), answer));
+        for (label, answer, shape) in [
+            ("a type", b.clone(), Some(MotiveShape::ConstantType)),
+            ("a proposition", p.clone(), None),
+            (
+                "a function to a type",
+                Term::pi(nat.clone(), up(&b)),
+                Some(MotiveShape::ConstantType),
+            ),
+            (
+                "a function to a proposition",
+                Term::pi(nat.clone(), up(&p)),
+                None,
+            ),
+            (
+                "a pair of types",
+                Term::sigma(b.clone(), up(&b)),
+                Some(MotiveShape::ConstantType),
+            ),
+            (
+                "a pair with a proposition",
+                Term::sigma(b.clone(), up(&p)),
+                None,
+            ),
+            ("a proposition with a type", Term::sigma(p, up(&b)), None),
+            (
+                "a family of types",
+                Term::app(f.clone(), b.clone()),
+                Some(MotiveShape::ConstantType),
+            ),
+            ("a family of propositions", Term::app(g, b.clone()), None),
+            ("a family without its argument", f.clone(), None),
+            ("no type at all", x, None),
+            (
+                "a binder of the answer",
+                Term::pi(ty.clone(), Term::var(0)),
+                None,
+            ),
+            (
+                "a family of the matched value",
+                Term::app(f, Term::var(0)),
+                Some(MotiveShape::Dependent),
+            ),
+            (
+                "a type behind a proof",
+                Term::pi(proof.clone(), up(&b)),
+                Some(MotiveShape::Convoyed),
+            ),
+        ] {
+            assert_eq!(
+                inspect_non_dependent_motive(&semantic, &outer, &over(&nat, answer), 1).unwrap(),
+                shape,
+                "{label}"
+            );
+        }
+        assert_eq!(
+            inspect_non_dependent_motive(&semantic, &outer, &over(&ty, Term::var(0)), 1).unwrap(),
+            None,
+            "the motive's own binder"
+        );
+
+        // The header of a match counts the binders of its arms by the same reading.
+        semantic.data_metadata.insert(
+            decl_symbol("Nat"),
+            DataMetadata {
+                parameter_count: 0,
+                index_count: 0,
+                constructors: Vec::new(),
+                eliminator: LowerabilityStatus::Supported,
+                lowerability: LowerabilityStatus::Supported,
+            },
+        );
+        for (answer, takes_a_proof) in [(b.clone(), false), (Term::pi(proof, up(&b)), true)] {
+            let matching = bytes(&Term::Elim {
+                fam: GlobalId(1),
+                level_args: Vec::new(),
+                params: Vec::new(),
+                motive: Box::new(Term::lam(nat.clone(), answer)),
+                methods: Vec::new(),
+                indices: Vec::new(),
+                scrut: Box::new(Term::var(4)),
+            });
+            let mut cursor = CanonicalCursor::new(&matching);
+            cursor.expect_tag("elim").unwrap();
+            let header =
+                decode_match_header(&mut cursor, &semantic, &decl_symbol("owner"), &outer).unwrap();
+            assert_eq!(header.convoy_erased_proof_binder, takes_a_proof);
+        }
+    }
+
     #[test]
     fn motive_dependence_in_rigid_family_index_is_admitted() {
         let (semantic, table) = indexed_type_fixture();
@@ -10617,7 +10832,7 @@ fn target (n : Int) : Int = n
         );
         let bytes = canonical_term_bytes(&motive, &table).unwrap();
         assert_eq!(
-            inspect_non_dependent_motive(&semantic, &bytes, 1).unwrap(),
+            closed_motive_shape(&semantic, &bytes, 1).unwrap(),
             Some(MotiveShape::IndexDependent)
         );
         let family = decl_symbol("Nat");
@@ -10628,14 +10843,10 @@ fn target (n : Int) : Int = n
             eliminator: LowerabilityStatus::Supported,
             lowerability: LowerabilityStatus::Supported,
         };
-        assert!(validate_supported_match_motive(
-            &semantic,
-            &decl_symbol("owner"),
-            &family,
-            &data,
-            &bytes
-        )
-        .unwrap());
+        assert!(
+            validate_closed_motive(&semantic, &decl_symbol("owner"), &family, &data, &bytes)
+                .unwrap()
+        );
     }
 
     #[test]
@@ -10661,7 +10872,7 @@ fn target (n : Int) : Int = n
             let motive = constant_type_motive(Term::indformer(GlobalId(1), vec![]), body);
             let bytes = canonical_term_bytes(&motive, &table).unwrap();
             assert_eq!(
-                validate_supported_match_motive(&semantic, &owner, &family, &data, &bytes),
+                validate_closed_motive(&semantic, &owner, &family, &data, &bytes),
                 Err(CheckedCoreBodyViewError::UnsupportedDependentMotive {
                     symbol: owner.clone(),
                     family: family.clone(),
@@ -10708,11 +10919,11 @@ fn target (n : Int) : Int = n
         let family = decl_symbol("Vec");
         let data = &semantic.data_metadata[&family];
         assert_eq!(
-            inspect_non_dependent_motive(&semantic, &bytes, data.index_count + 1).unwrap(),
+            closed_motive_shape(&semantic, &bytes, data.index_count + 1).unwrap(),
             Some(MotiveShape::IndexConvoyed)
         );
         assert_eq!(
-            validate_supported_match_motive(
+            validate_closed_motive(
                 &semantic,
                 &decl_symbol("zipPrimitive"),
                 &family,
@@ -10731,7 +10942,7 @@ fn target (n : Int) : Int = n
         let (semantic, bytes) = decoded_vec_motive(false);
         let data = &semantic.data_metadata[&decl_symbol("Vec")];
         assert_eq!(
-            inspect_non_dependent_motive(&semantic, &bytes, data.index_count + 1).unwrap(),
+            closed_motive_shape(&semantic, &bytes, data.index_count + 1).unwrap(),
             Some(MotiveShape::Convoyed)
         );
     }
@@ -10779,13 +10990,13 @@ fn target (n : Int) : Int = n
             );
             let bytes = canonical_term_bytes(&motive, &table).unwrap();
             assert_eq!(
-                inspect_non_dependent_motive(&semantic, &bytes, data.index_count + 1).unwrap(),
+                closed_motive_shape(&semantic, &bytes, data.index_count + 1).unwrap(),
                 Some(MotiveShape::Dependent),
                 "{label}"
             );
             assert!(
                 matches!(
-                    validate_supported_match_motive(
+                    validate_closed_motive(
                         &semantic,
                         &decl_symbol("zipPrimitive"),
                         &family,
