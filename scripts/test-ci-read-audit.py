@@ -564,6 +564,53 @@ class ParserTests(unittest.TestCase):
                 except AuditError as error:  # refused earlier by the record census
                     self.assertNotIn('exec', str(error))
 
+    def exec_group(self, threads):
+        """A group of `threads` more threads whose first one is in an exec."""
+        clone = '44361 clone3({flags=CLONE_VM|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD}, 88) = '
+        return ['44361 execve("/tmp/rustup", ["rustfmt"], 0x1) = 0', *(f'{clone}{tid}' for tid in threads),
+                '44361 execve("/tmp/rustc", ["rustfmt"], 0x1 <unfinished ...>']
+
+    def test_opaque_entries_of_several_threads_discharged_by_one_exec(self):
+        # The first case has the records of job 163659408528, where all tests passed.
+        opaque, reaped = '{} ???( <unfinished ...>'.format, '{} +++ exited with 0 +++'.format
+        resume = '44361 <... execve resumed>)             = 0'
+        end = ['44361 exit_group(0)                     = ?', reaped('44361')]
+        for entries, reaps in (
+            (['44363', '44362'], ['44365', '44364', '44363', '44362']),
+            (['44364', '44362', '44363'], ['44365', '44363', '44364', '44362']),
+        ):
+            with self.subTest(entries=entries):
+                records = [*self.exec_group(sorted(reaps)), *map(opaque, entries), *map(reaped, reaps),
+                           resume, *end]
+                self.assertEqual(sorted(self.exec_trace(records)), [(tid, 'exec') for tid in sorted(entries)])
+
+    def test_opaque_entries_of_several_threads_exec_refusals(self):
+        # The refusal names the first entry that stays open. Where that is the entry of
+        # 44363, it is so only because the other entry, after it, does not meet the rule.
+        first, second = '44363 ???( <unfinished ...>', '44362 ???( <unfinished ...>'
+        reap_1, reap_2 = '44363 +++ exited with 0 +++', '44362 +++ exited with 0 +++'
+        resume = '44361 <... execve resumed>)             = 0'
+        end = ['44361 exit_group(0)                     = ?', '44361 +++ exited with 0 +++']
+        *start, call = self.exec_group(['44362', '44363'])
+        failed = resume.replace('= 0', '= -1 ENOENT (No such file or directory)')
+        read = '44362 openat(AT_FDCWD, "/tmp/input", O_RDONLY) = 3'
+        opaque = 'audit inconclusive (opaque record) without known group exit: {!r}'.format
+        for label, message, records in (
+            ('t1 the second thread is never reaped', 'incomplete trace: missing reap records for TIDs 44362',
+             [*start, call, first, second, reap_1, resume, *end]),
+            ('t2 it is reaped after the exec has returned', opaque(first),
+             [*start, call, first, second, reap_1, resume, reap_2, *end]),
+            ('t3 it entered before the exec was in flight', opaque(second),
+             [*start, second, call, first, reap_1, reap_2, resume, *end]),
+            ('t4 it makes another call between the two', opaque(first),
+             [*start, call, first, read, second, reap_1, reap_2, resume, *end]),
+            ('t5 the exec fails', opaque(first), [*start, call, first, second, reap_1, reap_2, failed, *end]),
+        ):
+            with self.subTest(label):
+                with self.assertRaises(AuditError) as error:
+                    list(trace_events(records, '/checkout'))
+                self.assertEqual(str(error.exception), message)
+
     # Reduced from a local strace 6.13 trace of a program that forks children
     # and kills each at once. 57 such entries were provoked while each child's
     # next call would have made a directory of its own: none was made.
