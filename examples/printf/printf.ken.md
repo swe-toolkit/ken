@@ -30,9 +30,9 @@ It is used again while arguments remain, so `printf '%s-%s\n' a b c` writes
 
 The program declares `program capabilities FS ReadOnly`, as the other
 coreutils examples do, and never uses the filesystem. `RootExecution Allow`
-lets root run it. It runs in the interpreter only, because `ken
-native-build` [refuses it](#authoring-findings). A pure function lists
-everything the run writes, in order, and `emit` then writes it.
+lets root run it. It runs in the interpreter and as a
+[native program](#authoring-findings). A pure function lists everything the
+run writes, in order, and `emit` then writes it.
 
 The tool has no options. One `--` before FORMAT is dropped, and anything else
 in that place is the FORMAT, so `printf -x` writes `-x`.
@@ -840,17 +840,10 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
 
 ## Authoring findings
 
-- **There is no native program.** `ken native-build` worked for about 13
-  minutes of processor time and then refused `passes`, a pure function:
-
-  ```text
-  error[E0079]: ken native-build: unsupported checked-core expression
-  lowering for decl:native-program::passes [host_computation_argument]: the
-  call argument at checked path [1, 1, 0, 11, 2] performs a HostIO
-  computation when the call is made; native code cannot defer it to where
-  the callee uses it
-  ```
-
+- **The tool builds natively.** `ken native-build` took 17 s of processor time with a
+  release build of `ken`. The program and `ken run` gave the same output, messages and
+  exit code for 11 command lines. The rows of this tool's test run it under `ken run`
+  only.
 - **A refused directive keeps only its spelling.** `PrintfBad` in
   `Data.Text.PrintfFormat` does not say which `*` the directive had, so a
   client cannot read those arguments first, as GNU does.

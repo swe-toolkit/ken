@@ -273,13 +273,14 @@ fn erase_checked_package_with_host_root(
     })
 }
 
+/// The member lowered as a host computation, and [`answer_may_perform`] for it.
 fn lower_checked_host_declaration(
     validated: checked_core::ValidatedCheckedCorePackage<'_>,
     target_closure: &[StableSymbol],
     symbol: &StableSymbol,
     spine: &CheckedHostSpineV1,
     native_plans: Option<&mut NativeLoweringPlanCollector>,
-) -> Result<RuntimeDeclaration, ErasureError> {
+) -> Result<(RuntimeDeclaration, bool), ErasureError> {
     let package = validated.package();
     let semantic = &package.artifact.semantic;
     let reachable_declarations = checked_host_body_view_symbols(semantic, target_closure);
@@ -368,7 +369,9 @@ fn lower_checked_host_declaration(
         }
         error => error,
     })?;
-    Ok(RuntimeDeclaration {
+    let may_perform =
+        answer_may_perform(semantic, symbol, &declaration.checked_type, parameter_count, spine)?;
+    let lowered = RuntimeDeclaration {
         symbol: symbol.to_string(),
         kind: RuntimeDeclarationKind::Transparent {
             body: RuntimeExpr::Closure {
@@ -380,7 +383,8 @@ fn lower_checked_host_declaration(
             },
         },
         metadata: metadata_for_symbol(package, symbol),
-    })
+    };
+    Ok((lowered, may_perform))
 }
 
 fn checked_host_declaration_closure(
@@ -806,9 +810,65 @@ fn is_host_io_type(
     let head = checked_core::checked_type_whnf_head(semantic, checked_type, host_io)
         .map_err(|reason| expression_lowering_error(root, "host_answer_member_type", reason))?;
     Ok(matches!(head, Some(checked_core::CheckedTypeWhnfHead::Symbol(head))
-        if head == *host_io
-            || ret.and_then(|ret| ret.components.split_last())
-                .is_some_and(|(_, tree)| tree == head.components)))
+        if is_computation_head(&head, host_io, ret)))
+}
+
+/// Whether the head of a checked type is `HostIO` or, with `ret`, the tree family that
+/// `HostIO` unfolds to.
+fn is_computation_head(
+    head: &StableSymbol,
+    host_io: &StableSymbol,
+    ret: Option<&StableSymbol>,
+) -> bool {
+    head == host_io
+        || ret
+            .and_then(|ret| ret.components.split_last())
+            .is_some_and(|(_, tree)| tree == head.components)
+}
+
+/// Whether a call of `symbol` with the arguments that its body binds may perform: its answer
+/// is a computation, or the type does not say. The host lowering also accepts a body that
+/// ends in calls of other members, and such a member may answer a plain value.
+///
+/// The answer is read as `record_invocation_return` reads it: a pair is no computation, and
+/// a pair with a proof is stored as its first part, which may be one.
+fn answer_may_perform(
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    symbol: &StableSymbol,
+    checked_type: &[u8],
+    binders: usize,
+    spine: &CheckedHostSpineV1,
+) -> Result<bool, ErasureError> {
+    let type_error =
+        |reason: String| expression_lowering_error(symbol, "host_answer_member_type", reason);
+    let Some(answer) = checked_core::checked_pi_codomain_through_aliases(
+        semantic,
+        checked_type,
+        binders,
+        &spine.host_io,
+    )
+    .map_err(type_error)?
+    else {
+        return Ok(true);
+    };
+    let answer = match checked_core::checked_stored_answer(semantic, answer.clone())
+        .map_err(type_error)?
+    {
+        Some(checked_core::StoredAnswer::Of(stored)) => stored,
+        Some(checked_core::StoredAnswer::Pair) => return Ok(false),
+        None => answer,
+    };
+    let head = checked_core::checked_type_whnf_head(semantic, &answer, &spine.host_io)
+        .map_err(type_error)?;
+    Ok(match head {
+        Some(checked_core::CheckedTypeWhnfHead::Symbol(head)) => {
+            is_computation_head(&head, &spine.host_io, Some(&spine.ret))
+        }
+        Some(checked_core::CheckedTypeWhnfHead::Variable)
+        | Some(checked_core::CheckedTypeWhnfHead::NonScalar)
+        | Some(checked_core::CheckedTypeWhnfHead::Undecided)
+        | None => true,
+    })
 }
 
 /// The formal a bare checked Variable names, `depth` binders inside its owner.
@@ -3143,8 +3203,8 @@ fn lower_host_closure(
         // the fallback lowers the member against the untouched plans.
         //
         // The attempt accepts a body that ends in a call of another member, whatever
-        // that member answers. A kept function answers a number or bytes, so it is not
-        // asked.
+        // that member answers. So the member's own answer decides whether it performs. A
+        // kept function answers a number or bytes, so it is not asked.
         let mut trial = native_plans.as_deref().cloned();
         let attempt = (!kept_function(&package.artifact.semantic, &symbol)).then(|| {
             lower_checked_host_declaration(
@@ -3157,11 +3217,13 @@ fn lower_host_closure(
         });
         let declaration = match attempt {
             None => lower_pure(native_plans.as_deref_mut())?,
-            Some(Ok(declaration)) => {
+            Some(Ok((declaration, may_perform))) => {
                 if let (Some(plans), Some(trial)) = (native_plans.as_deref_mut(), trial) {
                     *plans = trial;
                 }
-                performing.insert(symbol.clone());
+                if may_perform {
+                    performing.insert(symbol.clone());
+                }
                 declaration
             }
             Some(Err(error))

@@ -70,7 +70,9 @@ two reads is one record. `FILE1` is read before `FILE2`.
 The entrypoint declares `program capabilities FS ReadOnly "/"
 FollowWithinScope`, so it can read any file that its user can read and cannot
 write one, and it follows every symbolic link. `RootExecution Allow` lets root
-run it. It uses the interpreter and makes no native parity claim.
+run it. `ken native-build` builds it: in 12 calls the native program and `ken
+run` gave the same output, messages and exit code. The rows of its test run it
+under `ken run` only.
 
 These behave differently from GNU `join`:
 

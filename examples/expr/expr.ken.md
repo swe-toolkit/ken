@@ -1082,6 +1082,7 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   processor time, nearly all of it for checking the packages. A sum of 1001
   numbers took 7 s more, a text of 3000 octets matched with `a*b*` 15 s more, and
   the product of two numbers of 20000 digits 17 s more.
-- **There is no native program.** `ken native-build` stopped after 564 s with
-  `E0079`: it says that an argument in `cells` of `Data.Text.BasicRegex` performs
-  a host computation. That function is pure. The tool makes no native claim.
+- **The tool builds natively.** `ken native-build` took 26 s of processor time with a
+  release build of `ken`. The program and `ken run` gave the same output, messages and
+  exit code for 16 command lines. The rows of this tool's test run it under `ken run`
+  only.
