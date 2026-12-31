@@ -915,7 +915,17 @@ class_field ::= field_name : type
 
 An unmarked field is **unclassified** and keeps the pre-SURF-2 behaviour: the
 instance field is checked only against its declared type, and projection carries
-no extra static-purity signal. A marked field's keyword is a **checked
+no extra static-purity signal.
+
+Whatever its marker, a field releases the effect row that its declared type
+writes (`36 §1.1`). A `proc` field whose type writes no closed row releases a
+label of its own, which no `visits` covers. Reading a field by its name
+releases that field's row, wherever the class value comes from: a parameter,
+a constraint's dictionary, an instance, a pair, a record or a data type.
+Reading a class value by position releases the rows of all its fields.
+Handing a class value on releases nothing; the function that reads it does.
+
+A marked field's keyword is a **checked
 signature** over the field declaration itself, reusing the definition-level
 SURF-1 purity discipline (`§1`, `36 §1.6`): `const`/`fn` fields must be pure
 with the corresponding explicit-value-arity classification, and `proc` fields
