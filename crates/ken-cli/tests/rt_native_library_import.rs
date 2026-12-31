@@ -723,25 +723,6 @@ pub fn f (n : Int) : Int = kept n trusted
         &["unsupported export shape", "argument 1 is of type Float"],
     );
 
-    // A function that computes between its arguments, listed as an older compiler did. The
-    // archive of that library holds it with the work behind the last argument.
-    let mut listed = library();
-    let text = BETWEEN.replace("half", "f");
-    folder.write("save.ken", &text);
-    let saved = saved_export(&folder.path("save.ken"), "f");
-    std::fs::write(listed.path("L.f.kenexport"), &saved).unwrap();
-    let mut companion = listed.companion();
-    companion.exports[0].saved_export_digest = Sha256::digest(&saved).to_vec();
-    companion.exports[0].shape = ["Int", "Int", "Int"].map(String::from).to_vec();
-    listed.rewrite(&companion);
-    refused(
-        &listed,
-        &[
-            "unsupported export shape",
-            "it computes before it has all its arguments",
-        ],
-    );
-
     // The right function under another shape and under another name.
     let mut other = library();
     let mut companion = other.companion();
@@ -753,6 +734,72 @@ pub fn f (n : Int) : Int = kept n trusted
     companion.exports[0].native_name = format!("ken_lib_v1_{}", "0".repeat(64));
     other.rewrite(&companion);
     refused(&other, &["export binding"]);
+}
+
+/// The library of `text` as a compiler from before the rule of section 4.1 about the body
+/// wrote it. Its `f` has a native name also if it computes between its two arguments, and
+/// the archive holds `compiled`. The saved export, the fields and the hash of the package are
+/// those of `text`, and the name, the shape and the archive belong to them.
+fn as_listed_before(text: &str, compiled: &str) -> Library {
+    let mut library = Library::new("L", text, &["f"], &[]);
+    let mut companion = library.companion();
+    if let Some(export) = companion.checked.pop() {
+        companion.exports.push(Export {
+            symbol: export.symbol,
+            shape: ["Int", "Int", "Int"].map(String::from).to_vec(),
+            native_name: String::new(),
+            saved_export_digest: export.saved_export_digest,
+            fixity: Some(export.fixity),
+        });
+    }
+    companion.derive_native_names();
+    let of_archive = Library::new("L", compiled, &["f"], &[]);
+    let its_name = &of_archive.companion().exports[0].native_name;
+    let archive = std::fs::read(of_archive.archive_path()).unwrap();
+    let archive = with_name(archive, its_name, &companion.exports[0].native_name);
+    companion.archive_digest = Sha256::digest(&archive).to_vec();
+    std::fs::write(library.archive_path(), archive).unwrap();
+    library.rewrite(&companion);
+    library
+}
+
+/// Section 4.1. An older compiler gave a native name to a function that computes between its
+/// arguments, and put that work behind the last one. The same library with a function that
+/// takes both arguments at once is accepted, and answers from this archive, so what is
+/// refused in the other is its body and nothing else.
+#[test]
+fn an_older_library_whose_export_computes_between_its_arguments_is_refused() {
+    let work = "match leq_int (div_int (60 : Int) (sub_int a (1 : Int))) (20 : Int)";
+    let between = format!(
+        "pub fn f (a : Int) : Int → Int = {work} {{
+  True ↦ λb. add_int (1 : Int) b; False ↦ λb. add_int (2 : Int) b }}
+"
+    );
+    let at_once = |more: &str| {
+        format!(
+            "pub fn f (a : Int) (b : Int) : Int = add_int ({more} : Int) ({work} {{
+  True ↦ add_int (1 : Int) b; False ↦ add_int (2 : Int) b }})
+"
+        )
+    };
+    let accepted = as_listed_before(&at_once("0"), &at_once("100"));
+    let folder = Folder::new(&[]);
+    let program = "import L (f)\n\nfn answer (n : Int) : Int = f n n\n";
+    let output = folder.build(program, &[accepted.pinned()]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(folder.run(&["3", "9"]).stdout, b"105\n110\n");
+    let older = as_listed_before(&between, &at_once("0"));
+    let folder = Folder::new(&[]);
+    let output = folder.build(program, &[older.pinned()]);
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{error}");
+    for part in [
+        "E0093",
+        "unsupported export shape",
+        "it computes before it has all its arguments",
+    ] {
+        assert!(error.contains(part), "{part}: {error}");
+    }
 }
 
 /// Step 6 of section 6 for the three fields that say what the library was built for.

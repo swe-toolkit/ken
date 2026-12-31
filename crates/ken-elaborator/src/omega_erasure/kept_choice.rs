@@ -591,8 +591,11 @@ impl StrictHead<'_> {
             return Some((same, true));
         }
         let open = match whnf(self.checked, ctx, ty) {
-            Term::Pi(domain, codomain) if parts.iter().any(|p| matches!(p.term, Term::Lam(..))) => {
-                // What is not written as a `λ` is a value already, so it can be applied
+            Term::Pi(domain, codomain)
+                if parts.iter().any(|p| matches!(p.term, Term::Lam(..)))
+                    && parts.iter().all(|p| self.is_finished(ctx, p)) =>
+            {
+                // Each part is finished, so what is not written as a `λ` can be applied
                 // under one.
                 let bodies: Vec<Part> = parts
                     .iter()
@@ -615,6 +618,19 @@ impl StrictHead<'_> {
             Some(open) => Some((open, true)),
             None => Some((building.by_decision(self.checked, parts, built, ty)?, false)),
         }
+    }
+
+    /// Whether nothing of `part` is left to compute before it gets its next argument. The
+    /// ends of a choice are like that (`gather`), but the body of a `λ` need not be: it can
+    /// divide first, and answer a function then.
+    fn is_finished(&self, ctx: &Scope, part: &Part) -> bool {
+        // The variables that only this end has stand between the decision and what is built.
+        let depth = ctx.len() + part.reads;
+        !computed(self.env, &part.term)
+            && !self
+                .work
+                .faults
+                .evaluation_reaches(self.env, depth, &part.term)
     }
 
     fn build_pair(
