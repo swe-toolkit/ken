@@ -41,9 +41,9 @@ grant needs the full filesystem grant beside it
 Ken's capability confinement; the declaration acknowledges that.
 `RootExecution Allow` lets root run it. The claim of the signals and the
 readiness set visit `FS`, and the deadline reads the monotonic clock, which
-visits `Clock`. The tool's test runs it in the interpreter only; the
-[authoring findings](#authoring-findings) say what was seen of the native
-program.
+visits `Clock`. The tool's test runs it in the interpreter only, but for a stop
+of the tool; the [authoring findings](#authoring-findings) say what was seen of
+the native program.
 
 `main` reads the options, then the two operands it needs, then checks that
 the signal is one the tool can send. Any refusal ends the run with exit
@@ -450,6 +450,11 @@ on, and a COMMAND that goes on still has its limit. With `-k K` the first signal
 starts the time K as well, and KILL comes after K or at the limit, whichever is
 earlier. A second signal goes on to COMMAND and starts nothing.
 
+The limit counts once, from the start of COMMAND, and the time in which
+`timeout` itself is stopped counts too, as with Ctrl-Z and `fg`. If the limit
+passes in that time, the signal comes as soon as `timeout` goes on. GNU does the
+same.
+
 ```ken
 -- Whether the limit has passed, and whether KILL comes when the time is up.
 data Stage = MkStage Bool Bool
@@ -652,8 +657,9 @@ Each was measured against GNU `timeout` 9.7 with `LC_ALL=C`.
   goes on without a limit. GNU hands QUIT on.
 - **A signal to the whole process group,** as from a terminal, can reach COMMAND
   twice: by itself, and handed on by the tool. That is so with GNU too.
-- **A signal after the end of COMMAND** ends the tool, if it comes before the
-  tool has ended.
+- **A signal after the end of COMMAND** is dropped while the tool still claims
+  its signals, and the tool ends with the code of COMMAND. In the short time from
+  then to its own end, the signal can end the tool.
 - **A signal that the caller ignores.** GNU gives COMMAND the default action of
   HUP, INT and TERM back. A child of Ken goes on ignoring what the caller
   ignored. So under `nohup` a HUP to `timeout` ends COMMAND with GNU, and does

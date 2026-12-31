@@ -585,9 +585,10 @@ const claim_tag : UInt16 = 1
 The watch goes round once for each signal, and once when the time is up. An
 ended command comes first, then the time, then a signal. The set names a signal
 that waits even if the time is up, so the clock is read before a signal is
-taken. Otherwise signals without a pause would put the limit off. After any
+taken. Otherwise signals without a pause would put the limit off. After a
 failure the command is lost, because a watch that goes on without its set or its
-claim would miss something.
+claim would miss something. An interrupted wait is no such failure: it is begun
+again, with the same reading of the clock at which the time is up.
 
 The bound of 2^54 rounds is out of reach. A native program that got a signal
 every microsecond would come to it after 570 years.
@@ -733,8 +734,11 @@ fn with_state
 
 data Seen = WaitFailed | CommandIsOver | CommandRuns
 
+-- A program that is stopped and then goes on, as after Ctrl-Z and `fg`, has its wait
+-- interrupted. Nothing has ended by that, and the watch goes round once more.
 fn seen_in (answer : Result ResourceError ReadinessOutcome) : Seen =
   match answer {
+    Err (ResourceError.ResourceHostIO IOError.Interrupted) ↦ CommandRuns;
     Err _ ↦ WaitFailed;
     Ok outcome ↦
       match outcome {
@@ -1064,8 +1068,9 @@ it gets every signal. Here there are two, which leaves some differences:
 - **A signal to the whole group,** as from a terminal, reaches the command
   itself and comes from the tool once more. A claim does not say who has sent a
   signal, so the tool cannot tell.
-- **After the end of the command** a signal ends the tool, if it comes before
-  the tool has ended.
+- **After the end of the command** a signal is dropped while the claim is still
+  open, and the tool ends with the code of the command. In the short time from
+  then to the end of the tool, a signal can end the tool.
 - **A signal that the caller ignores** is still ignored by the command. But the
   claim sees it, and one that the caller has blocked, so `react` gets both.
 - **Only the standard streams go on.** Another open descriptor of the tool does

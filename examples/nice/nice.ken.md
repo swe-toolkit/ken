@@ -541,8 +541,7 @@ const help_text : Bytes =
 
 ## Divergences from GNU
 
-Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row, but for a
-signal after the end of COMMAND, which no test can time:
+Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 
 - **A command killed by a signal.** GNU `nice` replaces itself with COMMAND, so when
   COMMAND is killed by a signal, the process its parent waits for was killed by that
@@ -554,8 +553,10 @@ signal after the end of COMMAND, which no test can time:
   so all of them do.
 - **A signal to the whole process group,** as from a terminal, can reach COMMAND
   twice: by itself, and handed on by the tool. With GNU it comes once.
-- **A signal after the end of COMMAND** ends the tool, if it comes before the
-  tool has ended. GNU has only the one program.
+- **A signal after the end of COMMAND** is dropped while the tool still claims
+  its signals, and the tool ends with the code of COMMAND. In the short time from
+  then to its own end, the signal can end the tool. GNU has only the one
+  program.
 - **A descriptor above 2** that is open in the tool does not reach COMMAND. GNU
   hands it on.
 - **An entry with an empty name in the environment,** such as `=x`. GNU passes it on
@@ -584,4 +585,5 @@ signal after the end of COMMAND, which no test can time:
   a long option, and whether it is one depends on the option before it.
 - **The tool builds natively.** `ken native-build` took 22 s of processor time. The
   program and `ken run` each gave what GNU gives for 178 command lines, but for the
-  differences above. The rows of this tool's test run it under `ken run` only.
+  differences above. The rows of this tool's test run it under `ken run` only, but
+  for a long `PATH` and a stop of the tool.

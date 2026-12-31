@@ -574,8 +574,10 @@ proc complain (message : Bytes) (code : UInt8) : HostIO AFull ExitCode visits [C
   all of them do.
 - **A signal to the whole process group,** as from a terminal, can reach COMMAND
   twice: by itself, and handed on by the tool. With GNU it comes once.
-- **A signal after the end of COMMAND** ends the tool, if it comes before the
-  tool has ended. GNU has only the one program.
+- **A signal after the end of COMMAND** is dropped while the tool still claims
+  its signals, and the tool ends with the code of COMMAND. In the short time from
+  then to its own end, the signal can end the tool. GNU has only the one
+  program.
 - **A descriptor above 2** that is open in the tool does not reach COMMAND. GNU
   hands it on.
 - **Environment names the spawn refuses.** GNU passes an entry with an empty
@@ -616,7 +618,7 @@ proc complain (message : Bytes) (code : UInt8) : HostIO AFull ExitCode visits [C
   program equals GNU `env` in exit status and output for 15 command lines: the
   options, a command that runs, one that is not found or not allowed, and one that
   a signal ends, by the code that a shell shows. The rows of this tool's test run it
-  under `ken run` only.
+  under `ken run` only, but for a stop of the tool.
 - **A type and a constructor cannot share a name.** `data Parsed =
   BadOptions | Parsed Options (List Bytes)` fails with `DuplicateDefinition
   { name: "Parsed" }`, so the type here is `Reading`. Types and constructors

@@ -1,5 +1,6 @@
 //! APP-COREUTILS-A-SIGNAL-REACHES-THE-COMMAND: what `examples/nice`, `examples/env` and
-//! `examples/timeout` do if a signal comes while their command runs, through `ken run`.
+//! `examples/timeout` do if a signal comes while their command runs, through `ken run`. What they
+//! do after a stop is asked of the native programs too.
 //!
 //! The answers are those of GNU coreutils 9.7 with `LC_ALL=C` for the same command, but for the
 //! tests named `*_as_stated`, which pin the tools' own answers and say what GNU does. A tool ends
@@ -22,6 +23,8 @@ use tempfile::TempDir;
 const PATIENCE: Duration = Duration::from_secs(150);
 
 const START: &str = include_str!("fixtures/coreutils_signals/start.c");
+
+const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":4194304,"words":33554432,"data_bytes":16777216,"native_int_limbs":65536},"persistent":{"nodes":4194304,"words":33554432,"data_bytes":16777216,"native_int_limbs":65536}}"#;
 
 const HUP: (&str, i32) = ("HUP", libc::SIGHUP);
 const INT: (&str, i32) = ("INT", libc::SIGINT);
@@ -63,8 +66,20 @@ impl Run {
         ignored: Option<i32>,
         library_does: Option<(&str, &str)>,
     ) -> Run {
+        let mut ken = Command::new(env!("CARGO_BIN_EXE_ken"));
+        ken.arg("run").arg(page(tool[0])).arg("--").args(&tool[1..]);
+        Run::of(ken, then, ignored, library_does)
+    }
+
+    /// As `start`, for a tool that is there already.
+    fn of(
+        mut ken: Command,
+        then: Then,
+        ignored: Option<i32>,
+        library_does: Option<(&str, &str)>,
+    ) -> Run {
         let end = if then == Then::Ends { "; exit 7" } else { "" };
-        let mut script = String::new();
+        let mut script = "echo $$ >pid\n".to_owned();
         for (name, _) in ALL.iter().filter(|_| then != Then::Nothing) {
             script += &format!("trap 'echo {name} >>log{end}' {name}\n");
         }
@@ -72,8 +87,6 @@ impl Run {
 
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("stay"), "").unwrap();
-        let mut ken = Command::new(env!("CARGO_BIN_EXE_ken"));
-        ken.arg("run").arg(page(tool[0])).arg("--").args(&tool[1..]);
         ken.args(["/bin/sh", "-c", &script]).current_dir(dir.path());
         ken.stdin(Stdio::null()).process_group(0);
         if let Some((what, file)) = library_does {
@@ -120,6 +133,14 @@ impl Run {
         assert_eq!(unsafe { libc::kill(self.tool.id() as i32, signal) }, 0);
     }
 
+    /// Stops the tool alone while it waits for its command.
+    fn stop(&self) {
+        let tool = self.tool.id();
+        eventually("the tool waits", || state(tool) == Some('S'));
+        self.send(libc::SIGSTOP);
+        eventually("the tool is stopped", || state(tool) == Some('T'));
+    }
+
     /// Lets the command end by itself.
     fn may_end(&self) {
         std::fs::remove_file(self.dir.path().join("stay")).unwrap();
@@ -149,6 +170,32 @@ impl Drop for Run {
         let _ = self.tool.kill();
         let _ = self.tool.wait();
     }
+}
+
+fn eventually(what: &str, seen: impl Fn() -> bool) {
+    let started = Instant::now();
+    while !seen() {
+        assert!(started.elapsed() < PATIENCE, "not seen: {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The letter for the state of a process: `S` waits, `T` is stopped, and `Z` has ended.
+fn state(process: u32) -> Option<char> {
+    let stat = std::fs::read_to_string(format!("/proc/{process}/stat")).ok()?;
+    stat.rsplit_once(") ")?.1.chars().next()
+}
+
+/// The tool as a native program, in `dir`.
+fn native(tool: &str, dir: &Path) -> PathBuf {
+    let (profile, artifact) = (dir.join("profile.json"), dir.join("artifact"));
+    std::fs::write(&profile, PROFILE).unwrap();
+    std::fs::create_dir(&artifact).unwrap();
+    let mut build = Command::new(env!("CARGO_BIN_EXE_ken"));
+    build.arg("native-build").args([&page(tool), &artifact, &profile]);
+    let built = build.output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    artifact.join("ken-starter")
 }
 
 /// Makes the library of `start.c` in `dir`.
@@ -403,4 +450,119 @@ fn a_descriptor_above_two_does_not_arrive_as_stated() {
         let ran = run.args(["/bin/sh", "-c", look]).stdin(Stdio::null()).output().unwrap();
         assert_eq!((ran.status.code(), &ran.stdout[..]), (Some(0), &b"closed\n"[..]), "{tool:?}");
     }
+}
+
+/// AC-4. Promise class: transition sentinel for `nice` and `env`, whose GNU programs are the
+/// command, and normative compatibility vector for `timeout`. MEASURED: the end of a tool if TERM
+/// comes when the command has ended and the tool has not collected it, which a library sees to.
+/// CLAIMED: while the claim is open, such a signal changes nothing. THE GAP: under `ken run`; in
+/// which order the tool sees the two makes no difference to its end.
+#[test]
+fn a_signal_after_the_end_is_dropped_as_stated() {
+    for tool in [&["nice"][..], &["env"], &["timeout", "600"]] {
+        let mut run = Run::start(tool, Then::Nothing, None, Some(("LATE", "yes")));
+        run.until("the command runs", |log| log == ["up"]);
+        let command = std::fs::read_to_string(run.dir.path().join("pid")).unwrap();
+        let command = command.trim().parse().unwrap();
+        run.may_end();
+        eventually("the command has ended", || state(command) == Some('Z'));
+        run.send(libc::SIGTERM);
+        assert_eq!(run.told(), (Some(3), noted(&["end"])), "{tool:?}");
+    }
+}
+
+/// AC-4. Promise class: transition sentinel, as above. MEASURED: the end of a tool if TERM comes
+/// just after it has given its claim back, which a library sees to. CLAIMED: from then on a
+/// signal can end the tool. THE GAP: under `ken run`, and one moment of that time.
+#[test]
+fn a_signal_after_the_claim_ends_the_tool_as_stated() {
+    for tool in [&["nice"][..], &["env"], &["timeout", "600"]] {
+        let mut run = Run::start(tool, Then::Nothing, None, Some(("AFTER", "go")));
+        run.until("the command runs", |log| log == ["up"]);
+        run.may_end();
+        let seen = run.dir.path().join("seen");
+        eventually("the claim is closed", || seen.exists());
+        run.send(libc::SIGTERM);
+        assert_eq!(run.end().signal(), Some(libc::SIGTERM), "{tool:?}");
+        assert_eq!(run.log(), ["up", "end"], "{tool:?}");
+    }
+}
+
+/// Promise class: normative compatibility vector. MEASURED: the code of the tool if it and its
+/// command are stopped and go on, as with Ctrl-Z and `fg`. CLAIMED: a stop does not lose the
+/// command. THE GAP: under `ken run`; the native programs have tests of their own.
+#[test]
+fn a_stopped_job_goes_on_to_its_end() {
+    for tool in [&["nice"][..], &["env"], &["timeout", "600"]] {
+        let mut run = Run::new(tool, Then::Nothing, None);
+        std::thread::sleep(Duration::from_millis(300));
+        for signal in [libc::SIGSTOP, libc::SIGCONT] {
+            // SAFETY: the tool leads a group of its own, and has not been waited for.
+            assert_eq!(unsafe { libc::kill(-(run.tool.id() as i32), signal) }, 0);
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        run.may_end();
+        assert_eq!(run.told(), (Some(3), noted(&["end"])), "{tool:?}");
+    }
+}
+
+/// The native tool is stopped while it waits, and goes on. Then the command ends by itself, or a
+/// TERM to the tool reaches it.
+fn waits_on_after_a_stop(tool: &Path, options: &[&str]) {
+    let start = |then| {
+        let mut native = Command::new(tool);
+        native.args(options);
+        let run = Run::of(native, then, None, None);
+        run.until("the command runs", |log| log == ["up"]);
+        run.stop();
+        run.send(libc::SIGCONT);
+        run
+    };
+    let mut run = start(Then::Nothing);
+    run.may_end();
+    assert_eq!(run.told(), (Some(3), noted(&["end"])), "{tool:?}");
+
+    let mut run = start(Then::Ends);
+    run.send(libc::SIGTERM);
+    assert_eq!(run.told(), (Some(7), noted(&["TERM"])), "{tool:?}");
+}
+
+/// Promise class: normative compatibility vector. MEASURED: the code of the native tool, and what
+/// the command notes, if the tool alone was stopped. CLAIMED: the system interrupts the wait, and
+/// the tool waits again. THE GAP: one stop.
+#[test]
+fn a_native_nice_waits_on_after_a_stop() {
+    let dir = tempfile::tempdir().unwrap();
+    waits_on_after_a_stop(&native("nice", dir.path()), &[]);
+}
+
+/// As `a_native_nice_waits_on_after_a_stop`.
+#[test]
+fn a_native_env_waits_on_after_a_stop() {
+    let dir = tempfile::tempdir().unwrap();
+    waits_on_after_a_stop(&native("env", dir.path()), &[]);
+}
+
+/// As `a_native_nice_waits_on_after_a_stop`. A limit that has passed during the stop is over at
+/// once when the tool goes on. One that began again would take 20 s from there.
+#[test]
+fn a_native_timeout_waits_on_and_keeps_its_limit_after_a_stop() {
+    let dir = tempfile::tempdir().unwrap();
+    let tool = native("timeout", dir.path());
+    waits_on_after_a_stop(&tool, &["600"]);
+
+    let mut timeout = Command::new(&tool);
+    timeout.arg("20");
+    let mut run = Run::of(timeout, Then::GoesOn, None, None);
+    run.until("the command runs", |log| log == ["up"]);
+    run.stop();
+    std::thread::sleep(Duration::from_secs(21));
+    assert_eq!(run.log(), ["up"]);
+    let goes_on = Instant::now();
+    run.send(libc::SIGCONT);
+    run.until("the limit passes", |log| log.len() > 1);
+    let took = goes_on.elapsed();
+    run.may_end();
+    assert_eq!(run.told(), (Some(124), noted(&["TERM", "end"])));
+    assert!(took < Duration::from_secs(15), "the limit began again: {took:?}");
 }
