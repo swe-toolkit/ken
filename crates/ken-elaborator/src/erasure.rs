@@ -2262,7 +2262,8 @@ impl PerformedScrutinee<'_> {
     /// for the answer if two arms perform. The two counts repeat the planner's
     /// (`selected_pending_calls.rs`): they keep the route of a program that builds
     /// as data, such as one with an arm that stops at a nested pattern. The place
-    /// is needed for a right answer.
+    /// is needed for a right answer. No such fold stands in the continuation of a
+    /// stored step: the planner's `derive_performed_steps` rests on that.
     fn performs_bracket_choice(
         &self,
         bind: &checked_core::CheckedCoreMatchView,

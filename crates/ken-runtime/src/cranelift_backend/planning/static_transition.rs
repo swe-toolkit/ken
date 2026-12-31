@@ -772,6 +772,15 @@ pub(in crate::cranelift_backend) struct StaticTransitionPlan<'src> {
     /// phase A on a feasible plane; `None` before phase A, after phase B (taken),
     /// or on an opaque-K refusal (which sets `static_response_infeasible` instead).
     static_response_phase_a: Option<StaticResponsePhaseA>,
+    /// The steps that the function holding them performs. A step gets an owner, or counts
+    /// in a decision about another step, only if it is one of these. The others stand in
+    /// an operand: the program stores them, and they keep a continuation context alone, so
+    /// that they can be built as values. Installed with phase A.
+    performed_steps: BTreeSet<StaticOriginId>,
+    /// The stored steps without a continuation unit. They are kept in the plain form. No
+    /// decision about a performed step reads them: `refuse_stored_step_at_wrapped_slot`
+    /// alone asks whether there is one.
+    plain_stored_steps: BTreeSet<StaticOriginId>,
     /// Complete closed return settlement for every installed response owner.
     /// Built once after phase B, validated by exact re-derivation at closure.
     pub(in crate::cranelift_backend) pending_vis_settlements: PendingVisSettlements,

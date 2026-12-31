@@ -13561,7 +13561,8 @@ impl<'src> StaticTransitionPlan<'src> {
     }
 
     /// The fold of a wrapped slot reads the rest of every step in the wrapped
-    /// form. A step without a continuation unit is stored in the plain form. So
+    /// form. A step without a continuation unit is stored in the plain form: a
+    /// performed one has a Deferred row, a stored one is in `plain_stored_steps`. So
     /// if the program has such a step, no source of the fold may be a value that
     /// is not followed to its construction: it could be that step. A fold in the
     /// flow rebuilds the steps of its own scrutinee, so that is a source too.
@@ -13569,9 +13570,11 @@ impl<'src> StaticTransitionPlan<'src> {
         &self,
         slots: &[RecursiveCarrierSlot],
     ) -> Result<(), CraneliftBackendError> {
-        if !self.static_response_deferred.iter().any(|row| {
-            row.sub_case() == DeferredResponseSubCase::NoContinuationUnit
-        }) {
+        if self.plain_stored_steps.is_empty()
+            && !self.static_response_deferred.iter().any(|row| {
+                row.sub_case() == DeferredResponseSubCase::NoContinuationUnit
+            })
+        {
             return Ok(());
         }
         let units = self.continuation_units()?;

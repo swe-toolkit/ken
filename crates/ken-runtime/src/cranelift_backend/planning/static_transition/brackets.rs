@@ -751,7 +751,7 @@ fn child_is_operand(parent: &RuntimeExpr, position: usize, operand: bool) -> boo
 /// Whether the fold at `origin`, if it is one over an action, answers with an action:
 /// then its case of a step builds a step. A fold that performs an action runs the step
 /// in that case.
-fn answers_with_an_action(plan: &StaticTransitionPlan<'_>, origin: StaticOriginId)
+pub(super) fn answers_with_an_action(plan: &StaticTransitionPlan<'_>, origin: StaticOriginId)
     -> Result<bool, CraneliftBackendError>
 {
     let vis = &plan.process_symbols.itree_vis;
