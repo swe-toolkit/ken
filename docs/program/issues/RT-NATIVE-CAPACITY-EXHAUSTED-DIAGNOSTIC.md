@@ -40,6 +40,13 @@ caller cannot tell it from a program that answered "no" with exit 1.
   `tree_mirror` given a chain of 37 directories makes two of them and then exits
   1 without a message. In its own table exit 1 means that it mirrored what it
   could. `datagram_probe`'s client does the same after 200 exchanges.
+- **Tools that now build do it too** (Adversary `evt_4271eejrzryab`, on
+  UNION-81; `run.sh KEN PAGE [NATIVE]` in
+  `/workspaces/ken/tmp/adversary-scratch/native-tail-loses-a-long-end/`). With
+  65,536 nodes, `seq 5000 | tail -n 4000` ends with 1, no output and no message;
+  `ken run` and GNU answer it. `tail` keeps about 16,000 octets of standard
+  input, at four nodes each. `base32` stops at 7,000 octets, `base64` at 8,000,
+  `unexpand` at 4,096. With a larger profile `tail` and `unexpand` are right.
 
 Treat anchors as perishable. If a fixed input is false on the landed base,
 stop and report the mismatch; do not build around it.
@@ -64,7 +71,10 @@ function.
 - **AC-3.** A refusal in `ken_activation_v1_begin` prints its own line.
 - **AC-4.** `tree_mirror` on a tree that is too large for the profile prints the
   line and ends in the new way. Its README names both.
-- **AC-5.** CI is green.
+- **AC-5.** `seq 5000 | tail -n 4000`, native, prints the line and ends in the new
+  way. The pages of `tail`, `base32`, `base64` and `unexpand` say under which
+  profile they were built and how much they hold with it.
+- **AC-6.** CI is green.
 
 ## Stop
 

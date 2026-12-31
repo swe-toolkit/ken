@@ -30,6 +30,9 @@ the catalog, once, with the law that the cut does not show.
 - **`run_in_parts` in `basenc`** proves the law for any step and any state;
   `cut`, `head` and `tr` prove it again, 540 lines together. They skip the join
   when a step writes nothing, and the general form must do so too.
+- **What a tool holds, it holds in pieces.** The native `tail` turns every piece
+  that it keeps into a list of octets, four nodes for each octet, so it runs out
+  at about 16,000 octets of standard input (Adversary `evt_4271eejrzryab`).
 - **It comes after the host model,** since a tool's theorem then uses the law of
   this one procedure and not one for each tool.
 
@@ -44,6 +47,9 @@ the catalog, once, with the law that the cut does not show.
   against the host model.
 - **AC-3.** `cut`, `head` and `tr` move; rows stay, time and native size within
   5 percent.
+- **AC-4.** `tail` holds the pieces as they were read: `seq 200000 | tail -n
+  150000` is right natively with the standard profile, and its nodes grow with
+  the number of pieces.
 - **Mutation.** A piece that is dropped at a cut makes the law fail. CI is
   green.
 

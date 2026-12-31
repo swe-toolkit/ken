@@ -24,13 +24,16 @@ reaches it, and the work grows with the number of nodes.
 `RT-NATIVE-RECURSIVE-RESULT-SHARED` binds a recursive result that is read more than
 once, if its variable holds the result of one child. Three kinds are left out by its
 condition `is_one_result` (`omega_erasure.rs`), and each still doubles at every
-level. The programs are in `/workspaces/ken/tmp/shared-kinds/`.
+level. The programs are in `/workspaces/ken/tmp/shared-kinds/`. The fourth kind is
+left out because the result can fault; its programs are in
+`/workspaces/ken/.scratch/arch-outer/p/`.
 
 | Kind | Program | Native at 30 levels |
 |---|---|---|
 | one container is matched twice in the arm | `ev_twice` (5 levels: `ev_twice5`) | no end in 10 s of processor time |
 | one child of a pair with two children is read twice | `two_twice30` (`two_twice`) | no end in 10 s of processor time |
 | a pair is the answer for a child in a pair | `pair_in_pair` | not measured; the small program is right |
+| a result that can fault is read under more than one condition (Architect `evt_53tm29625951d` section 2) | `two_if`; `cond_fault`, in the turns of an inner fold | no end in 8 s at 32 levels |
 
 - `ken run` answers `ev_twice` (96) and `two_twice30` (141) at once. The small
   programs give the same answer in both lanes.
@@ -46,6 +49,8 @@ level. The programs are in `/workspaces/ken/tmp/shared-kinds/`.
   test header. Its answer in these programs must stay as it is.
 - **The Architect's lead:** the type alone cannot tell a pair as an answer from two
   children in a pair. The kernel's `RecursiveShape`, carried to the evidence, can.
+- **The fourth kind cannot be bound in front:** a run that reads the result under no
+  condition may not fault. With a leaf that cannot fault, `cond_fault` ends at once.
 
 If a fixed input is false on the landed base, stop and report the mismatch.
 
@@ -53,7 +58,9 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 AC-0, to the Architect before code: how the shape of a recursive field reaches the
 place that binds, and what is bound for a container: the result of the child that a
-match on it opens, not the container's evidence. Then the repair.
+match on it opens, not the container's evidence. For the fourth kind AC-0 says
+whether a value that is computed at its first read is worth its cost, or whether the
+kind stays a stated gap. Then the repair.
 
 ## Acceptance
 
@@ -64,6 +71,8 @@ match on it opens, not the container's evidence. Then the repair.
 - **AC-3.** `two_each`, and an arm that reads each child once, keep their object.
 - **AC-4.** A child whose result faults and is read only in an arm that is not taken
   gives no fault, in both lanes.
+- **AC-5.** `two_if` and `cond_fault` with 32 levels end within 10 s of processor
+  time and equal `ken run`, or AC-0 has left them out by name.
 - **Mutation.** The new binding off turns AC-1 red; the evidence itself bound turns
   `two_each` red with E0074. CI is green.
 

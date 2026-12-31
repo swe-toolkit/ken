@@ -96,7 +96,9 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Stop
 
-- A result would be computed in a run that doesn't read it, or twice.
+- A result that can fault would be computed in a run that doesn't read it. Or one
+  that every run of a place reads would be computed twice there. (Amended after
+  AC-0, Architect `evt_53tm29625951d` section 2.)
 
 ## Not in scope
 
