@@ -22,7 +22,7 @@
 mod native_library;
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Stdio};
 
 use native_library::*;
 use object::read::archive::ArchiveFile;
@@ -217,8 +217,9 @@ return write(2, \"!\", 1) != 1;";
     );
 }
 
-/// An export that the program does not call has no part in it: the refusal of this
-/// program stands with and without `quotient`, and in one graph.
+/// An export that the program does not call changes nothing: the program answers the same
+/// with and without `quotient` beside `add`. Compiled apart it never enters `quotient`, and
+/// in one graph its object stays the same octet for octet.
 #[test]
 fn an_export_that_is_not_called_changes_nothing() {
     let add = "pub fn add (a : Int) (b : Int) : Int = add_int a b\n";
@@ -226,23 +227,48 @@ fn an_export_that_is_not_called_changes_nothing() {
     let program = "import L (add)
 
 fn go (f : Int → Int) (xs : List Int) : Int = match xs {
-  Nil ↦ (5 : Int); Cons x rest ↦ let y = f x in go f rest }
+  Nil ↦ (5 : Int); Cons x rest ↦ let y = f x in add_int y (go f rest) }
 
 fn answer (n : Int) : Int = go (add n) (Cons Int n (Cons Int (2 : Int) (Nil Int)))
 ";
-    let folder = Folder::new(&[]);
-    let outcome = |output: Output| {
-        let error = String::from_utf8(output.stderr).unwrap();
-        let last = error.lines().last().unwrap_or_default().to_string();
-        (output.status.code(), last)
-    };
     let one = Library::new("L", add, &["add"], &[]);
     let two = Library::new("L", &both, &["add", "quotient"], &[]);
-    let expected = outcome(folder.build(program, &[one.pinned()]));
-    assert_eq!(expected.0, Some(1), "{expected:?}");
-    assert_eq!(outcome(folder.build(program, &[two.pinned()])), expected);
-    let single = Folder::new(&[("L", &both)]);
-    assert_eq!(outcome(single.build(program, &[])), expected);
+    let built = |modules: &[(&str, &str)], libraries: &[(PathBuf, String)]| {
+        let folder = Folder::new(modules);
+        let output = folder.build(program, libraries);
+        assert!(output.status.success(), "{output:?}");
+        let run = folder.run(&["5", "10", "0"]);
+        assert!(run.status.success(), "{run:?}");
+        // 3 n + 7
+        assert_eq!(String::from_utf8(run.stdout).unwrap(), "22\n37\n7\n");
+        folder
+    };
+    built(&[], &[one.pinned()]);
+    let separate = built(&[], &[two.pinned()]);
+    let single = [add, &both].map(|library| built(&[("L", library)], &[]));
+
+    // C functions in place of the library. `quotient` writes an octet and fails, so the
+    // program never calls it. `add` adds one more, and so it is called.
+    let companion = two.companion();
+    let [add, quotient] = ["add", "quotient"].map(|name| {
+        let is_it = |export: &&Export| export.symbol.ends_with(name.as_bytes());
+        &companion.exports.iter().find(is_it).unwrap().native_name
+    });
+    let fails = format!(
+        "uint64_t {quotient}(const void *services, const uint64_t *args, uint64_t *result) {{
+(void)services; (void)args; (void)result; return write(2, \"!\", 1); }}"
+    );
+    let body = "(void)services; result[0] = args[0]; result[1] = args[1] + args[3] + 1;
+return 0;";
+    let control = linked_with(&separate, add, &fails, body, None);
+    let run = run(&control, &["5", "10", "0"]);
+    assert_eq!(
+        (&run.stdout[..], &run.stderr[..]),
+        (&b"24\n39\n9\n"[..], &b""[..])
+    );
+    assert!(run.status.success(), "{run:?}");
+    let [alone, beside] = single.map(|folder| std::fs::read(object_of(&folder)).unwrap());
+    assert!(alone == beside, "the object of one graph");
 }
 
 /// A fault in the library ends the program where the same fault in one graph does,
