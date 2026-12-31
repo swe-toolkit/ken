@@ -90,8 +90,9 @@ enum Place {
 ///
 /// A refusal names the branch whose arm met the lanes. If the arms go on into the matches
 /// around the branch, these lanes are not the branch's own, and it is still the branch
-/// that is planned as a word. So the walk goes from the outermost match to the innermost
-/// branch, as `join_once_suffix` does.
+/// that is planned as a word, unless its arms may hold a function. Then only the match that
+/// owns the lanes is (`refused_branch_takes_a_word`). So the walk goes from the outermost
+/// match to the innermost branch, as `join_once_suffix` does.
 ///
 /// Lowering knows more. It can choose an arm while it compiles, and then there is no join
 /// for the word foreseen here. An arm can also go on into the body of a `let` or back into
@@ -158,7 +159,13 @@ pub(super) fn foreseen_refusals(
             }
             _ => (place, false),
         };
-        if refused && !forced.contains(&origin) {
+        // Lanes of its own are refused in any case. Those of a match around it are foreseen
+        // at that match, which this walk visits too.
+        let own_lanes = matches!(place, Place::Join);
+        if refused
+            && !forced.contains(&origin)
+            && (own_lanes || plan.refused_branch_takes_a_word(origin)?)
+        {
             refusals.insert(origin);
         }
         pending.extend(parts.arms.into_iter().map(|arm| (arm, arms_place)));
@@ -564,6 +571,33 @@ mod tests {
             ),
         ] {
             assert_eq!(from_the_outside(&expr, expected.len()), expected, "{label}");
+        }
+    }
+
+    /// Durable invariant. SOURCE: `join_once_suffix`: a branch with a word is joined before
+    /// the match around it, and `boundary_transfer_admissibility`: no word carries a
+    /// function. MEASURED: the planned storage of a match that answers octets and of the
+    /// branch that chooses its scrutinee, with a function and with a number in the
+    /// constructor. CLAIMED: the lanes of the match are foreseen as refused in both; the
+    /// branch gets a word only if its arms hold no function. THE GAP: as for the row above.
+    #[test]
+    fn a_branch_that_chooses_a_function_keeps_its_lanes() {
+        let function = || RuntimeExpr::LexicalClosure {
+            captures: vec![],
+            params: vec!["p".to_string()],
+            body: Box::new(RuntimeExpr::Var(0)),
+        };
+        for (label, held, expected) in [
+            ("a function", function(), [CarrierWord, NativeScalarPair]),
+            ("a number", number(), [CarrierWord, CarrierWord]),
+        ] {
+            // Two constructors: a branch that repeats one gets a word in any case.
+            let chosen = by_truth(
+                made("fixture::Option::Some", vec![held]),
+                made("fixture::Option::None", vec![]),
+            );
+            let expr = by_option(chosen, octets(), octets());
+            assert_eq!(from_the_outside(&expr, 2), expected, "{label}");
         }
     }
 

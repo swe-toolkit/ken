@@ -557,7 +557,13 @@ impl<'a> Lowering<'a> {
             let Some(refusals) = self.refused_scalar_join else {
                 return Err(refusal);
             };
-            refusals.borrow_mut().record(join_plan.origin, refusal);
+            let plan = &self.static_transition_plan;
+            let origin = if plan.refused_branch_takes_a_word(join_plan.origin)? {
+                join_plan.origin
+            } else {
+                join_plan.lanes_of
+            };
+            refusals.borrow_mut().record(origin, refusal);
             let null = builder.ins().iconst(types::I64, 0);
             builder.ins().jump(merge, &[null.into(), null.into()]);
             Ok(())
@@ -565,8 +571,10 @@ impl<'a> Lowering<'a> {
 
         /// Whether this attempt has refused the join's scalar lanes.
         pub(super) fn scalar_join_was_refused(&self, join_plan: &JoinPlanToken) -> bool {
-            self.refused_scalar_join
-                .is_some_and(|refusals| refusals.borrow().contains(join_plan.origin))
+            self.refused_scalar_join.is_some_and(|refusals| {
+                let refusals = refusals.borrow();
+                refusals.contains(join_plan.origin) || refusals.contains(join_plan.lanes_of)
+            })
         }
 }
 
