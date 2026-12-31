@@ -1509,6 +1509,56 @@ pub(super) fn closure_layers(
     Ok(Some(closures))
 }
 
+/// Whether the body of `closure` reads what its capture `position` holds. A closure
+/// captures all that is in scope, so its list of captures does not say so. Capturing the
+/// value again is no read of it, unless the inner closure reads it.
+pub(super) fn reads_capture(closure: &RuntimeExpr, position: usize) -> bool {
+    match closure {
+        RuntimeExpr::LexicalClosure { params, body, .. } => reads_variable(body, params.len() + position),
+        _ => true,
+    }
+}
+
+/// Whether `expr` reads the variable that stands `index` binders out.
+fn reads_variable(expr: &RuntimeExpr, index: usize) -> bool {
+    let read = |expr: &RuntimeExpr| reads_variable(expr, index);
+    match expr {
+        RuntimeExpr::Var(variable) => *variable as usize == index,
+        RuntimeExpr::CheckedBracketFinalizer { body, .. }
+        | RuntimeExpr::CheckedJoinSite { body, .. }
+        | RuntimeExpr::CheckedSubcontinuationFrame { body, .. }
+        | RuntimeExpr::CheckedRecursiveInvocation { body, .. }
+        | RuntimeExpr::CheckedComputationalIHSlots { body, .. }
+        | RuntimeExpr::CheckedComputationalIHInvocation { body, .. } => read(body),
+        RuntimeExpr::Let { value, body } => read(value) || reads_variable(body, index + 1),
+        RuntimeExpr::If { scrutinee, then_expr, else_expr } => {
+            read(scrutinee) || read(then_expr) || read(else_expr)
+        }
+        RuntimeExpr::Match { scrutinee, cases, .. } => {
+            read(scrutinee) || cases.iter().any(|case| reads_variable(&case.body, index + case.binders))
+        }
+        RuntimeExpr::ComputationalMatch { scrutinee, cases, .. } => {
+            read(scrutinee) || cases.iter().any(|case| {
+                reads_variable(&case.body, index + case.argument_binders + case.ih_binder_count())
+            })
+        }
+        RuntimeExpr::LexicalClosure { captures, .. } => captures.iter().enumerate()
+            .any(|(position, capture)| read(capture) && reads_capture(expr, position)),
+        RuntimeExpr::PrimitiveCall { args, .. } | RuntimeExpr::Construct { args, .. } => {
+            args.iter().any(read)
+        }
+        RuntimeExpr::Call { callee, args } => read(callee) || args.iter().any(read),
+        RuntimeExpr::Record { fields } => fields.iter().any(|(_, value)| read(value)),
+        RuntimeExpr::Project { record, .. } => read(record),
+        RuntimeExpr::Effect { capability, args, .. } => {
+            capability.as_ref().is_some_and(|capability| read(&capability.value)) || args.iter().any(read)
+        }
+        // The captures of a `Closure` are symbols, and its body sees no lexical binder.
+        RuntimeExpr::Value(_) | RuntimeExpr::Closure { .. } | RuntimeExpr::DeclarationRef { .. }
+        | RuntimeExpr::ImportedDeclarationRef { .. } | RuntimeExpr::Trap(_) => false,
+    }
+}
+
 /// Each source occurrence's unique (parent, child position).
 fn source_parents(
     plan: &StaticTransitionPlan<'_>,
@@ -2773,6 +2823,18 @@ impl StaticTransitionPlan<'_> {
             .ok_or_else(|| planner_error("a static capture run operand has no source capture"))
     }
 
+    /// Whether the body of `closure` reads its capture that stands at `capture`.
+    pub(in crate::cranelift_backend) fn closure_reads_capture(
+        &self,
+        closure: StaticOriginId,
+        capture: StaticOriginId,
+    ) -> Result<bool, CraneliftBackendError> {
+        let position = self.semantic.child_origins(closure)?.iter().skip(1)
+            .position(|child| *child == capture)
+            .ok_or_else(|| planner_error("a capture does not stand at its closure"))?;
+        Ok(reads_capture(self.planned_occurrence_expr(closure)?, position))
+    }
+
     /// The literal capture that word `ordinal` of a static argument's run holds,
     /// as its closure and capture position. A specialized worker's run is its
     /// retained captures, then the run of each of its own static arguments. A
@@ -3387,5 +3449,122 @@ mod container_result_tests {
             "the nearest function, not {:?}",
             child(plan.root_static_origin().unwrap(), 0),
         );
+    }
+}
+
+#[cfg(test)]
+mod unread_capture_tests {
+    //! Durable invariant. MEASURED: `reads_capture` for closures with two parameters and two
+    //! captures, whose bodies read one variable below each kind of binder. CLAIMED: it is
+    //! true exactly for the captures that some path of the body reads. THE GAP: a form of
+    //! `RuntimeExpr` that only has parts, and binds nothing, has no row of its own.
+
+    use super::*;
+    use crate::{
+        BorrowedLaneAdmission, RuntimeComputationalMatchCase, RuntimeLiftedHostPosition,
+        RuntimeMatchCase, RuntimeTrap, RuntimeTrapCode, RuntimeValue,
+    };
+
+    fn var(index: u32) -> RuntimeExpr {
+        RuntimeExpr::Var(index)
+    }
+
+    fn closure(params: usize, captures: Vec<RuntimeExpr>, body: RuntimeExpr) -> RuntimeExpr {
+        RuntimeExpr::LexicalClosure {
+            captures,
+            params: vec!["x".to_owned(); params],
+            body: Box::new(body),
+        }
+    }
+
+    /// Which of two captures a closure with two parameters reads.
+    fn read(body: RuntimeExpr) -> [bool; 2] {
+        let closure = closure(2, vec![var(7), var(8)], body);
+        [0, 1].map(|position| reads_capture(&closure, position))
+    }
+
+    fn trap() -> RuntimeTrap {
+        RuntimeTrap { code: RuntimeTrapCode::ExplicitTrap, message: String::new() }
+    }
+
+    fn nothing() -> RuntimeExpr {
+        RuntimeExpr::Value(RuntimeValue::Bool(true))
+    }
+
+    #[test]
+    fn the_captures_stand_after_the_parameters() {
+        assert_eq!(read(var(0)), [false, false]);
+        assert_eq!(read(var(1)), [false, false]);
+        assert_eq!(read(var(2)), [true, false]);
+        assert_eq!(read(var(3)), [false, true]);
+        assert_eq!(read(var(4)), [false, false]);
+    }
+
+    /// The value of a `let` and the scrutinee of a match stand outside their binders, the
+    /// rest inside.
+    #[test]
+    fn a_binder_in_between_is_counted() {
+        let bound = |value, body| RuntimeExpr::Let { value: Box::new(value), body: Box::new(body) };
+        assert_eq!(read(bound(var(2), var(0))), [true, false]);
+        assert_eq!(read(bound(nothing(), var(2))), [false, false]);
+        assert_eq!(read(bound(nothing(), var(3))), [true, false]);
+
+        let matched = |scrutinee, body| RuntimeExpr::Match {
+            scrutinee: Box::new(scrutinee),
+            cases: vec![RuntimeMatchCase { constructor: "C".to_owned(), binders: 3, body }],
+            default: trap(),
+            borrowed_lane: BorrowedLaneAdmission::ExcludedByCheckedType,
+        };
+        assert_eq!(read(matched(var(3), nothing())), [false, true]);
+        assert_eq!(read(matched(nothing(), var(4))), [false, false]);
+        assert_eq!(read(matched(nothing(), var(5))), [true, false]);
+
+        // Two fields, the result of one, and one from a match further out.
+        let folded = |body| RuntimeExpr::ComputationalMatch {
+            scrutinee: Box::new(nothing()),
+            cases: vec![RuntimeComputationalMatchCase {
+                constructor: "C".to_owned(),
+                argument_binders: 2,
+                recursive_positions: vec![0],
+                lifted_host_positions: vec![RuntimeLiftedHostPosition {
+                    source_position: 1,
+                    child_path: Vec::new(),
+                    owner: "D".to_owned(),
+                    host_match_ordinal: 0,
+                }],
+                body,
+            }],
+            default: trap(),
+        };
+        assert_eq!(read(folded(var(5))), [false, false]);
+        assert_eq!(read(folded(var(6))), [true, false]);
+        assert_eq!(read(folded(var(7))), [false, true]);
+    }
+
+    /// Every closure captures all that is in scope, so an inner one lists the outer captures
+    /// too. Only its body says which of them it reads.
+    #[test]
+    fn an_inner_closure_reads_what_its_body_reads() {
+        let inner = |body| closure(1, vec![var(0), var(1), var(2), var(3)], body);
+        assert_eq!(read(inner(var(0))), [false, false]);
+        assert_eq!(read(inner(var(2))), [false, false]);
+        assert_eq!(read(inner(var(3))), [true, false]);
+        assert_eq!(read(inner(var(4))), [false, true]);
+        let deeper = |body| inner(closure(1, (0..5).map(var).collect(), body));
+        assert_eq!(read(deeper(var(1))), [false, false]);
+        assert_eq!(read(deeper(var(4))), [true, false]);
+    }
+
+    #[test]
+    fn one_path_is_enough() {
+        let chosen = RuntimeExpr::If {
+            scrutinee: Box::new(var(0)),
+            then_expr: Box::new(nothing()),
+            else_expr: Box::new(RuntimeExpr::Call {
+                callee: Box::new(var(1)),
+                args: vec![nothing(), var(3)],
+            }),
+        };
+        assert_eq!(read(chosen), [false, true]);
     }
 }

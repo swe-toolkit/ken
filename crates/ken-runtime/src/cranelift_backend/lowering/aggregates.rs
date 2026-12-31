@@ -4553,6 +4553,16 @@ impl<'a> Lowering<'a> {
                 &ClaimedEffectSeats::none(),
             )?;
 
+            for argument in &mut arguments {
+                if let SynthesizedArgument::WorkerCaptureOperand {
+                    origin, value: LoweringOperand::Specialized(value), ..
+                } = argument {
+                    if let Some(unread) = self.unread_result(builder, seat, *origin, value)? {
+                        *value = unread;
+                    }
+                }
+            }
+
             // The complete environment is screened before its parent exists.
             for argument in &arguments {
                 let (SynthesizedArgument::WorkerCaptureOperand { value, .. }
