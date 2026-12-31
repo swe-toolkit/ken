@@ -1,13 +1,13 @@
 ---
 id: LANG-NATIVE-PERFORMED-CALL-TAKEN-AS-DATA
 title: "tee, tail and shuf are refused natively with the message that a call performs a HostIO computation where it is built, though each of the shapes in them builds alone"
-status: ready
+status: active
 owner: runtime
 size: M
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-LIBRARY-FUNCTION-COMPUTES-BETWEEN-ITS-ARGUMENTS]
-blocks: []
+blocks: [LANG-NATIVE-REST-OF-THE-WORK-COMPUTED-BEFORE-THE-STEP]
 github: null
 origin: "First native refusal of examples/tee, tail and shuf, measured by the Steward 2026-12-31 for the operator's ruling of that day: clear the common native refusals before linux ABI 2. L1."
 ---
@@ -49,15 +49,13 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Acceptance
 
-- **AC-0 (Architect), before code.** A program of at most 40 lines with each
-  cause, found by cutting down `tee_rep` and `shuf_put`, and the place that
-  refuses it. If the three tools have different causes, this package takes the
-  one that stops most of them, and the handoff names the others with their small
-  programs.
+- **AC-0 is done:** `evt_2v3axf6yk2am2`, two repairs for `tail` and `tee`.
+  `shuf` has a package of its own,
+  `LANG-NATIVE-REST-OF-THE-WORK-COMPUTED-BEFORE-THE-STEP`.
 - **AC-1.** The small programs build and equal `ken run`; an action that is only
   handed over and never reached is not performed.
-- **AC-2.** `tee_rep`, `shuf_put`, `tail` and `shuf` are built once each: each equals
-  `ken run`, or its next refusal is quoted.
+- **AC-2.** `tee_rep`, `tee` and `tail` are built once each: each equals `ken run`,
+  or its next refusal is quoted.
 - **Mutation.** Without the repair AC-1 is red. CI is green.
 
 ## Stop

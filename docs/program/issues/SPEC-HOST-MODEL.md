@@ -1,7 +1,7 @@
 ---
 id: SPEC-HOST-MODEL
 title: "The contract of a pure model of the host: what a program that reads files and writes text does, stated so that a proof can use it"
-status: active
+status: merged
 owner: spec-enclave
 size: M
 tier: T1

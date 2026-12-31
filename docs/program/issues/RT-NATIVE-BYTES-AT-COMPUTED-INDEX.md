@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-BYTES-SLICE-RUNTIME-SPAN]
-blocks: []
+blocks: [RT-NATIVE-LOOP-OVER-BLOCKS-OF-DD]
 github: null
 origin: "First native refusal of examples/basenc; reduced by the Steward 2026-12-31 for the operator's ruling of that day: clear the common native refusals before linux ABI 2. L1b."
 ---

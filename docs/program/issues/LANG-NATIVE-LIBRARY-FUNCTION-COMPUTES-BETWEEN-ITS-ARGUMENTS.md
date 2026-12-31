@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-LIBRARY-FUNCTION-COMPUTES-BETWEEN-ITS-ARGUMENTS
 title: "A native program that gives a library function only some of its arguments loses what the function computes before the next one: a division by zero is not reported, and the program ends with an answer"
-status: active
+status: merged
 owner: language
 size: S
 tier: T1

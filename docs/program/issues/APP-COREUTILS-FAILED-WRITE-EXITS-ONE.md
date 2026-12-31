@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-FAILED-WRITE-EXITS-ONE
 title: "Seven tools end with 3 where GNU ends with 1 when their output cannot be written, and two of them say nothing"
-status: ready
+status: active
 owner: ergo
 size: S
 tier: T2
