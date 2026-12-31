@@ -1,23 +1,23 @@
 # Checksum files with CRC-32
 
-Run from the filesystem grant root:
+Run:
 
 ```sh
 ken run examples/cksum/cksum.ken -- -a crc32b FILE...
 ```
 
-Each `FILE` is relative to that root. For each one, in order, `cksum` prints
-`CRC SIZE FILE`, separated by single spaces: the CRC-32 of the file's bytes in
-decimal, the file's size in bytes, and its name as given. The CRC is the
-reflected IEEE CRC-32 of `Protocol.Encoding.Crc32`, the one GNU `cksum -a
-crc32b` prints; for the nine bytes `123456789` it is `3421780262`, which is
-`0xCBF43926`, and for an empty file it is `0`.
+Each `FILE` is any path. For each one, in order, `cksum` prints `CRC SIZE FILE`,
+separated by single spaces: the CRC-32 of the file's bytes in decimal, the
+file's size in bytes, and its name as given. The CRC is the reflected IEEE
+CRC-32 of `Protocol.Encoding.Crc32`, the one GNU `cksum -a crc32b` prints; for
+the nine bytes `123456789` it is `3421780262`, which is `0xCBF43926`, and for an
+empty file it is `0`.
 
-Each file is read with `System.IO.readRange` from offset 0, through a
-4096-octet buffer. Each chunk is fed to `crc32_update` from the register the
-chunk before left, starting from `crc32_init`, and `crc32_final` is applied
-once, after the last chunk. Two laws of the package make this equal to the
-checksum of the whole file:
+Each file is read in order with `System.IO.foldFile`, at most 4096 octets at a
+time, so it may also be a pipe. Each chunk is fed to `crc32_update` from the
+register the chunk before left, starting from `crc32_init`, and `crc32_final` is
+applied once, after the last chunk. Two laws of the package make this equal to
+the checksum of the whole file:
 
 - `crc32_update_append`: updating over two lists one after the other reaches
   the same register as updating over their concatenation, from any register,
@@ -36,11 +36,10 @@ from `Protocol.Encoding.Varint`.
 - **3:** A console write failed.
 
 `-a crc32b` may be written `-acrc32b`, may come after the files, and may be
-repeated. The entrypoint declares `program capabilities FS APartial
-FollowWithinScope`, so it can read with the supplied capability but cannot write
-files, and it follows a symbolic link that stays under the working directory. A
-link that leaves it is refused. `RootExecution Allow` lets root run it. It uses
-the interpreter and makes no native parity claim.
+repeated. The entrypoint declares `program capabilities FS APartial "/"
+FollowWithinScope`, so it can read any file that its user can read and cannot
+write one, and it follows every symbolic link. `RootExecution Allow` lets root
+run it. It uses the interpreter and makes no native parity claim.
 
 It differs from GNU `cksum` in these ways:
 
@@ -64,5 +63,6 @@ conversion to `Octet` and `crc32_update` were not timed separately, so no share
 of it is attributed to one stage. Memory stays flat, because only the 32-bit
 register and the size are carried between chunks. The fix belongs to the package
 or the runtime, not to this tool. The tests therefore read their multi-chunk
-files 61 octets at a time, on files of 256 and 600 octets. A file of 2^53 octets
-or more is refused as exceeding the requested range.
+files 61 octets at a time, on files of 256 and 600 octets. A file that has not
+ended after 2^54 reads is refused as exceeding the requested range. A read takes
+at least a microsecond, so that is more than 500 years away.

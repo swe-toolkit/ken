@@ -6193,6 +6193,14 @@ impl CheckedIhBinding {
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) enum CheckedBinderProvenance {
     InductionHypothesis(CheckedIhBinding),
+    /// The result for a child that a container in the field at `source_position`
+    /// holds. The match at `frame_origin` binds it, and computing it runs an
+    /// enclosing match. It is no [`CheckedIhBinding`]: another case of the same
+    /// match can have a direct recursive field at that position.
+    LiftedInductionHypothesis {
+        frame_origin: StaticOriginId,
+        source_position: u32,
+    },
     /// One ordinary constructor field introduced by a checked computational
     /// case. The frame and declared field position come directly from
     /// [`CheckedCaseBinderLayout`]; neither is inferred from the `Var` that
@@ -6354,8 +6362,13 @@ pub(super) fn derive_checked_ih_bindings(
                                 field_position,
                             }
                         }
-                        CheckedCaseBinderRole::LiftedHostInductionHypothesis { .. }
-                        | CheckedCaseBinderRole::FrameEnvironment => {
+                        CheckedCaseBinderRole::LiftedHostInductionHypothesis { source_position } => {
+                            CheckedBinderProvenance::LiftedInductionHypothesis {
+                                frame_origin: origin,
+                                source_position,
+                            }
+                        }
+                        CheckedCaseBinderRole::FrameEnvironment => {
                             CheckedBinderProvenance::Ordinary
                         }
                     });
@@ -6625,6 +6638,7 @@ pub(super) fn build_checked_ih_bindings(
             CheckedBinderProvenance::ConstructorChild { .. }
             | CheckedBinderProvenance::LexicalClosureParameter { .. }
             | CheckedBinderProvenance::LexicalClosureCapture { .. }
+            | CheckedBinderProvenance::LiftedInductionHypothesis { .. }
             | CheckedBinderProvenance::Ordinary => None,
         })
         .collect())

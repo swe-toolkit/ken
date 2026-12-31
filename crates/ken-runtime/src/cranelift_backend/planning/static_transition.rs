@@ -17,6 +17,8 @@ pub use alternatives::{
     CheckedIhTransportReaderNegativeObservation,
 };
 mod brackets;
+#[cfg(test)]
+pub(in crate::cranelift_backend) use brackets::answer_places;
 pub(in crate::cranelift_backend) use brackets::{
     direct_children, BracketSettlement, BracketSettlementControlView, BracketSettlementId,
     BracketSettlementMode,

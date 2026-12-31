@@ -1653,9 +1653,9 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 - **Only paths under the working directory.** An absolute path, a path through
   `..` and a symbolic link that leaves that directory fail with `Capability
   denied`. GNU follows them.
-- **A named pipe** as FILE or as the output fails with `Illegal seek` once its
-  other end is open, because files are read and written at an offset. GNU reads
-  it and writes to it. Standard input and output may be pipes.
+- **A named pipe** as the output fails with `Illegal seek` once its other end is
+  open, because files are written at an offset. GNU writes to it. FILE, standard
+  input and standard output may be pipes.
 - **`-o .` and `-o new/`**, where `new` is not there, give `Invalid argument` and
   `No such file or directory`. GNU gives `Is a directory` for both.
 - **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that

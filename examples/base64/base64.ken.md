@@ -1,8 +1,7 @@
 # `base64`: encode or decode a file as base64
 
 `base64 [-w COLS] FILE` encodes FILE as base64 and `base64 -d FILE` decodes
-it, as GNU `base64` does with `LC_ALL=C`. Run it from the directory that
-holds the file:
+it, as GNU `base64` does with `LC_ALL=C`. FILE is any path:
 
 ```sh
 ken run examples/base64/base64.ken.md -- [-w COLS] FILE
@@ -35,44 +34,23 @@ removes LF before decoding and writes the result.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial FollowWithinScope`: it
-opens one file for reading under the working directory and cannot write files.
-It follows a symbolic link that stays there. `RootExecution Allow` lets root
-run it. It uses the interpreter and makes no native parity claim. `main` reads
-the arguments, and anything it cannot accept ends with the usage line and exit
-2.
+The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+it can read any file that its user can read and cannot write one, and it follows
+every symbolic link. `RootExecution Allow` lets root run it. It uses the
+interpreter and makes no native parity claim. `main` reads the arguments, and
+anything it cannot accept ends with the usage line and exit 2.
 
 ```ken
-program capabilities FS APartial FollowWithinScope, RootExecution Allow
+program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-import Capability.System.Buffer (BufferHandle, freeze)
-
 import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
 
 import Capability.System.IO
-  (ReadRangeComplete,
-    ReadRangeEnd,
-    ReadRangeEof,
-    ReadRangeError,
-    ReadRangeFailed,
-    ReadRangeShort,
-    ReadRangeStepFailed,
-    readRange)
-
-import Capability.System.Resource
-  (ResourceBodyOk,
-    ResourceBodyResult,
-    ResourceBracketBodyAndReleaseError,
-    ResourceBracketBodyError,
-    ResourceBracketOk,
-    ResourceBracketReleaseError,
-    ResourceBracketResult,
-    withBuffer,
-    withResource)
+  (FileExceeded, FileFold, FileFolded, FileUnopenable, FileUnreadable, foldFile)
 
 import Data.Collections.Derived (list_append, map)
 
@@ -218,7 +196,7 @@ fn digits_value (acc : Int) (digits : List UInt8) : Option Int =
       }
   }
 
--- 2^60, above the 4 * 2^51 symbols of the longest encoding readRange can feed.
+-- 2^60, above the 4 * 2^51 symbols of an encoding of 2^53 octets.
 const column_ceiling : Int = 1152921504606846976
 
 fn saturated (value : Int) : Int =
@@ -230,12 +208,11 @@ fn saturated (value : Int) : Int =
 
 ## Reading the file
 
-FILE is opened for reading and read with `readRange` from offset 0, one
-4096-octet buffer at a time, as `examples/sha256sum/sha256sum.ken.md` reads
-its files. The strict decoder accepts or refuses its input as a whole, so
-the chunks are kept, newest first, and joined once the file has ended. The
-codec runs once, on the whole file, after the file is closed, and nothing
-is written until it has.
+FILE is read in order with `foldFile`, at most 4096 octets at a time, so it may
+also be a pipe. The strict decoder accepts or refuses its input as a whole, so
+the chunks are kept, newest first, and joined once the file has ended. The codec
+runs once, on the whole file, after the file is closed, and nothing is written
+until it has.
 
 A file that cannot be opened yields the reason the host gave, and so do a
 read that fails after the open and a failed release of the file or its
@@ -246,89 +223,27 @@ GNU does, and print a failed release as a read.
 -- A read file holds its octets; a failure holds the reason to print.
 data Outcome = Read (List UInt8) | Unopenable Bytes | ReadFailed Bytes
 
--- The client buffer's capacity in octets.
-const chunk_capacity : Int = 4096
-
--- 2^53, below readRange's bound of 2^54 reads. A file this long is refused.
-const range_length : Int = 9007199254740992
-
 proc read_file (cap : Cap APartial) (path : Bytes) : HostIO APartial Outcome visits [FS] =
   host_bind
     APartial
-    (Result FileError (ResourceBracketResult Unit Outcome))
+    (FileFold (List Bytes))
     Outcome
-    (withResource APartial Unit Outcome cap path ResourceOpenMode.ResourceRead (read_open))
-    (λopened.
-      host_pure
-        APartial
-        Outcome
-        (match opened {
-          Err (MkFileError _ _ cause) ↦ Unopenable (io_error_text cause);
-          Ok bracket ↦ bracket_outcome bracket
-        }))
-
-proc read_open
-      (file : Resource ResourceKind.FsHandle)
-    : HostIO APartial (ResourceBodyResult Unit Outcome)
-    visits [FS] =
-  host_bind
-    APartial
-    (Result ResourceError (ResourceBracketResult Unit Outcome))
-    (ResourceBodyResult Unit Outcome)
-    (withBuffer APartial Unit Outcome chunk_capacity (read_chunks file))
-    (λbuffered.
-      host_pure
-        APartial
-        (ResourceBodyResult Unit Outcome)
-        (ResourceBodyOk
-          Unit
-          Outcome
-          (match buffered {
-            Err e ↦ ReadFailed (resource_reason e);
-            Ok bracket ↦ bracket_outcome bracket
-          })))
-
-proc read_chunks
-      (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
-    : HostIO APartial (ResourceBodyResult Unit Outcome)
-    visits [FS] =
-  host_bind
-    APartial
-    (Result (ReadRangeError (List Bytes) ResourceError) (ReadRangeEnd (List Bytes)))
-    (ResourceBodyResult Unit Outcome)
-    (readRange
+    (foldFile
       APartial
-      ResourceError
       (List Bytes)
-      file
-      buffer
-      (0 : Int)
-      range_length
+      cap
+      path
       (Nil Bytes)
-      (keep_chunk buffer))
+      (λchunks octets. Cons Bytes octets chunks))
     (λended.
       host_pure
         APartial
-        (ResourceBodyResult Unit Outcome)
-        (ResourceBodyOk Unit Outcome (ended_outcome ended)))
-
--- One readRange step: keep this chunk in front of the earlier ones.
-proc keep_chunk
-      (buffer : BufferHandle) (offset : Int) (chunks : List Bytes) (span : BufferSpan)
-    : HostIO APartial (Result ResourceError (List Bytes))
-    visits [FS] =
-  host_bind
-    APartial
-    (Result ResourceError Bytes)
-    (Result ResourceError (List Bytes))
-    (freeze APartial buffer span)
-    (λfrozen.
-      host_pure
-        APartial
-        (Result ResourceError (List Bytes))
-        (match frozen {
-          Err e ↦ Err ResourceError (List Bytes) e;
-          Ok octets ↦ Ok ResourceError (List Bytes) (Cons Bytes octets chunks)
+        Outcome
+        (match ended {
+          FileFolded chunks ↦ Read (joined chunks (Nil UInt8));
+          FileUnopenable cause ↦ Unopenable (io_error_text cause);
+          FileUnreadable _ failure ↦ ReadFailed (resource_reason failure);
+          FileExceeded _ ↦ ReadFailed file_too_large
         }))
 
 -- The chunks, newest first, joined in file order.
@@ -336,28 +251,6 @@ fn joined (chunks : List Bytes) (tail : List UInt8) : List UInt8 =
   match chunks {
     Nil ↦ tail;
     Cons chunk earlier ↦ joined earlier (list_append UInt8 (bytes_to_list chunk) tail)
-  }
-
--- End of file is the only success. Complete or Short would mean the file has
--- 2^53 octets or more; neither is reachable below that size, and both fail
--- closed.
-fn ended_outcome
-      (ended : Result (ReadRangeError (List Bytes) ResourceError) (ReadRangeEnd (List Bytes)))
-    : Outcome =
-  match ended {
-    Ok (ReadRangeEof _ chunks) ↦ Read (joined chunks (Nil UInt8));
-    Ok (ReadRangeComplete _) ↦ ReadFailed file_too_large;
-    Ok (ReadRangeShort _ _) ↦ ReadFailed file_too_large;
-    Err (ReadRangeFailed _ _ e) ↦ ReadFailed (resource_reason e);
-    Err (ReadRangeStepFailed e) ↦ ReadFailed (resource_reason e)
-  }
-
-fn bracket_outcome (bracket : ResourceBracketResult Unit Outcome) : Outcome =
-  match bracket {
-    ResourceBracketOk outcome ↦ outcome;
-    ResourceBracketBodyError _ ↦ ReadFailed (t "Unrecognized error");
-    ResourceBracketReleaseError e ↦ ReadFailed (resource_reason e);
-    ResourceBracketBodyAndReleaseError _ e ↦ ReadFailed (resource_reason e)
   }
 ```
 
@@ -538,7 +431,7 @@ fn t (text : String) : Bytes = bytes_encode text
 ## Divergences from GNU base64
 
 Each was measured against GNU `base64` 9.7 with `LC_ALL=C`, except three
-paths: a resource failure with no errno, a file of 2^53 octets or more, and a
+paths: a resource failure with no errno, a file that does not end, and a
 failed release. Those bullets say so.
 
 - **Partial output.** GNU writes the octets decoded before the first
@@ -566,17 +459,15 @@ failed release. Those bullets say so.
   ended by LF.
 - **Write errors.** A failed write exits 3, head's code for it, where GNU
   exits 1. The message is the same.
-- **Reasons without an errno.** `Capability denied` and `Capability revoked` are
-  Ken's refusals, such as for an absolute path, `..` or a symbolic link that
-  leaves the working directory. GNU opens such a path. A resource failure with
-  no errno prints `Unrecognized error`; that path needs a host failure and was
-  not measured against GNU.
+- **Reasons without an errno.** A resource failure with no errno prints
+  `Unrecognized error`; that path needs a host failure and was not measured
+  against GNU.
 - **The empty name.** An empty FILE names the working directory to the host,
   so the tool prints `base64: read error: Is a directory`, where GNU prints
   `base64: '': No such file or directory`.
-- **Large files.** A file of 2^53 octets or more prints
-  `base64: read error: File too large`. This follows from `range_length` and
-  was not measured against GNU.
+- **A file that does not end.** After 2^54 reads the tool prints `base64: read
+  error: File too large`. A read takes at least a microsecond, so that is more
+  than 500 years away, and it was not measured.
 - **A failed release.** If closing FILE or releasing the read buffer
   fails, the tool prints `base64: read error: REASON` with the host's reason
   and exits 1. Nobody has measured this path against GNU, so the tool
@@ -585,7 +476,7 @@ failed release. Those bullets say so.
   that function's own test has a row for `ReleaseFailed`. A test can make a close
   fail: the `cat` tool's test does, with an `LD_PRELOAD` shim that fails
   `close`. This tool's test has no such shim; its only `LD_PRELOAD` shim
-  caps the size of positioned reads.
+  caps the size of reads.
 
 ## Authoring findings
 

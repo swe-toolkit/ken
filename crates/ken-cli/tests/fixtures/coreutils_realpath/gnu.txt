@@ -444,6 +444,12 @@
 + link m300 m299
 + mode shut 0
 + mode noread 311
++ dir <B>/side
++ dir <B>/side/e
++ file <B>/side/f
++ link <B>/side/l f
++ link away <B>/side
++ link beside ../../side
 == paths
 $ d/a
 out <W>/d/a\n
@@ -2410,4 +2416,84 @@ $ nosuch/x d
 full
 ! realpath: nosuch/x: No such file or directory
 ! realpath: write error: No space left on device
+exit 1
+== anywhere
+$ <B>/side/f ../../side/f away away/f beside/e
+out <B>/side/f\n<B>/side/f\n<B>/side\n<B>/side/f\n<B>/side/e\n
+exit 0
+$ away/.. beside/.. away/l /<w>/d //
+out <B>\n<B>\n<B>/side/f\n<W>/d\n/\n
+exit 0
+$ / /.. /. root/.. ../../../../../../../../../..
+out /\n/\n/\n/\n/\n
+exit 0
+$ <B>/side/none ../../side/none/x away/none away/f/
+out <B>/side/none\n<B>/side/none\n
+! realpath: ../../side/none/x: No such file or directory
+! realpath: away/f/: Not a directory
+exit 1
+$ -e ../../side/f away/none <B>/none
+out <B>/side/f\n
+! realpath: away/none: No such file or directory
+! realpath: <B>/none: No such file or directory
+exit 1
+$ -m <B>/none/x ../../none/../y away/none/x beside/../z
+out <B>/none/x\n<B>/y\n<B>/side/none/x\n<B>/z\n
+exit 0
+$ -s away ../../side/f away/.. away/f beside/e/.. <B>/none
+out <W>/away\n<B>/side/f\n<W>\n<W>/away/f\n<W>/beside\n<B>/none\n
+exit 0
+$ -L away/.. beside/.. away/e/../f
+out <W>\n<W>\n<B>/side/f\n
+exit 0
+$ -q ../../side/none/x away/none/x d
+out <W>/d\n
+exit 1
+$ --relative-to=../../side d away/f
+out ../top/w/d\nf\n
+exit 0
+$ --relative-to=<B> ../../side/f d
+out side/f\ntop/w/d\n
+exit 0
+$ --relative-base=../../side away d away/f
+out .\n<W>/d\nf\n
+exit 0
+$ --relative-to=away --relative-base=<B> d <B>
+out ../top/w/d\n..\n
+exit 0
+$ --relative-to=away/none d
+out ../../top/w/d\n
+exit 0
+== closed above
+$ d
+closed
+! realpath: d: Permission denied
+exit 1
+$ -e ld/a
+closed
+! realpath: ld/a: Permission denied
+exit 1
+$ -s ld
+closed
+! realpath: ld: Permission denied
+exit 1
+$ -m ld ../x
+closed
+out <W>/ld\n<B>/top/x\n
+exit 0
+$ ..
+closed
+out <B>/top\n
+exit 0
+$ <B>/side/f /
+closed
+out <B>/side/f\n/\n
+exit 0
+$ -s <B>/side/f .
+closed
+out <B>/side/f\n<W>\n
+exit 0
+$ -L d/..
+closed
+! realpath: d/..: Permission denied
 exit 1

@@ -109,6 +109,9 @@ pub(in crate::cranelift_backend) enum JoinScalarSpill {
 #[derive(Debug)]
 pub(in crate::cranelift_backend) struct JoinPlanToken {
     pub(in crate::cranelift_backend) origin: StaticOriginId,
+    /// The join that `representation` was planned for: this one, or the match around it
+    /// that its arms go on into.
+    pub(in crate::cranelift_backend) lanes_of: StaticOriginId,
     pub(in crate::cranelift_backend) representation: JoinResultRepresentation,
     pub(in crate::cranelift_backend) has_continuing_predecessor: bool,
 }
@@ -120,6 +123,7 @@ impl JoinPlanToken {
     pub(in crate::cranelift_backend) fn test_only_carrier_word(origin: StaticOriginId) -> Self {
         Self {
             origin,
+            lanes_of: origin,
             representation: JoinResultRepresentation::CarrierWord,
             has_continuing_predecessor: true,
         }
@@ -1143,9 +1147,21 @@ impl<'src> StaticTransitionPlan<'src> {
         let result = self.join_plan_token(result_origin)?;
         Ok(JoinPlanToken {
             origin: local.origin,
+            lanes_of: result.origin,
             representation: result.representation,
             has_continuing_predecessor: local.has_continuing_predecessor,
         })
+    }
+
+    /// Whether a branch whose arms met refused scalar lanes is planned as a word itself.
+    /// Then it is joined first, and what follows is lowered once. No word can carry a
+    /// function. If its arms may hold one, only the join that the lanes belong to becomes
+    /// a word, and each arm goes on into it as before.
+    pub(in crate::cranelift_backend) fn refused_branch_takes_a_word(
+        &self,
+        branch: StaticOriginId,
+    ) -> Result<bool, CraneliftBackendError> {
+        Ok(!may_hold_a_function(self.source_occurrence(branch)?))
     }
 
     /// Whether a source join may be consumed through the process-composed
@@ -1199,6 +1215,7 @@ impl<'src> StaticTransitionPlan<'src> {
         let local = self.join_plan_token(local_origin)?;
         Ok(JoinPlanToken {
             origin: local.origin,
+            lanes_of: local.origin,
             representation: JoinResultRepresentation::CarrierWord,
             has_continuing_predecessor: local.has_continuing_predecessor,
         })
@@ -1218,6 +1235,7 @@ impl<'src> StaticTransitionPlan<'src> {
             .ok_or_else(|| planner_error("static origin is outside the join result plan"))?;
         Ok(planned.map(|planned| JoinPlanToken {
             origin,
+            lanes_of: origin,
             representation: planned.representation,
             has_continuing_predecessor: planned.has_continuing_predecessor,
         }))

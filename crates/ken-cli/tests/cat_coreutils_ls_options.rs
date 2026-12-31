@@ -2,8 +2,7 @@
 //! APP-COREUTILS-LS-NAMES-THAT-LOOK-MARKED: `examples/ls/ls.ken.md`, checked and run with its
 //! options.
 //!
-//! `fixtures/coreutils_ls/gnu.txt`, `layout.txt` and `marks.txt` have trees, commands, and what
-//! GNU coreutils 9.7 `ls` gave for them with `LC_ALL=C` and `TZ=UTC`. No test runs an `ls`
+//! The files in `fixtures/coreutils_ls` have trees, commands, and what GNU coreutils 9.7 `ls` gave for them with `LC_ALL=C` and `TZ=UTC`. No test runs an `ls`
 //! program. The tests named `*_as_stated` pin the tool's own answers and say what GNU does.
 //!
 //! What a test cannot set, it states: owners, inode numbers, blocks, the size of a directory,
@@ -43,10 +42,13 @@ const STACK: usize = 256 * 1024 * 1024;
 const GNU: &str = include_str!("fixtures/coreutils_ls/gnu.txt");
 const GNU_LAYOUT: &str = include_str!("fixtures/coreutils_ls/layout.txt");
 const GNU_MARKS: &str = include_str!("fixtures/coreutils_ls/marks.txt");
+const GNU_ANYWHERE: &str = include_str!("fixtures/coreutils_ls/anywhere.txt");
 
 /// All recorded rows.
 fn recorded() -> Vec<Row> {
-    [rows_in(GNU), rows_in(GNU_LAYOUT), rows_in(GNU_MARKS)].concat()
+    [GNU, GNU_LAYOUT, GNU_MARKS, GNU_ANYWHERE]
+        .map(rows_in)
+        .concat()
 }
 
 /// Set in a process that runs behind the libraries.
@@ -295,7 +297,7 @@ impl Place {
 
     /// The output with words in the place of what differs from run to run: `HOST` for the
     /// name of this machine after `file://`, then `DIR` for the tree, and `TOP` for the
-    /// folder above it.
+    /// folder above it, which is `<T>` elsewhere.
     fn with_words(&self, output: &[u8]) -> Vec<u8> {
         let tree = self.inner().canonicalize().unwrap();
         let machine = [b"file://", &machine_name()[..]].concat();
@@ -304,22 +306,20 @@ impl Place {
             (below(&tree), &b"file://HOST/DIR"[..]),
             (below(tree.parent().unwrap()), b"file://HOST/TOP"),
             (machine.clone(), b"file://HOST"),
+            (self.top(), b"<T>"),
         ];
-        let mut shown = Vec::new();
-        let mut rest = output;
-        while let Some(first) = rest.first() {
-            match words.iter().find(|(text, _)| rest.starts_with(text)) {
-                Some((text, word)) => {
-                    shown.extend(*word);
-                    rest = &rest[text.len()..];
-                }
-                None => {
-                    shown.push(*first);
-                    rest = &rest[1..];
-                }
-            }
-        }
-        shown
+        replaced(output, &words)
+    }
+
+    /// The folder above the tree, without links.
+    fn top(&self) -> Vec<u8> {
+        let top = self.outer.path().canonicalize().unwrap();
+        top.as_os_str().as_bytes().to_vec()
+    }
+
+    /// The text with that folder for `<T>`.
+    fn filled(&self, text: &[u8]) -> Vec<u8> {
+        replaced(text, &[(b"<T>".to_vec(), &self.top())])
     }
 
     /// Makes what a line of the tree names, always in `w`.
@@ -355,7 +355,7 @@ impl Place {
                 return std::fs::hard_link(other, path).unwrap();
             }
             ["dir", name, mode, modified] => {
-                if name != "." {
+                if ![".", ".."].contains(&name) {
                     std::fs::create_dir(&path).unwrap();
                 }
                 (mode, modified)
@@ -365,7 +365,8 @@ impl Place {
                 (mode, modified)
             }
             ["link", _, text, modified] => {
-                symlink(OsStr::from_bytes(&unescaped(text)), &path).unwrap();
+                let text = self.filled(&unescaped(text));
+                symlink(OsStr::from_bytes(&text), &path).unwrap();
                 ("777", modified)
             }
             ["fifo", _, mode, modified] => {
@@ -401,6 +402,25 @@ impl Place {
             values: values.collect(),
         });
     }
+}
+
+/// The text with the second one of a pair for each first one.
+fn replaced(text: &[u8], pairs: &[(Vec<u8>, &[u8])]) -> Vec<u8> {
+    let mut octets = Vec::new();
+    let mut rest = text;
+    while let Some(first) = rest.first() {
+        match pairs.iter().find(|(from, _)| rest.starts_with(from)) {
+            Some((from, to)) => {
+                octets.extend(*to);
+                rest = &rest[from.len()..];
+            }
+            None => {
+                octets.push(*first);
+                rest = &rest[1..];
+            }
+        }
+    }
+    octets
 }
 
 /// The name of this machine, as the system has it.
@@ -625,6 +645,7 @@ fn run_row(
     if !row.fault.is_empty() {
         std::env::set_var("STATED_FAULT", row.fault);
     }
+    let args: Vec<Vec<u8>> = row.args.iter().map(|arg| place.filled(arg)).collect();
     let environment = row.environment.iter();
     let environment: Vec<(Vec<u8>, Vec<u8>)> = environment
         .map(|(name, value)| (name.clone().into_bytes(), value.clone()))
@@ -632,7 +653,7 @@ fn run_row(
     let seen = ken_cli::run_elaborated_program_effect_observation(
         env,
         results,
-        &row.args,
+        &args,
         &environment,
         start.as_os_str().as_bytes(),
         &mut ken_interp::PosixHost::new(),
@@ -721,7 +742,7 @@ fn run_in(program: &mut Option<Program>, row: &Row, place: &Place) -> Seen {
     Seen {
         exit: code.map_err(|_| String::from_utf8_lossy(&read("failure")).into_owned()),
         output: place.with_words(&screen.unwrap_or_else(|| read("stdout"))),
-        errors: read("stderr"),
+        errors: place.with_words(&read("stderr")),
         requests: requests.unwrap_or_default(),
         took,
     }
@@ -896,6 +917,7 @@ rows_of_gnu! {
     numbers_without_an_order_match_gnu: "numbers without an order";
     units_with_more_after_them_match_gnu: "units with more after them";
     slashes_after_a_directory_match_gnu: "slashes after a directory";
+    names_that_lead_anywhere_match_gnu: "anywhere";
 }
 
 /// Promise class: durable invariant of this file. MEASURED: the groups of the fixture and those
@@ -1096,57 +1118,10 @@ fn each_divergence_is_as_stated() {
         "dir . 755 1700000000",
         "file a hello 644 1000 size=30",
         "file z x 644 -1000 size=0",
-        "dir d 755 1700000000",
-        "file d/x x 644 1700000000",
-        "link out ../table 1700000000",
-        "link far /etc 1700000000",
     ];
     let tree = tree.map(str::to_owned);
     let row = |line| Row::new("divergences", &tree, line);
-    let above = "d????????? ? ?   ?      ?            ? ..";
-    let here = "drwxr-xr-x 3 ann ann 4096 Nov 14  2023 .";
-    let file = "-rw-r--r-- 1 ann ann   30 Jan  1  1970 a";
-    let below = "drwxr-xr-x 2 ann ann 4096 Nov 14  2023 d";
-    let last = "-rw-r--r-- 1 ann ann    0 Dec 31  1969 z";
-    let links = "lrwxrwxrwx 1 ann ann    4 Nov 14  2023 far -> /etc\n\
-                 lrwxrwxrwx 1 ann ann    8 Nov 14  2023 out -> ../table";
     let mut rows = vec![
-        // GNU knows the folder above. `z` has no octets and so no blocks.
-        row("ls -la").prints(&format!(
-            "total 12\n{here}\n{above}\n{file}\n{below}\n{links}\n{last}"
-        )),
-        row("ls -la .").prints(&format!(
-            "total 12\n{here}\n{above}\n{file}\n{below}\n{links}\n{last}"
-        )),
-        row("ls -laF --hide=x -I far -I out").prints(&format!(
-            "total 12\n{here}/\n{above}/\n{file}\n{below}/\n{last}"
-        )),
-        row("ls -laR -I far -I out").prints(
-            &format!(
-                "'.:\ntotal 12\n{here}\n{above}\n{file}\n{below}\n{last}\n\n./d:\ntotal 12\n\
-             drwxr-xr-x 2 ann ann 4096 Nov 14  2023 .\n\
-             drwxr-xr-x 3 ann ann 4096 Nov 14  2023 ..\n\
-             -rw-r--r-- 1 ann ann    1 Nov 14  2023 x"
-            )
-            .replace("'.:", ".:"),
-        ),
-        // It stands where an empty file of 1970 would: after `a`, and before `z`.
-        row("ls -at -I far -I out -I d").prints(".\na\n..\nz"),
-        row("ls -aS -I far -I out -I d").prints(".\na\n..\nz"),
-        row("ls -ais -I far -I out -I d -I z").prints("total 8\n101 4 .\n  ? ? ..\n102 4 a"),
-        // GNU lists all of these.
-        row("ls ..").fails(2, "cannot access '..': Capability denied"),
-        row("ls d/../a").fails(2, "cannot access 'd/../a': Capability denied"),
-        row("ls /etc").fails(2, "cannot access '/etc': Capability denied"),
-        row("ls out").fails(2, "cannot access 'out': Capability denied"),
-        row("ls -L far").fails(2, "cannot access 'far': Capability denied"),
-        row("ls -l out").prints("lrwxrwxrwx 1 ann ann 8 Nov 14  2023 out -> ../table"),
-        // GNU prints `-> /etc/`, since that is a folder.
-        row("ls -lF far").prints("lrwxrwxrwx 1 ann ann 4 Nov 14  2023 far -> /etc"),
-        row("ls -LF -I d")
-            .fails(1, "cannot access 'far': Capability denied")
-            .fails(1, "cannot access 'out': Capability denied")
-            .prints("a\nfar@\nout@\nz"),
         // GNU knows other zones, and says nothing of one that does not exist.
         row("TZ=EST5 ls -l a").fails(2, "unsupported time zone TZ='EST5'"),
         row("TZ=Etc/UTC ls --full-time a").fails(2, "unsupported time zone TZ='Etc/UTC'"),
@@ -1195,9 +1170,6 @@ fn each_divergence_of_the_layout_is_as_stated() {
     ];
     let tree = tree.map(str::to_owned);
     let row = |line| Row::new("divergences of the layout", &tree, line);
-    let address =
-        |path: &str, name: &str| format!("\x1b]8;;file://HOST/DIR/{path}\x07{name}\x1b]8;;\x07");
-    let link = "lrwxrwxrwx 1 ann ann";
     let endless = ["dir . 755 1700000000", "link e e/x 1700000000"].map(str::to_owned);
     let rows = [
         // The terminal has 100 columns, and GNU fills these with one line.
@@ -1206,21 +1178,6 @@ fn each_divergence_of_the_layout_is_as_stated() {
         row("stdout=12x30 ls").prints("a  d  far  in  out  run"),
         // GNU asks for the capabilities of `run`, which has none.
         row("LS_COLORS=ca=32:ex=0 ls --color run").prints("run"),
-        // GNU sees a folder behind `far`, and the file that it is behind `out`.
-        row("LS_COLORS=or=31:mi=35 ls -ld --color far in out").prints(&format!(
-            "{link} 4 Nov 14  2023 \x1b[0m\x1b[01;36mfar\x1b[0m -> /etc\n\
-             {link} 6 Nov 14  2023 \x1b[01;36min\x1b[0m -> d/../a\n\
-             {link} 8 Nov 14  2023 \x1b[01;36mout\x1b[0m -> ../table"
-        )),
-        row("LS_COLORS=ln=target:or=31:fi=32 ls -d --color far in out")
-            .prints("far\n\x1b[0m\x1b[32min\x1b[0m\nout"),
-        // GNU has an address for each: `/etc`, and `table` in the folder above.
-        row("ls --hyperlink -d far in out").prints(&format!("far\n{}\nout", address("a", "in"))),
-        row("ls --hyperlink -ld far in").prints(&format!(
-            "{link} 4 Nov 14  2023 far -> /etc\n{link} 6 Nov 14  2023 {} -> {}",
-            address("a", "in"),
-            address("a", "d/../a")
-        )),
         // GNU does not end.
         Row::new("a link into itself", &endless, "ls --hyperlink").prints("e"),
     ];

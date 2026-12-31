@@ -23,25 +23,17 @@ ken run examples/realpath/realpath.ken.md -- [OPTION]... FILE...
 
 The later one of `-e` and `-m` holds, and the last one of `-L`, `-P` and `-s`.
 
-**A path that leaves the working directory is often refused.** A Ken program can
-look only at names below the directory in which it started. For another name the
-tool cannot tell whether it is a link, so it [does not
-guess](#where-the-tool-can-look):
-
-    realpath: /usr/bin: leads outside the working directory, where this tool cannot look
-
 ## Contents
 
 1. [The program](#the-program)
-2. [Where the tool can look](#where-the-tool-can-look)
-3. [Following links](#following-links)
-4. [A path seen from a directory](#a-path-seen-from-a-directory)
-5. [Options](#options)
-6. [Long options](#long-options)
-7. [Messages](#messages)
-8. [Exit codes](#exit-codes)
-9. [Divergences from GNU](#divergences-from-gnu)
-10. [Authoring findings](#authoring-findings)
+2. [Following links](#following-links)
+3. [A path seen from a directory](#a-path-seen-from-a-directory)
+4. [Options](#options)
+5. [Long options](#long-options)
+6. [Messages](#messages)
+7. [Exit codes](#exit-codes)
+8. [Divergences from GNU](#divergences-from-gnu)
+9. [Authoring findings](#authoring-findings)
 
 ## The program
 
@@ -50,7 +42,7 @@ resolved next, by the same rules as a FILE, and a failure there ends the run. Ea
 FILE then gets its line or its message, and the run goes on with the next one.
 
 ```ken
-program capabilities FS APartial, RootExecution Allow
+program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -173,7 +165,7 @@ proc with_directory_of
           match must_be_directory APartial job answer {
             Resolved place _ ↦ next (Some (List Name) (reverse Name place));
             Fails reason ↦ stop (failure_text directory reason);
-            CannotTell ↦ stop (cannot_tell_text directory)
+            CannotTell ↦ stop (failure_text directory IOError.CapabilityDenied)
           })
   }
 
@@ -211,7 +203,7 @@ proc print_answer
   match answer {
     Resolved place _ ↦
       announce (bytes_concat (path_text shape (reverse Name place)) (line_end settings)) status;
-    CannotTell ↦ warn (cannot_tell_text file) status;
+    CannotTell ↦ warn (failure_text file IOError.CapabilityDenied) status;
     Fails reason ↦
       match quiet settings {
         True ↦ host_pure APartial Status (failed status);
@@ -229,18 +221,10 @@ fn is_set (name : Bytes) (env : List (Prod Bytes Bytes)) : Bool =
   }
 ```
 
-## Where the tool can look
-
-The tool follows links with `Capability.Filesystem.Path.Resolve`. That package
-looks at one name at a time, and it can look only at names below the working
-directory. The working directory and those above it are known to hold no link.
-So `realpath ..` needs no look, nor does an absolute link that leads back to a
-file below.
-
-A path that needs any other name is refused with exit 1, and nothing is printed
-for it. With `-s` and `-m` together no name is looked at, so nothing is refused.
-
 ## Following links
+
+The tool follows links with `Capability.Filesystem.Path.Resolve`, which looks at
+one name at a time.
 
 - **`-P`** takes the names one by one. At a link, the names in its text come
   before those that are left.
@@ -858,9 +842,8 @@ const help_text : Bytes =
 ## Messages
 
 A message has the FILE as it was given, quoted as a shell word if it needs that,
-and the C library's reason. `-q` leaves these out. It does not leave out the
-refusal of a path that the tool cannot follow, a message about DIR, or a failed
-write.
+and the C library's reason. `-q` leaves these out. It does not leave out a
+message about DIR, or a failed write.
 
 Each path is written when it is known. A failed write is reported at the end, with
 the record of lost output in `Capability.System.ErrorText`.
@@ -868,11 +851,6 @@ the record of lost output in `Capability.System.ErrorText`.
 ```ken
 fn failure_text (path : Bytes) (reason : IOError) : Bytes =
   bytes_concat (shell_escape_bytes path) (bytes_concat b": " (io_error_text reason))
-
-fn cannot_tell_text (path : Bytes) : Bytes =
-  bytes_concat
-    (shell_escape_bytes path)
-    b": leads outside the working directory, where this tool cannot look"
 
 fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
   bytes_concat before (bytes_concat text after)
@@ -920,9 +898,9 @@ proc report (message : Bytes) : HostIO APartial (Result IOError Unit) visits [Co
 ## Exit codes
 
 - **0:** Every path was printed, or the text of `--help` or `--version`.
-- **1:** A FILE or DIR has no such path, or the tool cannot look at it. Also if an
-  option was refused, no FILE was given, or standard output could not be written.
-  Stderr says which, but for what `-q` leaves out.
+- **1:** A FILE or DIR has no such path. Also if an option was refused, no FILE
+  was given, or standard output could not be written. Stderr says which, but for
+  what `-q` leaves out.
 
 ```ken
 proc finish (status : Status) : HostIO APartial ExitCode visits [Console] =
@@ -962,14 +940,8 @@ proc stop (message : Bytes) : HostIO APartial ExitCode visits [Console] =
 Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row, but for the
 last one:
 
-- **A path that needs a name outside the working directory** is
-  [refused](#where-the-tool-can-look) with exit 1, and nothing is printed for it.
-  GNU looks at the name. `-q` does not hide this message.
 - **A link that grows as it is followed,** such as `grow -> grow/x`, is an error
   with exit 1. GNU never ends.
-- **A directory above the working directory that may not be searched.** GNU says
-  `Permission denied` for every name below it, but not with `-m`. The tool asks
-  from the working directory, does not see this, and prints the right path.
 - **`--help` and `--version`** print this tool's own text.
 - **A pipe whose reader has gone.** GNU is ended by SIGPIPE, without a word. `ken`
   ignores that signal, so the tool reports `write error: Broken pipe` and exits 1.

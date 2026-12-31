@@ -222,6 +222,93 @@ fn foresight_is_given_up_when_the_build_ends_in_an_error() {
     }
 }
 
+/// What each attempt was told: whether it foresees refusals, and the joins planned as words.
+type Told = Vec<(bool, Vec<u32>)>;
+
+/// Runs the driver over the stand-in `attempt` and lists what each attempt was told. The
+/// attempt gets its number, from 1.
+fn attempts_of(
+    mut attempt: impl FnMut(
+        usize,
+        &WordJoins,
+        &mut ScalarJoinRefusals,
+    ) -> Result<(), CraneliftBackendError>,
+) -> (Told, Result<(), CraneliftBackendError>) {
+    let mut told = Told::new();
+    let result = compile_with_scalar_join_feedback(|words, refusals| {
+        let joins = words.refused.iter().map(|join| join.ticket_body_ordinal());
+        told.push((words.foresees, joins.collect()));
+        assert!(
+            told.len() < 9,
+            "the driver does not come to an end: {told:?}"
+        );
+        attempt(told.len(), words, &mut refusals.borrow_mut())
+    });
+    (told, result)
+}
+
+fn refused_shape(reason: &'static str) -> CraneliftBackendError {
+    crate::cranelift_backend::surface::unsupported(LoweringCause::PlannerInvariant, "Join", reason)
+}
+
+/// Promise: durable invariant, for this row and the three after it. SOURCE: the driver's own
+/// contract. MEASURED: what each attempt is told and the driver's answer, where an attempt
+/// names a branch as its last resort. CLAIMED: a program that builds without that branch
+/// makes the attempts that it made before, and a refusal is final only after the branch was
+/// joined first. GAP: the attempts are stand-ins. `rt_native_fold_over_a_runtime_tree`
+/// has the programs, in `a_computed_number_under_a_chosen_list`.
+#[test]
+fn a_last_resort_is_not_read_when_the_attempt_succeeds() {
+    let (told, result) = attempts_of(|_, _, refusals| {
+        refusals.record_last_resort(StaticOriginId::for_test(5));
+        Ok(())
+    });
+    assert_eq!(told, [(true, vec![])]);
+    result.expect("the attempt succeeded");
+}
+
+/// The attempt that refused a join has emitted stand-ins, so the branch that it met after
+/// them names nothing: not for the next attempt, and not when the same join is refused again.
+#[test]
+fn a_last_resort_counts_for_nothing_beside_a_refused_join() {
+    let (told, result) = attempts_of(|_, _, refusals| {
+        refusals.record(StaticOriginId::for_test(3), refused_shape("the join"));
+        refusals.record_last_resort(StaticOriginId::for_test(5));
+        Err(refused_shape("the branch"))
+    });
+    assert_eq!(told, [(true, vec![]), (true, vec![3])]);
+    let error = result
+        .expect_err("the join is refused in both attempts")
+        .to_string();
+    assert!(error.contains("the join"), "{error}");
+}
+
+/// A plan without foresight may build the program as it is, so that is tried first.
+#[test]
+fn a_last_resort_waits_until_foresight_is_given_up() {
+    let (told, result) = attempts_of(|number, words, refusals| {
+        if number == 3 {
+            return Ok(());
+        }
+        words.changed.set(words.foresees);
+        refusals.record_last_resort(StaticOriginId::for_test(5));
+        Err(refused_shape("the branch"))
+    });
+    assert_eq!(told, [(true, vec![]), (false, vec![]), (false, vec![5])]);
+    result.expect("the third attempt succeeded");
+}
+
+#[test]
+fn a_last_resort_that_was_joined_already_leaves_the_refusal() {
+    let (told, result) = attempts_of(|_, _, refusals| {
+        refusals.record_last_resort(StaticOriginId::for_test(5));
+        Err(refused_shape("the branch"))
+    });
+    assert_eq!(told, [(true, vec![]), (true, vec![5])]);
+    let error = result.expect_err("both attempts are refused").to_string();
+    assert!(error.contains("the branch"), "{error}");
+}
+
 /// Promise: durable invariant. SOURCE: `refuses_the_program`. MEASURED: the attempts and
 /// the answer after an error of every kind in the first attempt, and after every cause that
 /// the rule looks at. Foresight changed the plan, and a second attempt would succeed.

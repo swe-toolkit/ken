@@ -85,6 +85,9 @@ pub fn without_join_foresight<T>(operation: impl FnOnce() -> T) -> T {
 /// refusal of the program and foresight changed the plan, they begin again without it. So
 /// a program builds, or is refused with the text, that it has without foresight. An error
 /// of the compiler itself ends the build: a second start would hide it.
+///
+/// If the attempts still end in a refusal, and it names a run-time branch that could be
+/// joined first, one more attempt joins it.
 fn compile_with_scalar_join_feedback<T>(
     mut attempt: impl FnMut(
         &WordJoins,
@@ -120,6 +123,15 @@ fn compile_with_scalar_join_feedback<T>(
         if refused && words.changed.get() {
             words = WordJoins::only_refused();
             continue;
+        }
+        // Nothing else is left to try. If the refusal names a branch that is not a
+        // word yet, that branch is joined first.
+        if refused {
+            if let Some(branch) = refusals.last_resort() {
+                if words.refused.insert(branch) {
+                    continue;
+                }
+            }
         }
         #[cfg(any(test, feature = "px8-ds-test-support"))]
         record_scalar_join_feedback(attempts, &words.refused, &refused_origins);

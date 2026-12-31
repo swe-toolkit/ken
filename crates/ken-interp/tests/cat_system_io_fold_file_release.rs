@@ -124,7 +124,7 @@ impl Fold {
             let EvalVal::Ctor { id: operation, .. } = inner else {
                 panic!("an operation: {inner:?}");
             };
-            let answer = if operation == self.env.prelude_env.private_fs_read_at_id {
+            let answer = if operation == self.env.prelude_env.private_fs_read_next_id {
                 match read {
                     Ok(progress) => Ok(self.constructor(progress, [])),
                     Err(cause) => Err(self.host_error(cause)),

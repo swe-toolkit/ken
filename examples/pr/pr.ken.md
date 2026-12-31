@@ -47,15 +47,15 @@ written a piece at a time, so it need not fit in memory, and neither need a line
 
 ## The entry point
 
-The program declares `program capabilities FS APartial FollowWithinScope`: it
-can read files under the working directory and cannot write them. It follows a
-symbolic link that stays there. `RootExecution Allow` lets root run it.
+The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+it can read any file that its user can read and cannot write one, and it follows
+every symbolic link. `RootExecution Allow` lets root run it.
 
 All arguments are read before the first file is opened, so a wrong one leaves
 nothing written.
 
 ```ken
-program capabilities FS APartial FollowWithinScope, RootExecution Allow
+program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -88,7 +88,7 @@ import Capability.System.IO
     InputOctets,
     Turn,
     loop_doublings,
-    readFileChunk,
+    readNextChunk,
     readStdinChunk,
     repeat_turns)
 
@@ -1476,7 +1476,7 @@ proc standard_pages
         APartial
         Reached
         Outcome
-        (write_pages (sheet_of options time b"") (λ_. readStdinChunk APartial) unread lost)
+        (write_pages (sheet_of options time b"") (readStdinChunk APartial) unread lost)
         (outcome_of b"-" failed)
   }
 
@@ -1548,7 +1548,7 @@ proc file_pages
               Reached
               (write_pages
                 (sheet_of options time name)
-                (readFileChunk APartial file buffer)
+                (readNextChunk APartial file buffer)
                 (Nil Piece)
                 lost)))
         (λopened.
@@ -1690,13 +1690,13 @@ data How = AllWritten | ReaderGone | ReadFailed Bytes
 -- became of the output.
 data Reached = MkReached How (List Piece) LostOutput
 
--- The offset of the next chunk, where the text stands, the pieces to write before the
+-- Where the text stands, the pieces to write before the
 -- next read, and what became of the output.
-data Reading = MkReading Int Spot (List Piece) LostOutput
+data Reading = MkReading Spot (List Piece) LostOutput
 
 proc write_pages
       (sheet : Sheet)
-      (source : Int → HostIO APartial InputChunk)
+      (source : HostIO APartial InputChunk)
       (unread : List Piece)
       (lost : LostOutput)
     : HostIO APartial Reached
@@ -1711,37 +1711,34 @@ proc write_pages
       Reached
       (write_chunk sheet source)
       loop_doublings
-      (MkReading 0 at_the_start unread lost))
+      (MkReading at_the_start unread lost))
     (λturn.
       host_pure
         APartial
         Reached
         (match turn {
           Done reached ↦ reached;
-          Again (MkReading _ _ left now) ↦ MkReached (ReadFailed b"File too large") left now
+          Again (MkReading _ left now) ↦ MkReached (ReadFailed b"File too large") left now
         }))
 
 proc write_chunk
-      (sheet : Sheet) (source : Int → HostIO APartial InputChunk) (reading : Reading)
+      (sheet : Sheet) (source : HostIO APartial InputChunk) (reading : Reading)
     : HostIO APartial (Turn Reading Reached)
     visits [FS, Console] =
   match reading {
-    MkReading offset spot unread lost ↦
+    MkReading spot unread lost ↦
       match unread {
-        Cons _ _ ↦ write_paged offset lost (page_pieces sheet spot b"" unread);
+        Cons _ _ ↦ write_paged lost (page_pieces sheet spot b"" unread);
         Nil ↦
           host_bind
             APartial
             InputChunk
             (Turn Reading Reached)
-            (source offset)
+            source
             (λchunk.
               match chunk {
                 InputOctets octets ↦
-                  write_paged
-                    (add_int offset (bytes_length octets))
-                    lost
-                    (page_pieces sheet spot b"" (pieces octets));
+                  write_paged lost (page_pieces sheet spot b"" (pieces octets));
                 InputEnd ↦ write_end (input_ended sheet spot) lost;
                 InputFailed e ↦
                   host_pure
@@ -1756,7 +1753,7 @@ proc write_chunk
   }
 
 proc write_paged
-      (offset : Int) (lost : LostOutput) (paged : Paged)
+      (lost : LostOutput) (paged : Paged)
     : HostIO APartial (Turn Reading Reached)
     visits [Console] =
   match paged {
@@ -1774,7 +1771,7 @@ proc write_paged
               MkWritten now gone ↦
                 match gone {
                   True ↦ Done Reading Reached (MkReached ReaderGone (Nil Piece) now);
-                  False ↦ Again Reading Reached (MkReading offset spot (Nil Piece) now)
+                  False ↦ Again Reading Reached (MkReading spot (Nil Piece) now)
                 }
             }));
     Finished output left ↦
@@ -1806,7 +1803,7 @@ proc write_end
   match ending {
     MkEnding output report ↦
       match report {
-        None ↦ write_paged 0 lost (Finished output (Nil Piece));
+        None ↦ write_paged lost (Finished output (Nil Piece));
         Some problem ↦
           host_bind
             APartial
@@ -1975,10 +1972,6 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   and exits 1.
 - **A closed standard input** reads as empty, with exit 0. GNU prints
   `pr: 'standard input': Bad file descriptor` and exits 1.
-- **A named pipe** as a FILE fails with `Illegal seek`, because a file is read at an
-  offset, and that ends the run. GNU reads it.
-- **A file outside the working directory,** given by an absolute path, by `..`
-  or through a link, is refused with `Capability denied`.
 - **A time after the year 9999** cannot be written in a header, so the file is
   refused and the run ends. GNU writes the year.
 
@@ -1999,17 +1992,11 @@ Measured under `ken run`, with a debug build of `ken` on a busy machine:
 
 ## Authoring findings
 
-- **The native build is refused.** `ken native-build` first refused `foldl` from
-  `Data.Collections.List`, for `motive result sort is not readable from
-  delivered declarations`. The tool now has two short loops of its own in place
-  of it. The answer after that, about `each_file`, came after 94 s of processor
-  time:
-
-  ```text
-  pair body has no package-owned expected record/Sigma type
-  ```
-
-  No way around this one was looked for. The tool runs in the interpreter and
-  makes no native claim.
+- **The tool builds natively.** `ken native-build` took under four minutes with a
+  debug build of `ken` on a busy machine. The program printed the same octets as
+  GNU for whole pages, `-l`, `-h`, `-n`, `-d`, `-o`, two files, a link and
+  standard input. No row runs it. Earlier versions of `ken` refused `foldl` from
+  `Data.Collections.List`, so the tool has two short loops of its own in place of
+  it, and then `each_file`.
 - **`render_decimal` is for numbers from zero up.** It writes a negative one as
   `0`, so `decimal` puts the sign in front itself.

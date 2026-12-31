@@ -45,6 +45,7 @@ use crate::checked_core::{
 use crate::classes::InstanceHeadKey;
 use crate::elab::{alias_head_root, sigma_chain_fields};
 use crate::modules::{LibraryRecord, LibraryUnit, ModulesOfProgram, Program, PublicType};
+use crate::omega_erasure::map_children;
 use crate::saved_export::{
     collect_heads, is_of_prelude, is_own, library_of, of_library, Assumption, DeclaredNames,
     LibraryReader, ModuleDeclarations, ReadLibrary, SavedExportError, Shared,
@@ -468,70 +469,6 @@ impl ImportedLibraries {
             text += &format!("  {lane}\n");
         }
         text
-    }
-}
-
-/// A term with `map` applied to each direct subterm. Binders are the caller's care.
-fn map_children(term: &Term, map: &mut dyn FnMut(&Term) -> Term) -> Term {
-    let mut boxed = |term: &Term| Box::new(map(term));
-    match term {
-        Term::Type(_)
-        | Term::Omega(_)
-        | Term::Var(_)
-        | Term::IntLit(_)
-        | Term::Const { .. }
-        | Term::IndFormer { .. }
-        | Term::Constructor { .. } => term.clone(),
-        Term::Pi(a, b) => Term::Pi(boxed(a), boxed(b)),
-        Term::Lam(a, b) => Term::Lam(boxed(a), boxed(b)),
-        Term::App(a, b) => Term::App(boxed(a), boxed(b)),
-        Term::Sigma(a, b) => Term::Sigma(boxed(a), boxed(b)),
-        Term::Pair(a, b) => Term::Pair(boxed(a), boxed(b)),
-        Term::Ascript(a, b) => Term::Ascript(boxed(a), boxed(b)),
-        Term::Absurd(a, b) => Term::Absurd(boxed(a), boxed(b)),
-        Term::Proj1(a) => Term::Proj1(boxed(a)),
-        Term::Proj2(a) => Term::Proj2(boxed(a)),
-        Term::Refl(a) => Term::Refl(boxed(a)),
-        Term::QuotClass(a) => Term::QuotClass(boxed(a)),
-        Term::Trunc(a) => Term::Trunc(boxed(a)),
-        Term::TruncProj(a) => Term::TruncProj(boxed(a)),
-        Term::Let { ty, val, body } => Term::Let {
-            ty: boxed(ty),
-            val: boxed(val),
-            body: boxed(body),
-        },
-        Term::Eq(a, b, c) => Term::Eq(boxed(a), boxed(b), boxed(c)),
-        Term::J(a, b, c) => Term::J(boxed(a), boxed(b), boxed(c)),
-        Term::Quot(a, b, c) => Term::Quot(boxed(a), boxed(b), boxed(c)),
-        Term::Cast(a, b, c, d) => Term::Cast(boxed(a), boxed(b), boxed(c), boxed(d)),
-        Term::QuotElim {
-            motive,
-            method,
-            respect,
-            scrut,
-        } => Term::QuotElim {
-            motive: boxed(motive),
-            method: boxed(method),
-            respect: boxed(respect),
-            scrut: boxed(scrut),
-        },
-        Term::Elim {
-            fam,
-            level_args,
-            params,
-            motive,
-            methods,
-            indices,
-            scrut,
-        } => Term::Elim {
-            fam: *fam,
-            level_args: level_args.clone(),
-            params: params.iter().map(|term| *boxed(term)).collect(),
-            motive: boxed(motive),
-            methods: methods.iter().map(|term| *boxed(term)).collect(),
-            indices: indices.iter().map(|term| *boxed(term)).collect(),
-            scrut: boxed(scrut),
-        },
     }
 }
 

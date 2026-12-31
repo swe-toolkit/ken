@@ -39,7 +39,7 @@ struct Ran {
 
 /// Runs fold in a fresh directory holding `files`, with `args` as its
 /// arguments. A name ending in `/` is created as a directory instead.
-/// `read_cap` caps every positioned read at that many octets;
+/// `read_cap` caps every read at that many octets;
 /// `full_stdout` sends stdout to `/dev/full`, so every write to it fails.
 fn run_with(
     files: &[(&str, &[u8])],
@@ -71,7 +71,7 @@ fn run_with(
         .stdout(stdout)
         .stderr(File::create(dir.path().join("stderr")).unwrap());
     if let Some(cap) = read_cap {
-        command.env("LD_PRELOAD", short_pread_preload(dir.path(), cap));
+        command.env("LD_PRELOAD", short_read_preload(dir.path(), cap));
     }
     let started = Instant::now();
     let mut child = command.spawn().expect("spawn ken run");
@@ -105,12 +105,11 @@ fn run(files: &[(&str, &[u8])], args: &[&str]) -> Ran {
     run_with(files, args, None, false)
 }
 
-// A test-side cap on positioned reads: every `pread`/`pread64` transfers at
-// most `cap` octets, so the host returns short chunks without any runtime
-// change.
-fn short_pread_preload(dir: &Path, cap: usize) -> PathBuf {
-    let source = dir.join("short_pread.c");
-    let library = dir.join("libshort_pread.so");
+// A test-side cap on reads: every `read` transfers at most `cap` octets, so the
+// host returns short chunks without any runtime change.
+fn short_read_preload(dir: &Path, cap: usize) -> PathBuf {
+    let source = dir.join("short_read.c");
+    let library = dir.join("libshort_read.so");
     std::fs::write(
         &source,
         r#"#define _GNU_SOURCE
@@ -119,16 +118,10 @@ fn short_pread_preload(dir: &Path, cap: usize) -> PathBuf {
 #include <sys/types.h>
 #include <unistd.h>
 
-ssize_t pread(int fd, void *buf, size_t count, off_t offset) {
-  static ssize_t (*next)(int, void *, size_t, off_t) = 0;
-  if (!next) next = dlsym(RTLD_NEXT, "pread");
-  return next(fd, buf, count > CAP ? CAP : count, offset);
-}
-
-ssize_t pread64(int fd, void *buf, size_t count, off64_t offset) {
-  static ssize_t (*next)(int, void *, size_t, off64_t) = 0;
-  if (!next) next = dlsym(RTLD_NEXT, "pread64");
-  return next(fd, buf, count > CAP ? CAP : count, offset);
+ssize_t read(int fd, void *buf, size_t count) {
+  static ssize_t (*next)(int, void *, size_t) = 0;
+  if (!next) next = dlsym(RTLD_NEXT, "read");
+  return next(fd, buf, count > CAP ? CAP : count);
 }
 "#,
     )
@@ -140,8 +133,8 @@ ssize_t pread64(int fd, void *buf, size_t count, off64_t offset) {
         .arg(&source)
         .arg("-ldl")
         .status()
-        .expect("compile the short-pread preload");
-    assert!(status.success(), "short-pread preload compilation failed");
+        .expect("compile the short-read preload");
+    assert!(status.success(), "short-read preload compilation failed");
     library
 }
 

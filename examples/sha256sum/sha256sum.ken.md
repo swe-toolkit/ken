@@ -2,8 +2,7 @@
 
 `sha256sum FILE...` prints one line for each FILE, in order: the file's
 SHA-256 digest in lowercase hexadecimal, two spaces and the name, as GNU
-`sha256sum` does with `LC_ALL=C`. Run it from the directory that holds the
-files:
+`sha256sum` does with `LC_ALL=C`. FILE is any path:
 
 ```sh
 ken run examples/sha256sum/sha256sum.ken.md -- [--] FILE...
@@ -29,42 +28,22 @@ stays one line.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial FollowWithinScope`: it
-opens files for reading under the working directory and nothing else. It follows
-a symbolic link that stays there. `RootExecution Allow` lets root run it. `main`
-collects the operands, then digests them in order.
+The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+it can read any file that its user can read and cannot write one, and it follows
+every symbolic link. `RootExecution Allow` lets root run it. `main` collects the
+operands, then digests them in order.
 
 ```ken
-program capabilities FS APartial FollowWithinScope, RootExecution Allow
+program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-import Capability.System.Buffer (BufferHandle, freeze)
-
 import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
 
 import Capability.System.IO
-  (ReadRangeComplete,
-    ReadRangeEnd,
-    ReadRangeEof,
-    ReadRangeError,
-    ReadRangeFailed,
-    ReadRangeShort,
-    ReadRangeStepFailed,
-    readRange)
-
-import Capability.System.Resource
-  (ResourceBodyOk,
-    ResourceBodyResult,
-    ResourceBracketBodyAndReleaseError,
-    ResourceBracketBodyError,
-    ResourceBracketOk,
-    ResourceBracketReleaseError,
-    ResourceBracketResult,
-    withBuffer,
-    withResource)
+  (FileExceeded, FileFold, FileFolded, FileUnopenable, FileUnreadable, foldFile)
 
 import Data.Collections.Derived (list_append, reverse)
 
@@ -137,99 +116,36 @@ fn invocation (arguments : List Bytes) (ended : Bool) (found : List Bytes) : Inv
 
 ## Reading a file
 
-Each FILE is opened for reading and read with `readRange`, one buffer at a
-time, as `examples/cksum/cksum.ken` reads its files. `sha256` takes the
-whole message as one list, so the chunks are kept, newest first, and joined
-once the file has ended. A file that cannot be opened or read yields the
-reason the host gave.
+Each FILE is read in order with `foldFile`, at most 4096 octets at a time, so it
+may also be a pipe. `sha256` takes the whole message as one list, so the chunks
+are kept, newest first, and joined once the file has ended. A file that cannot
+be opened or read yields the reason the host gave.
 
 ```ken
 -- A read file holds its octets; a failure holds the reason to print.
 data Outcome = Digested (List Octet) | Unreadable Bytes
 
--- The client buffer's capacity in octets.
-const chunk_capacity : Int = 4096
-
--- 2^53, below readRange's bound of 2^54 reads. A file this long is refused.
-const range_length : Int = 9007199254740992
-
 proc read_file (cap : Cap APartial) (path : Bytes) : HostIO APartial Outcome visits [FS] =
   host_bind
     APartial
-    (Result FileError (ResourceBracketResult Unit Outcome))
+    (FileFold (List Bytes))
     Outcome
-    (withResource APartial Unit Outcome cap path ResourceOpenMode.ResourceRead (read_open))
-    (λopened.
-      host_pure
-        APartial
-        Outcome
-        (match opened {
-          Err (MkFileError _ _ cause) ↦ Unreadable (io_error_text cause);
-          Ok bracket ↦ bracket_outcome bracket
-        }))
-
-proc read_open
-      (file : Resource ResourceKind.FsHandle)
-    : HostIO APartial (ResourceBodyResult Unit Outcome)
-    visits [FS] =
-  host_bind
-    APartial
-    (Result ResourceError (ResourceBracketResult Unit Outcome))
-    (ResourceBodyResult Unit Outcome)
-    (withBuffer APartial Unit Outcome chunk_capacity (read_chunks file))
-    (λbuffered.
-      host_pure
-        APartial
-        (ResourceBodyResult Unit Outcome)
-        (ResourceBodyOk
-          Unit
-          Outcome
-          (match buffered {
-            Err e ↦ Unreadable (resource_reason e);
-            Ok bracket ↦ bracket_outcome bracket
-          })))
-
-proc read_chunks
-      (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
-    : HostIO APartial (ResourceBodyResult Unit Outcome)
-    visits [FS] =
-  host_bind
-    APartial
-    (Result (ReadRangeError (List Bytes) ResourceError) (ReadRangeEnd (List Bytes)))
-    (ResourceBodyResult Unit Outcome)
-    (readRange
+    (foldFile
       APartial
-      ResourceError
       (List Bytes)
-      file
-      buffer
-      (0 : Int)
-      range_length
+      cap
+      path
       (Nil Bytes)
-      (keep_chunk buffer))
+      (λchunks octets. Cons Bytes octets chunks))
     (λended.
       host_pure
         APartial
-        (ResourceBodyResult Unit Outcome)
-        (ResourceBodyOk Unit Outcome (ended_outcome ended)))
-
--- One readRange step: keep this chunk in front of the earlier ones.
-proc keep_chunk
-      (buffer : BufferHandle) (offset : Int) (chunks : List Bytes) (span : BufferSpan)
-    : HostIO APartial (Result ResourceError (List Bytes))
-    visits [FS] =
-  host_bind
-    APartial
-    (Result ResourceError Bytes)
-    (Result ResourceError (List Bytes))
-    (freeze APartial buffer span)
-    (λfrozen.
-      host_pure
-        APartial
-        (Result ResourceError (List Bytes))
-        (match frozen {
-          Err e ↦ Err ResourceError (List Bytes) e;
-          Ok octets ↦ Ok ResourceError (List Bytes) (Cons Bytes octets chunks)
+        Outcome
+        (match ended {
+          FileFolded chunks ↦ Digested (sha256 (from_host (joined chunks (Nil UInt8))));
+          FileUnopenable cause ↦ Unreadable (io_error_text cause);
+          FileUnreadable _ failure ↦ Unreadable (resource_reason failure);
+          FileExceeded _ ↦ Unreadable file_too_large
         }))
 
 -- The chunks, newest first, joined in file order.
@@ -237,28 +153,6 @@ fn joined (chunks : List Bytes) (tail : List UInt8) : List UInt8 =
   match chunks {
     Nil ↦ tail;
     Cons chunk earlier ↦ joined earlier (list_append UInt8 (bytes_to_list chunk) tail)
-  }
-
--- End of file is the only success. Complete or Short would mean the file has
--- 2^53 octets or more; neither is reachable below that size, and both fail
--- closed.
-fn ended_outcome
-      (ended : Result (ReadRangeError (List Bytes) ResourceError) (ReadRangeEnd (List Bytes)))
-    : Outcome =
-  match ended {
-    Ok (ReadRangeEof _ chunks) ↦ Digested (sha256 (from_host (joined chunks (Nil UInt8))));
-    Ok (ReadRangeComplete _) ↦ Unreadable file_too_large;
-    Ok (ReadRangeShort _ _) ↦ Unreadable file_too_large;
-    Err (ReadRangeFailed _ _ e) ↦ Unreadable (resource_reason e);
-    Err (ReadRangeStepFailed e) ↦ Unreadable (resource_reason e)
-  }
-
-fn bracket_outcome (bracket : ResourceBracketResult Unit Outcome) : Outcome =
-  match bracket {
-    ResourceBracketOk outcome ↦ outcome;
-    ResourceBracketBodyError _ ↦ Unreadable (t "Unrecognized error");
-    ResourceBracketReleaseError e ↦ Unreadable (resource_reason e);
-    ResourceBracketBodyAndReleaseError _ e ↦ Unreadable (resource_reason e)
   }
 ```
 
@@ -493,10 +387,8 @@ fn t (text : String) : Bytes = bytes_encode text
 - **The empty name.** An empty FILE names the working directory to the host,
   so the tool prints `sha256sum: '': Is a directory`, where GNU prints `No
   such file or directory`.
-- **Reasons without an errno.** `Capability denied` and `Capability revoked` are
-  Ken's refusals, such as for an absolute path, `..` or a symbolic link that
-  leaves the working directory. GNU opens such a path. They have no errno. A
-  resource failure that carries no host error prints `Unrecognized error`.
+- **Reasons without an errno.** A resource failure that carries no host error
+  prints `Unrecognized error`.
 - **A failed release.** If closing FILE or releasing the read buffer
   fails, the tool prints `sha256sum: NAME: REASON` with the reason for the
   host's error and no digest line for that FILE. It still digests the files
@@ -507,7 +399,9 @@ fn t (text : String) : Bytes = bytes_encode text
   error`, as GNU does, but ends the run at once. GNU buffers its output and
   reports the failure once it has read every FILE, so the messages for later
   unreadable files come first.
-- **Large files.** A file of 2^53 octets or more prints `File too large`.
+- **A file that does not end.** After 2^54 reads the tool prints `File too
+  large`. A read takes at least a microsecond, so that is more than 500 years
+  away.
 
 ## Authoring findings
 

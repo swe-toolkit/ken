@@ -184,6 +184,9 @@ pub(in crate::cranelift_backend) struct BracketSettlement {
     settlement: StaticOriginId,
     clause_origin: Option<StaticOriginId>,
     clause_scrutinee: BTreeSet<StaticOriginId>,
+    /// The part of `clause_scrutinee` whose answer is an operand there, so that
+    /// it never reaches the return clause. See [`answer_places`].
+    clause_operands: BTreeSet<StaticOriginId>,
     body_exit: StaticOriginId,
     outcome_merge: StaticOriginId,
     resume: StaticOriginId,
@@ -218,6 +221,11 @@ impl BracketSettlement {
     pub(in crate::cranelift_backend) fn clause_origin(&self) -> Option<StaticOriginId> { self.clause_origin }
     pub(in crate::cranelift_backend) fn clause_scrutinee_contains(&self, head: StaticOriginId) -> bool {
         self.clause_scrutinee.contains(&head)
+    }
+    /// Whether the answer of the code at `origin` is an operand in the clause's
+    /// scrutinee and not an answer of the bracket's body.
+    pub(in crate::cranelift_backend) fn clause_operand(&self, origin: StaticOriginId) -> bool {
+        self.clause_operands.contains(&origin)
     }
     pub(in crate::cranelift_backend) fn body_exit(&self) -> StaticOriginId { self.body_exit }
     pub(in crate::cranelift_backend) fn outcome_merge(&self) -> StaticOriginId { self.outcome_merge }
@@ -327,11 +335,16 @@ impl BracketSettlementControlView {
                 _ => None,
             };
             let mut clause_scrutinee = BTreeSet::new();
+            let mut clause_operands = BTreeSet::new();
             if let Some(clause_origin) = clause_origin {
-                let mut pending = vec![child(plan, clause_origin, 0)?];
-                while let Some(origin) = pending.pop() {
-                    if clause_scrutinee.insert(origin) {
-                        pending.extend(plan.semantic.child_origins(origin)?.iter().copied());
+                (clause_scrutinee, clause_operands) =
+                    answer_places(plan, child(plan, clause_origin, 0)?)?;
+                // A fold in an operand that answers with an action is a bind that the
+                // program keeps. Native code cannot build the steps after its first one,
+                // so it owes the clause like any claim, and is refused without it.
+                for origin in clause_operands.clone() {
+                    if answers_with_an_action(plan, origin)? {
+                        clause_operands.remove(&origin);
                     }
                 }
                 for &body in &bodies {
@@ -432,7 +445,7 @@ impl BracketSettlementControlView {
             if view.regions.insert(region.id, BracketSettlement {
                 id: region.id, parent: region.parent,
                 acquire_dispatch: region.acquire_dispatch,
-                settlement: region.settlement, clause_origin, clause_scrutinee,
+                settlement: region.settlement, clause_origin, clause_scrutinee, clause_operands,
                 body_exit: region.body_exit, outcome_merge: region.outcome_merge,
                 resume: region.resume, mode, row, k_placement, k_transfer_claims,
                 response_owners: owners,
@@ -672,6 +685,84 @@ fn child(plan: &StaticTransitionPlan<'_>, origin: StaticOriginId, position: usiz
     -> Result<StaticOriginId, CraneliftBackendError>
 {
     plan.semantic.child_origin(origin, position)
+}
+
+/// Every origin below `root`, and those of them whose answer is an operand: a
+/// part of a constructor, the value of a `let`, or what a plain match looks at. An
+/// answer that is no operand goes where the answer of `root` goes. An origin
+/// reached in both ways is no operand.
+///
+/// The body of a closure is no operand, whatever the closure is: it answers to
+/// whoever calls it.
+pub(in crate::cranelift_backend) fn answer_places(plan: &StaticTransitionPlan<'_>, root: StaticOriginId)
+    -> Result<(BTreeSet<StaticOriginId>, BTreeSet<StaticOriginId>), CraneliftBackendError>
+{
+    let mut answers = BTreeSet::new();
+    let mut operands = BTreeSet::new();
+    let mut pending = vec![(root, false)];
+    while let Some((origin, operand)) = pending.pop() {
+        let reached = if operand { &mut operands } else { &mut answers };
+        if !reached.insert(origin) {
+            continue;
+        }
+        let occurrence = expr(plan, origin)?;
+        for (position, &next) in plan.semantic.child_origins(origin)?.iter().enumerate() {
+            pending.push((next, child_is_operand(occurrence, position, operand)));
+        }
+    }
+    let below = answers.union(&operands).copied().collect();
+    operands.retain(|origin| !answers.contains(origin));
+    Ok((below, operands))
+}
+
+/// Whether child `position` of `parent` is an operand, when `parent` is one or
+/// not as `operand` says. The forms that only pass `operand` on could count some of
+/// their children as operands too; no program is known that needs it.
+fn child_is_operand(parent: &RuntimeExpr, position: usize, operand: bool) -> bool {
+    match parent {
+        RuntimeExpr::Construct { .. } => true,
+        // Child 0 is the scrutinee; the arms follow it.
+        RuntimeExpr::Match { .. } => operand || position == 0,
+        // Child 0 is the value; the body follows it.
+        RuntimeExpr::Let { .. } => operand || position == 0,
+        // Child 0 is the body; the captures follow it.
+        RuntimeExpr::LexicalClosure { .. } | RuntimeExpr::Closure { .. } => operand && position != 0,
+        RuntimeExpr::CheckedBracketFinalizer { .. }
+        | RuntimeExpr::CheckedJoinSite { .. }
+        | RuntimeExpr::CheckedSubcontinuationFrame { .. }
+        | RuntimeExpr::CheckedRecursiveInvocation { .. }
+        | RuntimeExpr::CheckedComputationalIHSlots { .. }
+        | RuntimeExpr::CheckedComputationalIHInvocation { .. }
+        | RuntimeExpr::ComputationalMatch { .. }
+        | RuntimeExpr::If { .. }
+        | RuntimeExpr::Call { .. }
+        | RuntimeExpr::PrimitiveCall { .. }
+        | RuntimeExpr::Record { .. }
+        | RuntimeExpr::Project { .. }
+        | RuntimeExpr::Effect { .. }
+        | RuntimeExpr::Var(_)
+        | RuntimeExpr::Value(_)
+        | RuntimeExpr::Trap(_)
+        | RuntimeExpr::DeclarationRef { .. }
+        | RuntimeExpr::ImportedDeclarationRef { .. } => operand,
+    }
+}
+
+/// Whether the fold at `origin`, if it is one over an action, answers with an action:
+/// then its case of a step builds a step. A fold that performs an action runs the step
+/// in that case.
+fn answers_with_an_action(plan: &StaticTransitionPlan<'_>, origin: StaticOriginId)
+    -> Result<bool, CraneliftBackendError>
+{
+    let vis = &plan.process_symbols.itree_vis;
+    let RuntimeExpr::ComputationalMatch { cases, .. } = expr(plan, origin)? else { return Ok(false) };
+    let Some(index) = cases.iter().position(|case| case.constructor == *vis) else { return Ok(false) };
+    for answer in plan.answers_of(child(plan, origin, index + 1)?)? {
+        if matches!(expr(plan, answer)?, RuntimeExpr::Construct { constructor, .. } if constructor == vis) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn is_construct(plan: &StaticTransitionPlan<'_>, origin: StaticOriginId,
@@ -1524,7 +1615,7 @@ mod tests {
         let mut view = BracketSettlementControlView::default();
         view.regions.insert(id, BracketSettlement {
             id, parent: None, acquire_dispatch: dispatch, settlement: StaticOriginId(1),
-            clause_origin: None, clause_scrutinee: BTreeSet::new(),
+            clause_origin: None, clause_scrutinee: BTreeSet::new(), clause_operands: BTreeSet::new(),
             body_exit: StaticOriginId(1), outcome_merge: StaticOriginId(4),
             resume: StaticOriginId(5), mode: BracketSettlementMode::Deferred, row: None,
             k_placement: None, k_transfer_claims: None, response_owners: BTreeSet::new(),

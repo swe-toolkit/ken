@@ -21,14 +21,10 @@ tool that prints that place must follow the links itself, as `realpath` and
 `readlink` do. This package does it with two questions about one name: what is
 it, and what is the text of the link?
 
-A program can ask them only about names below its working directory. So for some
-paths nobody can tell the program where they lead. A caller can rely on this:
-
-- **No name outside the working directory is looked at.** The working directory
-  and the directories above it are not looked at either, for their path is known
-  to hold no link.
-- **There is no guess.** A path that needs any other name gives `CannotTell`, or
-  `OutOfSight` for a link's text.
+A program that declares the root `/` can ask them about any name. One with a smaller
+root can ask only about names below it, so for some paths nobody can tell it where
+they lead. **There is no guess:** a path that needs a name out of its reach gives
+`CannotTell`, or `OutOfSight` for a link's text.
 
 `Capability.Filesystem.Path.Posix` works on the text of a path alone. There,
 `link/..` is the directory that holds `link`. Here it can be another one.
@@ -260,9 +256,12 @@ does not count. Two things are easy to miss:
 - **A slash or a dot at the end follows the last link too.** So `link/` is never
   a link: it is a directory, or an error.
 
+A program that declares the root `/` does not need this: there `read_link` answers
+for every path as the system does.
+
 ```ken
--- The text, the system's reason why there is none, or neither, because the path leaves
--- the working directory.
+-- The text, the system's reason why there is none, or neither, because the program may not
+-- look there.
 
 pub data LinkText = TextOf Bytes | NoText IOError | OutOfSight
 
@@ -1017,37 +1016,31 @@ proc arrive
 fn halted (a : Auth) (answer : Answer) : HostIO a (Result Answer Stand) =
   host_pure a (Result Answer Stand) (Err Answer Stand answer)
 
--- Whether the directory may be searched. Above the working directory nobody can
--- say, and the answer is that it may.
+-- Whether the directory may be searched.
 proc search (a : Auth) (job : Job a) (place : List Name) : HostIO a Found visits [FS] =
-  match job {
-    MkJob cap _ start ↦
-      match seat start (reverse Name place) {
-        OnTheWay ↦ host_pure a Found (Exists Directory);
-        Elsewhere ↦ host_pure a Found Beyond;
-        Below names ↦
-          look_below a cap (bytes_concat (path_render (MkPath False (segments_of names))) b"/.")
-      }
-  }
+  look_by a job place b"/."
 ```
 
 ### Where a program can look
 
-The system gives the path of the working directory without a link in it. So
-there are three kinds of places:
+`look` asks by the whole path of a name, as GNU does: `file_metadata` tells what it
+is, without following it, and `read_link` gives the text of a link. All names on the
+way are resolved already, so the host never follows a link here. A program that
+declares the root `/` gets its answer there, and so also the refusal if a directory
+on the way may not be searched.
 
-1. **Below the working directory** a program can look: `file_metadata` tells
-   what a name is, without following it, and `read_link` gives the text of a
-   link. All names on the way are resolved already, so the host never follows a
-   link here.
+A program with a smaller root may not name whole paths. The system gives the path of
+the working directory without a link in it. So there are three kinds of places:
+
+1. **Below the working directory** `look` asks by the path from there.
 2. **The working directory and those above it** are directories, and no links.
-   They need no look, nor does an absolute link that leads back to a file below.
-3. **Anywhere else** a program cannot look.
+3. **Anywhere else** the program cannot look.
 
-A whole path of 4,096 octets or more is too long for the system, and other
-programs ask by the whole path. `look` asks by the shorter path from the working
-directory, so the length is tested apart from it. Where a slash or a dot comes
-after a name, the others ask with a slash at the end, which is one octet more.
+A whole path of 4,096 octets or more is too long for the system. The length of a
+path is tested before a name is looked at, but a link may lead to a deeper
+place, which has a shorter path from the working directory. Where a slash or a
+dot comes after a name, the others ask with a slash at the end, which is one
+octet more.
 
 ```ken
 -- What a name is. The last two are for `AnyMayMiss`: `Unseen` is a name about which
@@ -1075,16 +1068,58 @@ fn seat (start : List Name) (place : List Name) : Seat =
   }
 
 proc look (a : Auth) (job : Job a) (place : List Name) : HostIO a Found visits [FS] =
+  look_by a job place b""
+
+-- `after` stands behind the path that is asked for.
+proc look_by
+      (a : Auth) (job : Job a) (place : List Name) (after : Bytes)
+    : HostIO a Found
+    visits [FS] =
   match job {
     MkJob cap _ start ↦
-      match seat start (reverse Name place) {
-        OnTheWay ↦ host_pure a Found (Exists Directory);
-        Elsewhere ↦ host_pure a Found Beyond;
-        Below names ↦ look_below a cap (path_render (MkPath False (segments_of names)))
-      }
+      host_bind
+        a
+        Found
+        Found
+        (look_at a cap (bytes_concat (whole_text (reverse Name place)) after))
+        (λfound.
+          match found {
+            Exists _ ↦ host_pure a Found found;
+            Leads _ ↦ host_pure a Found found;
+            Beyond ↦ host_pure a Found found;
+            Refused reason ↦
+              match is_for_the_whole_path reason {
+                False ↦ host_pure a Found found;
+                True ↦
+                  match seat start (reverse Name place) {
+                    OnTheWay ↦ host_pure a Found (Exists Directory);
+                    Elsewhere ↦
+                      host_pure
+                        a
+                        Found
+                        (match io_error_errno reason {
+                          None ↦ Beyond;
+                          Some _ ↦ found
+                        });
+                    Below names ↦
+                      look_at
+                        a
+                        cap
+                        (bytes_concat (path_render (MkPath False (segments_of names))) after)
+                  }
+              }
+          })
   }
 
-proc look_below (a : Auth) (cap : Cap a) (path : Bytes) : HostIO a Found visits [FS] =
+-- Whether a shorter path to the same place may get another answer: the program may not
+-- name whole paths, which is Ken's own refusal and has no number, or this one is too long.
+fn is_for_the_whole_path (reason : IOError) : Bool =
+  match io_error_errno reason {
+    None ↦ True;
+    Some number ↦ eq_int number 36
+  }
+
+proc look_at (a : Auth) (cap : Cap a) (path : Bytes) : HostIO a Found visits [FS] =
   host_bind
     a
     (Result FileError FileMetadata)
@@ -1300,15 +1335,15 @@ proc where_it_leads
         (match answer {
           Resolved place _ ↦ whole_text (reverse Name place);
           Fails _ ↦ b"no such path";
-          CannotTell ↦ b"leads outside the working directory"
+          CannotTell ↦ b"leads where this program may not look"
         }))
 ```
 
 - **Pass the directory that the system gave** as the third part of the process
   input. A path with a link in it would make every answer wrong.
-- **Say so when there is no answer.** `CannotTell` and `OutOfSight` are no
-  errors of the system. A tool that is asked to be quiet about errors should
-  still report them, or its user takes the silence for an answer.
+- **With a smaller root, say so when there is no answer.** `CannotTell` and
+  `OutOfSight` are no errors of the system. A tool that is asked to be quiet about
+  errors should still report them, or its user takes the silence for an answer.
 - **Any authority will do** that lets a program look: the package needs only
   `file_metadata` and `read_link`.
 
@@ -1574,16 +1609,15 @@ theorem one_more_name
   are public because a statement about a printed path speaks of the steps that
   its text stands for.
 - **One name at a time.** The host could follow the links itself, but it does
-  not say where they led, and it refuses an absolute link even if it leads back
-  into the working directory.
+  not say where they led.
 - **Why `Keep` and `link_text` share `arrive`.** Both need the system's own way
   to follow links, with its limit of 40. `Follow` has no such limit, because GNU
   `realpath` has none.
 - **What is not seen.** If a directory above the working directory may not be
-  searched, the system refuses every whole path. The package asks from the
-  working directory and gives the right path. The system may also refuse to
-  follow a link in a directory that anyone may write to, such as `/tmp`. The
-  package follows it, because it only reads.
+  searched, the system refuses every whole path. A program with a smaller root asks
+  from the working directory, does not see this, and gets the right path. The system
+  may also refuse to follow a link in a directory that anyone may write to, such as
+  `/tmp`. The package follows it, because it only reads.
 - **Long names are slow to parse.** `path_parse` puts each octet and each name
   at the end of what it has so far. So the cost grows with the square of a
   path's length.

@@ -3869,7 +3869,8 @@ struct Lowering<'a> {
     checked_call_token_events: Option<FrameEvents<ContinuationCallIdentity>>,
     active_subcontinuation_frame: Option<u64>,
     recursive_call_markers: RecursiveCallMarkers,
-    pending_recursive_call: Option<PendingCheckedRecursiveCall>,
+    /// The marked calls whose arguments are being lowered, outermost first.
+    pending_recursive_calls: Vec<PendingCheckedRecursiveCall>,
     pending_computational_ih_call: Option<PendingCheckedIhCall>,
     active_recursive_invocations: Vec<CheckedRecursiveInvocationInstance>,
     /// `LANG-RECURSIVE-CALLEE-MULTI-ROOT-SEGMENT` — the root frame of the
@@ -12543,6 +12544,23 @@ enum EliminatorFrame<'a> {
 }
 
 impl<'a> EliminatorFrame<'a> {
+    /// The match whose answer is the answer of all of `frames`, the outermost
+    /// one. `None` if a frame that is no match gives that answer.
+    fn answer_place(frames: &[Self]) -> Option<StaticOriginId> {
+        for frame in frames.iter().rev() {
+            match frame {
+                // It hands the answer on as it is.
+                Self::InvocationReturn(_) => {}
+                Self::Computational(frame) | Self::AfterJoin(frame) => {
+                    return Some(frame.static_origin);
+                }
+                Self::Ordinary(frame) => return Some(frame.static_origin),
+                Self::PendingLet(_) | Self::Active(_) => return None,
+            }
+        }
+        None
+    }
+
     /// The bind this frame stands for, whether it runs here or after a join. For
     /// readers that compare identities, never for one that runs the frame.
     fn bind(&self) -> Option<&ComputationalEliminatorFrame<'a>> {
@@ -14187,12 +14205,6 @@ impl<'a> Lowering<'a> {
         call_template_id: u64,
         body: &RuntimeExpr,
     ) -> Result<CheckedRecursiveInvocationInstance, CraneliftBackendError> {
-        if self.pending_recursive_call.is_some() {
-            return Err(unsupported(LoweringCause::PlannerInvariant,
-                "OrientedSubcontinuationPlanV1",
-                "nested unchecked recursive invocation marker",
-            ));
-        }
         let call = self
             .oriented_subcontinuation_plan
             .as_ref()
@@ -14235,8 +14247,9 @@ impl<'a> Lowering<'a> {
             .next_recursive_invocation_instance
             .checked_add(1)
             .expect("compiler-private recursive invocation identity exhausted");
-        self.pending_recursive_call = Some(PendingCheckedRecursiveCall { instance, reference });
-        self.active_recursive_invocations.push(instance);
+        // The call becomes active where it is reached. Its arguments run before
+        // it, so their frames belong to the invocation around it.
+        self.pending_recursive_calls.push(PendingCheckedRecursiveCall { instance, reference });
         Ok(instance)
     }
 
@@ -14244,7 +14257,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         instance: CheckedRecursiveInvocationInstance,
     ) -> Result<(), CraneliftBackendError> {
-        if self.pending_recursive_call.map(|pending| pending.instance) == Some(instance) {
+        if self.pending_recursive_calls.last().map(|pending| pending.instance) == Some(instance) {
             return Err(unsupported(LoweringCause::PlannerInvariant,
                 "OrientedSubcontinuationPlanV1",
                 "recursive invocation marker was not consumed by its call",
@@ -14848,17 +14861,19 @@ impl<'a> Lowering<'a> {
         reference: StaticOriginId,
         symbol: &RuntimeSymbol,
     ) -> Result<Option<CheckedRecursiveInvocationInstance>, CraneliftBackendError> {
-        let Some(pending) = self.pending_recursive_call else {
+        let Some(pending) = self.pending_recursive_calls.last().copied() else {
             return Ok(None);
         };
-        // A call nested in the marked call's arguments is lowered first and
-        // carries its own `DeclarationRef` occurrence. It is not the marked
-        // call, so the marker stays pending for the call it belongs to.
+        // The arguments of the marked call are lowered first. A marked call in
+        // them stands above it here and is consumed before it; an unmarked one
+        // carries another `DeclarationRef` occurrence and leaves the marker
+        // pending for the call it belongs to.
         if pending.reference != reference {
             return Ok(None);
         }
-        self.pending_recursive_call = None;
+        self.pending_recursive_calls.pop();
         let instance = pending.instance;
+        self.active_recursive_invocations.push(instance);
         let InvocationTemplateRef::SameSccCall(call_template_id) = instance.source else {
             return Err(unsupported(LoweringCause::PlannerInvariant,
                 "OrientedSubcontinuationPlanV1",

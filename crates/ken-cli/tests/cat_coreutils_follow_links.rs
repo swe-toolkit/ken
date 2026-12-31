@@ -4,7 +4,7 @@
 //! Each row names its tool. What a tool prints, how it exits and which files it
 //! changes is what GNU coreutils 9.7 did with `LC_ALL=C` for the same arguments
 //! and files, recorded as constants; no test runs a GNU program. Two things are
-//! the tools' own: every tool but `cat` refuses a link that leaves the working
+//! the tools' own: the tools that can write refuse a link that leaves the working
 //! directory, where GNU follows it, and some tools report every file that they
 //! cannot open as `cannot read file: NAME`.
 //!
@@ -13,11 +13,15 @@
 #![cfg(target_os = "linux")]
 
 use std::collections::BTreeMap;
+use std::ffi::CString;
 use std::fs::File;
 use std::io::Write;
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ken_elaborator::modules::{discover_source_path, SourcePathKind};
@@ -66,14 +70,7 @@ const READING: &[Row] = &[
         "base32: loop: Too many levels of symbolic links\n",
         &[],
     ),
-    (
-        "base32",
-        "away",
-        1,
-        "",
-        "base32: away: Capability denied\n",
-        &[],
-    ),
+    ("base32", "away", 0, "N52XI43JMRSQU===\n", "", &[]),
     ("base64", "l", 0, "YSBiCg==\n", "", &[]),
     ("base64", "ld/f", 0, "YSBiCg==\n", "", &[]),
     (
@@ -92,14 +89,7 @@ const READING: &[Row] = &[
         "base64: loop: Too many levels of symbolic links\n",
         &[],
     ),
-    (
-        "base64",
-        "away",
-        1,
-        "",
-        "base64: away: Capability denied\n",
-        &[],
-    ),
+    ("base64", "away", 0, "b3V0c2lkZQo=\n", "", &[]),
     ("cat", "l", 0, "a b\n", "", &[]),
     ("cat", "ld/f", 0, "a b\n", "", &[]),
     (
@@ -118,7 +108,6 @@ const READING: &[Row] = &[
         "cat: loop: Too many levels of symbolic links\n",
         &[],
     ),
-    // `cat` may open any file, so it follows this link as GNU does.
     ("cat", "away", 0, "outside\n", "", &[]),
     ("cksum", "-a crc32b l", 0, "764275105 4 l\n", "", &[]),
     ("cksum", "-a crc32b ld/f", 0, "764275105 4 ld/f\n", "", &[]),
@@ -138,19 +127,12 @@ const READING: &[Row] = &[
         "cannot read file: loop\n",
         &[],
     ),
-    (
-        "cksum",
-        "-a crc32b away",
-        1,
-        "",
-        "cannot read file: away\n",
-        &[],
-    ),
+    ("cksum", "-a crc32b away", 0, "232254131 8 away\n", "", &[]),
     ("comm", "l g", 0, "\t\ta b\n", "", &[]),
     ("comm", "ld/f g", 0, "\t\ta b\n", "", &[]),
     ("comm", "dl g", 1, "", "cannot read file: dl\n", &[]),
     ("comm", "loop g", 1, "", "cannot read file: loop\n", &[]),
-    ("comm", "away g", 1, "", "cannot read file: away\n", &[]),
+    ("comm", "away g", 0, "\ta b\noutside\n", "", &[]),
     ("csplit", "l 1", 0, "0\n4\n", "", &["xx00 ", "xx01 a b\n"]),
     (
         "csplit",
@@ -202,14 +184,7 @@ const READING: &[Row] = &[
         "cut: loop: Too many levels of symbolic links\n",
         &[],
     ),
-    (
-        "cut",
-        "-f 1 away",
-        1,
-        "",
-        "cut: away: Capability denied\n",
-        &[],
-    ),
+    ("cut", "-f 1 away", 0, "outside\n", "", &[]),
     ("expand", "l", 0, "a b\n", "", &[]),
     ("expand", "ld/f", 0, "a b\n", "", &[]),
     (
@@ -228,14 +203,7 @@ const READING: &[Row] = &[
         "expand: loop: Too many levels of symbolic links\n",
         &[],
     ),
-    (
-        "expand",
-        "away",
-        1,
-        "",
-        "expand: away: Capability denied\n",
-        &[],
-    ),
+    ("expand", "away", 0, "outside\n", "", &[]),
     ("fold", "-b -w 2 l", 0, "a \nb\n", "", &[]),
     ("fold", "-b -w 2 ld/f", 0, "a \nb\n", "", &[]),
     ("fold", "-b -w 2 dl", 1, "", "cannot read file: dl\n", &[]),
@@ -247,24 +215,17 @@ const READING: &[Row] = &[
         "cannot read file: loop\n",
         &[],
     ),
-    (
-        "fold",
-        "-b -w 2 away",
-        1,
-        "",
-        "cannot read file: away\n",
-        &[],
-    ),
+    ("fold", "-b -w 2 away", 0, "ou\nts\nid\ne\n", "", &[]),
     ("join", "l g", 0, "a b b\n", "", &[]),
     ("join", "ld/f g", 0, "a b b\n", "", &[]),
     ("join", "dl g", 1, "", "cannot read file: dl\n", &[]),
     ("join", "loop g", 1, "", "cannot read file: loop\n", &[]),
-    ("join", "away g", 1, "", "cannot read file: away\n", &[]),
+    ("join", "away g", 0, "", "", &[]),
     ("nl", "l", 0, "     1\ta b\n", "", &[]),
     ("nl", "ld/f", 0, "     1\ta b\n", "", &[]),
     ("nl", "dl", 1, "", "cannot read file: dl\n", &[]),
     ("nl", "loop", 1, "", "cannot read file: loop\n", &[]),
-    ("nl", "away", 1, "", "cannot read file: away\n", &[]),
+    ("nl", "away", 0, "     1\toutside\n", "", &[]),
     (
         "od",
         "-t x1 l",
@@ -283,12 +244,19 @@ const READING: &[Row] = &[
     ),
     ("od", "-t x1 dl", 1, "", "cannot read file: dl\n", &[]),
     ("od", "-t x1 loop", 1, "", "cannot read file: loop\n", &[]),
-    ("od", "-t x1 away", 1, "", "cannot read file: away\n", &[]),
+    (
+        "od",
+        "-t x1 away",
+        0,
+        "0000000 6f 75 74 73 69 64 65 0a\n0000010\n",
+        "",
+        &[],
+    ),
     ("paste", "l g", 0, "a b\ta b\n", "", &[]),
     ("paste", "ld/f g", 0, "a b\ta b\n", "", &[]),
     ("paste", "dl g", 1, "", "cannot read file: dl\n", &[]),
     ("paste", "loop g", 1, "", "cannot read file: loop\n", &[]),
-    ("paste", "away g", 1, "", "cannot read file: away\n", &[]),
+    ("paste", "away g", 0, "outside\ta b\n", "", &[]),
     (
         "sha256sum",
         "l",
@@ -324,9 +292,9 @@ const READING: &[Row] = &[
     (
         "sha256sum",
         "away",
-        1,
+        0,
+        "92a214fa61579091222f97eaf8e9bf11c1a728af5a077a3b5568231b6dc5be43  away\n",
         "",
-        "sha256sum: away: Capability denied\n",
         &[],
     ),
     ("shuf", "-n 9 l", 0, "a b\n", "", &[]),
@@ -425,7 +393,7 @@ const READING: &[Row] = &[
         "sum: loop: Too many levels of symbolic links\n",
         &[],
     ),
-    ("sum", "away", 1, "", "sum: away: Capability denied\n", &[]),
+    ("sum", "away", 0, "08816     1 away\n", "", &[]),
     ("tac", "l", 0, "a b\n", "", &[]),
     ("tac", "ld/f", 0, "a b\n", "", &[]),
     (
@@ -444,14 +412,7 @@ const READING: &[Row] = &[
         "tac: failed to open 'loop' for reading: Too many levels of symbolic links\n",
         &[],
     ),
-    (
-        "tac",
-        "away",
-        1,
-        "",
-        "tac: failed to open 'away' for reading: Capability denied\n",
-        &[],
-    ),
+    ("tac", "away", 0, "outside\n", "", &[]),
     ("tail", "-n 1 l", 0, "a b\n", "", &[]),
     ("tail", "-n 1 ld/f", 0, "a b\n", "", &[]),
     (
@@ -470,14 +431,7 @@ const READING: &[Row] = &[
         "tail: cannot open 'loop' for reading: Too many levels of symbolic links\n",
         &[],
     ),
-    (
-        "tail",
-        "-n 1 away",
-        1,
-        "",
-        "tail: cannot open 'away' for reading: Capability denied\n",
-        &[],
-    ),
+    ("tail", "-n 1 away", 0, "outside\n", "", &[]),
     ("tsort", "l", 0, "a\nb\n", "", &[]),
     ("tsort", "ld/f", 0, "a\nb\n", "", &[]),
     (
@@ -501,7 +455,7 @@ const READING: &[Row] = &[
         "away",
         1,
         "",
-        "tsort: away: Capability denied\n",
+        "tsort: away: input contains an odd number of tokens\n",
         &[],
     ),
     ("unexpand", "l", 0, "a b\n", "", &[]),
@@ -522,14 +476,7 @@ const READING: &[Row] = &[
         "unexpand: loop: Too many levels of symbolic links\n",
         &[],
     ),
-    (
-        "unexpand",
-        "away",
-        1,
-        "",
-        "unexpand: away: Capability denied\n",
-        &[],
-    ),
+    ("unexpand", "away", 0, "outside\n", "", &[]),
     ("uniq", "l", 0, "a b\n", "", &[]),
     ("uniq", "ld/f", 0, "a b\n", "", &[]),
     (
@@ -560,24 +507,10 @@ const READING: &[Row] = &[
     ("ls", "ld/f", 0, "ld/f\n", "", &[]),
     ("ls", "dl", 0, "dl\n", "", &[]),
     ("ls", "loop", 0, "loop\n", "", &[]),
-    (
-        "ls",
-        "away",
-        2,
-        "",
-        "ls: cannot access 'away': Capability denied\n",
-        &[],
-    ),
+    ("ls", "away", 0, "away\n", "", &[]),
     ("ls", "ld", 0, "f\ns\n", "", &[]),
     ("ls", "ld/s", 0, "x\n", "", &[]),
-    (
-        "ls",
-        "awayd",
-        2,
-        "",
-        "ls: cannot access 'awayd': Capability denied\n",
-        &[],
-    ),
+    ("ls", "awayd", 0, "f\n", "", &[]),
     (
         "ls",
         "dl/",
@@ -627,6 +560,82 @@ const READING: &[Row] = &[
         "",
         &[],
     ),
+];
+
+/// Operands that lead anywhere: a whole path, where `<B>` stands for the folder that holds
+/// the working directory, a path through `..`, and a link that leads out of the working
+/// directory. `p` is a named pipe whose writer gives `p q` and a newline.
+const ANYWHERE: &[Row] = &[
+    ("base32", "<B>/out/f", 0, "N52XI43JMRSQU===\n", "", &[]),
+    ("base32", "../out/f", 0, "N52XI43JMRSQU===\n", "", &[]),
+    ("base32", "p", 0, "OAQHCCQ=\n", "", &[]),
+    ("base64", "<B>/out/f", 0, "b3V0c2lkZQo=\n", "", &[]),
+    ("base64", "../out/f", 0, "b3V0c2lkZQo=\n", "", &[]),
+    ("base64", "p", 0, "cCBxCg==\n", "", &[]),
+    ("basenc", "--base16 <B>/out/f", 0, "6F7574736964650A\n", "", &[]),
+    ("basenc", "--base16 ../out/f", 0, "6F7574736964650A\n", "", &[]),
+    ("basenc", "--base16 p", 0, "7020710A\n", "", &[]),
+    ("basenc", "--base16 away", 0, "6F7574736964650A\n", "", &[]),
+    ("expand", "<B>/out/f", 0, "outside\n", "", &[]),
+    ("expand", "../out/f", 0, "outside\n", "", &[]),
+    ("expand", "p", 0, "p q\n", "", &[]),
+    ("fold", "-b -w 3 <B>/out/f", 0, "out\nsid\ne\n", "", &[]),
+    ("fold", "-b -w 3 ../out/f", 0, "out\nsid\ne\n", "", &[]),
+    ("fold", "-b -w 3 p", 0, "p q\n", "", &[]),
+    ("od", "-t x1 <B>/out/f", 0, "0000000 6f 75 74 73 69 64 65 0a\n0000010\n", "", &[]),
+    ("od", "-t x1 ../out/f", 0, "0000000 6f 75 74 73 69 64 65 0a\n0000010\n", "", &[]),
+    ("od", "-t x1 p", 0, "0000000 70 20 71 0a\n0000004\n", "", &[]),
+    ("tsort", "<B>/out/f", 1, "", "tsort: <B>/out/f: input contains an odd number of tokens\n", &[]),
+    ("tsort", "../out/f", 1, "", "tsort: ../out/f: input contains an odd number of tokens\n", &[]),
+    ("tsort", "p", 0, "p\nq\n", "", &[]),
+    ("cat", "<B>/out/f ../out/f p", 0, "outside\noutside\np q\n", "", &[]),
+    ("cat", "../in/d/../../out/f", 0, "outside\n", "", &[]),
+    ("cksum", "-a crc32b <B>/out/f ../out/f p", 0, "232254131 8 <B>/out/f\n232254131 8 ../out/f\n2764544201 4 p\n", "", &[]),
+    ("cut", "-f 1 <B>/out/f ../out/f p", 0, "outside\noutside\np q\n", "", &[]),
+    ("head", "-n 1 <B>/out/f ../out/f p", 0, "==> <B>/out/f <==\noutside\n\n==> ../out/f <==\noutside\n\n==> p <==\np q\n", "", &[]),
+    ("head", "-c 4 away", 0, "outs", "", &[]),
+    ("head", "-c 1 p", 0, "p", "", &[]),
+    ("nl", "<B>/out/f ../out/f p", 0, "     1\toutside\n     2\toutside\n     3\tp q\n", "", &[]),
+    ("paste", "<B>/out/f ../out/f p", 0, "outside\toutside\tp q\n", "", &[]),
+    ("pr", "-t <B>/out/f ../out/f p", 0, "outside\noutside\np q\n", "", &[]),
+    ("pr", "-t away", 0, "outside\n", "", &[]),
+    ("sha256sum", "<B>/out/f ../out/f p", 0, "92a214fa61579091222f97eaf8e9bf11c1a728af5a077a3b5568231b6dc5be43  <B>/out/f\n92a214fa61579091222f97eaf8e9bf11c1a728af5a077a3b5568231b6dc5be43  ../out/f\n09f48344e66cecc03a2d6d9404bb2e3c0adf44838b48c08d80d3a05877286154  p\n", "", &[]),
+    ("sum", "<B>/out/f ../out/f p", 0, "08816     1 <B>/out/f\n08816     1 ../out/f\n32856     1 p\n", "", &[]),
+    ("tac", "<B>/out/f ../out/f p", 0, "outside\noutside\np q\n", "", &[]),
+    ("tail", "-n 1 <B>/out/f ../out/f p", 0, "==> <B>/out/f <==\noutside\n\n==> ../out/f <==\noutside\n\n==> p <==\np q\n", "", &[]),
+    ("tail", "-c 3 p", 0, " q\n", "", &[]),
+    ("tail", "-n +1 p", 0, "p q\n", "", &[]),
+    ("unexpand", "<B>/out/f ../out/f p", 0, "outside\noutside\np q\n", "", &[]),
+    ("wc", "<B>/out/f ../out/f p", 0, "      1       1       8 <B>/out/f\n      1       1       8 ../out/f\n      1       2       4 p\n      3       4      20 total\n", "", &[]),
+    ("wc", "away f", 0, " 1  1  8 away\n 1  2  4 f\n 2  3 12 total\n", "", &[]),
+    ("wc", "-c p away", 0, "      4 p\n      8 away\n     12 total\n", "", &[]),
+    ("shuf", "-n 9 p", 0, "p q\n", "", &[]),
+    ("comm", "<B>/out/f ../out/f", 0, "\t\toutside\n", "", &[]),
+    ("comm", "../out/f p", 0, "outside\n\tp q\n", "", &[]),
+    ("join", "<B>/out/f ../out/f", 0, "outside\n", "", &[]),
+    ("join", "../out/f p", 0, "", "", &[]),
+    ("dircolors", "-b <B>/out/f", 1, "", "dircolors: <B>/out/f:1: invalid line;  missing second token\n", &[]),
+    ("dircolors", "-b ../out/f", 1, "", "dircolors: ../out/f:1: invalid line;  missing second token\n", &[]),
+    ("dircolors", "-b away", 1, "", "dircolors: away:1: invalid line;  missing second token\n", &[]),
+    ("dircolors", "-b p", 0, "LS_COLORS='';\nexport LS_COLORS\n", "", &[]),
+    ("du", "-b <B>/out ../out/f awayd/ awayd away", 0, "8\t<B>/out\n6\tawayd\n8\taway\n", "", &[]),
+    ("du", "-ab ../out", 0, "8\t../out/f\n8\t../out\n", "", &[]),
+    ("du", "-bs ..", 0, "94\t..\n", "", &[]),
+    ("ls", "<B>/out ../out awayd/", 0, "../out:\nf\n\n<B>/out:\nf\n\nawayd/:\nf\n", "", &[]),
+    ("ls", "-aF .. awayd/..", 0, "..:\n./\n../\nin/\nout/\n\nawayd/..:\n./\n../\nin/\nout/\n", "", &[]),
+    ("ls", "-R ../out", 0, "../out:\nf\n", "", &[]),
+    ("stat", "-c %n:%F:%s <B>/out/f ../out/f away awayd/f p", 0, "<B>/out/f:regular file:8\n../out/f:regular file:8\naway:symbolic link:8\nawayd/f:regular file:8\np:fifo:0\n", "", &[]),
+    ("stat", "-c %n:%F .. / <B>/in/../out awayd/ away/", 1, "..:directory\n/:directory\n<B>/in/../out:directory\nawayd/:directory\n", "stat: cannot statx 'away/': Not a directory\n", &[]),
+    ("test", "-f <B>/out/f", 0, "", "", &[]),
+    ("test", "-d ../out", 0, "", "", &[]),
+    ("test", "-f away", 0, "", "", &[]),
+    ("test", "-p p", 0, "", "", &[]),
+    ("test", "-e ../none", 1, "", "", &[]),
+    ("test", "away -ef ../out/f", 0, "", "", &[]),
+    ("readlink", "<B>/in/away ../in/away awayd/../in/ld", 0, "../out/f\n../out/f\nd\n", "", &[]),
+    ("readlink", "-f <B>/in/away ../out/f away awayd", 0, "<B>/out/f\n<B>/out/f\n<B>/out/f\n<B>/out\n", "", &[]),
+    ("realpath", "<B>/out/f ../out/f away awayd/none", 0, "<B>/out/f\n<B>/out/f\n<B>/out/f\n<B>/out/none\n", "", &[]),
+    ("realpath", "-s away ../out/f awayd/..", 0, "<B>/in/away\n<B>/out/f\n<B>/in\n", "", &[]),
 ];
 
 /// The same for a name to write to, which may also be new in a linked folder.
@@ -894,6 +903,24 @@ fn fill(base: &Path) {
     for (to, link) in LINKS {
         std::os::unix::fs::symlink(to, base.join("in").join(link)).unwrap();
     }
+    let pipe = CString::new(base.join("in/p").as_os_str().as_bytes()).unwrap();
+    // SAFETY: `pipe` is a string that ends with a null octet.
+    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+}
+
+/// Writes to the pipe `p` of a row as soon as somebody reads it, and gives up when the row
+/// has `ended`.
+fn write_to_pipe(pipe: PathBuf, ended: &AtomicBool) {
+    // Without a reader this fails at once.
+    let mut opening = File::options();
+    opening.write(true).custom_flags(libc::O_NONBLOCK);
+    while !ended.load(Ordering::Relaxed) {
+        if let Ok(mut writer) = opening.open(&pipe) {
+            writer.write_all(b"p q\n").unwrap();
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }
 
 /// Every name below `base` with its text, or with what it leads to. Names in the
@@ -909,6 +936,8 @@ fn left(base: &Path) -> BTreeMap<String, String> {
             } else if kind.is_dir() {
                 walk(base, &format!("{name}/"), found);
                 "/".into()
+            } else if kind.is_fifo() {
+                "|".into()
             } else {
                 std::fs::read_to_string(&path).unwrap()
             };
@@ -995,7 +1024,7 @@ fn check(files: &'static [&'static str]) {
             let mut failures = Vec::new();
             for file in files {
                 let tool = file.split('/').nth(1).unwrap();
-                let rows = READING.iter().chain(WRITING);
+                let rows = READING.iter().chain(ANYWHERE).chain(WRITING);
                 let rows: Vec<&Row> = rows.filter(|row| row.0 == tool).collect();
                 assert!(!rows.is_empty(), "{tool} has no row");
                 failures.extend(differing_rows(tool, file, &rows));
@@ -1018,6 +1047,14 @@ fn differing_rows(tool: &str, file: &str, rows: &[&Row]) -> Vec<String> {
         let base = tempfile::tempdir_in("/tmp").unwrap();
         let out = tempfile::tempdir_in("/tmp").unwrap();
         fill(base.path());
+        let whole = base.path().canonicalize().unwrap();
+        let whole = whole.to_str().unwrap();
+        let filled = args.replace("<B>", whole);
+        let row_ended = Arc::new(AtomicBool::new(false));
+        let writer = args.split(' ').any(|arg| arg == "p").then(|| {
+            let (pipe, row_ended) = (base.path().join("in/p"), row_ended.clone());
+            std::thread::spawn(move || write_to_pipe(pipe, &row_ended))
+        });
         let before = left(base.path());
         let at = |name: &str| out.path().join(name);
         std::fs::write(at("stdin"), "in\n").unwrap();
@@ -1041,7 +1078,7 @@ fn differing_rows(tool: &str, file: &str, rows: &[&Row]) -> Vec<String> {
         assert!(child >= 0, "fork: {}", std::io::Error::last_os_error());
         if child == 0 {
             let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                run_row(program, args, &base.path().join("in"), streams)
+                run_row(program, &filled, &base.path().join("in"), streams)
             }));
             let (name, text) = match ran {
                 Ok(Ok(code)) => ("code", code.to_string()),
@@ -1054,6 +1091,10 @@ fn differing_rows(tool: &str, file: &str, rows: &[&Row]) -> Vec<String> {
         }
         drop((harness_stdout, harness_stderr));
         let ended = wait_for(child);
+        row_ended.store(true, Ordering::Relaxed);
+        if let Some(writer) = writer {
+            writer.join().unwrap();
+        }
         longest = longest.max(begun.elapsed());
         let read = |name: &str| std::fs::read_to_string(at(name)).unwrap_or_default();
         if ended != Some(0) || !read("error").is_empty() {
@@ -1068,8 +1109,16 @@ fn differing_rows(tool: &str, file: &str, rows: &[&Row]) -> Vec<String> {
         let seen = changes(&before, &left(base.path()));
         for (what, seen, expected) in [
             ("exit", read("code"), code.to_string()),
-            ("stdout", read("stdout"), (*stdout).into()),
-            ("stderr", read("stderr"), (*stderr).into()),
+            (
+                "stdout",
+                read("stdout").replace(whole, "<B>"),
+                (*stdout).into(),
+            ),
+            (
+                "stderr",
+                read("stderr").replace(whole, "<B>"),
+                (*stderr).into(),
+            ),
             ("changes", format!("{seen:?}"), format!("{expected:?}")),
         ] {
             if seen != expected {
@@ -1113,33 +1162,42 @@ fn wait_for(child: libc::pid_t) -> Option<i32> {
 }
 
 /// AC-1. Promise class: normative compatibility vector (what GNU does with a link
-/// that stays in the working directory). The rows for `away` are a transition
-/// sentinel for the stated divergence; they retire when a program may open files
-/// outside its directory.
+/// and with a path that leads anywhere). The rows for `away` of the tools that can write
+/// are a transition sentinel for the stated divergence; they retire when these tools may
+/// open files outside their directory.
 #[test]
-fn encoders_and_sums_follow_links() {
+fn encoders_follow_links() {
     check(&[
         "examples/base32/base32.ken.md",
         "examples/base64/base64.ken.md",
+        "examples/basenc/basenc.ken.md",
+    ]);
+}
+
+/// AC-1. Promise class: as for `encoders_follow_links`.
+#[test]
+fn sums_follow_links() {
+    check(&[
         "examples/cksum/cksum.ken",
         "examples/sha256sum/sha256sum.ken.md",
         "examples/sum/sum.ken",
     ]);
 }
 
-/// AC-1. Promise class: as for `encoders_and_sums_follow_links`.
+/// AC-1. Promise class: as for `encoders_follow_links`.
 #[test]
 fn line_tools_follow_links() {
     check(&[
         "examples/cat/cat.ken.md",
         "examples/fold/fold.ken",
+        "examples/head/head.ken.md",
         "examples/nl/nl.ken",
         "examples/tac/tac.ken",
         "examples/tail/tail.ken.md",
     ]);
 }
 
-/// AC-1. Promise class: as for `encoders_and_sums_follow_links`.
+/// AC-1. Promise class: as for `encoders_follow_links`.
 #[test]
 fn column_tools_follow_links() {
     check(&[
@@ -1151,7 +1209,29 @@ fn column_tools_follow_links() {
     ]);
 }
 
-/// AC-1. Promise class: as for `encoders_and_sums_follow_links`. GNU `ls` prints
+/// Promise class: as for `encoders_follow_links`.
+#[test]
+fn counts_pages_and_colours_come_from_anywhere() {
+    check(&[
+        "examples/dircolors/dircolors.ken.md",
+        "examples/pr/pr.ken.md",
+        "examples/wc/wc.ken.md",
+    ]);
+}
+
+/// Promise class: as for `encoders_follow_links`.
+#[test]
+fn names_are_looked_at_anywhere() {
+    check(&[
+        "examples/du/du.ken.md",
+        "examples/readlink/readlink.ken.md",
+        "examples/realpath/realpath.ken.md",
+        "examples/stat/stat.ken.md",
+        "examples/test/test.ken.md",
+    ]);
+}
+
+/// AC-1. Promise class: as for `encoders_follow_links`. GNU `ls` prints
 /// the name of a link that leads nowhere or to itself, and reports one that leads
 /// through a file (APP-COREUTILS-LS-HEAD-SPLIT-DIFFERENCES AC-1).
 #[test]
@@ -1165,7 +1245,7 @@ fn sorted_inputs_and_folders_follow_links() {
     ]);
 }
 
-/// AC-1 and AC-2. Promise class: as for `encoders_and_sums_follow_links`.
+/// AC-1 and AC-2. Promise class: as for `encoders_follow_links`.
 ///
 /// MEASURED: for a name to write to that is a link or lies behind one, the exit
 /// code, both streams, and every name in and beside the working directory, a link

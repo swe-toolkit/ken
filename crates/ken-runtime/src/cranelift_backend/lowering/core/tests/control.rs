@@ -639,7 +639,7 @@ pub(in crate::cranelift_backend::lowering) fn root_authority_test_lowering<'a>(s
         checked_call_token_events: None,
         active_subcontinuation_frame: None,
         recursive_call_markers: Default::default(),
-        pending_recursive_call: None,
+        pending_recursive_calls: Vec::new(),
         pending_computational_ih_call: None,
         active_recursive_invocations: Vec::new(),
         checked_callee_segment_selections: BTreeMap::new(),
@@ -874,7 +874,7 @@ fn run_px8j_malformed_recursor_consumer(
         checked_call_token_events: None,
         active_subcontinuation_frame: None,
         recursive_call_markers: Default::default(),
-        pending_recursive_call: None,
+        pending_recursive_calls: Vec::new(),
         pending_computational_ih_call: None,
         active_recursive_invocations: Vec::new(),
         checked_callee_segment_selections: BTreeMap::new(),
@@ -2997,7 +2997,7 @@ fn distinguished_root_cannot_discharge_missing_match_site_marker() {
         checked_call_token_events: None,
         active_subcontinuation_frame: None,
         recursive_call_markers: Default::default(),
-        pending_recursive_call: None,
+        pending_recursive_calls: Vec::new(),
         pending_computational_ih_call: None,
         active_recursive_invocations: Vec::new(),
         checked_callee_segment_selections: BTreeMap::new(),
@@ -4514,5 +4514,196 @@ fn residual_consumers_refuse_a_nontrivial_selection_continuation() {
         assert!(format!("{error:?}").contains(
             "a residual cannot replace a descent under a pending outer continuation"
         ));
+    }
+}
+
+/// Promise class: durable invariant. MEASURED: for each frame stack that lowering can
+/// build over the scrutinee of a bracket's return clause, whether its answer is an
+/// operand there. CLAIMED: only such a stack may hand over its answer without the clause
+/// on it (`require_bracket_clause_on_stack`). THE GAP: the row asks the two functions
+/// which that check asks; that the check asks them is seen by the program rows of
+/// `rt_native_fold_over_a_runtime_tree`.
+#[test]
+fn a_stack_of_frames_owes_a_bracket_unless_its_whole_answer_is_an_operand() {
+    use crate::cranelift_backend::planning::answer_places;
+    let int = |value: i64| RuntimeExpr::Value(crate::RuntimeValue::Int(value.into()));
+    let construct = |constructor: &str, args| RuntimeExpr::Construct {
+        constructor: constructor.into(),
+        args,
+    };
+    let default = crate::RuntimeTrap {
+        code: crate::RuntimeTrapCode::PatternMatchFailure,
+        message: "stack answer fixture".into(),
+    };
+    let fold = |scrutinee| RuntimeExpr::ComputationalMatch {
+        scrutinee: Box::new(scrutinee),
+        cases: vec![crate::RuntimeComputationalMatchCase {
+            constructor: "fixture::List::Nil".into(),
+            argument_binders: 0,
+            recursive_positions: Vec::new(),
+            lifted_host_positions: Vec::new(),
+            body: int(1),
+        }],
+        default: default.clone(),
+    };
+    let nil = || construct("fixture::List::Nil", vec![]);
+    let case = |constructor: &str, body| crate::RuntimeMatchCase {
+        constructor: constructor.into(),
+        binders: 0,
+        body,
+    };
+    // The body of a bracket: a plain match on a fold. One arm answers a fold, the other
+    // a step whose continuation holds a fold. The third arm is a `let` whose value is a
+    // fold and whose body ends in one.
+    let body = RuntimeExpr::Match {
+        scrutinee: Box::new(fold(nil())),
+        cases: vec![
+            case(
+                "fixture::Answer::Ends",
+                construct("fixture::Step::Ret", vec![fold(nil())]),
+            ),
+            case(
+                "fixture::Answer::Goes",
+                construct(
+                    "fixture::Step::Vis",
+                    vec![
+                        int(2),
+                        RuntimeExpr::LexicalClosure {
+                            captures: Vec::new(),
+                            params: vec!["reply".into()],
+                            body: Box::new(fold(nil())),
+                        },
+                    ],
+                ),
+            ),
+            case(
+                "fixture::Answer::Names",
+                RuntimeExpr::Let {
+                    value: Box::new(fold(nil())),
+                    body: Box::new(fold(nil())),
+                },
+            ),
+        ],
+        default: default.clone(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
+    };
+    let (plan, root) = planned_root_occurrence(&body);
+    let at = |path: &[usize]| {
+        path.iter().fold(root, |origin, &position| {
+            plan.child_static_origin(origin, position)
+                .expect("planned child")
+        })
+    };
+    let looked_at = at(&[0]);
+    let answered = at(&[1, 0]);
+    let continuation = at(&[2, 1]);
+    let after_the_step = at(&[2, 1, 0]);
+    let named = at(&[3, 0]);
+    let last = at(&[3, 1]);
+    let (below, operands) = answer_places(&plan, root).expect("answer places");
+    for origin in [
+        root,
+        looked_at,
+        answered,
+        continuation,
+        after_the_step,
+        named,
+        last,
+    ] {
+        assert!(below.contains(&origin), "{origin:?} is below the root");
+    }
+
+    let RuntimeExpr::Match {
+        cases: plain_cases,
+        borrowed_lane,
+        ..
+    } = &body
+    else {
+        unreachable!()
+    };
+    let any_fold = fold(nil());
+    let RuntimeExpr::ComputationalMatch {
+        cases: fold_cases, ..
+    } = &any_fold
+    else {
+        unreachable!()
+    };
+    let seed =
+        NativeSeedEnvironment::empty(crate::boundary_resource_profile::starter_smoke_profile());
+    let mut lowering = super::constructors::bare_carrier_test_lowering(&seed, plan);
+    let returns = EliminatorFrame::InvocationReturn(lowering.mint_invocation_return_boundary());
+    let folds = |origin| {
+        EliminatorFrame::Computational(ComputationalEliminatorFrame {
+            cases: fold_cases,
+            default: &default,
+            env: &[],
+            static_origin: origin,
+            body_owner: lowering.test_body_owner(origin),
+            retained_scrutinee_index: None,
+            deferred_constructor_case: None,
+            provenance: RecursorFrameProvenance(0),
+            checked_frame_id: None,
+            checked_invocation_id: None,
+            checked_invocation_source: None,
+            checked_invocation_depth: 0,
+            answer_route: SourceComputationalAnswerRoute::DirectScrutinee,
+        })
+    };
+    let matches = EliminatorFrame::Ordinary(OrdinaryEliminatorFrame {
+        cases: plain_cases,
+        borrowed_lane: *borrowed_lane,
+        default: &default,
+        env: &[],
+        static_origin: root,
+        body_owner: lowering.test_body_owner(root),
+        retained_scrutinee_index: None,
+        deferred_constructor_case: None,
+    });
+    let residual = LoweringOperand::Specialized(Lowered::RecursiveBackedge);
+    let waits = EliminatorFrame::PendingLet(PendingLetContinuationFrame {
+        residual: &residual,
+        args: &[],
+        call_origin: root,
+        call_body_owner: lowering.test_body_owner(root),
+        env: &[],
+        recursive_unit_body: None,
+    });
+    for (stack, exempt, what) in [
+        (vec![folds(answered)], true, "a fold in the answer"),
+        (
+            vec![folds(answered), returns],
+            true,
+            "the same, in a function of its own",
+        ),
+        (vec![folds(looked_at)], true, "a fold that a match looks at"),
+        (
+            vec![folds(looked_at), matches],
+            false,
+            "that match on the stack: its arm is the answer",
+        ),
+        (
+            vec![folds(answered), waits],
+            false,
+            "a let that waits for the fold",
+        ),
+        (
+            vec![folds(after_the_step)],
+            false,
+            "a fold behind a performed step",
+        ),
+        (vec![folds(named)], true, "the value of a let"),
+        (
+            vec![folds(last)],
+            false,
+            "a fold that ends the body of a let",
+        ),
+        (vec![returns], false, "no match at all"),
+    ] {
+        let place = EliminatorFrame::answer_place(&stack);
+        assert_eq!(
+            place.is_some_and(|origin| operands.contains(&origin)),
+            exempt,
+            "{what}: the stack answers at {place:?}",
+        );
     }
 }

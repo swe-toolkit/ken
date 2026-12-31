@@ -2,7 +2,7 @@
 
 `cut OPTION... [FILE]...` writes the octets or the fields of each line that a
 LIST names, as GNU `cut` 9.7 does with `LC_ALL=C`. With no FILE, or where FILE is
-`-`, it reads standard input. Run it from the directory that holds the files:
+`-`, it reads standard input. FILE is any path:
 
 ```sh
 ken run examples/cut/cut.ken.md -- OPTION... [FILE]...
@@ -46,14 +46,14 @@ do not show](#where-the-reads-split-does-not-show), is proved here.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial FollowWithinScope`: it
-can read files under the working directory and cannot write them, and it follows
-a symbolic link that stays under that directory. `RootExecution Allow` lets root
-run it. If `POSIXLY_CORRECT` is in the environment, even empty, the first
-operand ends the options.
+The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+it can read any file that its user can read and cannot write one, and it follows
+every symbolic link. `RootExecution Allow` lets root run it. If
+`POSIXLY_CORRECT` is in the environment, even empty, the first operand ends the
+options.
 
 ```ken
-program capabilities FS APartial FollowWithinScope, RootExecution Allow
+program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -82,7 +82,7 @@ import Capability.System.IO
     InputOctets,
     Turn,
     loop_doublings,
-    readFileChunk,
+    readNextChunk,
     readStdinChunk,
     repeat_turns)
 
@@ -1726,7 +1726,7 @@ proc cut_operand
     : HostIO APartial Went
     visits [FS, Console] =
   match name {
-    b"-" ↦ cut_source plan (λ_. readStdinChunk APartial) name progress;
+    b"-" ↦ cut_source plan (readStdinChunk APartial) name progress;
     b"" ↦ failed name (io_error_text IOError.NotFound) progress;
     _ ↦
       host_bind
@@ -1744,11 +1744,7 @@ proc cut_operand
             resource_as_error
               APartial
               Went
-              (cut_source
-                plan
-                (λoffset. readFileChunk APartial file buffer offset)
-                name
-                progress)))
+              (cut_source plan (readNextChunk APartial file buffer) name progress)))
         (λdone.
           match done {
             Err (MkFileError _ _ cause) ↦ failed name (io_error_text cause) progress;
@@ -1781,7 +1777,7 @@ proc cut_source
         APartial
         Copied
         Went
-        (copy plan source (MkCopying (first_place plan) 0 output))
+        (copy plan source (MkCopying (first_place plan) output))
         (λcopied.
           match copied {
             CopyHalted halt ↦ host_pure APartial Went (Halted halt);
@@ -1818,11 +1814,11 @@ its value, so every body here returns its result with `resource_as_error`.
 ```ken
 const chunk_capacity : Int = 4096
 
--- Reads the chunk at an offset, which standard input ignores.
-const Source : Type = Int → HostIO APartial InputChunk
+-- Reads the next chunk.
+const Source : Type = HostIO APartial InputChunk
 
--- Where the last chunk ended, the offset of the next read, and the record of standard output.
-data Copying = MkCopying Place Int Output
+-- Where the last chunk ended, and the record of standard output.
+data Copying = MkCopying Place Output
 
 -- The record of standard output, and why a read failed. Or standard output ended the run.
 data Copied = MkCopied Output (Option Bytes) | CopyHalted Halt
@@ -1879,12 +1875,12 @@ proc copy_turn
     : HostIO APartial (Turn Copying Copied)
     visits [FS, Console] =
   match copying {
-    MkCopying place offset output ↦
+    MkCopying place output ↦
       host_bind
         APartial
         InputChunk
         (Turn Copying Copied)
-        (source offset)
+        source
         (λobserved.
           match observed {
             InputEnd ↦ copy_end (cut_end plan place) output (None Bytes);
@@ -1904,11 +1900,7 @@ proc copy_turn
                         (Turn Copying Copied)
                         (match sent {
                           Err halt ↦ Done Copying Copied (CopyHalted halt);
-                          Ok last ↦
-                            Again
-                              Copying
-                              Copied
-                              (MkCopying next (add_int offset (bytes_length chunk)) last)
+                          Ok last ↦ Again Copying Copied (MkCopying next last)
                         }))
               }
           })
@@ -1937,7 +1929,7 @@ proc copy_end
 
 fn too_long (reached : Copying) : Copied =
   match reached {
-    MkCopying _ _ output ↦ MkCopied output (Some Bytes b"File too large")
+    MkCopying _ output ↦ MkCopied output (Some Bytes b"File too large")
   }
 ```
 
@@ -2091,13 +2083,8 @@ These are GNU's codes.
 Measured against coreutils 9.7 with `LC_ALL=C`. All but the last have test rows:
 
 - **`--help` and `--version`** print this tool's own text.
-- **Only paths under the working directory.** An absolute path, a path through
-  `..` and a symbolic link that leads out of that directory fail with
-  `Capability denied`. GNU follows them.
 - **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
   signal, so the tool exits 1. Neither prints anything.
-- **A named pipe** prints `p: Illegal seek`, because a file is read at an offset.
-  GNU reads it. Standard input may be a pipe.
 - **Closed standard streams.** A closed standard input is empty and a closed
   standard output takes everything, with exit 0. GNU prints
   `Bad file descriptor` and exits 1.

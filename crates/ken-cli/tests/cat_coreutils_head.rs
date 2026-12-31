@@ -110,18 +110,10 @@ fn fill(dir: &Path) {
     }
     std::fs::set_permissions(dir.join("w"), PermissionsExt::from_mode(0)).unwrap();
     std::fs::create_dir(dir.join("d")).unwrap();
-    let links = [
-        ("g", "link"),
-        ("loop", "loop"),
-        ("none", "lost"),
-        ("/dev/null", "away"),
-    ];
+    let links = [("g", "link"), ("loop", "loop"), ("none", "lost")];
     for (to, link) in links {
         std::os::unix::fs::symlink(to, dir.join(link)).unwrap();
     }
-    let pipe = std::ffi::CString::new(dir.join("pipe").as_os_str().as_bytes()).unwrap();
-    // SAFETY: `pipe` is a NUL-terminated path that outlives the call.
-    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
 }
 
 enum Stdin {
@@ -399,11 +391,6 @@ fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
                 file.set_len(length).unwrap();
             }
         }
-        // Opening a named pipe waits for its other end, in GNU too. This is
-        // both ends, and it does not wait.
-        let mut both_ends = File::options();
-        both_ends.read(true).write(true);
-        let _pipe = both_ends.open(dir.path().join("pipe")).unwrap();
         let at = |name: &str| out.path().join(name);
         let mut feed = None;
         let stdin = match &row.stdin {
@@ -1214,8 +1201,6 @@ fn a_number_of_octets_leaves_the_rest_of_the_input() {
 /// lacks here.
 #[test]
 fn each_divergence_is_as_stated() {
-    let denied = |name: &str| format!("cannot open '{name}' for reading: Capability denied");
-    let refused = |name: &str| of(name, "").reports(&[&denied(name)]);
     let whole = |args: &str, out: &str| of(args, out).reads(Pieces(vec![b"a\nb\nc".to_vec()]));
     let mut left = of("-n 1", "1\n").reads(Regular(numbers(3000)));
     // GNU leaves it at 2, after the line. This position is a compatibility vector (Linux):
@@ -1232,13 +1217,6 @@ fn each_divergence_is_as_stated() {
         of("--version", "head (Ken examples)\n"),
         of("--help", HELP),
         of("--vers", "head (Ken examples)\n"),
-        // GNU opens them.
-        refused("/dev/null"),
-        refused("/proc/version"),
-        refused("../x"),
-        refused("away"),
-        // GNU reads a named pipe.
-        of("pipe", "").reports(&["error reading 'pipe': Illegal seek"]),
         left,
         all_but,
         // GNU drops what it read from a pipe after the last owed line, here
@@ -1259,13 +1237,18 @@ fn each_divergence_is_as_stated() {
 /// Runs the tool through `ken run`, in a folder that `fill` made, with the
 /// standard streams where the shell's `redirection` puts them.
 fn ken_run(args: &str, redirection: &str) -> (Option<i32>, String, String) {
+    ken_in_script(args, &format!("exec \"$@\" {redirection}"))
+}
+
+/// The same with a shell script in which `"$@"` runs the tool.
+fn ken_in_script(args: &str, script: &str) -> (Option<i32>, String, String) {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     fill(dir.path());
     let out = tempfile::tempdir_in("/tmp").unwrap();
     let output = |name: &str| File::create(out.path().join(name)).unwrap();
     let mut command = Command::new("/bin/sh");
     command
-        .args(["-c", &format!("exec \"$@\" {redirection}"), "sh"])
+        .args(["-c", script, "sh"])
         .arg(env!("CARGO_BIN_EXE_ken"))
         .arg("run")
         .arg(tool())
@@ -1304,6 +1287,17 @@ fn ken_run_prints_and_reports() {
     assert_eq!(stdout, "==> g <==\na\nb\n");
     let missing = "head: cannot open 'no' for reading: No such file or directory\n";
     assert_eq!(stderr, missing);
+}
+
+/// Promise class: normative compatibility vector. `-c N` of a pipe that is given by its name
+/// takes N octets, and the next program goes on after them.
+#[test]
+fn a_number_of_octets_leaves_the_rest_of_a_pipe() {
+    // The pipe holds everything before the tool reads.
+    let script = "printf abcdef | { sleep 0.2; \"$@\"; cat; }";
+    let seen = ken_in_script("-v -c 2 /dev/stdin", script);
+    let output = "==> /dev/stdin <==\nabcdef";
+    assert_eq!(seen, (Some(0), output.into(), String::new()));
 }
 
 /// Promise class: transition sentinel for the stated divergences of the standard

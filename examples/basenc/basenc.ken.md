@@ -3,7 +3,7 @@
 `basenc --ENCODING [-d] [-i] [-w COLS] [--] [FILE]` writes FILE as text in the
 named encoding, or with `-d` reads such a text and writes the octets behind it, as
 GNU `basenc` 9.7 does with `LC_ALL=C`. Without FILE, or for `-`, it reads standard
-input. Run it from the directory that FILE is relative to:
+input. FILE is any path:
 
 ```sh
 ken run examples/basenc/basenc.ken.md -- --ENCODING [-d] [-i] [-w COLS] [--] [FILE]
@@ -52,11 +52,12 @@ whole text.
 
 ## The program
 
-`FollowWithinScope` lets the host follow a link that stays in the working
-directory.
+The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+it can read any file that its user can read and cannot write one, and it follows
+every symbolic link.
 
 ```ken
-program capabilities FS APartial FollowWithinScope, RootExecution Allow
+program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -86,7 +87,7 @@ import Capability.System.IO
     InputOctets,
     Turn,
     loop_doublings,
-    readFileChunk,
+    readNextChunk,
     readStdinChunk,
     repeat_turns)
 
@@ -935,11 +936,11 @@ data Ended = MkEnded LostOutput (Option Bytes)
 
 const most_after_a_loss : Int = 4096
 
--- The octets read, the octets of output, what was lost of them, and the state.
-data Passage s = MkPassage Int Int LostOutput s
+-- The octets of output, what was lost of them, and the state.
+data Passage s = MkPassage Int LostOutput s
 
 proc convert
-      (s : Type) (converter : Converter s) (source : Int → HostIO APartial InputChunk)
+      (s : Type) (converter : Converter s) (source : HostIO APartial InputChunk)
     : HostIO APartial Ended
     visits [FS, Console] =
   match converter {
@@ -954,7 +955,7 @@ proc convert
           Ended
           (convert_chunk s converter source)
           loop_doublings
-          (MkPassage s 0 0 NoneLost first))
+          (MkPassage s 0 NoneLost first))
         (λturn.
           host_pure
             APartial
@@ -963,7 +964,7 @@ proc convert
               Done ended ↦ ended;
               Again passage ↦
                 match passage {
-                  MkPassage _ _ lost _ ↦ unreadable lost (errno_text 27)
+                  MkPassage _ lost _ ↦ unreadable lost (errno_text 27)
                 }
             }))
   }
@@ -971,19 +972,19 @@ proc convert
 proc convert_chunk
       (s : Type)
       (converter : Converter s)
-      (source : Int → HostIO APartial InputChunk)
+      (source : HostIO APartial InputChunk)
       (passage : Passage s)
     : HostIO APartial (Turn (Passage s) Ended)
     visits [FS, Console] =
   match converter {
     MkConverter _ step is_over last ↦
       match passage {
-        MkPassage offset produced lost state ↦
+        MkPassage produced lost state ↦
           host_bind
             APartial
             InputChunk
             (Turn (Passage s) Ended)
-            (source offset)
+            source
             (λchunk.
               match chunk {
                 InputFailed failure ↦
@@ -1014,7 +1015,6 @@ proc convert_chunk
                                     s
                                     (MkPassage
                                       s
-                                      (add_int offset (bytes_length octets))
                                       (add_int produced (bytes_length output))
                                       lost_now
                                       next))
@@ -1026,7 +1026,7 @@ proc convert_chunk
 
 fn next_turn (s : Type) (passage : Passage s) : Turn (Passage s) Ended =
   match passage {
-    MkPassage _ produced lost _ ↦
+    MkPassage produced lost _ ↦
       match lost {
         NoneLost ↦ Again (Passage s) Ended passage;
         LostWithReason _ ↦ after_a_loss s produced passage lost;
@@ -1082,16 +1082,16 @@ fn unreadable (lost : LostOutput) (reason : Bytes) : Ended =
   MkEnded lost (Some Bytes (bytes_concat b"read error: " reason))
 ```
 
-`with_input` opens FILE and hands the body a function that reads the chunk at an
-offset. The file is closed before anything is said about the run. The host refuses
-to open a directory, and GNU opens it and then fails to read, so the message is
-the one for reading.
+`with_input` opens FILE and hands the body the action that reads its next chunk.
+The file is closed before anything is said about the run. The host refuses to
+open a directory, and GNU opens it and then fails to read, so the message is the
+one for reading.
 
 ```ken
 proc with_input
       (cap : Cap APartial)
       (file : Option Bytes)
-      (body : (Int → HostIO APartial InputChunk) → HostIO APartial Ended)
+      (body : HostIO APartial InputChunk → HostIO APartial Ended)
     : HostIO APartial ExitCode
     visits [FS, Console] =
   match file {
@@ -1122,16 +1122,16 @@ proc with_input
 const buffer_length : Int = 4096
 
 proc from_stdin
-      (body : (Int → HostIO APartial InputChunk) → HostIO APartial Ended)
+      (body : HostIO APartial InputChunk → HostIO APartial Ended)
     : HostIO APartial ExitCode
     visits [FS, Console] =
-  host_bind APartial Ended ExitCode (body (λ_. readStdinChunk APartial)) report
+  host_bind APartial Ended ExitCode (body (readStdinChunk APartial)) report
 
 proc from_file
       (cap : Cap APartial)
       (name : Bytes)
       (buffer : BufferHandle)
-      (body : (Int → HostIO APartial InputChunk) → HostIO APartial Ended)
+      (body : HostIO APartial InputChunk → HostIO APartial Ended)
     : HostIO APartial Ended
     visits [FS, Console] =
   host_bind
@@ -1145,7 +1145,7 @@ proc from_file
       cap
       name
       ResourceOpenMode.ResourceRead
-      (λopened. resource_as_error APartial Ended (body (readFileChunk APartial opened buffer))))
+      (λopened. resource_as_error APartial Ended (body (readNextChunk APartial opened buffer))))
     (λdone.
       host_pure
         APartial
@@ -1647,9 +1647,6 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 - **A `+` or `/` in base64url** does not take back the octets before it. GNU looks
   for the two in each 5600 octets of the text before it decodes them, so `TWFu+`
   gives nothing there and `Man` here. Both say `invalid input`.
-- **Only paths under the working directory.** An absolute path, a path through
-  `..` and a link that leads out of that directory fail with `Capability denied`.
-- **A named pipe as FILE** fails with `read error: Illegal seek`. GNU reads it.
 - **A reader that goes away.** GNU dies of SIGPIPE. Ken ignores that signal, so
   the tool prints `basenc: write error: Broken pipe` and exits 1.
 - **Closed standard streams.** A closed standard input reads as empty, a closed

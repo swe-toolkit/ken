@@ -2,8 +2,8 @@
 
 `du` walks each FILE and prints what GNU `du` prints for apparent sizes
 with `LC_ALL=C` set: one line for each directory below an operand and one
-for the operand itself, each with the total of the files under it. Run it
-from the directory whose contents it may see:
+for the operand itself, each with the total of the files under it. FILE
+is any path:
 
 ```sh
 ken run examples/du/du.ken.md -- -b [-acls] [FILE]...
@@ -35,13 +35,13 @@ and the order of the lines come from `Data.Filesystem.ApparentUsage`
 
 ## The entry point
 
-The program declares `program capabilities FS APartial`. The filesystem
-capability is scoped to the working directory. `RootExecution Allow` lets
-root run it. `du` first walks every operand into one forest and then
-prints the forest's lines, so nothing is printed before the walk ends.
+The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+it can look at every name that its user can look at. `RootExecution Allow` lets
+root run it. `du` first walks every operand into one forest and then prints the
+forest's lines, so nothing is printed before the walk ends.
 
 ```ken
-program capabilities FS APartial, RootExecution Allow
+program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -1332,13 +1332,6 @@ entries (`spec/50-stdlib/91-apparent-usage.md` section 5). `-l` skips it.
   names, prints the usage line and exits 1.
 - **`POSIXLY_CORRECT`** is ignored. With it GNU ends the options at the first
   operand, so `du d -b` looks for a file `-b`.
-- **Only paths under the working directory.** An absolute operand, and one
-  with a `..` anywhere in it, prints `du: cannot access NAME: Capability
-  denied`, where GNU reports it.
-- **Links before the last component.** An operand that goes through a
-  symbolic link, or that ends in one followed by a slash, is refused the same
-  way. GNU follows the link. A link that is the last component is reported as
-  itself, as in GNU.
 - **Totals of `2^64` bytes and more.** GNU prints `Infinity` where the tool
   prints the sum with `-b`. With `-h` such a total is outside what
   `human_size` specifies, and GNU again prints `Infinity`.

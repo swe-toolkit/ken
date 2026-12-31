@@ -1,16 +1,15 @@
 # Expand the tabs of a file to spaces
 
-Run from the filesystem grant root:
+Run:
 
 ```sh
 ken run examples/expand/expand.ken.md -- FILE
 ken run examples/expand/expand.ken.md -- [-i] [-t N] FILE
 ```
 
-`FILE` is relative to that root. The output is what `LC_ALL=C expand`
-prints for the same options. The tool copies the file to stdout with each
-tab (HT) converted to spaces up to the next tab stop. The stops are `N`
-columns apart, 8 by default.
+`FILE` is any path. The output is what `LC_ALL=C expand` prints for the same
+options. The tool copies the file to stdout with each tab (HT) converted to
+spaces up to the next tab stop. The stops are `N` columns apart, 8 by default.
 
 - An HT emits one to `N` spaces and lands on the next stop. An HT already
   at a stop emits `N` spaces.
@@ -33,13 +32,13 @@ The output follows from the laws of `Data.Text.Expand` (spec §80):
 - `expand_newline` and `expand_backspace`: LF resets the column and the
   leading-blank flag; BS steps the column back one, clamped at 0.
 
-The option parsing and the read loop are the tool's own. The file is read
-with `System.IO.readRange` from offset 0, through a 4096-octet buffer. Each
-chunk goes through `expand_step` with the same `-i` and the same tab size,
-one spacing for the whole file, and its emissions are written to stdout
-before the next read. The `ExpandState` is the read's accumulator, so a line
-that crosses a read boundary is expanded as one line, and by
-`expand_chunked` the boundary cannot be seen in the output.
+The option parsing and the read loop are the tool's own. The file is read in
+order, at most 4096 octets at a time, so it may also be a pipe. Each chunk goes
+through `expand_step` with the same `-i` and the same tab size, one spacing for
+the whole file, and its emissions are written to stdout before the next read.
+The `ExpandState` is carried from chunk to chunk, so a line that crosses a read
+boundary is expanded as one line, and by `expand_chunked` the boundary cannot be
+seen in the output.
 
 - **0:** The output was written.
 - **1:** The file could not be opened or read. Stderr says
@@ -55,16 +54,15 @@ The options may come in any order, before or after FILE. `-i` may repeat.
 value of at least 1 and below 2^63, and leading zeros are allowed. Exactly
 one `FILE` is required.
 
-The entrypoint declares `program capabilities FS APartial FollowWithinScope`, so
-it can read with the supplied capability but cannot write files, and it follows
-a symbolic link that stays under the working directory. A link that leaves it is
-refused. `RootExecution Allow` lets root run it. It uses the interpreter and
-makes no native parity claim.
+The entrypoint declares `program capabilities FS APartial "/"
+FollowWithinScope`, so it can read any file that its user can read and cannot
+write one, and it follows every symbolic link. `RootExecution Allow` lets root
+run it. It uses the interpreter and makes no native parity claim.
 
 **Divergences from GNU expand.** Measured against coreutils 9.7 under
 `LC_ALL=C`, except three paths this tool's tests do not provoke: a failed
-release, a resource failure with no errno, and a file of 2^53 octets or
-more. Those bullets say so.
+release, a resource failure with no errno, and a file that does not end. Those
+bullets say so.
 
 - GNU accepts a list of tab stops, such as `-t 2,5` or `-t 2 -t 5`; on
   `a` HT `b` HT `c` LF, `-t 2,5` prints `a b  c` LF. The tool takes a
@@ -88,10 +86,8 @@ more. Those bullets say so.
   exits 3 and prints nothing.
 - An empty FILE names the working directory to the host, so the tool prints
   `expand: '': Is a directory`, where GNU prints `No such file or directory`.
-- `Capability denied` and `Capability revoked` are Ken's refusals, such as for
-  an absolute path, `..` or a symbolic link that leaves the working directory.
-  GNU opens such a path. They have no errno. A resource failure with no errno
-  prints `Unrecognized error`, and was not measured against GNU.
+- A resource failure with no errno prints `Unrecognized error`, and was not
+  measured against GNU.
 - **A failed release.** If closing `FILE` or releasing the read buffer
   fails, the tool prints `expand: NAME: REASON` with the reason for the
   host's error and exits 1. Any output already written stays written. This
@@ -102,7 +98,7 @@ more. Those bullets say so.
   as `-it4` or `-ii`, and the long options `--initial`, `--tabs`, `--help`
   and `--version` are not supported. Each exits 2 with the usage line.
 - **Throughput.** Each converted HT costs time linear in its column in the
-  package, so a line with many tabs is slow. The fix belongs to the
-  package, and this tool does not change when it lands. A file of 2^53
-  octets or more is refused with `File too large`; this follows from the
-  tool's read bound and was not measured.
+  package, so a line with many tabs is slow. The fix belongs to the package, and
+  this tool does not change when it lands. A file that has not ended after 2^54
+  reads is refused with `File too large`. A read takes at least a microsecond,
+  so that is more than 500 years away, and it was not measured.

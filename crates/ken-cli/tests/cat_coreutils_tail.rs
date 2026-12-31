@@ -610,8 +610,13 @@ impl HostHandler for ScriptedHost {
         to_leaf: &[u8],
         directory_leaf: bool,
     ) -> io::Result<()> {
-        self.posix
-            .fs_create_hard_link_at(from_parent, from_leaf, to_parent, to_leaf, directory_leaf)
+        self.posix.fs_create_hard_link_at(
+            from_parent,
+            from_leaf,
+            to_parent,
+            to_leaf,
+            directory_leaf,
+        )
     }
 
     fn fs_set_times_at(
@@ -1671,6 +1676,30 @@ fn ken_run_follows_a_file() {
     assert_eq!(errors, "tail: 'f' has been replaced;  following new file\n");
 }
 
+/// Promise class: normative compatibility vector. A name that is followed and then leads
+/// out of the folder, and `/dev/null`, with which GNU waits until it is stopped.
+#[test]
+fn a_followed_name_may_lead_out_of_the_folder() {
+    let outside = tempfile::tempdir_in("/tmp").unwrap();
+    std::fs::write(outside.path().join("f"), "f\n").unwrap();
+    let led_out = format!("ln -sfn {}/f f", outside.path().display());
+    let waits = |args| Row::new("", args).says(&[]).with(":", &[":", ":"]);
+    let rows = [
+        Row::new("", "-F f")
+            .gives(b"a\nb\nf\n")
+            .says(&["'f' has been replaced;  following new file"])
+            .with("printf 'a\\nb\\n' >f", &[&led_out]),
+        waits("-f /dev/null"),
+        waits("-n 3 -F /dev/null"),
+        waits("-c +1 -f /dev/null"),
+    ];
+    check_rows(
+        "a_followed_name_may_lead_out_of_the_folder",
+        folder().path(),
+        &rows,
+    );
+}
+
 /// Promise class: normative compatibility vector; the tool's own answers while it follows,
 /// each a stated divergence. The comments say what GNU does.
 #[test]
@@ -1732,16 +1761,19 @@ fn each_divergence_in_following_is_as_stated() {
             .gives(b"==> f <==\na\nb\n\n==> g <==\nx\ny\n")
             .says(&["f: file truncated"])
             .with(files, &[": >f", "echo y >>g"]),
+        // GNU waits for what the next writer gives.
+        Row::new("", "-f p")
+            .gives(b"a\n")
+            .fails(&[
+                "p: cannot follow end of this type of file; giving up on this name",
+                left,
+            ])
+            .with("mkfifo p; echo a >p &", &[]),
         // A named pipe is not opened. GNU follows it.
         Row::new("", "-F f")
             .gives(b"a\nb\n")
             .says(&["'f' has been replaced with an untailable file"])
             .with(files, &["mkfifo p; mv p f"]),
-        // GNU follows links that lead out of the folder.
-        Row::new("", "-F f")
-            .gives(b"a\nb\n")
-            .says(&["'f' has become inaccessible: Capability denied"])
-            .with(files, &["ln -sfn /proc/self/comm f"]),
         // What is over before the next look is not seen, with GNU too.
         Row::new("", "-F f")
             .gives(b"a\nb\nc\n")
@@ -1759,27 +1791,11 @@ fn each_divergence_in_following_is_as_stated() {
 /// divergence. The comments say what GNU does.
 #[test]
 fn each_divergence_is_as_stated() {
-    let (dir, outside) = (folder(), tempfile::tempdir_in("/tmp").unwrap());
-    std::fs::write(outside.path().join("f"), "f\n").unwrap();
-    std::os::unix::fs::symlink(outside.path().join("f"), dir.path().join("out")).unwrap();
-    let pipe = CString::new(dir.path().join("pipe").into_os_string().into_vec()).unwrap();
-    // SAFETY: `pipe` is a string that ends with a null octet.
-    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
-    // Opening a named pipe waits for its other end. This is both, and does not wait.
-    let mut both = File::options();
-    let _both = both.read(true).write(true).open(dir.path().join("pipe"));
-    let absolute = format!("{}/f", outside.path().display());
-    let denied = |name: &str| format!("cannot open '{name}' for reading: Capability denied");
+    let dir = folder();
     let rows = vec![
         // GNU prints its own texts.
         Row::new("", "--version").gives(b"tail (Ken examples)\n"),
         Row::new("", "--help").gives(HELP.as_bytes()),
-        // GNU opens them.
-        Row::new("", "out").fails(&[&denied("out")]),
-        Row::new("", &absolute).fails(&[&denied(&absolute)]),
-        Row::new("", "-n 1 ../g").fails(&[&denied("../g")]),
-        // GNU reads a named pipe.
-        Row::new("", "pipe").fails(&["error reading 'pipe': Illegal seek"]),
         // GNU ends by SIGPIPE.
         Row::new("", "g").into(Stdout::Gone).fails(&[]),
         // GNU reports a bad file descriptor, with exit 1.

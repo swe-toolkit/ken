@@ -729,18 +729,6 @@ fn each_divergence_is_as_stated() {
             "f",
             "1709210096.000|1709210096.000000789|",
         ),
-        // GNU follows the link, so the first two fail with "Not a directory",
-        // and it prints the last two.
-        fx.row(
-            "paths outside",
-            &["-c", "%n", "l/", "l/x", "/dev/null", ".."],
-        )
-        .fails(
-            "stat: cannot statx 'l/': Capability denied\n\
-                 stat: cannot statx 'l/x': Capability denied\n\
-                 stat: cannot statx '/dev/null': Capability denied\n\
-                 stat: cannot statx '..': Capability denied\n",
-        ),
         // GNU prints the years -001 and 10000.
         fx.row(
             "years outside the calendar",

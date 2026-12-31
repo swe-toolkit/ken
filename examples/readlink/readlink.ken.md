@@ -22,13 +22,6 @@ ken run examples/readlink/readlink.ken.md -- [OPTION]... FILE...
 The last one of `-f`, `-e` and `-m` holds, and the last one of `-q`, `-s` and
 `-v`.
 
-**A path that leaves the working directory is often refused.** A Ken program can
-look only at names below the directory in which it started. For another name the
-tool cannot tell whether it is a link, so it does not guess. It says so without
-`-v` too:
-
-    readlink: /usr/bin: leads outside the working directory, where this tool cannot look
-
 ## Contents
 
 1. [The program](#the-program)
@@ -50,9 +43,11 @@ for a single FILE. With more of them it is ignored, and a message says that.
 This is no error.
 
 ```ken
-program capabilities FS APartial, RootExecution Allow
+program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
+
+import Capability.Filesystem.Authority (read_link)
 
 import Capability.Filesystem.Path.Resolve
   (Job,
@@ -65,17 +60,12 @@ import Capability.Filesystem.Path.Resolve
     Resolved,
     Fails,
     CannotTell,
-    LinkText,
-    TextOf,
-    NoText,
-    OutOfSight,
     job_in,
     resolve,
-    link_text,
     Name,
     whole_text)
 
-import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
 import Capability.System.ErrorText
   (LostOutput, NoneLost, after_message, after_write, io_error_text, write_error_text)
@@ -108,6 +98,7 @@ proc main
                     match more {
                       Nil ↦
                         print_all
+                          cap
                           job
                           settings
                           (last_end settings)
@@ -121,6 +112,7 @@ proc main
                           (warn_of_no_end settings)
                           (λstatus.
                             print_all
+                              cap
                               job
                               settings
                               (line_end settings)
@@ -138,6 +130,7 @@ data Status = MkStatus Bool LostOutput
 const started : Status = MkStatus False NoneLost
 
 proc print_all
+      (cap : Cap APartial)
       (job : Job APartial)
       (settings : Settings)
       (end : Bytes)
@@ -145,9 +138,10 @@ proc print_all
       (status : Status)
     : HostIO APartial ExitCode
     visits [FS, Console] =
-  host_bind APartial Status ExitCode (print_each job settings end files status) finish
+  host_bind APartial Status ExitCode (print_each cap job settings end files status) finish
 
 proc print_each
+      (cap : Cap APartial)
       (job : Job APartial)
       (settings : Settings)
       (end : Bytes)
@@ -166,9 +160,9 @@ proc print_each
           APartial
           Outcome
           Status
-          (outcome_for job (wanted_of settings) file)
+          (outcome_for cap job (wanted_of settings) file)
           (λoutcome. print_outcome settings end file outcome status))
-        (λnext. print_each job settings end rest next)
+        (λnext. print_each cap job settings end rest next)
   }
 
 proc print_outcome
@@ -177,7 +171,6 @@ proc print_outcome
     visits [Console] =
   match outcome {
     Shows text ↦ announce (bytes_concat text end) status;
-    CannotLook ↦ warn (cannot_look_text file) status;
     Nothing reason ↦
       match verbose settings {
         True ↦ warn (failure_text file reason) status;
@@ -209,17 +202,13 @@ fn is_set (name : Bytes) (env : List (Prod Bytes Bytes)) : Bool =
 
 ## What is printed for a FILE
 
-Both answers come from `Capability.Filesystem.Path.Resolve`, which `realpath`
-uses too:
-
-- **`link_text`** gives the text of a link. The names before the last one are
-  followed as the system does it. So `readlink link/up` works if `link` leads to
-  a directory. A slash at the end asks for what the link leads to, so
-  `readlink link/` never prints a text.
-- **`resolve`** gives the whole path for `-f`, `-e` and `-m`. These are
-  `realpath`, `realpath -e` and `realpath -m`. The package proves that the path
-  has no empty name, no `.` and no `..` when it is printed, whatever the file
-  system held.
+- **`read_link`** gives the text of a link. The system follows the names before the
+  last one. So `readlink link/up` works if `link` leads to a directory. A slash at
+  the end asks for what the link leads to, so `readlink link/` never prints a text.
+- **`resolve`** of `Capability.Filesystem.Path.Resolve`, which `realpath` uses
+  too, gives the whole path for `-f`, `-e` and `-m`. These are `realpath`,
+  `realpath -e` and `realpath -m`. The package proves that the path has no empty
+  name, no `.` and no `..` when it is printed, whatever the file system held.
 
 The text of a link is printed as it is. It may hold a newline, and nothing is
 quoted.
@@ -227,28 +216,14 @@ quoted.
 ```ken
 data Wanted = LinkItself | WholePath Presence
 
-data Outcome = Shows Bytes | Nothing IOError | CannotLook
+data Outcome = Shows Bytes | Nothing IOError
 
 proc outcome_for
-      (job : Job APartial) (wanted : Wanted) (file : Bytes)
+      (cap : Cap APartial) (job : Job APartial) (wanted : Wanted) (file : Bytes)
     : HostIO APartial Outcome
     visits [FS] =
   match wanted {
-    LinkItself ↦
-      host_bind
-        APartial
-        LinkText
-        Outcome
-        (link_text APartial job file)
-        (λread.
-          host_pure
-            APartial
-            Outcome
-            (match read {
-              TextOf text ↦ Shows text;
-              NoText reason ↦ Nothing reason;
-              OutOfSight ↦ CannotLook
-            }));
+    LinkItself ↦ text_of_link cap file;
     WholePath _ ↦
       host_bind
         APartial
@@ -262,11 +237,36 @@ proc outcome_for
             (match answer {
               Resolved place _ ↦ Shows (whole_text (reverse Name place));
               Fails reason ↦ Nothing reason;
-              CannotTell ↦ CannotLook
+              CannotTell ↦ Nothing IOError.CapabilityDenied
             }))
   }
 
--- `link_text` does not ask which names may be missing.
+-- The host takes an empty name for the working directory, and a path of any length. The
+-- system takes no path of 4,096 octets or more.
+proc text_of_link (cap : Cap APartial) (file : Bytes) : HostIO APartial Outcome visits [FS] =
+  match leq_int 4096 (bytes_length file) {
+    True ↦ host_pure APartial Outcome (Nothing (IOError.Other 36));
+    False ↦
+      match file {
+        b"" ↦ host_pure APartial Outcome (Nothing IOError.NotFound);
+        _ ↦
+          host_bind
+            APartial
+            (Result FileError Bytes)
+            Outcome
+            (host_fs APartial (Result FileError Bytes) (read_link APartial cap file))
+            (λread.
+              host_pure
+                APartial
+                Outcome
+                (match read {
+                  Ok text ↦ Shows text;
+                  Err (MkFileError _ _ reason) ↦ Nothing reason
+                }))
+      }
+  }
+
+-- The text of a link does not ask which names may be missing.
 fn presence_of (settings : Settings) : Presence =
   match wanted_of settings {
     LinkItself ↦ LastMayMiss;
@@ -561,7 +561,7 @@ With `-v` a message has the FILE as it was given, quoted as a shell word if it
 needs that, and the C library's reason. `Invalid argument` means that FILE is
 there, but is no link. Without `-v` only the exit code tells of a failure. These
 messages come without `-v` too: a refused option, a missing FILE, `-n` with
-several FILEs, a path that the tool cannot follow, and a failed write.
+several FILEs, and a failed write.
 
 Each line is written when it is known. A failed write is reported at the end,
 with the record of lost output in `Capability.System.ErrorText`.
@@ -569,11 +569,6 @@ with the record of lost output in `Capability.System.ErrorText`.
 ```ken
 fn failure_text (path : Bytes) (reason : IOError) : Bytes =
   bytes_concat (shell_escape_bytes path) (bytes_concat b": " (io_error_text reason))
-
-fn cannot_look_text (path : Bytes) : Bytes =
-  bytes_concat
-    (shell_escape_bytes path)
-    b": leads outside the working directory, where this tool cannot look"
 
 fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
   bytes_concat before (bytes_concat text after)
@@ -663,15 +658,9 @@ proc stop (message : Bytes) : HostIO APartial ExitCode visits [Console] =
 Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row, but for the
 last one:
 
-- **A path that needs a name outside the working directory** is refused with
-  exit 1 and a message, without `-v` too. GNU looks at the name.
 - **A link that grows as it is followed,** such as `grow -> grow/x`, is an error
   with `-f`, `-e` and `-m`. GNU never ends. Without these options both print its
   text.
-- **A directory above the working directory that may not be searched.** GNU says
-  `Permission denied` for a whole path below it, but not with `-m`. The tool
-  asks from the working directory, does not see this, and prints the right path
-  or text.
 - **`--help` and `--version`** print this tool's own text.
 - **A pipe whose reader has gone.** GNU is ended by SIGPIPE, without a word.
   `ken` ignores that signal, so the tool reports `write error: Broken pipe` and
@@ -690,10 +679,6 @@ last one:
   The native tool was compared with `ken run` for links, a file that is no link,
   missing names, a link to itself, `-f`, `-e`, `-m`, `-n` and `-v`, with standard
   output normal and full. Both gave the same output and exit code.
-- **The host's `read_link` alone is not enough.** It refuses an absolute FILE, a
-  `..` in FILE, and an absolute link on the way, although all of these may lead
-  to a link below the working directory. So the tool walks to the last name
-  itself.
 - **The checking dominates.** With a `ken` that was not optimized it took 13 s
   of processor time, before `main` starts.
 - **A FILE of many names is slow to parse.** `path_parse` puts each name at the

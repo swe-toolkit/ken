@@ -91,7 +91,7 @@ fn run_checked_bounded_nat_fixture(
         checked_call_token_events: None,
         active_subcontinuation_frame: None,
         recursive_call_markers: Default::default(),
-        pending_recursive_call: None,
+        pending_recursive_calls: Vec::new(),
         pending_computational_ih_call: None,
         active_recursive_invocations: Vec::new(),
         checked_callee_segment_selections: BTreeMap::new(),

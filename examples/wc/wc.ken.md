@@ -2,7 +2,7 @@
 
 `wc [OPTION]... [FILE]...` prints the counts of each FILE and a total, as GNU
 `wc` does with `LC_ALL=C`. With no FILE, or where FILE is `-`, it counts
-standard input. Run it from the directory that holds the files:
+standard input. FILE is any path:
 
 ```sh
 ken run examples/wc/wc.ken.md -- [OPTION]... [FILE]...
@@ -41,42 +41,29 @@ No option for a column means `-lwc`.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial FollowWithinScope`: it
-can read files under the working directory and cannot write them, and it follows
-a symbolic link that stays under that directory. `RootExecution Allow` lets root
-run it. The environment matters for one name only, `POSIXLY_CORRECT`. If it is
-there, even empty, the first operand ends the options and the byte 0xA0 does not
-separate words.
+The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+it can read any file that its user can read and cannot write one, and it follows
+every symbolic link. `RootExecution Allow` lets root run it. The environment
+matters for one name only, `POSIXLY_CORRECT`. If it is there, even empty, the
+first operand ends the options and the byte 0xA0 does not separate words.
 
 ```ken
-program capabilities FS APartial FollowWithinScope, RootExecution Allow
+program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
-import Capability.Filesystem.Authority (file_metadata)
+import Capability.Filesystem.TreeWalk (target_metadata)
 
 import Capability.Parsing.Numeric (render_decimal)
 
 import Capability.Process.Environment (environment_value)
 
-import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 import Capability.System.ErrorText (io_error_errno, io_error_text, resource_io_error)
 
 import Capability.System.IO
   (FileExceeded, FileFold, FileFolded, FileUnopenable, FileUnreadable, foldFile, foldStdin)
-
-import Capability.System.Resource
-  (ResourceBodyErr,
-    ResourceBodyOk,
-    ResourceBodyResult,
-    ResourceBracketBodyAndReleaseError,
-    ResourceBracketBodyError,
-    ResourceBracketOk,
-    ResourceBracketReleaseError,
-    ResourceBracketResult,
-    resourceMetadata,
-    withResource)
 
 import Core.Classes.LawfulClasses (bytes_deceq_eq)
 
@@ -739,11 +726,10 @@ fn operand_source (name : Bytes) : Source =
 Every number in a run is right-aligned to one width, which is fixed before
 anything is counted. It is 1 if there can be only one number, for
 `--total=only`, and if the names came from standard input or from another list
-that is not read whole first. Otherwise it is the
-number of digits in the sum of the sizes of the regular files, and at least 7 if
-an operand is something else that exists, such as a directory, a symbolic link or
-standard input. Only the files' metadata is read for this, so a file that cannot be opened
-counts too.
+that is not read whole first. Otherwise it is the number of digits in the sum of
+the sizes of the regular files, and at least 7 if an operand is something else
+that exists, such as a directory or standard input. Only the files' metadata is
+read for this, so a file that cannot be opened counts too.
 
 ```ken
 -- The columns, whether 0xA0 is part of a word, when to print the total, and
@@ -766,12 +752,9 @@ proc planned_width
             _ ↦
               host_bind
                 APartial
-                (Result FileError FileMetadata)
+                (Result IOError FileMetadata)
                 Int
-                (host_fs
-                  APartial
-                  (Result FileError FileMetadata)
-                  (file_metadata APartial cap name))
+                (target_metadata APartial cap name)
                 (λobserved.
                   match regular_size observed {
                     Absent ↦ planned_width cap least sizes rest;
@@ -784,7 +767,7 @@ proc planned_width
 
 data Extent = Absent | Irregular | Regular Int
 
-fn regular_size (observed : Result FileError FileMetadata) : Extent =
+fn regular_size (observed : Result IOError FileMetadata) : Extent =
   match observed {
     Err _ ↦ Absent;
     Ok metadata ↦
@@ -1166,9 +1149,9 @@ proc names_from
         (λfolded.
           host_bind
             APartial
-            (Option FileMetadata)
+            (Result IOError FileMetadata)
             Listing
-            (described cap origin)
+            (target_metadata APartial cap origin)
             (λmetadata. host_pure APartial Listing (listing origin folded (whole metadata))))
   }
 
@@ -1188,60 +1171,11 @@ fn cut_short (origin : Bytes) (names : Names) (why : Bytes) (read_whole : Bool) 
   }
 
 -- A list that cannot be described is read as it goes, as GNU does.
-fn whole (metadata : Option FileMetadata) : Bool =
+fn whole (metadata : Result IOError FileMetadata) : Bool =
   match metadata {
-    None ↦ False;
-    Some known ↦ is_read_whole (metadata_kind known) (metadata_size known)
+    Err _ ↦ False;
+    Ok known ↦ is_read_whole (metadata_kind known) (metadata_size known)
   }
-
-proc described
-      (cap : Cap APartial) (origin : Bytes)
-    : HostIO APartial (Option FileMetadata)
-    visits [FS] =
-  host_bind
-    APartial
-    (Result FileError (ResourceBracketResult ResourceError FileMetadata))
-    (Option FileMetadata)
-    (withResource
-      APartial
-      ResourceError
-      FileMetadata
-      cap
-      origin
-      ResourceOpenMode.ResourceMetadata
-      describe)
-    (λopened.
-      host_pure
-        APartial
-        (Option FileMetadata)
-        (match opened {
-          Err _ ↦ None FileMetadata;
-          Ok bracket ↦
-            match bracket {
-              ResourceBracketOk metadata ↦ Some FileMetadata metadata;
-              ResourceBracketBodyError _ ↦ None FileMetadata;
-              ResourceBracketReleaseError _ ↦ None FileMetadata;
-              ResourceBracketBodyAndReleaseError _ _ ↦ None FileMetadata
-            }
-        }))
-
-proc describe
-      (file : Resource ResourceKind.FsHandle)
-    : HostIO APartial (ResourceBodyResult ResourceError FileMetadata)
-    visits [FS] =
-  host_bind
-    APartial
-    (Result ResourceError FileMetadata)
-    (ResourceBodyResult ResourceError FileMetadata)
-    (resourceMetadata APartial file)
-    (λanswer.
-      host_pure
-        APartial
-        (ResourceBodyResult ResourceError FileMetadata)
-        (match answer {
-          Err e ↦ ResourceBodyErr ResourceError FileMetadata e;
-          Ok metadata ↦ ResourceBodyOk ResourceError FileMetadata metadata
-        }))
 
 -- 10 MiB.
 const largest_whole_list : Int = 10485760
@@ -1272,7 +1206,8 @@ fn negated (value : Bool) : Bool =
   }
 
 theorem a_list_that_cannot_be_described_is_not_read_whole
-    : Equal Bool (whole (None FileMetadata)) False =
+      (cause : IOError)
+    : Equal Bool (whole (Err IOError FileMetadata cause)) False =
   Proved
 
 theorem a_small_regular_list_is_read_whole
@@ -1506,16 +1441,8 @@ rows:
 - **`--help` and `--version`** print this tool's own text.
 - **`--debug`** prints nothing. With `-l` GNU says on stderr which processor
   instructions it uses.
-- **Only paths under the working directory.** An absolute path, a path through
-  `..` and a symbolic link that leads out of that directory fail with
-  `Capability denied`. GNU follows them.
-- **A symbolic link** makes the columns at least seven wide, because
-  `file_metadata` describes the link itself. GNU uses the size of the file that
-  the link leads to.
 - **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
   signal, so the tool exits 1. Neither prints anything.
-- **A named pipe** has a line of zeros and the message `Illegal seek`, because
-  `foldFile` reads at an offset. GNU counts it. Standard input may be a pipe.
 - **Closed standard streams.** A closed standard input is empty and a closed
   standard output takes everything, with exit 0. GNU prints
   `Bad file descriptor` and exits 1.
