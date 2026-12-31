@@ -1,9 +1,7 @@
 # Saved modules preserve source behavior
 
 Format: `../../README.md`.
-Spec: `33 §3.2.2` at exact tip
-`59cf7fea7c14fa4675cf2d76714e617379db797e`; kernel admission is `18 §4`.
-Architect ruling: `evt_55rtzva9cz43q`.
+Spec: `33 §3.2.2`; kernel admission is `18 §4`.
 
 These are black-box expectations for `ken check`, `ken run`, and
 `ken native-build`; no official conformance runner result is claimed. The
@@ -269,34 +267,62 @@ hit.
 
 ## Native builds with imported libraries
 
-### surface/modules/native-build-with-library-keeps-shared-module-complete
+### surface/modules/native-build-with-library-rechecks-export-type-module
 
 - promise class: discriminating.
-- spec: `33 §3.2.2`; library comparison is `49 §6`.
-- given: Build a valid, pinned library `L` from a source version of file
-  module `Shared` whose public declaration `used` is reached by an export
-  of `L`. The program source also imports `Shared` and uses an export of
-  `L`, but its own dependency closure does not use `Shared.used`. Supply
-  the fixed library and request pin with `--import-library`. Run the native
-  build with
-  `KEN_MODULE_CACHE=off` and with a private absolute cache path. Repeat
-  the pair after changing only the body of `Shared.used` in the program's
-  source, preserving its type, name, and module path while leaving `L`
-  fixed. Keep the resource profile and other inputs fixed.
-- expect: With the matching `Shared` source, both builds accept and
-  produce identical output files. With the changed body, both builds
-  refuse with identical status, stdout, and stderr; do not pin diagnostic
-  wording.
-- control: The matching source version is the positive control for the
-  changed-declaration refusal. Keep the library and every other source
-  declaration fixed; only `Shared.used`'s body changes.
-- why: If the native build leaves out a shared declaration used by `L`,
-  it can miss a library/source disagreement that a build from source
-  must refuse.
+- spec: `33 §3.2.2`; library sharing and comparison are `49 §§2.3, 6`;
+  report behavior is `70 §1.4`.
+- given: Build and pin `L` against `Some.Shared` with `Used = Int`.
+  Its public type definition `Used` stands in the declared type of export
+  `good`. The program imports `L.good` and `Some.Shared.next`, but does not
+  use `Some.Shared.Used` directly. Use this fixture:
+
+  ```ken
+  -- Some/Shared.ken
+  pub fn next (n : Int) : Int = add_int n (1 : Int)
+  pub const Used : Type = Int
+
+  -- L.ken
+  import Some.Shared (Used)
+  pub fn good (n : Used) : Int = add_int n (10 : Int)
+
+  -- program.ken
+  import L (good)
+  import Some.Shared (next)
+  fn answer (n : Int) : Int = next (good n)
+
+  -- cache-probe.ken
+  import Some.Shared (next)
+  fn probe (n : Int) : Int = next n
+  ```
+
+  For each `Shared` version, use a fresh private absolute cache path.
+  Run `ken check` on the probe with that path, then use the same path for
+  `ken native-build` with `--import-library`, `--resolution-report=<path>`,
+  and a valid fixed pin for `L`. Compare that run with the equivalent
+  `KEN_MODULE_CACHE=off` run. Change only `Used`'s definition from `Int`
+  to `Bool` in the program's `Shared` source; keep `L`, its archive,
+  companion, and pin fixed. Keep the executable, profile, program,
+  output-directory path, report path, and other command arguments fixed
+  within each source version. Reset the output directory and report before
+  each native-build invocation.
+- expect: With `Used = Int`, both builds accept and their output file
+  sets, file bytes, standard streams, status, and resolution-report bytes
+  match. With `Used = Bool`, both builds refuse with matching status,
+  stdout, and stderr. The refusal names export `good`, the differing
+  declaration `Some.Shared.Used`, and provider `L`; do not pin diagnostic
+  wording or output-directory cleanup. Both probe checks accept, but do
+  not establish that a saved unit was retained or loaded.
+- control: The matching `Used = Int` source is the positive control. Only
+  the right-hand side of `Some.Shared.Used` changes in the mismatch case.
+- why: `Used` stands in the declared type of `L.good`, so the library and
+  the program's loaded `Some.Shared` declaration must agree. The correct
+  `Used = Bool` pair refuses; a cache path that loads a unit omitting
+  `Used` could accept it. That is the verdict this case distinguishes.
 
 ## Evidence boundary
 
-The expected outcomes follow `/spec` and the first-party Architect ruling.
+The expected outcomes follow `/spec`.
 No reference implementation or `local/refs/` material was consulted. These
 cases do not specify cache file format, which executable bytes are hashed,
 or whether a cache hit occurs; they pin externally observable output,
