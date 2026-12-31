@@ -15,10 +15,13 @@ class C A {
 }
 ```
 
-An unmarked field is status quo. A marked field is a checked surface signature:
-the parser stores the marker, the class registry carries it, instance fields are
-checked through the existing SURF-1 purity classifier, and `.field` projection
-surfaces the field purity so a use site classifies the projection correctly.
+An unmarked field remains unclassified for marker-based instance checking. A
+marked field is a checked surface signature: the parser stores the marker, the
+class registry carries it, instance fields are checked through the existing
+SURF-1 purity classifier, and `.field` projection carries that classification.
+Independently of the marker, a named class-field read releases the row written
+by its declared type; reading a class value by position releases all its field
+rows.
 
 **Trust posture.** The marker is elaborator metadata, erased before the kernel.
 It must not alter the class record type, the right-nested Sigma of field types,
@@ -35,10 +38,16 @@ not preserve field purity. A conforming build must drive the real producer path;
 do not hand-feed a synthetic `ClassInfo` or inspect only a parser token stream.
 
 **Citations.** `spec/30-surface/33-declarations.md §1` (definition purity
-keywords) and `§5` (classes as records), `36-effects.md §1.6` (the checked
-purity split), `39-elaboration.md §6` (class declaration, instance checking,
-projection), and `50-stdlib/56-effectful-classes.md §5.1`/`§5.2`
+keywords) and `§5` (classes as records), including §5.2 at exact Spec tip
+`808ac157f9f4fbcf431beb4afe05495bf18233fc` (field-row release); `36-effects.md
+§1.1`, §1.4 and §1.6; `39-elaboration.md §6` (class declaration, instance
+checking, projection), `34-data-match.md §§2, 3.1`; and
+`50-stdlib/56-effectful-classes.md §5.1`/`§5.2`
 (`proc traverse` is required and row-polymorphic).
+
+**Clean-room record for the added case.** It was derived only from the exact
+Ken Spec and first-party rulings. No external references, `local/refs`, or
+copyleft material were consulted; no originality scan was applicable or run.
 
 ---
 
@@ -84,7 +93,7 @@ projection), and `50-stdlib/56-effectful-classes.md §5.1`/`§5.2`
   rejects it as an unexpected keyword, or drops the marker during class
   registration fails before CAT-2 D3 can resume.
 
-### surface/classes/unmarked-class-fields-remain-status-quo
+### surface/classes/unmarked-pure-class-field-remains-status-quo
 - spec: `33 §5`, `39 §6.1`, SURF-2 backward-compatibility guard
 - given: an existing unmarked structure class and instance, e.g.
 
@@ -98,12 +107,13 @@ projection), and `50-stdlib/56-effectful-classes.md §5.1`/`§5.2`
   ```
 
 - expect: **accepts** exactly as before SURF-2. The field has no stored purity
-  marker, so the instance field is checked only against the substituted field
-  type and projection has no extra purity classification. The existing Lc,
-  CAT-1, and lawful-class suites remain green with no field annotations added.
-- why: G4. The marker is optional and additive. A build that forces every class
-  field to choose `const`/`fn`/`proc`, or changes unmarked projection behavior,
-  breaks existing class programs rather than extending them.
+  marker, so its instance field is checked only against the substituted field
+  type. Because this fixture's declared type is pure, the named projection adds
+  no effect row. The existing Lc, CAT-1, and lawful-class suites remain green
+  with no field annotations added.
+- why: G4. The marker is optional and additive. This pure-field case preserves
+  the old path; it does not claim that an unmarked field with an effectful
+  declared type releases no row.
 
 ---
 
@@ -159,6 +169,61 @@ projection), and `50-stdlib/56-effectful-classes.md §5.1`/`§5.2`
   build that only handles concrete `Class_instance_Head.field` and drops the
   marker for an opaque bound dictionary would still leave `d.traverse` wrongly
   classifiable as pure.
+
+### surface/classes/data-held-class-row-survives-name-and-position-reads
+- promise class: durable invariant.
+- spec: `33 §5.2` at exact Spec tip
+  `808ac157f9f4fbcf431beb4afe05495bf18233fc`; `34 §§2, 3.1`;
+  `36 §§1.1, 1.4`; `39 §6`.
+- given: an unmarked class whose first field has a declared `[Console]` arrow
+  and whose second field is pure, stored in a data type:
+
+  ```ken
+  class Acts a {
+    go : Int →[Console] Int
+    size : Int
+  }
+
+  proc go_bool (n : Int) : Int visits [Console] = n
+  instance Acts Bool { go = go_bool ; size = 7 }
+  data Box : Type where {
+    MkBox : Acts Bool → Box
+  }
+
+  fn go_by_name_fn (box : Box) (n : Int) : Int =
+    match box {
+      MkBox dictionary ↦ dictionary.go n
+    }
+  proc go_by_name_proc (box : Box) (n : Int) : Int visits [Console] =
+    match box {
+      MkBox dictionary ↦ dictionary.go n
+    }
+
+  fn size_by_position_fn (box : Box) : Int =
+    match box {
+      MkBox dictionary ↦ dictionary.2
+    }
+  proc size_by_position_proc (box : Box) : Int visits [Console] =
+    match box {
+      MkBox dictionary ↦ dictionary.2
+    }
+  fn size_by_name_fn (box : Box) : Int =
+    match box {
+      MkBox dictionary ↦ dictionary.size
+    }
+  ```
+
+- expect: `go_by_name_fn` and `size_by_position_fn` reject with `E0038` for
+  escaping `Console`. `go_by_name_proc` and `size_by_position_proc` accept
+  with `visits [Console]`. `size_by_name_fn` accepts without an effect row.
+- controls: Keep the same `Box`, class, and instance. Each `proc` has the same
+  body as its `fn` twin, with the declaration boundary changed to
+  `proc visits [Console]`. The two `size` functions differ only in selecting
+  the field by name or position.
+- why: Reading `go` by name releases the row in its declared arrow type even
+  though it is unmarked. Reading `size` by position releases every class
+  field's row, including `go`'s `Console` row. Reading `size` by name releases
+  only its pure row. Storing the class value in `Box` does not hide these rows.
 
 ---
 

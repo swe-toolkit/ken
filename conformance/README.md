@@ -354,11 +354,12 @@ claim with no conformance case is a claim no one can rely on
   is netted solely by conformance.
 - `surface/classes/seed-class-field-purity.md` — SURF-2 class-field purity:
   optional `[const|fn|proc]` markers on class fields, erased-before-kernel
-  metadata that is parsed/stored on the class, enforced on instance fields
-  through the existing SURF-1 purity checker, surfaced by `.field` projection,
-  backward-compatible for unmarked fields, and explicitly excluded from the
-  AC4 Type/Omega sort discriminant. Pins the `proc traverse` unblock for CAT-2
-  D3 while keeping zero kernel/Cargo.lock/trusted-base delta.
+  metadata parsed and stored on the class, and instance checking through the
+  SURF-1 purity checker. Unmarked fields remain unclassified for marker checks;
+  declared type rows still release on named reads, and positional class reads
+  release all field rows. The marker stays outside the AC4 Type/Omega sort
+  discriminant. Also pins the `proc traverse` unblock for CAT-2 D3 while keeping
+  zero kernel/Cargo.lock/trusted-base delta.
 - `surface/declarations/seed-named-proof-claims.md` — `prop` families,
   `theorem` declarations, attached `proof` canonicalization, explicit bare/grouped/
   canonical selector identity, and the bare-name-rejects/selector-resolves pair.
