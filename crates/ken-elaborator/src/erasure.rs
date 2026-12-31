@@ -2267,6 +2267,7 @@ impl PerformedScrutinee<'_> {
     fn performs_bracket_choice(
         &self,
         bind: &checked_core::CheckedCoreMatchView,
+        depth: usize,
     ) -> Result<bool, ErasureError> {
         if self.plans.in_stored_continuation
             || self.plans.ends_in_a_release(self.owner, &bind.scrutinee, self.spine)
@@ -2282,8 +2283,15 @@ impl PerformedScrutinee<'_> {
             choice = &inner.scrutinee;
         }
         let CheckedCoreBodyTerm::Match(view) = choice else { return Ok(false) };
-        Ok(view.branches.len() >= 2
-            && (self.performing_leaves(choice)? >= 2 || self.has_bind_leaf(choice, bind)?))
+        if view.branches.len() >= 2
+            && (self.performing_leaves(choice)? >= 2 || self.has_bind_leaf(choice, bind)?)
+        {
+            return Ok(true);
+        }
+        // A match that takes a record apart has one arm, and the choice stands below it. As
+        // data such a program may build, also beside a stored action of the same form, so
+        // it stays data. Only a call that performs at the end of an arm is never data.
+        Ok(self.reaches_bracket_node(choice) && self.ends_in_a_call(choice, depth)?)
     }
 
     /// Whether a leaf of a data split is a bind itself, as `bind` is. A leaf is read
@@ -2445,14 +2453,42 @@ impl PerformedScrutinee<'_> {
         peel_convoy_proof_method(body, view.convoy_erased_proof_binder, self.root, &ctor.symbol).map(|(body, _)| Some(body))
     }
 
+    /// Whether an arm that [`Self::direct`] reads is, at its end, a call that performs.
+    /// As data such an arm is refused, whereas a bind over such a call is performed
+    /// where it stands.
+    fn ends_in_a_call(&self, term: &CheckedCoreBodyTerm, depth: usize) -> Result<bool, ErasureError> {
+        match term {
+            CheckedCoreBodyTerm::Let { body, .. } => self.ends_in_a_call(body, depth + 1),
+            CheckedCoreBodyTerm::Match(view) => {
+                // Only the Ret arm of a bind is its end.
+                let bind = match_uses_computational_recursive_hypothesis(view, self.root)?;
+                let ret = checked_bind_ret_case(view, &self.spine.ret);
+                for (index, branch) in view.branches.iter().enumerate() {
+                    if bind && ret != Some(index) {
+                        continue;
+                    }
+                    if let Some(arm) = self.branch_body(view, branch)? {
+                        if self.ends_in_a_call(arm, depth + arm_binders(view, branch))? {
+                            return Ok(true);
+                        }
+                    }
+                }
+                Ok(false)
+            }
+            _ => self.performing_call(term, depth),
+        }
+    }
+
     /// D0 classification. `performed` is set by a performing-member call leaf
     /// on an accepted path, and by a static Vis arm of a data split. An arm is
     /// read through its `let`s.
     /// On the host route a bind's Ret arm may have a [`Self::plain_ending`] too,
-    /// and is never a witness by it. That route lowers only what is performed. The
-    /// body route decides whether a bind is performed at all, and must not take one
-    /// by such an ending: the host route may then refuse a bind inside it, whose
-    /// calls would run where they are built.
+    /// and is never a witness by it. That route lowers only what is performed.
+    /// The body route decides whether a bind is performed at all, and must not take one
+    /// by such an ending alone: the host route may then refuse a bind inside it, whose
+    /// calls would run where they are built. [`performed_split_bind_ret`] therefore asks
+    /// for the host route's reading of the whole scrutinee, and for an arm that ends in a
+    /// call.
     /// `depth` counts the binders between the owner's formals and `term`.
     /// `under_split` is true beneath an arm of a non-computational Match.
     fn direct(
@@ -2467,10 +2503,7 @@ impl PerformedScrutinee<'_> {
             CheckedCoreBodyTerm::Match(view) => {
                 let computational = match_uses_computational_recursive_hypothesis(view, self.root)?;
                 let inside = |branch: &checked_core::CheckedCoreMatchBranchView| {
-                    depth
-                        + branch.constructor.argument_count
-                        + branch.constructor.ih_binder_count()
-                        + usize::from(view.convoy_erased_proof_binder)
+                    depth + arm_binders(view, branch)
                 };
                 if computational {
                     let Some(ret) = checked_bind_ret_case(view, &self.spine.ret) else { return Ok(false) };
@@ -2521,6 +2554,16 @@ impl PerformedScrutinee<'_> {
     }
 }
 
+/// The binders between a match and the body of its arm.
+fn arm_binders(
+    view: &checked_core::CheckedCoreMatchView,
+    branch: &checked_core::CheckedCoreMatchBranchView,
+) -> usize {
+    branch.constructor.argument_count
+        + branch.constructor.ih_binder_count()
+        + usize::from(view.convoy_erased_proof_binder)
+}
+
 /// Rule two: a computational bind whose scrutinee is a direct-style host
 /// computation (D0 classifier) with a checked Ret case. If a planned bracket
 /// node lies inside it, [`PerformedScrutinee::performs_bracket_choice`] decides
@@ -2567,11 +2610,22 @@ fn performed_split_bind_ret(
         .checked_sub(branch_remap.map_or(0, |remap| remap.host_formal_base))
         .ok_or_else(|| expression_lowering_error(root, "host_answer_member_type", "missing lexical context for HostIO member"))?;
     if scrutinee.reaches_bracket_node(&view.scrutinee) {
-        return Ok(scrutinee.performs_bracket_choice(view)?.then_some(ret));
+        return Ok(scrutinee.performs_bracket_choice(view, depth)?.then_some(ret));
     }
     let mut performed = false;
-    Ok((scrutinee.direct(&view.scrutinee, depth, false, &mut performed)? && performed)
-        .then_some(ret))
+    if scrutinee.direct(&view.scrutinee, depth, false, &mut performed)? && performed {
+        return Ok(Some(ret));
+    }
+    // An arm of the choice may be a bind that ends in a pure answer or in a plain
+    // operation. The host route performs such a bind, so the body route does too, if
+    // that route accepts everything inside it. An arm that is a performing call is
+    // refused as data, so no program that is built as data changes.
+    let host = PerformedScrutinee { route: RuleTwoRoute::Host, ..scrutinee };
+    let mut performed = false;
+    Ok((route == RuleTwoRoute::Body
+        && host.direct(&view.scrutinee, depth, false, &mut performed)?
+        && host.ends_in_a_call(&view.scrutinee, depth)?)
+    .then_some(ret))
 }
 
 /// Bind a performed member's bare payload through the checked Ret case without

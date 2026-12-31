@@ -5634,15 +5634,8 @@ most 54.
 - **Copied code.** The option loop, the numbers and the messages follow
   `examples/head`, and the environment `examples/uniq`. No catalog package holds
   an option parser.
-- **There is no native program.** `ken native-build` checks the tool and then
-  refuses it:
-
-  ```text
-  error[E0079]: ken native-build: unsupported checked-core expression lowering
-  for decl:native-program::tail_each [host_computation_as_data]: the call at
-  checked path [...] performs a HostIO computation where it is built; native code
-  cannot keep the computation as data
-  ```
-
-  This is the first refusal. The tool runs in the interpreter and makes no native
-  claim.
+- **The tool builds natively.** `ken native-build` took 172 s of processor time. The
+  program equals `ken run` in exit status and output for 14 command lines: `-n` and
+  `-c` with and without `+`, `-5`, `-q`, `-v`, `-z`, several FILEs, standard input, a
+  missing FILE, a directory and an N that is no number. With `-f` it writes what is
+  added to a file. The rows of this tool's test run it under `ken run` only.
