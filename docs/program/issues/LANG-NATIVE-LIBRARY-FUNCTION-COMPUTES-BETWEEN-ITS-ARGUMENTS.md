@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-LIBRARY-CHECKED-IMPORT]
-blocks: [LANG-NATIVE-FUNCTION-PARAMETER-PARTLY-APPLIED-OR-MOVED]
+blocks: [LANG-NATIVE-FUNCTION-PARAMETER-PARTLY-APPLIED-OR-MOVED, LANG-NATIVE-PERFORMED-CALL-TAKEN-AS-DATA]
 github: null
 origin: "Architect evt_6x8wtz0zen390, found while reviewing PARTLY-APPLIED-OR-MOVED; on main since UNION-35. Reproduced by the Steward 2026-12-31. L1b."
 ---

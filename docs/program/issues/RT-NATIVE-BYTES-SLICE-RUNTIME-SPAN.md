@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-RUNTIME-STRING-FROM-CHARS]
-blocks: []
+blocks: [RT-NATIVE-BYTES-AT-COMPUTED-INDEX]
 github: null
 origin: "Found by the Architect in the AC-0 ruling on RT-NATIVE-WC-BUILD-DOES-NOT-FINISH (evt_thr7mzwq4a9h). Steward-framed 2026-12-23."
 ---

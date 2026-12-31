@@ -1,13 +1,13 @@
 ---
 id: APP-COREUTILS-A-SIGNAL-REACHES-THE-COMMAND
 title: "A signal that ends nice, env or timeout leaves the command running, and a command can outlive its limit"
-status: ready
+status: active
 owner: ergo
 size: S
 tier: T1
 gate: architect
 depends_on: [APP-COREUTILS-NICE, APP-COREUTILS-RUN-AS-ROOT]
-blocks: []
+blocks: [CAT-COMMAND-LINE-DESCRIBED-OPTIONS]
 github: null
 origin: "Adversary 2026-12-30, evt_6w9e6z91e42gh (UNION-68-B). GNU measured and Steward-framed the same day. L3b."
 ---

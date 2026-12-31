@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-CHOSEN-FUNCTIONS-IN-A-CHAIN]
-blocks: []
+blocks: [LANG-NATIVE-FUNCTIONS-IN-A-LIST-MADE-AT-RUN-TIME]
 github: null
 origin: "Adversary evt_16g3g3ptcjm04 (hunt of UNION-50), 2026-12-29. Steward-framed 2026-12-29. L1b."
 ---
@@ -34,6 +34,11 @@ in sum (map (λx. match h { Fn g ↦ g x; Num b ↦ add_int b x }) three)
 | a second constructor with a function | builds |
 | a constructor without fields | builds |
 
+- **`examples/uniq` stops here** (2026-12-31): its `Argument` is `Operand Bool`,
+  an end, or `Options (Settings → Step)`. Reduced, in
+  `/workspaces/ken/tmp/stw-refused.NHY2/p/`, run with `c.sh`: `u_kind` is
+  refused with the text above; `u_kind0`, where `Operand` has no field, builds
+  and is right with the first compiler of DATA-THAT-HOLDS.
 - **Likely place, read and not traced:** `build_constructor` in
   `omega_erasure/kept_choice.rs` cannot build one value out of two constructors, so
   the choice stays a match and native code would have to store the function.
@@ -53,6 +58,8 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   package of its own or a stated limit.
 - **AC-1.** The first program, the one without a loop, the one with a computed number
   and the one over `Result` build and equal `ken run` in both arms.
+- **AC-1b.** `u_kind` builds and equals `ken run`. `examples/uniq` is built once: it
+  equals `ken run`, or its next refusal is quoted.
 - **AC-2.** What an arm computes is computed once, and a fault in the arm that is not
   chosen does not happen.
 - **AC-3.** The header of `rt_native_function_built_once.rs` names what stays
