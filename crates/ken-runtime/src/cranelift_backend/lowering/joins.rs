@@ -486,6 +486,8 @@ impl<'a> Lowering<'a> {
 pub(in crate::cranelift_backend) struct ScalarJoinRefusals {
     origins: BTreeSet<StaticOriginId>,
     first: Option<CraneliftBackendError>,
+    /// A branch that another attempt could join first, if nothing else is left to try.
+    last_resort: Option<StaticOriginId>,
 }
 
 impl ScalarJoinRefusals {
@@ -496,6 +498,20 @@ impl ScalarJoinRefusals {
     ) {
         self.origins.insert(origin);
         self.first.get_or_insert(refusal);
+    }
+
+    pub(in crate::cranelift_backend) fn record_last_resort(&mut self, branch: StaticOriginId) {
+        self.last_resort = Some(branch);
+    }
+
+    /// The branch to join first when this attempt's error would end the build. An
+    /// attempt that refused a join has emitted stand-ins, so what it met after them
+    /// names nothing.
+    pub(in crate::cranelift_backend) fn last_resort(&self) -> Option<StaticOriginId> {
+        if self.first.is_some() {
+            return None;
+        }
+        self.last_resort
     }
 
     pub(in crate::cranelift_backend) fn contains(&self, origin: StaticOriginId) -> bool {
@@ -2834,7 +2850,8 @@ impl<'a> Lowering<'a> {
     /// A forced join is lowered once before any head. An earlier attempt had
     /// its arms go on into a recursion over the branch's value, and one of them
     /// gave the recursion a constructor where it needs a closure
-    /// (`refuse_constructor_in_recursive_field`).
+    /// (`refuse_constructor_in_recursive_field`), or the recursion met a run-time
+    /// branch of its own with no planned join behind it (`refuse_missing_scalar_cut`).
     ///
     /// The lane is read from the same token the branch's own join consumes.
     /// A lookup error answers per-arm here and is raised by that consumption.
@@ -2931,15 +2948,41 @@ impl<'a> Lowering<'a> {
             "ComputationalMatch",
             "recursive constructor field is not a closure",
         );
-        let branches = self.arms_with_suffix.borrow();
-        let innermost = branches
-            .iter()
-            .rev()
-            .find(|origin| !self.forced_carrier_joins.contains(origin));
-        if let (Some(refusals), Some(origin)) = (self.refused_scalar_join, innermost) {
-            refusals.borrow_mut().record(*origin, refusal.clone());
+        if let (Some(refusals), Some(branch)) =
+            (self.refused_scalar_join, self.innermost_open_branch())
+        {
+            refusals.borrow_mut().record(branch, refusal.clone());
         }
         refusal
+    }
+
+    /// The refusal of a run-time branch in a continuation that no planned join ends.
+    /// It arises where the arms of an outer branch went on into a fold, and the fold
+    /// meets a branch of its own. With the outer branch joined first, the fold runs
+    /// over a carried word. That is a last resort: the build may still succeed
+    /// without it, from a plan without foresight.
+    pub(super) fn refuse_missing_scalar_cut(&self) -> CraneliftBackendError {
+        if let (Some(refusals), Some(branch)) =
+            (self.refused_scalar_join, self.innermost_open_branch())
+        {
+            refusals.borrow_mut().record_last_resort(branch);
+        }
+        unsupported(
+            LoweringCause::PlannerInvariant,
+            "NativeJoinPlanV1",
+            "active checked continuation has no planned scalar cut before its outer suffix",
+        )
+    }
+
+    /// The innermost run-time branch whose arms went on into what follows it, and
+    /// which is not joined first yet.
+    fn innermost_open_branch(&self) -> Option<StaticOriginId> {
+        self.arms_with_suffix
+            .borrow()
+            .iter()
+            .rev()
+            .copied()
+            .find(|origin| !self.forced_carrier_joins.contains(origin))
     }
 
     fn is_exit_code(&self, value: &Lowered) -> bool {

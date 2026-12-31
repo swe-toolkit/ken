@@ -2896,3 +2896,299 @@ fn flat (n : Nat) (trees : List T) : List T =
         assert_eq!(ended.status.code(), Some(42), "{ended:?}");
     }
 }
+
+/// A fold over a node that is written out, whose list of options is chosen while the program
+/// runs. A leaf in that list holds a number that the program computes, and the fold branches
+/// on it. The compiler gets there only when it joins the choice of the list first.
+mod a_computed_number_under_a_chosen_list {
+    use super::*;
+
+    const TREE: &str = "data T = Leaf Int | Node (List (Option T))\n";
+
+    /// Answers `some` for a child `p` with the rest `more`. The result of a leaf is not read:
+    /// that is a gap of its own, in the last row.
+    fn first(some: &str) -> String {
+        format!(
+            r#"fn first (t : T) : Int = match t {{ Leaf k ↦ (match leq_int k 1 {{ True ↦ 0; False ↦ k }});
+  Node c ↦ match c {{ Nil ↦ 1; Cons o more ↦ match o {{ None ↦ add_int (recursive result for more) 1; Some p ↦ {some} }} }} }}
+"#
+        )
+    }
+
+    /// Answers an option, as the program of the report.
+    const OPTION: &str = r#"fn first (t : T) : Option Int = match t { Leaf k ↦ (match leq_int k 1 { True ↦ None Int; False ↦ Some Int k });
+  Node c ↦ match c { Nil ↦ Some Int 1; Cons o more ↦ match o {
+    None ↦ match (recursive result for more) { None ↦ Some Int 1; Some y ↦ Some Int (add_int y 1) }; Some p ↦ Some Int 3 } } }
+"#;
+
+    /// Twice the result of the rest, and 1 or 30 more.
+    const DOUBLED: &str = r#"fn first (t : T) : Int = match t { Leaf k ↦ (match leq_int k 1 { True ↦ 0; False ↦ k });
+  Node c ↦ match c { Nil ↦ 1; Cons o more ↦ match o {
+    None ↦ add_int (mul_int 2 (recursive result for more)) 1; Some p ↦ add_int 30 (recursive result for more) } } }
+"#;
+
+    /// No child for no argument, and otherwise one leaf that holds `number`.
+    fn one_leaf(number: &str) -> String {
+        chosen(&format!(
+            "Cons (Option T) (Some T (Leaf ({number}))) (Nil (Option T))"
+        ))
+    }
+
+    fn chosen(list: &str) -> String {
+        format!("(Node (match n {{ Zero ↦ Nil (Option T); Suc _ ↦ {list} }}))")
+    }
+
+    #[track_caller]
+    fn ends(fold: &str, answer: &str, exits: [i32; 4]) {
+        assert_exits(&format!("{TREE}{fold}"), answer, &exits);
+    }
+
+    #[track_caller]
+    fn answers_an_option(helper: &str, number: &str) {
+        let answer = format!(
+            "match first {} {{ None ↦ 77; Some k ↦ k }}",
+            one_leaf(number)
+        );
+        ends(&format!("{OPTION}{helper}"), &answer, [1, 3, 3, 3]);
+    }
+
+    #[test]
+    fn the_fold_answers_an_option() {
+        answers_an_option("", "add_int (int_of n) 2");
+    }
+
+    #[test]
+    fn a_function_makes_the_number() {
+        answers_an_option(
+            "fn plus2 (n : Nat) : Int = add_int (int_of n) 2\n",
+            "plus2 n",
+        );
+    }
+
+    #[test]
+    fn the_number_has_a_name_in_the_arm() {
+        answers_an_option("", "let z : Int = add_int (int_of n) 2 in z");
+    }
+
+    #[test]
+    fn the_fold_answers_a_number() {
+        let answer = format!("first {}", one_leaf("add_int (int_of n) 2"));
+        ends(&first("3"), &answer, [1, 3, 3, 3]);
+    }
+
+    #[test]
+    fn the_number_has_a_name_before_the_choice() {
+        let answer = format!(
+            "let v : Int = add_int (int_of n) 2 in first {}",
+            one_leaf("v")
+        );
+        ends(&first("3"), &answer, [1, 3, 3, 3]);
+    }
+
+    #[test]
+    fn a_boolean_chooses() {
+        let answer = "first (Node (match leq_int (int_of n) 1 { True ↦ Nil (Option T); \
+            False ↦ Cons (Option T) (Some T (Leaf (add_int (int_of n) 2))) (Nil (Option T)) }))";
+        ends(&first("3"), answer, [1, 1, 3, 3]);
+    }
+
+    #[test]
+    fn a_container_of_the_program() {
+        let fold = r#"data Box a = Empty | Full a
+data T = Leaf Int | Node (List (Box T))
+fn first (t : T) : Int = match t { Leaf k ↦ (match leq_int k 1 { True ↦ 0; False ↦ k });
+  Node c ↦ match c { Nil ↦ 1; Cons o more ↦ match o { Empty ↦ add_int (recursive result for more) 1; Full p ↦ 3 } } }"#;
+        let answer = "first (Node (match n { Zero ↦ Nil (Box T); \
+            Suc _ ↦ Cons (Box T) (Full T (Leaf (add_int (int_of n) 2))) (Nil (Box T)) }))";
+        assert_exits(fold, answer, &[1, 3, 3, 3]);
+    }
+
+    /// The answer holds the computed number and the result of the rest.
+    #[test]
+    fn the_number_is_read_from_the_leaf() {
+        let fold = first(
+            "match p { Leaf j ↦ add_int j (mul_int 10 (recursive result for more)); Node _ ↦ 9 }",
+        );
+        let answer = format!("first {}", one_leaf("add_int (int_of n) 2"));
+        ends(&fold, &answer, [1, 13, 14, 15]);
+    }
+
+    #[test]
+    fn two_leaves() {
+        let list = "Cons (Option T) (Some T (Leaf (add_int (int_of n) 2))) \
+            (Cons (Option T) (Some T (Leaf (add_int (int_of n) 3))) (Nil (Option T)))";
+        let fold = first("add_int 3 (mul_int 2 (recursive result for more))");
+        ends(&fold, &format!("first {}", chosen(list)), [1, 13, 13, 13]);
+    }
+
+    #[test]
+    fn the_leaf_chooses_twice() {
+        let fold = first("3").replace(
+            "False ↦ k",
+            "False ↦ match leq_int k 3 { True ↦ 1; False ↦ k }",
+        );
+        let answer = format!("first {}", one_leaf("add_int (int_of n) 2"));
+        ends(&fold, &answer, [1, 3, 3, 3]);
+    }
+
+    #[test]
+    fn the_fold_reads_a_value_from_outside() {
+        let fold = first("add_int z 30")
+            .replace("fn first (t : T)", "fn first (z : Int) (t : T)")
+            .replace("leq_int k 1 { True ↦ 0", "leq_int k z { True ↦ z");
+        let answer = format!("first (int_of n) {}", one_leaf("add_int (int_of n) 2"));
+        ends(&fold, &answer, [1, 31, 32, 33]);
+    }
+
+    /// The answer weighs each entry of the list by its place.
+    #[test]
+    fn the_fold_answers_a_list() {
+        let fold = r#"fn first (t : T) : List Int = match t { Leaf k ↦ (match leq_int k 3 { True ↦ Nil Int; False ↦ Cons Int k (Nil Int) });
+  Node c ↦ match c { Nil ↦ Cons Int 4 (Nil Int); Cons o more ↦ match o {
+    None ↦ Cons Int 2 (recursive result for more); Some p ↦ Cons Int 9 (recursive result for more) } } }
+fn total (x : List Int) (w : Int) : Int = match x { Nil ↦ w; Cons h r ↦ add_int (mul_int w h) (total r (add_int w 1)) }
+"#;
+        let list = "Cons (Option T) (Some T (Leaf (add_int (int_of n) 2))) (Cons (Option T) (None T) (Nil (Option T)))";
+        ends(
+            fold,
+            &format!("total (first {}) 1", chosen(list)),
+            [6, 29, 29, 29],
+        );
+    }
+
+    /// Each of two folds has a branch that must be joined first (Architect, `chain`).
+    #[test]
+    fn two_folds_in_turn() {
+        let answer = format!(
+            "let a : Int = first {} in first (Node (match leq_int a 5 {{ True ↦ Nil (Option T); \
+             False ↦ Cons (Option T) (Some T (Leaf (add_int a 1))) (Cons (Option T) (None T) (Nil (Option T))) }}))",
+            one_leaf("add_int (int_of n) 2")
+        );
+        ends(DOUBLED, &answer, [1, 33, 33, 33]);
+    }
+
+    /// A function makes the list of one arm (Architect, `run_list`).
+    #[test]
+    fn one_arm_is_a_call() {
+        let fold = format!(
+            r#"{DOUBLED}fn opts (n : Nat) : List (Option T) = match n {{ Zero ↦ Nil (Option T);
+  Suc m ↦ Cons (Option T) (match leq_int (int_of m) 0 {{ True ↦ None T; False ↦ Some T (Leaf (int_of m)) }}) (opts m) }}
+"#
+        );
+        let answer = "first (Node (match n { Zero ↦ Cons (Option T) (Some T (Leaf (add_int (int_of n) 9))) (Nil (Option T)); Suc _ ↦ opts n }))";
+        ends(&fold, answer, [31, 3, 33, 63]);
+    }
+
+    /// The answer chooses between two steps, and a second fold gives the exit code. The
+    /// compiler first gives up its foresight here (Architect, `act`).
+    #[test]
+    fn the_answer_chooses_a_step() {
+        let directory = program("", "0");
+        let head = HEAD.replace(
+            "import Capability.Process.Exit (host_pure)",
+            "import Capability.Console.Text (write)\n\nimport Capability.Process.Exit (host_bind, host_console, host_pure)",
+        );
+        assert_ne!(head, HEAD);
+        let small = one_leaf("add_int (int_of n) 2");
+        let none = chosen("Cons (Option T) (None T) (Nil (Option T))");
+        let text = format!(
+            r#"{head}{TREE}{DOUBLED}
+proc say (t : String) : HostIO AFull (Result IOError Unit) visits [Console] =
+  host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode t))
+
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+  let n : Nat = len (args_of input) in
+  host_bind AFull (Result IOError Unit) ExitCode
+    (match leq_int (first {small}) 5 {{ True ↦ say "small"; False ↦ say "large" }})
+    (λ_. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (first {none}))))
+"#
+        );
+        std::fs::write(directory.path().join("program.ken"), text).unwrap();
+        let built = native_build(directory.path());
+        assert!(built.status.success(), "{built:?}");
+        let runs = [("small", 1), ("large", 3), ("large", 3), ("large", 3)];
+        for (count, (stdout, exit)) in runs.into_iter().enumerate() {
+            let native = Command::new(directory.path().join("native/ken-starter"));
+            for mut lane in [interpreter(directory.path()), native] {
+                let ended = lane.args(vec!["x"; count]).output().unwrap();
+                assert_eq!(
+                    (
+                        &*String::from_utf8_lossy(&ended.stdout),
+                        ended.status.code()
+                    ),
+                    (stdout, Some(exit)),
+                    "{count} arguments, {lane:?}: {ended:?}"
+                );
+                assert!(ended.stderr.is_empty(), "{lane:?}: {ended:?}");
+            }
+        }
+    }
+
+    /// Both lanes end with `[1, 3, _, 3]`, and for two arguments both stop at a fault.
+    #[track_caller]
+    fn stops_at_two(fold: &str, answer: &str) {
+        let directory = program(fold, answer);
+        let built = native_build(directory.path());
+        assert!(built.status.success(), "{fold}: {built:?}");
+        let native = || Command::new(directory.path().join("native/ken-starter"));
+        let lanes: [(&str, &dyn Fn() -> Command); 2] = [
+            ("ken run", &|| interpreter(directory.path())),
+            ("native", &native),
+        ];
+        for (lane, command) in lanes {
+            for (count, exit) in [(0, 1), (1, 3), (3, 3)] {
+                let ended = command().args(vec!["x"; count]).output().unwrap();
+                assert_eq!(
+                    ended.status.code(),
+                    Some(exit),
+                    "{lane}, {count}: {ended:?}"
+                );
+                assert!(ended.stderr.is_empty(), "{lane}, {count}: {ended:?}");
+            }
+            let stopped = command().args(["x"; 2]).output().unwrap();
+            assert!(!stopped.status.success(), "{lane}: {stopped:?}");
+            let text = String::from_utf8_lossy(&stopped.stderr);
+            assert!(!text.is_empty(), "{lane}: {stopped:?}");
+            assert!(
+                lane != "native" || text.contains("ken native trap"),
+                "{text}"
+            );
+        }
+    }
+
+    /// The number divides by zero for two arguments. No answer needs it, and it stops the
+    /// program all the same, as in a list of plain children.
+    #[test]
+    fn a_fault_in_the_number_stops_both_lanes() {
+        let number = "div_int 6 (sub_int (int_of n) 2)";
+        let options = format!("{TREE}{}", first("3"));
+        stops_at_two(&options, &format!("first {}", one_leaf(number)));
+        let plain = r#"data T = Leaf Int | Node (List T)
+fn first (t : T) : Int = match t { Leaf k ↦ (match leq_int k 1 { True ↦ 0; False ↦ k }); Node c ↦ match c { Nil ↦ 1; Cons p more ↦ 3 } }"#;
+        let answer = format!(
+            "first (Node (match n {{ Zero ↦ Nil T; Suc _ ↦ Cons T (Leaf ({number})) (Nil T) }}))"
+        );
+        stops_at_two(plain, &answer);
+    }
+
+    /// The fault stands in what the fold does with the leaf.
+    #[test]
+    fn a_fault_in_the_arm_for_the_leaf_stops_both_lanes() {
+        let fold = first("3").replace("leq_int k 1", "leq_int (div_int 6 (sub_int k 4)) 1");
+        let answer = format!("first {}", one_leaf("add_int (int_of n) 2"));
+        stops_at_two(&format!("{TREE}{fold}"), &answer);
+    }
+
+    // Transition sentinel: native code that reads the result of a child inside the match on
+    // its option retires it. MEASURED: the program ends with the stated codes under `ken run`
+    // and is refused with E0079. CLAIMED: this gap is told as itself, and not as a missing
+    // cut in a continuation. THE GAP: one form.
+    #[test]
+    fn a_result_read_inside_the_match_on_an_option_does_not_build() {
+        assert_refused(
+            &format!("{TREE}{}", first("(recursive result for p)")),
+            &format!("first {}", one_leaf("add_int (int_of n) 2")),
+            &[1, 3, 4, 5],
+        );
+    }
+}

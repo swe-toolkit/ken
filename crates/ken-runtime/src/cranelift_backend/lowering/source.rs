@@ -7356,10 +7356,7 @@ impl<'a> Lowering<'a> {
                 ));
             }
         }
-        Err(unsupported(LoweringCause::PlannerInvariant,
-            "NativeJoinPlanV1",
-            "active checked continuation has no planned scalar cut before its outer suffix",
-        ))
+        Err(self.refuse_missing_scalar_cut())
     }
 
     fn finish_source_constructor(
