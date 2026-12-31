@@ -13,7 +13,7 @@
 //! 24 or 30 levels exceeds. **CLAIMED:** the rule of `42 §3.3`, whichever child holds the
 //! fault, and that the work follows what is read. **THE GAP:** the fault is always a
 //! division by zero. A result that can fault, and that some arms read and others don't
-//! or that each of two arguments may read, is still computed at each read. One row pins where the lanes still differ.
+//! or that each of two arguments may read, is still computed at each read.
 #![cfg(target_os = "linux")]
 
 use std::os::unix::process::CommandExt;
@@ -302,6 +302,37 @@ fn deep (n : Nat) : T = match n { Zero ↦ Leaf 1;
     );
 }
 
+/// Conformance: `whole-pair-child-results-are-read-left-to-right`. The two children fault
+/// in different operations, and `ken run` names the one that it meets first. The native
+/// fault has no name: the order there is seen in the normal form that is compiled, by
+/// `omega_erasure::tests::a_whole_pair_of_results_is_read_from_left_to_right`.
+#[test]
+fn a_whole_pair_of_results_is_read_from_left_to_right() {
+    let pair = "(x : T) × T";
+    for (arm, first_fault) in [
+        ("let q : (x : Int) × Int = recursive result for p in q.1", "div_int"),
+        ("(recursive result for p).1", "div_int"),
+        ("(recursive result for p).2", "mod_int"),
+    ] {
+        let program = Program::built(&format!(
+            "{HEAD}
+data T = Leaf Int | RemainderLeaf Int | Node (List ({pair}))
+fn deep (n : Nat) : T = match n {{ Zero ↦ Leaf 1;
+  Suc _ ↦ Node (Cons ({pair}) (Leaf 0, RemainderLeaf 0) (Nil ({pair}))) }}
+fn fold (t : T) : Int = match t {{ Leaf k ↦ div_int 12 k; RemainderLeaf k ↦ mod_int 12 k;
+  Node children ↦ match children {{ Nil ↦ 0; Cons p _ ↦ {arm} }} }}
+fn answer (_ : Int) (n : Nat) : Int = fold (deep n)
+{MAIN}"
+        ));
+        program.ends(arm, &["w"], Some(12));
+        program.ends(arm, &["w", "x"], FAULT);
+        let said = program.interpreted(&["w", "x"]).stderr;
+        let said = String::from_utf8_lossy(&said);
+        let names = ["div_int", "mod_int"].map(|name| said.contains(name));
+        assert_eq!(names, ["div_int", "mod_int"].map(|name| name == first_fault), "{arm}: {said}");
+    }
+}
+
 /// The three children stand in one pair in a pair.
 #[test]
 fn a_pair_in_a_pair_is_read_by_the_part_that_is_named() {
@@ -578,13 +609,10 @@ fn deep (_ : Nat) : T = Node (Cons T (Leaf 0) (Cons T (Leaf 4) (Nil T)))
     );
 }
 
-// Transition sentinel: `LANG-NATIVE-OUTER-RESULT-INSIDE-A-MATCH-WITH-ITS-OWN` retires it.
-// MEASURED: one program over a tree made at run time, whose first child divides 12 by the
-// length of the argument. It is read only if it has no brother. CLAIMED: native code
-// computes that result in front of the match, so for no letter it faults, and `ken run`
-// answers. For any other argument the lanes agree. THE GAP: the row has one shape of fold.
+/// The first child divides 12 by the length of the argument, and is read only if it has no
+/// brother.
 #[test]
-fn a_result_beside_that_of_another_child_faults_natively_in_a_tree_made_at_run_time() {
+fn a_result_beside_that_of_another_child_is_not_seen_in_a_tree_made_at_run_time() {
     let program = Program::built(&format!(
         "{HEAD}
 data T = Leaf Int | Node (List T)
@@ -603,22 +631,15 @@ fn answer (length : Int) (n : Nat) : Int = sum (Node (row n length))
         (&["ww"][..], Some(12)),
         (&["ww", "x"], Some(3)),
         (&[""], FAULT),
+        (&["", "x"], Some(3)),
     ] {
         program.ends("the first child", arguments, expected);
     }
-    let interpreted = program.interpreted(&["", "x"]);
-    assert_eq!(interpreted.status.code(), Some(3), "{interpreted:?}");
-    let native = program.native(&["", "x"]);
-    assert_eq!(native.status.code(), Some(1), "{native:?}");
-    assert!(
-        String::from_utf8_lossy(&native.stderr).contains("ken native trap"),
-        "{native:?}"
-    );
 }
 
-/// Native code has no form for a read inside a match that reads a result of its own, and
-/// binds the result in front of it, also if the program reads it once. A pair of results
-/// is bound part by part.
+/// Native code has no form for a read inside a match that reads a result of its own. The
+/// fold becomes a function that calls itself, or the result is bound in front of the match:
+/// that of a pair part by part.
 #[test]
 fn a_result_that_is_read_once_beside_that_of_another_child_builds() {
     let trees = "

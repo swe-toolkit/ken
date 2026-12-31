@@ -19,7 +19,7 @@ use super::*;
 pub(super) type Defined = std::rc::Rc<RefCell<BTreeMap<usize, bool>>>;
 
 /// The free variables of `t`, in types too.
-fn free_variables(t: &Term, bound: usize, found: &mut BTreeSet<usize>) {
+pub(super) fn free_variables(t: &Term, bound: usize, found: &mut BTreeSet<usize>) {
     match t {
         Term::Var(i) => {
             found.extend(i.checked_sub(bound));
@@ -310,6 +310,8 @@ pub(crate) enum NoDefinitions {
     /// where it is asked, but a function that is reduced without its shared bindings can
     /// hold one.
     ArgumentWaits,
+    /// A fold has a form that no function that calls itself is made of.
+    FoldStays,
 }
 
 impl From<KernelError> for NoDefinitions {

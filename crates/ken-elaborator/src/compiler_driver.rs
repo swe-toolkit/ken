@@ -3764,8 +3764,15 @@ fn normalize_native_closure(
     barriers.extend(kept_functions.ids());
     let kept = kept_functions.ids().map(|id| symbols[id].clone()).collect::<Vec<_>>();
     let semantic = &mut normalized.artifact.semantic;
-    add_kept_function_metadata(&manifest.package_name, "KeptFunction", &kept, semantic);
-    executable_declarations.extend(kept);
+    executable_declarations.extend(kept.iter().cloned());
+    // Each has one emission, as a recursive member has, and no call inside its own group.
+    add_function_metadata(
+        &manifest.package_name,
+        "KeptFunction",
+        kept.into_iter().map(|symbol| vec![symbol]),
+        RecursionAdmission::NonRecursive,
+        semantic,
+    );
     closure.reachable_declarations = executable_declarations.clone();
     closure.report.reachable_declarations = executable_declarations.clone();
     // A body version owns only the plan written with it. Drop the original
@@ -3829,6 +3836,8 @@ fn normalize_native_closure(
     // Every body is normalized before the first definition is made of one: the memo
     // takes the environment to stay as it is.
     let mut finished = Vec::new();
+    // The functions made of folds, which call each other.
+    let mut made_groups = Vec::new();
     let mut checked = std::borrow::Cow::Borrowed(&env.env);
     // Each definition by its symbol, with the one that it is a form of, its signature and
     // the body to normalize.
@@ -3921,32 +3930,57 @@ fn normalize_native_closure(
             }
             Ok(normalized_body)
         };
-        let bound = normalize(&work)?;
-        let (normalized_body, defined) = if crate::omega_erasure::binds_functions(&bound) {
-            match crate::omega_erasure::define_functions(checked.to_mut(), &bound) {
-                Ok(defined) => defined,
-                Err(error) => {
-                    debug_assert!(
-                        !matches!(error, crate::omega_erasure::NoDefinitions::Refused(_)),
-                        "a function of {symbol} is no definition: {error:?}"
-                    );
-                    work.set_defines(false);
-                    let written_out = normalize(&work)?;
-                    work.set_defines(true);
-                    (written_out, Vec::new())
-                }
+        // The ways to finish a body, best first: a fold that reads a child's result inside
+        // another match with results of its own as a function that calls itself, or that
+        // result bound in front of the match; and functions that are used more than once as
+        // definitions, or written at each use.
+        let mut has_folds = true;
+        let mut way = [(false, true), (true, true), (true, false)].into_iter();
+        let done = loop {
+            let (binds_in_front, defines) = way.next().expect("the last way makes nothing");
+            if binds_in_front && defines && !has_folds {
+                continue;
             }
-        } else {
-            (bound, Vec::new())
+            work.set_binds_in_front(binds_in_front);
+            work.set_defines(defines);
+            let bound = normalize(&work)?;
+            if !defines {
+                break crate::omega_erasure::Finished::as_it_is(bound);
+            }
+            let (done, found_folds) = crate::omega_erasure::with_definitions(
+                &mut checked,
+                env.prelude_env.itree_id,
+                bound,
+                !binds_in_front,
+            );
+            has_folds = found_folds;
+            match done {
+                Ok(done) => break done,
+                Err(error) => debug_assert!(
+                    has_folds || !matches!(error, crate::omega_erasure::NoDefinitions::Refused(_)),
+                    "a function of {symbol} is no definition: {error:?}"
+                ),
+            }
         };
-        finished.push((symbol.clone(), checked_as.clone(), normalized_body));
-        for (at, definition) in defined.into_iter().enumerate() {
-            // No name in a source holds a space.
+        // No name in a source holds a space.
+        let made = |what: &str, at: usize| {
             let mut components = symbol.components.clone();
-            components.push(format!("function {at}"));
-            let made = StableSymbol::new(SymbolNamespace::Declaration, components);
+            components.push(format!("{what} {at}"));
+            StableSymbol::new(SymbolNamespace::Declaration, components)
+        };
+        finished.push((symbol.clone(), checked_as.clone(), done.body));
+        for (at, definition) in done.functions.into_iter().enumerate() {
             let checked_as = (definition.id, Vec::new(), definition.ty);
-            finished.push((made, checked_as, definition.body));
+            finished.push((made("function", at), checked_as, definition.body));
+        }
+        let mut at = 0..;
+        for group in done.groups {
+            let members: Vec<_> = at.by_ref().take(group.len()).map(|at| made("fold", at)).collect();
+            for (symbol, definition) in members.iter().zip(group) {
+                let checked_as = (definition.id, Vec::new(), definition.ty);
+                finished.push((symbol.clone(), checked_as, definition.body));
+            }
+            made_groups.push(members);
         }
     }
     // Every body is a normal form now, so an argument shows whether it is a pair.
@@ -3971,7 +4005,8 @@ fn normalize_native_closure(
     let (symbols, symbol_table) = (&names.0, &names.1);
     barriers.extend(made.iter().map(|(id, _)| *id));
     let semantic = &mut normalized.artifact.semantic;
-    // The second form of a function recurs with it, and no other made one recurs.
+    // The second form of a function recurs with it, and the functions made of a fold recur
+    // together. No other made one recurs.
     for (symbol, second) in &with_parts {
         for group in semantic.recursion_metadata.values_mut() {
             if group.group_members.contains(symbol) {
@@ -3983,9 +4018,23 @@ fn normalize_native_closure(
     let alone: Vec<_> = made
         .iter()
         .filter(|symbol| !with_parts.iter().any(|(_, second)| second == *symbol))
+        .filter(|symbol| !made_groups.iter().flatten().any(|member| member == *symbol))
         .cloned()
         .collect();
-    add_kept_function_metadata(&manifest.package_name, "MadeFunction", &alone, semantic);
+    add_function_metadata(
+        &manifest.package_name,
+        "MadeFunction",
+        alone.into_iter().map(|symbol| vec![symbol]),
+        RecursionAdmission::NonRecursive,
+        semantic,
+    );
+    add_function_metadata(
+        &manifest.package_name,
+        "MadeFold",
+        made_groups,
+        RecursionAdmission::AcceptedSizeChange,
+        semantic,
+    );
     executable_declarations.extend(made.iter().cloned());
     closure.reachable_declarations = executable_declarations.clone();
     closure.report.reachable_declarations = executable_declarations.clone();
@@ -5418,30 +5467,31 @@ fn add_admitted_recursion_metadata(
     }
 }
 
-/// A group of its own for each kept function: it has one emission, as a
-/// recursive member has, and no call inside its own group.
-fn add_kept_function_metadata(
+/// The record of functions that native code compiles once beside those of the program, each
+/// with one emission. `groups` holds those that call each other.
+fn add_function_metadata(
     package_name: &str,
-    group: &str,
-    kept: &[StableSymbol],
+    kind: &str,
+    groups: impl IntoIterator<Item = Vec<StableSymbol>>,
+    admission: RecursionAdmission,
     semantic: &mut CheckedCoreSemanticInputs,
 ) {
-    let first = semantic.recursion_metadata.len();
-    for (index, symbol) in kept.iter().enumerate() {
+    for (index, group_members) in groups.into_iter().enumerate() {
         let group = StableSymbol::new(
             SymbolNamespace::Metadata,
-            vec![package_name.to_string(), format!("{group}{index}")],
+            vec![package_name.to_string(), format!("{kind}{index}")],
         );
         semantic.symbols.insert(group.clone());
         semantic
             .lowerability
             .insert(group.clone(), LowerabilityStatus::Supported);
+        let scc_index = semantic.recursion_metadata.len();
         semantic.recursion_metadata.insert(
             group,
             RecursionMetadata {
-                group_members: vec![symbol.clone()],
-                admission: RecursionAdmission::NonRecursive,
-                scc_index: first + index,
+                group_members,
+                admission: admission.clone(),
+                scc_index,
                 lowerability: LowerabilityStatus::Supported,
             },
         );

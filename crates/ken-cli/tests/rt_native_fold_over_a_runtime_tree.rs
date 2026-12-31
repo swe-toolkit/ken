@@ -582,10 +582,10 @@ fn go (t : T) : Nat = match t { Leaf k ↦ k; Node k b ↦ match b { End ↦ k; 
 // come through the outer one's. MEASURED: both lanes end with the stated code for
 // no argument up to three. CLAIMED: the fold runs on each child it asks for, and
 // on nothing else: an inner container that is empty, or a child whose result is
-// not read, has no effect. THE GAP: the result for the rest of a list may be read
-// beside the match on the inner container, as in
-// `the_rest_read_beside_the_match_on_the_pair`, not inside it; see
-// `the_rest_read_inside_the_match_on_the_pair_does_not_build`.
+// not read, has no effect. THE GAP: the forms listed. The result for the rest of a list is
+// read beside the match on the inner container in
+// `the_rest_read_beside_the_match_on_the_pair`, and inside it in
+// `the_rest_read_inside_the_match_on_the_pair`.
 rows! {
     a_list_of_labelled_children: [11, 12, 14, 17],
         r#"data T = Leaf Int | Node (List (Prod Int T))
@@ -836,18 +836,7 @@ fn go (t : T) : Nat =
     }
 }
 
-/// The program is lawful and ends with `exits` under `ken run`, but its build is
-/// refused because of a recursive result inside another fold.
-fn assert_refused(fold: &str, answer: &str, exits: &[i32]) {
-    assert_refused_with(
-        fold,
-        answer,
-        exits,
-        "error[E0079]",
-        "a recursive result is used inside another match",
-    );
-}
-
+/// The program is lawful and ends with `exits` under `ken run`, but its build is refused.
 fn assert_refused_with(fold: &str, answer: &str, exits: &[i32], code: &str, text: &str) {
     let directory = program(fold, answer);
     assert_lane_exits("ken run", || interpreter(directory.path()), exits);
@@ -910,17 +899,10 @@ fn go (t : T) : Int =
     );
 }
 
-// Transition sentinel: a build that keeps the outer list's result readable in a
-// match on the inner container retires it. MEASURED: the program ends with the stated
-// codes under `ken run`, does not build, and leaves no program behind; the refusal has a
-// code and says what is not supported. CLAIMED: it does not run natively with a wrong
-// number, and does not crash the compiler. THE GAP: other shapes may still be refused
-// elsewhere. The form
-// that builds reads the rest beside that match:
-// `the_rest_read_beside_the_match_on_the_pair`.
+/// The outer list's result is read in the match on the inner container.
 #[test]
-fn the_rest_read_inside_the_match_on_the_pair_does_not_build() {
-    assert_refused(
+fn the_rest_read_inside_the_match_on_the_pair() {
+    assert_exits(
         r#"data T = Leaf Int | Node (List (Prod Int T))
 fn deep (n : Nat) : T =
   match n { Zero ↦ Leaf (1 : Int); Suc m ↦ Node (Cons (Prod Int T) (MkProd Int T (int_of n) (deep m)) (Cons (Prod Int T) (MkProd Int T (4 : Int) (Leaf (7 : Int))) (Nil (Prod Int T)))) }
@@ -3142,13 +3124,9 @@ fn first (t : T) : Int = match t { Leaf k ↦ (match leq_int k 1 { True ↦ 0; F
         ends(&fold, &answer, [1, 3, 3, 3]);
     }
 
-    // Transition sentinel: native code that reads the result of a child inside the match on
-    // its option retires it. MEASURED: the program ends with the stated codes under `ken run`
-    // and is refused with E0079. CLAIMED: this gap is told as itself, and not as a missing
-    // cut in a continuation. THE GAP: one form.
     #[test]
-    fn a_result_read_inside_the_match_on_an_option_does_not_build() {
-        assert_refused(
+    fn a_result_read_inside_the_match_on_an_option() {
+        assert_exits(
             &format!("{TREE}{}", first("(recursive result for p)")),
             &format!("first {}", one_leaf("add_int (int_of n) 2")),
             &[1, 3, 4, 5],
