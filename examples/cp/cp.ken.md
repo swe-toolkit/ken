@@ -5321,10 +5321,11 @@ as a user here.
 nothing can be refused, and it gets its mode. For a new directory the system is always
 asked, and for one on the way to a copy with `--parents` too, as with GNU.
 
-A directory that was there and has another owner is filled as it is. If it may not get
-the new owner, it keeps the old one and gets no mode from the source. With `-p` and
-`-a` it has lost the permissions of its group and of all others by then, so 777 is left
-as 700. With `--preserve=ownership` alone it keeps its mode.
+A directory that was there and has another owner is filled as it is. If the change of
+its owner is an error, it keeps the old owner and gets no mode from the source. With
+`-p` and `-a` it has lost the permissions of its group and of all others by then, so 777
+is left as 700. With `--preserve=ownership` alone it keeps its mode. If a user is only
+not allowed the change, there is no error, and the directory gets its mode.
 
 The owner comes after the contents and before the mode:
 

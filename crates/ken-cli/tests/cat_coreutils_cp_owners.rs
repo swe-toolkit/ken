@@ -36,10 +36,7 @@ const GROUPS: [(&str, &str); 6] = [
     ("folders_and_links_match_gnu", "folders and links"),
     ("refusals_and_errors_match_gnu", "refusals and errors"),
     ("answers_to_root_match_gnu", "as root"),
-    (
-        "folders_that_are_there_match_gnu",
-        "folders that are there",
-    ),
+    ("folders_that_are_there_match_gnu", "folders that are there"),
 ];
 
 fn check(test: &str) {
