@@ -1103,7 +1103,8 @@ For a marked field, the same step also checks that the field implementation is
 compatible with the already-stored field classification, reusing the existing
 SURF-1 static-purity classifier/check (`36 §1.6`):
 
-- `None` — status quo: no purity check beyond the existing type check.
+- `None` — no keyword to satisfy. As for every field, the row of the
+  implementation must be covered (`33 §5.2`).
 - `Some(Const)` / `Some(Fn)` — the implementation must classify as pure with
   the corresponding explicit-value-arity rule; false-purity/effect escape is a
   hard L1 error.
@@ -1124,7 +1125,8 @@ consults `ClassInfo::field_purities[i]` and attaches that static-purity
 classification to the projected expression. Therefore, if
 `Traversable.traverse` is declared `proc`, a use such as `d.traverse` classifies
 as `proc` at the call site and routes through the ordinary effect/purity checks.
-Unmarked projections remain unclassified.
+An unmarked field attaches no keyword; its row is released as for every
+field (`33 §5.2`).
 
 **Build extension points.** The minimal implementation surface is exactly the
 existing class path: the parser's class-field loop accepts an optional

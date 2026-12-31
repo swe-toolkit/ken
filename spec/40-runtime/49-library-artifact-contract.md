@@ -33,9 +33,9 @@ where a value stores them.
 
 ## 2. Companion profile and identities
 
-`(companion_kind = KenNativeLibraryCompanion, version = 7)` selects the
+`(companion_kind = KenNativeLibraryCompanion, version = 8)` selects the
 static profile `ken-library-static-v1`. This chapter requires only that
-version; a companion of version 0 through 6 is refused at §6 step 1. The
+version; a companion of version 0 through 7 is refused at §6 step 1. The
 native-name scheme, value protocol, type-shape encoding, and version-0
 saved export are unchanged. The companion is neither an extension of
 `CheckedCorePackage` ([46](46-checked-core-package.md)) nor an `available`
@@ -156,8 +156,11 @@ kinds, in UTF-8 order for a given symbol, are `class`, `effects`,
 `instance`, `library`, `module`, and `requires`.
 
 The content of `class` is `u64be` of the field count, then for each field
-in field order `enc` of its name and `u64be` of its mark: `0` for none,
-`1` for `const`, `2` for `fn`, `3` for `proc`. The count can be zero.
+in field order `enc` of its name, `u64be` of its mark (`0` for none, `1` for
+`const`, `2` for `fn`, `3` for `proc`), and what a read of the field releases
+(`33 §5.2`): `u64be(0)` followed by the row, encoded as item 1 of `effects`,
+or `u64be(1)` if the field releases a label of its own. The consumer forms
+that label from the class and the field. The count can be zero.
 
 The content of `effects`, in order, is:
 
@@ -182,8 +185,8 @@ The content of `instance`, in order, is:
    order of the class, encoded as item 1 of `effects`. A derived instance
    states an empty row for each field.
 
-At §6 step 1 refuse another mark or head number, a field name that stands
-twice, labels out of order, and octets left over.
+At §6 step 1 refuse another mark, release number or head number, a field
+name that stands twice, labels out of order, and octets left over.
 
 A `library` entry has a symbol in namespace `dep` with exactly one
 component: the library's full dotted module path. Its content is the 32
@@ -211,8 +214,9 @@ Refuse an unknown kind, invalid encoding, or octets left over in a content
 at §6 step 1. The producer refuses any row it must record that contains a
 row variable. An `effects` entry is mandatory for each declaration in its
 population in §2.3, even with two empty rows. Version 7 adds `class` and
-`instance` without changing the other kinds. Automatic instance exports
-under §2.3 add entries, not a new form or version.
+`instance` without changing the other kinds. Version 8 adds to `class` what
+a read of each field releases. Automatic instance exports under §2.3 add
+entries, not a new form or version.
 
 Each export symbol and each export public name occurs at most once across
 both export tables. Duplicate keys or symbols in the other collections
@@ -290,7 +294,7 @@ It does not report constructors separately or report unselected functions.
 The field table lists each record in the type reach, whether public or
 private, except a prelude record or one identified by another library's
 reserved saved name (46 §1.3). It does not list a class: ordered class field
-names and marks go in the `class` entry instead. For a
+names, marks and released rows go in the `class` entry instead. For a
 record taken from another library, use the field names supplied there.
 For each entry, the consumer registers its ordered field names against
 the re-admitted record identity, using the same owner name as a build
@@ -392,8 +396,8 @@ library's `module` entry. Both declarations must have the same saved
 symbols, including constructor symbols, the same canonical declaration
 octets throughout their reached closure, and agreeing metadata where
 applicable: record field names, effects, premise counts, class field
-names and marks, and instance facts (§6 step 4). The consumer checks
-these conditions in §6 steps 3 and 4. It uses the existing identity
+names, marks and released rows, and instance facts (§6 step 4). The consumer
+checks these conditions in §6 steps 3 and 4. It uses the existing identity
 without admitting a second declaration. If the consumer does not yet
 have it, the first library to supply it admits it and makes it available
 for later libraries. When a library passes on a reused type, its public
@@ -732,7 +736,7 @@ imports, before B”.
 
 | Step | Check | Refusal class |
 |---|---|---|
-| 1 | Validate companion kind, version, required field encoding, and `companion_hash`; require version 7 and `ken-library-static-v1`. Check the second export table's order and uniqueness across both export tables, the field table's strict symbol order, and the declaration table's keys and content encodings (§2.2). Refuse unknown declaration kinds and trailing octets in entry content. | Invalid companion/profile |
+| 1 | Validate companion kind, version, required field encoding, and `companion_hash`; require version 8 and `ken-library-static-v1`. Check the second export table's order and uniqueness across both export tables, the field table's strict symbol order, and the declaration table's keys and content encodings (§2.2). Refuse unknown declaration kinds and trailing octets in entry content. | Invalid companion/profile |
 | 2 | Compare each `companion_hash` to its request pin, then validate presence, pinned hash, and request order for every recorded library dependency | Companion mismatch or dependency `Missing`, `Pin`, or `Order` |
 | 3 | Read every listed export in either table using 46 §1.3 and the digest from the companion, comparing shared declarations as below. Verify its root and audit the reader's assumption report: report assumptions of the consumer's own prelude or taken from file modules the program itself has loaded; refuse others | Saved-export, shared-declaration, root, or trust refusal |
 | 4 | Verify each first-table export's shape from the re-admitted declaration (§4.1), recompute its type strings (§3.1) and compare them, check each second-table declaration as below, and validate the type, field, and declaration tables | Unsupported export shape, shape mismatch, or invalid type, field, or declaration table |
@@ -836,8 +840,8 @@ The first binders are the stated parameters even if one is itself a
 class dictionary. Read the class, head when present, parameter kinds,
 and premises from the checked type with that split. Checked terms do
 not identify a class or instance as such, so they cannot reveal a
-missing `class` or `instance` entry. The pin binds those facts, the field
-names and marks, and the producer's visibility decision.
+missing `class` or `instance` entry. The pin binds those facts, the class
+field names, marks and released rows, and the producer's visibility decision.
 
 For a head present in the checked type, lower the head out of the
 premise binders by their number. Compute its key with the same
@@ -1108,7 +1112,7 @@ specified check, not an earlier malformed header or stale envelope digest.
 
 | Difference from the corresponding valid fixture | Required refusal |
 |---|---|
-| Supply a version-3, version-5, or version-6 companion and its matching archive, with that companion's pin | Step 1: invalid companion/profile |
+| Supply a version-3, version-5, version-6, or version-7 companion and its matching archive, with that companion's pin | Step 1: invalid companion/profile |
 | Keep L's true identities and saved exports, but supply another archive and a valid companion with that archive's digest, retaining C's original pin | Step 2: companion mismatch |
 | Supply another valid saved export for the same root, leaving the companion unchanged | Step 3: saved-export digest mismatch |
 | Change one archive byte, leaving the companion unchanged | Step 5: archive digest mismatch |
@@ -1223,8 +1227,10 @@ and `cat_rt_native_library_classes` for the catalog cases. Rows tagged
 | Export a function over a class with no parameter | The class and its fields are available, and the function is compiled in the consumer. An imported `instance` entry of head tag `2` supplies no instance for `where`; the public-instance note explains that limit. |
 
 For the `class` and `instance` content round trips, the two-field class
-`Acts` with marks `proc` on `go` and none on `size` encodes as
-`u64be(2) enc("go") u64be(3) enc("size") u64be(0)` (46 octets).
+`Acts` with marks `proc` on `go` and none on `size`, and `[Console]` on
+`go`, encodes as
+`u64be(2) enc("go") u64be(3) u64be(0) u64be(1) enc("Console") enc("size") u64be(0) u64be(0) u64be(0)`
+(93 octets).
 Its `Acts Bool` instance with row `[Console]` for `go` and an empty row
 for `size` encodes as
 `u64be(0) u64be(0) u64be(2) u64be(1) enc("Console") u64be(0)` (55 octets).
@@ -1241,6 +1247,7 @@ not mask the step 4 refusal.
 |---|---|
 | Remove a class field name and its mark, adjusting the count | Step 4: class field count mismatch |
 | Exchange two class field marks while the program has loaded the declaring module | Step 4: the class metadata disagrees with the existing identity |
+| Change the released row for a field while the program has loaded the declaring module | Step 4: the class metadata disagrees with the existing identity |
 | Remove an effect reached by an instance field from that field's stated row | Step 4: field row omits a reached effect |
 | Attach an `instance` entry to a declaration whose checked type does not describe an instance | Step 4: invalid instance entry |
 | For each of tags `0`, `1`, and `2`, substitute a different recognized tag that does not fit the checked type and stated parameters | Step 4: wrong head tag |
