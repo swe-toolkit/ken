@@ -1381,6 +1381,11 @@ mod tests {
         std::fs::remove_file(trees.0.join("removed")).unwrap();
         let pipe = format!("/proc/self/fd/{}", pipe.as_raw_fd());
         let removed = format!("/proc/self/fd/{}", removed.as_raw_fd());
+        // Not `/proc/self/cwd`: where the test is started has no part in it.
+        std::fs::create_dir_all(trees.0.join("held/a/b")).unwrap();
+        let held = std::fs::File::open(trees.0.join("held/a")).unwrap();
+        let held = format!("/proc/self/fd/{}", held.as_raw_fd());
+        let (above_held, held_itself) = (format!("{held}/.."), format!("{held}/."));
 
         let hold = |path: &str| crate::open_root(&crate::RootPath::new(path).unwrap()).unwrap();
         let root = FsHandle::Posix(hold("/"));
@@ -1414,7 +1419,7 @@ mod tests {
                             5 => format!("{top}/{relative}/."),
                             6 => format!("/..{top}/{relative}"),
                             7 => pipe.clone(),
-                            _ => dice.of(&["/", "/proc/self/cwd", "/proc/self/cwd/.."]).into(),
+                            _ => dice.of(&["/", held.as_str(), above_held.as_str()]).into(),
                         };
                         symlink(text, &path).unwrap();
                     }
@@ -1441,10 +1446,11 @@ mod tests {
                     5 | 6 => format!("{top}/{inside}"),
                     7 => format!("//..{top}/{inside}"),
                     8 => format!("{}{inside}", "../".repeat(dice.below(9))),
-                    9 => format!("/proc/self/cwd/{inside}"),
+                    9 => format!("{held}/{inside}"),
                     10 => format!("{removed}{}", dice.of(&["", "/", "/."])),
                     _ => {
-                        let known = [pipe.as_str(), "/", "/..", "/.", ".", "./", "/proc/self/cwd/."];
+                        let known: [&str; 7] =
+                            [&pipe, "/", "/..", "/.", ".", "./", &held_itself];
                         dice.of(&known).into()
                     }
                 };
