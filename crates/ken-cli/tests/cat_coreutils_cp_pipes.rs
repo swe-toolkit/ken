@@ -12,6 +12,7 @@
 
 use std::fs::File;
 use std::io::{Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{symlink, FileTypeExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -66,6 +67,30 @@ impl Place {
         seen.is_ok_and(|seen| seen.file_type().is_fifo())
     }
 
+    /// The end of the pipe that reads. Neither the open nor a read waits.
+    fn reader(&self) -> File {
+        let mut options = File::options();
+        options.read(true).custom_flags(libc::O_NONBLOCK);
+        options.open(self.at("p")).unwrap()
+    }
+
+    /// The other end, as soon as the tool reads the pipe. If the tool has ended, the test ends
+    /// too, and does not wait for ever. The writes wait for room.
+    fn writer(&self, run: &mut Run) -> File {
+        let mut options = File::options();
+        options.write(true).custom_flags(libc::O_NONBLOCK);
+        let mut writer = None;
+        run.until("it reads the pipe", || {
+            writer = options.open(self.at("p")).ok();
+            writer.is_some()
+        });
+        let writer = writer.unwrap();
+        // SAFETY: the descriptor is open.
+        let set = unsafe { libc::fcntl(writer.as_raw_fd(), libc::F_SETFL, 0) };
+        assert_eq!(set, 0);
+        writer
+    }
+
     fn is_there(&self, name: &str) -> bool {
         std::fs::symlink_metadata(self.at(name)).is_ok()
     }
@@ -117,7 +142,7 @@ struct Run {
 
 impl Run {
     /// Looks again and again until `done`. The tool must be running all the while.
-    fn until(&mut self, why: &str, done: impl Fn() -> bool) {
+    fn until(&mut self, why: &str, mut done: impl FnMut() -> bool) {
         while !done() {
             let ended = self.child.try_wait().unwrap();
             assert!(ended.is_none(), "{}: ended before {why}", self.what);
@@ -200,11 +225,7 @@ fn check_swaps(rows: Vec<Swap>) {
             Some(name) => symlink(name, place.at("z")).unwrap(),
             None => std::fs::hard_link(place.at("other"), place.at("z")).unwrap(),
         }
-        let reader = row.has_reader.then(|| {
-            let mut options = File::options();
-            options.read(true).custom_flags(libc::O_NONBLOCK);
-            options.open(place.at("p")).unwrap()
-        });
+        let reader = row.has_reader.then(|| place.reader());
         let library = name_swap::functions(&row.before, &row.after);
         let run = place.start(row.tool, row.args, Some(&library), Stdio::null());
         let what = format!("{} {:?} {:?}", row.tool, row.args, row.leads_to);
@@ -314,13 +335,11 @@ fn cp_waits_for_a_reader() {
         let mut run = place.start("cp", args, Some(&library), Stdio::null());
         run.until("a third try", || place.is_there("tried"));
         assert!(run.is_running() && place.is_pipe("p"), "{args:?}");
-        let mut got = Vec::new();
-        File::open(place.at("p"))
-            .unwrap()
-            .read_to_end(&mut got)
-            .unwrap();
-        assert_eq!(got, b"text", "{args:?}");
+        let mut reader = place.reader();
         assert_eq!(run.end(&place), (Some(0), String::new()), "{args:?}");
+        let mut got = Vec::new();
+        reader.read_to_end(&mut got).unwrap();
+        assert_eq!(got, b"text", "{args:?}");
         assert!(place.is_pipe("p"), "{args:?}");
     }
 }
@@ -343,7 +362,7 @@ fn a_copy_is_written_while_the_pipe_is_read() {
         run.until("the open", || place.is_there("tried"));
         assert!(run.is_running() && !place.is_there("n"), "{tool} {name}");
         assert_eq!(place.text("f"), old, "{tool} {name}");
-        let mut writer = File::options().write(true).open(place.at("p")).unwrap();
+        let mut writer = place.writer(&mut run);
         writer.write_all(b"first ").unwrap();
         let copy = || std::fs::read(place.at(name)).unwrap_or_default();
         run.until("the first part", || copy() == b"first ");
@@ -361,7 +380,7 @@ fn check_memory(tool: &str) {
         let place = Place::new(b"");
         let mut run = place.start(tool, &["p", "n"], None, Stdio::null());
         let text = vec![b'x'; size];
-        let mut writer = File::options().write(true).open(place.at("p")).unwrap();
+        let mut writer = place.writer(&mut run);
         writer.write_all(&text).unwrap();
         drop(writer);
         let mut status = 0;
@@ -405,9 +424,11 @@ fn a_long_file_from_a_pipe_needs_no_more_memory_to_install() {
 fn what_a_pipe_makes_different_is_as_stated() {
     // GNU is ended by SIGPIPE, without a word.
     let place = Place::new(&vec![b'x'; 1 << 20]);
-    let run = place.start("cp", &["f", "p"], None, Stdio::null());
-    let mut reader = File::open(place.at("p")).unwrap();
-    reader.read_exact(&mut [0; 1000]).unwrap();
+    let mut run = place.start("cp", &["f", "p"], None, Stdio::null());
+    let mut reader = place.reader();
+    run.until("it writes", || {
+        reader.read(&mut [0; 1000]).is_ok_and(|count| count > 0)
+    });
     drop(reader);
     let broken = "cp: error writing 'p': Broken pipe\n".to_owned();
     assert_eq!(run.end(&place), (Some(1), broken));

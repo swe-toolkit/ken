@@ -143,6 +143,17 @@ fn pipes_as_a_source_match_gnu() {
     check_group("pipes_as_a_source_match_gnu", "pipes as a source");
 }
 
+/// The same package, AC-1. Promise class: normative compatibility vector. If links are not
+/// followed, what a pipe gives is not written into a file that is there, nor into what a link
+/// leads to. With `-H` and `-L`, and from a plain file, it is.
+#[test]
+fn what_is_there_is_replaced_without_following_links_as_by_gnu() {
+    check_group(
+        "what_is_there_is_replaced_without_following_links_as_by_gnu",
+        "what is there when links are not followed",
+    );
+}
+
 /// The same package, AC-1. Promise class: normative compatibility vector. What goes into a pipe,
 /// and when a file takes its place.
 #[test]

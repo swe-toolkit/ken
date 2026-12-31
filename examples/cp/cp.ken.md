@@ -3221,28 +3221,31 @@ fn over_file (manner : Manner) (task : Task) (there : Entry) : Plan =
   match bool_or (is_directory there.kind) (is_link there.kind) {
     True ↦ Refuse (cannot_stat task.name input_output);
     False ↦
-      match bool_and
-        (bool_and manner.kept.links (has_other_names there))
-        (bool_not manner.contents.omitted) {
+      match gets_new_file manner task there {
         True ↦ Supplant True;
         False ↦ Overwrite there
       }
   }
 
--- Unless links are followed, GNU puts anything but a plain file in the place of a file.
-fn over_link (manner : Manner) (task : Task) (there : Entry) : Plan =
+-- Unless links are followed, GNU puts the copy of anything but a plain file in the place of a
+-- file, and never writes it into one. With links kept, that goes for a file with other names.
+fn gets_new_file (manner : Manner) (task : Task) (there : Entry) : Bool =
   let
-    copied : Bool = bool_not (bool_or (is_plain task.entry.kind) (follows manner task.tree));
+    unfollowed : Bool =
+      bool_not (bool_or (is_plain task.entry.kind) (follows manner task.tree));
     shared : Bool = bool_and manner.kept.links (has_other_names there)
   in
-    match bool_and (bool_or copied shared) (bool_not manner.contents.omitted) {
-      True ↦ Supplant True;
-      False ↦
-        match bool_or manner.existing.forced (bool_and manner.what.hard (asks manner)) {
-          True ↦ Supplant False;
-          False ↦ Create
-        }
-    }
+    bool_and (bool_or unfollowed shared) (bool_not manner.contents.omitted)
+
+fn over_link (manner : Manner) (task : Task) (there : Entry) : Plan =
+  match gets_new_file manner task there {
+    True ↦ Supplant True;
+    False ↦
+      match bool_or manner.existing.forced (bool_and manner.what.hard (asks manner)) {
+        True ↦ Supplant False;
+        False ↦ Create
+      }
+  }
 
 fn asks (manner : Manner) : Bool =
   match manner.existing.consent {
@@ -4159,8 +4162,8 @@ old file, and the spare name beside it. With `-b` the old file gets [its other
 name](#backups) just before that, so there the name is missing for a moment.
 
 GNU removes the file first with `--remove-destination`, `-f` and
-`--preserve=links`, and for a copied link. If the copy fails then, the old file is
-lost, and that is [a divergence](#divergences-from-gnu).
+`--preserve=links`, and for a copied link, pipe or device. If the copy fails then,
+the old file is lost, and that is [a divergence](#divergences-from-gnu).
 
 A rename does nothing if both names are hard links to one file already, and then the
 spare name is still there. So it is removed at the end in any case. The spare name
@@ -5899,6 +5902,10 @@ is copied to its end, as from a file. So `cp /dev/stdin f` works. A copy also go
 into a pipe or a device that is there, as in `cp f /dev/stdout`, unless `-b` or
 `--remove-destination` puts a file in its place. The rules above hold for these too,
 and the file that was opened must be the one that was looked at.
+
+If links are not followed, as with `-P`, `-d` and `-r`, what a pipe or a device gives is
+never written into what is there. A new file takes its place, as with GNU, also where
+a link or another pipe has the name.
 
 They have no offsets, so the octets are read and written in order. Each part is
 written before the tool waits for the next one. What comes from there cannot be lost

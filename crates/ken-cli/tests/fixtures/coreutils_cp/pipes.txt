@@ -223,6 +223,127 @@ given writer p {x*200000}
 ! cp: error writing 'b': File too large
 now fifo p 644 now/105.000000015 now
 exit 1
+== what is there when links are not followed
+$ -P -v p b
+given same hb b
+given writer p XY
+> removed 'b'
+> 'p' -> 'b'
+made file b XY 644 now now
+now fifo p 644 now/105.000000015 now
+$ -d p lb
+given link lb b 60.000000000
+given writer p XY
+made file lb XY 644 now now
+now fifo p 644 now/105.000000015 now
+$ -P -f p lb
+given link lb b 60.000000000
+given same hb b
+given writer p XY
+made file lb XY 644 now now
+now fifo p 644 now/105.000000015 now
+$ -P p p2
+given fifo p2 600 60.000000000 60.000000000
+given writer p XY
+given reader p2
+now fifo p 644 now/105.000000015 now
+made file p2 XY 644 now now
+read p2 ""
+$ -P --attributes-only p b
+given writer p ""
+$ -P --attributes-only p lb
+given link lb b 60.000000000
+given writer p ""
+$ -P p zero
+given writer p XY
+now fifo p 644 now/105.000000015 now
+made file zero XY 644 now now
+$ -P p dang
+given writer p ""
+! cp: not writing through dangling symlink 'dang'
+exit 1
+$ -P p lp
+given link lp p 60.000000000
+! cp: 'p' and 'lp' are the same file
+exit 1
+$ -P -u p lb
+given link lb b 60.000000000
+$ -P -n p lb
+given link lb b 60.000000000
+$ -P -i p lb
+given link lb b 60.000000000
+stdin y\n
+given writer p XY
+! cp: overwrite 'lb'?\s\c
+made file lb XY 644 now now
+now fifo p 644 now/105.000000015 now
+$ -P -b p b
+given same hb b
+given writer p XY
+made file b XY 644 now now
+made same b~ hb
+now fifo p 644 now/105.000000015 now
+$ -P /dev/null b
+given same hb b
+made file b "" 644 now now
+$ -H p lb
+given link lb b 60.000000000
+given same hb b
+given writer p XY
+now file b XY 755 91.000000002 now
+now same hb b
+now fifo p 644 now/105.000000015 now
+$ -L p lb
+given link lb b 60.000000000
+given same hb b
+given writer p XY
+now file b XY 755 91.000000002 now
+now same hb b
+now fifo p 644 now/105.000000015 now
+$ -PH p b
+given same hb b
+given writer p XY
+now file b XY 755 91.000000002 now
+now same hb b
+now fifo p 644 now/105.000000015 now
+$ -P a lb
+given link lb b 60.000000000
+given same hb b
+now file b aaa 755 91.000000002 now
+now same hb b
+$ -a --copy-contents p b
+given same hb b
+given writer p ""
+made file b "" 644 105.000000015 160.000000000
+$ -r --copy-contents p b
+given same hb b
+given writer p XY
+made file b XY 644 now now
+now fifo p 644 now/105.000000015 now
+$ -r --copy-contents d/s e
+given fifo d/s/q 640 60.000000000 60.000000000
+given file e/s/q old 600 60.000000000 60.000000000
+given same hq e/s/q
+given writer d/s/q Q
+now fifo d/s/q 640 now/60.000000000 now
+made file e/s/q Q 640 now now
+made file e/s/y yy 644 now now
+$ -r --copy-contents d/s e
+given fifo d/s/q 640 60.000000000 60.000000000
+given link e/s/q ../x 60.000000000
+given writer d/s/q Q
+now fifo d/s/q 640 now/60.000000000 now
+made file e/s/q Q 640 now now
+made file e/s/y yy 644 now now
+$ -rL --copy-contents d/s e
+given fifo d/s/q 640 60.000000000 60.000000000
+given file e/s/q old 600 60.000000000 60.000000000
+given same hq e/s/q
+given writer d/s/q Q
+now fifo d/s/q 640 now/60.000000000 now
+now file e/s/q Q 600 60.000000000 now
+made file e/s/y yy 644 now now
+now same hq e/s/q
 == pipes as the copy
 $ a p
 given reader p
