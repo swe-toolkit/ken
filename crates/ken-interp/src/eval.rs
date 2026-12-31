@@ -36,6 +36,7 @@ use ken_elaborator::capabilities;
 
 #[cfg(test)]
 mod arm_tests;
+mod deferred;
 mod machine;
 #[cfg(test)]
 mod nat_tests;
@@ -46,6 +47,7 @@ mod stuck_match_tests;
 mod value;
 
 use ken_host::{OpenRequest as HostOpenRequest, PathComponent, RemoveKind, RootedHandle};
+pub use deferred::Deferred;
 pub use value::{Fields, PairPart};
 
 pub const INTERPRETER_TARGET_ABI_MANIFEST_HASH: [u8; 32] = ken_host::TARGET_ABI_MANIFEST_HASH;
@@ -145,11 +147,10 @@ struct ErasureScope {
 /// How a constructor enters its method, worked out once.
 struct Arm {
     /// The method's own functions that are bound at once: they take the fields
-    /// first, then the recursive results that nothing reads.
+    /// first, then the recursive results.
     bound: usize,
     /// What is under them, or `None` if there are none.
     body: Option<Rc<Term>>,
-    /// The recursive results after those that `bound` covers.
     results: Vec<ArmResult>,
 }
 
@@ -609,6 +610,11 @@ pub enum EvalVal {
         ty: Rc<EvalVal>,
         val: Rc<EvalVal>,
     },
+
+    /// A recursive result that is evaluated where it is read. It stands in an
+    /// environment or in a container's evidence, and is never the answer of an
+    /// evaluation.
+    Deferred(Deferred),
 
     // --- Special residues ---
     /// An open verification hole (`hole h`) or opaque postulate — the "unknown"
@@ -1393,7 +1399,7 @@ fn peel_lams(mut t: &Term, mut n: usize) -> &Term {
 /// Is `Var(target)` free in `t` (de Bruijn, `target` counted from `t`'s own
 /// root)? Mirrors `ken_kernel::subst::shift`'s binder bookkeeping exactly —
 /// same one-per-binder cutoff increments — but checks instead of rewriting.
-/// [`method_reads`] decides with it whether an IH is evaluated at all; a
+/// [`method_reads`] decides with it whether an IH is handed over at all; a
 /// false negative would hand the method `Unknown` for a value it reads, so
 /// every binder-introducing variant increments `target`, matching `shift`
 /// variant for variant.
@@ -1481,7 +1487,8 @@ fn term_var_free(t: &Term, target: usize) -> bool {
 ///   components, which take the places before them.
 ///
 /// An argument that only one arm reads counts as read, and so does every
-/// argument of any other shape.
+/// argument of any other shape. This decides whether the method is given the
+/// argument, not whether that is evaluated.
 fn method_reads(method: &Term, skip: usize, globals: &GlobalEnv) -> bool {
     match method {
         Term::Lam(_, body) if skip == 0 => term_var_free(body, 0),

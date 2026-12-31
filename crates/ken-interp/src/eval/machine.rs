@@ -10,8 +10,8 @@
 //! one at once.
 //!
 //! Evaluation order is unchanged: call-by-value, operator before argument,
-//! left to right, the selected method before its constructor arguments and
-//! then the recursive-position values in order.
+//! left to right, the selected method before its constructor arguments. A
+//! recursive result is evaluated where its variable is read ([`Deferred`]).
 //!
 //! A few helpers still call back into [`eval`]/[`apply`]: J, the C6
 //! parameters push, `eq_reduce`, checked type values and the effect drivers.
@@ -21,6 +21,7 @@
 //! such a node, which include the reply path's `from_host`/`to_host`, run in
 //! constant native stack.
 
+use super::deferred::{answered, pair_parts, unanswered, with_answers, Lift, Pending};
 use super::*;
 
 /// The term a [`TermRef`] path starts from, and what keeps it alive.
@@ -134,6 +135,19 @@ impl<'a> TermRef<'a> {
         match &self.root {
             Root::Shared(term) => Some(term),
             Root::Borrowed(_) | Root::Element(..) => None,
+        }
+    }
+
+    /// The same term, held for as long as anyone needs it.
+    fn held(&self) -> TermRef<'static> {
+        let root = match &self.root {
+            Root::Borrowed(_) => return TermRef::owned(Rc::new(self.get().clone())),
+            Root::Shared(term) => Root::Shared(term.clone()),
+            Root::Element(terms, index) => Root::Element(terms.clone(), *index),
+        };
+        TermRef {
+            root,
+            path: self.path.clone(),
         }
     }
 
@@ -267,6 +281,24 @@ impl<'a> ElimCx<'a> {
         }
     }
 
+    /// The same eliminator, for a value that outlives this step. A term that is
+    /// only borrowed is copied, so a caller passes the held one on.
+    fn held(self) -> ElimCx<'static> {
+        ElimCx {
+            env: self.env,
+            fam: self.fam,
+            source: match self.source {
+                ElimSource::Node(node) => ElimSource::Node(node.held()),
+                ElimSource::Ih(spec) => ElimSource::Ih(spec),
+            },
+        }
+    }
+
+    /// The environment, if nothing else holds it.
+    pub(super) fn env_mut(&mut self) -> Option<&mut Env> {
+        Rc::get_mut(&mut self.env)
+    }
+
     fn method(&self, k: usize) -> TermRef<'a> {
         match &self.source {
             ElimSource::Node(node) => node.sub(Step::ElimMethod(k as u32)),
@@ -307,44 +339,6 @@ impl<'a> ElimCx<'a> {
     }
 }
 
-/// One recursive-position value an ι-reduct still has to supply.
-enum IhJob {
-    /// The method never reads it (RTP1 dead-IH skip): supply `Unknown`.
-    Dead,
-    Lift(Rc<RecursiveShape>, EvalVal, Option<AllSupportSort>),
-}
-
-/// The rest of an ι-reduct's application spine.
-struct Spine<'a> {
-    cx: ElimCx<'a>,
-    args: Fields,
-    next: usize,
-    /// Pending recursive positions, last one first.
-    ihs: Vec<IhJob>,
-}
-
-impl Spine<'_> {
-    fn is_done(&self) -> bool {
-        self.next >= self.args.len() && self.ihs.is_empty()
-    }
-}
-
-/// One step of a `Former` lift, in the recursive evaluator's order.
-enum FormerOp {
-    Begin(GlobalId, Vec<EvalVal>),
-    Lift(Rc<RecursiveShape>, EvalVal),
-    End,
-    Abort,
-}
-
-struct FormerLift<'a> {
-    cx: ElimCx<'a>,
-    sort: AllSupportSort,
-    ops: std::vec::IntoIter<FormerOp>,
-    current: Option<(GlobalId, Vec<EvalVal>)>,
-    components: Vec<EvalVal>,
-}
-
 /// The machine's control: what to do next.
 pub(super) enum Ctl<'a> {
     Eval(Rc<Env>, TermRef<'a>),
@@ -360,6 +354,8 @@ pub(super) enum Ctl<'a> {
         EvalVal,
         Option<AllSupportSort>,
     ),
+    /// Read a recursive result, or the part of it at this path.
+    Read(Deferred, Vec<Projection>),
     Return(EvalVal),
 }
 
@@ -415,10 +411,13 @@ enum Kont<'a> {
     /// Discard the value and return this one.
     Replace(EvalVal),
     QuotClass,
-    /// The value is the method applied so far.
-    Spine(Box<Spine<'a>>),
-    /// The value is the next recursive-position value for this method.
-    SpineIh(EvalVal, Box<Spine<'a>>),
+    /// The value is the method applied so far. With it, what it still has to
+    /// be applied to, last one first.
+    Spine(Vec<EvalVal>),
+    /// The value is this recursive result's.
+    Settle(Deferred),
+    /// The value is the first half of a pair of results; read the second.
+    ReadSecond(Deferred),
     /// The value is the first Sigma component's lift.
     LiftSigma(
         Box<(
@@ -430,7 +429,6 @@ enum Kont<'a> {
     ),
     /// The value is both Sigma components' second lift; pair it with this.
     LiftSigmaPair(EvalVal),
-    LiftFormer(Box<FormerLift<'a>>),
 }
 
 /// Run `ctl` to a value inside the current erasure scope.
@@ -449,8 +447,9 @@ pub(super) fn run<'a>(mut ctl: Ctl<'a>, globals: &GlobalEnv, store: &mut EvalSto
             Ctl::Apply(fun, arg) => apply_step(fun, arg, &mut stack, globals, store),
             Ctl::Elim(cx, scrut) => elim_step(cx, scrut, &mut stack, globals, store),
             Ctl::Lift(cx, shape, value, sort) => {
-                lift_step(cx, &shape, value, sort, &mut stack, globals, store)
+                lift_step(cx, shape, value, sort, &mut stack, globals, store)
             }
+            Ctl::Read(result, path) => read_step(result, &path, &mut stack, store),
         };
     }
 }
@@ -506,6 +505,55 @@ fn owned_cx<'a>(
     }
 }
 
+/// Read `result`, or the part of it at `path`. A path goes down through pairs of
+/// results first, so it evaluates only what it leads to.
+fn read_step<'a>(
+    result: Deferred,
+    path: &[Projection],
+    stack: &mut Vec<Kont<'a>>,
+    store: &EvalStore,
+) -> Ctl<'a> {
+    let (result, path) = result.at(path);
+    let pending = result.pending(store.in_type);
+    if let Pending::Answered(answer) = pending {
+        return Ctl::Return(project_value(answer, path));
+    }
+    if !path.is_empty() {
+        stack.push(Kont::Project(path.to_vec()));
+    }
+    stack.push(Kont::Settle(result));
+    match pending {
+        Pending::Answered(_) => unreachable!("answered above"),
+        Pending::Halves(first, second) => {
+            stack.push(Kont::ReadSecond(second));
+            Ctl::Read(first, Vec::new())
+        }
+        Pending::Lift(Lift {
+            cx,
+            shape,
+            value,
+            sort,
+        }) => Ctl::Lift(cx, shape, value, sort),
+    }
+}
+
+/// Whether `term` is a recursive result's variable, or a projection of one.
+fn names_result(env: &Env, mut term: &Term) -> bool {
+    while let Term::Ascript(inner, _) | Term::Proj1(inner) | Term::Proj2(inner) = term {
+        term = inner;
+    }
+    matches!(term, Term::Var(i) if matches!(env_lookup(env, *i), EvalVal::Deferred(_)))
+}
+
+/// Read each of `results`, then go on with `next`.
+fn read_first<'a>(results: Vec<Deferred>, mut next: Ctl<'a>, stack: &mut Vec<Kont<'a>>) -> Ctl<'a> {
+    for result in results.into_iter().rev() {
+        stack.push(Kont::Then(Box::new(next)));
+        next = Ctl::Read(result, Vec::new());
+    }
+    next
+}
+
 fn extend(env: &Rc<Env>, value: EvalVal) -> Rc<Env> {
     Rc::new(env_extend(env, value))
 }
@@ -522,7 +570,10 @@ fn eval_step<'a>(
     store.count_entry(term);
     let value = match term {
         // --- Var: environment lookup ---
-        Term::Var(i) => env_lookup(&env, *i),
+        Term::Var(i) => match env_lookup(&env, *i) {
+            EvalVal::Deferred(result) => return Ctl::Read(result, Vec::new()),
+            value => value,
+        },
 
         // --- Type universe and Ω ---
         Term::Type(l) => EvalVal::TypeUniverse(l.clone()),
@@ -547,19 +598,31 @@ fn eval_step<'a>(
         // --- Application: CBV — force operator then argument ---
         Term::App(f, _) => {
             if let Some(path) = projection_accessor_path(f, globals, store) {
-                return Ctl::Project(env, tref.sub(Step::AppArg), path);
+                let arg = tref.sub(Step::AppArg);
+                if names_result(&env, arg.get()) {
+                    // Only a projection of the variable reads one part of a pair of
+                    // results. An argument is evaluated whole.
+                    stack.push(Kont::Project(path));
+                    return Ctl::Eval(env, arg);
+                }
+                return Ctl::Project(env, arg, path);
             }
             stack.push(Kont::AppArg(env.clone(), tref.sub(Step::AppArg)));
             return Ctl::Eval(env, tref.sub(Step::AppFun));
         }
 
         // --- Pi / Sigma type formers ---
-        Term::Pi(..) => {
-            stack.push(Kont::PiCod(env.clone(), tref.clone()));
-            return Ctl::Eval(env, tref.sub(Step::BinderDom));
-        }
-        Term::Sigma(..) => {
-            stack.push(Kont::SigmaCod(env.clone(), tref.clone()));
+        // The value holds the codomain's variables, and is compared by them.
+        Term::Pi(_, cod) | Term::Sigma(_, cod) => {
+            let waiting = unanswered(&env, store.in_type, |index| term_var_free(cod, index + 1));
+            if !waiting.is_empty() {
+                return read_first(waiting, Ctl::Eval(env, tref.clone()), stack);
+            }
+            let held = with_answers(env.clone(), store.in_type);
+            stack.push(match term {
+                Term::Pi(..) => Kont::PiCod(held, tref.clone()),
+                _ => Kont::SigmaCod(held, tref.clone()),
+            });
             return Ctl::Eval(env, tref.sub(Step::BinderDom));
         }
 
@@ -775,6 +838,10 @@ fn project_step<'a>(
                 Ctl::Eval(env, tref)
             }
         }
+        Term::Var(i) => match env_lookup(&env, *i) {
+            EvalVal::Deferred(result) => Ctl::Read(result, path),
+            value => Ctl::Return(project_value(value, &path)),
+        },
         _ => {
             stack.push(Kont::Project(path));
             Ctl::Eval(env, tref)
@@ -1150,12 +1217,11 @@ fn new_arm(
     // recursive position an IH, whether or not the arm reads it, and a plain
     // self-recursive `view` compiles its own recursion as an ordinary
     // `Term::Const` δ-unfold, so an IH is very often unread. A static check on
-    // the UNEVALUATED method skips the recursive walk for one (dead-code
-    // elimination, not laziness or memoisation). `ih_region` is the IH binders of
-    // a method that binds its whole telescope; a shorter method has none there,
-    // and `ih_support_sort` then finds no sort.
+    // the UNEVALUATED method finds those, and they get no deferred value.
+    // `ih_region` is the IH binders of a method that binds its whole telescope;
+    // a shorter method has none there, and `ih_support_sort` then finds no sort.
     let ih_region = peel_lams(method, fields);
-    let mut results: Vec<ArmResult> = shapes
+    let results: Vec<ArmResult> = shapes
         .into_iter()
         .enumerate()
         .map(|(j, shape)| {
@@ -1170,16 +1236,11 @@ fn new_arm(
             }
         })
         .collect();
-    let unread = results
-        .iter()
-        .take_while(|result| matches!(result, ArmResult::Unread))
-        .count();
     let (mut under, mut bound) = (method, 0);
-    while let (Term::Lam(_, body), true) = (under, bound < fields + unread) {
+    while let (Term::Lam(_, body), true) = (under, bound < fields + results.len()) {
         under = body;
         bound += 1;
     }
-    results.drain(..bound.saturating_sub(fields));
     Arm {
         bound,
         body: (bound > 0).then(|| store.share_code(under).0),
@@ -1192,9 +1253,10 @@ fn new_arm(
 /// Only the constructor-selected method `methods[k]` is evaluated (branch
 /// laziness). It is applied to the constructor-specific arguments, then to
 /// one value per recursive position, matching `iota_reduct` in `ken-kernel`.
-/// Where the method begins with functions, they take those arguments in one step.
+/// That value is evaluated where the method reads it. Where the method begins
+/// with functions, they take those arguments in one step.
 fn elim_step<'a>(
-    cx: ElimCx<'a>,
+    mut cx: ElimCx<'a>,
     scrut: EvalVal,
     stack: &mut Vec<Kont<'a>>,
     globals: &GlobalEnv,
@@ -1205,7 +1267,7 @@ fn elim_step<'a>(
         EvalVal::Neutral => Ctl::Return(EvalVal::Neutral),
         _ => {
             let Some((ctor_id, view)) = ctor_view(&scrut, store.checked_nat_ids()) else {
-                return Ctl::Return(stuck_match(&cx, scrut, store));
+                return stuck_match(cx, scrut, stack, store);
             };
             let args = match view {
                 Cow::Owned(args) => Fields::new(args),
@@ -1227,38 +1289,35 @@ fn elim_step<'a>(
             let Some(arm) = arm_of(&method, ind, ctor_decl, cx.fam, globals, store) else {
                 return Ctl::Return(EvalVal::Neutral);
             };
-            let ihs = arm.results.iter().rev().map(|result| match result {
-                ArmResult::Unread => IhJob::Dead,
+            let lifts = |result: &ArmResult| matches!(result, ArmResult::Lift { .. });
+            if arm.results.iter().any(lifts) {
+                cx = cx.held();
+            }
+            let results = arm.results.iter().map(|result| match result {
+                ArmResult::Unread => EvalVal::Unknown,
                 ArmResult::Lift {
                     position,
                     shape,
                     sort,
-                } => IhJob::Lift(shape.clone(), args[m + position].clone(), *sort),
+                } => deferred(&cx, shape.clone(), args[m + position].clone(), *sort),
             });
-            let ihs = ihs.collect();
+            let mut given = args[m..].iter().cloned().chain(results);
             // Evaluate ONLY the selected method (the others are never touched).
-            let next = m + arm.bound.min(fields);
             let entered = match &arm.body {
                 None => Ctl::Eval(cx.env.clone(), method),
                 Some(body) => {
                     #[cfg(test)]
                     store.count_entry(method.get());
-                    let bound = cx.env.len() + arm.bound;
-                    let mut env = Env::with_capacity(bound);
+                    let mut env = Env::with_capacity(cx.env.len() + arm.bound);
                     env.extend_from_slice(&cx.env);
-                    env.extend_from_slice(&args[m..next]);
-                    env.resize(bound, EvalVal::Unknown);
+                    env.extend(given.by_ref().take(arm.bound));
                     Ctl::Eval(Rc::new(env), TermRef::owned(body.clone()))
                 }
             };
-            let spine = Spine {
-                cx,
-                args,
-                next,
-                ihs,
-            };
-            if !spine.is_done() {
-                stack.push(Kont::Spine(Box::new(spine)));
+            let mut rest: Vec<EvalVal> = given.collect();
+            if !rest.is_empty() {
+                rest.reverse();
+                stack.push(Kont::Spine(rest));
             }
             entered
         }
@@ -1266,25 +1325,50 @@ fn elim_step<'a>(
 }
 
 /// A match on `scrut`, which is no constructor.
-fn stuck_match(cx: &ElimCx<'_>, scrut: EvalVal, store: &mut EvalStore) -> EvalVal {
+fn stuck_match<'a>(
+    cx: ElimCx<'a>,
+    scrut: EvalVal,
+    stack: &mut Vec<Kont<'a>>,
+    store: &mut EvalStore,
+) -> Ctl<'a> {
     if !store.in_type {
-        return EvalVal::Neutral;
+        return Ctl::Return(EvalVal::Neutral);
     }
     let (_, _, _, methods) = cx.parts();
+    let mentions = |index| methods.iter().any(|method| term_var_free(method, index));
+    let waiting = unanswered(&cx.env, true, mentions);
+    if !waiting.is_empty() {
+        return read_first(waiting, Ctl::Elim(cx, scrut), stack);
+    }
     let mut parts = vec![scrut];
     for (index, captured) in cx.env.iter().rev().enumerate() {
-        if methods.iter().any(|method| term_var_free(method, index)) {
-            parts.push(captured.clone());
+        if mentions(index) {
+            parts.push(answered(captured, true));
         }
     }
-    EvalVal::StuckMatch {
+    Ctl::Return(EvalVal::StuckMatch {
         fam: cx.fam,
         methods: methods
             .iter()
             .map(|method| store.share_code(method).0)
             .collect(),
         parts: Fields::new(parts),
-    }
+    })
+}
+
+/// The value that stands for a recursive result until it is read.
+fn deferred(
+    cx: &ElimCx<'_>,
+    shape: Rc<RecursiveShape>,
+    value: EvalVal,
+    sort: Option<AllSupportSort>,
+) -> EvalVal {
+    EvalVal::Deferred(Deferred::new(Lift {
+        cx: cx.clone().held(),
+        shape,
+        value,
+        sort,
+    }))
 }
 
 /// The support sort of the `j`-th IH (0 = outermost) of a checked method,
@@ -1322,48 +1406,40 @@ fn ih_support_sort(
     }
 }
 
-/// Apply the next spine entry to `method`. The last application is a tail
-/// position.
-fn spine_step<'a>(
-    mut spine: Box<Spine<'a>>,
-    method: EvalVal,
-    stack: &mut Vec<Kont<'a>>,
-) -> Ctl<'a> {
-    if spine.next < spine.args.len() {
-        let arg = spine.args[spine.next].clone();
-        spine.next += 1;
-        if !spine.is_done() {
-            stack.push(Kont::Spine(spine));
-        }
-        return Ctl::Apply(method, arg);
+/// Apply `method` to the next of `rest`. The last application is a tail position.
+fn spine_step<'a>(mut rest: Vec<EvalVal>, method: EvalVal, stack: &mut Vec<Kont<'a>>) -> Ctl<'a> {
+    let Some(arg) = rest.pop() else {
+        return Ctl::Return(method);
+    };
+    if !rest.is_empty() {
+        stack.push(Kont::Spine(rest));
     }
-    match spine.ihs.pop() {
-        Some(IhJob::Dead) => {
-            if !spine.is_done() {
-                stack.push(Kont::Spine(spine));
-            }
-            Ctl::Apply(method, EvalVal::Unknown)
+    match (method, arg) {
+        // Only a function has a variable for it. All else gets the answer.
+        (method, EvalVal::Deferred(result)) if !matches!(method, EvalVal::Closure { .. }) => {
+            stack.push(Kont::AppCall(method));
+            Ctl::Read(result, Vec::new())
         }
-        Some(IhJob::Lift(shape, value, sort)) => {
-            let cx = spine.cx.clone();
-            stack.push(Kont::SpineIh(method, spine));
-            Ctl::Lift(cx, shape, value, sort)
-        }
-        None => Ctl::Return(method),
+        (method, arg) => Ctl::Apply(method, arg),
     }
 }
 
 /// `lift_recursive_value`: the motive-level value for one recursive field.
 fn lift_step<'a>(
     cx: ElimCx<'a>,
-    shape: &RecursiveShape,
+    shape: Rc<RecursiveShape>,
     value: EvalVal,
     sort: Option<AllSupportSort>,
     stack: &mut Vec<Kont<'a>>,
     globals: &GlobalEnv,
     store: &mut EvalStore,
 ) -> Ctl<'a> {
-    match shape {
+    // A field of a container's evidence is a result itself.
+    if let EvalVal::Deferred(result) = value {
+        stack.push(Kont::Lift(cx, IhLift { shape, sort }));
+        return Ctl::Read(result, Vec::new());
+    }
+    match &*shape {
         RecursiveShape::Direct { .. } => {
             if let Some((id, _)) = ctor_view(&value, store.checked_nat_ids()) {
                 let Some((host, _)) = globals.constructor(id) else {
@@ -1386,15 +1462,15 @@ fn lift_step<'a>(
             Ctl::Return(cx.ih_closure(value, domains.len(), lift))
         }
         RecursiveShape::Sigma { domain, codomain } => {
-            let EvalVal::Pair { fst, snd } = value else {
+            let Some((first, second)) = pair_parts(&value) else {
                 return Ctl::Return(EvalVal::Neutral);
             };
             let first = domain
                 .as_ref()
-                .map(|shape| (Rc::new((**shape).clone()), (*fst).clone()));
+                .map(|shape| (Rc::new((**shape).clone()), first));
             let second = codomain
                 .as_ref()
-                .map(|shape| (Rc::new((**shape).clone()), (*snd).clone()));
+                .map(|shape| (Rc::new((**shape).clone()), second));
             match (first, second) {
                 (Some((s1, v1)), Some((s2, v2))) => {
                     stack.push(Kont::LiftSigma(Box::new((cx.clone(), sort, s2, v2))));
@@ -1422,12 +1498,12 @@ fn lift_step<'a>(
             if host.id != *former {
                 return Ctl::Return(EvalVal::Neutral);
             }
-            let ops = former_plan(
-                shape,
+            let evidence = evidence_of(
+                &cx.held(),
+                &shape,
                 *former,
                 level_args,
                 arguments,
-                cx.fam,
                 host,
                 ordinal,
                 &source_args,
@@ -1435,17 +1511,7 @@ fn lift_step<'a>(
                 globals,
                 store,
             );
-            former_step(
-                Box::new(FormerLift {
-                    cx,
-                    sort,
-                    ops: ops.into_iter(),
-                    current: None,
-                    components: Vec::new(),
-                }),
-                stack,
-                store,
-            )
+            Ctl::Return(evidence.unwrap_or(EvalVal::Neutral))
         }
     }
 }
@@ -1518,74 +1584,50 @@ fn guest_shape(
     Some(shape)
 }
 
-/// The `Former` lift's work, in the recursive evaluator's order. The first
-/// failed check becomes `Abort` at the point where it used to return.
+/// The evidence for one constructor of a container, for each parameter that
+/// holds children. It has a deferred result in place of each child, and the
+/// rest of the container's evidence is deferred too. `None` where a declaration
+/// is not as the kernel makes it.
 #[allow(clippy::too_many_arguments)]
-fn former_plan(
+fn evidence_of(
+    cx: &ElimCx<'_>,
     shape: &RecursiveShape,
     former: GlobalId,
     level_args: &[Level],
     arguments: &[ken_kernel::inductive::RecursiveFormerArgument],
-    guest: GlobalId,
     host: &ken_kernel::env::InductiveDecl,
     ordinal: usize,
     source_args: &[EvalVal],
     sort: AllSupportSort,
     globals: &GlobalEnv,
     store: &mut EvalStore,
-) -> Vec<FormerOp> {
-    let mut ops = Vec::new();
+) -> Option<EvalVal> {
     let constructor = &host.constructors[ordinal];
     let source_fields = &source_args[host.params.len().min(source_args.len())..];
     let mut whole: Option<Rc<RecursiveShape>> = None;
+    let mut components = Vec::new();
     for (parameter, argument) in arguments.iter().enumerate() {
         let Some(argument_shape) = argument.shape.as_deref() else {
             continue;
         };
-        let Some(support) = globals.all_support(former, parameter, sort) else {
-            ops.push(FormerOp::Abort);
-            return ops;
-        };
-        let Some(support_decl) = globals.inductive(support) else {
-            ops.push(FormerOp::Abort);
-            return ops;
-        };
-        let Some(support_ctor) = support_decl.constructors.get(ordinal) else {
-            ops.push(FormerOp::Abort);
-            return ops;
-        };
-        let Some(host_recursive) = stored_shapes(host, constructor, former, globals, store) else {
-            ops.push(FormerOp::Abort);
-            return ops;
-        };
-        let Ok(evidence_positions) = all_support_evidence_positions(globals, support, ordinal)
-        else {
-            ops.push(FormerOp::Abort);
-            return ops;
-        };
+        let support = globals.all_support(former, parameter, sort)?;
+        let support_decl = globals.inductive(support)?;
+        let support_ctor = support_decl.constructors.get(ordinal)?;
+        let host_recursive = stored_shapes(host, constructor, former, globals, store)?;
+        let positions = all_support_evidence_positions(globals, support, ordinal).ok()?;
         let mut support_args = vec![EvalVal::Neutral; support_decl.params.len()];
         support_args.extend(source_fields.iter().cloned());
-        ops.push(FormerOp::Begin(support_ctor.id, support_args));
         let mut argument_rc: Option<Rc<RecursiveShape>> = None;
-        for position in evidence_positions {
-            let Some(field) = source_fields.get(position) else {
-                ops.push(FormerOp::Abort);
-                return ops;
-            };
-            let evidence_shape = match host_recursive
+        for position in positions {
+            let field = source_fields.get(position)?;
+            let recursive = host_recursive
                 .iter()
-                .find(|recursive| recursive.position == position)
-            {
+                .find(|recursive| recursive.position == position);
+            let evidence_shape = match recursive {
                 Some(recursive) if matches!(&recursive.shape, RecursiveShape::Direct { .. }) => {
                     whole.get_or_insert_with(|| Rc::new(shape.clone())).clone()
                 }
-                Some(recursive) => match with_leaf(&recursive.shape, shape) {
-                    Some(evidence) => Rc::new(evidence),
-                    None => {
-                        ops.push(FormerOp::Abort);
-                        return ops;
-                    }
-                },
+                Some(recursive) => Rc::new(with_leaf(&recursive.shape, shape)?),
                 // The parameter itself, as in a plain list's cell.
                 None if constructor.args[position]
                     == Term::Var(position + host.params.len() - 1 - parameter) =>
@@ -1594,65 +1636,25 @@ fn former_plan(
                         .get_or_insert_with(|| Rc::new(argument_shape.clone()))
                         .clone()
                 }
-                None => match guest_shape(
+                None => Rc::new(guest_shape(
                     globals,
                     host,
                     constructor,
                     position,
                     level_args,
                     arguments,
-                    guest,
+                    cx.fam,
                     store,
-                ) {
-                    Some(evidence) => Rc::new(evidence),
-                    None => {
-                        ops.push(FormerOp::Abort);
-                        return ops;
-                    }
-                },
+                )?),
             };
-            ops.push(FormerOp::Lift(evidence_shape, field.clone()));
+            support_args.push(deferred(cx, evidence_shape, field.clone(), Some(sort)));
         }
-        ops.push(FormerOp::End);
+        components.push(make_ctor(support_ctor.id, support_args, store));
     }
-    ops
-}
-
-fn former_step<'a>(
-    mut state: Box<FormerLift<'a>>,
-    stack: &mut Vec<Kont<'a>>,
-    store: &mut EvalStore,
-) -> Ctl<'a> {
-    loop {
-        match state.ops.next() {
-            Some(FormerOp::Begin(ctor, base)) => state.current = Some((ctor, base)),
-            Some(FormerOp::Lift(shape, field)) => {
-                let cx = state.cx.clone();
-                let sort = Some(state.sort);
-                stack.push(Kont::LiftFormer(state));
-                return Ctl::Lift(cx, shape, field, sort);
-            }
-            Some(FormerOp::End) => {
-                let (ctor, args) = state.current.take().expect("a Former component is open");
-                let component = make_ctor(ctor, args, store);
-                state.components.push(component);
-            }
-            Some(FormerOp::Abort) => return Ctl::Return(EvalVal::Neutral),
-            None => {
-                let mut components = std::mem::take(&mut state.components);
-                let value = match components.len() {
-                    0 => EvalVal::Neutral,
-                    1 => components.pop().expect("one component"),
-                    _ => components
-                        .into_iter()
-                        .rev()
-                        .reduce(|tail, head| make_pair(head, tail, store))
-                        .expect("non-empty components"),
-                };
-                return Ctl::Return(value);
-            }
-        }
-    }
+    components
+        .into_iter()
+        .rev()
+        .reduce(|tail, head| make_pair(head, tail, store))
 }
 
 /// Deliver `value` to `kont`.
@@ -1785,10 +1787,23 @@ fn resume<'a>(
             stack.push(Kont::QuotMake(value));
             Ctl::Eval(env, relation)
         }
-        Kont::QuotMake(carrier) => Ctl::Return(EvalVal::QuotTy {
-            carrier: Rc::new(carrier),
-            relation: Rc::new(value),
-        }),
+        // As for a codomain: two relations are compared by their variables.
+        Kont::QuotMake(carrier) => {
+            let mut relation = value;
+            if let EvalVal::Closure { body, captured, .. } = &mut relation {
+                let mentions = |index| term_var_free(body, index + 1);
+                let waiting = unanswered(captured, store.in_type, mentions);
+                if !waiting.is_empty() {
+                    stack.push(Kont::QuotMake(carrier));
+                    return read_first(waiting, Ctl::Return(relation), stack);
+                }
+                *captured = with_answers(captured.clone(), store.in_type);
+            }
+            Ctl::Return(EvalVal::QuotTy {
+                carrier: Rc::new(carrier),
+                relation: Rc::new(relation),
+            })
+        }
         Kont::QuotElim(env, method) => {
             if matches!(value, EvalVal::Unknown) {
                 return Ctl::Return(EvalVal::Unknown);
@@ -1813,12 +1828,14 @@ fn resume<'a>(
             // real GlobalIds and PAIR_TYPE_ID (u32::MAX).
             Ctl::Return(make_ctor(GlobalId(QUOT_CLASS_TYPE_ID), vec![value], store))
         }
-        Kont::Spine(spine) => spine_step(spine, value, stack),
-        Kont::SpineIh(method, spine) => {
-            if !spine.is_done() {
-                stack.push(Kont::Spine(spine));
-            }
-            Ctl::Apply(method, value)
+        Kont::Spine(rest) => spine_step(rest, value, stack),
+        Kont::Settle(result) => {
+            result.settle(value.clone(), store.in_type);
+            Ctl::Return(value)
+        }
+        Kont::ReadSecond(second) => {
+            stack.push(Kont::LiftSigmaPair(value));
+            Ctl::Read(second, Vec::new())
         }
         Kont::LiftSigma(pending) => {
             let (cx, sort, shape, second) = *pending;
@@ -1826,14 +1843,5 @@ fn resume<'a>(
             Ctl::Lift(cx, shape, second, sort)
         }
         Kont::LiftSigmaPair(first) => Ctl::Return(make_pair(first, value, store)),
-        Kont::LiftFormer(mut state) => {
-            state
-                .current
-                .as_mut()
-                .expect("a Former component is open")
-                .1
-                .push(value);
-            former_step(state, stack, store)
-        }
     }
 }

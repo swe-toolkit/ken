@@ -1423,10 +1423,10 @@ fn sum (t : T) : (x : Int) × Equal Int x x =
     }
 
     /// Each leaf divides 60 by its number, and only the first child's result is read. The
-    /// number of the other child is -1, 0 and 1. A pair that is written out still computes
-    /// both, so the zero stops the program in both lanes.
+    /// number of the other child is -1, 0 and 1. A projection reads one child's result
+    /// (`42 §3.3`), so the zero is not seen, also in a pair that the source writes out.
     #[test]
-    fn a_fault_in_the_other_child_of_a_written_out_pair_stops_both_lanes() {
+    fn a_fault_in_the_other_child_of_a_written_out_pair_is_not_seen() {
         let fold = format!(
             r#"data T = Leaf Int | Node (List ((x : T) × T))
 {ONE_LEAF}
@@ -1434,27 +1434,7 @@ fn sum (t : T) : Int =
   match t {{ Leaf k ↦ div_int 60 k; Node c ↦ match c {{ Nil ↦ 0; Cons p _ ↦ (recursive result for p).1 }} }}"#
         );
         let answer = "sum (Node (Cons ((x : T) × T) (one_leaf n, Leaf (sub_int (int_of n) 1)) (Nil ((x : T) × T))))";
-        let directory = program(&fold, answer);
-        let built = native_build(directory.path());
-        assert!(built.status.success(), "{built:?}");
-        let native = || Command::new(directory.path().join("native/ken-starter"));
-        let lanes: [(&str, &dyn Fn() -> Command); 2] = [
-            ("ken run", &|| interpreter(directory.path())),
-            ("native", &native),
-        ];
-        for (lane, command) in lanes {
-            for (count, exit) in [(0, 10), (2, 8)] {
-                let ended = command().args(vec!["x"; count]).output().unwrap();
-                assert_eq!(
-                    ended.status.code(),
-                    Some(exit),
-                    "{lane}, {count}: {ended:?}"
-                );
-            }
-            let stopped = command().arg("x").output().unwrap();
-            assert!(!stopped.status.success(), "{lane}: {stopped:?}");
-            assert!(!stopped.stderr.is_empty(), "{lane}: {stopped:?}");
-        }
+        assert_exits(&fold, answer, &[10, 8, 8]);
     }
 
     /// Two children, of which one divides 12 by the number in its leaf, and that number is 2,
@@ -3153,12 +3133,13 @@ fn first (t : T) : Int = match t { Leaf k ↦ (match leq_int k 1 { True ↦ 0; F
         stops_at_two(plain, &answer);
     }
 
-    /// The fault stands in what the fold does with the leaf.
+    /// The fault stands in what the fold does with the leaf, whose result no arm reads
+    /// (`42 §3.3`). It would divide by zero for two arguments.
     #[test]
-    fn a_fault_in_the_arm_for_the_leaf_stops_both_lanes() {
+    fn a_fault_in_the_result_of_a_leaf_that_is_not_read_is_not_seen() {
         let fold = first("3").replace("leq_int k 1", "leq_int (div_int 6 (sub_int k 4)) 1");
         let answer = format!("first {}", one_leaf("add_int (int_of n) 2"));
-        stops_at_two(&format!("{TREE}{fold}"), &answer);
+        ends(&fold, &answer, [1, 3, 3, 3]);
     }
 
     // Transition sentinel: native code that reads the result of a child inside the match on

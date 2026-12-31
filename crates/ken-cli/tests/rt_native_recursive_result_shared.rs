@@ -11,9 +11,11 @@
 //! **MEASURED:** the exit status of both lanes. A native program may use [`SECONDS`] of
 //! processor time and the nodes of `PROFILE`; one that doubles its work at 30 levels needs
 //! about a thousand million calls. **CLAIMED:** a result that one run can read more than
-//! once is computed once, at the start of the arm. **THE GAP:** three kinds still run once
-//! per use: a child of a pair that holds two children, a container that is matched twice,
-//! and a pair that is answered for a child in a pair.
+//! once is computed once: at the start of the arm, or, if it can fault, where every run
+//! reads it. **THE GAP:** four kinds still run once per use: a child of a pair that holds
+//! two children, a container that is matched twice, a pair that is answered for a child in
+//! a pair, and a result that can fault and is read twice under a call, but not in every
+//! run.
 #![cfg(target_os = "linux")]
 
 use std::os::unix::process::CommandExt;
@@ -316,10 +318,11 @@ fn answer (n : Int) : Int = total (chain five n)"
     }
 }
 
-/// By `42 §3.3` a use in one arm counts as read, so the result is computed although the
-/// run takes the other arm. The leaf divides by its number less three.
+/// By `42 §3.3` a result is evaluated where it is read, so one that only the other arm
+/// reads twice is not computed, and neither is its fault seen. The leaf divides by its
+/// number less three.
 #[test]
-fn a_result_that_only_an_arm_not_taken_reads_twice_ends_with_its_fault() {
+fn a_result_that_only_an_arm_not_taken_reads_twice_is_not_computed() {
     let fold = |arm: &str| {
         format!(
             "{ROSE}
@@ -334,18 +337,20 @@ fn answer (n : Int) : Int = total (deep five n (Node (sub_int n (3 : Int)) (Nil 
     let not_taken = format!("match leq_int x (100 : Int) {{ True ↦ x; False ↦ {twice} }}");
     // The second program binds the result itself, and the leaf can fault.
     let bound = "let r : Int = recursive result for k in add_int r r";
-    for (name, arm, expected) in [
-        ("in an arm that is not taken", &not_taken[..], 4),
-        ("where it is read", twice, 184),
-        ("through a let", bound, 184),
+    // The interpreter ends a fault with 101, and a native program with 1.
+    let fault = [Some(101), Some(1)];
+    for (name, arm, expected, by_zero) in [
+        (
+            "in an arm that is not taken",
+            &not_taken[..],
+            4,
+            [Some(3); 2],
+        ),
+        ("where it is read", twice, 184, fault),
+        ("through a let", bound, 184, fault),
     ] {
         let built = Built::new(&format!("{HEAD}{}\n{MAIN}", fold(arm)));
         assert_eq!(built.ends(&["abcd"]), [Some(expected); 2], "{name}");
-        // The interpreter ends a fault with 101, and a native program with 1.
-        assert_eq!(
-            built.ends(&["abc"]),
-            [Some(101), Some(1)],
-            "{name}: a division by zero"
-        );
+        assert_eq!(built.ends(&["abc"]), by_zero, "{name}: a division by zero");
     }
 }

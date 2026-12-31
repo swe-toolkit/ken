@@ -8686,10 +8686,10 @@ fn check_match_with_lift_with_predicates(
 /// reads the generated evidence.
 ///
 /// The arms are checked against the `All` evidence, because only their checked
-/// bodies show whether one uses a recursive result. When none does, eliminating
-/// the evidence would still name the recursive result of the whole field, and
-/// so ask for it (`42 §3.3`). `methods` are the arms' methods over the support
-/// constructors: the source fields first, then only generated binders.
+/// bodies show whether one uses a recursive result. When none does, matching on
+/// the evidence would evaluate no child's result either (`42 §3.3`), but it would
+/// name evidence that nothing reads. `methods` are the arms' methods over the
+/// support constructors: the source fields first, then only generated binders.
 #[allow(clippy::too_many_arguments)]
 fn host_elim_for_unread_evidence(
     cx: &mut ElabCtx,
