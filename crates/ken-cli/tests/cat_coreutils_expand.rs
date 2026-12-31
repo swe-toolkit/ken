@@ -303,10 +303,13 @@ fn a_missing_name_is_quoted_as_gnu_quotes_it() {
     }
 }
 
-/// AC-2. Promise class: normative compatibility vector; head's scheme. A
-/// failed write to stdout exits 3.
+/// Promise class: normative compatibility vector; GNU's message and exit code.
 #[test]
-fn a_failed_write_exits_3() {
+fn a_failed_write_matches_gnu() {
     let ran = run_in(&[("f", b"a\tb\n")], |_| {}, &["f"], true);
-    assert_eq!(ran.code, 3, "{:?}", String::from_utf8_lossy(&ran.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stderr),
+        "expand: write error: No space left on device\n"
+    );
+    assert_eq!(ran.code, 1);
 }

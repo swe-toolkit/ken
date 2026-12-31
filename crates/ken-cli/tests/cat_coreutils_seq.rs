@@ -237,9 +237,13 @@ fn invalid_invocations_exit_2_with_usage() {
     }
 }
 
+/// Promise class: normative compatibility vector; GNU's message and exit code.
 #[test]
-fn a_failed_write_exits_3() {
+fn a_failed_write_matches_gnu() {
     let ran = run(&["3"], true);
-    assert_eq!(ran.code, 3);
-    assert_eq!(ran.stderr, b"cannot write output\n");
+    assert_eq!(ran.code, 1);
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stderr),
+        "seq: write error: No space left on device\n"
+    );
 }

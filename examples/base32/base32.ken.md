@@ -48,6 +48,8 @@ import Capability.Console.Text (write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
+import Capability.Process.Report (Report, finish, no_report, put_text, stop)
+
 import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
 
 import Capability.System.IO
@@ -70,14 +72,14 @@ proc main
       match input {
         MkProcessInput argv _ _ ↦
           match invocation (Encode default_columns) (None Bytes) argv {
-            Usage ↦ complain (t "usage: base32 [-d] [-w COLS] FILE") (ExitCode.Failure 2);
+            Usage ↦ usage;
             Run mode path ↦
               host_bind
                 APartial
                 Outcome
                 ExitCode
                 (read_file cap path)
-                (λoutcome. finish mode path outcome)
+                (λoutcome. answer mode path outcome)
           }
       }
   }
@@ -334,58 +336,46 @@ is the C library's text for the error the host gave. NAME is quoted by
 `Data.Text.ShellEscape.shell_escape_bytes`, as GNU quotes a name in its
 messages: bare when it needs no quotes, so `nope` stays `nope` and `nope:x`
 becomes `'nope:x'`. A failed write to stdout prints
-`base32: write error: REASON`.
+`base32: write error: REASON`. `Capability.Process.Report` writes the output and the
+messages, and gives the exit code.
 
 ```ken
 -- The file is closed before anything is written.
-proc finish
+proc answer
       (mode : Mode) (path : Bytes) (outcome : Outcome)
     : HostIO APartial ExitCode
     visits [Console] =
   match outcome {
     Unopenable why ↦
-      complain
-        (bytes_concat
-          (t "base32: ")
-          (bytes_concat (shell_escape_bytes path) (bytes_concat (t ": ") why)))
-        (ExitCode.Failure 1);
-    ReadFailed why ↦
-      complain (bytes_concat (t "base32: read error: ") why) (ExitCode.Failure 1);
+      stop APartial b"base32" (bytes_concat (shell_escape_bytes path) (bytes_concat b": " why));
+    ReadFailed why ↦ stop APartial b"base32" (bytes_concat b"read error: " why);
     Read contents ↦
       match mode {
         Encode width ↦ emit (list_to_bytes (encoded width contents));
         Decode ↦
           match decoded contents {
-            None ↦ complain (t "base32: invalid input") (ExitCode.Failure 1);
+            None ↦ stop APartial b"base32" b"invalid input";
             Some payload ↦ emit (list_to_bytes payload)
           }
       }
   }
 
--- Writes `output` to stdout and exits 0. A failed write prints
--- `base32: write error: REASON` and exits 3.
+-- Writes `output` to stdout and ends the run. Empty output is not written, so
+-- it cannot fail.
 proc emit (output : Bytes) : HostIO APartial ExitCode visits [Console] =
-  match eq_int (bytes_length output) (0 : Int) {
-    True ↦ host_pure APartial ExitCode ExitCode.Success;
-    False ↦
+  match output {
+    b"" ↦ host_pure APartial ExitCode ExitCode.Success;
+    _ ↦
       host_bind
         APartial
-        (Result IOError Unit)
+        Report
         ExitCode
-        (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout output))
-        (λwritten.
-          match written {
-            Err cause ↦
-              complain
-                (bytes_concat (t "base32: write error: ") (io_error_text cause))
-                (ExitCode.Failure 3);
-            Ok _ ↦ host_pure APartial ExitCode ExitCode.Success
-          })
+        (put_text APartial output no_report)
+        (finish APartial b"base32")
   }
 
--- Writes one line to stderr and exits with `code`, or with 3 if that write
--- fails.
-proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode visits [Console] =
+-- Writes the usage line to stderr and exits with 2.
+proc usage : HostIO APartial ExitCode visits [Console] =
   host_bind
     APartial
     (Result IOError Unit)
@@ -393,15 +383,8 @@ proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode vis
     (host_console
       APartial
       (Result IOError Unit)
-      (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
-    (λwritten.
-      host_pure
-        APartial
-        ExitCode
-        (match written {
-          Err _ ↦ ExitCode.Failure 3;
-          Ok _ ↦ code
-        }))
+      (write ConsoleStream.Stderr b"usage: base32 [-d] [-w COLS] FILE\n"))
+    (λ_. host_pure APartial ExitCode (ExitCode.Failure 2))
 
 -- A host error carries its IOError, on open, read or release; every other
 -- resource failure is the tool's own and has no errno.
@@ -423,11 +406,10 @@ fn t (text : String) : Bytes = bytes_encode text
 - **0:** The output was written.
 - **1:** The file could not be opened or read, and stderr says so; or `-d`
   found invalid input, and stderr is `base32: invalid input`. Nothing is
-  written to stdout in either case.
+  written to stdout in either case. Or the output could not be written, and
+  stderr is `base32: write error: REASON`.
 - **2:** Invalid invocation, and stderr is the usage line
   `usage: base32 [-d] [-w COLS] FILE`.
-- **3:** A console write failed. For stdout, stderr is
-  `base32: write error: REASON`.
 
 ## Divergences from GNU base32
 
@@ -461,8 +443,8 @@ failed release. Those bullets say so.
   accepts only decimal digits, exits 2 with its usage line for the others,
   and saturates a large COLS, so `-w 9223372036854775808` prints one line
   ended by LF.
-- **Write errors.** A failed write exits 3, head's code for it, where GNU
-  exits 1. The message is the same.
+- **A pipe whose reader has gone** gives `base32: write error: Broken pipe` and
+  exit 1. GNU is ended by SIGPIPE and says nothing.
 - **Reasons without an errno.** A resource failure with no errno prints
   `Unrecognized error`; that path needs a host failure and was not measured
   against GNU.

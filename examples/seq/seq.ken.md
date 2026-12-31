@@ -48,6 +48,8 @@ import Capability.Parsing.Numeric
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
+import Capability.Process.Report (Report, finish, no_report, put_text, report_write, stop)
+
 import Core.Classes.LawfulClasses (bool_and, intToChar)
 
 import Data.Collections.List (length)
@@ -75,8 +77,17 @@ proc main
       }
   }
 
+-- Writes the usage line to stderr and exits with 2.
 proc usage : HostIO APartial ExitCode visits [Console] =
-  complain (t "usage: seq [-s SEP] [-w] [FIRST [INCREMENT]] LAST") (ExitCode.Failure 2)
+  host_bind
+    APartial
+    (Result IOError Unit)
+    ExitCode
+    (host_console
+      APartial
+      (Result IOError Unit)
+      (write ConsoleStream.Stderr b"usage: seq [-s SEP] [-w] [FIRST [INCREMENT]] LAST\n"))
+    (λ_. host_pure APartial ExitCode (ExitCode.Failure 2))
 ```
 
 ## Options
@@ -312,7 +323,7 @@ data Plan = MkPlan Bytes Nat Int Int
 
 -- Where the run is: the next value and whether a value was printed yet,
 -- past LAST with that flag, or stopped by a failed write.
-data Cursor = Going Int Bool | Ended Bool | Broken
+data Cursor = Going Int Bool | Ended Bool | Broken IOError
 
 -- Every printed value lies between FIRST and LAST. With L the width of the
 -- wider operand text, there are at most 2 * 10^L + 1 values, so a block of
@@ -324,11 +335,10 @@ proc seq_run (options : Options) (found : Bounds) : HostIO APartial ExitCode vis
         True ↦
           match step {
             MkNumber _ text _ ↦
-              complain
-                (bytes_concat
-                  (t "seq: invalid Zero increment value: '")
-                  (bytes_concat text (t "'")))
-                (ExitCode.Failure 1)
+              stop
+                APartial
+                b"seq"
+                (bytes_concat b"invalid Zero increment value: '" (bytes_concat text b"'"))
           };
         False ↦
           match options {
@@ -368,7 +378,7 @@ proc block
     visits [Console] =
   match cursor {
     Ended _ ↦ host_pure APartial Cursor cursor;
-    Broken ↦ host_pure APartial Cursor cursor;
+    Broken _ ↦ host_pure APartial Cursor cursor;
     Going _ _ ↦
       match depth {
         Zero ↦ flush (steps p hundred (MkBatch (t "") cursor));
@@ -399,7 +409,7 @@ proc flush (batch : Batch) : HostIO APartial Cursor visits [Console] =
     MkBatch output cursor ↦
       host_bind
         APartial
-        Bool
+        (Result IOError Unit)
         Cursor
         (put output)
         (λwritten.
@@ -407,8 +417,8 @@ proc flush (batch : Batch) : HostIO APartial Cursor visits [Console] =
             APartial
             Cursor
             (match written {
-              True ↦ cursor;
-              False ↦ Broken
+              Ok _ ↦ cursor;
+              Err cause ↦ Broken cause
             }))
   }
 
@@ -425,7 +435,7 @@ fn advance (p : Plan) (batch : Batch) : Batch =
     MkBatch output cursor ↦
       match cursor {
         Ended _ ↦ batch;
-        Broken ↦ batch;
+        Broken _ ↦ batch;
         Going value printed ↦
           match p {
             MkPlan sep width step last ↦
@@ -501,11 +511,11 @@ fn zeros (n : Nat) : List UInt8 =
 
 - **0:** The sequence was printed.
 - **1:** INCREMENT is zero. Stderr is `seq: invalid Zero increment value:`
-  and the operand as given in quotes, the first line GNU prints.
+  and the operand as given in quotes, the first line GNU prints. Or a write to
+  stdout failed, and stderr is `seq: write error: REASON`. The run ends there.
 - **2:** Invalid invocation: no LAST, more than three operands, an operand
   that is not an integer, an unsupported option, or `-s` with no SEP.
   Stderr is the usage line.
-- **3:** A write to stdout failed.
 
 A cursor still going after the outermost block would mean the bound above
 was wrong; the run then stops with exit 1 rather than print a partial
@@ -515,67 +525,27 @@ sequence as complete.
 -- One LF ends the output when a value was printed.
 proc seq_end (end : Cursor) : HostIO APartial ExitCode visits [Console] =
   match end {
-    Broken ↦ complain (t "cannot write output") (ExitCode.Failure 3);
-    Going _ _ ↦ complain (t "sequence exceeds the block bound") (ExitCode.Failure 1);
+    Broken cause ↦ finish APartial b"seq" (report_write (Err IOError Unit cause) no_report);
+    Going _ _ ↦ stop APartial b"seq" b"sequence exceeds the block bound";
     Ended printed ↦
       match printed {
         False ↦ host_pure APartial ExitCode ExitCode.Success;
         True ↦
           host_bind
             APartial
-            Bool
+            Report
             ExitCode
-            (put (t "\n"))
-            (λwritten.
-              match written {
-                True ↦ host_pure APartial ExitCode ExitCode.Success;
-                False ↦ complain (t "cannot write output") (ExitCode.Failure 3)
-              })
+            (put_text APartial b"\n" no_report)
+            (finish APartial b"seq")
       }
   }
 
--- Writes to stdout and says whether the write succeeded. Empty output is
--- not written.
-proc put (output : Bytes) : HostIO APartial Bool visits [Console] =
-  match eq_int (bytes_length output) (0 : Int) {
-    True ↦ host_pure APartial Bool True;
-    False ↦ put_bytes output
+-- Writes to stdout. Empty output is not written, so it cannot fail.
+proc put (output : Bytes) : HostIO APartial (Result IOError Unit) visits [Console] =
+  match output {
+    b"" ↦ host_pure APartial (Result IOError Unit) (Ok IOError Unit MkUnit);
+    _ ↦ host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout output)
   }
-
-proc put_bytes (output : Bytes) : HostIO APartial Bool visits [Console] =
-  host_bind
-    APartial
-    (Result IOError Unit)
-    Bool
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout output))
-    (λwritten.
-      host_pure
-        APartial
-        Bool
-        (match written {
-          Err _ ↦ False;
-          Ok _ ↦ True
-        }))
-
--- Writes one line to stderr and exits with `code`, or with 3 if the write
--- fails.
-proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode visits [Console] =
-  host_bind
-    APartial
-    (Result IOError Unit)
-    ExitCode
-    (host_console
-      APartial
-      (Result IOError Unit)
-      (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
-    (λwritten.
-      host_pure
-        APartial
-        ExitCode
-        (match written {
-          Err _ ↦ ExitCode.Failure 3;
-          Ok _ ↦ code
-        }))
 
 fn is_byte (b : UInt8) (code : Int) : Bool = eq_int (uint8_to_int b) code
 
@@ -588,8 +558,10 @@ fn t (text : String) : Bytes = bytes_encode text
   `seq 0x10` and `seq -w -.5 2` all print. The tool exits 2 with the usage
   line for any operand that is not an optional sign and decimal digits,
   leading or trailing blanks included.
-- **Exit codes.** GNU exits 1 for every invalid invocation and for a write
-  error. The tool exits 2 and 3, as the other tools here do.
+- **Exit codes.** GNU exits 1 for every invalid invocation, and the tool exits
+  2.
+- **A pipe whose reader has gone** gives `seq: write error: Broken pipe` and
+  exit 1. GNU is ended by SIGPIPE and says nothing.
 - **Messages.** The usage line replaces GNU's error and `Try 'seq --help'`
   lines. The zero-increment message is GNU's first line only.
 - **Exact where GNU rounds.** GNU keeps values exact past 2^64 only on its

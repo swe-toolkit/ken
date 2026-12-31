@@ -53,6 +53,8 @@ import Capability.Process.Environment (environment_value)
 
 import Capability.Process.Exit (host_bind, host_clock, host_console, host_pure)
 
+import Capability.Process.Report (Report, failure, finish, no_report, put_text)
+
 import Capability.Time.WallClock (wall_now)
 
 import Data.Collections.Derived (list_append)
@@ -526,45 +528,29 @@ fn refusals (problems : List Bytes) : Bytes =
 
 ## Output
 
-The result is one write. A message names an argument, a zone or a directive
-through `quote_operand_bytes`, which quotes as GNU does in the C locale, with
-`\'` for an apostrophe and three octal digits for an octet outside ASCII.
+The result is one write. If it fails, `finish` from `Capability.Process.Report`
+prints `date: write error: REASON`. A message names an argument, a zone or a
+directive through `quote_operand_bytes`, which quotes as GNU does in the C
+locale, with `\'` for an apostrophe and three octal digits for an octet outside
+ASCII.
 
 ```ken
 proc emit (text : Bytes) : HostIO APartial ExitCode visits [Console] =
   host_bind
     APartial
-    (Result IOError Unit)
+    Report
     ExitCode
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout text))
-    (λwritten.
-      match written {
-        Err _ ↦ complain_with b"date: write error\n" (ExitCode.Failure 3);
-        Ok _ ↦ host_pure APartial ExitCode ExitCode.Success
-      })
+    (put_text APartial text no_report)
+    (finish APartial b"date")
 
+-- Writes `message`, which can have several lines, to stderr and exits with 1.
 proc complain (message : Bytes) : HostIO APartial ExitCode visits [Console] =
-  complain_with message (ExitCode.Failure 1)
-
--- Writes `message` to stderr and exits with `code`, or with 3 if that write
--- fails.
-proc complain_with
-      (message : Bytes) (code : ExitCode)
-    : HostIO APartial ExitCode
-    visits [Console] =
   host_bind
     APartial
     (Result IOError Unit)
     ExitCode
     (host_console APartial (Result IOError Unit) (write ConsoleStream.Stderr message))
-    (λwritten.
-      host_pure
-        APartial
-        ExitCode
-        (match written {
-          Err _ ↦ ExitCode.Failure 3;
-          Ok _ ↦ code
-        }))
+    (λ_. host_pure APartial ExitCode failure)
 
 fn about (before : Bytes) (named : Bytes) (later : Bytes) : Bytes =
   bytes_concat before (bytes_concat (quote_operand_bytes named) later)
@@ -574,8 +560,8 @@ fn about (before : Bytes) (named : Bytes) (later : Bytes) : Bytes =
 
 - **0:** The time was printed.
 - **1:** An argument, the zone, the time or a directive was refused. Stderr
-  says which, and nothing is printed on stdout.
-- **3:** A console write failed. For stdout, stderr is `date: write error`.
+  says which, and nothing is printed on stdout. Or the time could not be
+  written, and stderr is `date: write error: REASON`.
 
 ## Divergences from GNU
 
@@ -610,8 +596,8 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   1 but names the mistake.
 - **`POSIXLY_CORRECT`** is ignored. With it GNU ends the options at the first
   operand, so `date +%Y -u` is refused.
-- **Write errors.** GNU adds the C library's reason to `date: write error`
-  and exits 1.
+- **A pipe whose reader has gone** gives `date: write error: Broken pipe` and
+  exit 1. GNU is ended by SIGPIPE and says nothing.
 
 ## Authoring findings
 

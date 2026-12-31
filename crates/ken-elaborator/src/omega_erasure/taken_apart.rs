@@ -10,15 +10,20 @@
 //! `put'` is the body of `put` with that pair for `d`, and a call `put (f, 7) x xs` becomes
 //! `put' f 7 x xs`, in that body too. The kernel checks `put'`, which does not recur: it
 //! unfolds to `put`.
+//!
+//! A value of a data type with one constructor is taken apart in the same way, into the
+//! fields of the constructor: `put'` is then `λbefore other x xs. put (MkCmp before other) x xs`.
+//! No step needs a value to be equal to the constructor of its own fields: a call whose
+//! argument is not written as a constructor stays a call of `put`.
 
 use super::*;
 use ken_kernel::KernelResult;
 
-/// How an argument is given: whole, or as the parts of a pair.
+/// How an argument is given: whole, or as the parts of a pair or of a constructor.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Given {
     Whole,
-    Parts(Box<Given>, Box<Given>),
+    Parts(Vec<Given>),
 }
 
 /// The second form of a recursive function.
@@ -42,49 +47,129 @@ fn is_function_type(env: &GlobalEnv, ctx: &Context, ty: &Term) -> bool {
     arrows > 0 && !matches!(ty, Term::Type(_) | Term::Omega(_))
 }
 
+/// What the values of a type are made of.
+struct Made {
+    /// The types of the parts, each in the scope of those before it.
+    parts: Vec<Term>,
+    /// The constructor, given its parameters. `None` for a pair.
+    constructor: Option<Term>,
+}
+
+/// The parts of the values of `ty`. `None` unless it is a type of pairs, or a data type with
+/// one constructor and no index. Nor does a type have parts here if it stands in its own
+/// fields: `data Loop = MkLoop Loop (Int → Int)` has no last part. That is more than the end
+/// needs, since a type that comes back in a `List` alone would end there. Only the family
+/// itself is looked for, because Ken has no mutual families (`spec/10-kernel/14-inductive.md`
+/// section 8.6). With those a type could come back through another one, and this has to look
+/// for that too.
+fn made(env: &GlobalEnv, ctx: &Context, ty: &Term) -> Option<Made> {
+    let ty = whnf(env, ctx, ty);
+    if let Term::Sigma(first, second) = ty {
+        let (parts, constructor) = (vec![*first, *second], None);
+        return Some(Made { parts, constructor });
+    }
+    let (Term::IndFormer { id, level_args }, params) = peel_app(&ty) else {
+        return None;
+    };
+    let family = env.inductive(id)?;
+    let [constructor] = &family.constructors[..] else {
+        return None;
+    };
+    if !family.indices.is_empty() || constructor.args.iter().any(|field| names(field, id)) {
+        return None;
+    }
+    let mut rest = subst_levels(&constructor.type_, &family.level_params, &level_args);
+    for param in &params {
+        let Term::Pi(_, codomain) = rest else {
+            return None;
+        };
+        rest = subst0(&codomain, param);
+    }
+    let mut parts = Vec::new();
+    while let Term::Pi(field, codomain) = rest {
+        parts.push(*field);
+        rest = *codomain;
+    }
+    let id = constructor.id;
+    let constructor = params
+        .into_iter()
+        .fold(Term::Constructor { id, level_args }, Term::app);
+    Some(Made {
+        parts,
+        constructor: Some(constructor),
+    })
+}
+
+/// Whether `t` names the family `id`.
+fn names(t: &Term, id: GlobalId) -> bool {
+    matches!(t, Term::IndFormer { id: named, .. } if *named == id)
+        || t.children().into_iter().any(|child| names(child, id))
+}
+
 /// How many parts of `ty` are no proofs, whether one of them is a function, and how an
 /// argument of the type is given.
 fn given(env: &GlobalEnv, ctx: &mut Context, ty: &Term) -> KernelResult<(usize, bool, Given)> {
     if is_omega_classified(env, ctx, ty)? {
         return Ok((0, false, Given::Whole));
     }
-    let Term::Sigma(first, second) = whnf(env, ctx, ty) else {
+    let Some(made) = made(env, ctx, ty) else {
         return Ok((1, is_function_type(env, ctx, ty), Given::Whole));
     };
-    let (of_first, first_holds, first_given) = given(env, ctx, &first)?;
-    ctx.push(*first);
-    let of_second = given(env, ctx, &second);
-    ctx.pop();
-    let (of_second, second_holds, second_given) = of_second?;
-    let (parts, holds) = (of_first + of_second, first_holds || second_holds);
-    // With proofs alone beside it, the function stands for the whole pair.
-    let how = if holds && parts > 1 {
-        Given::Parts(Box::new(first_given), Box::new(second_given))
+    let depth = ctx.len();
+    let (mut running, mut holds, mut all) = (0, false, Vec::new());
+    for part in made.parts {
+        let (of_part, part_holds, how) = given(env, ctx, &part)?;
+        running += of_part;
+        holds |= part_holds;
+        all.push(how);
+        ctx.push(part);
+    }
+    ctx.truncate(depth);
+    // With proofs alone beside it, the function stands for the whole pair. A constructor
+    // is a value of its own around it.
+    let is_value = made.constructor.is_some();
+    let is_apart = is_value || running > 1 || all.iter().any(|how| *how != Given::Whole);
+    let how = if holds && is_apart {
+        Given::Parts(all)
     } else {
         Given::Whole
     };
-    Ok((parts, holds, how))
+    Ok((running.max(usize::from(is_value)), holds, how))
 }
 
-/// Binds the parts of an argument of type `ty`, adding their types to `made`, and answers
+/// Binds the parts of an argument of type `ty`, adding their types to `bound`, and answers
 /// the value that they make.
-fn bind(env: &GlobalEnv, ctx: &mut Context, how: &Given, ty: Term, made: &mut Vec<Term>) -> Term {
-    let Given::Parts(first_given, second_given) = how else {
+fn bind(env: &GlobalEnv, ctx: &mut Context, how: &Given, ty: Term, bound: &mut Vec<Term>) -> Term {
+    let Given::Parts(all) = how else {
         ctx.push(ty.clone());
-        made.push(ty);
+        bound.push(ty);
         return Term::var(0);
     };
-    let Term::Sigma(first, second) = whnf(env, ctx, &ty) else {
-        unreachable!("the parts are those of a pair");
-    };
-    let before = made.len();
-    let a = bind(env, ctx, first_given, *first, made);
-    let middle = made.len();
-    let second = subst0(&shift(&second, (middle - before) as i64, 1), &a);
-    let b = bind(env, ctx, second_given, second, made);
-    let (of_second, all) = ((made.len() - middle) as i64, (made.len() - before) as i64);
-    let pair = Term::pair(shift(&a, of_second, 0), b);
-    Term::Ascript(Box::new(pair), Box::new(shift(&ty, all, 0)))
+    let of = made(env, ctx, &ty).expect("a type that is taken apart has parts");
+    let before = bound.len();
+    let mut values = Vec::<Term>::new();
+    for (i, (part, how)) in of.parts.iter().zip(all).enumerate() {
+        let at = bound.len();
+        let part = subst_tel(&shift(part, (at - before) as i64, i), &values);
+        let value = bind(env, ctx, how, part, bound);
+        let new = (bound.len() - at) as i64;
+        for earlier in &mut values {
+            *earlier = shift(earlier, new, 0);
+        }
+        values.push(value);
+    }
+    let all = (bound.len() - before) as i64;
+    if let Some(constructor) = of.constructor {
+        return values
+            .into_iter()
+            .fold(shift(&constructor, all, 0), Term::app);
+    }
+    let second = values.pop().expect("the second half");
+    let first = values.pop().expect("the first half");
+    Term::Ascript(
+        Box::new(Term::pair(first, second)),
+        Box::new(shift(&ty, all, 0)),
+    )
 }
 
 /// The second form of the function `id : ty := body`, if it has a parameter to take apart.
@@ -158,15 +243,15 @@ struct Passed {
 
 impl Passed {
     /// Adds the arguments that stand for `value`, which stands in the scope of `bound`. What
-    /// it binds around a pair is bound around the call, so it is computed once. `None` if a
-    /// pair that is taken apart is not written as one: its parts would be computed once for
-    /// each of them.
+    /// it binds around a pair or a constructor is bound around the call, so it is computed
+    /// once. `None` if a value that is taken apart is not written as one of these: it would
+    /// be computed once for each of its parts.
     fn add(&mut self, mut value: Term, how: &Given) -> Option<()> {
-        let Given::Parts(first_given, second_given) = how else {
+        let Given::Parts(all) = how else {
             self.args.push(value);
             return Some(());
         };
-        loop {
+        let parts = loop {
             match value {
                 Term::Ascript(inner, _) => value = *inner,
                 Term::Let { ty, val, body } => {
@@ -176,15 +261,22 @@ impl Passed {
                     }
                     value = *body;
                 }
-                Term::Pair(a, b) => {
-                    let before = self.bound.len();
-                    self.add(*a, first_given)?;
-                    let new = (self.bound.len() - before) as i64;
-                    return self.add(shift(&b, new, 0), second_given);
+                Term::Pair(a, b) => break vec![*a, *b],
+                value => {
+                    let (Term::Constructor { .. }, mut args) = peel_app(&value) else {
+                        return None;
+                    };
+                    // The parameters of the type stand in front of the fields.
+                    break args.split_off(args.len().checked_sub(all.len())?);
                 }
-                _ => return None,
             }
+        };
+        let before = self.bound.len();
+        for (part, how) in parts.iter().zip(all) {
+            let new = (self.bound.len() - before) as i64;
+            self.add(shift(part, new, 0), how)?;
         }
+        Some(())
     }
 }
 
@@ -311,6 +403,10 @@ record Cmp { before : Int → Int → Bool, other : Int }
 record Rich { base : Cmp, plain : Pair Int Int, high : Int }
 fn go (n : Nat) (d : Rich) (k : Int) : Int = match n {
   Zero ↦ match (d.base).before k d.high { True ↦ (d.base).other; False ↦ k }; Suc m ↦ go m d k }
+data Ops a = MkOps (a → a → Bool) Cmp a
+fn of (n : Nat) (a : Type) (o : Ops a) (x : a) (k : Int) : Int = match n {
+  Zero ↦ match o { MkOps same c y ↦ match same x y { True ↦ c.other; False ↦ k } };
+  Suc m ↦ of m a o x k }
 ";
 
     fn elaborated(source: &str) -> ElabEnv {
@@ -328,46 +424,53 @@ fn go (n : Nat) (d : Rich) (k : Int) : Int = match n {
         }
     }
 
-    fn names(t: &Term, id: GlobalId) -> bool {
+    fn calls_of(t: &Term, id: GlobalId) -> bool {
         matches!(t, Term::Const { id: named, .. } if *named == id)
-            || t.children().into_iter().any(|child| names(child, id))
+            || t.children().into_iter().any(|child| calls_of(child, id))
     }
 
     /// SOURCE: `spec/40-runtime/42-evaluation.md` section 3. Promise class: durable
     /// invariant. MEASURED: each rewritten function against the one before, by the kernel's
     /// conversion, and which of the two forms it calls. CLAIMED: a call of the second form
-    /// is the call of the first, also where the pair or a half of it binds a value, and in
-    /// front of an argument that reads the same scope. GAP: the listed calls.
+    /// is the call of the first, also where the pair, the constructor or a part of it binds a
+    /// value, and in front of an argument that reads the same scope. GAP: the listed calls.
     #[test]
     fn a_call_with_the_parts_is_the_call_with_the_pair() {
+        let record = "{ before = λp q. leq_int p y, other = y }";
         let calls = [
-            ("written", "go n { base = { before = λp q. leq_int p x, other = x }, plain = mk_pair Int Int x 1, high = 3 } x", true),
-            ("bound", "go n (let y : Int = mul_int x x in { base = { before = λp q. leq_int p y, other = y }, plain = mk_pair Int Int y x, high = 3 }) x", true),
-            ("bound_inside", "go n { base = (let y : Int = mul_int x x in { before = λp q. leq_int p y, other = x }), plain = mk_pair Int Int x 1, high = add_int x 1 } (add_int x 2)", true),
-            ("not_written", "go n d x", false),
+            // n, before, other, plain with high, k: a pair without a function stays whole.
+            ("go", 5, "written", "go n { base = { before = λp q. leq_int p x, other = x }, plain = mk_pair Int Int x 1, high = 3 } x".to_string(), true),
+            ("go", 5, "bound", format!("go n (let y : Int = mul_int x x in {{ base = {record}, plain = mk_pair Int Int y x, high = 3 }}) x"), true),
+            ("go", 5, "bound_inside", format!("go n {{ base = (let y : Int = mul_int x x in {record}), plain = mk_pair Int Int x 1, high = add_int x 1 }} (add_int x 2)"), true),
+            ("go", 5, "not_written", "go n d x".to_string(), false),
+            // n, a, same, before, other, the last field, x, k.
+            ("of", 8, "constructor", "of n Int (MkOps Int (λp q. leq_int p x) { before = λp q. leq_int q x, other = x } 3) x 4".to_string(), true),
+            ("of", 8, "constructor_bound", format!("of n Int (let y : Int = mul_int x x in MkOps Int (λp q. leq_int p y) {record} y) x (add_int x 4)"), true),
+            ("of", 8, "constructor_bound_inside", format!("of n Int (MkOps Int (λp q. leq_int p x) (let y : Int = mul_int x x in {record}) (add_int x 1)) x (add_int x 4)"), true),
+            ("of", 8, "constructor_not_written", "of n Int o x 4".to_string(), false),
         ];
         let mut source = TYPES.to_string();
-        for (name, call, _) in calls {
-            source += &format!("fn {name} (x : Int) (n : Nat) (d : Rich) : Int = {call}\n");
+        for (_, _, name, call, _) in &calls {
+            source +=
+                &format!("fn {name} (x : Int) (n : Nat) (d : Rich) (o : Ops Int) : Int = {call}\n");
         }
         let env = elaborated(&source);
-        let (go, ty, body) = definition(&env, "go");
-        let mut checked = Cow::Borrowed(&env.env);
-        let (second, compiled) = take_apart(&mut checked, go, &ty, &body)
-            .expect("the kernel takes the second form")
-            .expect("a function is in the pair");
-        // n, before, other, plain with high, k: a pair without a function stays whole.
-        assert_eq!(leading_arrows(&second.ty), 5, "{:?}", second.ty);
         let ctx = Context::new();
-        let whole = Term::const_(second.id, Vec::new());
-        assert!(convert(&checked, &ctx, &second.ty, &whole, &compiled));
-        let id = second.id;
-        let taken = BTreeMap::from([(go, second)]);
-        for (name, _, splits) in calls {
+        for (function, parameters, name, _, splits) in calls {
+            let (first, ty, body) = definition(&env, function);
+            let mut checked = Cow::Borrowed(&env.env);
+            let (second, compiled) = take_apart(&mut checked, first, &ty, &body)
+                .expect("the kernel takes the second form")
+                .expect("a function is in the argument");
+            assert_eq!(leading_arrows(&second.ty), parameters, "{:?}", second.ty);
+            let whole = Term::const_(second.id, Vec::new());
+            assert!(convert(&checked, &ctx, &second.ty, &whole, &compiled));
+            let id = second.id;
+            let taken = BTreeMap::from([(first, second)]);
             let (_, ty, body) = definition(&env, name);
             let rewritten = pass_parts(&body, &taken);
             assert_eq!(
-                (names(&rewritten, id), names(&rewritten, go)),
+                (calls_of(&rewritten, id), calls_of(&rewritten, first)),
                 (splits, !splits),
                 "{name}"
             );
@@ -379,11 +482,12 @@ fn go (n : Nat) (d : Rich) (k : Int) : Int = match n {
     }
 
     /// AC-0's rule for the parameters (`evt_5peyjdqs0b29y`). Promise class: durable
-    /// invariant. MEASURED: whether a function gets a second form. CLAIMED: only a pair of
-    /// two or more parts that run, with a function among them, is taken apart, so other
-    /// functions keep their code. GAP: the listed types.
+    /// invariant. MEASURED: whether a function gets a second form. CLAIMED: only a value with
+    /// a function among its parts is taken apart, so other functions keep their code. Of
+    /// pairs these are the ones with two or more parts that run, and of data the types with
+    /// one constructor that do not stand in their own fields. GAP: the listed types.
     #[test]
-    fn only_a_pair_with_a_function_and_another_part_is_taken_apart() {
+    fn only_a_value_with_a_function_among_its_parts_is_taken_apart() {
         for (ty, is_taken) in [
             ("Pair (Int → Int) Int", true),
             ("Pair Int (Pair Bool (Int → Int))", true),
@@ -396,9 +500,24 @@ fn go (n : Nat) (d : Rich) (k : Int) : Int = match n {
                 "(f : Int → Int) × ((x : Int) → Equal Int (f x) (f x))",
                 false,
             ),
+            ("One Int", true),
+            ("One (Int → Int)", true),
+            ("Law", true),
+            // The function stands in a constructor, so the pair is more than a function.
+            ("(o : Law) × Equal Nat Zero Zero", true),
+            ("Held (Int → Int)", true),
+            ("Held Int", false),
+            ("Two", false),
+            ("Rose", false),
+            ("Held Rose", false),
         ] {
             let source = format!(
-                "const P : Type = {ty}
+                "data One a = MkOne (a → Int)
+data Law : Type where {{ MkLaw : (f : Int → Int) → ((x : Int) → Equal Int (f x) (f x)) → Law }}
+data Held a = MkHeld a
+data Two = First (Int → Int) | Second
+data Rose = MkRose (Int → Int) (List Rose)
+const P : Type = {ty}
 fn go (n : Nat) (d : P) : Nat = match n {{ Zero ↦ Zero; Suc m ↦ go m d }}\n"
             );
             let env = elaborated(&source);

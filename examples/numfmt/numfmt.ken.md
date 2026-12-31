@@ -41,7 +41,11 @@ import Capability.Console.Text (write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
+import Capability.Process.Report
+  (Report, complain, failure, finish, no_report, report_write, stop, warn)
+
+import Capability.System.ErrorText
+  (errno_text, io_error_errno, io_error_text, resource_io_error)
 
 import Capability.System.IO
   (Again,
@@ -74,25 +78,22 @@ proc main
   match input {
     MkProcessInput argv _ _ ↦
       match invocation (None HumanScale) argv {
-        Usage ↦ complain (t "usage: numfmt --to=SCALE [NUMBER...]") (ExitCode.Failure 1);
-        BadScale name ↦ complain (bad_scale name) (ExitCode.Failure 1);
+        Usage ↦ usage;
+        BadScale name ↦ stop APartial b"numfmt" (bad_scale name);
         Run scale operands ↦
           match operands {
             Nil ↦ read_lines scale;
             Cons _ _ ↦
               host_bind
                 APartial
-                (Turn (List UInt8) ExitCode)
+                (Turn Unfinished ExitCode)
                 ExitCode
-                (report (scale_operands scale (t "") operands))
+                (write_progress no_report (scale_operands scale (t "") operands))
                 (λturn.
-                  host_pure
-                    APartial
-                    ExitCode
-                    (match turn {
-                      Again _ ↦ ExitCode.Success;
-                      Done code ↦ code
-                    }))
+                  match turn {
+                    Again (MkUnfinished _ report) ↦ finish APartial b"numfmt" report;
+                    Done code ↦ host_pure APartial ExitCode code
+                  })
           }
       }
   }
@@ -331,7 +332,8 @@ and its result has no LF either, as GNU prints it. An empty line is an
 invalid number; empty input prints nothing.
 
 `read_chunk` is one turn of the loop `repeat_turns` from `Capability.System.IO`. It
-goes on with the unfinished line, or is done with the exit code.
+goes on with the unfinished line and the `Report` on what was lost so far, or is
+done with the exit code.
 
 The loop makes at most 2^54 reads. Past that the run would end with
 `numfmt: error reading input: File too large` and exit 1. No real run gets there.
@@ -339,68 +341,74 @@ Under `ken run` a read of a single octet took 0.17 seconds of processor time, so
 the bound is over 90 million years away.
 
 ```ken
+-- A line without its LF, newest octet first, and what has failed so far.
+data Unfinished = MkUnfinished (List UInt8) Report
+
 proc read_lines (scale : HumanScale) : HostIO APartial ExitCode visits [Console] =
   host_bind
     APartial
-    (Turn (List UInt8) ExitCode)
+    (Turn Unfinished ExitCode)
     ExitCode
-    (repeat_turns APartial (List UInt8) ExitCode (read_chunk scale) loop_doublings (Nil UInt8))
+    (repeat_turns
+      APartial
+      Unfinished
+      ExitCode
+      (read_chunk scale)
+      loop_doublings
+      (MkUnfinished (Nil UInt8) no_report))
     (λturn.
       match turn {
         Done code ↦ host_pure APartial ExitCode code;
-        Again _ ↦ read_failed file_too_large
+        Again (MkUnfinished _ report) ↦ read_failed file_too_large report
       })
 
 proc read_chunk
-      (scale : HumanScale) (line : List UInt8)
-    : HostIO APartial (Turn (List UInt8) ExitCode)
+      (scale : HumanScale) (unfinished : Unfinished)
+    : HostIO APartial (Turn Unfinished ExitCode)
     visits [Console] =
-  host_bind
-    APartial
-    InputChunk
-    (Turn (List UInt8) ExitCode)
-    (readStdinChunk APartial)
-    (λchunk.
-      match chunk {
-        InputFailed e ↦ stop (read_failed (resource_reason e));
-        InputEnd ↦ stop (last_line scale (reverse UInt8 line));
-        InputOctets octets ↦ report (scale_chunk scale (t "") line (bytes_to_list octets))
-      })
+  match unfinished {
+    MkUnfinished line report ↦
+      host_bind
+        APartial
+        InputChunk
+        (Turn Unfinished ExitCode)
+        (readStdinChunk APartial)
+        (λchunk.
+          match chunk {
+            InputFailed e ↦ done (read_failed (resource_reason e) report);
+            InputEnd ↦ done (last_line scale (reverse UInt8 line) report);
+            InputOctets octets ↦
+              write_progress report (scale_chunk scale (t "") line (bytes_to_list octets))
+          })
+  }
 
-proc stop
+proc done
       (ending : HostIO APartial ExitCode)
-    : HostIO APartial (Turn (List UInt8) ExitCode)
+    : HostIO APartial (Turn Unfinished ExitCode)
     visits [Console] =
   host_bind
     APartial
     ExitCode
-    (Turn (List UInt8) ExitCode)
+    (Turn Unfinished ExitCode)
     ending
-    (λcode. host_pure APartial (Turn (List UInt8) ExitCode) (Done (List UInt8) ExitCode code))
+    (λcode. host_pure APartial (Turn Unfinished ExitCode) (Done Unfinished ExitCode code))
 
 proc last_line
-      (scale : HumanScale) (line : List UInt8)
+      (scale : HumanScale) (line : List UInt8) (report : Report)
     : HostIO APartial ExitCode
     visits [Console] =
   match line {
-    Nil ↦ host_pure APartial ExitCode ExitCode.Success;
+    Nil ↦ finish APartial b"numfmt" report;
     Cons _ _ ↦
       match number line {
-        None ↦ refuse line;
+        None ↦ refuse line report;
         Some value ↦
           host_bind
             APartial
-            Bool
+            (Result IOError Unit)
             ExitCode
-            (emit (human_size scale value))
-            (λwritten.
-              host_pure
-                APartial
-                ExitCode
-                (match written {
-                  False ↦ write_failed;
-                  True ↦ ExitCode.Success
-                }))
+            (put (human_size scale value))
+            (λwritten. finish APartial b"numfmt" (report_write written report))
       }
   }
 ```
@@ -417,78 +425,94 @@ An unknown SCALE is quoted the same way:
 
     numfmt: invalid number: 'a\'b'
 
+A result that cannot be written is reported once, at the end of the run, as
+`numfmt: write error: REASON`, or without the reason if a refused number was
+named after it. As in GNU, the run goes on until then. It ends at once if the
+reader of a pipe has gone.
+
 ```ken
 -- Writes the results, and then names the refused number or goes on with the
 -- unfinished line.
-proc report
-      (progress : Progress)
-    : HostIO APartial (Turn (List UInt8) ExitCode)
+proc write_progress
+      (report : Report) (progress : Progress)
+    : HostIO APartial (Turn Unfinished ExitCode)
     visits [Console] =
   match progress {
     Stopped output refused ↦
-      stop
+      done
         (host_bind
           APartial
-          Bool
+          (Result IOError Unit)
           ExitCode
-          (emit output)
-          (λwritten.
-            match written {
-              False ↦ host_pure APartial ExitCode write_failed;
-              True ↦ refuse refused
-            }));
+          (put output)
+          (λwritten. refuse refused (report_write written report)));
     Going output line ↦
       host_bind
         APartial
-        Bool
-        (Turn (List UInt8) ExitCode)
-        (emit output)
-        (λwritten.
-          host_pure
-            APartial
-            (Turn (List UInt8) ExitCode)
-            (match written {
-              False ↦ Done (List UInt8) ExitCode write_failed;
-              True ↦ Again (List UInt8) ExitCode line
-            }))
-  }
-
--- Whether `output` was written to stdout. Empty output is not written. A failed
--- write prints `numfmt: write error`.
-proc emit (output : Bytes) : HostIO APartial Bool visits [Console] =
-  match eq_int (bytes_length output) (0 : Int) {
-    True ↦ host_pure APartial Bool True;
-    False ↦
-      host_bind
-        APartial
         (Result IOError Unit)
-        Bool
-        (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout output))
+        (Turn Unfinished ExitCode)
+        (put output)
         (λwritten.
-          match written {
-            Ok _ ↦ host_pure APartial Bool True;
-            Err _ ↦
-              host_bind
+          match reader_gone written {
+            True ↦ done (finish APartial b"numfmt" (report_write written report));
+            False ↦
+              host_pure
                 APartial
-                ExitCode
-                Bool
-                (complain (t "numfmt: write error") write_failed)
-                (λ_. host_pure APartial Bool False)
+                (Turn Unfinished ExitCode)
+                (Again Unfinished ExitCode (MkUnfinished line (report_write written report)))
           })
   }
 
-const write_failed : ExitCode = ExitCode.Failure 3
+-- Writes to stdout. Empty output is not written, so it cannot fail.
+proc put (output : Bytes) : HostIO APartial (Result IOError Unit) visits [Console] =
+  match output {
+    b"" ↦ host_pure APartial (Result IOError Unit) (Ok IOError Unit MkUnit);
+    _ ↦ host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout output)
+  }
 
-proc refuse (text : List UInt8) : HostIO APartial ExitCode visits [Console] =
-  complain (bytes_concat (t "numfmt: invalid number: ") (quoted text)) (ExitCode.Failure 2)
+fn reader_gone (written : Result IOError Unit) : Bool =
+  match written {
+    Ok _ ↦ False;
+    Err cause ↦
+      match io_error_errno cause {
+        None ↦ False;
+        Some errno ↦ eq_int errno 32
+      }
+  }
 
-proc read_failed (why : Bytes) : HostIO APartial ExitCode visits [Console] =
-  complain (bytes_concat (t "numfmt: error reading input: ") why) (ExitCode.Failure 1)
+-- A refused number exits 2, or 1 if a result before it was lost.
+proc refuse (text : List UInt8) (report : Report) : HostIO APartial ExitCode visits [Console] =
+  host_bind
+    APartial
+    Report
+    ExitCode
+    (warn APartial b"numfmt" (bytes_concat b"invalid number: " (quoted text)) report)
+    (λwarned.
+      host_bind
+        APartial
+        ExitCode
+        ExitCode
+        (finish APartial b"numfmt" warned)
+        (λcode. host_pure APartial ExitCode (refused_code code)))
+
+fn refused_code (code : ExitCode) : ExitCode =
+  match code {
+    ExitCode.Success ↦ ExitCode.Failure 2;
+    ExitCode.Failure n ↦ ExitCode.Failure n
+  }
+
+proc read_failed (why : Bytes) (report : Report) : HostIO APartial ExitCode visits [Console] =
+  host_bind
+    APartial
+    Report
+    ExitCode
+    (complain APartial b"numfmt" (bytes_concat b"error reading input: " why) report)
+    (finish APartial b"numfmt")
 
 -- GNU's text, whole. It lists `none`, which this tool refuses.
 fn bad_scale (name : List UInt8) : Bytes =
   bytes_concat
-    (t "numfmt: invalid argument ")
+    (t "invalid argument ")
     (bytes_concat
       (quoted name)
       (t
@@ -496,9 +520,8 @@ fn bad_scale (name : List UInt8) : Bytes =
 
 fn quoted (text : List UInt8) : Bytes = list_to_bytes (quote_operand_list text)
 
--- Writes one line to stderr and exits with `code`, or with 3 if that write
--- fails.
-proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode visits [Console] =
+-- Writes the usage line to stderr and exits with 1.
+proc usage : HostIO APartial ExitCode visits [Console] =
   host_bind
     APartial
     (Result IOError Unit)
@@ -506,15 +529,8 @@ proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode vis
     (host_console
       APartial
       (Result IOError Unit)
-      (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
-    (λwritten.
-      host_pure
-        APartial
-        ExitCode
-        (match written {
-          Err _ ↦ write_failed;
-          Ok _ ↦ code
-        }))
+      (write ConsoleStream.Stderr b"usage: numfmt --to=SCALE [NUMBER...]\n"))
+    (λ_. host_pure APartial ExitCode failure)
 
 -- A host error has the C library's text. Every other resource failure is the
 -- tool's own and has no errno.
@@ -537,7 +553,9 @@ fn t (text : String) : Bytes = bytes_encode text
   stdout.
 - **2:** A number was refused, and stderr names it. The results before it
   are on stdout.
-- **3:** A console write failed. For stdout, stderr is `numfmt: write error`.
+
+If a result could not be written, the code is 1, also after a refused number, and
+stderr ends with the write error.
 
 ## Authoring findings
 

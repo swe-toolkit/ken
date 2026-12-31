@@ -833,6 +833,13 @@ fn each_divergence_in_replacing_is_as_stated() {
             .given("dir e/d 755 60.000000000 60.000000000")
             .given("dir e/d/s 755 60.000000000 60.000000000")
             .fails("cannot create directory 'e/d/s/..': File exists"),
+        // GNU copies what is in `d` beside `e/k`, over the `e/a` that is there.
+        row("-r --parents .. k")
+            .given("dir e/k 755 60.000000000 60.000000000")
+            .given("file e/a other 644 60.000000000 60.000000000")
+            .given("link d/s/k ../../e/k 60.000000000")
+            .given("in d/s")
+            .fails("cannot create directory 'k/..': File exists"),
         // GNU has other words for a pipe: `Invalid argument`.
         row("--reflink=always p n")
             .given("writer p \"\"")

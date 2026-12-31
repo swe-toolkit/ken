@@ -480,12 +480,13 @@ fn unsupported_option_forms_print_the_usage_line() {
 }
 
 /// Promise class: the first two rows are as the test above. In the third
-/// the write to stdout fails, and the tool exits 3 without a message.
+/// the write to stdout fails, with GNU's message and exit code.
 #[test]
 fn incomplete_options_and_failed_writes() {
     for args in [&["c", "-t"][..], &["--tabs", "4", "c"]] {
         assert_ran(&run(&[("c", LINE)], args), 1, b"", USAGE);
     }
     let full = run_with(&[("c", LINE)], &["c"], b"", None, true);
-    assert_ran(&full, 3, b"", "");
+    let lost = "unexpand: write error: No space left on device\n";
+    assert_ran(&full, 1, b"", lost);
 }
