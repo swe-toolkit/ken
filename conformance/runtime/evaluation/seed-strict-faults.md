@@ -278,9 +278,14 @@ proc main
 ## Coverage boundary
 
 AC-1 compares single faults with an unread and a read result. The two
-fault/effect cases add effect order, not ordering between faults. No case
-observes which of two independent faults propagates first; that rule in
-`42 §2` is not pinned here.
+fault/effect cases add effect order, not ordering between faults. This file
+has no first-fault discriminator for two independent faults. The
+[whole-pair child-result case][whole-pair order] in `seed-evaluation.md`
+checks this order in the reference interpreter under `42 §3.3` and `§2`.
+Its native order check remains a gap: the native process boundary does not
+distinguish the two zero-divisor operations in that case.
 
+[whole-pair order]:
+  seed-evaluation.md#runtimeevaluationwhole-pair-child-results-are-read-left-to-right
 [Console.Text]: ../../../catalog/packages/Capability/Console/Text.ken.md
 [Process.Exit]: ../../../catalog/packages/Capability/Process/Exit.ken.md

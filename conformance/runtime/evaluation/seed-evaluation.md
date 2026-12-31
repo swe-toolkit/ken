@@ -487,6 +487,59 @@ fn fold (t : T) : Int =
   direct projection; skipping the second result in the strict `let`
   fails the control.
 
+### runtime/evaluation/whole-pair-child-results-are-read-left-to-right
+
+- spec: `42 §3.3` (whole use), `42 §2` (first fault), `18a §5.2`.
+- given: keep `count`, `main`, and the imports and capability declaration
+  from the list case. Replace `T`, `deep`, and `fold` with the definitions
+  below, omit `tag`, and run with exactly one argument `x`. The two child
+  computations are independent and fault at different primitives.
+
+```ken
+data T = Leaf Int | RemainderLeaf Int | Node (List ((x : T) × T))
+
+fn deep (n : Nat) : T =
+  match n {
+    Zero ↦ Leaf 1;
+    Suc _ ↦
+      Node (Cons ((x : T) × T) (Leaf 0, RemainderLeaf 0) (Nil ((x : T) × T)))
+  }
+
+fn fold (t : T) : Int =
+  match t {
+    Leaf k ↦ div_int 12 k;
+    RemainderLeaf k ↦ mod_int 12 k;
+    Node children ↦
+      match children {
+        Nil ↦ 0;
+        Cons p _ ↦ let q : (x : Int) × Int = (recursive result for p) in q.1
+      }
+  }
+```
+
+- expect (reference interpreter): the first fault is the zero divisor in
+  `div_int`, not the one in `mod_int`. The current interpreter identifies
+  the operation in its fault report (`div_int has zero divisor` versus
+  `mod_int has zero divisor`); the observation is the failing operation,
+  not the diagnostic's full wording or the shared nonzero status.
+- controls: on the same argument, replace only the body of `Cons p _`
+  with `(recursive result for p).1` or `(recursive result for p).2`.
+  The first faults in `div_int`, the second in `mod_int`. Both confirm
+  that the fault observer can tell the two operations apart. Neither an
+  admission refusal nor an unrelated runtime fault satisfies the row.
+- why: reversing the order of reads in the original whole use on this
+  same input faults in `mod_int` and fails the expected observation.
+  This order row complements the preceding pair row: the preceding row
+  catches skipping the second result, which this one cannot detect once
+  the first faults.
+- gap (native order): the ordinary native process boundary cannot grade
+  this row's fault identity. The arithmetic lowering checks the same
+  helper status for both zero divisors and returns the same failure
+  without an operation identity. A generic trap is not order evidence.
+  A native order check needs an observation before that collapse, such
+  as a trace of which operation reaches the failing helper invocation.
+  This gap does not change the left-to-right requirement in `42 §3.3`.
+
 [the strict-fault seed]: seed-strict-faults.md
 
 ---
