@@ -5,10 +5,21 @@
 //! `spec/40-runtime/42-evaluation.md` §3.3 (a match gives the arm of the constructor that it
 //! finds).
 //!
-//! Durable invariant for every row. MEASURED: both lanes end with the stated exit code, for
-//! no argument up to three. CLAIMED: a match whose answer has a type parameter for its type
-//! builds and runs as any other. THE GAP: a parameter that stands for a proposition is
-//! refused, and has its rows in `nc14_data_match_lowering.rs` of `ken-elaborator`.
+//! **The rows that end in both lanes** are a durable invariant. MEASURED: each program
+//! builds, and both lanes print the stated text and end with the stated exit code, for no
+//! argument up to two or three; where the program divides by zero, both stop with a
+//! message. CLAIMED: a match whose answer has a type parameter for its type builds and runs
+//! as any other. THE GAP: the four forms below, and a parameter that stands for a
+//! proposition, which is refused and has its rows in `nc14_data_match_lowering.rs` of
+//! `ken-elaborator`.
+//!
+//! **The four rows named `…_is_refused`** are transition sentinels. MEASURED: `ken run` ends
+//! with the stated text and exit code, and the native build is refused with the stated
+//! reason, so there is no native program to run. CLAIMED: native code has no form yet for
+//! such an answer, and says so instead of building something else. THE GAP: one program for
+//! each form. Each row says where the boundary is, why it stands, and what retires it. A
+//! row that goes red because its program builds becomes a row of the first kind, through
+//! [`assert_ends`] and with the same numbers; if the numbers then differ, the build is wrong.
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
 use std::path::Path;
@@ -103,7 +114,8 @@ fn assert_exits(declarations: &str, answer: &str, codes: [i32; 4]) {
     assert_ends(declarations, &action, &codes.map(|code| ("", code)));
 }
 
-/// `ken run` ends as `expected`, and the native build is refused with `reason`.
+/// For a transition sentinel: `ken run` ends as `expected`, and the native build is refused
+/// with `reason`.
 #[track_caller]
 fn assert_refused(declarations: &str, action: &str, expected: &[(&str, i32)], reason: &str) {
     let (directory, built) = build(declarations, action);
@@ -202,7 +214,10 @@ mod the_answer_is {
         assert_exits(&last, answer, [10, 11, 13, 16]);
     }
 
-    /// Transition sentinel, as `a_function_is_refused` below.
+    /// Transition sentinel. Boundary: the declared answer is a function that ends in the
+    /// parameter, `Int → a`. Why: a recursive function is compiled once and hands its answer
+    /// back as a word, and a closure has no such word. Retired when a compiled function can
+    /// hand back a closure.
     #[test]
     fn a_function_to_it_is_refused() {
         let last = last("(a : Type)", "a", "Int → a");
@@ -215,9 +230,11 @@ mod the_answer_is {
         );
     }
 
-    /// Transition sentinel: the native form of a pair depends on whether its second part is a
-    /// proof, and the declared answer of the function does not say so for a parameter. Once
-    /// the program builds, it goes to [`assert_ends`].
+    /// Transition sentinel. Boundary: the declared answer is a pair whose second part has a
+    /// parameter for its type. Why: a pair has another native form if its second part is a
+    /// proof, and `checked_stored_answer`, which reads the declared answer, does not learn
+    /// what the parameter is. Retired when that reader is given the sorts of the function's
+    /// own type parameters.
     #[test]
     fn a_pair_of_two_is_refused() {
         let last = last("(a : Type) (b : Type)", "a b", "(x : a) × b");
@@ -280,8 +297,11 @@ fn parts (n : Int) : Int =
         assert_exits(&declarations, answer, [119, 22, 25, 29]);
     }
 
-    /// Transition sentinel for `RT-NATIVE-STORED-ACTION-IS-NEVER-PERFORMED`: `ken run`
-    /// performs the actions in order. Once the program builds, it goes to [`assert_ends`].
+    /// Transition sentinel. Boundary: the parameter stands for an action. Why: the answer of
+    /// a recursive function comes back as a finished value, and an action is still to be
+    /// performed. Retired when native code can perform an action that a recursive function
+    /// answered, in the order that `ken run` keeps. `RT-NATIVE-STORED-ACTION-IS-NEVER-PERFORMED`
+    /// alone does not retire it, since that package may refuse such a program.
     #[test]
     fn an_action_is_refused() {
         let action = r#"host_bind AFull Unit ExitCode (from_left Int (HostIO AFull Unit) (λbefore. λx. host_bind AFull Unit Unit before (λ_. say (match eq_int x 1 { True ↦ "first"; False ↦ "later" }))) (host_pure AFull Unit MkUnit) (numbers args)) (λ_. ended 7)"#;
@@ -293,8 +313,9 @@ fn parts (n : Int) : Int =
         );
     }
 
-    /// Transition sentinel: a function that a recursive function answers has no native form.
-    /// Once the program builds, it goes to [`assert_ends`].
+    /// Transition sentinel. Boundary: the parameter stands for a function. Why: as in
+    /// `a_function_to_it_is_refused`, but the declared answer is only `b`, so the refusal
+    /// comes later, where the program calls what it got back. Retired by the same event.
     #[test]
     fn a_function_is_refused() {
         let action = "ended ((from_left Int (Int → Int) (λg. λx. (λy. add_int (g y) x)) (λy. y) (numbers args)) 10)";
