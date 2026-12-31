@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-LIBRARY-CLASSES
 title: "A compiled library cannot export a function whose type has a class in it, nor a class or its instances"
-status: active
+status: merged
 owner: language
 size: L
 tier: T1

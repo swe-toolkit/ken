@@ -1,12 +1,12 @@
 ---
 id: RT-NATIVE-LIST-TAIL-OF-TWO-CONSTANTS
 title: "Ordinary code: a list whose tail is chosen between Nil and a constant list is refused with N0003 when a host step before it answers with a constant in one arm and a computed number in the other"
-status: ready
-owner: language
+status: active
+owner: runtime
 size: S
 tier: T1
 gate: architect
-depends_on: []
+depends_on: [RT-NATIVE-REBUILT-VALUE-AFTER-A-BRACKET-TRAPS]
 blocks: []
 github: null
 origin: "adversary evt_5j0dkb1r38fve on da3ea6a73. Steward-framed 2026-12-27."
@@ -41,6 +41,11 @@ result as the adversary on `da3ea6a73`.
   another owner and position. Its ruling keeps the check as it is.
 
 If a fixed input is false on the landed base, stop and report the mismatch.
+
+**On main of 2026-12-30 the program builds** and answers as `ken run` does
+(runtime-implementer, thread `thr_7xt39m69sbk8p`). What is left is AC-1: the rows.
+They come with `RT-NATIVE-REBUILT-VALUE-AFTER-A-BRACKET-TRAPS`, and this file closes
+with it.
 
 ## Acceptance
 

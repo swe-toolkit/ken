@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-CHOSEN-FUNCTION-GETS-A-CONSTANT
 title: "Ordinary code is refused natively: a function that is chosen while the program runs and taken out of a data value is called once, with constants only"
-status: ready
+status: active
 owner: language
 size: S
 tier: T1

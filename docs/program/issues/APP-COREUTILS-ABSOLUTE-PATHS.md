@@ -1,12 +1,12 @@
 ---
 id: APP-COREUTILS-ABSOLUTE-PATHS
 title: "The coreutils tools take absolute paths, `..` and links that lead anywhere, as GNU's do"
-status: ready
+status: active
 owner: ergo
 size: M
 tier: T2
 gate: architect
-depends_on: [APP-COREUTILS-RUN-AS-ROOT, RT-FS-ABSOLUTE-PATHS, RT-FS-NAMES-FROM-AN-OPEN-FOLDER]
+depends_on: [APP-COREUTILS-RUN-AS-ROOT, RT-FS-ABSOLUTE-PATHS, RT-FS-TRANSFERS-IN-ORDER, RT-FS-NAMES-FROM-AN-OPEN-FOLDER]
 blocks: []
 github: null
 origin: "Operator 2026-12-30: \"Being able to open absolute paths is a requirement for the language to be fit for its purpose.\" Steward-framed the same day. L3b."
@@ -49,3 +49,15 @@ each resolved and checked before the command runs (`agent/COORDINATION.md` §12)
 - A changing tool in a test could reach a path outside the test's folder.
 
 Hand off the tools that only read first; the others are a second candidate.
+
+## Added at the kick (2026-12-31)
+
+- **`cat` is done:** `RT-FS-TRANSFERS-IN-ORDER` gave it the root `/`. Its header is
+  the model, with the rights that each tool has today.
+- **Pipes and terminals by name:** a tool that reads its operand from front to back
+  takes `readNextChunk`, and "a named pipe as an operand is refused" leaves its page,
+  with one row for a named pipe. A tool that needs positions keeps its reading; its
+  page says what a pipe gives.
+- **`cp --parents /tmp/f to`** makes `to/tmp/f`, as GNU does: the leading slashes go
+  (`name_from_target`, and the ways that `side_after` looks at). Second candidate.
+- **Shared code** goes into the catalog module that the tools already share.
