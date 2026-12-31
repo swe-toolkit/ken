@@ -1,13 +1,13 @@
 ---
 id: LANG-NATIVE-RECURSIVE-FUNCTION-ANSWERS-ITS-TYPE-PARAMETER
 title: "Ordinary code is refused natively: a recursive function whose result type is a type parameter, such as foldl of the catalog"
-status: ready
+status: active
 owner: foundation
 size: S
 tier: T1
 gate: architect
 depends_on: []
-blocks: []
+blocks: [LANG-NATIVE-DATA-THAT-HOLDS-A-FUNCTION]
 github: null
 origin: "runtime-implementer 2026-12-29, evt_22p4cx9hb67kj, beside LANG-NATIVE-LIBRARY-GENERIC-AND-HIGHER-ORDER-EXPORTS. Reproduced by the Steward on the compiler of 4289ada48. L1b."
 ---

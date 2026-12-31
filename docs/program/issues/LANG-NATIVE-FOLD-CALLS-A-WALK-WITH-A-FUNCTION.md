@@ -1,8 +1,8 @@
 ---
 id: LANG-NATIVE-FOLD-CALLS-A-WALK-WITH-A-FUNCTION
 title: "Ordinary code is refused natively: a fold over a tree with a list of children that also calls map"
-status: ready
-owner: language
+status: active
+owner: foundation
 size: S
 tier: T1
 gate: architect
