@@ -6,7 +6,7 @@ owner: language
 size: S
 tier: T1
 gate: architect
-depends_on: [LANG-NATIVE-HOST-CLOSURE-FORMAL-PASSED-ON]
+depends_on: [LANG-NATIVE-HOST-CLOSURE-FORMAL-PASSED-ON, LANG-NATIVE-LIBRARY-FUNCTION-COMPUTES-BETWEEN-ITS-ARGUMENTS]
 blocks: []
 github: null
 origin: "Adversary evt_69km18ejahjfn, beside LANG-NATIVE-HOST-CLOSURE-FORMAL-PASSED-ON (UNION-65). Steward-framed 2026-12-30. L1b."
