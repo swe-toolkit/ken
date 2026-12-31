@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-RESULT-WRITTEN-AT-EACH-READ-GROWS-THE-BUILD
 title: "The native build of a fold over a tree that the source writes out grows several times with each level, because the result of a child is written again at every place that reads it"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1

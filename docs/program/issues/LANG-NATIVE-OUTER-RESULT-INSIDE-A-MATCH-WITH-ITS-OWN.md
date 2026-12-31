@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-OUTER-RESULT-INSIDE-A-MATCH-WITH-ITS-OWN
 title: "A fold is refused natively if it reads a child's result inside a match that has recursive results of its own, such as a sum over two optional children (E0079), and one that builds can fault where `ken run` answers"
-status: ready
+status: active
 owner: runtime
 size: S
 tier: T1
@@ -24,10 +24,17 @@ whichever children's results the inner arms read, and equals `ken run`.
 Programs and `c.sh` (native build against `ken run`):
 `/workspaces/ken/tmp/stw-outer.m2e1/`. The most ordinary one, `opt_sum`:
 
-```text data T = Leaf Int | Node (Option T) (Option T)
+```text
+data T = Leaf Int | Node (Option T) (Option T)
 
-Node c d ↦ match c { None ↦ 1; Some p ↦ match d { None ↦ recursive result for p;
-Some q ↦ add_int (recursive result for p) (recursive result for q) } } ```
+Node c d ↦ match c {
+  None ↦ 1;
+  Some p ↦ match d {
+    None ↦ recursive result for p;
+    Some q ↦ add_int (recursive result for p) (recursive result for q)
+  }
+}
+```
 
 | Program | What the arms of the inner match read | Native |
 |---|---|---|
