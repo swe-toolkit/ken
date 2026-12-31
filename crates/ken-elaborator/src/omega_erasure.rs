@@ -1794,9 +1794,10 @@ impl Scope {
         self.defined.borrow_mut().remove(&self.types.len());
         self.run.push(ty.clone());
         let defined = self.types.define(env, ty.clone(), val.clone()).or_else(|_| {
-            // The value's motives lost their ascriptions, as in `infer_node`.
+            // The value's motives lost their ascriptions, as in `infer_node`. The type can
+            // name a part of a written-out pair, as in `keep_bindings`.
             let hinted = reascribe_motives(env, &mut self.types.clone(), val)?;
-            self.types.define(env, ty.clone(), hinted)
+            self.types.define(env, take_pair_projections(ty), hinted)
         });
         if let Err(error) = defined {
             debug_assert!(false, "a kept value does not have its type: {error}");
@@ -5481,10 +5482,17 @@ mod tests {
             binding_types(&normalized)
         });
         let is_projected = |ty: &Term| take_pair_projections(ty) != *ty;
-        assert!(!types[0].is_empty(), "the result of the child that is not known is bound");
+        assert!(
+            !types[0].is_empty(),
+            "the result of the child that is not known is bound"
+        );
         assert!(!types[0].iter().any(is_projected), "{:?}", types[0]);
-        let letters = elaborated.globals["Char"];
-        let is_folded = |ty: &Term| ty.children().iter().any(|part| matches!(part, Term::Const { id, .. } if *id == letters));
+        let char_type = elaborated.globals["Char"];
+        let is_folded = |ty: &Term| {
+            ty.children()
+                .iter()
+                .any(|part| matches!(part, Term::Const { id, .. } if *id == char_type))
+        };
         assert!(types[1].iter().any(is_folded), "{:?}", types[1]);
     }
 

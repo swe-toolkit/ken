@@ -1333,8 +1333,7 @@ fn sum (t : T) : (a : Int) × Int =
     }
 
     /// The child that is known only while the program runs, beside those that are written out.
-    const ONE_LEAF: &str =
-        "fn one_leaf (n : Nat) : T = match n { Zero ↦ Leaf 6; Suc _ ↦ Leaf 7 }";
+    const ONE_LEAF: &str = "fn one_leaf (n : Nat) : T = match n { Zero ↦ Leaf 6; Suc _ ↦ Leaf 7 }";
 
     macro_rules! written_out_rows {
         ($($name:ident: $exits:expr, $helpers:literal, $arm:literal, $answer:literal;)*) => {$(
@@ -1439,12 +1438,18 @@ fn sum (t : T) : Int =
         let built = native_build(directory.path());
         assert!(built.status.success(), "{built:?}");
         let native = || Command::new(directory.path().join("native/ken-starter"));
-        let lanes: [(&str, &dyn Fn() -> Command); 2] =
-            [("ken run", &|| interpreter(directory.path())), ("native", &native)];
+        let lanes: [(&str, &dyn Fn() -> Command); 2] = [
+            ("ken run", &|| interpreter(directory.path())),
+            ("native", &native),
+        ];
         for (lane, command) in lanes {
             for (count, exit) in [(0, 10), (2, 8)] {
                 let ended = command().args(vec!["x"; count]).output().unwrap();
-                assert_eq!(ended.status.code(), Some(exit), "{lane}, {count}: {ended:?}");
+                assert_eq!(
+                    ended.status.code(),
+                    Some(exit),
+                    "{lane}, {count}: {ended:?}"
+                );
             }
             let stopped = command().arg("x").output().unwrap();
             assert!(!stopped.status.success(), "{lane}: {stopped:?}");
