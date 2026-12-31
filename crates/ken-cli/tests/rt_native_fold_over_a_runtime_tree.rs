@@ -783,15 +783,11 @@ fn sumw (args : List Bytes) (t : T) : Int =
     assert_builds(directory.path(), &[11, 13, 16, 20]);
 }
 
-// Transition sentinel: `LANG-NATIVE-BIND-OVER-A-LISTED-RESULT` retires it, and
-// each program must then end as `ken run` does. MEASURED: three folds that call
-// themselves on a direct child inside the match on the list end with the stated
-// codes under `ken run`, do not build, and leave no program behind; the refusal
-// has a code and says what is not supported. CLAIMED: none of them runs natively
-// with a wrong number, and none crashes the compiler. THE GAP: other shapes may
-// still be refused elsewhere.
+/// The result for the rest stands in the method of a fold that recurs, so it is bound
+/// at the start of its arm (`rt_native_recursive_result_shared`). Read inside that method
+/// it would be out of its own fold.
 #[test]
-fn a_direct_call_inside_the_match_on_the_list_does_not_build() {
+fn a_direct_call_inside_the_match_on_the_list() {
     for (fold, exits) in [
         (
             r#"data T = Leaf Nat | Node Nat T (List T)
@@ -805,7 +801,7 @@ fn go (t : T) : Nat =
       Cons x rest ↦ match (recursive result for rest) { Zero ↦ go l; Suc m ↦ plus (go l) (plus k m) }
     }
   }"#,
-            [1, 2, 5, 12],
+            [1, 2, 5, 12, 27, 58],
         ),
         (
             r#"data T = Leaf Nat | Node Nat T (List T)
@@ -819,7 +815,7 @@ fn go (t : T) : Nat =
       Cons x rest ↦ plus (plus (recursive result for rest) k) (go l)
     }
   }"#,
-            [1, 4, 12, 30],
+            [1, 4, 12, 30, 68, 146],
         ),
         (
             r#"data T = Leaf Nat | Node Nat T (List T)
@@ -833,10 +829,10 @@ fn go (t : T) : Nat =
       Cons x rest ↦ plus (go l) (plus k (recursive result for rest))
     }
   }"#,
-            [1, 4, 12, 30],
+            [1, 4, 12, 30, 68, 146],
         ),
     ] {
-        assert_refused(fold, "int_of (go (deep n))", &exits);
+        assert_exits(fold, "int_of (go (deep n))", &exits);
     }
 }
 
@@ -870,12 +866,11 @@ fn assert_refused_with(fold: &str, answer: &str, exits: &[i32], code: &str, text
     );
 }
 
-// Transition sentinel: `LANG-NATIVE-BIND-OVER-A-LISTED-RESULT` retires it.
-// Promise and gap as in the test above, for a node with two lists, where the
-// match on the second reads the first list's result.
+/// A node with two lists, where the match on the second reads the first list's result,
+/// which is bound before it.
 #[test]
-fn a_result_read_inside_the_match_on_another_list_does_not_build() {
-    assert_refused(
+fn a_result_read_inside_the_match_on_another_list() {
+    assert_exits(
         r#"data T = Leaf Int | Node Int (List T) (List T)
 fn deep (n : Nat) : T =
   match n { Zero ↦ Leaf 1; Suc m ↦ Node (int_of n) (Cons T (deep m) (Nil T)) (Cons T (Leaf (int_of m)) (Nil T)) }
@@ -891,15 +886,14 @@ fn go (t : T) : Int =
     }
   }"#,
         "go (deep n)",
-        &[1, 2, 5, 10],
+        &[1, 2, 5, 10, 17, 26],
     );
 }
 
-// Transition sentinel: a fold over a value made from a result has no package
-// yet; the one that builds it retires this row. Promise and gap as above.
+/// The value is made from a result, and the fold over it is another one.
 #[test]
-fn a_fold_over_a_value_made_from_a_result_does_not_build() {
-    assert_refused(
+fn a_fold_over_a_value_made_from_a_result() {
+    assert_exits(
         r#"data T = Leaf Int | Node Int (List T)
 fn deep (n : Nat) : T =
   match n { Zero ↦ Leaf 1; Suc m ↦ Node (int_of n) (Cons T (deep m) (Cons T (Leaf (int_of n)) (Nil T))) }
@@ -912,12 +906,16 @@ fn go (t : T) : Int =
     Node k xs ↦ match xs { Nil ↦ k; Cons x rest ↦ add_int (size (again (recursive result for x))) (recursive result for rest) }
   }"#,
         "go (deep n)",
-        &[1, 5, 15, 18],
+        &[1, 5, 15, 18, 22, 23],
     );
 }
 
 // Transition sentinel: a build that keeps the outer list's result readable in a
-// match on the inner container retires it. Promise and gap as above. The form
+// match on the inner container retires it. MEASURED: the program ends with the stated
+// codes under `ken run`, does not build, and leaves no program behind; the refusal has a
+// code and says what is not supported. CLAIMED: it does not run natively with a wrong
+// number, and does not crash the compiler. THE GAP: other shapes may still be refused
+// elsewhere. The form
 // that builds reads the rest beside that match:
 // `the_rest_read_beside_the_match_on_the_pair`.
 #[test]
