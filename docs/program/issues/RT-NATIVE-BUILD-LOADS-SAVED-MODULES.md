@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: [LANG-RUN-LOADS-SAVED-MODULES]
-blocks: [CI-FEWER-BUILDS-AND-REPEATED-CHECKS]
+blocks: [CI-FEWER-BUILDS-AND-REPEATED-CHECKS, DOC-COMPILED-LIBRARIES-AND-NATIVE-BUILD]
 github: null
 origin: "runtime-implementer evt_614xrvhhb55g, AC-0 of RT-NATIVE-LIBRARY-LINKED-HOST-CODE. L1, operator 2026-12-29 (compiled libraries) and 2026-12-30 (saved checks in CI). Steward-framed 2026-12-31."
 ---

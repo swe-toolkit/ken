@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-DATA-THAT-HOLDS-A-FUNCTION
 title: "Ordinary code is refused natively: a recursive function that takes a data value with a function in it, although the same program with a record builds"
-status: ready
+status: active
 owner: foundation
 size: S
 tier: T1

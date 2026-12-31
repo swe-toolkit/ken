@@ -63,8 +63,11 @@ Closed on 2026-12-31 (Steward), on the measurement `evt_614xrvhhb55g`:
 - **Nearly all of that is out of reach:** the functions are generic, take an open
   resource, or answer with a host action, and 49 section 4.1 admits none of these in
   the first table. What it would admit saves nothing measurable in the service.
-- **It opens again** if an archive may one day hold generic code, or copies of it for
-  fixed types. `RT-NATIVE-BUILD-LOADS-SAVED-MODULES` saves more for every program.
+- **It stays closed until after Linux ABI II** (operator, 2026-12-31: "concur, leave
+  it closed until after linux ABI 2"). It is then looked at beside shared libraries
+  and calls from C, and it needs archives that may hold generic code, or copies of
+  it for fixed types. `RT-NATIVE-BUILD-LOADS-SAVED-MODULES` saves more for every
+  program.
 
 Checks: 8 fired: the measured part that the contract admits is below the two seconds
 that the kick set as the limit.
