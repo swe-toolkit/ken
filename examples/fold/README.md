@@ -34,11 +34,12 @@ The output follows from the six laws of `Data.Text.Fold`:
 
 The file is read once, in order with `System.IO.foldFile`, at most 4096 octets
 at a time, so it may also be a pipe. The chunks are kept, for the length of the
-longest line has to be known first. Then the tool folds at `N`, or at one more
-than that length when it is smaller. Every line then has at most that many bytes
-and at most `N`, so by `fold_fits` no line is broken at either width, and an
-empty line has no segments at either; the output is the same. The width is a
-unary `Nat`, one cell per byte, so this keeps a large `N` from being built.
+longest line has to be known first, so nothing is written until the input ends.
+GNU writes as it reads. Then the tool folds at `N`, or at one more than that
+length when it is smaller. Every line then has at most that many bytes and at
+most `N`, so by `fold_fits` no line is broken at either width, and an empty line
+has no segments at either; the output is the same. The width is a unary `Nat`,
+one cell per byte, so this keeps a large `N` from being built.
 
 Each chunk goes through `fold_step`, and its emissions are written to stdout
 before the next chunk's turn. The `FoldState`, the pending bytes of the current

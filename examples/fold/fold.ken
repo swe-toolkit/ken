@@ -307,15 +307,16 @@ proc fold_chunks
     : HostIO APartial ExitCode
     visits [Console] =
   match chunks {
-    Nil ↦ emit_then (fold_finish state) (host_pure APartial ExitCode ExitCode.Success);
+    Nil ↦ emit_then (fold_finish state) (λ_. host_pure APartial ExitCode ExitCode.Success);
     Cons chunk rest ↦
       match fold_step at_blanks width state (bytes_to_list chunk) {
-        MkFoldStep emitted next ↦ emit_then emitted (fold_chunks at_blanks width next rest)
+        MkFoldStep emitted next ↦ emit_then emitted (λ_. fold_chunks at_blanks width next rest)
       }
   }
 
+-- `next` is a function, so that a chunk is folded after the ones before it are written.
 proc emit_then
-      (bytes : List UInt8) (next : HostIO APartial ExitCode)
+      (bytes : List UInt8) (next : Unit → HostIO APartial ExitCode)
     : HostIO APartial ExitCode
     visits [Console] =
   host_bind
@@ -326,7 +327,7 @@ proc emit_then
     (λwritten.
       match written {
         Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
-        Ok _ ↦ next
+        Ok _ ↦ next MkUnit
       })
 
 -- Writes `bytes` to stdout; an empty list is not written.
