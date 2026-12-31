@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-STACK-OF-A-STATED-SIZE
 title: "A native program ends in a segmentation fault on a list of 100,000 elements that ken run handles, because it runs on the stack that the shell happens to give"
-status: active
+status: merged
 owner: foundation
 size: S
 tier: T1

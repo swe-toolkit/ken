@@ -2,7 +2,7 @@
 id: LANG-NATIVE-UNREAD-CHILD-RESULT-HIDES-A-FAULT
 title: "A native fold over a container leaves out a fault in a child's result that nobody reads, and ken run reports it"
 status: ready
-owner: language
+owner: runtime
 size: S
 tier: T1
 gate: architect
