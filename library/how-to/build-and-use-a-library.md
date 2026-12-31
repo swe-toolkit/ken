@@ -105,12 +105,19 @@ dependency archives
 
 ## What the library saves
 
-The archive links eligible functions with admitted fixed argument and result
-types. Generic functions, functions with effects, and functions that take or
-return functions are not linked across this native boundary. They remain
-usable from the library, but each consuming program compiles a used function
-from its re-admitted checked body. No function value crosses a call to one of
-those exports
+The archive links an export when its checked callable shape meets the first
+table's admission rules. Those rules exclude type parameters and proof
+arguments, and require admitted argument and result types. In particular, a
+function-valued argument or result is not admitted. An eligible value that
+does not meet those rules is placed in the second table. A consuming program
+compiles a used non-type export from its re-admitted checked body, and no
+value crosses a call to that export
+([§4.1](../../spec/40-runtime/49-library-artifact-contract.md#41-admitted-types)).
+
+An effect row is checked separately against effects reached by the export's
+body. The presence of a stated row does not by itself change the callable
+shape or add host dispatch to the archive ABI. If the body reaches an effect,
+the row must state it
 ([§4.1](../../spec/40-runtime/49-library-artifact-contract.md#41-admitted-types)).
 
 The consumer checks the companion, saved exports, and archive before linking.
