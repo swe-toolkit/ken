@@ -185,6 +185,17 @@ fn paths_that_lead_anywhere_match_gnu() {
     check_group("paths_that_lead_anywhere_match_gnu", "anywhere");
 }
 
+/// Promise class: normative compatibility vector. The copy of a source that ends in `..` is the
+/// target itself, as for one that ends in `.`, and never what is above it. The file `e/a` beside
+/// the target has the name of one in the source, and stays.
+#[test]
+fn a_source_that_ends_in_two_dots_matches_gnu() {
+    check_group(
+        "a_source_that_ends_in_two_dots_matches_gnu",
+        "a source that ends in two dots",
+    );
+}
+
 /// CP-REPLACING AC-1. Promise class: normative compatibility vector. `--parents` and
 /// `--strip-trailing-slashes`.
 #[test]
@@ -817,6 +828,11 @@ fn each_divergence_in_replacing_is_as_stated() {
             .prints(plain)
             .changes(made_b),
         row("--debug zero n").prints("'zero' -> 'n'").fails(denied),
+        // GNU copies what is in `d`, since `e/d/s` was there.
+        row("-r --parents d/s/.. e")
+            .given("dir e/d 755 60.000000000 60.000000000")
+            .given("dir e/d/s 755 60.000000000 60.000000000")
+            .fails("cannot create directory 'e/d/s/..': File exists"),
         // GNU has other words for a pipe: `Invalid argument`.
         row("--reflink=always p n")
             .given("writer p \"\"")

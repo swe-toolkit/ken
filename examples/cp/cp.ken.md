@@ -1252,6 +1252,11 @@ as GNU does. Where a whole path is needed, `path_without_links` gives that of th
 directory, and `place_of` puts it in the place of the name that was typed. The
 messages have the name.
 
+In the directory a copy has the last name of its source. **It is never called `..`**,
+for that would lead out again: `cp -r d/s/.. e/k` copies what is in `d` to `e/k`
+itself, as `cp -r d/. e/k` does. `name_in_target` sees to that. With `--parents` the
+whole path is the name, and one that ends in `..` is refused.
+
 The host takes an empty path as the working directory. GNU says of an empty DEST
 that no such file exists. But under `-T` it finds a directory in the way, and
 `-r` fills that directory.
@@ -1664,7 +1669,7 @@ proc cp_source
                     operand
                     from
                     entry
-                    (inside directory (base_name operand))
+                    (inside directory (name_in_target operand))
                     progress);
           True ↦
             let name : Bytes =
@@ -1688,9 +1693,24 @@ proc cp_source
                         tools
                         operand
                         ready
-                        (λfrom. λentry. cp_inside tools side operand from entry name ready)))
+                        (λfrom.
+                          λentry.
+                            match names_parent operand {
+                              True ↦ fail (cannot_make name IOError.AlreadyExists) ready;
+                              False ↦ cp_inside tools side operand from entry name ready
+                            })))
         }
   }
+
+-- The name of the copy in the target directory. A last `..` would lead out of it, so the copy
+-- is then the target itself, as for a last `.`.
+fn name_in_target (source : Bytes) : Bytes =
+  match names_parent source {
+    True ↦ b".";
+    False ↦ base_name source
+  }
+
+fn names_parent (path : Bytes) : Bool = bytes_deceq_eq (base_name path) b".."
 
 fn bare_name (source : Bytes) : Bytes =
   match without_final_slashes source {
@@ -2303,7 +2323,7 @@ proc side_with_parents (tools : Tools) (source : Bytes) : HostIO AFull Side visi
 fn has_step_up (ways : List Bytes) : Bool =
   match ways {
     Nil ↦ False;
-    Cons way rest ↦ bool_or (bytes_deceq_eq (base_name way) b"..") (has_step_up rest)
+    Cons way rest ↦ bool_or (names_parent way) (has_step_up rest)
   }
 
 proc side_after (inner : Cap AFull) (ways : List Bytes) : HostIO AFull Side visits [FS] =
@@ -6388,6 +6408,9 @@ fn minds_links (manner : Manner) (tree : Tree) : Bool =
           (bool_or (leaves_all manner.existing) (follows manner tree)))
   }
 
+fn cannot_make (name : Bytes) (cause : IOError) : Bytes =
+  bytes_concat b"cannot create directory " (because name cause)
+
 fn cannot_replace (task : Task) : Bytes =
   bytes_concat
     b"cannot overwrite non-directory "
@@ -6458,7 +6481,7 @@ proc make_directory
             AFull
             Progress
             Progress
-            (fail (bytes_concat b"cannot create directory " (because task.name cause)) progress)
+            (fail (cannot_make task.name cause) progress)
             (put_back tools task);
         Ok empty ↦
           let
@@ -7722,6 +7745,10 @@ it says otherwise:
   exists` if one is there. Here each name is looked at, and `-b`, `-i` and `-n`
   count for it. So `cp -r --parents s/. e` copies what is in `s`. GNU makes `e/s` for the
   way, says `cannot create directory 'e/s/.': File exists`, and copies nothing.
+- **`--parents` with a SOURCE that ends in `..`.** `cp -r --parents d/s/.. e` makes `e/d`
+  and `e/d/s`, says `cannot create directory 'e/d/s/..': File exists`, and copies
+  nothing. So does GNU, unless both directories were there before: then it copies what is
+  in `d` to `e/d/s/..`.
 - **Whether a file can be written**, in the question of `-i`: a directory or a
   special file counts as writable if its mode lets anyone write.
 - **A directory that is its own copy through a link.** With `--remove-destination` or

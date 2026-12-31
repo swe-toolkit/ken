@@ -286,6 +286,8 @@ pub fn set_mode(path: &Path, mode: u32) {
 pub struct Place {
     pub outer: tempfile::TempDir,
     pub inner: PathBuf,
+    /// Where the tool starts: `inner`, or the folder of `in NAME`.
+    pub start: PathBuf,
     pub modes: Vec<(PathBuf, u32)>,
     pub times: Vec<(PathBuf, [Time; 2])>,
     pub faults: Vec<(String, i32)>,
@@ -304,6 +306,7 @@ impl Place {
         std::fs::write(outer.path().join("else/f"), "E").unwrap();
         let mut place = Place {
             outer,
+            start: inner.clone(),
             inner,
             modes: Vec::new(),
             times: Vec::new(),
@@ -355,6 +358,7 @@ impl Place {
             return self.stated.push(line.to_owned());
         }
         match words[..] {
+            ["in", name] => return self.start = self.path(name),
             ["writer", name, text] => {
                 let end = (name.to_owned(), self.path(name), unescaped(text));
                 return self.ends.writers.push(end);
@@ -1149,7 +1153,7 @@ pub fn run_row(
     streams: [File; 3],
     kept: &Path,
 ) -> Result<i32, String> {
-    std::env::set_current_dir(&place.inner).map_err(|error| error.to_string())?;
+    std::env::set_current_dir(&place.start).map_err(|error| error.to_string())?;
     for (file, stream) in streams.iter().zip(0..) {
         // SAFETY: both descriptors are open, and this process is a forked child whose
         // standard streams nothing else uses.
@@ -1193,7 +1197,7 @@ pub fn run_row(
         results,
         &row.args,
         &environment,
-        place.inner.as_os_str().as_bytes(),
+        place.start.as_os_str().as_bytes(),
         &mut ken_interp::PosixHost::new(),
     )
     .map_err(|error| format!("run error: {error:?}"))?;

@@ -1,6 +1,7 @@
 # More of what GNU coreutils 9.7 `cp` gave, in the same tree as the rows of gnu.txt and in
 # the same form. These are the options about a file that is there already.
 #   stdin TEXT    standard input for the command, which is empty otherwise
+#   given in NAME the command starts in this folder
 #   \s and \c at the end of a line of output: a space, and that the line does not end
 == removed first
 $ --remove-destination a dang
@@ -6774,3 +6775,511 @@ given dir o 755 60.000000000 60.000000000
 given link to/f ../o/f 60.000000000
 given file o/f old 644 60.000000000 60.000000000
 now file o/f one 644 60.000000000 60.000000000
+== a source that ends in two dots
+$ -r --copy-contents --keep-directory-symlink d/s/.. e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+made file e/k/a new 644 now now
+made dir e/k/s 750 now now
+made file e/k/s/b b 600 now now
+$ -r d/s/.. e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+made file e/k/a new 644 now now
+made dir e/k/s 750 now now
+made file e/k/s/b b 600 now now
+$ -rv d/s/.. e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+> 'd/s/../a' -> 'e/k/./a'
+> 'd/s/../s' -> 'e/k/./s'
+> 'd/s/../s/b' -> 'e/k/./s/b'
+made file e/k/a new 644 now now
+made dir e/k/s 750 now now
+made file e/k/s/b b 600 now now
+$ -rv d/s/../ e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+> 'd/s/../a' -> 'e/k/./a'
+> 'd/s/../s' -> 'e/k/./s'
+> 'd/s/../s/b' -> 'e/k/./s/b'
+made file e/k/a new 644 now now
+made dir e/k/s 750 now now
+made file e/k/s/b b 600 now now
+$ -a d/s/.. e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+now dir e/k 755 60.000000000 60.000000000
+made file e/k/a new 644 60.000000000 60.000000000
+made dir e/k/s 750 60.000000000 60.000000000
+made file e/k/s/b b 600 60.000000000 60.000000000
+$ -rv d/s/.. e/k/
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+> 'd/s/../a' -> 'e/k/./a'
+> 'd/s/../s' -> 'e/k/./s'
+> 'd/s/../s/b' -> 'e/k/./s/b'
+made file e/k/a new 644 now now
+made dir e/k/s 750 now now
+made file e/k/s/b b 600 now now
+$ -rv -t e/k d/s/..
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+> 'd/s/../a' -> 'e/k/./a'
+> 'd/s/../s' -> 'e/k/./s'
+> 'd/s/../s/b' -> 'e/k/./s/b'
+made file e/k/a new 644 now now
+made dir e/k/s 750 now now
+made file e/k/s/b b 600 now now
+$ -rlv d/s/.. e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+> 'd/s/../a' -> 'e/k/./a'
+> 'd/s/../s' -> 'e/k/./s'
+> 'd/s/../s/b' -> 'e/k/./s/b'
+made same e/k/a d/a
+made dir e/k/s 750 now now
+made same e/k/s/b d/s/b
+$ -rs d/s/.. e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+! cp: e/k/./a: can make relative symbolic links only in current directory
+! cp: e/k/./s/b: can make relative symbolic links only in current directory
+made dir e/k/s 750 now now
+exit 1
+$ -rbv d/s/.. e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+> 'd/s/../a' -> 'e/k/./a'
+> 'd/s/../s' -> 'e/k/./s'
+> 'd/s/../s/b' -> 'e/k/./s/b'
+made file e/k/a new 644 now now
+made dir e/k/s 750 now now
+made file e/k/s/b b 600 now now
+$ -r --parents d/s/.. e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+! cp: cannot create directory 'e/k/d/s/..': File exists
+made dir e/k/d 755 now now
+made dir e/k/d/s 750 now now
+exit 1
+$ -rv --parents d/s/.. e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+> d -> e/k/d
+> d/s -> e/k/d/s
+! cp: cannot create directory 'e/k/d/s/..': File exists
+made dir e/k/d 755 now now
+made dir e/k/d/s 750 now now
+exit 1
+$ -rv --parents d/s/../s e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+> d -> e/k/d
+> d/s -> e/k/d/s
+> 'd/s/../s/b' -> 'e/k/d/s/../s/b'
+made dir e/k/d 755 now now
+made dir e/k/d/s 750 now now
+made file e/k/d/s/b b 600 now now
+$ d/s/.. e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+! cp: -r not specified; omitting directory 'd/s/..'
+exit 1
+$ -rv d/s/.. d/a e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+> 'd/s/../a' -> 'e/k/./a'
+> 'd/s/../s' -> 'e/k/./s'
+> 'd/s/../s/b' -> 'e/k/./s/b'
+> 'd/a' -> 'e/k/a'
+made file e/k/a new 644 now now
+made dir e/k/s 750 now now
+made file e/k/s/b b 600 now now
+$ -rv d/s/.. d/s/.. e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+> 'd/s/../a' -> 'e/k/./a'
+> 'd/s/../s' -> 'e/k/./s'
+> 'd/s/../s/b' -> 'e/k/./s/b'
+! cp: warning: source directory 'd/s/..' specified more than once
+made file e/k/a new 644 now now
+made dir e/k/s 750 now now
+made file e/k/s/b b 600 now now
+$ -rT d/s/.. e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+made file e/k/a new 644 now now
+made dir e/k/s 750 now now
+made file e/k/s/b b 600 now now
+$ -rT d e/k/..
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+now file e/a new 644 60.000000000 now
+made dir e/s 750 now now
+made file e/s/b b 600 now now
+$ -r d/s/../a e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+made file e/k/a new 644 now now
+$ -rv d/s/.. n
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+> 'd/s/..' -> 'n'
+> 'd/s/../a' -> 'n/a'
+> 'd/s/../s' -> 'n/s'
+> 'd/s/../s/b' -> 'n/s/b'
+made dir n 755 now now
+made file n/a new 644 now now
+made dir n/s 750 now now
+made file n/s/b b 600 now now
+$ -rv d/s/.. d/s/../s e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+> 'd/s/../a' -> 'e/k/./a'
+> 'd/s/../s' -> 'e/k/./s'
+> 'd/s/../s/b' -> 'e/k/./s/b'
+> 'd/s/../s/b' -> 'e/k/s/b'
+made file e/k/a new 644 now now
+made dir e/k/s 750 now now
+made file e/k/s/b b 600 now now
+$ -rv --strip-trailing-slashes d/s/..// e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+> 'd/s/../a' -> 'e/k/./a'
+> 'd/s/../s' -> 'e/k/./s'
+> 'd/s/../s/b' -> 'e/k/./s/b'
+made file e/k/a new 644 now now
+made dir e/k/s 750 now now
+made file e/k/s/b b 600 now now
+$ -rv --remove-destination d/s/.. e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+> 'd/s/../a' -> 'e/k/./a'
+> 'd/s/../s' -> 'e/k/./s'
+> 'd/s/../s/b' -> 'e/k/./s/b'
+made file e/k/a new 644 now now
+made dir e/k/s 750 now now
+made file e/k/s/b b 600 now now
+$ -rnv d/s/.. e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+> 'd/s/../a' -> 'e/k/./a'
+> 'd/s/../s' -> 'e/k/./s'
+> 'd/s/../s/b' -> 'e/k/./s/b'
+made file e/k/a new 644 now now
+made dir e/k/s 750 now now
+made file e/k/s/b b 600 now now
+$ -rv l/.. e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+given link l d/s 60.000000000
+> 'l/../a' -> 'e/k/./a'
+> 'l/../s' -> 'e/k/./s'
+> 'l/../s/b' -> 'e/k/./s/b'
+made file e/k/a new 644 now now
+made dir e/k/s 750 now now
+made file e/k/s/b b 600 now now
+$ -rvP l/.. e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+given link l d/s 60.000000000
+> 'l/../a' -> 'e/k/./a'
+> 'l/../s' -> 'e/k/./s'
+> 'l/../s/b' -> 'e/k/./s/b'
+made file e/k/a new 644 now now
+made dir e/k/s 750 now now
+made file e/k/s/b b 600 now now
+$ -a l/.. e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+given link l d/s 60.000000000
+now dir e/k 755 60.000000000 60.000000000
+made file e/k/a new 644 60.000000000 60.000000000
+made dir e/k/s 750 60.000000000 60.000000000
+made file e/k/s/b b 600 60.000000000 60.000000000
+$ -rv --parents l/.. e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+given link l d/s 60.000000000
+> l -> e/k/l
+! cp: cannot create directory 'e/k/l/..': File exists
+made dir e/k/l 750 now now
+exit 1
+$ -rv d/s/.. e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+given file e/k/a old 600 60.000000000 60.000000000
+> 'd/s/../a' -> 'e/k/./a'
+> 'd/s/../s' -> 'e/k/./s'
+> 'd/s/../s/b' -> 'e/k/./s/b'
+now file e/k/a new 600 60.000000000 now
+made dir e/k/s 750 now now
+made file e/k/s/b b 600 now now
+$ -r d/s/.. le
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+given link le e/k 60.000000000
+made file e/k/a new 644 now now
+made dir e/k/s 750 now now
+made file e/k/s/b b 600 now now
+$ -r --copy-contents --keep-directory-symlink d/s/.. le
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+given link le e/k 60.000000000
+made file e/k/a new 644 now now
+made dir e/k/s 750 now now
+made file e/k/s/b b 600 now now
+$ -rv d/s/.. d
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+! cp: 'd/s/..' and 'd/.' are the same file
+exit 1
+$ -rv .. ../../e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+given in d/s
+> '../a' -> '../../e/k/./a'
+> '../s' -> '../../e/k/./s'
+> '../s/b' -> '../../e/k/./s/b'
+made file e/k/a new 644 now now
+made dir e/k/s 750 now now
+made file e/k/s/b b 600 now now
+$ -r --copy-contents --keep-directory-symlink .. ../../e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+given in d/s
+made file e/k/a new 644 now now
+made dir e/k/s 750 now now
+made file e/k/s/b b 600 now now
+$ -rl ../ ../../e/k
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+given in d/s
+made same e/k/a d/a
+made dir e/k/s 750 now now
+made same e/k/s/b d/s/b
+$ -rs -t ../../e/k ..
+bare
+given dir d 755 60.000000000 60.000000000
+given file d/a new 644 60.000000000 60.000000000
+given dir d/s 750 60.000000000 60.000000000
+given file d/s/b b 600 60.000000000 60.000000000
+given dir e 755 60.000000000 60.000000000
+given file e/a other 644 60.000000000 60.000000000
+given dir e/k 700 60.000000000 60.000000000
+given in d/s
+! cp: ../../e/k/./a: can make relative symbolic links only in current directory
+! cp: ../../e/k/./s/b: can make relative symbolic links only in current directory
+made dir e/k/s 750 now now
+exit 1
