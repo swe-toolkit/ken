@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-FOLD-WHOSE-ANSWER-CARRIES-A-PROOF
 title: "Ordinary code is refused natively: a fold over children in a list reads the value out of a child's result, and the result carries a proof"
-status: active
+status: merged
 owner: foundation
 size: S
 tier: T1

@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-RECURSIVE-RESULT-SHARED, LANG-NATIVE-NESTED-RESULT-OF-A-PAIR-WITH-TWO-CHILDREN]
-blocks: [RT-NATIVE-CHILDREN-RESULTS-SHARED]
+blocks: [RT-NATIVE-CHILDREN-RESULTS-SHARED, LANG-NATIVE-OUTER-RESULT-INSIDE-A-MATCH-WITH-ITS-OWN]
 github: null
 origin: "Architect evt_1g757qm0y8gtk, on a measurement of foundation-implementer (evt_wa35d7xv8ke6). Steward-framed 2026-12-30. L1b."
 ---

@@ -1,7 +1,7 @@
 ---
 id: APP-KV-SERVICE-RUNS-NATIVELY
 title: "kv_service as a native program that starts from a log of 16,000 records in two seconds"
-status: active
+status: merged
 owner: foundation
 size: M
 tier: T1

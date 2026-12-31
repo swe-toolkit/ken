@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-ABSOLUTE-PATHS
 title: "The coreutils tools take absolute paths, `..` and links that lead anywhere, as GNU's do"
-status: active
+status: merged
 owner: ergo
 size: M
 tier: T2
