@@ -1019,19 +1019,11 @@ Measured against coreutils 9.7 with `LC_ALL=C` and `TZ=UTC`:
 
 ## Authoring findings
 
-- **There is no native program.** `ken native-build` checks the tool and then
-  refuses `pos_divmod` of `Data.Numeric.Binary`, the division that
-  `Data.Time.CivilDate` uses. The tool itself does not call it:
-
-  ```text
-  error[E0075]: ken native-build: checked-core body view for checked
-  computational IH authoritative runtime body at
-  decl:native-program::Data::Numeric::Binary::pos_divmod failed in lane
-  stale_field_identity_order: declaration
-  decl:native-program::Data::Numeric::Binary::pos_divmod has stale field
-  identity/order for decl:native-program::Data::Numeric::Binary::pos_divmod:
-  pair body has no package-owned expected record/Sigma type
-  ```
+- **The tool builds natively.** `ken native-build` took two minutes with a debug
+  build of `ken` on a busy machine. The program answered as GNU did for `-t`, for
+  sizes, modes and times under `-c`, and for a file that does not exist, through
+  relative and absolute paths. No row runs it. An earlier `ken` refused
+  `pos_divmod` of `Data.Numeric.Binary`, which `Data.Time.CivilDate` uses.
 
 - **The scanner's `stat` dialect fits.** It reads `H` and `L` as modifiers
   only before `d` and `r`, takes a precision, and gives an unfinished

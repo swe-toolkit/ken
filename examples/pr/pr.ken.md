@@ -1992,17 +1992,11 @@ Measured under `ken run`, with a debug build of `ken` on a busy machine:
 
 ## Authoring findings
 
-- **The native build is refused.** `ken native-build` first refused `foldl` from
-  `Data.Collections.List`, for `motive result sort is not readable from
-  delivered declarations`. The tool now has two short loops of its own in place
-  of it. The answer after that, about `each_file`, came after 94 s of processor
-  time:
-
-  ```text
-  pair body has no package-owned expected record/Sigma type
-  ```
-
-  No way around this one was looked for. The tool runs in the interpreter and
-  makes no native claim.
+- **The tool builds natively.** `ken native-build` took under four minutes with a
+  debug build of `ken` on a busy machine. The program printed the same octets as
+  GNU for whole pages, `-l`, `-h`, `-n`, `-d`, `-o`, two files, a link and
+  standard input. No row runs it. Earlier versions of `ken` refused `foldl` from
+  `Data.Collections.List`, so the tool has two short loops of its own in place of
+  it, and then `each_file`.
 - **`render_decimal` is for numbers from zero up.** It writes a negative one as
   `0`, so `decimal` puts the sign in front itself.
