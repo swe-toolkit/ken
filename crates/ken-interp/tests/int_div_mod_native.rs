@@ -132,7 +132,7 @@ fn truncated_division_remainder_and_independent_identity_hold_across_signs_and_i
 }
 
 fn assert_zero_fault(symbol: &'static str, a: EvalVal, zero: EvalVal) {
-    let result = catch_unwind(|| prim_reduce(symbol, &[a, zero]));
+    let result = catch_unwind(AssertUnwindSafe(|| prim_reduce(symbol, &[a, zero])));
     let panic = result.expect_err("a zero divisor must fault, never return a value");
     let message = panic
         .downcast_ref::<String>()
