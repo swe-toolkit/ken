@@ -1,0 +1,24 @@
+{
+  "stack": {
+    "bytes": 1073741824
+  },
+  "runtime": {
+    "invocation_epochs": 18446744073709551615
+  },
+  "call_events": {
+    "event_generations": 18446744073709551615,
+    "live_pending_slots": 256
+  },
+  "invocation": {
+    "nodes": 16777216,
+    "words": 134217728,
+    "data_bytes": 268435456,
+    "native_int_limbs": 16777216
+  },
+  "persistent": {
+    "nodes": 16777216,
+    "words": 134217728,
+    "data_bytes": 268435456,
+    "native_int_limbs": 16777216
+  }
+}

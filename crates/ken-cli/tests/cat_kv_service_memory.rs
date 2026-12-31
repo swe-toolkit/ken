@@ -1,6 +1,9 @@
-//! Interpreter socket and restart acceptance for the versioned KV example.
+//! Socket and restart acceptance for the versioned KV example. Each row runs through the
+//! interpreter. `the_native_service_passes_every_row` builds the service once and runs all
+//! of them again on the native program.
 #![cfg(target_os = "linux")]
 
+use std::cell::RefCell;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::Shutdown;
@@ -37,6 +40,12 @@ fn example() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/kv_service/kv_service.ken")
 }
 
+thread_local! {
+    /// The native service that [`Run::spawn`] starts on this thread. Without one it starts
+    /// `ken run`.
+    static NATIVE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+}
+
 struct Run {
     cli: Child,
     root: Arc<TempDir>,
@@ -47,15 +56,16 @@ impl Run {
     fn spawn(root: Arc<TempDir>, size_limit: Option<libc::rlim_t>) -> Self {
         let socket = root.path().join("service.sock");
         let log_path = Path::new("writes.log");
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
+        let mut command = match NATIVE.with_borrow(Clone::clone) {
+            Some(service) => Command::new(service),
+            None => {
+                let mut ken = Command::new(env!("CARGO_BIN_EXE_ken"));
+                ken.args([Path::new("run"), &example(), Path::new("--")]);
+                ken
+            }
+        };
         command
-            .args([
-                Path::new("run"),
-                &example(),
-                Path::new("--"),
-                &socket,
-                log_path,
-            ])
+            .args([&socket, log_path])
             .current_dir(root.path())
             .env_remove("RUST_MIN_STACK")
             .process_group(0)
@@ -871,6 +881,113 @@ fn body_over_allowance_answers_413() {
     other.ask(GET_A, 404, EMPTY);
     other.finish();
     run.stop(libc::SIGTERM);
+}
+
+/// The service as a native program, with the profile that the example ships.
+fn native_service(directory: &Path) -> PathBuf {
+    let started = Instant::now();
+    let built = Command::new(env!("CARGO_BIN_EXE_ken"))
+        .arg("native-build")
+        .arg(example())
+        .arg(directory)
+        .arg(example().with_file_name("native_profile.json"))
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{built:?}");
+    eprintln!("kv_service native build: {:?}", started.elapsed());
+    directory.join("ken-starter")
+}
+
+/// One record of the service's log: `value` written to `key`. The outer frame is a length
+/// and the CRC-32 of the payload, least octet first; both lengths fit in one octet.
+fn record(key: &str, value: u32) -> Vec<u8> {
+    let mut payload = vec![u8::try_from(key.len()).unwrap()];
+    payload.extend_from_slice(key.as_bytes());
+    payload.extend_from_slice(value.to_string().as_bytes());
+    let mut sum = !0_u32;
+    for octet in &payload {
+        sum ^= u32::from(*octet);
+        for _ in 0..8 {
+            sum = (sum >> 1) ^ (0xEDB8_8320 & (sum & 1).wrapping_neg());
+        }
+    }
+    let mut wire = vec![u8::try_from(4 + payload.len()).unwrap()];
+    assert!(wire[0] < 0x80, "a length of one octet");
+    wire.extend_from_slice(&(!sum).to_le_bytes());
+    wire.extend_from_slice(&payload);
+    wire
+}
+
+/// The most memory that the running service has held, in KiB.
+fn peak_memory(run: &Run) -> u64 {
+    let status = fs::read_to_string(format!("/proc/{}/status", run.cli.id())).unwrap();
+    let peak = status.lines().find_map(|line| line.strip_prefix("VmHWM:"));
+    let peak = peak.expect("Linux states the peak").trim();
+    peak.strip_suffix(" kB").unwrap().parse().unwrap()
+}
+
+/// SOURCE: APP-KV-SERVICE-RUNS-NATIVELY AC-2 (16,000 records in less than 1 GiB).
+/// MEASURED: a service started on a log of 16,000 writes to as many keys says `serving`,
+/// answers three of the keys with their values at version 1 and one that is not there with
+/// 404, and has held less than 1 GiB.
+/// CLAIMED: the shipped profile holds a start from a long log, and the replay reaches the
+/// first write and the last.
+/// GAP: the time of the start is not held here; a shared machine makes it vary.
+fn starts_from_a_long_log() {
+    let root = Arc::new(tempfile::tempdir_in("/tmp").unwrap());
+    let log: Vec<u8> = (1..=16_000)
+        .flat_map(|n| record(&format!("item-{n:06}"), n % 10))
+        .collect();
+    fs::write(root.path().join("writes.log"), &log).unwrap();
+    let mut run = Run::start_in(root, None);
+    assert_eq!(fs::read(run.data()).unwrap(), log, "the log was cut");
+    let mut peer = run.client();
+    for (key, value) in [("000001", 1), ("007777", 7), ("016000", 0)] {
+        peer.ask(
+            format!("GET /kv/item-{key} HTTP/1.1\r\n\r\n").as_bytes(),
+            200,
+            format!(r#"{{"version":1,"value":{value}}}"#).as_bytes(),
+        );
+    }
+    peer.ask(b"GET /kv/item-016001 HTTP/1.1\r\n\r\n", 404, EMPTY);
+    let peak = peak_memory(&run);
+    eprintln!("kv_service native start from 16,000 records: peak {peak} KiB");
+    assert!(peak < 1 << 20, "{peak} KiB");
+    peer.finish();
+    run.stop(libc::SIGTERM);
+}
+
+/// SOURCE: APP-KV-SERVICE-RUNS-NATIVELY AC-1 (the native service equals `ken run` on the
+/// rows of the service) and AC-2. Durable invariant.
+/// MEASURED: every row of this file that starts the service, on one native program.
+/// CLAIMED: the native service answers, refuses, logs and restarts as `ken run` does.
+/// GAP: those rows hold what each lane answers to the same requests, not every exchange.
+/// The build is the costly part, so one test makes it and runs the rows in turn.
+#[test]
+fn the_native_service_passes_every_row() {
+    let directory = tempfile::tempdir().unwrap();
+    NATIVE.set(Some(native_service(directory.path())));
+    macro_rules! run {
+        ($($row:ident)*) => {$(
+            eprintln!("native: {}", stringify!($row));
+            $row();
+        )*};
+    }
+    run! {
+        versioned_round_trip
+        put_one_kib_body_and_read_back
+        rejected_writes_leave_existing_value_unchanged
+        decoder_refusals_answer_bad_request
+        routing_refusals_keep_the_status_policy
+        split_pipeline_and_head_refusal_isolate_connections
+        partial_request_idle_close_preserves_kv_state
+        acknowledged_writes_replay_at_their_versions
+        torn_tail_is_truncated_before_the_next_append
+        log_of_several_windows_replays_every_version
+        write_error_latches_put_without_another_append
+        body_over_allowance_answers_413
+        starts_from_a_long_log
+    }
 }
 
 /// The pure part of the service, with a `main` that replays a log of 100
