@@ -327,34 +327,20 @@ impl Drop for Opened {
     }
 }
 
-/// What GNU `cat` makes of `path`, in the words of the test program.
-fn by_cat(start: &Path, path: &str) -> String {
-    let mut cat = Command::new("cat");
-    cat.current_dir(start).env("LC_ALL", "C").arg("--").arg(path).stdin(Stdio::null());
-    let ended = cat.output().unwrap();
-    let error = String::from_utf8(ended.stderr).unwrap();
-    if ended.status.success() {
-        return String::from_utf8(ended.stdout).unwrap();
-    }
-    let reason = error.trim_end().rsplit(": ").next().unwrap();
-    match reason {
-        "No such file or directory" => "NotFound",
-        "Is a directory" => "IsDirectory",
-        "Not a directory" => "NotDirectory",
-        "Permission denied" => "PermissionDenied",
-        "Too many levels of symbolic links" => "ELOOP",
-        _ => panic!("{path}: {error}"),
-    }
-    .to_owned()
-}
-
 /// Promise class: durable invariant (spec 38 §1.12.1).
 ///
 /// MEASURED: in both lanes, what a program prints for each path under a header
-/// with `/`, `//` or `/.`, beside what GNU `cat` prints from the same folder.
+/// with `/`, `//` or `/.`, beside what GNU `cat` was recorded to answer.
 /// CLAIMED: such a program reads the file that every other program reads by that
 /// name. THE GAP: reading stands for the operations here; `path_walk_v1` in
 /// `ken-host` compares the walk with the kernel on random trees.
+///
+/// The record is of 2026-12-31, by `cat (GNU coreutils) 9.7`, with
+/// `LC_ALL=C cat -- PATH` in `start` of the same tree. An error stands for the
+/// reason that `cat` gave: `NotFound` for "No such file or directory",
+/// `IsDirectory` for "Is a directory", `NotDirectory` for "Not a directory", and
+/// `ELOOP` for "Too many levels of symbolic links". For a file of the machine,
+/// `cat` printed the file, so the record is the file's text.
 #[test]
 fn a_name_reads_what_cat_reads() {
     let tree = Tree::new(&["start/here", "beside", "far/end", "far/deep/inner"]);
@@ -373,41 +359,39 @@ fn a_name_reads_what_cat_reads() {
         symlink(text, tree.at(link)).unwrap();
     }
     let here = tree.whole("start/here");
-    let operands = [
+    let hostname = fs::read_to_string("/etc/hostname").unwrap();
+    let passwd = fs::read_to_string("/etc/passwd").unwrap();
+    let recorded = [
         // The six of the frame.
-        "etc/hostname".to_owned(),
-        "/etc/hostname".to_owned(),
-        "here".to_owned(),
-        here[1..].to_owned(),
-        here.clone(),
-        tree.whole("start/absolute"),
-        "absolute".to_owned(),
-        "../beside".to_owned(),
-        "./../start//here".to_owned(),
-        "chain".to_owned(),
-        format!("system{here}"),
-        "broken".to_owned(),
-        "dot".to_owned(),
-        "loop".to_owned(),
-        "loop/here".to_owned(),
-        "here/".to_owned(),
-        "here/..".to_owned(),
-        "gone/..".to_owned(),
-        "..".to_owned(),
-        ".".to_owned(),
-        "/".to_owned(),
-        "/..".to_owned(),
-        "//etc/hostname".to_owned(),
-        format!("/../..{here}"),
-        "/etc/passwd".to_owned(),
+        ("etc/hostname".to_owned(), "NotFound"),
+        ("/etc/hostname".to_owned(), hostname.as_str()),
+        ("here".to_owned(), "start/here"),
+        (here[1..].to_owned(), "NotFound"),
+        (here.clone(), "start/here"),
+        (tree.whole("start/absolute"), hostname.as_str()),
+        ("absolute".to_owned(), hostname.as_str()),
+        ("../beside".to_owned(), "beside"),
+        ("./../start//here".to_owned(), "start/here"),
+        ("chain".to_owned(), "far/end"),
+        (format!("system{here}"), "start/here"),
+        ("broken".to_owned(), "NotFound"),
+        ("dot".to_owned(), "IsDirectory"),
+        ("loop".to_owned(), "ELOOP"),
+        ("loop/here".to_owned(), "ELOOP"),
+        ("here/".to_owned(), "NotDirectory"),
+        ("here/..".to_owned(), "NotDirectory"),
+        ("gone/..".to_owned(), "NotFound"),
+        ("..".to_owned(), "IsDirectory"),
+        (".".to_owned(), "IsDirectory"),
+        ("/".to_owned(), "IsDirectory"),
+        ("/..".to_owned(), "IsDirectory"),
+        ("//etc/hostname".to_owned(), hostname.as_str()),
+        (format!("/../..{here}"), "start/here"),
+        ("/etc/passwd".to_owned(), passwd.as_str()),
     ];
-    let expected: String =
-        operands.iter().map(|path| by_cat(&start, path) + "\n").collect();
-    for text in ["start/here\n", "beside\n", "far/end\n"] {
-        assert!(expected.contains(text), "precondition: cat reads the files of the test");
-    }
+    let expected: String = recorded.iter().map(|(_, answer)| format!("{answer}\n")).collect();
     let operations: Vec<Operation> =
-        operands.iter().map(|path| ("read", path.as_str(), "")).collect();
+        recorded.iter().map(|(path, _)| ("read", path.as_str(), "")).collect();
     let words = words(&tree.top, &start, &operations);
     for root in ["/", "//", "/."] {
         let program =
