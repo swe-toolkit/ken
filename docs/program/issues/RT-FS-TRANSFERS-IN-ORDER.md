@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: [RT-FS-ABSOLUTE-PATHS]
-blocks: []
+blocks: [APP-COREUTILS-ABSOLUTE-PATHS]
 github: null
 origin: "runtime-implementer evt_1g0zhapyk4dd1 and Architect evt_3jtnpr30jrzkg, 2026-12-30, from RT-FS-ABSOLUTE-PATHS. It serves the operator's aim of the same day that a program can open what other programs open. Steward-framed 2026-12-30."
 ---

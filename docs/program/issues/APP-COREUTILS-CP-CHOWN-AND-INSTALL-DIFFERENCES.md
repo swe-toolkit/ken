@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-CP-CHOWN-AND-INSTALL-DIFFERENCES
 title: "cp --parents copies a file onto itself through a link, and chown -RLh and install -d name the wrong step"
-status: ready
+status: active
 owner: ergo
 size: S
 tier: T2
@@ -90,8 +90,8 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   and for files, the text stays. Each has a row. The mode of a new directory whose
   owner is refused stands on the page with a row.
 - **AC-5.** The page of `tail` gives its first native refusal as it is since
-  UNION-65: E0079, `[host_computation_as_data]`, in `tail_each`, after about six
-  minutes. The old one (`repeat_more`, formal parameter 4) is gone.
+  UNION-65: E0079, `[host_computation_as_data]`, in `tail_each`. The page gives no
+  time. The old one (`repeat_more`, formal parameter 4) is gone.
 - **AC-6.** A file that appears in a folder which `cp -r` has just made is left
   alone, with GNU's message and exit 1. A row stops the copy between the two steps.
 - **AC-7.** The other rows of `cp`, `chown`, `chgrp` and `install` stay as they

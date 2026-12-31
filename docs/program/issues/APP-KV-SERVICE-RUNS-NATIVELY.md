@@ -62,6 +62,11 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   the example, and the rows of AC-1 and AC-2 once the packages in front have landed.
   AC-2 is measured on a quiet machine. If it takes more than two seconds then, the
   handoff says where they go, and the Steward decides.
+- **Two candidates** (Steward, 2026-12-31). On main without
+  `LANG-NATIVE-NESTED-FOLD-INSIDE-TWO-BRACKETS` the service does not build. The first
+  candidate is the cheaper order of keys with its proofs and claims nothing native.
+  The second, after that package, has the profile, the native part of the page, and
+  AC-1 and AC-2.
 
 ## Stop
 
