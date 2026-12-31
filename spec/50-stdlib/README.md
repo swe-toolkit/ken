@@ -1032,6 +1032,10 @@ selector is specified in §1.4, not §2.
   closure and shutdown. Both compose existing framing and HostIO operations;
   neither needs a built-in. The completion laws do not establish chunking
   independence for arbitrary HTTP inputs.
+- [A pure model of host answers](99-host-model.md) specifies
+  `Capability.System.HostModel`: one-way descriptions of private requests,
+  a pure world for files and streams, and proofs conditional on a host
+  agreeing with the model. It does not establish that Linux agrees.
 - [Byte lines and words](77-text-lines.md) — LF-delimited records, ASCII
   word counts, and chunked counting and head over the structural byte view.
 - [Byte translation, deletion and squeezing](78-byte-translation.md) —
