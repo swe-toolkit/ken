@@ -138,7 +138,8 @@ impl Run {
         let tool = self.tool.id();
         eventually("the tool waits", || state(tool) == Some('S'));
         self.send(libc::SIGSTOP);
-        eventually("the tool is stopped", || state(tool) == Some('T'));
+        // A tracer, as in CI, makes the letter a small one.
+        eventually("the tool is stopped", || matches!(state(tool), Some('T' | 't')));
     }
 
     /// Lets the command end by itself.
@@ -180,7 +181,8 @@ fn eventually(what: &str, seen: impl Fn() -> bool) {
     }
 }
 
-/// The letter for the state of a process: `S` waits, `T` is stopped, and `Z` has ended.
+/// The letter for the state of a process: `S` waits, `T` is stopped (`t` if it is traced), and
+/// `Z` has ended.
 fn state(process: u32) -> Option<char> {
     let stat = std::fs::read_to_string(format!("/proc/{process}/stat")).ok()?;
     stat.rsplit_once(") ")?.1.chars().next()
