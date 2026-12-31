@@ -7,7 +7,7 @@ size: L
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-LIBRARY-EFFECTFUL-EXPORTS, LANG-NATIVE-LIBRARY-SHARES-CATALOG-TYPES]
-blocks: [LANG-NATIVE-LIBRARY-INSTANCES]
+blocks: [LANG-NATIVE-LIBRARY-INSTANCES, LANG-NATIVE-LIBRARY-EFFECT-CHECK-MISSES-A-DICTIONARY-IN-A-PAIR]
 github: null
 origin: "Operator 2026-12-29: proceed with filling the library gaps, except shared libraries and calls from C. Steward-framed the same day. L1."
 ---

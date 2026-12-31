@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-LIBRARY-LINKED-HOST-CODE
 title: "A program compiles a library's input and output code itself, because an archive may hold no code that calls the host"
-status: ready
+status: closed
 owner: runtime
 size: L
 tier: T1
@@ -56,4 +56,15 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 - The measurement of AC-0 shows no gain that a user would notice. Then report, and
   the Steward decides whether to go on.
 
-Checks: none fired.
+Closed on 2026-12-31 (Steward), on the measurement `evt_614xrvhhb55g`:
+
+- **At most** 1.8 s of 3.0 s (copy program) and 8.5 s of 44 s (`file_service`) lie in
+  the bodies that a program compiles for its library.
+- **Nearly all of that is out of reach:** the functions are generic, take an open
+  resource, or answer with a host action, and 49 section 4.1 admits none of these in
+  the first table. What it would admit saves nothing measurable in the service.
+- **It opens again** if an archive may one day hold generic code, or copies of it for
+  fixed types. `RT-NATIVE-BUILD-LOADS-SAVED-MODULES` saves more for every program.
+
+Checks: 8 fired: the measured part that the contract admits is below the two seconds
+that the kick set as the limit.

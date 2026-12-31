@@ -1,7 +1,7 @@
 ---
 id: CI-READ-AUDIT-TWO-OPAQUE-THREADS-AT-AN-EXEC
 title: "The read audit of CI fails a shard whose tests all pass when an exec ends two threads of its group that each left an opaque record"
-status: active
+status: merged
 owner: verify
 size: S
 tier: T2
