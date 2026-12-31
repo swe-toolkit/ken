@@ -872,6 +872,14 @@ def directory_hold(read):
     return "O_PATH" in read.flags and directory_open(read)
 
 
+def entry_hold(read):
+    """The hold that a path walk takes on each entry before it knows its kind,
+    so without O_DIRECTORY. As with `directory_hold`, the descriptor can
+    neither read nor list."""
+    return (read.syscall == "openat" and read.fd is not None and read.fd_path == read.path
+            and {"O_RDONLY", "O_PATH", "O_NOFOLLOW"} <= read.flags <= READ_ONLY_FLAGS | {"O_LARGEFILE", "O_PATH"})
+
+
 def held_not_a_link(read):
     """An empty-path readlinkat that found its own descriptor to be no link.
 
@@ -890,8 +898,9 @@ def root_fd_probe(read, root):
     if read.path != str(root) or read.fd_path != str(root):
         return False
     if read.syscall in {"open", "openat"}:
-        return directory_hold(read) or ("O_RDONLY" in read.flags and
-                                        read.flags <= READ_ONLY_FLAGS)
+        # The walk of a whole path, or of one with `..`, also comes through the root.
+        return (directory_hold(read) or entry_hold(read)
+                or "O_RDONLY" in read.flags and read.flags <= READ_ONLY_FLAGS)
     if read.result not in {"0", "?"}:
         return False
     return (read.syscall == "fstat" or

@@ -1466,6 +1466,28 @@ class PolicyTests(unittest.TestCase):
         policy, lines = self.link_walk(fixture, *fixture.split('/'))
         self.assertEqual(self.structural_fixture('\n'.join(lines), policy=policy)[0], {})
 
+    def test_link_walk_through_the_root_is_identity_and_not_a_listing(self):
+        # Run 52956437904, shards 6, 9 and 11: a test's own folder lies below
+        # the checkout, and the tool walks a whole path to it. Flags and results
+        # are the log's.
+        def walk(flags=self.HOLD_ENTRY, descriptor='</checkout>'):
+            return f'1 openat(3</>, "checkout", {flags}) = 4{descriptor}\n'
+        def found(lines):
+            return self.structural_fixture(lines)[0]
+        asked = f'1 readlinkat(4</checkout>, "", 0x7ffe375452f0, 4096) = {self.NOT_A_LINK}\n'
+        self.assertEqual(found(walk() + asked), {})
+        self.assertEqual(found(walk() + asked + '1 getdents64(4</checkout>, [], 32768) = 0\n'),
+                         {('uncovered listing', 'probe', '.'): {('getdents64', 'ok')}})
+        self.assertEqual(
+            found(walk() + '1 openat(4</checkout>, "examples/other", O_RDONLY) = 5</checkout/examples/other>\n'),
+            {('uncovered read', 'probe', 'examples/other'): {('openat', 'ok')}})
+        refused = {('unmapped read root', 'probe', '.'): {('openat', 'ok')}}
+        for line in (walk(self.HOLD_ENTRY + '|O_CREAT'), walk(descriptor='</elsewhere>'),
+                     # Without O_PATH the descriptor could read and list.
+                     walk('O_RDONLY|O_LARGEFILE|O_NOFOLLOW|O_CLOEXEC')):
+            with self.subTest(line=line):
+                self.assertEqual(found(line), refused)
+
     def test_link_walk_elsewhere_stays_a_finding(self):
         declared = 'conformance/fs/fixtures/three-lines.txt'
         for label, components, path in (
