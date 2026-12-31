@@ -12,8 +12,8 @@
 //! read the results. Each lane has a limit of processor time, which work that doubles at
 //! 24 or 30 levels exceeds. **CLAIMED:** the rule of `42 §3.3`, whichever child holds the
 //! fault, and that the work follows what is read. **THE GAP:** the fault is always a
-//! division by zero. A result that can fault and is read twice under a call, and not in
-//! every run, is still computed at each read. One row pins where the lanes still differ.
+//! division by zero. A result that can fault, and that some arms read and others don't
+//! or that each of two arguments may read, is still computed at each read. One row pins where the lanes still differ.
 #![cfg(target_os = "linux")]
 
 use std::os::unix::process::CommandExt;
