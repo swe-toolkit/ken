@@ -2,8 +2,8 @@
 //!
 //! `fixtures/coreutils_install/gnu.txt` has a tree of names, the arguments, and what GNU
 //! coreutils 9.7 `install` gave for them in that tree with `LC_ALL=C`. No test runs an
-//! `install` program. The tests named `*_as_stated` pin the tool's own answers and say what
-//! GNU does.
+//! `install` program. `pipes.txt` has more rows in the same tree. The tests named `*_as_stated`
+//! pin the tool's own answers and say what GNU does.
 //!
 //! `support/recorded_rows.rs` runs the rows and says what is compared.
 #![cfg(target_os = "linux")]
@@ -21,7 +21,10 @@ const TOOL: &str = "install";
 
 const IN_ORDER: bool = true;
 
-const FIXTURES: [&str; 1] = [include_str!("fixtures/coreutils_install/gnu.txt")];
+const FIXTURES: [&str; 2] = [
+    include_str!("fixtures/coreutils_install/gnu.txt"),
+    include_str!("fixtures/coreutils_install/pipes.txt"),
+];
 
 /// AC-1. Promise class: normative compatibility vector. The commands that the frame measured,
 /// each in the state that it met there.
@@ -143,6 +146,14 @@ fn mixed_options_match_gnu() {
     check_group("mixed_options_match_gnu", "mixed");
 }
 
+/// APP-COREUTILS-CP-AND-INSTALL-READ-PIPES-AND-DEVICES, AC-1 and AC-4. Promise class: normative
+/// compatibility vector. What a pipe, `/dev/null` or `/dev/stdin` gives is copied, and a file
+/// takes the place of a pipe.
+#[test]
+fn pipes_and_devices_match_gnu() {
+    check_group("pipes_and_devices_match_gnu", "pipes and devices");
+}
+
 fn row(args: &str) -> Row {
     Row::new("", args)
 }
@@ -165,6 +176,10 @@ fn the_source_is_opened_first_as_stated() {
             .given("file n \"\" 0 60.000000000 60.000000000")
             .prints("'zero' -> 'n'")
             .fails(closed),
+        // The same with a socket, which nobody can open.
+        row("s b")
+            .given("socket s 644 60.000000000 60.000000000")
+            .fails("cannot open 's' for reading: No such device or address"),
         // GNU has removed the link that leads to the source.
         row("la la").changes(copy_of_a),
         row("-v la la")
@@ -205,7 +220,6 @@ fn the_source_is_opened_first_as_stated() {
 #[test]
 fn each_divergence_is_as_stated() {
     let refused = |option: &str| format!("unsupported option '{option}'");
-    let pipe = "not copying special file 'p'";
     let plain = "copy offload: avoided, reflink: no, sparse detection: no";
     let long = "n".repeat(255);
     let made = "made file n aaa 755 now now";
@@ -214,21 +228,6 @@ fn each_divergence_is_as_stated() {
         row("-s a n").fails(&refused("-s")),
         row("--strip a b").fails(&refused("--strip")),
         row("--compare --strip a n").fails(&refused("--strip")),
-        // GNU waits for a writer.
-        row("p n").fails(pipe),
-        row("-v p b").fails(pipe),
-        row("-b p b").fails(pipe),
-        row("-C p n")
-            .given("file n \"\" 755 60.000000000 60.000000000")
-            .fails(pipe),
-        row("-v a p e")
-            .prints("'a' -> 'e/a'")
-            .fails(pipe)
-            .changes("made file e/a aaa 755 now now"),
-        // GNU removes `b` and then cannot open the socket.
-        row("s b")
-            .given("socket s 644 60.000000000 60.000000000")
-            .fails("not copying special file 's'"),
         // GNU says that it cannot open `a`.
         Row::new("", "-D -t \"\" a").fails("failed to access '': No such file or directory"),
         // GNU has made each directory with its mode, and does not ask for a change.

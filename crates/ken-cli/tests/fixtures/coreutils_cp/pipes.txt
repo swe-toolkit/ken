@@ -1,0 +1,499 @@
+# What GNU coreutils 9.7 `cp` gave for pipes and devices, in the same tree as the rows of gnu.txt and
+# in the same form, with these lines more:
+#   given writer NAME TEXT   when the command opens this pipe to read it, the text is written to
+#                            it and that end is closed. `unread NAME` if it never does.
+#   given reader NAME        this pipe has a reader from the start, and `read NAME TEXT` is what
+#                            came through it
+#   given limit OCTETS       no file can get longer than this
+#   given pipes              standard input and standard output are pipes
+#   {x*3}                    xxx
+# A pipe that was read has `now/TIME` as its access time, since a file system may not keep that.
+== pipes as a source
+$ p n
+given writer p XY
+made file n XY 644 now now
+now fifo p 644 now/105.000000015 now
+$ p n
+given writer p ""
+made file n "" 644 now now
+$ p b
+given writer p XY
+now file b XY 755 91.000000002 now
+now fifo p 644 now/105.000000015 now
+$ p e
+given writer p XY
+made file e/p XY 644 now now
+now fifo p 644 now/105.000000015 now
+$ p a e
+given writer p XY
+made file e/a aaa 640 now now
+made file e/p XY 644 now now
+now fifo p 644 now/105.000000015 now
+$ p p e
+given writer p XY
+! cp: warning: source file 'p' specified more than once
+made file e/p XY 644 now now
+now fifo p 644 now/105.000000015 now
+$ lp n
+given link lp p 60.000000000
+given writer p XY
+made file n XY 644 now now
+now fifo p 644 now/105.000000015 now
+$ p n
+given mode p 755
+given writer p XY
+made file n XY 755 now now
+now fifo p 755 now/105.000000015 now
+$ p n
+given mode p 0
+! cp: cannot open 'p' for reading: Permission denied
+exit 1
+$ -p p n
+given mode p 640
+given writer p ""
+made file n "" 640 105.000000015 160.000000000
+$ -a --copy-contents p n
+given writer p ""
+made file n "" 644 105.000000015 160.000000000
+$ --preserve=mode p n
+given mode p 751
+given writer p XY
+made file n XY 751 now now
+now fifo p 751 now/105.000000015 now
+$ -u p n
+given writer p XY
+made file n XY 644 now now
+now fifo p 644 now/105.000000015 now
+$ -u p b
+$ -u p old
+given writer p XY
+now file old XY 600 92.000000003 now
+now fifo p 644 now/105.000000015 now
+$ -n p b
+$ -i p b
+stdin y\n
+given writer p XY
+! cp: overwrite 'b'?\s\c
+now file b XY 755 91.000000002 now
+now fifo p 644 now/105.000000015 now
+$ -i p b
+stdin n\n
+! cp: overwrite 'b'?\s\c
+exit 1
+$ -b p b
+given writer p XY
+made file b XY 644 now now
+made file b~ bbbbb 755 91.000000002 200.000000000
+now fifo p 644 now/105.000000015 now
+$ --remove-destination p b
+given writer p XY
+made file b XY 644 now now
+now fifo p 644 now/105.000000015 now
+$ -v --remove-destination p b
+given writer p XY
+> removed 'b'
+> 'p' -> 'b'
+made file b XY 644 now now
+now fifo p 644 now/105.000000015 now
+$ -f p zero
+given writer p XY
+now fifo p 644 now/105.000000015 now
+made file zero XY 644 now now
+$ p zero
+given writer p ""
+! cp: cannot create regular file 'zero': Permission denied
+exit 1
+$ p la
+given writer p XY
+now file a XY 640 90.000000001 now
+now same ha a
+now fifo p 644 now/105.000000015 now
+$ -b p la
+given writer p XY
+made file la XY 644 now now
+made link la~ a now 60.000000000
+now fifo p 644 now/105.000000015 now
+$ p dang
+given writer p ""
+! cp: not writing through dangling symlink 'dang'
+exit 1
+$ -v p n
+given writer p XY
+> 'p' -> 'n'
+made file n XY 644 now now
+now fifo p 644 now/105.000000015 now
+$ -P p n
+given writer p XY
+made file n XY 644 now now
+now fifo p 644 now/105.000000015 now
+$ -d p n
+given writer p XY
+made file n XY 644 now now
+now fifo p 644 now/105.000000015 now
+$ -L p n
+given writer p XY
+made file n XY 644 now now
+now fifo p 644 now/105.000000015 now
+$ -H lp n
+given link lp p 60.000000000
+given writer p XY
+made file n XY 644 now now
+now fifo p 644 now/105.000000015 now
+$ -P lp n
+given link lp p 60.000000000
+made link n p now now
+$ --copy-contents p n
+given writer p XY
+made file n XY 644 now now
+now fifo p 644 now/105.000000015 now
+$ -r --copy-contents p n
+given writer p XY
+made file n XY 644 now now
+now fifo p 644 now/105.000000015 now
+$ -r --copy-contents d n
+given fifo d/s/q 640 60.000000000 60.000000000
+given writer d/s/q Q
+now fifo d/s/q 640 now/60.000000000 now
+made dir n 700 now now
+made link n/dang none now now
+made file n/hx xx 600 now now
+made link n/ls s now now
+made link n/lx x now now
+made dir n/s 755 now now
+made file n/s/q Q 640 now now
+made file n/s/y yy 644 now now
+made file n/x xx 600 now now
+$ -rn --copy-contents d/s e
+given fifo d/s/q 640 60.000000000 60.000000000
+given file e/s/q old 644 60.000000000 60.000000000
+made file e/s/y yy 644 now now
+$ -r --copy-contents -v p a e
+given writer p XY
+> 'p' -> 'e/p'
+> 'a' -> 'e/a'
+made file e/a aaa 640 now now
+made file e/p XY 644 now now
+now fifo p 644 now/105.000000015 now
+$ --attributes-only p n
+given writer p ""
+made file n "" 644 now now
+$ --parents p e
+given writer p XY
+made file e/p XY 644 now now
+now fifo p 644 now/105.000000015 now
+$ -T p d
+! cp: cannot overwrite directory 'd' with non-directory 'p'
+exit 1
+$ p n/
+given writer p ""
+! cp: cannot create regular file 'n/': Not a directory
+exit 1
+$ s n
+given socket s 644 60.000000000 60.000000000
+! cp: cannot open 's' for reading: No such device or address
+exit 1
+$ -f s b
+given socket s 644 60.000000000 60.000000000
+! cp: cannot open 's' for reading: No such device or address
+exit 1
+$ --preserve=links p p2 e
+given same p2 p
+given writer p XY
+made file e/p XY 644 now now
+made same e/p2 e/p
+now fifo p 644 now/105.000000015 now
+now same p2 p
+$ p n
+given limit 102400
+given writer p {x*200000}
+! cp: error writing 'n': File too large
+made file n {x*102400} 644 now now
+now fifo p 644 now/105.000000015 now
+exit 1
+$ p b
+given limit 102400
+given writer p {x*200000}
+! cp: error writing 'b': File too large
+now file b {x*102400} 755 91.000000002 now
+now fifo p 644 now/105.000000015 now
+exit 1
+$ -b p b
+given limit 102400
+given writer p {x*200000}
+! cp: error writing 'b': File too large
+now fifo p 644 now/105.000000015 now
+exit 1
+== pipes as the copy
+$ a p
+given reader p
+now fifo p 644 105.000000015 now
+read p aaa
+$ b p
+given mode p 666
+given reader p
+now fifo p 666 105.000000015 now
+read p bbbbb
+$ -f a p
+given reader p
+now fifo p 644 105.000000015 now
+read p aaa
+$ -p a p
+given reader p
+now fifo p 640 90.000000001 100.123456789
+read p aaa
+$ --preserve=mode a p
+given reader p
+now fifo p 640 105.000000015 now
+read p aaa
+$ --preserve=timestamps a p
+given reader p
+now fifo p 644 90.000000001 100.123456789
+read p aaa
+$ --no-preserve=mode a p
+given reader p
+now fifo p 644 105.000000015 now
+read p aaa
+$ -a a p
+given reader p
+now fifo p 640 90.000000001 100.123456789
+read p aaa
+$ -r a p
+given reader p
+now fifo p 644 105.000000015 now
+read p aaa
+$ -P a p
+given reader p
+now fifo p 644 105.000000015 now
+read p aaa
+$ -v a p
+given reader p
+> 'a' -> 'p'
+now fifo p 644 105.000000015 now
+read p aaa
+$ -i a p
+stdin y\n
+given reader p
+! cp: overwrite 'p'?\s\c
+now fifo p 644 105.000000015 now
+read p aaa
+$ -i a p
+stdin n\n
+! cp: overwrite 'p'?\s\c
+exit 1
+$ -n a p
+$ -n -v a p
+$ -u a p
+$ -u b p
+given reader p
+now fifo p 644 105.000000015 now
+read p bbbbb
+$ --update=none-fail a p
+! cp: not replacing 'p'
+exit 1
+$ --attributes-only a p
+given reader p
+read p ""
+$ --attributes-only -p a p
+given reader p
+now fifo p 640 90.000000001 100.123456789
+read p ""
+$ -b a p
+made file p aaa 640 now now
+made fifo p~ 644 105.000000015 160.000000000
+$ --backup=numbered -v a p
+> 'a' -> 'p' (backup: 'p.~1~')
+made file p aaa 640 now now
+made fifo p.~1~ 644 105.000000015 160.000000000
+$ --remove-destination a p
+made file p aaa 640 now now
+$ --remove-destination -v a p
+> removed 'p'
+> 'a' -> 'p'
+made file p aaa 640 now now
+$ --preserve=links a p
+given same p2 p
+made file p aaa 640 now now
+$ a lp
+given link lp p 60.000000000
+given reader p
+now fifo p 644 105.000000015 now
+read p aaa
+$ -b a lp
+given link lp p 60.000000000
+made file lp aaa 640 now now
+made link lp~ p now 60.000000000
+$ --remove-destination a lp
+given link lp p 60.000000000
+made file lp aaa 640 now now
+$ a p
+given mode p 0
+! cp: cannot create regular file 'p': Permission denied
+exit 1
+$ -v a p
+given mode p 0
+> 'a' -> 'p'
+! cp: cannot create regular file 'p': Permission denied
+exit 1
+$ -f a p
+given mode p 0
+made file p aaa 640 now now
+$ -f -v a p
+given mode p 0
+> 'a' -> 'p'
+> removed 'p'
+made file p aaa 640 now now
+$ -f a p
+given mode p 444
+made file p aaa 640 now now
+$ a b p
+! cp: target 'p': Not a directory
+exit 1
+$ -r d p
+! cp: cannot overwrite non-directory 'p' with directory 'd'
+exit 1
+$ -r d/s e
+given fifo e/s/y 644 60.000000000 60.000000000
+given reader e/s/y
+now fifo e/s/y 644 60.000000000 now
+read e/s/y yy
+$ p p2
+given fifo p2 600 60.000000000 60.000000000
+given writer p XY
+given reader p2
+now fifo p 644 now/105.000000015 now
+now fifo p2 600 60.000000000 now
+read p2 XY
+$ a s
+given socket s 644 60.000000000 60.000000000
+! cp: cannot create regular file 's': No such device or address
+exit 1
+$ -f a s
+given socket s 644 60.000000000 60.000000000
+made file s aaa 640 now now
+$ la p
+given reader p
+now fifo p 644 105.000000015 now
+read p aaa
+$ zero p
+given reader p
+! cp: cannot open 'zero' for reading: Permission denied
+read p ""
+exit 1
+== one pipe twice
+$ p p
+! cp: 'p' and 'p' are the same file
+exit 1
+$ -f p p
+! cp: 'p' and 'p' are the same file
+exit 1
+$ -b p p
+! cp: 'p' and 'p' are the same file
+exit 1
+$ -bf p p
+! cp: 'p' and 'p' are the same file
+exit 1
+$ --remove-destination p p
+! cp: 'p' and 'p' are the same file
+exit 1
+$ p lp
+given link lp p 60.000000000
+! cp: 'p' and 'lp' are the same file
+exit 1
+$ lp p
+given link lp p 60.000000000
+! cp: 'lp' and 'p' are the same file
+exit 1
+$ -b lp p
+given link lp p 60.000000000
+! cp: 'lp' and 'p' are the same file
+exit 1
+$ -b p lp
+given link lp p 60.000000000
+given writer p XY
+made file lp XY 644 now now
+made link lp~ p now 60.000000000
+now fifo p 644 now/105.000000015 now
+$ --remove-destination p lp
+given link lp p 60.000000000
+given writer p XY
+made file lp XY 644 now now
+now fifo p 644 now/105.000000015 now
+$ --remove-destination lp p
+given link lp p 60.000000000
+! cp: 'lp' and 'p' are the same file
+exit 1
+$ p p2
+given same p2 p
+! cp: 'p' and 'p2' are the same file
+exit 1
+$ -f p p2
+given same p2 p
+! cp: 'p' and 'p2' are the same file
+exit 1
+$ -b p p2
+given same p2 p
+given writer p XY
+now fifo p 644 now/105.000000015 now
+made file p2 XY 644 now now
+made same p2~ p
+$ --remove-destination p p2
+given same p2 p
+given writer p XY
+now fifo p 644 now/105.000000015 now
+made file p2 XY 644 now now
+$ p e/.
+given same e/p p
+! cp: 'p' and 'e/./p' are the same file
+exit 1
+== devices and standard streams
+$ /dev/null n
+made file n "" 644 now now
+$ /dev/null b
+now file b "" 755 91.000000002 now
+$ -v /dev/null n
+> '/dev/null' -> 'n'
+made file n "" 644 now now
+$ /dev/null e
+made file e/null "" 644 now now
+$ a /dev/null
+$ -v a /dev/null
+> 'a' -> '/dev/null'
+$ -n a /dev/null
+$ /dev/stdin n
+stdin hey\n
+given pipes
+made file n hey\n 600 now now
+$ /dev/stdin b
+stdin hey\n
+given pipes
+now file b hey\n 755 91.000000002 now
+$ /dev/stdin e
+stdin hey\n
+given pipes
+made file e/stdin hey\n 600 now now
+$ /dev/stdin n
+given pipes
+made file n "" 600 now now
+$ a /dev/stdout
+given pipes
+> aaa\c
+$ a b /dev/stdout
+given pipes
+! cp: target '/dev/stdout': Not a directory
+exit 1
+$ /dev/stdin /dev/stdout
+stdin hey\n
+given pipes
+> hey
+$ p /dev/stdout
+given pipes
+given writer p XY\n
+> XY
+now fifo p 644 now/105.000000015 now
+$ /dev/stdin p
+stdin hey
+given pipes
+given reader p
+now fifo p 644 105.000000015 now
+read p hey
+$ -u a /dev/null

@@ -102,6 +102,11 @@ export write_all_exact_prefix_prop,
   readFileChunk,
   readNextChunk,
   readNextUpTo,
+  CopyEnd,
+  CopiedToEnd,
+  SourceUnreadable,
+  TargetUnwritable,
+  copyToEnd,
   FileFold,
   FileFolded,
   FileUnopenable,
@@ -836,6 +841,76 @@ const chunk_capacity : Int = 4096
 
 -- A window longer than the buffer is cut to it.
 const beyond_any_buffer : Int = 9007199254740992
+```
+
+## Copying in order
+
+`copyToEnd` copies an open file into another one, from the position of each to the
+end of `source`, both [in order](#in-order). So either may be a pipe, a terminal or a
+device. It writes each chunk before it reads the next one: `target` need not wait for
+the end of `source`, and no more than one chunk is held.
+
+The answer says which side failed. What was written before that stays written. A
+source without an end, such as `/dev/zero`, is copied until a write fails. The loop's
+bound of 2^54 chunks counts as a failed read with `NoProgress`.
+
+```ken
+pub data CopyEnd = CopiedToEnd | SourceUnreadable ResourceError | TargetUnwritable ResourceError
+
+pub proc copyToEnd
+      (a : Auth)
+      (source : Resource ResourceKind.FsHandle)
+      (target : Resource ResourceKind.FsHandle)
+      (buffer : BufferHandle)
+    : HostIO a CopyEnd
+    visits [FS] =
+  host_bind
+    a
+    (Turn Unit CopyEnd)
+    CopyEnd
+    (repeat_turns a Unit CopyEnd (copy_chunk a source target buffer) loop_doublings MkUnit)
+    (λturn.
+      host_pure
+        a
+        CopyEnd
+        (match turn {
+          Done ended ↦ ended;
+          Again _ ↦ SourceUnreadable ResourceError.NoProgress
+        }))
+
+proc copy_chunk
+      (a : Auth)
+      (source : Resource ResourceKind.FsHandle)
+      (target : Resource ResourceKind.FsHandle)
+      (buffer : BufferHandle)
+      (_ : Unit)
+    : HostIO a (Turn Unit CopyEnd)
+    visits [FS] =
+  host_bind
+    a
+    InputChunk
+    (Turn Unit CopyEnd)
+    (readNextChunk a source buffer)
+    (λchunk.
+      match chunk {
+        InputEnd ↦ host_pure a (Turn Unit CopyEnd) (Done Unit CopyEnd CopiedToEnd);
+        InputFailed error ↦
+          host_pure a (Turn Unit CopyEnd) (Done Unit CopyEnd (SourceUnreadable error));
+        InputOctets octets ↦
+          host_bind
+            a
+            (Result ResourceError Unit)
+            (Turn Unit CopyEnd)
+            (writeNextBytes a target buffer octets)
+            (λwritten.
+              host_pure
+                a
+                (Turn Unit CopyEnd)
+                (match written {
+                  Err error ↦ Done Unit CopyEnd (TargetUnwritable error);
+                  Ok _ ↦ Again Unit CopyEnd MkUnit
+                }))
+      })
 ```
 
 ## Folding a whole input

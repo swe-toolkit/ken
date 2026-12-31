@@ -1,0 +1,185 @@
+# What GNU coreutils 9.7 `install` gave for pipes and devices, in the same tree as the rows of gnu.txt
+# and in the same form, with these lines more:
+#   given writer NAME TEXT   when the command opens this pipe to read it, the text is written to
+#                            it and that end is closed. `unread NAME` if it never does.
+#   given reader NAME        this pipe has a reader from the start, and `read NAME TEXT` is what
+#                            came through it
+#   given limit OCTETS       no file can get longer than this
+#   given pipes              standard input and standard output are pipes
+#   {x*3}                    xxx
+# A pipe that was read has `now/TIME` as its access time, since a file system may not keep that.
+== pipes and devices
+$ p n
+given writer p XY
+made file n XY 755 now now
+now fifo p 644 now/105.000000015 now
+$ p n
+given writer p ""
+made file n "" 755 now now
+$ p b
+given writer p XY
+made file b XY 755 now now
+now fifo p 644 now/105.000000015 now
+$ -v p b
+given writer p XY
+> removed 'b'
+> 'p' -> 'b'
+made file b XY 755 now now
+now fifo p 644 now/105.000000015 now
+$ p e
+given writer p XY
+made file e/p XY 755 now now
+now fifo p 644 now/105.000000015 now
+$ p a e
+given writer p XY
+made file e/a aaa 755 now now
+made file e/p XY 755 now now
+now fifo p 644 now/105.000000015 now
+$ p p e
+given writer p XY
+! install: will not overwrite just-created 'e/p' with 'p'
+made file e/p XY 755 now now
+now fifo p 644 now/105.000000015 now
+exit 1
+$ lp n
+given link lp p 60.000000000
+given writer p XY
+made file n XY 755 now now
+now fifo p 644 now/105.000000015 now
+$ p n
+given mode p 0
+! install: cannot open 'p' for reading: Permission denied
+exit 1
+$ -b p b
+given writer p XY
+made file b XY 755 now now
+made file b~ bbbbb 755 91.000000002 200.000000000
+now fifo p 644 now/105.000000015 now
+$ -b -v p b
+given writer p XY
+> 'p' -> 'b' (backup: 'b~')
+made file b XY 755 now now
+made file b~ bbbbb 755 91.000000002 200.000000000
+now fifo p 644 now/105.000000015 now
+$ -m 600 p n
+given writer p XY
+made file n XY 600 now now
+now fifo p 644 now/105.000000015 now
+$ -p p n
+given writer p ""
+made file n "" 755 105.000000015 160.000000000
+$ -D p n/m
+given writer p XY
+made dir n 755 now now
+made file n/m XY 755 now now
+now fifo p 644 now/105.000000015 now
+$ -C p n
+given file n XY 755 60.000000000 60.000000000
+given writer p XY
+made file n XY 755 now now
+now fifo p 644 now/105.000000015 now
+$ -T p d
+! install: cannot overwrite directory 'd' with non-directory 'p'
+exit 1
+$ p n/
+given writer p ""
+! install: cannot create regular file 'n/': Not a directory
+exit 1
+$ s n
+given socket s 644 60.000000000 60.000000000
+! install: cannot open 's' for reading: No such device or address
+exit 1
+$ -b s b
+given socket s 644 60.000000000 60.000000000
+! install: cannot open 's' for reading: No such device or address
+exit 1
+$ p p
+! install: 'p' and 'p' are the same file
+exit 1
+$ -b p p
+! install: 'p' and 'p' are the same file
+exit 1
+$ lp p
+given link lp p 60.000000000
+! install: 'lp' and 'p' are the same file
+exit 1
+$ p lp
+given link lp p 60.000000000
+given writer p XY
+made file lp XY 755 now now
+now fifo p 644 now/105.000000015 now
+$ p p2
+given same p2 p
+given writer p XY
+now fifo p 644 now/105.000000015 now
+made file p2 XY 755 now now
+$ a p
+made file p aaa 755 now now
+$ -v a p
+> removed 'p'
+> 'a' -> 'p'
+made file p aaa 755 now now
+$ -b a p
+made file p aaa 755 now now
+made fifo p~ 644 105.000000015 160.000000000
+$ -C a p
+made file p aaa 755 now now
+$ -p a p
+made file p aaa 755 90.000000001 100.123456789
+$ a lp
+given link lp p 60.000000000
+made file lp aaa 755 now now
+$ a p
+given mode p 0
+made file p aaa 755 now now
+$ /dev/null n
+made file n "" 755 now now
+$ /dev/null b
+made file b "" 755 now now
+$ -v /dev/null b
+> removed 'b'
+> '/dev/null' -> 'b'
+made file b "" 755 now now
+$ -m 600 /dev/null n
+made file n "" 600 now now
+$ -C /dev/null n
+given file n "" 755 60.000000000 60.000000000
+made file n "" 755 now now
+$ /dev/stdin n
+stdin hey\n
+given pipes
+made file n hey\n 755 now now
+$ -m 600 /dev/stdin n
+stdin hey\n
+given pipes
+made file n hey\n 600 now now
+$ /dev/stdin e
+stdin hey\n
+given pipes
+made file e/stdin hey\n 755 now now
+$ -v /dev/stdin b
+stdin hey\n
+given pipes
+> removed 'b'
+> '/dev/stdin' -> 'b'
+made file b hey\n 755 now now
+$ p n
+given limit 102400
+given writer p {x*200000}
+! install: error writing 'n': File too large
+made file n {x*102400} 600 now now
+now fifo p 644 now/105.000000015 now
+exit 1
+$ p b
+given limit 102400
+given writer p {x*200000}
+! install: error writing 'b': File too large
+made file b {x*102400} 600 now now
+now fifo p 644 now/105.000000015 now
+exit 1
+$ -b p b
+given limit 102400
+given writer p {x*200000}
+! install: error writing 'b': File too large
+now fifo p 644 now/105.000000015 now
+exit 1

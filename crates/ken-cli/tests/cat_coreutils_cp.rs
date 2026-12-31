@@ -2298,15 +2298,10 @@ fn each_divergence_is_as_stated() {
         // GNU makes a pipe.
         of("-r ff n", &[pipe], &[]),
         of("-r ff a e", &[pipe], &["e/a 644 A\n"]),
-        // With -n too, where the name is free. GNU makes the pipe with -r, and reads it
-        // without it.
+        // With -n too, where the name is free.
         of("-rn ff e", &[pipe], &[]),
-        of("-n ff e", &[pipe], &[]),
         // GNU makes one, and gives the same warning.
         of("-r ff ff e", &[pipe, &again("ff")], &[]),
-        // GNU reads the pipe, and writes to it.
-        of("ff n", &[pipe], &[]),
-        of("a ff", &["not writing to special file 'ff'"], &[]),
         // GNU copies a part of the tree first.
         of("-r d d", &[&inside("d", "d/d")], &[]),
         of("-r d d/n", &[&inside("d", "d/n")], &[]),

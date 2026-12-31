@@ -37,7 +37,7 @@ ken run examples/cp/cp.ken.md -- [OPTION]... -t DIRECTORY SOURCE...
 | `--strip-trailing-slashes` | drop the slashes at the end of each SOURCE that is copied into a directory |
 | `-x`, `--one-file-system` | do not enter a directory of another file system |
 | `--attributes-only` | copy no contents |
-| `--copy-contents` | accepted, but [a special file is refused](#divergences-from-gnu) |
+| `--copy-contents` | with `-r`, copy what [a pipe or a device](#pipes-and-devices) gives |
 | `--keep-directory-symlink` | together with `--copy-contents` and without `--remove-destination`, fill the directory that a link in the way leads to |
 | `--sparse=WHEN` | accepted, and [does nothing](#divergences-from-gnu) |
 | `--reflink[=WHEN]` | `always`, or no word, [fails](#divergences-from-gnu); `auto` and `never` copy |
@@ -83,17 +83,18 @@ cost the old one.
 22. [The owner](#the-owner)
 23. [Times](#times)
 24. [A file that exists](#a-file-that-exists)
-25. [The octets](#the-octets)
-26. [A directory](#a-directory)
-27. [A directory in itself](#a-directory-in-itself)
-28. [Reading a directory](#reading-a-directory)
-29. [Names](#names)
-30. [Output and messages](#output-and-messages)
-31. [Exit codes](#exit-codes)
-32. [What another process can change](#what-another-process-can-change)
-33. [Divergences from GNU](#divergences-from-gnu)
-34. [Speed](#speed)
-35. [Authoring findings](#authoring-findings)
+25. [Pipes and devices](#pipes-and-devices)
+26. [The octets](#the-octets)
+27. [A directory](#a-directory)
+28. [A directory in itself](#a-directory-in-itself)
+29. [Reading a directory](#reading-a-directory)
+30. [Names](#names)
+31. [Output and messages](#output-and-messages)
+32. [Exit codes](#exit-codes)
+33. [What another process can change](#what-another-process-can-change)
+34. [Divergences from GNU](#divergences-from-gnu)
+35. [Speed](#speed)
+36. [Authoring findings](#authoring-findings)
 
 ## The data
 
@@ -150,7 +151,8 @@ import Capability.Filesystem.Path.Resolve (path_without_links)
 
 import Capability.Process.Environment (environment_value)
 
-import Capability.Process.Exit (host_bind, host_console, host_entropy, host_fs, host_pure)
+import Capability.Process.Exit
+  (host_bind, host_clock, host_console, host_entropy, host_fs, host_pure)
 
 import Capability.Process.Word (MkWord, Word, by_word)
 
@@ -173,7 +175,9 @@ import Capability.System.ErrorText
 import Capability.System.Host (identity_effective_user)
 
 import Capability.System.IO
-  (DirectoryExceeded,
+  (CopiedToEnd,
+    CopyEnd,
+    DirectoryExceeded,
     DirectoryListed,
     DirectoryListing,
     DirectoryUnreadable,
@@ -188,9 +192,12 @@ import Capability.System.IO
     ReadRangeFailed,
     ReadRangeShort,
     ReadRangeStepFailed,
+    SourceUnreadable,
+    TargetUnwritable,
     Turn,
     Again,
     Done,
+    copyToEnd,
     loop_doublings,
     readDirectoryEntries,
     readRange,
@@ -210,6 +217,8 @@ import Capability.System.Resource
     resourceMetadata,
     withBuffer,
     withResource)
+
+import Capability.Time.Monotonic (monotonic_now, sleep_until)
 
 import Core.Classes.LawfulClasses (IsTrue, bool_and, bool_not, bool_or, bytes_deceq_eq)
 
@@ -345,10 +354,10 @@ record Task {
 What the copies need, and what they leave:
 
 ```ken
--- What came of one copy: whether it took the place of a file, whether it is whole, and the
--- message for a failure.
+-- What came of one copy: whether it took the place of a file, whether it is whole, the
+-- message for a failure, and whether nothing was done yet since nobody reads the pipe.
 record Outcome {
-  replaced : Bool, whole : Bool, problem : Option Bytes
+  replaced : Bool, whole : Bool, problem : Option Bytes, unread : Bool
 }
 
 -- What has the name of a copy, what that leads to, and whether the copy would go there.
@@ -402,7 +411,7 @@ cannot be met.
 proc main
       (input : ProcessInput) (caps : ProgramCaps AFull)
     : HostIO AFull ExitCode
-    visits [FS, Console, Entropy, System] =
+    visits [FS, Console, Entropy, System, Clock] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
@@ -1042,7 +1051,7 @@ const help_text : Bytes =
       Bytes
       b"  -x, --one-file-system       do not enter directories of other file systems\n"
     (Cons Bytes b"      --attributes-only       leave the contents out\n"
-    (Cons Bytes b"      --copy-contents         accepted; a special file is still refused\n"
+    (Cons Bytes b"      --copy-contents         with -r, copy what a pipe or a device gives\n"
     (Cons
       Bytes
       b"      --keep-directory-symlink  with --copy-contents, fill the directory that\n"
@@ -1253,7 +1262,7 @@ data Target = IntoDirectory Bytes | OntoName Bytes
 proc cp_settled
       (cap : Cap AFull) (working : Bytes) (by_root : Bool) (settings : Settings)
     : HostIO AFull ExitCode
-    visits [FS, Console, Entropy] =
+    visits [FS, Console, Entropy, Clock] =
   let go : Target → List Bytes → HostIO AFull ExitCode =
     cp_buffered cap working by_root settings.manner
   in
@@ -1388,7 +1397,7 @@ proc cp_buffered
       (target : Target)
       (sources : List Bytes)
     : HostIO AFull ExitCode
-    visits [FS, Console, Entropy] =
+    visits [FS, Console, Entropy, Clock] =
   host_bind
     AFull
     (Result IOError Bytes)
@@ -1465,7 +1474,7 @@ proc cp_at
       (target : Target)
       (sources : List Bytes)
     : HostIO AFull ExitCode
-    visits [FS, Console] =
+    visits [FS, Console, Clock] =
   host_bind
     AFull
     (Result ResourceError (ResourceBracketResult ExitCode ExitCode))
@@ -1611,7 +1620,7 @@ const nothing_done : Progress =
 proc cp_sources
       (tools : Tools) (target : Target) (sources : List Bytes) (progress : Progress)
     : HostIO AFull ExitCode
-    visits [FS, Console] =
+    visits [FS, Console, Clock] =
   match sources {
     Nil ↦ finish progress;
     Cons source rest ↦
@@ -1626,7 +1635,7 @@ proc cp_sources
 proc cp_source
       (tools : Tools) (target : Target) (source : Bytes) (progress : Progress)
     : HostIO AFull Progress
-    visits [FS, Console] =
+    visits [FS, Console, Clock] =
   match target {
     OntoName name ↦
       with_source
@@ -1736,7 +1745,7 @@ proc cp_inside
       (name : Bytes)
       (progress : Progress)
     : HostIO AFull Progress
-    visits [FS, Console] =
+    visits [FS, Console, Clock] =
   match bool_and (makes_backup tools.manner) (bool_not (is_directory entry.kind)) {
     True ↦ cp_operand tools side source from entry name progress;
     False ↦
@@ -1897,7 +1906,7 @@ proc cp_operand
       (name : Bytes)
       (progress : Progress)
     : HostIO AFull Progress
-    visits [FS, Console] =
+    visits [FS, Console, Clock] =
   let task : Task =
     task_for AsOperand side source from entry name (spot_of tools side name)
   in
@@ -1946,7 +1955,7 @@ fn with_written (task : Task) (link : Bool) (progress : Progress) : Progress =
 proc cp_entry
       (tools : Tools) (rounds : Nat) (levels : Nat) (task : Task) (progress : Progress)
     : HostIO AFull Progress
-    visits [FS, Console] =
+    visits [FS, Console, Clock] =
   host_bind
     AFull
     InTheWay
@@ -1961,12 +1970,20 @@ proc cp_entry
         Regular ↦ cp_file tools task met progress;
         Link ↦ cp_file tools task met progress;
         Special ↦
-          match making tools.manner {
-            Copies ↦ not_made tools task met progress;
-            HardLinks ↦ cp_file tools task met progress;
-            SymbolicLinks ↦ cp_file tools task met progress
+          match makes_special_files tools.manner {
+            True ↦ not_made tools task met progress;
+            False ↦ cp_file tools task met progress
           }
       })
+
+-- Whether the copy of a pipe or a device is another one. Else what it gives is copied, or a
+-- link to it is made.
+fn makes_special_files (manner : Manner) : Bool =
+  match making manner {
+    HardLinks ↦ False;
+    SymbolicLinks ↦ False;
+    Copies ↦ bool_and manner.what.recursive (bool_not manner.contents.special)
+  }
 
 -- Whether it counts where a link in the way leads.
 fn looks_behind (manner : Manner) (task : Task) : Bool =
@@ -1992,7 +2009,7 @@ fn making (manner : Manner) : Making =
 proc not_made
       (tools : Tools) (task : Task) (met : InTheWay) (progress : Progress)
     : HostIO AFull Progress
-    visits [FS, Console] =
+    visits [FS, Console, Clock] =
   let refusal : Plan =
     Refuse (bytes_concat b"not copying special file " (shell_escape_always_bytes task.source))
   in
@@ -2172,7 +2189,7 @@ proc cp_onto
       (name : Bytes)
       (progress : Progress)
     : HostIO AFull Progress
-    visits [FS, Console] =
+    visits [FS, Console, Clock] =
   match bool_and tools.manner.existing.forced (bytes_deceq_eq source name) {
     False ↦ cp_operand tools (side_onto tools.manner) source from entry name progress;
     True ↦
@@ -2318,7 +2335,7 @@ proc through_parents
       (progress : Progress)
       (next : Progress → HostIO AFull Progress)
     : HostIO AFull Progress
-    visits [FS, Console] =
+    visits [FS, Console, Clock] =
   host_bind
     AFull
     (Result IOError Entry)
@@ -2350,7 +2367,7 @@ proc pass_down
       (progress : Progress)
       (next : Progress → HostIO AFull Progress)
     : HostIO AFull Progress
-    visits [FS, Console] =
+    visits [FS, Console, Clock] =
   match ways {
     Nil ↦
       host_bind
@@ -2423,7 +2440,7 @@ proc pass_new
       (progress : Progress)
       (next : Passed → Progress → HostIO AFull Progress)
     : HostIO AFull Progress
-    visits [FS, Console] =
+    visits [FS, Console, Clock] =
   let no_attributes : IOError → HostIO AFull Progress =
     λcause. fail (bytes_concat b"failed to get attributes of " (because way cause)) progress
   in
@@ -2913,14 +2930,14 @@ data Plan =
   | Ask Entry Plan
   | SetAside Numbering Bytes Plan
   | Create
-  | Overwrite Identity
+  | Overwrite Entry
   | Supplant Bool
   | Share Bool Copied
 
 proc cp_file
       (tools : Tools) (task : Task) (met : InTheWay) (progress : Progress)
     : HostIO AFull Progress
-    visits [FS, Console] =
+    visits [FS, Console, Clock] =
   let go : Plan → HostIO AFull Progress =
     λplan. carry_out tools task plan progress
   in
@@ -3201,19 +3218,15 @@ fn over_plan (manner : Manner) (task : Task) (there : Entry) (progress : Progres
   }
 
 fn over_file (manner : Manner) (task : Task) (there : Entry) : Plan =
-  match there.kind {
-    Regular ↦
+  match bool_or (is_directory there.kind) (is_link there.kind) {
+    True ↦ Refuse (cannot_stat task.name input_output);
+    False ↦
       match bool_and
         (bool_and manner.kept.links (has_other_names there))
         (bool_not manner.contents.omitted) {
         True ↦ Supplant True;
-        False ↦ Overwrite there.identity
-      };
-    Special ↦
-      Refuse
-        (bytes_concat b"not writing to special file " (shell_escape_always_bytes task.name));
-    Directory ↦ Refuse (cannot_stat task.name input_output);
-    Link ↦ Refuse (cannot_stat task.name input_output)
+        False ↦ Overwrite there
+      }
   }
 
 -- Unless links are followed, GNU puts anything but a plain file in the place of a file.
@@ -3488,7 +3501,7 @@ proc is_same_entry (task : Task) : HostIO AFull Bool visits [FS] =
 proc carry_out
       (tools : Tools) (task : Task) (plan : Plan) (progress : Progress)
     : HostIO AFull Progress
-    visits [FS, Console] =
+    visits [FS, Console, Clock] =
   match plan {
     Refuse problem ↦ fail problem progress;
     RefuseOpened _ ↦ transfer tools task plan progress;
@@ -3935,15 +3948,15 @@ when the files are closed. A copy can be whole and still have a failure to repor
 its mode or its times.
 
 ```ken
-const copied : Outcome = {replaced = False, whole = True, problem = None Bytes}
+const copied : Outcome = {replaced = False, whole = True, problem = None Bytes, unread = False}
 
 fn trouble (problem : Bytes) : Outcome =
-  {replaced = False, whole = False, problem = Some Bytes problem}
+  {replaced = False, whole = False, problem = Some Bytes problem, unread = False}
 
 proc transfer
       (tools : Tools) (task : Task) (plan : Plan) (progress : Progress)
     : HostIO AFull Progress
-    visits [FS, Console] =
+    visits [FS, Console, Clock] =
   host_bind
     AFull
     Progress
@@ -4001,7 +4014,7 @@ proc told_removal
 proc from_source
       (tools : Tools) (task : Task) (plan : Plan)
     : HostIO AFull Outcome
-    visits [FS] =
+    visits [FS, Clock] =
   let source : Bytes =
     task.source
   in
@@ -4049,12 +4062,12 @@ proc with_entry
 proc to_name
       (tools : Tools) (task : Task) (input : Resource ResourceKind.FsHandle) (plan : Plan)
     : HostIO AFull Outcome
-    visits [FS] =
+    visits [FS, Clock] =
   match plan {
     Refuse problem ↦ host_pure AFull Outcome (trouble problem);
     RefuseOpened problem ↦ host_pure AFull Outcome (trouble problem);
     Create ↦ to_free_name tools task input;
-    Overwrite identity ↦ to_existing_file tools task input identity;
+    Overwrite there ↦ to_existing_file tools task input there;
     Supplant _ ↦ in_its_place tools task input;
     DoNothing ↦ host_pure AFull Outcome copied;
     Leave ↦ host_pure AFull Outcome copied;
@@ -4929,7 +4942,7 @@ proc to_new_file
                       match tools.manner.kept.mode {
                         MaskedMode ↦ host_pure AFull Outcome (trouble message);
                         FreshMode ↦ host_pure AFull Outcome (trouble message);
-                        SameMode ↦ write_without_mode tools task input output False message
+                        SameMode ↦ write_without_mode tools task input output NewFile message
                       };
                     None ↦
                       when_ready
@@ -4941,7 +4954,7 @@ proc to_new_file
                         empty.identity
                         mode
                         (and_then
-                          (copy_octets tools task input output False)
+                          (copy_octets tools task input output NewFile)
                           (last_touches tools task False output empty))
                   })))
 
@@ -5670,10 +5683,11 @@ copy could destroy its source: if both names lead to one file, emptying the copy
 empties the source, and there is nothing left to read.
 
 The checks above refuse that. But they go by names, and a name can change its
-meaning at any time, so the tool does not rely on them alone. **It never empties a
-file.** It writes over the old contents from the start, each part at the offset it
-was read from, and cuts off what is left at the end. If both names lead to one
-file after all, every octet is replaced by itself, and the length stays.
+meaning at any time, so the tool does not rely on them alone. **From a plain file it
+never empties another one.** It writes over the old contents from the start, each
+part at the offset it was read from, and cuts off what is left at the end. If both
+names lead to one file after all, every octet is replaced by itself, and the length
+stays.
 
 If such a copy fails in the middle, a part of the new text has replaced the old
 one, as with GNU. With `-b` and `--remove-destination` the old file [outlives
@@ -5705,10 +5719,31 @@ written.
 
 ```ken
 proc to_existing_file
-      (tools : Tools)
-      (task : Task)
-      (input : Resource ResourceKind.FsHandle)
-      (expected : Identity)
+      (tools : Tools) (task : Task) (input : Resource ResourceKind.FsHandle) (there : Entry)
+    : HostIO AFull Outcome
+    visits [FS, Clock] =
+  host_bind
+    AFull
+    (Turn Unit Outcome)
+    Outcome
+    (repeat_turns
+      AFull
+      Unit
+      Outcome
+      (unless_unread (to_open_file tools task input there))
+      loop_doublings
+      MkUnit)
+    (λturn.
+      host_pure
+        AFull
+        Outcome
+        (match turn {
+          Done outcome ↦ outcome;
+          Again _ ↦ trouble (cannot_create task.name (IOError.Other 6))
+        }))
+
+proc to_open_file
+      (tools : Tools) (task : Task) (input : Resource ResourceKind.FsHandle) (there : Entry)
     : HostIO AFull Outcome
     visits [FS] =
   let
@@ -5719,9 +5754,10 @@ proc to_existing_file
       writing.at.place
       ResourceOpenMode.ResourceWriteExisting
       (λcause.
-        match unopened_step tools.manner.existing.forced cause {
+        match unopened_step tools.manner.existing.forced there cause {
           MakeNew ↦ to_free_name tools task input;
           PutNew ↦ in_its_place tools task input;
+          TryAgain ↦ host_pure AFull Outcome {copied | unread = True};
           GiveUp ↦ host_pure AFull Outcome (trouble (cannot_create name cause))
         })
       (error_writing name)
@@ -5730,19 +5766,36 @@ proc to_existing_file
           output
           name
           (λnow.
-            match same_file expected now.identity {
+            match same_file there.identity now.identity {
               False ↦ host_pure AFull Outcome (trouble (was_replaced name));
               True ↦
                 match must_share_blocks tools.manner {
                   True ↦ host_pure AFull Outcome (trouble (cannot_clone task));
                   False ↦
                     match tools.manner.kept.mode {
-                      MaskedMode ↦ write_all tools writing input output True;
-                      FreshMode ↦ write_all tools writing input output True;
+                      MaskedMode ↦ write_all tools writing input output (taker_of now);
+                      FreshMode ↦ write_all tools writing input output (taker_of now);
                       SameMode ↦ write_with_mode tools writing input output now
                     }
                 }
             }))
+
+-- What takes the octets: a file that this run has made, a file that was there, or something
+-- that takes them in order and has no length, such as a pipe.
+data Taker = NewFile | OldFile | Stream
+
+fn was_there (taker : Taker) : Bool =
+  match taker {
+    NewFile ↦ False;
+    OldFile ↦ True;
+    Stream ↦ True
+  }
+
+fn taker_of (there : Entry) : Taker =
+  match is_plain there.kind {
+    True ↦ OldFile;
+    False ↦ Stream
+  }
 
 -- The octets, the times and the owner.
 proc write_all
@@ -5750,12 +5803,12 @@ proc write_all
       (task : Task)
       (input : Resource ResourceKind.FsHandle)
       (output : Resource ResourceKind.FsHandle)
-      (existed : Bool)
+      (taker : Taker)
     : HostIO AFull Outcome
     visits [FS] =
   and_then
-    (copy_octets tools task input output existed)
-    (give_attributes tools task existed output)
+    (copy_octets tools task input output taker)
+    (give_attributes tools task (was_there taker) output)
 
 -- The same, and then the message that the mode could not be given.
 proc write_without_mode
@@ -5763,7 +5816,7 @@ proc write_without_mode
       (task : Task)
       (input : Resource ResourceKind.FsHandle)
       (output : Resource ResourceKind.FsHandle)
-      (existed : Bool)
+      (taker : Taker)
       (message : Bytes)
     : HostIO AFull Outcome
     visits [FS] =
@@ -5771,7 +5824,7 @@ proc write_without_mode
     AFull
     Outcome
     Outcome
-    (write_all tools task input output existed)
+    (write_all tools task input output taker)
     (λoutcome. host_pure AFull Outcome (or_note outcome message))
 
 proc write_with_mode
@@ -5792,7 +5845,7 @@ proc write_with_mode
       (give_mode tools True task.name task.at (entry_mode now) mode)
       (λproblem.
         match problem {
-          Some message ↦ write_without_mode tools task input output True message;
+          Some message ↦ write_without_mode tools task input output (taker_of now) message;
           None ↦
             when_ready
               tools
@@ -5803,25 +5856,31 @@ proc write_with_mode
               now.identity
               mode
               (and_then
-                (copy_octets tools task input output True)
+                (copy_octets tools task input output (taker_of now))
                 (last_touches tools task True output now))
         })
 
 -- What to do about an existing file that does not open for writing.
-data UnopenedStep = MakeNew | PutNew | GiveUp
+data UnopenedStep = MakeNew | PutNew | TryAgain | GiveUp
 
-fn unopened_step (forced : Bool) (cause : IOError) : UnopenedStep =
+fn unopened_step (forced : Bool) (there : Entry) (cause : IOError) : UnopenedStep =
   match is_errno 2 cause {
     True ↦ MakeNew;
     False ↦
-      match bool_and forced (bool_not (is_in_use cause)) {
-        True ↦ PutNew;
-        False ↦ GiveUp
+      match bool_and (is_pipe there) (is_errno 6 cause) {
+        True ↦ TryAgain;
+        False ↦
+          match bool_and forced (bool_not (is_in_use there cause)) {
+            True ↦ PutNew;
+            False ↦ GiveUp
+          }
       }
   }
 
--- ENXIO for a pipe that nobody reads, and EAGAIN for a file under a lease.
-fn is_in_use (cause : IOError) : Bool = bool_or (is_errno 6 cause) (is_errno 11 cause)
+-- EAGAIN for a file under a lease, and ENXIO for a pipe that nobody reads and that has just
+-- come in the place of a file. A socket always gives ENXIO.
+fn is_in_use (there : Entry) (cause : IOError) : Bool =
+  bool_or (is_errno 11 cause) (bool_and (is_plain there.kind) (is_errno 6 cause))
 
 -- Whether the copy must share the blocks of its source. Ken cannot do that.
 fn must_share_blocks (manner : Manner) : Bool =
@@ -5833,11 +5892,111 @@ fn cannot_clone (task : Task) : Bytes =
     (because task.source (IOError.Other 95))
 ```
 
+## Pipes and devices
+
+Without `-r`, and with `--copy-contents`, what a pipe, a terminal or a device gives
+is copied to its end, as from a file. So `cp /dev/stdin f` works. A copy also goes
+into a pipe or a device that is there, as in `cp f /dev/stdout`, unless `-b` or
+`--remove-destination` puts a file in its place. The rules above hold for these too,
+and the file that was opened must be the one that was looked at.
+
+They have no offsets, so the octets are read and written in order. Each part is
+written before the tool waits for the next one. What comes from there cannot be lost
+by emptying a file, so an old copy is emptied first, as with GNU. If the copy then
+fails, it holds what was read by then, and none of the old text. That goes by what
+the two open files are, not by their names.
+
+**A pipe has two ends, and the tool waits for the other one**, as GNU does. The
+system waits for a writer when the source is opened. For a reader the tool tries
+again fifty times a second, for an open that waits could also make a file: if a link
+that leads nowhere had just taken the place of the pipe, the file would appear
+wherever the link points. The bound of 2^54 tries is out of reach.
+
+```ken
+-- Waits a moment before the next turn if nobody reads the pipe.
+proc unless_unread
+      (write_once : HostIO AFull Outcome) (_ : Unit)
+    : HostIO AFull (Turn Unit Outcome)
+    visits [FS, Clock] =
+  host_bind
+    AFull
+    Outcome
+    (Turn Unit Outcome)
+    write_once
+    (λoutcome.
+      match outcome.unread {
+        False ↦ host_pure AFull (Turn Unit Outcome) (Done Unit Outcome outcome);
+        True ↦
+          host_bind
+            AFull
+            Unit
+            (Turn Unit Outcome)
+            (sleep_for between_two_tries)
+            (λ_. host_pure AFull (Turn Unit Outcome) (Again Unit Outcome MkUnit))
+      })
+
+-- A fiftieth of a second, in nanoseconds.
+const between_two_tries : Int = 20000000
+
+proc sleep_for (interval : Int) : HostIO AFull Unit visits [Clock] =
+  host_bind
+    AFull
+    MonotonicInstant
+    Unit
+    (host_clock AFull MonotonicInstant monotonic_now)
+    (λnow.
+      match now {
+        MonotonicInstant.MkMonotonicInstant reading ↦
+          host_clock
+            AFull
+            Unit
+            (sleep_until
+              (Deadline.MkDeadline
+                (MonotonicInstant.MkMonotonicInstant (add_int reading interval))))
+      })
+
+fn is_pipe (entry : Entry) : Bool =
+  match metadata_kind entry.metadata {
+    FileKind.KFifo ↦ True;
+    FileKind.KFile ↦ False;
+    FileKind.KDirectory ↦ False;
+    FileKind.KSymlink ↦ False;
+    FileKind.KOther ↦ False;
+    FileKind.KSocket ↦ False;
+    FileKind.KBlockDevice ↦ False;
+    FileKind.KCharDevice ↦ False
+  }
+
+-- From a source or to a copy that has no place to read or write at.
+proc copy_stream
+      (tools : Tools)
+      (task : Task)
+      (input : Resource ResourceKind.FsHandle)
+      (output : Resource ResourceKind.FsHandle)
+    : HostIO AFull Outcome
+    visits [FS] =
+  host_bind
+    AFull
+    CopyEnd
+    Outcome
+    (copyToEnd AFull input output tools.chunk)
+    (λended.
+      host_pure
+        AFull
+        Outcome
+        (match ended {
+          CopiedToEnd ↦ copied;
+          SourceUnreadable e ↦ trouble (error_reading task.source (resource_reason e));
+          TargetUnwritable e ↦ trouble (error_writing task.name (resource_reason e))
+        }))
+```
+
 ## The octets
 
 A file is copied with `readRange`, one buffer at a time. Each part is written from
 the buffer it was read into. When the reading ends, a file that existed before is
-cut to the length that was copied, also if something failed.
+cut to the length that was copied, also if something failed. If one of the two is
+[a pipe or a device](#pipes-and-devices), `copyToEnd` copies in order.
 
 ```ken
 const chunk_capacity : Int = 65536
@@ -5856,19 +6015,44 @@ proc copy_octets
       (task : Task)
       (input : Resource ResourceKind.FsHandle)
       (output : Resource ResourceKind.FsHandle)
-      (existed : Bool)
+      (taker : Taker)
     : HostIO AFull Outcome
     visits [FS] =
   match tools.manner.contents.omitted {
     True ↦ host_pure AFull Outcome copied;
-    False ↦ copy_all_octets tools task.source input task.name output existed
+    False ↦ copy_all_octets tools task input output taker
   }
 
 proc copy_all_octets
       (tools : Tools)
-      (source : Bytes)
+      (task : Task)
       (input : Resource ResourceKind.FsHandle)
-      (name : Bytes)
+      (output : Resource ResourceKind.FsHandle)
+      (taker : Taker)
+    : HostIO AFull Outcome
+    visits [FS] =
+  match is_plain task.entry.kind {
+    True ↦
+      match taker {
+        NewFile ↦ copy_file tools task input output False;
+        OldFile ↦ copy_file tools task input output True;
+        Stream ↦ copy_stream tools task input output
+      };
+    False ↦
+      match taker {
+        NewFile ↦ copy_stream tools task input output;
+        OldFile ↦
+          and_then
+            (cut_off task.name output 0 (None Bytes))
+            (copy_stream tools task input output);
+        Stream ↦ copy_stream tools task input output
+      }
+  }
+
+proc copy_file
+      (tools : Tools)
+      (task : Task)
+      (input : Resource ResourceKind.FsHandle)
       (output : Resource ResourceKind.FsHandle)
       (existed : Bool)
     : HostIO AFull Outcome
@@ -5888,11 +6072,11 @@ proc copy_all_octets
       MkUnit
       (λoffset _ span. write_part output tools.chunk offset span))
     (λended.
-      match end_of source name ended {
+      match end_of task.source task.name ended {
         MkEnded length problem ↦
           match existed {
             False ↦ host_pure AFull Outcome (ended_with problem);
-            True ↦ cut_off name output length problem
+            True ↦ cut_off task.name output length problem
           }
       })
 
@@ -5990,7 +6174,7 @@ proc cp_directory
       (met : InTheWay)
       (progress : Progress)
     : HostIO AFull Progress
-    visits [FS, Console] =
+    visits [FS, Console, Clock] =
   match directory_plan tools.manner task met progress {
     RefuseDirectory problem ↦ fail problem progress;
     WarnOnly problem ↦ warn problem progress;
@@ -6209,7 +6393,7 @@ fn cannot_replace (task : Task) : Bytes =
 proc replace_by_directory
       (tools : Tools) (rounds : Nat) (levels : Nat) (task : Task) (progress : Progress)
     : HostIO AFull Progress
-    visits [FS, Console] =
+    visits [FS, Console, Clock] =
   match task.aside {
     None ↦ make_directory tools rounds levels task progress;
     Some backup ↦
@@ -6254,7 +6438,7 @@ proc put_back
 proc make_directory
       (tools : Tools) (rounds : Nat) (levels : Nat) (task : Task) (progress : Progress)
     : HostIO AFull Progress
-    visits [FS, Console] =
+    visits [FS, Console, Clock] =
   host_bind
     AFull
     (Result IOError Entry)
@@ -6480,7 +6664,7 @@ proc fill
       (directory : Task)
       (progress : Progress)
     : HostIO AFull Progress
-    visits [FS, Console] =
+    visits [FS, Console, Clock] =
   match bool_and tools.manner.what.near (is_far tree) {
     True ↦ host_pure AFull Progress progress;
     False ↦ fill_all tools rounds levels tree directory progress
@@ -6521,7 +6705,7 @@ proc fill_all
       (directory : Task)
       (progress : Progress)
     : HostIO AFull Progress
-    visits [FS, Console] =
+    visits [FS, Console, Clock] =
   host_bind
     AFull
     Listing
@@ -6569,7 +6753,7 @@ proc cp_children
       (entries : List Child)
       (progress : Progress)
     : HostIO AFull Progress
-    visits [FS, Console] =
+    visits [FS, Console, Clock] =
   match entries {
     Nil ↦ host_pure AFull Progress progress;
     Cons first rest ↦
@@ -7358,6 +7542,9 @@ reads or writes only the one that it looked at. What remains:
   these as root in a tree in which somebody else can write.
 - **The source cannot be lost.** That does not rest on looking, as [shown
   above](#a-file-that-exists).
+- **A pipe or a device can be opened by mistake** if it takes the name just before
+  that. Nothing is read from it or written to it, but its other end sees that it was
+  opened.
 - **Another file can get the mode, the times or the owner of the source** if another
   process puts it under the name just before they are given, since Ken changes them
   by name. Before the owner the tool looks whether the name still leads to its file
@@ -7401,15 +7588,12 @@ reads or writes only the one that it looked at. What remains:
 Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row, except where
 it says otherwise:
 
-- **Special files.** Ken cannot make a named pipe, a socket or a device. Under
-  `-r`, `-P` or `-a` each is reported by name and not copied, whether it is an
-  operand or in the tree, and the exit is 1. GNU makes another one. With `-n` it
-  is passed over without a message if something has the name of its copy, as in
-  GNU. `-l` and `-s` link to one as GNU does. Without `-r`, and with
-  `--copy-contents`, they are not read, and they are not written to. GNU does
-  both, and waits for the other end of a pipe. A file can take the place of one
-  with `-b` and `--remove-destination`. The rows have pipes, and sockets for `-l` and
-  `-s`, since a test may not make a device.
+- **Special files.** Ken cannot make a named pipe, a socket or a device. Under `-r` or
+  `-a`, but not with `--copy-contents`, each is reported by name and not copied,
+  whether it is an operand or in the tree, and the exit is 1. GNU makes another one.
+  With `-n` it is passed over without a message if something has the name of its copy,
+  as in GNU. `-l` and `-s` link to one as GNU does. The rows have pipes and sockets, and
+  `/dev/null` and the standard streams of the test, since a test may not make a device.
 - **Extended attributes and access control lists** are not copied, and Ken cannot see
   them. So with `-a`, `--preserve=xattr` and `--preserve=all` **a copy can lack them
   without a warning**. GNU copies extended attributes with these options. By its
@@ -7479,7 +7663,7 @@ it says otherwise:
   has no operation for it. GNU gives the same message on a file system that cannot
   do it, but by then it has emptied or removed the old file. Here that is
   untouched, and the message is the same if the copy could not have been made for
-  another reason.
+  another reason. For a pipe GNU says `Invalid argument`.
 - **`--sparse`** changes nothing, and no copy has holes.
 - **`--debug`** always says `copy offload: avoided, reflink: no, sparse detection:
   no`, which is true here. GNU gives that line with `--reflink=never` and has
@@ -7544,9 +7728,9 @@ it says otherwise:
   times that `-p` gives, the copy is older than its source, and `-u` copies again.
   GNU's manual says that it allows for that. No row has this.
 - **`--help` and `--version`** print the tool's own texts.
-- **An existing file is not emptied first.** It is written over and then cut, so
-  another process that reads it meanwhile sees new and old octets, and not a short
-  file. The result is the same.
+- **An existing file is not emptied first** if the source is a plain file. It is
+  written over and then cut, so another process that reads it meanwhile sees new and
+  old octets, and not a short file. The result is the same.
 - **The access time of a directory** below SOURCE can be later than with GNU, if
   times are kept and a link is on the way to a DEST that is the name of the copy: the
   tool has then [looked through the source](#a-directory-in-itself) before the
@@ -7559,7 +7743,12 @@ it says otherwise:
   of the listing. The messages themselves, the exit code and the files are GNU's.
 - **A pipe whose reader has gone.** Both make every copy. GNU is then ended by
   SIGPIPE, without a word. `ken` ignores that signal, so the tool reports
-  `write error: Broken pipe` and exits 1.
+  `write error: Broken pipe` and exits 1. If the reader of a pipe that is the copy
+  goes, the message is `error writing 'p': Broken pipe`.
+- **`cp -v f /dev/stdout`** prints its line before the text, as GNU does on a terminal.
+  Elsewhere GNU prints the line at the end. So with a pipe the text comes first. With a
+  file, as in `cp -v f /dev/stdout > g`, GNU writes the line over the start of the text.
+  Here the text is written over the line, and `g` has all of the text.
 - **A closed standard output** takes every `-v` line, with exit 0. GNU prints
   `write error: Bad file descriptor` and exits 1.
 - **A file under a lease** of another process is not written, with the message
@@ -7588,8 +7777,10 @@ With `-b` the tool reads the whole directory for each file that is there, to see
 whether it has a backup with a number. So the time grows with the square of the
 number of files. `--backup=simple` does not read it.
 
-Nearly all of the time for a large file is the interpreter's cost for each octet
-of a buffer. It belongs to the runtime.
+Nearly all of the time for a large file is the interpreter's cost for each octet of
+a buffer. It belongs to the runtime. In order it is higher: on another day, 4 MiB
+from a pipe or into one took 23 s, and 16 s from file to file. Each run needed 94
+MiB of memory, and so did one with a single octet.
 
 ## Authoring findings
 
@@ -7599,6 +7790,10 @@ of a buffer. It belongs to the runtime.
   that it holds.
 - **No file can be created with a mode of the program's choice**, only as a private
   one. That is why the empty file gets its mode in a second step.
+- **No open waits for the reader of a pipe and never makes a file.**
+  `ResourceWriteExisting` makes none and does not wait. `ResourceWriteCreate` waits,
+  but makes a file where a link leads nowhere. So the tool has to ask again and
+  again.
 - **A `record` cuts a file in two.** Nothing above it can use a name from below it,
   while between other declarations the order does not matter. So all records of this
   page come first. Two of them would read better where they are used.
