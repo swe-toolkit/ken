@@ -2,29 +2,24 @@
 
 > **Availability:** current. **Authority:** how-to.
 
-Build the toolchain first by following the
-[Quickstart](../quickstart.md#1-install-and-use-the-current-toolchain). Give
-`native-build` an executable source file and an output directory:
+A program build requires a resource-profile JSON file after the source path
+and output directory. The profile is required even when you use the default
+stack size. Omitting it prints:
 
-```console
-$ target/debug/ken native-build library/guide/decomposition-abstraction.ken.md target/howto-native
-target/howto-native/ken-starter
-$ target/howto-native/ken-starter
-decomposition guide ok
+```text
+error[C0006]: ken native-build: missing <resource-profile.json> argument
 ```
 
-## If program admission reports `MissingMain`
+For the profile fields and native runtime-support requirement, see
+[`native-build`](../reference/toolchain/native-build.md).
 
-A pure library entry has no executable entrypoint:
+A source without an executable `main` is refused:
 
 ```console
-$ target/debug/ken native-build catalog/packages/Core/Logic/Transport.ken.md target/howto-native
-ken native-build: program admission failed: MissingMain
+$ ken native-build catalog/packages/Core/Logic/Transport.ken.md target/native resource-profile.json
+error[E0078]: ken native-build: program admission failed: MissingMain
 ```
 
-Choose a source file with an executable `main`, then rerun `native-build`. The
-first command on this page is the verified remedy and prints the created
-executable's path.
-
-For the runnable guide used here, see
-[Check and run one program](../quickstart.md#2-check-and-run-one-program).
+Choose a source file with an executable `main` and provide the profile
+argument. For a complete working build, including a library import, see
+[Build and use a library](build-and-use-a-library.md).

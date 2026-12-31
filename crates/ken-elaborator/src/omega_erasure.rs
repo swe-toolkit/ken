@@ -921,13 +921,24 @@ pub(crate) struct Reach {
 }
 
 /// Generated variables whose reading runs a fold that does the work, by the
-/// level of their binder: how many arguments the value needs before it does.
-/// A level, counted from the bottom of the context, stays put when a kept
-/// binding is added above it.
-type Results = BTreeMap<usize, usize>;
+/// level of their binder. A level, counted from the bottom of the context, stays
+/// put when a kept binding is added above it.
+type Results = BTreeMap<usize, ResultOf>;
+
+/// What is known of a recursive result, or of a container's evidence for several.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ResultOf {
+    /// How many arguments the value needs before it does the work.
+    needs: usize,
+    /// The family that the fold recurs over. A function in a `let` has none.
+    fold: Option<GlobalId>,
+}
 
 /// What a function in a `let` needs in [`Results`] that never does the work.
-const NEVER: usize = usize::MAX;
+const NEVER: ResultOf = ResultOf {
+    needs: usize::MAX,
+    fold: None,
+};
 
 /// Where a term stands: how many binders are around it, and the recursive
 /// results among them.
@@ -945,12 +956,17 @@ impl<'a> Place<'a> {
         }
     }
 
+    /// Variable `i`, if it is a recursive result that can do the work.
+    fn result(self, i: usize) -> Option<ResultOf> {
+        let level = self.depth.checked_sub(i + 1)?;
+        let result = self.results.get(&level).copied();
+        result.filter(|result| *result != NEVER)
+    }
+
     /// How many arguments variable `i` needs before it does the work, if it is
     /// a recursive result that can.
     fn needs(self, i: usize) -> Option<usize> {
-        let level = self.depth.checked_sub(i + 1)?;
-        let needed = self.results.get(&level).copied();
-        needed.filter(|needed| *needed != NEVER)
+        self.result(i).map(|result| result.needs)
     }
 
     /// Whether variable `i` is a function that does not do the work.
@@ -998,6 +1014,9 @@ pub(crate) struct KeptWork {
     /// The nodes that functions written at more than one use may still add, or `None`
     /// for no limit. Without one left, the rest stays as it is ([`kept_functions`]).
     copies: std::cell::Cell<Option<usize>>,
+    /// Whether a recursive result that can fault was written where it is read. If no run
+    /// reads it, its fault is gone, though the program as written has it.
+    placed: std::cell::Cell<bool>,
 }
 
 impl KeptWork {
@@ -1101,8 +1120,10 @@ impl Reach {
     /// is the checked environment; its barrier view hides recursive bodies.
     ///
     /// A source body shows a divisor only as a parameter, so the first pass
-    /// keeps too much. It drops no fault, so what it leaves decides which
-    /// recursive definitions can really fault, and whether any can.
+    /// keeps too much. It drops no fault but that of a recursive result that no
+    /// run reads, so what it leaves decides which recursive definitions can really
+    /// fault, and whether any can. Where it wrote such a result in its place, the
+    /// next pass has to do the same, so that one still keeps to the order of faults.
     pub(crate) fn of(
         env: &GlobalEnv,
         barrier: &GlobalEnv,
@@ -1184,7 +1205,8 @@ impl Reach {
             })
             .collect();
         let direct = start(false);
-        if !kept.values().any(|body| direct.mentions(env, 0, body)) {
+        let can_fault = kept.values().any(|body| direct.mentions(env, 0, body));
+        if !can_fault && !widest.placed.get() {
             return Self::default();
         }
         start(true).close(env, &kept).count_arguments(env, &kept)
@@ -1255,7 +1277,15 @@ impl Reach {
                 scrut,
                 ..
             } => {
-                let evidence = evidence_needs(env, scope, *fam, scrut);
+                // Evidence that is not a result itself is written out here, and the arms
+                // read the results that it holds.
+                let evidence = evidence_of(env, scope, *fam, scrut).or_else(|| {
+                    let built = env.all_support_origin(*fam).is_some() && mentions(scrut);
+                    built.then_some(ResultOf {
+                        needs: 0,
+                        fold: None,
+                    })
+                });
                 (self.folds && uses_induction(env, *fam, methods))
                     || (evidence.is_none() && runs(scrut, 0))
                     || match known_method_binders(env, *fam, methods) {
@@ -1286,6 +1316,10 @@ impl Reach {
                 if matches!(head, Term::IndFormer { .. })
                     || matches!(&head, Term::Const { id, .. } if self.types.contains(id))
                 {
+                    return false;
+                }
+                // A container's evidence only holds its children's results.
+                if matches!(&head, Term::Constructor { id, .. } if is_evidence(env, *id)) {
                     return false;
                 }
                 let (beyond, applied) = (applied, args.len() + applied);
@@ -1346,14 +1380,14 @@ impl Reach {
     /// its arms does this work, if any arm can, up to what its type and arms
     /// show or `applied`. An arm that reads the match's own recursive result
     /// does what the match does, so the count falls until no arm needs fewer.
-    /// `evidence` is the count of the recursive result that is matched on.
+    /// `evidence` is the recursive result that is matched on.
     fn fold_needs(
         &self,
         env: &GlobalEnv,
         after: &BTreeMap<GlobalId, usize>,
         scope: Place,
         (fam, motive, methods, binders): (GlobalId, &Term, &[Term], &[usize]),
-        evidence: Option<usize>,
+        evidence: Option<ResultOf>,
         applied: usize,
     ) -> Option<usize> {
         let shown = methods
@@ -1391,7 +1425,7 @@ impl Reach {
         };
         let results = &self.results.borrow();
         let scope = Place { depth, results };
-        let evidence = evidence_needs(env, scope, fam, scrut);
+        let evidence = evidence_of(env, scope, fam, scrut);
         let own = known_method_binders(env, fam, methods)
             .filter(|_| uses_induction(env, fam, methods))
             .and_then(|binders| {
@@ -1971,10 +2005,15 @@ impl StrictHead<'_> {
                             &methods,
                             &peel_app(&s).1,
                         ) {
-                            cur = reduct;
-                            continue;
+                            let values = indices.iter().chain([&s]).cloned();
+                            let answer = values.fold(motive.clone(), Term::app);
+                            if !self.keeps_fold(ctx, fam, k, &reduct, &answer) {
+                                cur = self.with_results_in_place(ctx, fam, k, reduct);
+                                continue;
+                            }
                         }
                     }
+                    let methods = self.write_out_pairs(ctx, fam, &motive, methods, &s);
                     return (
                         kept,
                         Term::Elim {
@@ -2030,6 +2069,211 @@ impl StrictHead<'_> {
                 _ => return (kept, cur),
             }
         }
+    }
+
+    /// Whether a fold over a known `node` stays a fold: `reduct`, which would take its place,
+    /// gives the method evidence of a container that is known only at run time.
+    /// Native code would build that evidence as a value, with the results of all children
+    /// computed in it, though a run reads each only where it is named (`42 §3.3`). This is
+    /// asked only of results that can fault, and of a fold that answers data.
+    fn keeps_fold(
+        &self,
+        ctx: &Scope,
+        fam: GlobalId,
+        k: usize,
+        reduct: &Term,
+        answer: &Term,
+    ) -> bool {
+        let faults = &self.work.faults;
+        let Some(family) = self
+            .env
+            .inductive(fam)
+            .filter(|_| !faults.partial.is_empty())
+        else {
+            return false;
+        };
+        let fields = family.constructors[k].args.len();
+        let waits = |result: &Term| {
+            faults.mentions(self.env, ctx.len(), result) && self.awaits_container(ctx, result)
+        };
+        peel_app(reduct).1.iter().skip(fields).any(waits) && self.bindable(ctx, answer)
+    }
+
+    /// Whether `result` is evidence that is not written out to its end, at any depth: a
+    /// container in it is known only at run time. A child's result is no evidence.
+    fn awaits_container(&self, ctx: &Scope, result: &Term) -> bool {
+        match whnf_admitted(self.env, self.checked, ctx, result) {
+            Term::Pair(a, b) => self.awaits_container(ctx, &a) || self.awaits_container(ctx, &b),
+            // A fold over a container that makes evidence.
+            Term::Elim { motive, .. } => {
+                matches!(application_head(motive_result(&motive)), Term::IndFormer { id, .. }
+                    if self.checked.all_support_origin(*id).is_some())
+            }
+            evidence @ Term::App(..) => {
+                let (head, args) = peel_app(&evidence);
+                matches!(head, Term::Constructor { id, .. } if is_evidence(self.checked, id))
+                    && args.iter().any(|part| self.awaits_container(ctx, part))
+            }
+            _ => false,
+        }
+    }
+
+    /// `reduct`, a method applied to the fields of constructor `k` and to the recursive
+    /// results, with each result that can fault written where the method reads it. As
+    /// an argument it would be evaluated before the method, also if no run reads it
+    /// (`42 §3.3`). One that a run can read again is bound first, as
+    /// [`bind_where_read`] can.
+    fn with_results_in_place(
+        &self,
+        ctx: &mut Scope,
+        fam: GlobalId,
+        k: usize,
+        reduct: Term,
+    ) -> Term {
+        let faults = &self.work.faults;
+        if faults.partial.is_empty() {
+            return reduct;
+        }
+        let (method, args) = peel_app(&reduct);
+        let family = self.env.inductive(fam);
+        let fields = family.map_or(0, |family| family.constructors[k].args.len());
+        let Some(arm) = results_of_arms(self.env, fam).into_iter().nth(k) else {
+            return reduct;
+        };
+        if leading_lambdas(&method) < args.len() {
+            return reduct;
+        }
+        // The kernel leaves out the hypotheses that the method does not use.
+        let binders = args.len();
+        let of_evidence = arm.results.iter().map(|(result, _)| *result);
+        let of_evidence = of_evidence.filter(|result| *result < fields);
+        let depth = ctx.len();
+        let results: BTreeSet<_> = of_evidence
+            .chain(fields..binders)
+            .filter(|result| faults.mentions(self.env, depth, &args[*result]))
+            .collect();
+        if results.is_empty() {
+            return reduct;
+        }
+        self.work.placed.set(true);
+        let mut domains = Vec::new();
+        let mut body = method;
+        while let (Term::Lam(domain, inner), true) = (&body, domains.len() < binders) {
+            let inner = (**inner).clone();
+            ctx.push((**domain).clone());
+            domains.push((**domain).clone());
+            body = inner;
+        }
+        // All evidence here is written out, so a match on it is reduced next. A match on
+        // a child's data can stay; what is written into its arms is a whole term.
+        let written_out: Levels = results.iter().map(|result| depth + result).collect();
+        for result in results.iter().rev() {
+            let index = binders - 1 - result;
+            let ty = ctx.lookup(index).map(|ty| weaken(ty, index as i64 + 1));
+            if let Some(ty) = ty.filter(|ty| self.is_single(ctx, ty, &args[*result])) {
+                let bound = bind_where_read(self, ctx, &body, index, &ty, &written_out);
+                body = bound.unwrap_or(body);
+            }
+        }
+        for result in &results {
+            let index = binders - 1 - result;
+            body = with_result_written(&body, index, &args[*result], binders);
+        }
+        ctx.truncate(depth);
+        for (binder, domain) in domains.into_iter().enumerate().rev() {
+            body = if results.contains(&binder) {
+                // Only types can still name it.
+                subst0(&body, &weaken(&args[binder], binder as i64))
+            } else {
+                Term::lam(domain, body)
+            };
+        }
+        let given = args.into_iter().enumerate();
+        let given = given.filter(|(binder, _)| !results.contains(binder));
+        given.fold(body, |f, (_, a)| Term::app(f, a))
+    }
+
+    /// Whether `result`, of type `ty`, is one child's data: no evidence, which holds
+    /// several, and no pair of results.
+    fn is_single(&self, ctx: &Scope, ty: &Term, result: &Term) -> bool {
+        let shape = whnf(self.checked, ctx, ty);
+        let of_evidence = matches!(application_head(&shape), Term::IndFormer { id, .. }
+            if self.checked.all_support_origin(*id).is_some());
+        !of_evidence && pair_parts(result).is_none() && self.bindable(ctx, ty)
+    }
+
+    /// The arms of a stuck match, with each pair of recursive results that can fault
+    /// written as `(p.1, p.2)` where an arm uses it whole. Such a use reads the results
+    /// of all children in the pair (`42 §3.3`), and one of its parts can be dropped
+    /// later, as [`Self::settle`] knows of a written pair. A projection stays: it reads
+    /// what is under it alone.
+    fn write_out_pairs(
+        &self,
+        ctx: &mut Scope,
+        fam: GlobalId,
+        motive: &Term,
+        methods: Vec<Term>,
+        scrut: &Term,
+    ) -> Vec<Term> {
+        let Some(ind) = self.checked.inductive(fam) else {
+            return methods;
+        };
+        let own = |c: &ConstructorDecl| {
+            recursive_shapes(self.checked, c, fam, ind.params.len()).unwrap_or_default()
+        };
+        let has_pair =
+            |c: &ConstructorDecl| own(c).iter().any(|own| is_pair_of_results(&own.shape));
+        let faults = &self.work.faults;
+        let of_evidence = {
+            let results = &faults.results.borrow();
+            let depth = ctx.len();
+            evidence_of(self.env, Place { depth, results }, fam, scrut).is_some()
+        };
+        if !of_evidence && !ind.constructors.iter().any(has_pair) {
+            return methods;
+        }
+        let marks = faults.arm_results_at(self.env, ctx.len(), fam, motive, &methods, scrut);
+        let write = |method: Term, c: &ConstructorDecl, arm: ArmResults, marks: &Results| {
+            let mut domains = Vec::new();
+            let mut body = &method;
+            while domains.len() < arm.binders {
+                let Term::Lam(domain, inner) = body else {
+                    return method;
+                };
+                domains.push((**domain).clone());
+                body = inner;
+            }
+            let mut written = None;
+            for (result, field) in arm.results {
+                let Some(ResultOf {
+                    needs: 0,
+                    fold: Some(fold),
+                }) = marks.get(&result)
+                else {
+                    continue;
+                };
+                let shape = shape_of_result(self.checked, c, result, &domains[field], *fold);
+                if let Some(shape) = shape.filter(is_pair_of_results) {
+                    let body = written.as_ref().unwrap_or(body);
+                    let index = arm.binders - 1 - result;
+                    written = Some(with_pairs_written(body, index, &shape));
+                }
+            }
+            match written {
+                Some(body) => under_lambdas(domains, body),
+                None => method,
+            }
+        };
+        let arms = ind
+            .constructors
+            .iter()
+            .zip(results_of_arms(self.checked, fam));
+        methods
+            .into_iter()
+            .zip(arms)
+            .zip(&marks)
+            .map(|((method, (c, arm)), marks)| write(method, c, arm, marks))
+            .collect()
     }
 
     fn reduce(&self, ctx: &mut Scope, kept: &mut Vec<Kept>, t: &Term) -> Term {
@@ -2921,11 +3165,22 @@ fn method_binders(env: &GlobalEnv, fam: GlobalId) -> Vec<(usize, usize)> {
     })
 }
 
+/// Whether a constructor makes the evidence of a container.
+fn is_evidence(env: &GlobalEnv, constructor: GlobalId) -> bool {
+    env.constructor(constructor)
+        .is_some_and(|(family, _)| env.all_support_origin(family.id).is_some())
+}
+
 /// Where a match on `scrut` takes apart the evidence of a recursive result that
-/// does the work, how many arguments that result needs. The arms read the
-/// result through the evidence fields; the match itself runs nothing.
-fn evidence_needs(env: &GlobalEnv, scope: Place, fam: GlobalId, scrut: &Term) -> Option<usize> {
+/// does the work, that result. The arms read it through the evidence fields; the
+/// match itself runs nothing.
+fn evidence_of(env: &GlobalEnv, scope: Place, fam: GlobalId, scrut: &Term) -> Option<ResultOf> {
     env.all_support_origin(fam)?;
+    scope.result(matched_variable(scrut)?)
+}
+
+/// The variable that a match on `scrut` takes apart, or a part of it.
+fn matched_variable(scrut: &Term) -> Option<usize> {
     let mut head = scrut;
     loop {
         match head {
@@ -2933,22 +3188,22 @@ fn evidence_needs(env: &GlobalEnv, scope: Place, fam: GlobalId, scrut: &Term) ->
                 head = x;
             }
             Term::App(f, _) => head = f,
-            Term::Var(i) => return scope.needs(*i),
+            Term::Var(i) => return Some(*i),
             _ => return None,
         }
     }
 }
 
 /// For each of the `arms` of a match on `fam`, the recursive results among its
-/// binders, by position. `evidence` is what the matched recursive result needs,
-/// for the fields that hold its parts; `own` is what the match's value needs,
+/// binders, by position. `evidence` is the matched recursive result, for the
+/// fields that hold its parts; `own` is what the match's value needs,
 /// for its induction hypotheses. One for a function field needs that function's
 /// arguments first.
 fn arm_results(
     env: &GlobalEnv,
     fam: GlobalId,
     arms: usize,
-    evidence: Option<usize>,
+    evidence: Option<ResultOf>,
     own: Option<usize>,
 ) -> Vec<Results> {
     fn arguments(shape: &RecursiveShape) -> usize {
@@ -2969,7 +3224,9 @@ fn arm_results(
         if let Some(needed) = own {
             let shapes = recursive_shapes(env, c, fam, ind.params.len()).unwrap_or_default();
             arm.extend(shapes.iter().enumerate().map(|(hypothesis, shape)| {
-                (c.args.len() + hypothesis, arguments(&shape.shape) + needed)
+                let needs = arguments(&shape.shape) + needed;
+                let fold = Some(fam);
+                (c.args.len() + hypothesis, ResultOf { needs, fold })
             }));
         }
     }
@@ -3093,6 +3350,229 @@ fn repeats(env: &GlobalEnv, host_tree: Option<GlobalId>, t: &Term, i: usize, arg
             within(scrut, i, 0) || within(method, i, args + 1)
         }
         _ => false,
+    }
+}
+
+/// Whether every run of `t`, applied to `args` arguments, evaluates variable `i`: the
+/// lower twin of [`path_uses`]. A function that is not applied here may never be. An
+/// argument that erasure drops is not evaluated.
+fn always_reads(env: &GlobalEnv, t: &Term, i: usize, args: usize) -> bool {
+    match t {
+        Term::Var(j) => *j == i,
+        Term::Lam(_, x) => args > 0 && always_reads(env, x, i + 1, args - 1),
+        Term::App(..) => {
+            let (given, _) = application_arguments(env, t);
+            let head = application_head(t);
+            let read: Vec<_> = given.iter().map(|a| always_reads(env, a, i, 0)).collect();
+            always_reads(env, head, i, given.len() + args)
+                || (read.contains(&true) && {
+                    let erased = erased_arguments(env, head, given.len());
+                    read.into_iter()
+                        .zip(erased)
+                        .any(|(read, erased)| read && !erased)
+                })
+        }
+        Term::Pair(a, b) => always_reads(env, a, i, 0) || always_reads(env, b, i, 0),
+        Term::Ascript(x, _) | Term::Cast(_, _, _, x) | Term::J(_, x, _) => {
+            always_reads(env, x, i, args)
+        }
+        Term::Proj1(x) | Term::Proj2(x) | Term::QuotClass(x) | Term::TruncProj(x) => {
+            always_reads(env, x, i, 0)
+        }
+        Term::Let { val, body, .. } => {
+            always_reads(env, val, i, 0) || always_reads(env, body, i + 1, args)
+        }
+        Term::Elim {
+            fam,
+            methods,
+            scrut,
+            ..
+        } => {
+            let binders = method_binders(env, *fam);
+            let in_arm = |(method, (fields, hypotheses)): (&Term, (usize, usize))| {
+                always_reads(env, method, i, fields + hypotheses + args)
+            };
+            always_reads(env, scrut, i, 0)
+                || (binders.len() == methods.len() && methods.iter().zip(binders).all(in_arm))
+        }
+        Term::QuotElim { method, scrut, .. } => {
+            always_reads(env, scrut, i, 0) || always_reads(env, method, i, args + 1)
+        }
+        _ => false,
+    }
+}
+
+/// Whether the recursive result of a value of this shape holds no evidence of a container:
+/// native code has no value for that.
+fn holds_results_only(shape: &RecursiveShape) -> bool {
+    match shape {
+        RecursiveShape::Direct { .. } => true,
+        RecursiveShape::Pi { body, .. } => holds_results_only(body),
+        RecursiveShape::Sigma { domain, codomain } => [domain, codomain]
+            .into_iter()
+            .flatten()
+            .all(|part| holds_results_only(part)),
+        RecursiveShape::Former { .. } => false,
+    }
+}
+
+/// Whether a value of this shape is a pair with a child in both parts, so that its
+/// recursive result is a pair of results.
+fn is_pair_of_results(shape: &RecursiveShape) -> bool {
+    holds_results_only(shape) && pair_of_results(shape).is_ok()
+}
+
+/// The two parts of a pair of results, or the shape of the one result. A pair with a
+/// child in one part has that child's result alone.
+fn pair_of_results(
+    shape: &RecursiveShape,
+) -> Result<(&RecursiveShape, &RecursiveShape), &RecursiveShape> {
+    match shape {
+        RecursiveShape::Sigma {
+            domain: Some(a),
+            codomain: Some(b),
+        } => Ok((a, b)),
+        RecursiveShape::Sigma {
+            domain: Some(part),
+            codomain: None,
+        }
+        | RecursiveShape::Sigma {
+            domain: None,
+            codomain: Some(part),
+        } => pair_of_results(part),
+        one => Err(one),
+    }
+}
+
+/// `t`, in which variable `i` is a recursive result of this shape: each pair of results
+/// that is used whole becomes a written pair of its parts.
+fn with_pairs_written(t: &Term, i: usize, shape: &RecursiveShape) -> Term {
+    fn whole(t: Term, shape: &RecursiveShape) -> Term {
+        match pair_of_results(shape) {
+            Ok((a, b)) => Term::pair(whole(Term::proj1(t.clone()), a), whole(Term::proj2(t), b)),
+            Err(_one) => t,
+        }
+    }
+    // Past a single result a projection reads a part of that result's value.
+    with_reads_replaced(t, i, &|read, path, _| {
+        let part = path.iter().try_fold(shape, |shape, first| {
+            let (a, b) = pair_of_results(shape).ok()?;
+            Some(if *first { a } else { b })
+        });
+        part.map_or_else(|| read.clone(), |shape| whole(read.clone(), shape))
+    })
+}
+
+/// `t`, which stands under `binders` more binders than `result`, with that recursive
+/// result in place of variable `i`. A projection takes its part of a pair of results and
+/// leaves the other: only a use of the whole pair reads both.
+fn with_result_written(t: &Term, i: usize, result: &Term, binders: usize) -> Term {
+    with_reads_replaced(t, i, &|_, path, at| {
+        let mut part = result;
+        let mut path = path.iter();
+        let mut rest = path.as_slice();
+        while let (Some(first), Some((a, b))) = (path.next(), pair_parts(part)) {
+            part = if *first { a } else { b };
+            rest = path.as_slice();
+        }
+        with_projections(weaken(part, (binders + at - i) as i64), rest)
+    })
+}
+
+/// `t` with projections around it, the first one first; `true` stands for a first part.
+fn with_projections(t: Term, path: &[bool]) -> Term {
+    path.iter().fold(t, |part, first| {
+        if *first {
+            Term::proj1(part)
+        } else {
+            Term::proj2(part)
+        }
+    })
+}
+
+/// The parts of a written pair.
+fn pair_parts(t: &Term) -> Option<(&Term, &Term)> {
+    match t {
+        Term::Pair(a, b) => Some((a, b)),
+        Term::Ascript(x, _) => pair_parts(x),
+        _ => None,
+    }
+}
+
+/// `t` with `replace` in place of each read of variable `i` that runs. A read is the
+/// variable with all the projections around it. `replace` gets it, the projections from
+/// the variable outwards, `true` for a first part, and the variable's index there.
+fn with_reads_replaced(
+    t: &Term,
+    i: usize,
+    replace: &dyn Fn(&Term, &[bool], usize) -> Term,
+) -> Term {
+    fn path(t: &Term, i: usize) -> Option<Vec<bool>> {
+        let (part, first) = match t {
+            Term::Var(j) => return (*j == i).then(Vec::new),
+            Term::Ascript(x, _) => return path(x, i),
+            Term::Proj1(x) => (x, true),
+            Term::Proj2(x) => (x, false),
+            _ => return None,
+        };
+        let mut path = path(part, i)?;
+        path.push(first);
+        Some(path)
+    }
+    if runtime_uses(t, i) == 0 {
+        return t.clone();
+    }
+    if let Some(path) = path(t, i) {
+        return replace(t, &path, i);
+    }
+    let here = |t: &Term| Box::new(with_reads_replaced(t, i, replace));
+    let under = |t: &Term| Box::new(with_reads_replaced(t, i + 1, replace));
+    match t {
+        Term::Lam(domain, x) => Term::Lam(domain.clone(), under(x)),
+        Term::App(a, b) => Term::App(here(a), here(b)),
+        Term::Pair(a, b) => Term::Pair(here(a), here(b)),
+        Term::Ascript(x, ty) => Term::Ascript(here(x), ty.clone()),
+        Term::Cast(a, b, e, x) => Term::Cast(a.clone(), b.clone(), e.clone(), here(x)),
+        Term::J(motive, x, e) => Term::J(motive.clone(), here(x), e.clone()),
+        Term::Proj1(x) => Term::Proj1(here(x)),
+        Term::Proj2(x) => Term::Proj2(here(x)),
+        Term::QuotClass(x) => Term::QuotClass(here(x)),
+        Term::TruncProj(x) => Term::TruncProj(here(x)),
+        Term::Let { ty, val, body } => Term::Let {
+            ty: ty.clone(),
+            val: here(val),
+            body: under(body),
+        },
+        Term::Elim {
+            fam,
+            level_args,
+            params,
+            motive,
+            methods,
+            indices,
+            scrut,
+        } => Term::Elim {
+            fam: *fam,
+            level_args: level_args.clone(),
+            params: params.clone(),
+            motive: motive.clone(),
+            methods: methods.iter().map(|method| *here(method)).collect(),
+            indices: indices.clone(),
+            scrut: here(scrut),
+        },
+        Term::QuotElim {
+            motive,
+            method,
+            respect,
+            scrut,
+        } => Term::QuotElim {
+            motive: motive.clone(),
+            method: here(method),
+            respect: respect.clone(),
+            scrut: here(scrut),
+        },
+        // `runtime_uses` finds no use in any other form.
+        t => t.clone(),
     }
 }
 
@@ -3644,15 +4124,13 @@ fn normalize_arm(
     Term::lam(normal, body)
 }
 
-/// Bind each recursive result that one run of its arm can read more than once, at the
-/// start of the arm. The erasure makes a call of each read, and two calls at every level
-/// double the work with each.
+/// Bind each recursive result that one run of its arm can read more than once. The
+/// erasure makes a call of each read, and two calls at every level double the work with
+/// each. A result that one run reads once at most stays where it is read.
 ///
-/// A result that one run reads once at most stays where it is read, and one that the
-/// arm does not mention is not computed. A bound one is computed on every path, also on
-/// one that does not read it: a use in one arm of a nested match counts as read
-/// (`42 §3.3`). When a result with a single read has to be computed is the question of
-/// `LANG-NATIVE-UNREAD-CHILD-RESULT-HIDES-A-FAULT`, and not answered here.
+/// A result that cannot fault is bound at the start of the arm. One that can is evaluated
+/// only by a run that reads it (`42 §3.3`), so it is bound where every run does. `marks`
+/// says for each arm which results those are.
 fn share_results(
     env: &GlobalEnv,
     checked: &GlobalEnv,
@@ -3660,6 +4138,7 @@ fn share_results(
     work: &KeptWork,
     fam: GlobalId,
     methods: &mut [Term],
+    marks: &[Results],
 ) {
     let head = StrictHead {
         env,
@@ -3669,7 +4148,14 @@ fn share_results(
         choices: true,
     };
     let depth = ctx.len();
-    for (method, results) in methods.iter_mut().zip(results_of_arms(env, fam)) {
+    let constructors = checked
+        .inductive(fam)
+        .map_or(&[][..], |family| &family.constructors);
+    let arms = constructors
+        .iter()
+        .zip(results_of_arms(env, fam))
+        .zip(marks);
+    for (method, ((c, results), marks)) in methods.iter_mut().zip(arms) {
         let mut body = &*method;
         for _ in 0..results.binders {
             let Term::Lam(domain, inner) = body else {
@@ -3679,7 +4165,7 @@ fn share_results(
             body = inner;
         }
         if ctx.len() == depth + results.binders {
-            if let Some(shared) = share_in_arm(&head, ctx, body, &results) {
+            if let Some(shared) = share_in_arm(&head, ctx, body, c, &results, marks) {
                 *method = (0..results.binders).fold(shared, |body, i| {
                     let domain = ctx.lookup(i).expect("a binder of the arm");
                     Term::lam(domain.clone(), body)
@@ -3726,41 +4212,311 @@ fn results_of_arms(env: &GlobalEnv, fam: GlobalId) -> Vec<ArmResults> {
     ind.constructors.iter().enumerate().map(of_arm).collect()
 }
 
-/// `body`, which stands under the binders of its arm, with a `let` for each result that
-/// one run of it can read more than once, or `None` if there is none.
+/// The shape of recursive result number `result` of an arm of a match on `c`'s family. It
+/// is that of the field the result comes from, in `fold`, the family that the fold recurs
+/// over. For a child in a container's evidence, `field` is the type of that field.
+fn shape_of_result(
+    checked: &GlobalEnv,
+    c: &ConstructorDecl,
+    result: usize,
+    field: &Term,
+    fold: GlobalId,
+) -> Option<RecursiveShape> {
+    let count = checked.inductive(fold)?.params.len();
+    let shape = match result.checked_sub(c.args.len()) {
+        Some(hypothesis) => {
+            let own = recursive_shapes(checked, c, fold, count).ok()?;
+            own.into_iter().nth(hypothesis)?
+        }
+        None => {
+            let field = ConstructorDecl {
+                args: vec![field.clone()],
+                ..c.clone()
+            };
+            recursive_shapes(checked, &field, fold, count).ok()?.pop()?
+        }
+    };
+    Some(shape.shape)
+}
+
+/// `body`, which stands under the binders of its arm for constructor `c`, with a `let` for
+/// each result that one run of it can read more than once, or `None` if there is none.
 fn share_in_arm(
     head: &StrictHead<'_>,
-    ctx: &Scope,
+    ctx: &mut Scope,
     body: &Term,
+    c: &ConstructorDecl,
     results: &ArmResults,
+    marks: &Results,
 ) -> Option<Term> {
     let index = |binder: usize| results.binders - 1 - binder;
-    let type_of = |ctx: &Scope, i: usize| Some(weaken(ctx.lookup(i)?, i as i64 + 1));
-    let shared = results.results.iter().filter_map(|&(result, field)| {
+    let mut bound = None;
+    // The first result is the outermost.
+    for &(result, field) in results.results.iter().rev() {
         let i = index(result);
-        if path_uses(head.env, body, i, 0) < 2 && !head.repeats(body, i, 0) {
-            return None;
-        }
-        let ty = type_of(ctx, i)?;
-        let is_one = is_one_result(head.checked, ctx, &ty, &type_of(ctx, index(field))?);
-        (is_one && head.bindable(ctx, &ty)).then_some((i, ty))
-    });
-    let shared = shared.collect::<Vec<_>>();
+        let body = bound.as_ref().unwrap_or(body);
+        let (Some(ty), Some(field)) = (ctx.lookup(i), ctx.lookup(index(field))) else {
+            continue;
+        };
+        let (ty, field) = (weaken(ty, i as i64 + 1), field.clone());
+        let with = match marks.get(&result).and_then(|mark| mark.fold) {
+            Some(fold) => shape_of_result(head.checked, c, result, &field, fold)
+                .and_then(|shape| bind_parts_where_read(head, ctx, body, i, &ty, &shape)),
+            None => {
+                let is_one = is_one_result(head.checked, ctx, &ty, &field);
+                let shared = reads_again(head, body, i) && is_one && head.bindable(ctx, &ty);
+                shared.then(|| bind_result(body, i, ty))
+            }
+        };
+        bound = with.or(bound);
+    }
     // Native lowering accepts no binding in front of a function.
-    if shared.is_empty() || is_function(head.checked, ctx, body) {
+    bound.filter(|_| !is_function(head.checked, ctx, body))
+}
+
+/// [`bind_where_read`] for a result of this shape. The results in a pair of them are bound
+/// each for itself: native code has no value for them together.
+fn bind_parts_where_read(
+    head: &StrictHead<'_>,
+    ctx: &mut Scope,
+    t: &Term,
+    i: usize,
+    ty: &Term,
+    shape: &RecursiveShape,
+) -> Option<Term> {
+    if !holds_results_only(shape) || runtime_uses(t, i) == 0 {
         return None;
     }
-    // The first result is the outermost.
-    let shared = shared.into_iter().rev();
-    Some(shared.fold(body.clone(), |body, (i, ty)| {
-        // Variable 0 takes the place of variable `i`, which is `i + 1` under the `let`.
-        let under = shift(&shift(&body, 1, 0), 1, i + 2);
-        Term::Let {
-            ty: Box::new(ty),
-            val: Box::new(Term::var(i)),
-            body: Box::new(subst_var(&under, i + 1, &Term::var(0))),
+    let Ok((first, second)) = pair_of_results(shape) else {
+        let is_data = head.bindable(ctx, ty);
+        return is_data
+            .then(|| bind_where_read(head, ctx, t, i, ty, &Levels::new()))
+            .flatten();
+    };
+    let Term::Sigma(first_ty, second_ty) = whnf(head.checked, ctx, ty) else {
+        return None;
+    };
+    // Each part gets a variable for as long as it takes to bind it.
+    let split = with_reads_replaced(&shift(t, 2, 0), i + 2, &|read, path, at| {
+        let Some((is_first, rest)) = path.split_first() else {
+            return read.clone();
+        };
+        let part = Term::var(at - (i + 2) + usize::from(*is_first));
+        with_projections(part, rest)
+    });
+    let depth = ctx.len();
+    ctx.push((*first_ty).clone());
+    ctx.push((*second_ty).clone());
+    let of_second = bind_parts_where_read(head, ctx, &split, 0, &weaken(&second_ty, 1), second);
+    let split = of_second.as_ref().unwrap_or(&split);
+    let of_first = bind_parts_where_read(head, ctx, split, 1, &weaken(&first_ty, 2), first);
+    ctx.truncate(depth);
+    let split = of_first.or(of_second)?;
+    let pair = Term::var(i);
+    let split = subst0(&split, &weaken(&Term::proj2(pair.clone()), 1));
+    Some(subst0(&split, &Term::proj1(pair)))
+}
+
+/// Whether one run of `t` can read variable `i` more than once.
+fn reads_again(head: &StrictHead<'_>, t: &Term, i: usize) -> bool {
+    path_uses(head.env, t, i, 0) > 1 || head.repeats(t, i, 0)
+}
+
+/// `t` with a `let` in front that all its reads of variable `i`, of type `ty`, go to.
+fn bind_result(t: &Term, i: usize, ty: Term) -> Term {
+    // Variable 0 takes the place of variable `i`, which is `i + 1` under the `let`.
+    let under = shift(&shift(t, 1, 0), 1, i + 2);
+    Term::Let {
+        ty: Box::new(ty),
+        val: Box::new(Term::var(i)),
+        body: Box::new(subst_var(&under, i + 1, &Term::var(0))),
+    }
+}
+
+/// `t` with a `let` for variable `i`, of type `ty`, in each place where every run reads it
+/// and one can do so again, or `None` if there is no such place. The way there goes past
+/// a `let` and into the arms of a match, if their own work does not read the variable.
+/// Anywhere else each read computes the result again.
+///
+/// Native code cannot read the result inside a match that reads recursive results of its
+/// own, so it is bound in front of that. A run that does not read it there sees its fault:
+/// `LANG-NATIVE-OUTER-RESULT-INSIDE-A-MATCH-WITH-ITS-OWN`. A match on `written_out`
+/// evidence is no such match, since it is reduced away.
+fn bind_where_read(
+    head: &StrictHead<'_>,
+    ctx: &mut Scope,
+    t: &Term,
+    i: usize,
+    ty: &Term,
+    written_out: &Levels,
+) -> Option<Term> {
+    let is_enclosed = read_beside_own_results(head.env, t, i, ctx.len(), written_out);
+    if !is_enclosed && !reads_again(head, t, i) {
+        return None;
+    }
+    if reads_again(head, t, i) && always_reads(head.env, t, i, 0) {
+        return (!is_function(head.checked, ctx, t)).then(|| bind_result(t, i, ty.clone()));
+    }
+    let depth = ctx.len();
+    match t {
+        Term::Let { ty: of, val, body } if runtime_uses(val, i) == 0 => {
+            ctx.bind(head.checked, of, val);
+            let bound = bind_where_read(head, ctx, body, i + 1, &weaken(ty, 1), written_out);
+            ctx.truncate(depth);
+            Some(Term::Let {
+                ty: of.clone(),
+                val: val.clone(),
+                body: Box::new(bound?),
+            })
         }
-    }))
+        Term::Elim {
+            fam,
+            level_args,
+            params,
+            motive,
+            methods,
+            indices,
+            scrut,
+        } if runtime_uses(scrut, i) == 0
+            && (is_among(scrut, depth, written_out)
+                || !reads_own_results(head.env, *fam, methods)) =>
+        {
+            let known = evidence_in_arms(head.env, *fam, scrut, depth, written_out);
+            let binders = known_method_binders(head.env, *fam, methods)?;
+            let mut any = false;
+            let mut arm = |((method, binders), known): ((&Term, usize), &Levels)| {
+                let mut domains = Vec::new();
+                let mut body = method;
+                while domains.len() < binders {
+                    let Term::Lam(domain, inner) = body else {
+                        break;
+                    };
+                    ctx.push((**domain).clone());
+                    domains.push((**domain).clone());
+                    body = inner;
+                }
+                let bound = (domains.len() == binders)
+                    .then(|| {
+                        let ty = weaken(ty, binders as i64);
+                        bind_where_read(head, ctx, body, i + binders, &ty, known)
+                    })
+                    .flatten();
+                ctx.truncate(depth);
+                any |= bound.is_some();
+                bound.map_or_else(|| method.clone(), |body| under_lambdas(domains, body))
+            };
+            let arms = methods.iter().zip(binders).zip(&known);
+            let methods = arms.map(&mut arm).collect();
+            any.then(|| Term::Elim {
+                fam: *fam,
+                level_args: level_args.clone(),
+                params: params.clone(),
+                motive: motive.clone(),
+                methods,
+                indices: indices.clone(),
+                scrut: scrut.clone(),
+            })
+        }
+        t if is_enclosed && !is_function(head.checked, ctx, t) => {
+            Some(bind_result(t, i, ty.clone()))
+        }
+        _ => None,
+    }
+}
+
+/// Whether a match reads a recursive result of its own: an induction hypothesis, or a
+/// child's result out of the evidence that it matches on.
+fn reads_own_results(env: &GlobalEnv, fam: GlobalId, methods: &[Term]) -> bool {
+    uses_induction(env, fam, methods)
+        || methods
+            .iter()
+            .zip(results_of_arms(env, fam))
+            .any(|(method, arm)| {
+                let mut body = method;
+                for _ in 0..arm.binders {
+                    let Term::Lam(_, inner) = body else {
+                        return !arm.results.is_empty();
+                    };
+                    body = inner;
+                }
+                let used = |result: usize| runtime_uses(body, arm.binders - 1 - result) > 0;
+                arm.results.iter().any(|(result, _)| used(*result))
+            })
+}
+
+/// Binders by their level, counted from the bottom of the context.
+type Levels = BTreeSet<usize>;
+
+/// Whether a match under `depth` binders is on one of the `evidence`, or a part of it.
+fn is_among(scrut: &Term, depth: usize, evidence: &Levels) -> bool {
+    let level = matched_variable(scrut).and_then(|i| depth.checked_sub(i + 1));
+    level.is_some_and(|level| evidence.contains(&level))
+}
+
+/// For each arm of a match under `depth` binders: `evidence`, and what the arm takes out of
+/// it if the match is on one of these.
+fn evidence_in_arms(
+    env: &GlobalEnv,
+    fam: GlobalId,
+    scrut: &Term,
+    depth: usize,
+    evidence: &Levels,
+) -> Vec<Levels> {
+    let is_known = is_among(scrut, depth, evidence);
+    let of_arm = |arm: ArmResults| {
+        let mut evidence = evidence.clone();
+        if is_known {
+            evidence.extend(arm.results.iter().map(|(result, _)| depth + result));
+        }
+        evidence
+    };
+    results_of_arms(env, fam).into_iter().map(of_arm).collect()
+}
+
+/// Whether a match in `t` that reads recursive results of its own reads variable `i` in one
+/// of its arms. One on `written_out` evidence does not count. `t` stands under `depth`
+/// binders.
+fn read_beside_own_results(
+    env: &GlobalEnv,
+    t: &Term,
+    i: usize,
+    depth: usize,
+    written_out: &Levels,
+) -> bool {
+    if runtime_uses(t, i) == 0 {
+        return false;
+    }
+    let within = |t: &Term| read_beside_own_results(env, t, i, depth, written_out);
+    let under = |t: &Term| read_beside_own_results(env, t, i + 1, depth + 1, written_out);
+    match t {
+        Term::Lam(_, x) => under(x),
+        Term::App(a, b) | Term::Pair(a, b) => within(a) || within(b),
+        Term::Ascript(x, _)
+        | Term::Cast(_, _, _, x)
+        | Term::J(_, x, _)
+        | Term::Proj1(x)
+        | Term::Proj2(x)
+        | Term::QuotClass(x)
+        | Term::TruncProj(x) => within(x),
+        Term::Let { val, body, .. } => within(val) || under(body),
+        Term::Elim {
+            fam,
+            methods,
+            scrut,
+            ..
+        } => {
+            let encloses =
+                !is_among(scrut, depth, written_out) && reads_own_results(env, *fam, methods);
+            let known = evidence_in_arms(env, *fam, scrut, depth, written_out);
+            let in_arm = |(method, known): (&Term, &Levels)| {
+                (encloses && runtime_uses(method, i) > 0)
+                    || read_beside_own_results(env, method, i, depth, known)
+            };
+            within(scrut) || methods.iter().zip(&known).any(in_arm)
+        }
+        Term::QuotElim { method, scrut, .. } => within(method) || within(scrut),
+        _ => false,
+    }
 }
 
 fn is_function(checked: &GlobalEnv, ctx: &Scope, t: &Term) -> bool {
@@ -3996,7 +4752,7 @@ fn normalize_components(
                 .map(|m| arm(ctx, m))
                 .collect();
             if work.once && !memo.in_type {
-                share_results(env, checked, ctx, work, *fam, &mut methods);
+                share_results(env, checked, ctx, work, *fam, &mut methods, &results);
             }
             Term::Elim {
                 fam: *fam,
@@ -5752,6 +6508,96 @@ mod tests {
                    add_int (recursive result for p).1 (recursive result for p).2 } }";
         let normalized = normalized_fold(two);
         assert_eq!(runtime_lets(&normalized), 0, "{normalized:?}");
+    }
+
+    /// How many matches stand around each binding that runs, from left to right.
+    fn matches_around_lets(t: &Term) -> Vec<usize> {
+        fn walk(t: &Term, around: usize, found: &mut Vec<usize>) {
+            match t {
+                Term::Lam(_, x)
+                | Term::Ascript(x, _)
+                | Term::Cast(_, _, _, x)
+                | Term::Proj1(x)
+                | Term::Proj2(x) => walk(x, around, found),
+                Term::App(a, b) | Term::Pair(a, b) => {
+                    walk(a, around, found);
+                    walk(b, around, found);
+                }
+                Term::Let { val, body, .. } => {
+                    found.push(around);
+                    walk(val, around, found);
+                    walk(body, around, found);
+                }
+                Term::Elim { methods, scrut, .. } => {
+                    walk(scrut, around, found);
+                    methods
+                        .iter()
+                        .for_each(|method| walk(method, around + 1, found));
+                }
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        walk(t, 0, &mut found);
+        found
+    }
+
+    /// Durable invariant (`42 §3.3`; Architect evt_3gq440yggpy6n). MEASURED: how many
+    /// matches stand around each binding of the normalized body, for folds whose leaf
+    /// cannot fault and can. CLAIMED: a result that can fault is bound where every run
+    /// reads it, and never before a decision that can avoid it. THE GAP: under an addition
+    /// there is no such place, and each read computes the result.
+    #[test]
+    fn a_result_that_can_fault_is_bound_where_every_run_reads_it() {
+        let one_arm = "match leq_int k 0 { True ↦ k; False ↦ add_int (fold p) (fold p) }";
+        let both_arms = "match leq_int k 0 { True ↦ fold p; False ↦ add_int (fold p) (fold p) }";
+        let after_a_let = format!("let u : Int = div_int 5 k in {one_arm}");
+        let added = format!("add_int 1 ({one_arm})");
+        for (leaf, node, expected) in [
+            ("n", one_arm, vec![2]),
+            ("div_int 7 n", one_arm, vec![3]),
+            ("div_int 7 n", both_arms, vec![2]),
+            ("div_int 7 n", "add_int (fold p) (fold p)", vec![2]),
+            ("div_int 7 n", &after_a_let, vec![2, 3]),
+            ("n", &added, vec![2]),
+            ("div_int 7 n", &added, vec![]),
+        ] {
+            let normalized = normalized_fold(&format!(
+                "fn fold (t : Rose) : Int = match t {{ Tip n ↦ {leaf}; \
+                 Join k b ↦ match b {{ MkBox p ↦ {node} }}; Fork _ ↦ 0 }}"
+            ));
+            assert_eq!(
+                matches_around_lets(&normalized),
+                expected,
+                "{leaf}; {node}: {normalized:?}"
+            );
+        }
+    }
+
+    /// Durable invariant (`42 §3.3`; Architect evt_3gq440yggpy6n). MEASURED: how many
+    /// bindings the normalized body of a fold over a pair of children has that reads one
+    /// part of the pair of results, directly and through the whole pair. CLAIMED: a use of
+    /// the whole pair keeps the part that nothing reads, if it can fault, and a projection
+    /// or a fold that cannot fault keeps nothing. THE GAP: what native code does with it is
+    /// in `rt_native_recursive_result_shared`.
+    #[test]
+    fn a_whole_pair_of_results_keeps_the_part_that_nothing_reads() {
+        let whole = "let q : (a : Int) × Int = recursive result for p in q.1";
+        for (leaf, node, expected) in [
+            ("div_int 7 n", "(recursive result for p).1", 0),
+            ("div_int 7 n", whole, 2),
+            ("n", whole, 0),
+        ] {
+            let normalized = normalized_fold(&format!(
+                "fn fold (t : Rose) : Int = match t {{ Tip n ↦ {leaf}; Join k _ ↦ k; \
+                 Fork b ↦ match b {{ MkBox p ↦ {node} }} }}"
+            ));
+            assert_eq!(
+                runtime_lets(&normalized),
+                expected,
+                "{leaf}; {node}: {normalized:?}"
+            );
+        }
     }
 
     /// Durable invariant (Architect evt_24bn7qxqh7aeb): a `match` whose methods

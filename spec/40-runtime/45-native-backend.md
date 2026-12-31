@@ -122,10 +122,11 @@ without the model changing.
 >   unless `Wrapping[T]` was written).
 > - **Eliminators lower to constructor dispatch** (`14 §3`): `elim_D` forces the
 >   **scrutinee**, then evaluates **only** the method the head constructor
->   selects — the **one** non-strict position (`42 §2`). `if`/`match`/`&&`/`||`
->   all elaborate to `elim_D`, so branch-laziness and short-circuit fall out of
->   this rule; the untaken method is **never** evaluated (a structural property
->   the differential corpus can pin).
+>   selects (`42 §2`). `if`/`match`/`&&`/`||` all elaborate to `elim_D`, so
+>   branch-laziness and short-circuit fall out of this rule; the untaken
+>   method is **never** evaluated (a structural property the differential
+>   corpus can pin). A generated recursive result is evaluated where it is
+>   read, not merely because the selected method names it (`42 §3.3`).
 > - **Proof-irrelevant subterms carry no observable value.** `Omega`-typed
 >   (propositional) subterms are proof-irrelevant (`16 §8.2`); they compute
 >   nothing a closed value observes and may be **erased** in lowering. Erasure
@@ -170,11 +171,11 @@ a decision procedure for it.
 for example in a pure, fault-free computation. The backend may change its
 instruction schedule or storage discipline, but it must preserve the
 reference outcomes and effect order (`42 §2`, `42 §6.4`). Returning normally
-after dropping an unread fault, reporting the later of two independent
-faults, introducing a fault from an untaken branch, or performing an effect
-that the reference evaluation never reaches because it faulted first are
-disagreements, just as returning a different `Int` is. Equal values alone
-do not excuse a change in effects. On successful ground evaluation,
+after dropping a fault in a strict position, reporting the later of two
+independent faults, introducing a fault from an untaken branch, or performing
+an effect that the reference evaluation never reaches because it faulted
+first are disagreements, just as returning a different `Int` is. Equal values
+alone do not excuse a change in effects. On successful ground evaluation,
 determinism and canonicity still apply (`42 §3.6–7`).
 
 The corpus is only as strong as the terms it runs; the **producer** side (the

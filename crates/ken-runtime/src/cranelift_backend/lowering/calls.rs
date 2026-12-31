@@ -1733,6 +1733,35 @@ impl<'a> Lowering<'a> {
             self.lower_expr(builder, argument, env).map(LoweringEnvironmentBinding::Value)
         }
 
+        /// What crosses in the place of a capture that its closure does not read. A closure
+        /// captures all that is in scope, also a recursive result that is still to be
+        /// computed. That one cannot cross, and here nothing asks for it: the slot takes
+        /// `false`, a whole value that nothing owns or releases. `None` for any other
+        /// capture, and for a result that the closure reads.
+        ///
+        /// A wrong answer of `closure_reads_capture` ends in a refusal. An unread capture
+        /// that it calls read is refused where it crosses. A read one that it calls unread
+        /// is a plain word in the closure's own body, and a recursive result is only ever
+        /// read by a call, which a plain word refuses.
+        ///
+        /// Once closures capture only what they read
+        /// (`LANG-NATIVE-CLOSURE-DEAD-BINDER-CAPTURE`), this goes, and so does the filter in
+        /// `captures_same_frame_slot`.
+        pub(super) fn unread_result(
+            &mut self,
+            builder: &mut FunctionBuilder<'_>,
+            closure: StaticOriginId,
+            capture: StaticOriginId,
+            value: &Lowered,
+        ) -> Result<Option<Lowered>, CraneliftBackendError> {
+            if !matches!(value, Lowered::ComputationalRecursorClosure { .. })
+                || self.static_transition_plan.closure_reads_capture(closure, capture)?
+            {
+                return Ok(None);
+            }
+            self.lower_value(builder, &RuntimeValue::Bool(false)).map(Some)
+        }
+
         pub(super) fn call_declaration_closure_unit(
             &mut self,
             builder: &mut FunctionBuilder<'_>,
@@ -1806,6 +1835,8 @@ impl<'a> Lowering<'a> {
                             let source = self.static_transition_plan
                                 .closure_argument_capture_source(planned, index)?;
                             let origin = self.static_transition_plan.child_static_origin(planned.closure_origin, 1 + source)?;
+                            let unread = self.unread_result(builder, planned.closure_origin, origin, &value)?;
+                            let value = unread.unwrap_or(value);
                             LoweringOperand::Carried(self.transfer_into_carrier(builder, origin, &value)?)
                         }
                         value => value,

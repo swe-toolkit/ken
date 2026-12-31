@@ -736,10 +736,37 @@ authority = "how-to"
 availability = "current"
 sources = [
   "crates/ken-cli/src/main.rs",
+  "spec/40-runtime/49-library-artifact-contract.md#1-boundary",
   "library/quickstart.md#1-install-and-use-the-current-toolchain",
   "library/quickstart.md#2-check-and-run-one-program",
   "library/guide/decomposition-abstraction.ken.md",
   "catalog/packages/Core/Logic/Transport.ken.md",
+]
+validation = [
+  "manifest-coverage",
+  "manifest-completeness",
+  "document-kind",
+  "links",
+  "source-anchors",
+  "availability-label",
+  "authority-class",
+  "transport-delimiter",
+  "source-currency",
+]
+owner = "doc"
+
+[[document]]
+path = "library/how-to/build-and-use-a-library.md"
+kind = "how-to"
+audience = ["human-reader"]
+authority = "how-to"
+availability = "current"
+sources = [
+  "spec/40-runtime/49-library-artifact-contract.md#1-boundary",
+  "spec/40-runtime/49-library-artifact-contract.md#21-computed-digests",
+  "spec/40-runtime/49-library-artifact-contract.md#41-admitted-types",
+  "crates/ken-cli/src/main.rs",
+  "crates/ken-runtime/src/object_linker_packaging.rs",
 ]
 validation = [
   "manifest-coverage",
@@ -915,6 +942,7 @@ availability = "current"
 sources = [
   "docs/program/wave-4-generation-capability.md#exit-status-boundary",
   "crates/ken-cli/src/main.rs",
+  "crates/ken-cli/src/module_folder.rs",
 ]
 validation = [
   "manifest-coverage",
@@ -938,6 +966,7 @@ availability = "current"
 sources = [
   "docs/program/wave-4-generation-capability.md#command-log",
   "crates/ken-cli/src/main.rs",
+  "crates/ken-cli/src/module_folder.rs",
 ]
 validation = [
   "manifest-coverage",
@@ -960,7 +989,10 @@ authority = "derived-reference"
 availability = "current"
 sources = [
   "docs/program/wave-4-generation-capability.md#command-log",
+  "spec/40-runtime/49-library-artifact-contract.md#1-boundary",
+  "spec/40-runtime/49-library-artifact-contract.md#41-admitted-types",
   "crates/ken-cli/src/main.rs",
+  "crates/ken-runtime/src/object_linker_packaging.rs",
 ]
 validation = [
   "manifest-coverage",

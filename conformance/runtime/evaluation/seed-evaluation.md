@@ -237,11 +237,12 @@ results.
 
 ## CAN3 — branch laziness = the eliminator fires one method (frame AC3)
 
-`if`/`match`/`&&`/`||` all elaborate to `elim_D` (`14 §3`, `34`); the **one**
-non-strict position is an eliminator's **methods** — `elimReduce` forces the
-scrutinee (CBV), then evaluates **only** the method the head constructor selects
-(ι), discarding the others **unevaluated** (`42 §2`, `§3.3`). "Evaluate only the
-taken arm" and short-circuit **fall out of ι**, not a special rule.
+`if`/`match`/`&&`/`||` all elaborate to `elim_D` (`14 §3`, `34`);
+`elimReduce` forces the scrutinee (CBV), then evaluates **only** the method
+its head constructor selects (ι), discarding the others **unevaluated**
+(`42 §2`, `§3.3`). "Evaluate only the taken arm" and short-circuit **fall out
+of ι**, not a special rule. A generated recursive result is not a written
+argument: it evaluates only when its variable is read (`42 §3.3`).
 
 The fault-free examples below assert the **structural/trace** property:
 forcing their untaken method would still leave the selected value unchanged.
@@ -349,7 +350,7 @@ fn strict_control (divisor : Int) : Int = let quotient : Int = div_int 10 diviso
   is a strict source computation even though `quotient` is unread. Forcing
   both computations loses the first answer; skipping both loses the fault.
 
-### runtime/evaluation/nested-untaken-arm-counts-as-reading-recursive-result
+### runtime/evaluation/recursive-result-in-an-untaken-arm-is-not-evaluated
 
 - spec: `42 §3.3` (readness of generated recursive results), `14 §3`
   (eliminator methods), and `18a §5.2` (`div_int`).
@@ -368,13 +369,176 @@ elim_Nat (λ (_ : Nat). Int)
   (Suc Zero)
 ```
 
-- expect: a runtime zero-divisor fault, not the value `7`. `Suc` selects
-  the outer method, which takes a predecessor and then its generated
-  recursive result. That result evaluates the outer eliminator on `Zero`.
-  Only the nested `False` arm reads it, but that occurrence suffices.
-- why: looking only in the nested `True` arm would drop the recursive
-  evaluation and return `7`. The `False` arm itself is not evaluated;
-  it is the generated argument to the outer method that faults.
+- expect: reduces to the `Int` value `7`. `Suc` selects the outer method.
+  Its generated recursive result would evaluate the outer eliminator on
+  `Zero`, but only the untaken inner `False` arm reads it.
+- control: change only the inner `elim_Bool` scrutinee from `True` to
+  `False`. The selected method now reads the result, and evaluating it on
+  `Zero` faults at runtime on the zero divisor instead of returning a value.
+- why: eager evaluation faults even with `True`; unconditional omission
+  misses the fault with `False`.
+
+### runtime/evaluation/list-child-result-evaluates-only-where-read
+
+- spec: `42 §2`, `42 §3.3`, `14 §7.8`, and `18a §5.2` (`div_int`).
+- given: run the following program in the interpreter and as a native
+  executable, with zero, one, and two arguments (`x` for each argument).
+  Every non-leaf has two children; the second is `Leaf 0`. For each of the
+  two variants below, change only the body of `Cons child _`.
+
+```ken
+program capabilities FS AFull
+
+import Capability.Process.Exit (host_pure)
+
+data T = Leaf Int | Node (List T)
+
+fn count (xs : List Bytes) : Nat =
+  match xs {
+    Nil ↦ Zero;
+    Cons _ rest ↦ Suc (count rest)
+  }
+
+fn deep (n : Nat) : T =
+  match n {
+    Zero ↦ Leaf 1;
+    Suc m ↦ Node (Cons T (deep m) (Cons T (Leaf 0) (Nil T)))
+  }
+
+fn tag (t : T) : Int =
+  match t {
+    Leaf k ↦ k;
+    Node _ ↦ 3
+  }
+
+fn fold (t : T) : Int =
+  match t {
+    Leaf k ↦ div_int 12 k;
+    Node children ↦
+      match children {
+        Nil ↦ 0;
+        Cons _ more ↦
+          match more {
+            Nil ↦ 1;
+            Cons child _ ↦
+              match eq_int (tag child) 9 {
+                True ↦ recursive result for child;
+                False ↦ 5
+              }
+          }
+      }
+  }
+
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+  match input {
+    MkProcessInput args _ _ ↦
+      host_pure AFull ExitCode
+        (ExitCode.Failure (int_to_uint8_raw (fold (deep (count args)))))
+  }
+```
+
+- expect: the written program (result named only in the untaken arm) and
+  the variant with body `5` (result not named) both exit normally with
+  statuses `12`, `5`, `5`, respectively, in both lanes.
+- control: use the body `let ignored : Int = (recursive result for child) in 5`.
+  Both lanes exit normally with status `12` with zero arguments and fault
+  at runtime on the zero divisor with one or two arguments. A build refusal
+  or a different runtime fault is not a pass.
+- why: matching the list and inspecting the source child do not read its
+  recursive result. The untaken arm does not read it either; the strict
+  initializer does, even though `ignored` is not used.
+
+### runtime/evaluation/pair-child-result-projection-versus-whole-use
+
+- spec: `42 §2`, `42 §3.3` (projection versus whole use), `14 §7.8`, and
+  `18a §5.2` (`div_int`).
+- given: use the same imports, `count`, `main`, and argument counts as the
+  list case. Omit `tag` and replace `T`, `deep`, and `fold` as follows.
+
+```ken
+data T = Leaf Int | Node (List ((x : T) × T))
+
+fn deep (n : Nat) : T =
+  match n {
+    Zero ↦ Leaf 1;
+    Suc m ↦ Node (Cons ((x : T) × T) (deep m, Leaf 0) (Nil ((x : T) × T)))
+  }
+
+fn fold (t : T) : Int =
+  match t {
+    Leaf k ↦ div_int 12 k;
+    Node children ↦
+      match children {
+        Nil ↦ 0;
+        Cons p _ ↦ (recursive result for p).1
+      }
+  }
+```
+
+- expect: direct projection reads only the first child's result at each
+  node. Both lanes exit normally with status `12` for all three inputs.
+- control: replace only the body of `Cons p _` with
+  `let q : (x : Int) × Int = (recursive result for p) in q.1`. Both lanes
+  exit normally with status `12` with zero arguments and fault at runtime
+  on the zero divisor with one or two arguments. A build refusal or a
+  different runtime fault is not a pass.
+- why: binding the whole relevant pair reads both results, even though
+  the body projects only the first. Always forcing the pair fails the
+  direct projection; skipping the second result in the strict `let`
+  fails the control.
+
+### runtime/evaluation/whole-pair-child-results-are-read-left-to-right
+
+- spec: `42 §3.3` (whole use), `42 §2` (first fault), `18a §5.2`.
+- given: keep `count`, `main`, and the imports and capability declaration
+  from the list case. Replace `T`, `deep`, and `fold` with the definitions
+  below, omit `tag`, and run with exactly one argument `x`. The two child
+  computations are independent and fault at different primitives.
+
+```ken
+data T = Leaf Int | RemainderLeaf Int | Node (List ((x : T) × T))
+
+fn deep (n : Nat) : T =
+  match n {
+    Zero ↦ Leaf 1;
+    Suc _ ↦
+      Node (Cons ((x : T) × T) (Leaf 0, RemainderLeaf 0) (Nil ((x : T) × T)))
+  }
+
+fn fold (t : T) : Int =
+  match t {
+    Leaf k ↦ div_int 12 k;
+    RemainderLeaf k ↦ mod_int 12 k;
+    Node children ↦
+      match children {
+        Nil ↦ 0;
+        Cons p _ ↦ let q : (x : Int) × Int = (recursive result for p) in q.1
+      }
+  }
+```
+
+- expect (reference interpreter): the first fault is the zero divisor in
+  `div_int`, not the one in `mod_int`. The current interpreter identifies
+  the operation in its fault report (`div_int has zero divisor` versus
+  `mod_int has zero divisor`); the observation is the failing operation,
+  not the diagnostic's full wording or the shared nonzero status.
+- controls: on the same argument, replace only the body of `Cons p _`
+  with `(recursive result for p).1` or `(recursive result for p).2`.
+  The first faults in `div_int`, the second in `mod_int`. Both confirm
+  that the fault observer can tell the two operations apart. Neither an
+  admission refusal nor an unrelated runtime fault satisfies the row.
+- why: reversing the order of reads in the original whole use on this
+  same input faults in `mod_int` and fails the expected observation.
+  This order row complements the preceding pair row: the preceding row
+  catches skipping the second result, which this one cannot detect once
+  the first faults.
+- gap (native order): the ordinary native process boundary cannot grade
+  this row's fault identity. The arithmetic lowering checks the same
+  helper status for both zero divisors and returns the same failure
+  without an operation identity. A generic trap is not order evidence.
+  A native order check needs an observation before that collapse, such
+  as a trace of which operation reaches the failing helper invocation.
+  This gap does not change the left-to-right requirement in `42 §3.3`.
 
 [the strict-fault seed]: seed-strict-faults.md
 

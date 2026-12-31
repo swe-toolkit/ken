@@ -138,13 +138,26 @@ fn owns_spine(value: &EvalVal) -> bool {
             | EvalVal::Pair { .. }
             | EvalVal::StuckPrim { .. }
             | EvalVal::StuckMatch { .. }
+            | EvalVal::Deferred(_)
     )
+}
+
+/// [`owns_spine`], and nothing else holds what it owns.
+pub(super) fn holds_unshared_spine(value: &EvalVal) -> bool {
+    match value {
+        EvalVal::Ctor { args, .. }
+        | EvalVal::StuckPrim { args, .. }
+        | EvalVal::StuckMatch { parts: args, .. } => Rc::strong_count(&args.0) == 1,
+        EvalVal::Pair { fst, snd } => [fst, snd].iter().any(|part| Rc::strong_count(&part.0) == 1),
+        EvalVal::Deferred(deferred) => deferred.is_unshared(),
+        _ => false,
+    }
 }
 
 /// Drop `pending` and everything it uniquely owns through `Ctor`/`Pair`
 /// links, one value at a time. A child still shared elsewhere only loses a
 /// reference count.
-fn release(mut pending: Vec<EvalVal>) {
+pub(super) fn release(mut pending: Vec<EvalVal>) {
     while let Some(mut value) = pending.pop() {
         match &mut value {
             EvalVal::Ctor { args, .. }
@@ -163,6 +176,7 @@ fn release(mut pending: Vec<EvalVal>) {
                     }
                 }
             }
+            EvalVal::Deferred(deferred) => deferred.unload(&mut pending),
             _ => {}
         }
         // `value` drops here; its uniquely owned spine was moved out above.
@@ -204,6 +218,15 @@ fn all_equal(mut work: Vec<(&EvalVal, &EvalVal)>) -> bool {
             (EvalVal::Pair { fst: af, snd: asd }, EvalVal::Pair { fst: bf, snd: bsd }) => {
                 work.push((&**asd, &**bsd));
                 work.push((&**af, &**bf));
+            }
+            // The same result, or two that have been read and are equal.
+            (EvalVal::Deferred(a), EvalVal::Deferred(b)) => {
+                if !a.is(b) {
+                    match (a.answer(false), b.answer(false)) {
+                        (Some(a), Some(b)) => work.push((a, b)),
+                        _ => return false,
+                    }
+                }
             }
             _ => {
                 if a != b {
@@ -485,6 +508,11 @@ fn push_value<'v>(stack: &mut Vec<Task<'v>>, value: &'v EvalVal, pretty: bool) {
             vec![("ty", Value(ty)), ("val", Value(val))],
             pretty,
         ),
+        // Its answer, if it has been read. Printing computes nothing.
+        EvalVal::Deferred(x) => match x.answer(false) {
+            Some(answer) => push_value(stack, answer, pretty),
+            None => stack.push(Task::Text("<not read>")),
+        },
         EvalVal::Unknown => stack.push(Task::Text("Unknown")),
         EvalVal::Neutral => stack.push(Task::Text("Neutral")),
         EvalVal::StuckPrim { id, args } => push_struct(

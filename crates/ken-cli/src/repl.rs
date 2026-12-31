@@ -174,6 +174,7 @@ fn show_leaf(v: &EvalVal) -> String {
         EvalVal::OpaquePrimType { .. } => "<primitive type>".to_owned(),
         EvalVal::IndTypeApp { id, .. } => format!("<inductive {} applied>", id),
         EvalVal::ReflVal { .. } => "<refl>".to_owned(),
+        EvalVal::Deferred(_) => "<not read>".to_owned(),
         EvalVal::Unknown => "<unknown>".to_owned(),
         EvalVal::Neutral | EvalVal::StuckPrim { .. } | EvalVal::StuckMatch { .. } => {
             "<neutral>".to_owned()

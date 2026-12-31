@@ -4,6 +4,7 @@
 //! lowering still compares the pending frame identities at each edge.
 
 use super::brackets::BracketSettlementControlView;
+use super::closure_arguments::reads_capture;
 use super::{planner_error, CraneliftBackendError, RuntimeExpr, StaticOriginId, StaticTransitionPlan};
 use crate::OrientedSubcontinuationPlanV1;
 use std::collections::{BTreeMap, BTreeSet};
@@ -358,17 +359,21 @@ fn names_capturing_local(var: u32, depth: usize, used: &IhUses) -> bool {
         .is_some_and(|level| used.closure_levels.contains(&level))
 }
 
-/// Whether `expr` is a closure literal that captures a same-frame IH slot or
-/// a slot-capturing local.
+/// Whether `expr` is a closure literal that reads a same-frame IH slot or a
+/// slot-capturing local which it captures. A closure captures all that is in
+/// scope, so its captures alone do not say so.
 fn captures_same_frame_slot(expr: &RuntimeExpr, depth: usize, slots: &[u64], used: &IhUses) -> bool {
     let RuntimeExpr::LexicalClosure { captures, .. } = expr else {
         return false;
     };
-    captures.iter().any(|capture| match capture {
-        RuntimeExpr::Var(index) => {
-            names_same_frame_slot(*index, depth, slots) || names_capturing_local(*index, depth, used)
-        }
-        other => captures_same_frame_slot(other, depth, slots, used),
+    captures.iter().enumerate().any(|(position, capture)| {
+        let slot = match capture {
+            RuntimeExpr::Var(index) => {
+                names_same_frame_slot(*index, depth, slots) || names_capturing_local(*index, depth, used)
+            }
+            other => captures_same_frame_slot(other, depth, slots, used),
+        };
+        slot && reads_capture(expr, position)
     })
 }
 
@@ -493,19 +498,28 @@ fn collect_non_tail_ih_slots(
 #[cfg(test)]
 mod tests {
     //! The closure-captured path of the carried scrutinee re-entry key.
-    //! No Ken source reaches it: a let-bound lambda, a lambda passed to a
-    //! higher-order helper, and an applied lambda that each call a same-frame
-    //! IH inside a scrutinee all erase to a direct IH slot call (measured at
-    //! LANG-NATIVE-CARRIED-RECURSIVE-SCRUTINEE-LOWERING), so the walker is
-    //! pinned on constructed `RuntimeExpr`s.
+    //! A let-bound lambda, a lambda passed to a higher-order helper, and an
+    //! applied lambda that each call a same-frame IH inside a scrutinee all
+    //! erase to a direct IH slot call (measured at
+    //! LANG-NATIVE-CARRIED-RECURSIVE-SCRUTINEE-LOWERING). A lambda passed to a
+    //! recursive helper there does reach the walker: it captures the slot, but
+    //! reads the result from a `let` around it, so it is not keyed. No Ken
+    //! source is known whose closure reads the slot, so the walker is pinned
+    //! on constructed `RuntimeExpr`s.
 
     use super::*;
 
+    /// A closure over the variable `capture`, which reads it.
     fn closure_over(capture: u32) -> RuntimeExpr {
+        closure_with(capture, RuntimeExpr::Var(1))
+    }
+
+    /// A closure over the variable `capture`: variable 1 of `body`, after its parameter.
+    fn closure_with(capture: u32, body: RuntimeExpr) -> RuntimeExpr {
         RuntimeExpr::LexicalClosure {
             captures: vec![RuntimeExpr::Var(capture)],
             params: vec!["x".to_owned()],
-            body: Box::new(RuntimeExpr::Var(0)),
+            body: Box::new(body),
         }
     }
 
@@ -542,6 +556,19 @@ mod tests {
     #[test]
     fn literal_slot_capturing_closure_in_a_scrutinee_is_keyed() {
         assert!(walk(&branch_on(call(closure_over(0))), 0).closure_captured_scrutinee);
+    }
+
+    /// The body reads its parameter only. A fold's arm makes such a closure when it passes a
+    /// function to a recursive one and the result is read outside that function.
+    #[test]
+    fn a_closure_that_does_not_read_its_captured_slot_is_not_keyed() {
+        let unread = closure_with(0, RuntimeExpr::Var(0));
+        assert!(!walk(&branch_on(call(unread.clone())), 0).closure_captured_scrutinee);
+        let bound = RuntimeExpr::Let {
+            value: Box::new(unread),
+            body: Box::new(branch_on(call(RuntimeExpr::Var(0)))),
+        };
+        assert!(!walk(&bound, 0).closure_captured_scrutinee);
     }
 
     #[test]

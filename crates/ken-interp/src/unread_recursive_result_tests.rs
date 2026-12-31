@@ -1,12 +1,14 @@
 //! RT-INTERP-NESTED-PATTERN-RECURSION-DOUBLES: an eliminator method's
 //! recursive result is evaluated when the method reads it, and only then,
-//! whatever shape the method has.
+//! whatever shape the method has. A read is an evaluation of its variable, so
+//! an arm that is not taken reads nothing (`42 §3.3`).
 //!
-//! Every row is a durable invariant. The first test builds methods by hand,
+//! Every row is a durable invariant. The first tests build methods by hand,
 //! because no surface program reads a recursive result under a nested pattern.
 
 use super::eval::{EvalStore, EvalVal};
 use ken_elaborator::ElabEnv;
+use ken_kernel::subst::shift;
 use ken_kernel::{
     check, declare_def, declare_inductive, Context, CtorSpec, GlobalEnv, GlobalId, InductiveSpec,
     Level, Term,
@@ -146,6 +148,16 @@ fn a_method_gets_the_recursive_results_it_reads_and_no_others() {
         );
         Term::lam(nat(), Term::app(function, Term::var(0)))
     };
+    let typed = |function: Term| {
+        let ty = Term::pi(nat(), nat());
+        Term::Ascript(Box::new(function), Box::new(ty))
+    };
+    let ignore = || typed(Term::lam(nat(), f.number(0)));
+    // `(λu. (λ_. u) read) read`: the variable is read twice.
+    let apply_twice = |read: Term| {
+        let again = Term::app(typed(Term::lam(nat(), Term::var(1))), shift(&read, 1, 0));
+        Term::app(typed(Term::lam(nat(), again)), read)
+    };
     let method_type = Term::pi(nat(), f.rest_type());
     let named = declare_def(
         &mut env,
@@ -175,13 +187,58 @@ fn a_method_gets_the_recursive_results_it_reads_and_no_others() {
             1,
         ),
         ("nested, neither", f.nested(nothing(), nothing()), 1, 0, 0),
-        // The arm not taken reads it, so it is evaluated.
+        // Only the arm that is not taken reads it.
         (
             "nested, other arm",
             f.nested(nothing(), from_left()),
             0,
             0,
+            0,
+        ),
+        // Read twice, and evaluated once.
+        (
+            "flat, left twice",
+            Term::lam(nat(), f.rest(apply_twice(from_left()))),
             1,
+            3,
+            1,
+        ),
+        // A `let` reads what it binds, and an argument is evaluated.
+        (
+            "flat, left in an unread let",
+            Term::lam(
+                nat(),
+                f.rest(Term::Let {
+                    ty: Box::new(nat()),
+                    val: Box::new(from_left()),
+                    body: Box::new(nothing()),
+                }),
+            ),
+            1,
+            0,
+            1,
+        ),
+        (
+            "flat, left as an unread argument",
+            Term::lam(nat(), f.rest(Term::app(ignore(), from_left()))),
+            1,
+            0,
+            1,
+        ),
+        // A function that is never called reads nothing.
+        (
+            "flat, left in a function that is not called",
+            Term::lam(
+                nat(),
+                f.rest(Term::Let {
+                    ty: Box::new(Term::pi(nat(), nat())),
+                    val: Box::new(Term::lam(nat(), Term::var(2))),
+                    body: Box::new(nothing()),
+                }),
+            ),
+            1,
+            0,
+            0,
         ),
         // Only the arm with a recursive result of its own reads it.
         (
@@ -201,8 +258,8 @@ fn a_method_gets_the_recursive_results_it_reads_and_no_others() {
         ("applied, left", applied(from_left()), 1, 3, 1),
         ("applied, right", applied(from_right()), 1, 6, 1),
         ("applied, neither", applied(nothing()), 1, 0, 0),
-        // Neither a lambda nor an eliminator: both count as read.
-        ("named", Term::const_(named, vec![]), 1, 0, 2),
+        // A method that is a name is a function too, and reads neither.
+        ("named", Term::const_(named, vec![]), 1, 0, 0),
     ];
     // Unlike any other term here, since entries are counted by its structure.
     let leaf_method = Term::lam(
@@ -229,6 +286,48 @@ fn a_method_gets_the_recursive_results_it_reads_and_no_others() {
         let (result, runs) = store.eval_counting_entries(&fold, &leaf_method, &env);
         assert_eq!((f.value(&result), runs), (value, leaves), "{name}");
     }
+}
+
+/// MEASURED: what the value of a fold holds that answers a type: `Nat` at zero, and at
+/// each successor the functions from `Nat` to the type of the level below. CLAIMED: a
+/// type that names a recursive result holds its answer, because types are compared by
+/// what they hold. GAP: one shape of type.
+#[test]
+fn a_type_holds_the_answer_of_a_recursive_result() {
+    let mut env = GlobalEnv::new();
+    let f = families(&mut env);
+    let nat = || Term::indformer(f.nat, vec![]);
+    let small = || Term::Type(Level::zero());
+    let motive = Term::Ascript(
+        Box::new(Term::lam(nat(), small())),
+        Box::new(Term::pi(nat(), Term::Type(Level::zero().suc()))),
+    );
+    // `λ (n : Nat) (below : Type). Nat → below`
+    let suc = Term::lam(nat(), Term::lam(small(), Term::pi(nat(), Term::var(1))));
+    let fold = Term::Elim {
+        fam: f.nat,
+        level_args: vec![],
+        params: vec![],
+        motive: Box::new(motive),
+        methods: vec![nat(), suc],
+        indices: vec![],
+        scrut: Box::new(f.number(2)),
+    };
+    check(&env, &Context::new(), &fold, &small()).expect("a fold that answers a type");
+    let mut store = EvalStore::without_checked_nat();
+    let (mut ty, _) = store.eval_counting_entries(&fold, &small(), &env);
+    for level in 0..2 {
+        let EvalVal::PiTy { env: held, .. } = &ty else {
+            panic!("level {level}: expected a function type, found {ty:?}");
+        };
+        let below = held.last().expect("the type of the level below").clone();
+        assert!(
+            !matches!(below, EvalVal::Deferred(_)),
+            "level {level}: {held:?}"
+        );
+        ty = below;
+    }
+    assert_eq!(ty, EvalVal::IndFormerVal { id: f.nat });
 }
 
 /// Each function looks for a key no element has, so it visits every element. No

@@ -66,6 +66,8 @@ pub struct Row {
     pub input: Vec<u8>,
     /// What the folder has besides the tree of the fixture, and which system calls fail.
     pub given: Vec<String>,
+    /// Folders without a call of their own, and whether the tool went through each.
+    pub walked: Vec<(String, bool)>,
     /// One answer, or two if they depend on the order in which a folder is listed.
     pub answers: Vec<Answer>,
 }
@@ -89,6 +91,7 @@ impl Row {
             umask: 0o022,
             input: Vec::new(),
             given: Vec::new(),
+            walked: Vec::new(),
             answers: vec![Answer::default()],
         }
     }
@@ -221,6 +224,8 @@ pub fn rows_of(text: &'static str) -> Vec<Row> {
             ("stdin", _) => row.input = unescaped(text),
             ("given", _) => row.given.push(text.to_owned()),
             ("bare", _) => row.given.push("bare".to_owned()),
+            ("walked", [name]) => row.walked.push((name.to_string(), true)),
+            ("not", ["walked", name]) => row.walked.push((name.to_string(), false)),
             (">", _) => row.answer().output.push(text.to_owned()),
             ("!", _) => row.answer().errors.push(text.to_owned()),
             ("made" | "now" | "gone" | "call" | "refused", _) => {
@@ -612,14 +617,14 @@ pub fn agree(found: &[String], expected: &[String]) -> bool {
 /// Whether two runs that asked for the same changes of owners asked for them in the same order.
 ///
 /// With `IN_ORDER` the order is the same throughout. Without it, two entries of one folder may
-/// change places, with all that is below them, if the folder itself changed hands: then the tool
-/// went through the folder, and took them in the order of the host. An entry never changes places
-/// with one below it, two calls for one entry never do, and neither do two operands. The calls
-/// for a folder and all that is below it stay together, if they are together in `expected`, also
-/// if the folder has no call of its own. This is not asked where an entry in the folder was met
-/// twice, by two names or through a link: how the other visit falls depends on the host too. The
-/// call for a folder may also stand apart from a link back to it: with a link `d/sub/up` to `d`,
-/// the call for `d` need not be beside those for `d/sub`.
+/// change places, with all that is below them, if the folder itself changed hands or is one of
+/// `walked`: then the tool went through the folder, and took them in the order of the host. An
+/// entry never changes places with one below it, two calls for one entry never do, and neither do
+/// two operands. The calls for a folder and all that is below it stay together, if they are
+/// together in `expected`, also if the folder has no call of its own. This is not asked where an
+/// entry in the folder was met twice, by two names or through a link: how the other visit falls
+/// depends on the host too. The call for a folder may also stand apart from a link back to it:
+/// with a link `d/sub/up` to `d`, the call for `d` need not be beside those for `d/sub`.
 ///
 /// `links` are the links that the tool can go through, each with the entry that it leads to. That
 /// entry, and each one below it, then has a name through the link too, and counts under all of
@@ -628,6 +633,7 @@ pub fn same_order_of_calls(
     found: &[String],
     expected: &[String],
     links: &[(String, String)],
+    walked: &[&str],
 ) -> bool {
     fn calls(lines: &[String]) -> Vec<(&str, &str)> {
         let words = lines.iter().map(|line| (line, line.split(' ')));
@@ -669,10 +675,15 @@ pub fn same_order_of_calls(
             (*name, known)
         })
         .collect();
-    let changed_hands: BTreeSet<&[&str]> = names_of.values().flatten().map(Vec::as_slice).collect();
+    let mut without_call = BTreeSet::new();
+    for folder in walked {
+        all_names(parts(folder), &links, &mut without_call);
+    }
+    let walked = names_of.values().flatten().chain(&without_call);
+    let walked: BTreeSet<&[&str]> = walked.map(Vec::as_slice).collect();
     let are_in_one_folder = |one: &[&str], other: &[&str]| {
         let shared = one.iter().zip(other).take_while(|(a, b)| a == b).count();
-        shared < one.len() && shared < other.len() && changed_hands.contains(&one[..shared])
+        shared < one.len() && shared < other.len() && walked.contains(&one[..shared])
     };
     let is_free = |one: &str, other: &str| {
         let others = &names_of[other];
@@ -736,7 +747,7 @@ pub fn same_order_of_calls(
         !is_met_once || stretches(&expected, folder) != 1 || stretches(&found, folder) == 1
     };
     // Every folder on the way to a call, also one that makes none, since it has its owner already.
-    let folders: BTreeSet<&[&str]> = changed_hands
+    let folders: BTreeSet<&[&str]> = walked
         .iter()
         .flat_map(|path| (1..=path.len()).map(|end| &path[..end]))
         .collect();
@@ -780,16 +791,23 @@ fn links_of(row: &Row, place: &Place, before: &BTreeMap<Vec<u8>, Entry>) -> Vec<
 
 /// Every order of the calls that some listing of the folders gives. `walk` has the path of each
 /// call, one with all its folders from `depth` on. The entries of a folder change places, each
-/// with all that is below it, if the folder has a call too and none of them was met twice.
-fn listed(walk: &[(Vec<&str>, usize)], depth: usize) -> Vec<Vec<usize>> {
+/// with all that is below it, if the folder has a call too or is one of `walked`, and none of
+/// them was met twice.
+fn listed(
+    walk: &[(Vec<&str>, usize)],
+    depth: usize,
+    walked: &BTreeSet<Vec<&str>>,
+) -> Vec<Vec<usize>> {
     let runs = walk.chunk_by(|(one, _), (other, _)| one.get(depth) == other.get(depth));
     let runs: Vec<_> = runs.collect();
     let name = |run: usize| runs[run][0].0.get(depth);
     let names: BTreeSet<_> = (0..runs.len()).map(name).collect();
-    let is_walked = depth > 0 && names.contains(&None) && names.len() == runs.len();
+    let has_no_call = |(path, _): &(Vec<&str>, usize)| walked.contains(&path[..depth]);
+    let is_gone_through = names.contains(&None) || walk.first().is_some_and(has_no_call);
+    let is_walked = depth > 0 && is_gone_through && names.len() == runs.len();
     let within = |run: usize| match name(run) {
         None => vec![runs[run].iter().map(|(_, call)| *call).collect()],
-        Some(_) => listed(runs[run], depth + 1),
+        Some(_) => listed(runs[run], depth + 1, walked),
     };
     let within: Vec<Vec<Vec<usize>>> = (0..runs.len()).map(within).collect();
     // Each order so far, with the entries that it has.
@@ -815,8 +833,10 @@ fn listed(walk: &[(Vec<&str>, usize)], depth: usize) -> Vec<Vec<usize>> {
 
 /// Goes over the recorded rows and asks whether `same_order_of_calls` takes every order that a
 /// listing of the walked folders can give. A row with `-v` says the path of each call. In another
-/// one the names of the calls are the paths, if the tool goes through no link. Returns the orders
-/// that are refused, and for how many rows there was more than one.
+/// one the names of the calls are the paths, if the tool goes through no link. A row in which
+/// several entries of a folder have a call and the folder has none must say whether the tool went
+/// through it. Returns the orders that are refused and the rows that do not say that, and for how
+/// many rows there was more than one order.
 pub fn refused_listings() -> (Vec<String>, usize) {
     fn parts(path: &str) -> Vec<&str> {
         let parts = path.split('/');
@@ -837,6 +857,15 @@ pub fn refused_listings() -> (Vec<String>, usize) {
             let calls: Vec<&String> = answer.changes.iter().filter(is_call).collect();
             let names = calls.iter().map(|line| line.split(' ').nth(1).unwrap());
             let names: Vec<&str> = names.collect();
+            let args = || {
+                let args: Vec<String> = row.args.iter().map(|arg| escaped(arg)).collect();
+                format!("{} with {:?}", args.join(" "), row.given)
+            };
+            for folder in without_call(&names, &place) {
+                if !row.walked.iter().any(|(known, _)| *known == folder) {
+                    refused.push(format!("{}: is `{folder}` walked or not?", args()));
+                }
+            }
             let told = answer.output.iter().filter_map(|line| line.split('\'').nth(1));
             let told: Vec<&str> = told.collect();
             // Whether the path leads to the entry with that name.
@@ -856,19 +885,49 @@ pub fn refused_listings() -> (Vec<String>, usize) {
             };
             let walk = paths.iter().enumerate().map(|(call, path)| (parts(path), call));
             let walk: Vec<(Vec<&str>, usize)> = walk.collect();
-            let orders = listed(&walk, 0);
+            let walked = walked_in(&row);
+            let folders = walked.iter().map(|folder| parts(folder)).collect();
+            let orders = listed(&walk, 0, &folders);
             moved += usize::from(orders.len() > 1);
             for order in orders {
                 let found: Vec<String> = order.iter().map(|&call| calls[call].clone()).collect();
-                if !same_order_of_calls(&found, &answer.changes, &links) {
-                    let args: Vec<String> = row.args.iter().map(|arg| escaped(arg)).collect();
-                    refused.push(format!("{} with {:?}: {found:?}", args.join(" "), row.given));
+                if !same_order_of_calls(&found, &answer.changes, &links, &walked) {
+                    refused.push(format!("{}: {found:?}", args()));
                 }
             }
         }
         open_up(&place.inner);
     }
     (refused, moved)
+}
+
+/// The folders that the tool went through without a call for them.
+fn walked_in(row: &Row) -> Vec<&str> {
+    let walked = row.walked.iter().filter(|(_, is_walked)| *is_walked);
+    walked.map(|(folder, _)| folder.as_str()).collect()
+}
+
+/// The folders in which more than one entry has a call or something below it with one, if the
+/// folder has none, also not by another name. The working folder is left out: only operands and
+/// links lead to its entries.
+fn without_call<'a>(names: &[&'a str], place: &Place) -> Vec<&'a str> {
+    let mut entries: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for name in names {
+        for (at, _) in name.match_indices('/') {
+            let entry = name[at + 1..].split('/').next().unwrap();
+            entries.entry(&name[..at]).or_default().insert(entry);
+        }
+    }
+    // An entry that the run makes is not there, and has no other name yet.
+    let file = |name: &str| {
+        let seen = place.path(name).metadata().ok()?;
+        Some((seen.dev(), seen.ino()))
+    };
+    let called: BTreeSet<_> = names.iter().filter_map(|name| file(name)).collect();
+    let has_none = |folder: &str| !file(folder).is_some_and(|file| called.contains(&file));
+    let several = entries.into_iter().filter(|(_, entries)| entries.len() > 1);
+    let folders = several.map(|(folder, _)| folder);
+    folders.filter(|folder| !names.contains(folder) && has_none(folder)).collect()
 }
 
 impl Answer {
@@ -1189,7 +1248,8 @@ pub fn difference(program: &mut Option<Program>, row: &Row) -> Option<String> {
         exit: *seen.exit.as_ref().unwrap_or(&-1),
     };
     let is_given = |answer: &Answer| {
-        answer.takes(&gave) && same_order_of_calls(&gave.changes, &answer.changes, &links)
+        answer.takes(&gave)
+            && same_order_of_calls(&gave.changes, &answer.changes, &links, &walked_in(row))
     };
     if outside_kept && row.answers.iter().any(is_given) {
         return None;

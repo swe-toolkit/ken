@@ -7,6 +7,9 @@
 #   umask MASK    another mask
 #   stdin TEXT    what is on standard input, not nothing
 #   given LINE    one more entry, or another mode or owner for one, or a line of `OWNERS_STATED`
+#   walked NAME   `cp` went through this folder and asked for no change of its owner, so the
+#                 changes for its entries come in any order. With `not walked NAME` it did not: the
+#                 entries are operands, and keep their order.
 #   > LINE        on standard output, and ! LINE on standard error. Neither has an order.
 #                 At its end \s is a space, and \c says that the line does not end.
 #   made LINE     a new entry, and now LINE for one that has changed
@@ -588,6 +591,7 @@ refused f 1000 996 5
 exit 1
 $ -a other hard od
 given fails 5
+not walked od
 ! cp: failed to preserve ownership for 'od/other': Input/output error
 ! cp: failed to preserve ownership for 'od/hard': Input/output error
 made file od/hard x 600 now 60.000000000
@@ -764,6 +768,7 @@ exit 1
 $ -a other hard od
 given as root
 given fails 1
+not walked od
 ! cp: failed to preserve ownership for 'od/other': Operation not permitted
 ! cp: failed to preserve ownership for 'od/hard': Operation not permitted
 made file od/hard x 600 now 60.000000000
@@ -846,6 +851,7 @@ given as root
 exit 1
 == folders that are there
 $ -rp d/. od
+walked od
 made file od/a x 644 60.000000000 60.000000000
 made link od/ld ../od 60.000000000 60.000000000
 made link od/lo ../out 60.000000000 60.000000000
@@ -855,6 +861,7 @@ call od/sub 1000 1000
 call od/lo 1000 1000
 call od/ld 1000 1000
 $ -a -T d od
+walked od
 made file od/a x 644 60.000000000 60.000000000
 made link od/ld ../od 60.000000000 60.000000000
 made link od/lo ../out 60.000000000 60.000000000
@@ -865,6 +872,7 @@ call od/lo 1000 1000
 call od/ld 1000 1000
 $ -rp d/. od
 given fails 30
+walked od
 ! cp: failed to preserve ownership for 'od/./sub': Read-only file system
 ! cp: failed to preserve ownership for od/./lo: Read-only file system
 ! cp: failed to preserve ownership for od/./ld: Read-only file system
@@ -899,6 +907,7 @@ $ -a -T d od
 given mode d 700
 given as root
 given fails 1
+walked od
 ! cp: failed to preserve ownership for 'od/sub/b': Operation not permitted
 ! cp: failed to preserve ownership for 'od/sub': Operation not permitted
 ! cp: failed to preserve ownership for 'od/a': Operation not permitted
@@ -1007,6 +1016,7 @@ call od/d/sub 1000 1000
 call od/d 1000 1000
 $ -rp --parents d/. od
 given dir od/d 700 60.000000000 60.000000000
+walked od/d
 now dir od/d 755 60.000000000 60.000000000
 made file od/d/a x 644 60.000000000 60.000000000
 made link od/d/ld ../od 60.000000000 60.000000000

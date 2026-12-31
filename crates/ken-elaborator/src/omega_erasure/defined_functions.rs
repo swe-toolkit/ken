@@ -443,7 +443,12 @@ impl Definitions {
         fam: GlobalId,
         methods: &[Term],
     ) -> Defining<Vec<Term>> {
-        let results = arm_results(env, fam, methods.len(), Some(0), Some(0));
+        // Only which binders are results is asked here.
+        let any = ResultOf {
+            needs: 0,
+            fold: None,
+        };
+        let results = arm_results(env, fam, methods.len(), Some(any), Some(0));
         let binders = known_method_binders(env, fam, methods);
         let mut walked = Vec::with_capacity(methods.len());
         for (i, (method, results)) in methods.iter().zip(results).enumerate() {
