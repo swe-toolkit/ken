@@ -68,8 +68,20 @@ const TOOLS: [Tool; 10] = [
         "tail: write error: No space left on device\n",
     ),
     tool("examples/tac/tac.ken", LINE, PIECE, 3, ""),
-    tool("examples/expand/expand.ken.md", LINE, PIECE, 3, ""),
-    tool("examples/unexpand/unexpand.ken.md", LINE, PIECE, 3, ""),
+    tool(
+        "examples/expand/expand.ken.md",
+        LINE,
+        PIECE,
+        1,
+        "expand: write error: No space left on device\n",
+    ),
+    tool(
+        "examples/unexpand/unexpand.ken.md",
+        LINE,
+        PIECE,
+        1,
+        "unexpand: write error: No space left on device\n",
+    ),
     tool(
         "examples/basename/basename.ken",
         &["x"],
@@ -82,14 +94,14 @@ const TOOLS: [Tool; 10] = [
         "examples/base64/base64.ken.md",
         LINE,
         &["-w0", "line"],
-        3,
+        1,
         "base64: write error: No space left on device\n",
     ),
     tool(
         "examples/base32/base32.ken.md",
         LINE,
         &["-w0", "line"],
-        3,
+        1,
         "base32: write error: No space left on device\n",
     ),
 ];
@@ -118,7 +130,7 @@ fn into_full(tool: &str, arguments: &[&str], directory: &Path) -> Output {
 /// MEASURED: under `ken run`, each tool's exit code and standard error for an output that
 /// ends in a newline and for one that does not, both into `/dev/full`. CLAIMED: a tool ends
 /// the same way whichever it loses, never with exit 0, and because of the lost write: a
-/// tool that is refused, as for a missing module, ends in another way. THE GAP: five of
+/// tool that is refused, as for a missing module, ends in another way. THE GAP: three of
 /// the tools say nothing, so only their exit code tells of the loss; other tools that can
 /// end their output without a newline have no row.
 #[test]

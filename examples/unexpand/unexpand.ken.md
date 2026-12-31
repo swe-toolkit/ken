@@ -62,7 +62,10 @@ import Capability.Console.Text (write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
+import Capability.Process.Report (Report, complain, failure, finish, no_report, report_write)
+
+import Capability.System.ErrorText
+  (errno_text, io_error_errno, io_error_text, resource_io_error)
 
 import Capability.System.IO
   (Again,
@@ -88,7 +91,7 @@ import Capability.System.Resource
     withBuffer,
     withResource)
 
-import Core.Classes.LawfulClasses (DecEq_instance_UInt8, leq_nat)
+import Core.Classes.LawfulClasses (DecEq_instance_UInt8, bool_or, leq_nat)
 
 import Data.Collections.Derived (contains)
 
@@ -112,17 +115,13 @@ proc main
       match input {
         MkProcessInput argv _ _ ↦
           match invocation (MkSettings False False (None BinNat)) argv {
-            Usage ↦
-              complain
-                (t "usage: unexpand [-a] [-t N] [--first-only] [FILE...]")
-                (ExitCode.Failure 1);
-            BadSize message ↦ complain message (ExitCode.Failure 1);
+            Usage ↦ refuse b"usage: unexpand [-a] [-t N] [--first-only] [FILE...]";
+            BadSize message ↦ refuse message;
             Run all size operands ↦
               convert_all
                 cap
                 (unexpand_step all (nat_of_bin size))
-                unexpand_start
-                ExitCode.Success
+                (MkProgress unexpand_start (MkOutput 0 no_report))
                 (or_stdin operands)
           }
       }
@@ -422,60 +421,61 @@ the octets read from it before the failure: for a file that does not open,
 the state it was given.
 
 ```ken
--- Both states are the ones after the last octet read. Unreadable also holds
--- the reason to print.
-data Outcome = Converted UnexpandState | Unreadable UnexpandState Bytes | WriteFailed
+-- The state after the last octet read, and what became of the output.
+data Progress = MkProgress UnexpandState Output
+
+-- Unreadable also holds the reason to print. Halted: standard output has ended
+-- the run.
+data Outcome = Converted Progress | Unreadable Progress Bytes | Halted Report
 
 proc convert_all
       (cap : Cap APartial)
       (step : UnexpandState → List UInt8 → UnexpandStep)
-      (state : UnexpandState)
-      (code : ExitCode)
+      (progress : Progress)
       (operands : List Bytes)
     : HostIO APartial ExitCode
     visits [FS, Console] =
   match operands {
     Nil ↦
-      host_bind
-        APartial
-        Bool
-        ExitCode
-        (put (unexpand_finish state))
-        (λwritten. host_pure APartial ExitCode (if_written written code));
+      match progress {
+        MkProgress state output ↦
+          host_bind
+            APartial
+            (Result Report Output)
+            ExitCode
+            (put (unexpand_finish state) output)
+            (λsent. finish APartial b"unexpand" (sent_report sent))
+      };
     Cons operand rest ↦
       host_bind
         APartial
         Outcome
         ExitCode
-        (convert_operand cap step state operand)
+        (convert_operand cap step progress operand)
         (λoutcome.
           match outcome {
-            WriteFailed ↦ host_pure APartial ExitCode write_failed;
-            Converted next ↦ convert_all cap step next code rest;
-            Unreadable next why ↦
+            Halted report ↦ finish APartial b"unexpand" report;
+            Converted next ↦ convert_all cap step next rest;
+            Unreadable (MkProgress state (MkOutput _ report)) why ↦
               host_bind
                 APartial
-                Bool
+                Report
                 ExitCode
-                (report (unreadable_message operand why))
-                (λreported.
-                  match reported {
-                    False ↦ host_pure APartial ExitCode write_failed;
-                    True ↦ convert_all cap step next (ExitCode.Failure 1) rest
-                  })
+                (complain APartial b"unexpand" (unreadable_message operand why) report)
+                (λreported. convert_all cap step (MkProgress state (MkOutput 0 reported)) rest)
           })
   }
 
 proc convert_operand
       (cap : Cap APartial)
       (step : UnexpandState → List UInt8 → UnexpandStep)
-      (state : UnexpandState)
+      (progress : Progress)
       (operand : Bytes)
     : HostIO APartial Outcome
     visits [FS, Console] =
   match equals (t "-") (bytes_to_list operand) {
-    True ↦ convert_source step (readStdinChunk APartial) state;
-    False ↦ convert_file cap step state operand
+    True ↦ convert_source step (readStdinChunk APartial) progress;
+    False ↦ convert_file cap step progress operand
   }
 ```
 
@@ -494,20 +494,14 @@ bound is over 50 million years away.
 proc convert_source
       (step : UnexpandState → List UInt8 → UnexpandStep)
       (source : HostIO APartial InputChunk)
-      (state : UnexpandState)
+      (progress : Progress)
     : HostIO APartial Outcome
     visits [FS, Console] =
   host_bind
     APartial
-    (Turn UnexpandState Outcome)
+    (Turn Progress Outcome)
     Outcome
-    (repeat_turns
-      APartial
-      UnexpandState
-      Outcome
-      (convert_chunk step source)
-      loop_doublings
-      state)
+    (repeat_turns APartial Progress Outcome (convert_chunk step source) loop_doublings progress)
     (λturn.
       host_pure
         APartial
@@ -520,40 +514,43 @@ proc convert_source
 proc convert_chunk
       (step : UnexpandState → List UInt8 → UnexpandStep)
       (source : HostIO APartial InputChunk)
-      (state : UnexpandState)
-    : HostIO APartial (Turn UnexpandState Outcome)
+      (progress : Progress)
+    : HostIO APartial (Turn Progress Outcome)
     visits [FS, Console] =
-  host_bind
-    APartial
-    InputChunk
-    (Turn UnexpandState Outcome)
-    source
-    (λchunk.
-      match chunk {
-        InputEnd ↦ stop (Converted state);
-        InputFailed e ↦ stop (Unreadable state (resource_reason e));
-        InputOctets octets ↦
-          match step state (bytes_to_list octets) {
-            MkUnexpandStep emitted carried ↦
-              host_bind
-                APartial
-                Bool
-                (Turn UnexpandState Outcome)
-                (put emitted)
-                (λwritten.
-                  match written {
-                    False ↦ stop WriteFailed;
-                    True ↦
-                      host_pure
-                        APartial
-                        (Turn UnexpandState Outcome)
-                        (Again UnexpandState Outcome carried)
-                  })
-          }
-      })
+  match progress {
+    MkProgress state output ↦
+      host_bind
+        APartial
+        InputChunk
+        (Turn Progress Outcome)
+        source
+        (λchunk.
+          match chunk {
+            InputEnd ↦ done (Converted progress);
+            InputFailed e ↦ done (Unreadable progress (resource_reason e));
+            InputOctets octets ↦
+              match step state (bytes_to_list octets) {
+                MkUnexpandStep emitted carried ↦
+                  host_bind
+                    APartial
+                    (Result Report Output)
+                    (Turn Progress Outcome)
+                    (put emitted output)
+                    (λsent.
+                      match sent {
+                        Err report ↦ done (Halted report);
+                        Ok next ↦
+                          host_pure
+                            APartial
+                            (Turn Progress Outcome)
+                            (Again Progress Outcome (MkProgress carried next))
+                      })
+              }
+          })
+  }
 
-fn stop (outcome : Outcome) : HostIO APartial (Turn UnexpandState Outcome) =
-  host_pure APartial (Turn UnexpandState Outcome) (Done UnexpandState Outcome outcome)
+fn done (outcome : Outcome) : HostIO APartial (Turn Progress Outcome) =
+  host_pure APartial (Turn Progress Outcome) (Done Progress Outcome outcome)
 
 -- The size of the buffer for a file.
 const chunk_capacity : Int = 4096
@@ -564,15 +561,16 @@ const chunk_capacity : Int = 4096
 A file is opened for reading and read in order, with `readNextChunk` through a
 4096-octet buffer. So FILE may also be a pipe or a terminal. `withResource` and
 `withBuffer` release the file and the buffer. When a release fails, they return
-the error of the body that ran, but not its value. The state must survive a
-failed release, so each body here returns its `Outcome` as its error, with
-`resource_as_error` from `Capability.System.Resource`.
+the error of the body that ran, but not its value. The state and the
+record of lost output must survive a failed release, so each body here returns
+its `Outcome` as its error, with `resource_as_error` from
+`Capability.System.Resource`.
 
 ```ken
 proc convert_file
       (cap : Cap APartial)
       (step : UnexpandState → List UInt8 → UnexpandStep)
-      (state : UnexpandState)
+      (progress : Progress)
       (path : Bytes)
     : HostIO APartial Outcome
     visits [FS, Console] =
@@ -587,19 +585,19 @@ proc convert_file
       cap
       path
       ResourceOpenMode.ResourceRead
-      (convert_open step state))
+      (convert_open step progress))
     (λopened.
       host_pure
         APartial
         Outcome
         (match opened {
-          Err (MkFileError _ _ cause) ↦ Unreadable state (io_error_text cause);
-          Ok bracket ↦ bracket_outcome state bracket
+          Err (MkFileError _ _ cause) ↦ Unreadable progress (io_error_text cause);
+          Ok bracket ↦ bracket_outcome progress bracket
         }))
 
 proc convert_open
       (step : UnexpandState → List UInt8 → UnexpandStep)
-      (state : UnexpandState)
+      (progress : Progress)
       (file : Resource ResourceKind.FsHandle)
     : HostIO APartial (ResourceBodyResult Outcome Outcome)
     visits [FS, Console] =
@@ -619,21 +617,21 @@ proc convert_open
           resource_as_error
             APartial
             Outcome
-            (convert_source step (readNextChunk APartial file buffer) state)))
+            (convert_source step (readNextChunk APartial file buffer) progress)))
       (λbuffered.
         host_pure
           APartial
           Outcome
           (match buffered {
-            Err e ↦ Unreadable state (resource_reason e);
-            Ok bracket ↦ bracket_outcome state bracket
+            Err e ↦ Unreadable progress (resource_reason e);
+            Ok bracket ↦ bracket_outcome progress bracket
           })))
 
--- `before` is the state the file was given. It is used only for a release
+-- `before` is the progress the file was given. It is used only for a release
 -- error without the body's outcome, which cannot happen here: every body
 -- returns its outcome as an error.
 fn bracket_outcome
-      (before : UnexpandState) (bracket : ResourceBracketResult Outcome Outcome)
+      (before : Progress) (bracket : ResourceBracketResult Outcome Outcome)
     : Outcome =
   match resource_bracket_end Outcome bracket {
     ResourceReleased outcome ↦ outcome;
@@ -644,9 +642,9 @@ fn bracket_outcome
 -- As in GNU, a failed release is reported in place of a failed read.
 fn unreleased (outcome : Outcome) (why : Bytes) : Outcome =
   match outcome {
-    Converted state ↦ Unreadable state why;
-    Unreadable state _ ↦ Unreadable state why;
-    WriteFailed ↦ WriteFailed
+    Converted progress ↦ Unreadable progress why;
+    Unreadable progress _ ↦ Unreadable progress why;
+    Halted report ↦ Halted report
   }
 ```
 
@@ -658,53 +656,85 @@ by `shell_escape_bytes` from `Data.Text.ShellEscape`, as GNU quotes a name
 in its messages: bare when it needs no quotes, so `nope` stays `nope` and
 `a b` becomes `'a b'`.
 
+Output that cannot be written is recorded with `Capability.Process.Report`, and the
+run goes on, so later inputs that cannot be read are still named. The end of the
+run prints `unexpand: write error: REASON`, without the reason if a message came
+after the last lost output. GNU collects its output in 4096 octets. When more
+than that is lost at once, it reports the loss and ends the run there. So the
+tool counts the octets since the last message. If the reader of a pipe has gone,
+the run ends at once.
+
 ```ken
--- Whether `octets` were written to stdout.
-proc put (octets : List UInt8) : HostIO APartial Bool visits [Console] =
-  written_to ConsoleStream.Stdout (list_to_bytes octets)
+-- The octets written since the last message, and what has failed so far.
+data Output = MkOutput Int Report
 
--- Writes one line to stderr, and says whether it was written.
-proc report (line : Bytes) : HostIO APartial Bool visits [Console] =
-  written_to ConsoleStream.Stderr (bytes_concat line (t "\n"))
+-- Writes to stdout. An error is the record with which the run ends now. Empty
+-- output is not written, so it cannot fail.
+proc put
+      (octets : List UInt8) (output : Output)
+    : HostIO APartial (Result Report Output)
+    visits [Console] =
+  match octets {
+    Nil ↦ host_pure APartial (Result Report Output) (Ok Report Output output);
+    Cons _ _ ↦ put_text (list_to_bytes octets) output
+  }
 
-proc written_to
-      (stream : ConsoleStream) (octets : Bytes)
-    : HostIO APartial Bool
+proc put_text
+      (text : Bytes) (output : Output)
+    : HostIO APartial (Result Report Output)
     visits [Console] =
   host_bind
     APartial
     (Result IOError Unit)
-    Bool
-    (host_console APartial (Result IOError Unit) (write stream octets))
+    (Result Report Output)
+    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout text))
     (λwritten.
       host_pure
         APartial
-        Bool
-        (match written {
-          Err _ ↦ False;
-          Ok _ ↦ True
+        (Result Report Output)
+        (match output {
+          MkOutput before report ↦
+            recorded (add_int before (bytes_length text)) written (report_write written report)
         }))
 
-proc complain (line : Bytes) (code : ExitCode) : HostIO APartial ExitCode visits [Console] =
-  host_bind
-    APartial
-    Bool
-    ExitCode
-    (report line)
-    (λreported. host_pure APartial ExitCode (if_written reported code))
-
-fn if_written (written : Bool) (code : ExitCode) : ExitCode =
+fn recorded
+      (total : Int) (written : Result IOError Unit) (report : Report)
+    : Result Report Output =
   match written {
-    False ↦ write_failed;
-    True ↦ code
+    Ok _ ↦ Ok Report Output (MkOutput total report);
+    Err cause ↦
+      match bool_or (is_broken_pipe cause) (leq_int 4097 total) {
+        True ↦ Err Report Output report;
+        False ↦ Ok Report Output (MkOutput total report)
+      }
   }
 
-const write_failed : ExitCode = ExitCode.Failure 3
+fn is_broken_pipe (cause : IOError) : Bool =
+  match io_error_errno cause {
+    None ↦ False;
+    Some errno ↦ eq_int errno 32
+  }
+
+fn sent_report (sent : Result Report Output) : Report =
+  match sent {
+    Err report ↦ report;
+    Ok (MkOutput _ report) ↦ report
+  }
+
+-- Writes the message, which can have two lines, to stderr and exits with 1.
+proc refuse (message : Bytes) : HostIO APartial ExitCode visits [Console] =
+  host_bind
+    APartial
+    (Result IOError Unit)
+    ExitCode
+    (host_console
+      APartial
+      (Result IOError Unit)
+      (write ConsoleStream.Stderr (bytes_concat message b"\n")))
+    (λ_. host_pure APartial ExitCode failure)
 
 fn unreadable_message (name : Bytes) (why : Bytes) : Bytes =
-  bytes_concat
-    (t "unexpand: ")
-    (bytes_concat (shell_escape_bytes name) (bytes_concat (t ": ") why))
+  bytes_concat (shell_escape_bytes name) (bytes_concat b": " why)
 
 -- A host error and a failed release carry the host's IOError; every other
 -- resource failure is the tool's own and has no errno.
@@ -723,10 +753,8 @@ fn t (text : String) : Bytes = bytes_encode text
 
 - **0:** Every input was read and converted.
 - **1:** An option or a tab size was refused, and nothing was converted; or
-  an input could not be read, and the others were converted. Stderr says
-  which.
-- **3:** A console write failed, and the run stopped there. For stdout,
-  stderr has no message about it.
+  an input could not be read, and the others were converted; or output could
+  not be written. Stderr says which.
 
 ## Divergences from GNU
 
@@ -742,8 +770,8 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   operand, so `unexpand f -a` looks for a file `-a`.
 - **Large sizes.** A size below 2^63 that is too large to build as a `Nat`
   does not finish. GNU stops with `memory exhausted`.
-- **A failed write** exits 3 without a message for stdout. GNU exits 1 and
-  prints `unexpand: write error` with the reason.
+- **A pipe whose reader has gone** gives `unexpand: write error: Broken pipe` and
+  exit 1. GNU is ended by SIGPIPE and says nothing.
 - **An empty name** names the working directory to the host, so the tool prints
   `unexpand: '': Is a directory`. GNU prints `No such file or directory`.
 - **Closed standard input** reads as empty, and the exit is 0. GNU prints

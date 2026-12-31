@@ -7748,7 +7748,9 @@ it says otherwise:
 - **`--parents` with a SOURCE that ends in `..`.** `cp -r --parents d/s/.. e` makes `e/d`
   and `e/d/s`, says `cannot create directory 'e/d/s/..': File exists`, and copies
   nothing. So does GNU, unless both directories were there before: then it copies what is
-  in `d` to `e/d/s/..`.
+  in `d` to `e/d/s/..`. On the way to `..` alone there is no directory to make. So
+  `cp -r --parents .. e` says `cannot create directory 'e/..': File exists` here, and
+  GNU copies what is in `..` to `e/..`.
 - **Whether a file can be written**, in the question of `-i`: a directory or a
   special file counts as writable if its mode lets anyone write.
 - **A directory that is its own copy through a link.** With `--remove-destination` or

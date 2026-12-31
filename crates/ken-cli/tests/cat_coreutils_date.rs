@@ -698,10 +698,12 @@ fn ken_run_refuses_another_zone() {
     );
 }
 
-/// Promise class: normative compatibility vector (the tool's own exit code;
-/// GNU exits 1 and adds the C library's reason).
+/// Promise class: normative compatibility vector; GNU's message and exit code.
 #[test]
-fn a_failed_write_exits_3() {
+fn a_failed_write_matches_gnu() {
     let ran = ken_run(&["-u", "-d", "@0"], None, true);
-    assert_eq!((ran.code, ran.stderr.as_str()), (3, "date: write error\n"));
+    assert_eq!(
+        (ran.code, ran.stderr.as_str()),
+        (1, "date: write error: No space left on device\n")
+    );
 }

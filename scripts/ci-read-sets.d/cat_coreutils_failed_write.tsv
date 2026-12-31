@@ -1,0 +1,16 @@
+crates/ken-cli/tests/cat_coreutils_failed_write.rs	catalog/packages/	ken-cli::cat_coreutils_failed_write
+crates/ken-cli/tests/cat_coreutils_failed_write.rs	examples/base32/base32.ken.md	ken-cli::cat_coreutils_failed_write
+crates/ken-cli/tests/cat_coreutils_failed_write.rs	examples/base64/base64.ken.md	ken-cli::cat_coreutils_failed_write
+crates/ken-cli/tests/cat_coreutils_failed_write.rs	examples/date/date.ken.md	ken-cli::cat_coreutils_failed_write
+crates/ken-cli/tests/cat_coreutils_failed_write.rs	examples/expand/expand.ken.md	ken-cli::cat_coreutils_failed_write
+crates/ken-cli/tests/cat_coreutils_failed_write.rs	examples/numfmt/numfmt.ken.md	ken-cli::cat_coreutils_failed_write
+crates/ken-cli/tests/cat_coreutils_failed_write.rs	examples/seq/seq.ken.md	ken-cli::cat_coreutils_failed_write
+crates/ken-cli/tests/cat_coreutils_failed_write.rs	examples/unexpand/unexpand.ken.md	ken-cli::cat_coreutils_failed_write
+crates/ken-cli/tests/cat_coreutils_failed_write.rs	membership:examples	ken-cli::cat_coreutils_failed_write
+crates/ken-cli/tests/cat_coreutils_failed_write.rs	membership:examples/base32	ken-cli::cat_coreutils_failed_write
+crates/ken-cli/tests/cat_coreutils_failed_write.rs	membership:examples/base64	ken-cli::cat_coreutils_failed_write
+crates/ken-cli/tests/cat_coreutils_failed_write.rs	membership:examples/date	ken-cli::cat_coreutils_failed_write
+crates/ken-cli/tests/cat_coreutils_failed_write.rs	membership:examples/expand	ken-cli::cat_coreutils_failed_write
+crates/ken-cli/tests/cat_coreutils_failed_write.rs	membership:examples/numfmt	ken-cli::cat_coreutils_failed_write
+crates/ken-cli/tests/cat_coreutils_failed_write.rs	membership:examples/seq	ken-cli::cat_coreutils_failed_write
+crates/ken-cli/tests/cat_coreutils_failed_write.rs	membership:examples/unexpand	ken-cli::cat_coreutils_failed_write

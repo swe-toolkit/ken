@@ -45,9 +45,10 @@ seen in the output.
   `expand: NAME: REASON`, as GNU does. `NAME` is quoted as GNU quotes it,
   by `shell_escape_bytes` from `Data.Text.ShellEscape`: bare when it needs
   no quotes, as `a.txt`, and otherwise quoted, as `'a:b'` and `"it's"`.
+  Or the output could not be written, and stderr says
+  `expand: write error: REASON`.
 - **2:** Invalid invocation, with the line
   `usage: expand [-i] [-t N] FILE`.
-- **3:** A write to stdout failed.
 
 The options may come in any order, before or after FILE. `-i` may repeat.
 `N` may be attached, as in `-t4`. It is one or more decimal digits with a
@@ -60,9 +61,8 @@ write one, and it follows every symbolic link. `RootExecution Allow` lets root
 run it. It uses the interpreter and makes no native parity claim.
 
 **Divergences from GNU expand.** Measured against coreutils 9.7 under
-`LC_ALL=C`, except three paths this tool's tests do not provoke: a failed
-release, a resource failure with no errno, and a file that does not end. Those
-bullets say so.
+`LC_ALL=C`, except three paths: a failed release of the read buffer, a resource
+failure with no errno, and a file that does not end. Those bullets say so.
 
 - GNU accepts a list of tab stops, such as `-t 2,5` or `-t 2 -t 5`; on
   `a` HT `b` HT `c` LF, `-t 2,5` prints `a b  c` LF. The tool takes a
@@ -82,18 +82,21 @@ bullets say so.
   usage line. The size is a unary `Nat`, built once for the whole file, so
   a size below 2^63 that is too large to build does not finish, on any
   file.
-- GNU exits 1 when stdout fails, with `expand: write error`. The tool
-  exits 3 and prints nothing.
+- **After a failed write** the tool stops. GNU reads on until it has lost more
+  than 4096 octets. So if FILE cannot be closed either, or cannot be read to its
+  end, GNU prints `expand: NAME: REASON` and then `expand: write error`, and the
+  tool prints only `expand: write error: REASON`. Both exit 1.
+- **A pipe whose reader has gone** gives `expand: write error: Broken pipe` and
+  exit 1. GNU is ended by SIGPIPE and says nothing.
 - An empty FILE names the working directory to the host, so the tool prints
   `expand: '': Is a directory`, where GNU prints `No such file or directory`.
 - A resource failure with no errno prints `Unrecognized error`, and was not
   measured against GNU.
-- **A failed release.** If closing `FILE` or releasing the read buffer
-  fails, the tool prints `expand: NAME: REASON` with the reason for the
-  host's error and exits 1. Any output already written stays written. This
-  path was not measured against GNU, so the tool claims no parity for it.
-  It is reviewed, not pinned: no row of this tool's test makes a release
-  fail.
+- **A failed release.** If `FILE` cannot be closed, the tool prints
+  `expand: NAME: REASON` with the reason for the host's error and exits 1, as GNU
+  does. Any output already written stays written. If the read buffer cannot be
+  released, it does the same. GNU has no such buffer, and no test makes that
+  release fail.
 - Standard input, a FILE of `-`, several FILEs, `--`, combined flags such
   as `-it4` or `-ii`, and the long options `--initial`, `--tabs`, `--help`
   and `--version` are not supported. Each exits 2 with the usage line.

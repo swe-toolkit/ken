@@ -38,6 +38,8 @@ import Capability.Console.Text (write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
+import Capability.Process.Report (finish, no_report, report_write, stop)
+
 import Capability.System.Buffer (BufferHandle)
 
 import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
@@ -55,13 +57,13 @@ import Capability.System.IO
     repeat_turns)
 
 import Capability.System.Resource
-  (ResourceBodyOk,
-    ResourceBodyResult,
-    ResourceBracketBodyAndReleaseError,
-    ResourceBracketBodyError,
-    ResourceBracketOk,
-    ResourceBracketReleaseError,
+  (ResourceBodyResult,
     ResourceBracketResult,
+    ResourceNoValue,
+    ResourceReleased,
+    ResourceUnreleased,
+    resource_as_error,
+    resource_bracket_end,
     withBuffer,
     withResource)
 
@@ -80,7 +82,7 @@ proc main
       match input {
         MkProcessInput argv _ _ ↦
           match invocation False (None (List UInt8)) (None Bytes) argv {
-            Usage ↦ complain (t "usage: expand [-i] [-t N] FILE") (ExitCode.Failure 2);
+            Usage ↦ usage;
             Run initial digits path ↦ expand_file cap initial (digits_nat Zero digits) path
           }
       }
@@ -285,7 +287,7 @@ makes exact. End of file writes nothing more: the state holds no bytes.
 
 ```ken
 -- A failure holds the reason to print.
-data Outcome = Printed | Unreadable Bytes | WriteFailed
+data Outcome = Printed | Unreadable Bytes | WriteFailed IOError
 
 -- The client buffer's capacity in octets.
 const chunk_capacity : Int = 4096
@@ -296,11 +298,11 @@ proc expand_file
     visits [FS, Console] =
   host_bind
     APartial
-    (Result FileError (ResourceBracketResult Unit Outcome))
+    (Result FileError (ResourceBracketResult Outcome Outcome))
     ExitCode
     (withResource
       APartial
-      Unit
+      Outcome
       Outcome
       cap
       path
@@ -308,25 +310,32 @@ proc expand_file
       (expand_open initial size))
     (λopened.
       match opened {
-        Err (MkFileError _ _ cause) ↦ finish path (Unreadable (io_error_text cause));
-        Ok bracket ↦ finish path (bracket_outcome bracket)
+        Err (MkFileError _ _ cause) ↦ answer path (Unreadable (io_error_text cause));
+        Ok bracket ↦ answer path (bracket_outcome bracket)
       })
 
+-- A failed release drops the value of the body and keeps its error. So each
+-- body gives its `Outcome` as its error, and a failed write is not forgotten.
 proc expand_open
       (initial : Bool) (size : Nat) (file : Resource ResourceKind.FsHandle)
-    : HostIO APartial (ResourceBodyResult Unit Outcome)
+    : HostIO APartial (ResourceBodyResult Outcome Outcome)
     visits [FS, Console] =
-  host_bind
+  resource_as_error
     APartial
-    (Result ResourceError (ResourceBracketResult Unit Outcome))
-    (ResourceBodyResult Unit Outcome)
-    (withBuffer APartial Unit Outcome chunk_capacity (expand_read initial size file))
-    (λbuffered.
-      host_pure
+    Outcome
+    (host_bind
+      APartial
+      (Result ResourceError (ResourceBracketResult Outcome Outcome))
+      Outcome
+      (withBuffer
         APartial
-        (ResourceBodyResult Unit Outcome)
-        (ResourceBodyOk
-          Unit
+        Outcome
+        Outcome
+        chunk_capacity
+        (λbuffer. resource_as_error APartial Outcome (expand_read initial size file buffer)))
+      (λbuffered.
+        host_pure
+          APartial
           Outcome
           (match buffered {
             Err e ↦ Unreadable (resource_reason e);
@@ -338,12 +347,12 @@ proc expand_read
       (size : Nat)
       (file : Resource ResourceKind.FsHandle)
       (buffer : BufferHandle)
-    : HostIO APartial (ResourceBodyResult Unit Outcome)
+    : HostIO APartial Outcome
     visits [FS, Console] =
   host_bind
     APartial
     (Turn ExpandState Outcome)
-    (ResourceBodyResult Unit Outcome)
+    Outcome
     (repeat_turns
       APartial
       ExpandState
@@ -354,14 +363,11 @@ proc expand_read
     (λturn.
       host_pure
         APartial
-        (ResourceBodyResult Unit Outcome)
-        (ResourceBodyOk
-          Unit
-          Outcome
-          (match turn {
-            Done outcome ↦ outcome;
-            Again _ ↦ Unreadable file_too_large
-          })))
+        Outcome
+        (match turn {
+          Done outcome ↦ outcome;
+          Again _ ↦ Unreadable file_too_large
+        }))
 
 -- Writes what the next chunk gives, then carries the state on.
 proc expand_chunk
@@ -375,8 +381,8 @@ proc expand_chunk
     source
     (λchunk.
       match chunk {
-        InputEnd ↦ stop Printed;
-        InputFailed e ↦ stop (Unreadable (resource_reason e));
+        InputEnd ↦ done Printed;
+        InputFailed e ↦ done (Unreadable (resource_reason e));
         InputOctets octets ↦
           match expand_step initial size state (bytes_to_list octets) {
             MkExpandStep emitted next ↦
@@ -390,7 +396,7 @@ proc expand_chunk
                   (write ConsoleStream.Stdout (list_to_bytes emitted)))
                 (λwritten.
                   match written {
-                    Err _ ↦ stop WriteFailed;
+                    Err cause ↦ done (WriteFailed cause);
                     Ok _ ↦
                       host_pure
                         APartial
@@ -400,22 +406,31 @@ proc expand_chunk
           }
       })
 
-fn stop (outcome : Outcome) : HostIO APartial (Turn ExpandState Outcome) =
+fn done (outcome : Outcome) : HostIO APartial (Turn ExpandState Outcome) =
   host_pure APartial (Turn ExpandState Outcome) (Done ExpandState Outcome outcome)
 
-fn bracket_outcome (bracket : ResourceBracketResult Unit Outcome) : Outcome =
-  match bracket {
-    ResourceBracketOk outcome ↦ outcome;
-    ResourceBracketBodyError _ ↦ Unreadable (t "Unrecognized error");
-    ResourceBracketReleaseError e ↦ Unreadable (resource_reason e);
-    ResourceBracketBodyAndReleaseError _ e ↦ Unreadable (resource_reason e)
+fn bracket_outcome (bracket : ResourceBracketResult Outcome Outcome) : Outcome =
+  match resource_bracket_end Outcome bracket {
+    ResourceReleased outcome ↦ outcome;
+    ResourceNoValue e ↦ Unreadable (resource_reason e);
+    ResourceUnreleased outcome e ↦ unreleased outcome (resource_reason e)
   }
 
-proc finish (path : Bytes) (outcome : Outcome) : HostIO APartial ExitCode visits [Console] =
+-- A failed release is reported in place of a failed read, but not in place of
+-- a failed write.
+fn unreleased (outcome : Outcome) (why : Bytes) : Outcome =
+  match outcome {
+    Printed ↦ Unreadable why;
+    Unreadable _ ↦ Unreadable why;
+    WriteFailed cause ↦ WriteFailed cause
+  }
+
+proc answer (path : Bytes) (outcome : Outcome) : HostIO APartial ExitCode visits [Console] =
   match outcome {
     Printed ↦ host_pure APartial ExitCode ExitCode.Success;
-    WriteFailed ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
-    Unreadable why ↦ complain (cannot_read path why) (ExitCode.Failure 1)
+    WriteFailed cause ↦
+      finish APartial b"expand" (report_write (Err IOError Unit cause) no_report);
+    Unreadable why ↦ stop APartial b"expand" (cannot_read path why)
   }
 ```
 
@@ -433,15 +448,15 @@ quote or one of `%+,-./:@]_`, except that the first octet may also be `#` or
 `~`, and in single quotes otherwise, with each single quote written `'\''`
 and each run of control octets written as `$'...'` with C escapes.
 
-A failed release of FILE or of the read buffer prints the same line, with
-the text for the error the host gave. The README lists it as a path not
-measured against GNU. The reasons are the ones `examples/sha256sum` writes.
+A failed write prints `expand: write error: REASON`, and the run ends there.
+
+A failed release of FILE or of the read buffer prints the same line as a failed
+read, with the text for the error the host gave. The reasons are the ones
+`examples/sha256sum` writes.
 
 ```ken
 fn cannot_read (name : Bytes) (why : Bytes) : Bytes =
-  bytes_concat
-    (t "expand: ")
-    (bytes_concat (shell_escape_bytes name) (bytes_concat (t ": ") why))
+  bytes_concat (shell_escape_bytes name) (bytes_concat b": " why)
 
 -- A host error and a failed release carry the host's IOError; every other
 -- resource failure is the tool's own and has no errno.
@@ -451,9 +466,8 @@ fn resource_reason (failure : ResourceError) : Bytes =
     None ↦ t "Unrecognized error"
   }
 
--- Writes one line to stderr and exits with `code`, or with 3 if the write
--- fails.
-proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode visits [Console] =
+-- Writes the usage line to stderr and exits with 2.
+proc usage : HostIO APartial ExitCode visits [Console] =
   host_bind
     APartial
     (Result IOError Unit)
@@ -461,15 +475,8 @@ proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode vis
     (host_console
       APartial
       (Result IOError Unit)
-      (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
-    (λwritten.
-      host_pure
-        APartial
-        ExitCode
-        (match written {
-          Err _ ↦ ExitCode.Failure 3;
-          Ok _ ↦ code
-        }))
+      (write ConsoleStream.Stderr b"usage: expand [-i] [-t N] FILE\n"))
+    (λ_. host_pure APartial ExitCode (ExitCode.Failure 2))
 
 fn is_byte (octet : UInt8) (code : Int) : Bool = eq_int (uint8_to_int octet) code
 

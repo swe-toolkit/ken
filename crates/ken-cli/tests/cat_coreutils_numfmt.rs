@@ -287,8 +287,7 @@ fn options_other_than_a_scale_exit_1() {
 }
 
 /// AC-2, host failures. Promise class: normative compatibility vector. The
-/// read error is GNU's text and code. A failed write exits 3, head's code;
-/// GNU adds the reason and exits 1.
+/// read error and the write error are GNU's texts and codes.
 #[test]
 fn failed_reads_and_writes_are_reported() {
     let null = Path::new("/dev/null");
@@ -296,6 +295,9 @@ fn failed_reads_and_writes_are_reported() {
     assert_eq!(read.stderr, "numfmt: error reading input: Is a directory\n");
     assert_eq!(read.code, 1);
     let write = run_on(&["--to=si", "1000"], null, Path::new("/dev/full"));
-    assert_eq!(write.stderr, "numfmt: write error\n");
-    assert_eq!(write.code, 3);
+    assert_eq!(
+        write.stderr,
+        "numfmt: write error: No space left on device\n"
+    );
+    assert_eq!(write.code, 1);
 }

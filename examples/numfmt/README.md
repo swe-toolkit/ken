@@ -32,9 +32,9 @@ options, the check of each number and the read loop are the tool's own.
 - **1:** An option was refused, `--to` was missing, or standard input could
   not be read. Stderr shows GNU's text for an unknown `SCALE` and for a
   failed read, and otherwise `usage: numfmt --to=SCALE [NUMBER...]`.
-- **2:** A number was refused.
-- **3:** A console write failed. For stdout, stderr is
-  `numfmt: write error`.
+  Or a result could not be written, and stderr ends with
+  `numfmt: write error: REASON`, without the reason after a refused number.
+- **2:** A number was refused, and no result before it was lost.
 
 Options may come before or after the operands, and the last `--to` wins.
 After `--` every argument is an operand, so `-- -5` names `-5` as an invalid
@@ -104,9 +104,8 @@ it. It uses the interpreter and makes no native parity claim.
   operand, so `numfmt 1000 --to=si` takes `--to=si` for a number.
 - **Abbreviated scales.** GNU accepts `--to=s` and `--to=iec-`, and calls
   `--to=ie` ambiguous. The tool refuses each as an invalid argument.
-- **Write errors.** GNU prints `numfmt: write error: REASON` and exits 1. The
-  tool prints `numfmt: write error` and exits 3, head's code for a failed
-  write.
+- **A pipe whose reader has gone** gives `numfmt: write error: Broken pipe` and
+  exit 1. GNU is ended by SIGPIPE and says nothing.
 
 **Throughput (GAP).** The scaling computes in binary naturals built from Ken
 data, so each number costs far more than in GNU. Measured locally with the

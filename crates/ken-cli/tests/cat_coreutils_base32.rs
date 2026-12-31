@@ -359,7 +359,7 @@ fn invalid_input_prints_nothing_and_exits_1() {
 /// and exits 3; every unsupported invocation exits 2 with the usage line and
 /// no stdout.
 #[test]
-fn files_writes_and_usage_follow_base64s_codes() {
+fn files_writes_and_usage_have_their_codes() {
     let long = "n".repeat(256);
     let files: [(&str, &[u8]); 3] = [("foo", b"foo"), ("bar", b"bar"), ("dir/", b"")];
     for (args, message) in [
@@ -375,7 +375,7 @@ fn files_writes_and_usage_follow_base64s_codes() {
     }
 
     let full = run(&files, &["foo"], None, true);
-    assert_eq!(full.code, 3, "{:?}", String::from_utf8_lossy(&full.stderr));
+    assert_eq!(full.code, 1, "{:?}", String::from_utf8_lossy(&full.stderr));
     assert_eq!(
         full.stderr,
         b"base32: write error: No space left on device\n"
