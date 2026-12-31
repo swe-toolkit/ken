@@ -523,6 +523,11 @@ The admitted checked shape must also match the erased callable. Consumers
 refuse any other shape in the first table at §6 step 4, in the unsupported
 lane of 48 §9, not as unavailable evidence.
 
+For the first export table, the checked body must take all arguments of its
+type before computing, with a leading lambda for each argument. An otherwise
+eligible function with fewer leading lambdas goes in the second table, and
+consumers refuse it in the first table at §6 step 4.
+
 Unfold the checked type one step at a time, using the first applicable
 rule. In particular, test for a class before each unfolding step; do not
 accept its unfolded representation as a pair. The named primitive and
@@ -545,9 +550,9 @@ Check each family once, including families reached through recursive
 fields. A field that would carry a function or a type as a runtime value
 refuses the family.
 
-An eligible export that is itself a type or whose checked type does not
-meet the first-table rules has no native name. List it in the second
-export table. Compile a used non-type export from its saved checked body;
+An eligible export that is itself a type, or whose checked type or checked
+body does not meet the first-table rules, has no native name. List it in the
+second export table. Compile a used non-type export from its saved checked body;
 for a type, only the checked declaration and its bindings are needed.
 No value crosses by a call to a second-table export. The producer refuses
 a requested export that has neither a transparent body nor an inductive
@@ -861,9 +866,9 @@ have an instance for that.
 
 At step 4, require each second-table export to re-admit as a transparent
 or inductive declaration with no level parameters. If it is not a type,
-it must be transparent and its checked type must not meet the first-table
-rules of §4.1. An export with an admitted first-table shape cannot move
-to the second table. Failure is an unsupported export shape. Use the
+it must be transparent, and its checked type and checked body must not both
+meet the first-table rules of §4.1. An export that meets them cannot move to
+the second table. Failure is an unsupported export shape. Use the
 registered class identities when checking both tables.
 
 Also at step 4, each public name in the type table must occur once and

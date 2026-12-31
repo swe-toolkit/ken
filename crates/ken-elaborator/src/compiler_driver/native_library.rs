@@ -805,7 +805,7 @@ fn library_roots(
         }
         let form = match declared {
             Some(Decl::Transparent { ty, body, .. }) if !is_type(env, id) => {
-                match export_type(env, names, ty) {
+                match export_type(env, names, ty, body) {
                     Ok(ty) => {
                         let body = eta_long(&ty, body);
                         ExportForm::Linked(ty, body)

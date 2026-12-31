@@ -15,9 +15,12 @@
 //! compared by its ordered effects. A stored action is built and never
 //! performed, or `native-build` refuses it and leaves no file. CLAIMED: of a
 //! choice, exactly the chosen arm is performed, once, in its place among the
-//! other steps and before the release; and no stored action is performed. THE
-//! GAP: the resource is a buffer, or a mapping in one row; an action is stored in a
-//! `List`, an `Option` or a pair.
+//! other steps and before the release; no stored action is performed; and none
+//! takes a performed step away. THE GAP: the resource is a buffer, or a mapping in two
+//! rows; an action is stored in a `List`, an `Option`, a pair, a record or the answer of
+//! a function. A native program still traps where it stores an action with two binds
+//! around a choice and performs a step after it
+//! (RT-NATIVE-STORED-ACTION-IS-NEVER-PERFORMED); no row here has that shape.
 
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
@@ -498,10 +501,10 @@ fn a_choice_stored_in_a_pair_is_not_performed() {
     assert_same(&body, "one\n", "one\n", FAILED);
 }
 
-/// A stored write to a mapping leaves the mapping as it was.
-#[test]
-fn a_stored_write_to_a_mapping_is_not_made() {
-    let text = r#"program capabilities FS AFull
+/// A program whose bracket has `steps`, which see the first argument as `name` and the
+/// open mapping as `m`.
+fn on_a_mapping(steps: &str) -> String {
+    r#"program capabilities FS AFull
 
 import Capability.Console.Text (write)
 
@@ -557,17 +560,24 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
       Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (99 : UInt8));
       Cons name _ ↦ host_bind AFull Bracket ExitCode
         (withMapping AFull Unit Unit (Anonymous (8 : Int)) MappingProt.ReadWrite
-          (λm. host_bind AFull Wrote Body (put m "ONE") (λr. match r {
+          (λm. STEPS))
+        (λoutcome. host_pure AFull ExitCode (status outcome))
+    }
+  }
+"#
+    .replace("STEPS", steps)
+}
+
+/// A stored write to a mapping leaves the mapping as it was.
+#[test]
+fn a_stored_write_to_a_mapping_is_not_made() {
+    let steps = r#"host_bind AFull Wrote Body (put m "ONE") (λr. match r {
             Err _ ↦ failed;
             Ok _ ↦ match count (Cons Act
                 (match eq_int (bytes_length name) (1 : Int) {
                   True ↦ put m "AAA"; False ↦ put m "BBB" })
-                (Nil Act)) { Zero ↦ failed; Suc _ ↦ show m } })))
-        (λoutcome. host_pure AFull ExitCode (status outcome))
-    }
-  }
-"#;
-    assert_same_run(&Built::of(text), "ONE", "ONE", FAILED);
+                (Nil Act)) { Zero ↦ failed; Suc _ ↦ show m } })"#;
+    assert_same_run(&Built::of(&on_a_mapping(steps)), "ONE", "ONE", FAILED);
 }
 
 // A stored action whose first step is chosen and has a step after it is refused, whether
@@ -609,4 +619,235 @@ fn a_choice_between_actions_of_two_steps_is_performed() {
     let chosen = choose(&and_mid("Said", &say("p")), &and_mid("Said", &a1_or_a2()));
     let body = after_one(&then(&chosen, "passed"));
     assert_same(&body, "one\np\nmid\n", "one\na2\nmid\n", FAILED);
+}
+
+/// A step that the program only stores decides nothing about the steps that it performs.
+/// Rows of RT-NATIVE-STORED-ACTION-IS-NEVER-PERFORMED (Architect `evt_461pwz8ff47s0`).
+/// The exit status is the right one in most of these faults, so the output and the
+/// folder are what the rows compare.
+mod beside_performed_steps {
+    use super::*;
+
+    /// An action that does nothing.
+    const NOTHING: &str = "(host_pure AFull Said (Ok IOError Unit MkUnit))";
+
+    /// Performs the one action, then the other.
+    fn bound(one: &str, other: &str) -> String {
+        format!("(host_bind AFull Said Said {one} (λ_. {other}))")
+    }
+
+    /// An action that begins with a choice and has a step after it.
+    fn chosen_and_more() -> String {
+        bound(&a1_or_a2(), &say("more"))
+    }
+
+    fn then_all(actions: &[String], rest: &str) -> String {
+        let steps = actions.iter().rev();
+        steps.fold(rest.to_string(), |rest, action| {
+            format!("({})", then(action, &rest))
+        })
+    }
+
+    // The stored action was performed.
+
+    #[test]
+    fn a_stored_choice_with_a_pure_arm_after_a_choice_with_one() {
+        let stored = bound(&choose(NOTHING, &say("a2")), &say("more"));
+        let body = then_all(
+            &[choose(NOTHING, &say("one"))],
+            &counted(&[&stored], "passed"),
+        );
+        assert_same(&body, "", "one\n", PASSED);
+    }
+
+    #[test]
+    fn a_stored_choice_before_a_choice_with_a_pure_arm() {
+        let last = then(&choose(NOTHING, &say("last")), "passed");
+        let first = [say("one"), choose(NOTHING, &say("two")), say("three")];
+        let body = then_all(&first, &counted(&[&chosen_and_more()], &last));
+        assert_same(&body, "one\nthree\n", "one\ntwo\nthree\nlast\n", PASSED);
+    }
+
+    #[test]
+    fn a_stored_choice_at_the_end_of_the_body() {
+        let first = [say("one"), choose(&say("two"), &say("three")), say("four")];
+        let body = then_all(&first, &counted(&[&chosen_and_more()], "passed"));
+        assert_same(&body, "one\ntwo\nfour\n", "one\nthree\nfour\n", PASSED);
+    }
+
+    /// The program removes no file, and makes the folder that it performs.
+    #[test]
+    fn a_stored_removal_leaves_the_file() {
+        let text = r#"program capabilities FS AFull
+
+import Capability.Filesystem.Authority (create_directory, remove_file)
+
+import Capability.Process.Exit (host_bind, host_fs, host_pure)
+
+import Capability.System.Resource
+  (ResourceBodyOk, ResourceBodyResult, ResourceBracketResult, withBuffer)
+
+const Done : Type = Result FileError Unit
+
+const Body : Type = ResourceBodyResult Unit Unit
+
+const Bracket : Type = Result ResourceError (ResourceBracketResult Unit Unit)
+
+const Act : Type = HostIO AFull Done
+
+const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+
+const nothing : Act = host_pure AFull Done (Ok FileError Unit MkUnit)
+
+fn count (acts : List Act) : Nat = match acts { Nil ↦ Zero; Cons _ rest ↦ Suc (count rest) }
+
+proc main (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode visits [FS] =
+  match caps { ProgramCaps.MkProgramCaps cap ↦
+  match input { MkProcessInput arguments _ _ ↦
+    host_bind AFull Bracket ExitCode
+      (withBuffer AFull Unit Unit (8 : Int) (λ_.
+        host_bind AFull Done Body
+          (match arguments { Nil ↦ nothing; Cons _ _ ↦ host_fs AFull Done (create_directory AFull cap b"made") })
+          (λ_. match count (Cons Act
+              (host_bind AFull Done Done
+                (match arguments { Nil ↦ nothing; Cons _ _ ↦ host_fs AFull Done (remove_file AFull cap b"keep") })
+                (λ_. host_fs AFull Done (create_directory AFull cap b"second")))
+              (Nil Act)) { Zero ↦ passed; Suc _ ↦ passed })))
+      (λ_. host_pure AFull ExitCode (ExitCode.Failure (5 : UInt8))) } }
+"#;
+        let built = Built::of(text);
+        assert!(built.output.status.success(), "{:?}", built.output);
+        let executable = String::from_utf8(built.output.stdout.clone()).unwrap();
+        let at = |name: &str| built.folder.path().join(name);
+        std::fs::write(at("keep"), "data").unwrap();
+        for native in [false, true] {
+            let done = if native {
+                built.run(Command::new(executable.trim()), "a", false)
+            } else {
+                built.interpreted("a", false)
+            };
+            assert_eq!(done, (Some(PASSED), String::new(), String::new()));
+            assert_eq!(
+                std::fs::read(at("keep")).unwrap(),
+                b"data",
+                "native {native}"
+            );
+            assert!(!at("second").exists(), "native {native}");
+            std::fs::remove_dir(at("made")).unwrap();
+        }
+    }
+
+    // A performed step was lost, with a trap or without one.
+
+    #[test]
+    fn a_write_after_a_choice_is_kept() {
+        for stored in [say("p"), a1_or_a2(), bound(&say("p"), &say("q"))] {
+            let first = [say("one"), choose(&say("two"), &say("three")), say("four")];
+            let body = then_all(&first, &counted(&[&stored], "passed"));
+            assert_same(&body, "one\ntwo\nfour\n", "one\nthree\nfour\n", PASSED);
+        }
+    }
+
+    #[test]
+    fn a_write_after_a_choice_that_is_stored_as_well() {
+        let rest = then_all(
+            &["act".to_string(), say("four")],
+            &counted(&["act"], "passed"),
+        );
+        let body = then(
+            &say("one"),
+            &format!(
+                "match Some Act {} {{ None ↦ failed; Some act ↦ {rest} }}",
+                choose(&say("two"), &say("three"))
+            ),
+        );
+        assert_same(&body, "one\ntwo\nfour\n", "one\nthree\nfour\n", PASSED);
+    }
+
+    /// The program ended well without the write `more`.
+    #[test]
+    fn a_step_after_a_choice_in_one_action_is_kept() {
+        let body = then(
+            &say("one"),
+            &counted(&[&say("p")], &then(&chosen_and_more(), "passed")),
+        );
+        assert_same(&body, "one\na1\nmore\n", "one\na2\nmore\n", PASSED);
+    }
+
+    // The same faults with the action in something else than a list.
+
+    #[test]
+    fn stored_in_a_pair_a_record_and_an_answer_of_a_function() {
+        let size = "(length (bytes_to_list name))";
+        let in_something: [fn(&str, &str) -> String; 3] = [
+            |action, size| format!("(pair_snd Act Nat (mk_pair Act Nat {action} {size}))"),
+            |action, size| format!("({{ act = {action}, size = {size} }} : Held).size"),
+            |action, _| format!("(count (Cons Act (keep {action}) (Nil Act)))"),
+        ];
+        let held =
+            "record Held { act : Act, size : Nat }\n\nfn keep (x : Act) : Act = x\n\nproc main ";
+        for something in in_something {
+            let stored = bound(&choose(NOTHING, &say("a2")), &say("more"));
+            let performed = format!(
+                "match {} {{ Zero ↦ failed; Suc _ ↦ passed }}",
+                something(&stored, size)
+            );
+            let body = then(&choose(NOTHING, &say("one")), &performed);
+            let built = Built::of(&program(&body).replace("proc main ", held));
+            assert_same_run(&built, "", "one\n", PASSED);
+
+            let kept = then(&chosen_and_more(), "passed");
+            let kept = format!(
+                "match {} {{ Zero ↦ failed; Suc _ ↦ {kept} }}",
+                something(&say("p"), size)
+            );
+            let built = Built::of(&program(&then(&say("one"), &kept)).replace("proc main ", held));
+            assert_same_run(&built, "one\na1\nmore\n", "one\na2\nmore\n", PASSED);
+        }
+    }
+
+    #[test]
+    fn a_stored_write_to_a_mapping_beside_a_choice() {
+        let steps = r#"host_bind AFull Wrote Body
+            (match eq_int (bytes_length name) (1 : Int) {
+              True ↦ host_pure AFull Wrote (Ok ResourceError Unit MkUnit); False ↦ put m "ONE" })
+            (λ_. match count (Cons Act
+                (host_bind AFull Wrote Wrote
+                  (match eq_int (bytes_length name) (1 : Int) {
+                    True ↦ host_pure AFull Wrote (Ok ResourceError Unit MkUnit); False ↦ put m "BBB" })
+                  (λ_. put m "CCC"))
+                (Nil Act)) { Zero ↦ failed; Suc _ ↦ show m })"#;
+        assert_same_run(&Built::of(&on_a_mapping(steps)), "\0\0\0", "ONE", FAILED);
+    }
+
+    // A stored action that is performed after all.
+
+    #[test]
+    fn an_action_taken_out_of_a_list_is_performed() {
+        let first = "match (Cons Act STORED (Nil Act)) { Nil ↦ failed; Cons act _ ↦ REST }";
+        let rest = then_all(
+            &[
+                "act".to_string(),
+                choose(&say("two"), &say("three")),
+                say("four"),
+            ],
+            "passed",
+        );
+        let taken = first
+            .replace("STORED", &chosen_and_more())
+            .replace("REST", &rest);
+        let body = then(&a1_or_a2(), &taken);
+        let one = "a1\na1\nmore\ntwo\nfour\n";
+        assert_same(&body, one, "a2\na2\nmore\nthree\nfour\n", PASSED);
+    }
+
+    // Right before, too. A stored bind is built as a value here, so it still needs the
+    // context of its steps.
+
+    #[test]
+    fn a_stored_choice_with_a_step_after_it_is_built() {
+        let body = then(&say("one"), &counted(&[&chosen_and_more()], &three()));
+        assert_same(&body, "one\nthree\n", "one\nthree\n", PASSED);
+    }
 }

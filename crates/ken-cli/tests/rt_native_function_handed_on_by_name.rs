@@ -1,6 +1,7 @@
 //! LANG-NATIVE-RECURSIVE-FUNCTION-PASSED-BY-NAME: a function that is handed on by its bare
 //! name, as in `get key leq table`, builds natively like the same function with a `λ`
-//! around it.
+//! around it. LANG-NATIVE-CHOSEN-FUNCTION-LOSES-ITS-FAULT: what a chosen function computes
+//! between two of its arguments is not lost.
 //!
 //! **Promise classes.** That the native program answers, or faults, as `ken run` does is a
 //! durable invariant (`spec/40-runtime/42-evaluation.md` §2), and so is that these programs
@@ -79,6 +80,49 @@ fn end(output: &Output, fault: i32, message: &str) -> Option<i32> {
         "{output:?}"
     );
     output.status.code()
+}
+
+/// `late` divides before it asks for its second argument, by zero in a program without
+/// arguments. `idle` gives its function one argument, and does not use what comes back.
+const LATE: &str = "fn plus_int (a : Int) (b : Int) : Int = add_int a b
+fn late (a : Int) : Int → Int = let v : Int = div_int 100 a in λb. add_int v b
+fn idle (f : Int → Int → Int) (x : Int) (n : Nat) : Int = match n {
+  Zero ↦ (let h : Int → Int = f x in 7); Suc m ↦ idle f x m }
+fn from_zero (n : Nat) : Int = sub_int (int_of n) 1
+";
+
+/// Native code refuses the program for `reason`, and `ken run` divides by zero without an
+/// argument.
+#[track_caller]
+fn refuses(declarations: &str, reason: &str) {
+    refuses_whole(&program(declarations), "", reason);
+}
+
+/// The same for a whole program that writes `written` before it divides.
+#[track_caller]
+fn refuses_whole(source: &str, written: &str, reason: &str) {
+    let folder = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let path = |name: &str| folder.path().join(name);
+    std::fs::write(path("program.ken"), source).unwrap();
+    std::fs::write(path("profile.json"), PROFILE).unwrap();
+    std::fs::create_dir(path("artifact")).unwrap();
+    let built = Command::new(KEN)
+        .arg("native-build")
+        .args(["program.ken", "artifact", "profile.json"].map(path))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(
+        !built.status.success() && stderr.trim_end().ends_with(reason),
+        "{source}\n{built:?}"
+    );
+    let interpreted = Command::new(KEN)
+        .arg("run")
+        .arg(path("program.ken"))
+        .output()
+        .unwrap();
+    assert_eq!(interpreted.stdout, written.as_bytes(), "{source}");
+    assert_eq!(end(&interpreted, 101, "_int has zero divisor"), None);
 }
 
 /// The program builds, and both lanes end as `expected` says for no argument, for one, and
@@ -338,5 +382,160 @@ fn a_constructor_with_an_argument() {
 fn act (n : Nat) : Int = sum (map Nat Int int_of
   (first (map (List Nat) (List Nat) (Cons Nat (plus n n)) (Cons (List Nat) (upto n) (Nil (List Nat))))))",
         [2, 6, 11, 17].map(Some),
+    );
+}
+
+/// A choice between a function that divides after its first argument and one that takes both
+/// at once. `ken run` divides where `f x` stands, though nobody uses its answer. With a `λ`
+/// for each argument around the choice, the division would wait for the second one. The
+/// rows of refusals here are transition sentinels: a package that builds such a choice, with
+/// the fault in its place, retires them.
+#[test]
+fn a_choice_with_a_name_that_divides_between_its_arguments_is_refused() {
+    refuses(
+        &format!(
+            "{LATE}fn act (n : Nat) : Int =
+  idle (match n {{ Zero ↦ late; Suc _ ↦ plus_int }}) (from_zero n) n"
+        ),
+        "ClosureArgument: the argument at parameter 0 of decl:native-program::idle is not a static lexical closure",
+    );
+}
+
+/// The same with written functions.
+#[test]
+fn a_choice_with_a_lambda_that_divides_between_its_arguments_is_refused() {
+    refuses(
+        &format!(
+            "{LATE}fn act (n : Nat) : Int = idle (match n {{
+  Zero ↦ λa. let v : Int = div_int 100 a in λb. add_int v b; Suc _ ↦ λa b. add_int a b }})
+  (from_zero n) n"
+        ),
+        "ClosureArgument: the argument at parameter 0 of decl:native-program::idle is not a static lexical closure",
+    );
+}
+
+/// The function that divides comes through a parameter. Its type has two arrows, and says
+/// nothing of the function.
+#[test]
+fn a_choice_with_a_parameter_is_refused() {
+    refuses(
+        &format!(
+            "{LATE}fn walk (f : Int → Int → Int) (x : Int) (k : Nat) (n : Nat) : Int = match k {{
+  Zero ↦ idle (match n {{ Zero ↦ f; Suc _ ↦ plus_int }}) x n; Suc m ↦ walk f x m n }}
+fn act (n : Nat) : Int = walk late (from_zero n) (Suc n) n"
+        ),
+        "ClosureArgument: the argument at parameter 0 of decl:native-program::idle is not a static lexical closure",
+    );
+}
+
+/// The answer of `f x` is used, but not where it divides by zero.
+#[test]
+fn a_choice_whose_answer_is_used_only_sometimes_is_refused() {
+    refuses(
+        &format!(
+            "{LATE}fn sometimes (f : Int → Int → Int) (x : Int) (n : Nat) : Int = match n {{
+  Zero ↦ (let h : Int → Int = f x in match leq_int x 0 {{ True ↦ 7; False ↦ h 1 }});
+  Suc m ↦ sometimes f x m }}
+fn act (n : Nat) : Int =
+  sometimes (match n {{ Zero ↦ late; Suc _ ↦ plus_int }}) (from_zero n) n"
+        ),
+        "ClosureArgument: the argument at parameter 0 of decl:native-program::sometimes is not a static lexical closure",
+    );
+}
+
+/// The choice goes through a second function to `idle`.
+#[test]
+fn a_choice_that_is_handed_on_twice_is_refused() {
+    refuses(
+        &format!(
+            "{LATE}fn through (g : Int → Int → Int) (x : Int) (n : Nat) (k : Nat) : Int = match k {{
+  Zero ↦ idle g x n; Suc m ↦ through g x n m }}
+fn act (n : Nat) : Int =
+  through (match n {{ Zero ↦ late; Suc _ ↦ plus_int }}) (from_zero n) n n"
+        ),
+        "ClosureArgument: the argument at parameter 0 of decl:native-program::through is not a static lexical closure",
+    );
+}
+
+/// The choice is given to a procedure that writes before it calls the function.
+#[test]
+fn a_choice_that_is_given_to_a_procedure_is_refused() {
+    refuses_whole(
+        "program capabilities FS AFull
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.Console.Text (write)
+
+fn count (xs : List Bytes) : Nat = match xs { Nil ↦ Zero; Cons _ r ↦ Suc (count r) }
+fn int_of (n : Nat) : Int = match n { Zero ↦ 0; Suc m ↦ add_int 1 (int_of m) }
+fn plus_int (a : Int) (b : Int) : Int = add_int a b
+fn late (a : Int) : Int → Int = let v : Int = div_int 100 a in λb. add_int v b
+proc say (t : Bytes) (next : HostIO AFull Int) : HostIO AFull Int visits [Console] =
+  host_bind AFull (Result IOError Unit) Int
+    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout t)) (λ_. next)
+proc each (f : Int → Int → Int) (k : Int) (n : Nat) : HostIO AFull Int visits [Console] =
+  match n { Zero ↦ (let h : Int → Int = f k in say b\"end\" (host_pure AFull Int 7)); Suc m ↦ each f k m }
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+  match input { MkProcessInput arguments _ _ ↦ let n : Nat = count arguments in
+    host_bind AFull Unit ExitCode
+      (host_bind AFull (Result IOError Unit) Unit
+        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout b\"top\"))
+        (λ_. host_pure AFull Unit MkUnit))
+      (λ_. host_bind AFull Int ExitCode
+        (each (match n { Zero ↦ late; Suc _ ↦ plus_int }) (int_of n) (Suc n))
+        (λr. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw r)))) }
+",
+        "top",
+        "ClosureArgument: the argument at parameter 0 of decl:native-program::each is not a static lexical closure",
+    );
+}
+
+/// Without a choice the name gets one `λ`, as many as its body has, so the division stays
+/// in its place.
+#[test]
+fn a_name_that_divides_between_its_arguments() {
+    answers(
+        &format!("{LATE}fn act (n : Nat) : Int = idle late (from_zero n) n"),
+        [None, Some(7), Some(7), Some(7)],
+    );
+}
+
+/// A function that is given one argument in the call that hands it on, and is never called.
+#[test]
+fn a_parameter_with_an_argument_that_nobody_calls() {
+    answers(
+        &format!(
+            "{LATE}fn hold (g : Int → Int) (n : Nat) : Int = match n {{ Zero ↦ 7; Suc m ↦ hold g m }}
+fn part (f : Int → Int → Int) (x : Int) (k : Nat) : Int = match k {{
+  Zero ↦ hold (f x) (Suc Zero); Suc m ↦ part f x m }}
+fn act (n : Nat) : Int = part late (from_zero n) (Suc n)"
+        ),
+        [None, Some(7), Some(7), Some(7)],
+    );
+}
+
+/// A choice between two functions that take both arguments at once is handed on.
+#[test]
+fn a_choice_of_functions_that_take_all_arguments() {
+    answers(
+        &format!(
+            "{LATE}fn act (n : Nat) : Int =
+  idle (match n {{ Zero ↦ plus_int; Suc _ ↦ λa b. sub_int a b }}) (from_zero n) n"
+        ),
+        [7, 7, 7, 7].map(Some),
+    );
+}
+
+/// A choice whose ends have their first argument already takes one more, and what its ends
+/// compute before that is computed with the choice.
+#[test]
+fn a_choice_whose_ends_have_an_argument_that_faults() {
+    answers(
+        &format!(
+            "{LATE}fn hold (g : Int → Int) (n : Nat) : Int = match n {{ Zero ↦ 7; Suc m ↦ hold g m }}
+fn act (n : Nat) : Int = hold (match n {{ Zero ↦ late (from_zero n); Suc _ ↦ add_int 1 }}) n"
+        ),
+        [None, Some(7), Some(7), Some(7)],
     );
 }

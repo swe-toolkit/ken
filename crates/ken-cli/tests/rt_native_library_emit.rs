@@ -74,7 +74,7 @@ pub fn literal (n : Int) : Bool = True
 pub fn field (n : Int) : Bool = match MkLabelled n (leq_int n (0 : Int)) { MkLabelled _ small ↦ small }
 pub fn negated (b : Bool) : Bool = match b { True ↦ False; False ↦ True }
 pub fn walked (n : Int) : Bool = all_positive (counted (Suc (Suc (Suc Zero))) n)
-pub fn chosen (b : Bool) : Int → Int = match b { True ↦ λn. add_int n (1 : Int); False ↦ λn. mul_int n (2 : Int) }
+pub const chosen : Bool → Int → Int = λb n. match b { True ↦ add_int n (1 : Int); False ↦ mul_int n (2 : Int) }
 pub fn summed (n : Int) : Int = total (counted (Suc (Suc (Suc (Suc Zero)))) n)
 pub fn squared (n : Int) : Int = mul_int n n
 ";
@@ -1117,6 +1117,15 @@ fn an_export_whose_values_do_not_cross_is_listed_without_a_native_name() {
             "argument 1 is a type",
         ),
         ("pub const f : Int = (1 : Int)", "it takes no argument"),
+        // The type has two arguments, and the body does not take both before anything else.
+        (
+            "pub fn f (b : Bool) : Int → Int = match b { True ↦ λn. n; False ↦ λn. add_int n 1 }",
+            "it computes before it has all its arguments",
+        ),
+        (
+            "fn whole (a : Int) (b : Int) : Int = add_int a b\npub fn f (a : Int) : Int → Int = whole a",
+            "it computes before it has all its arguments",
+        ),
         // A class in the body alone, or in that of a function in an index, is no reason.
         (
             "class C a { one : a; two : a }\ninstance C Int { one = 1; two = 2 }

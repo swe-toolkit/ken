@@ -2258,11 +2258,12 @@ impl PerformedScrutinee<'_> {
     }
 
     /// Rule two for a choice in which an arm opens a bracket. As data, the bind
-    /// hands its next step on without calling it, and the planner finds no owner
-    /// for the answer if two arms perform. The two counts repeat the planner's
-    /// (`selected_pending_calls.rs`): they keep the route of a program that builds
-    /// as data, such as one with an arm that stops at a nested pattern. The place
-    /// is needed for a right answer.
+    /// hands its next step on without calling it. If two arms perform, the planner
+    /// finds no owner for the answer. If an arm is itself a bind, lowering finds no
+    /// body for the step behind it. An arm that stops at a nested pattern counts as
+    /// one that performs, and as no bind: a program with one may build as data. The
+    /// place is needed for a right answer. No such fold stands in the continuation of a
+    /// stored step: the planner's `derive_performed_steps` rests on that.
     fn performs_bracket_choice(
         &self,
         bind: &checked_core::CheckedCoreMatchView,
@@ -2281,7 +2282,35 @@ impl PerformedScrutinee<'_> {
             choice = &inner.scrutinee;
         }
         let CheckedCoreBodyTerm::Match(view) = choice else { return Ok(false) };
-        Ok(view.branches.len() >= 2 && self.performing_leaves(choice)? >= 2)
+        Ok(view.branches.len() >= 2
+            && (self.performing_leaves(choice)? >= 2 || self.has_bind_leaf(choice, bind)?))
+    }
+
+    /// Whether a leaf of a data split is a bind itself, as `bind` is. A leaf is read
+    /// through its `let`s.
+    fn has_bind_leaf(
+        &self,
+        term: &CheckedCoreBodyTerm,
+        bind: &checked_core::CheckedCoreMatchView,
+    ) -> Result<bool, ErasureError> {
+        match term {
+            CheckedCoreBodyTerm::Let { body, .. } => self.has_bind_leaf(body, bind),
+            CheckedCoreBodyTerm::Match(view) => {
+                if match_uses_computational_recursive_hypothesis(view, self.root)? {
+                    return Ok(view.family_symbol == bind.family_symbol
+                        && checked_bind_ret_case(view, &self.spine.ret).is_some());
+                }
+                for branch in &view.branches {
+                    if let Some(arm) = self.branch_body(view, branch)? {
+                        if self.has_bind_leaf(arm, bind)? {
+                            return Ok(true);
+                        }
+                    }
+                }
+                Ok(false)
+            }
+            _ => Ok(false),
+        }
     }
 
     /// The leaves of a data split that are not a pure answer. An arm that stops

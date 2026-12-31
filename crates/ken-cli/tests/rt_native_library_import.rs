@@ -340,6 +340,120 @@ fn answer (n : Int) : Int = {answer}
     }
 }
 
+/// `half` divides after its first argument, and `whole` takes both at once.
+const BETWEEN: &str = "pub fn half (a : Int) : Int → Int =
+  match leq_int (div_int (60 : Int) (sub_int a (1 : Int))) (20 : Int) {
+    True ↦ λb. add_int (1 : Int) b; False ↦ λb. add_int (2 : Int) b }
+pub fn whole (a : Int) (b : Int) : Int = add_int (mul_int a (3 : Int)) b
+";
+
+/// LANG-NATIVE-LIBRARY-FUNCTION-COMPUTES-BETWEEN-ITS-ARGUMENTS. What an export does between
+/// two of its arguments happens where the first one is given, also if nobody gives the
+/// second. MEASURED: seven uses of `half` and `whole`, for a number that divides by zero
+/// and for one that does not, linked with the library, compiled with its source, and in
+/// `ken run`; the note of the library's build; and the program's undefined symbols.
+/// CLAIMED: the program compiles such an export itself, and still calls the other one in
+/// the archive. GAP: the listed uses.
+#[test]
+fn an_export_that_computes_between_its_arguments_does_so_where_it_gets_the_first() {
+    let uses = [
+        // Nobody calls the function.
+        ("let h : Int → Int = half n in add_int n (40 : Int)", 43),
+        (
+            "let h : Int → Int = half n in
+    match leq_int n (100 : Int) { True ↦ add_int n (40 : Int); False ↦ h n }",
+            43,
+        ),
+        (
+            "match Some (Int → Int) (half n) { None ↦ (7 : Int); Some h ↦ pin Zero n h }",
+            43,
+        ),
+        ("pin (Suc Zero) n (half n)", 53),
+        // Somebody does, once and twice.
+        ("half n n", 5),
+        (
+            "let h : Int → Int = half n in add_int (h n) (h (40 : Int))",
+            47,
+        ),
+        ("whole (div_int (3 : Int) (sub_int n (1 : Int))) n", 6),
+    ];
+    let functions = uses
+        .iter()
+        .enumerate()
+        .map(|(place, (text, _))| format!("fn use{place} (n : Int) : Int =\n  {text}\n"));
+    let chosen = (0..uses.len()).rev().fold("n".to_string(), |rest, place| {
+        format!(
+            "match eq_int (div_int n (10 : Int)) ({place} : Int) {{
+  True ↦ use{place} (mod_int n (10 : Int)); False ↦ {rest} }}"
+        )
+    });
+    // The tens of a number say which use it is for.
+    let program = format!(
+        "import L (half, whole)
+
+fn pin (fuel : Nat) (n : Int) (k : Int → Int) : Int = match fuel {{
+  Zero ↦ match leq_int n (100 : Int) {{ True ↦ add_int n (40 : Int); False ↦ k n }};
+  Suc less ↦ pin less (add_int n (10 : Int)) k }}
+{}
+fn answer (n : Int) : Int = {chosen}
+",
+        functions.collect::<String>()
+    );
+    let library = Folder::new(&[]);
+    let output = Library::attempt(&library, "L", BETWEEN, &["half", "whole"], &[]);
+    assert!(output.status.success(), "{output:?}");
+    let notes = String::from_utf8(output.stderr).unwrap();
+    let note =
+        "note: a program that uses L.half compiles it: it computes before it has all its arguments";
+    assert!(notes.lines().any(|line| line == note), "{notes}");
+    assert!(!notes.contains("L.whole"), "{notes}");
+
+    let library = Library::new("L", BETWEEN, &["half", "whole"], &[]);
+    let companion = library.companion();
+    assert_eq!((companion.exports.len(), companion.checked.len()), (1, 1));
+    assert!(companion.exports[0].symbol.ends_with(b"whole"));
+    let separate = Folder::new(&[]);
+    let output = separate.build(&program, &[library.pinned()]);
+    assert!(output.status.success(), "{output:?}");
+    let (_, undefined) = symbols(&std::fs::read(object_of(&separate)).unwrap());
+    let own = undefined.iter().filter(|name| name.starts_with("ken_lib_"));
+    assert!(own.eq([&companion.exports[0].native_name]), "{undefined:?}");
+    let single = Folder::new(&[("L", BETWEEN)]);
+    let output = single.build(&program, &[]);
+    assert!(output.status.success(), "{output:?}");
+
+    for (place, (text, expected)) in uses.iter().enumerate() {
+        for (n, expected) in [(3, Some(format!("{expected}\n"))), (1, None)] {
+            let argument = (10 * place + n).to_string();
+            let interpreted = Command::new(env!("CARGO_BIN_EXE_ken"))
+                .arg("run")
+                .arg(single.path("main.ken"))
+                .args(["--", &argument])
+                .output()
+                .unwrap();
+            let runs = [
+                separate.run(&[&argument]),
+                single.run(&[&argument]),
+                interpreted,
+            ];
+            for run in runs {
+                let stderr = String::from_utf8_lossy(&run.stderr);
+                let fault = ["ken native trap: ", "div_int has zero divisor"];
+                match &expected {
+                    Some(answer) => {
+                        assert!(run.status.success(), "{text}, {n}: {run:?}");
+                        assert_eq!(&run.stdout, answer.as_bytes(), "{text}, {n}");
+                    }
+                    None => assert!(
+                        !run.status.success() && fault.iter().any(|text| stderr.contains(text)),
+                        "{text}, {n}: {run:?}"
+                    ),
+                }
+            }
+        }
+    }
+}
+
 /// `g` calls `f`, so the file of each holds `f`. Both libraries hold a module of the
 /// catalog, which the program imports too.
 #[test]
@@ -607,6 +721,25 @@ pub fn f (n : Int) : Int = kept n trusted
     refused(
         &listed,
         &["unsupported export shape", "argument 1 is of type Float"],
+    );
+
+    // A function that computes between its arguments, listed as an older compiler did. The
+    // archive of that library holds it with the work behind the last argument.
+    let mut listed = library();
+    let text = BETWEEN.replace("half", "f");
+    folder.write("save.ken", &text);
+    let saved = saved_export(&folder.path("save.ken"), "f");
+    std::fs::write(listed.path("L.f.kenexport"), &saved).unwrap();
+    let mut companion = listed.companion();
+    companion.exports[0].saved_export_digest = Sha256::digest(&saved).to_vec();
+    companion.exports[0].shape = ["Int", "Int", "Int"].map(String::from).to_vec();
+    listed.rewrite(&companion);
+    refused(
+        &listed,
+        &[
+            "unsupported export shape",
+            "it computes before it has all its arguments",
+        ],
     );
 
     // The right function under another shape and under another name.

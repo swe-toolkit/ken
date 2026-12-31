@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 
 use super::native_library::hex;
 use crate::checked_core::{CanonicalSink, StableSymbol};
-use crate::omega_erasure::{has_free_var, is_omega_classified};
+use crate::omega_erasure::{has_free_var, is_omega_classified, leading_lambdas};
 use crate::saved_export::{collect_heads, uses, DeclaredNames, SavedExportError};
 use crate::ElabEnv;
 
@@ -46,12 +46,19 @@ impl ExportType {
     }
 }
 
-/// The admitted shape of a checked type, or why there is none. A type is known by its
-/// identity, so an alias of `Int` is `Int` and another type of that spelling is not.
+/// The admitted shape of a declaration by its checked type and body, or why there is
+/// none. A type is known by its identity, so an alias of `Int` is `Int` and another type
+/// of that spelling is not.
+///
+/// The archive holds a function that takes all its arguments at once. What the body does
+/// before it has them, such as a division that decides which function it answers, would
+/// move behind the last one. So the body has a `λ` for each, and any other is for the
+/// program to compile.
 pub(super) fn export_type(
     env: &ElabEnv,
     names: &DeclaredNames,
     ty: &Term,
+    body: &Term,
 ) -> Result<ExportType, String> {
     let mut admission = Admission::new(env, names);
     let mut context = Context::new();
@@ -75,6 +82,9 @@ pub(super) fn export_type(
     }
     let result = admission.part(&context, 0, &ty);
     let result = result.map_err(|reason| format!("its result {reason}"))?;
+    if leading_lambdas(body) < arguments.len() {
+        return Err("it computes before it has all its arguments".to_string());
+    }
     let crossing = |shape: &Shape| shape.crossing(env, names).map_err(|e| e.to_string());
     let shape = LibraryExportShape {
         arguments: shapes.iter().map(crossing).collect::<Result<_, _>>()?,

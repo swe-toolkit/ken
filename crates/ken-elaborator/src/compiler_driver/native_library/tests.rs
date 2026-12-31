@@ -10,10 +10,10 @@ fn shape_of(source: &str) -> Result<LibraryExportShape, String> {
         .find(|result| result.name == "f")
         .unwrap()
         .def_id;
-    let Some(Decl::Transparent { ty, .. }) = env.env.lookup(id) else {
+    let Some(Decl::Transparent { ty, body, .. }) = env.env.lookup(id) else {
         unreachable!()
     };
-    export_type(&env, &DeclaredNames::of(&env).unwrap(), ty).map(|ty| ty.shape)
+    export_type(&env, &DeclaredNames::of(&env).unwrap(), ty, body).map(|ty| ty.shape)
 }
 
 fn ty(name: &str, carrier: LibraryCarrier) -> LibraryType {

@@ -3,9 +3,9 @@
 //! with those about a file that is there already.
 //!
 //! `fixtures/coreutils_cp/gnu.txt` has a tree of names, the arguments, and what GNU
-//! coreutils 9.7 `cp` gave for them in that tree with `LC_ALL=C`. `replacing.txt` has more
-//! rows in the same tree. No test runs a `cp` program. The tests named `*_as_stated` pin the
-//! tool's own answers and say what GNU does.
+//! coreutils 9.7 `cp` gave for them in that tree with `LC_ALL=C`. `replacing.txt` and `pipes.txt`
+//! have more rows in the same tree. No test runs a `cp` program. The tests named `*_as_stated`
+//! pin the tool's own answers and say what GNU does.
 //!
 //! GNU copies two names of one file in the order in which the file system lists them. Where
 //! that shows, a row has two answers, one for each order, and the tool must give one of them.
@@ -26,9 +26,10 @@ const TOOL: &str = "cp";
 
 const IN_ORDER: bool = false;
 
-const FIXTURES: [&str; 2] = [
+const FIXTURES: [&str; 3] = [
     include_str!("fixtures/coreutils_cp/gnu.txt"),
     include_str!("fixtures/coreutils_cp/replacing.txt"),
+    include_str!("fixtures/coreutils_cp/pipes.txt"),
 ];
 
 /// AC-1. Promise class: normative compatibility vector. How a link in the way of a file is
@@ -135,12 +136,64 @@ fn names_of_backups_match_gnu() {
     check_group("names_of_backups_match_gnu", "two names and a backup");
 }
 
+/// APP-COREUTILS-CP-AND-INSTALL-READ-PIPES-AND-DEVICES, AC-1 and AC-4. Promise class: normative
+/// compatibility vector. What a pipe gives is copied, also where the copy fails in the middle.
+#[test]
+fn pipes_as_a_source_match_gnu() {
+    check_group("pipes_as_a_source_match_gnu", "pipes as a source");
+}
+
+/// The same package, AC-1. Promise class: normative compatibility vector. If links are not
+/// followed, what a pipe gives is not written into a file that is there, nor into what a link
+/// leads to. With `-H` and `-L`, and from a plain file, it is.
+#[test]
+fn what_is_there_is_replaced_without_following_links_as_by_gnu() {
+    check_group(
+        "what_is_there_is_replaced_without_following_links_as_by_gnu",
+        "what is there when links are not followed",
+    );
+}
+
+/// The same package, AC-1. Promise class: normative compatibility vector. What goes into a pipe,
+/// and when a file takes its place.
+#[test]
+fn pipes_as_the_copy_match_gnu() {
+    check_group("pipes_as_the_copy_match_gnu", "pipes as the copy");
+}
+
+/// The same package, AC-1. Promise class: normative compatibility vector. Two names of one pipe.
+#[test]
+fn one_pipe_twice_matches_gnu() {
+    check_group("one_pipe_twice_matches_gnu", "one pipe twice");
+}
+
+/// The same package, AC-1. Promise class: normative compatibility vector. `/dev/null`,
+/// `/dev/stdin` and `/dev/stdout`. A test writes to no other device.
+#[test]
+fn devices_and_standard_streams_match_gnu() {
+    check_group(
+        "devices_and_standard_streams_match_gnu",
+        "devices and standard streams",
+    );
+}
+
 /// APP-COREUTILS-ABSOLUTE-PATHS, AC-1. Promise class: normative compatibility vector. Operands
 /// through `..` and through links that lead out of the working directory and back, `-l`, `-s`
 /// and `--parents` included. Whole paths are in `cat_coreutils_follow_links.rs`.
 #[test]
 fn paths_that_lead_anywhere_match_gnu() {
     check_group("paths_that_lead_anywhere_match_gnu", "anywhere");
+}
+
+/// Promise class: normative compatibility vector. The copy of a source that ends in `..` is the
+/// target itself, as for one that ends in `.`, and never what is above it. The file `e/a` beside
+/// the target has the name of one in the source, and stays.
+#[test]
+fn a_source_that_ends_in_two_dots_matches_gnu() {
+    check_group(
+        "a_source_that_ends_in_two_dots_matches_gnu",
+        "a source that ends in two dots",
+    );
 }
 
 /// CP-REPLACING AC-1. Promise class: normative compatibility vector. `--parents` and
@@ -365,7 +418,6 @@ fn each_divergence_is_as_stated() {
     let rows = [
         // GNU makes a pipe.
         row("-a p n").fails(pipe),
-        row("-P p n").fails(pipe),
         row("-rp p n").fails(pipe),
         row("-a p b").fails(pipe),
         row("-a a p e")
@@ -776,9 +828,19 @@ fn each_divergence_in_replacing_is_as_stated() {
             .prints(plain)
             .changes(made_b),
         row("--debug zero n").prints("'zero' -> 'n'").fails(denied),
-        // GNU reads the pipe, and waits for a writer.
-        row("--copy-contents p n").fails("not copying special file 'p'"),
-        row("--copy-contents -r p n").fails("not copying special file 'p'"),
+        // GNU copies what is in `d`, since `e/d/s` was there.
+        row("-r --parents d/s/.. e")
+            .given("dir e/d 755 60.000000000 60.000000000")
+            .given("dir e/d/s 755 60.000000000 60.000000000")
+            .fails("cannot create directory 'e/d/s/..': File exists"),
+        // GNU has other words for a pipe: `Invalid argument`.
+        row("--reflink=always p n")
+            .given("writer p \"\"")
+            .fails("failed to clone 'n' from 'p': Operation not supported"),
+        row("--reflink=always a p")
+            .given("reader p")
+            .fails("failed to clone 'p' from 'a': Operation not supported")
+            .changes("read p \"\""),
         // GNU makes a pipe and a backup, or asks first.
         row("-rb p a").fails("not copying special file 'p'"),
         row("-ri p b")
@@ -787,10 +849,6 @@ fn each_divergence_in_replacing_is_as_stated() {
 ",
             )
             .fails("overwrite 'b'? cp: not copying special file 'p'"),
-        // GNU replaces a pipe that nobody may write to.
-        row("-f a p2")
-            .given("fifo p2 0 60.000000000 60.000000000")
-            .fails("not writing to special file 'p2'"),
         // GNU removes `b` and makes no backup.
         row("-rb d/s/. b")
             .changes("made dir b 755 now now")

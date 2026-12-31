@@ -544,6 +544,10 @@ claim with no conformance case is a claim no one can rely on
 - `stdlib/text/seed-shell-escape-quoting.md` — §87's diagnostic, `%q`, and
   always-quoted name behavior, including bare-versus-quoted, double/single
   quote modes, agreement, and NUL.
+- `stdlib/host-model/seed-host-model.md` — Chapter 99's pure model and
+  request/reply agreement contract: universal witness, mismatch controls,
+  sticky `AskOther`, bracket and wrapper laws, `repeat_turns`, and `cat`
+  observations. Contract expectations only; no Linux agreement claim.
 - `stdlib/classes/seed-lawful-classes.md` — ES4 lawful structure classes
   (`Eq`/`DecEq`/`Ord`, `50-stdlib/51`): the **laws-PROVED** discipline — an
   instance's law fields are **real kernel proofs**, so "lawful ≡

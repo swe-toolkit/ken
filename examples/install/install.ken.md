@@ -148,6 +148,8 @@ import Capability.System.Host (identity_effective_group, identity_effective_user
 
 import Capability.System.IO
   (Again,
+    CopiedToEnd,
+    CopyEnd,
     Done,
     InputChunk,
     InputEnd,
@@ -160,7 +162,10 @@ import Capability.System.IO
     ReadRangeFailed,
     ReadRangeShort,
     ReadRangeStepFailed,
+    SourceUnreadable,
+    TargetUnwritable,
     Turn,
+    copyToEnd,
     loop_doublings,
     readFileChunk,
     readRange,
@@ -1337,10 +1342,10 @@ proc with_tools
 
 ## One file
 
-A source that cannot be copied is reported, and the later ones still are. A link
-is followed. **A pipe, a socket or a device is refused**, but only where it
-would be opened, so that what is wrong with DEST is told first. GNU would wait
-for somebody to write into the pipe.
+A source that cannot be copied is reported, and the later ones still are. A link is
+followed. **What a pipe, a terminal or a device gives is copied** to its end, so
+`install /dev/null f` makes an empty file. The tool waits until somebody writes into
+a pipe, as GNU does. What is wrong with DEST is told before that.
 
 ```ken
 proc install_file
@@ -1874,18 +1879,6 @@ proc from_source
       (tools : Tools) (task : Task) (clearing : Clearing) (progress : Progress)
     : HostIO AFull Progress
     visits [FS, Console] =
-  match is_plain task.entry.kind {
-    True ↦ from_plain_file tools task clearing progress;
-    False ↦
-      fail
-        (bytes_concat b"not copying special file " (shell_escape_always_bytes task.source))
-        progress
-  }
-
-proc from_plain_file
-      (tools : Tools) (task : Task) (clearing : Clearing) (progress : Progress)
-    : HostIO AFull Progress
-    visits [FS, Console] =
   with_file
     Progress
     tools.cap
@@ -2147,7 +2140,10 @@ proc fill_file
             AFull
             (Option Bytes)
             Written
-            (copy_octets tools.chunk task input output)
+            (match is_plain task.entry.kind {
+              True ↦ copy_octets tools.chunk task input output;
+              False ↦ copy_in_order tools.chunk task input output
+            })
             (λproblem.
               match problem {
                 Some message ↦ as_written False (fail message progress);
@@ -2293,7 +2289,8 @@ proc not_created
 ## The octets
 
 The file is copied with `readRange`, one buffer at a time. Each part is written
-from the buffer it was read into.
+from the buffer it was read into. A pipe or a device has no offsets, so
+`copyToEnd` reads it in order.
 
 ```ken
 -- 2^53, below readRange's bound of 2^54 reads. A longer file is refused.
@@ -2333,6 +2330,29 @@ fn copy_problem
     Err (ReadRangeFailed _ _ e) ↦ Some Bytes (error_reading task.source (resource_reason e));
     Err (ReadRangeStepFailed e) ↦ Some Bytes (error_writing task.name (resource_reason e))
   }
+
+-- From a pipe, a terminal or a device, which has no place to read at.
+proc copy_in_order
+      (buffer : BufferHandle)
+      (task : Task)
+      (input : Resource ResourceKind.FsHandle)
+      (output : Resource ResourceKind.FsHandle)
+    : HostIO AFull (Option Bytes)
+    visits [FS] =
+  host_bind
+    AFull
+    CopyEnd
+    (Option Bytes)
+    (copyToEnd AFull input output buffer)
+    (λended.
+      host_pure
+        AFull
+        (Option Bytes)
+        (match ended {
+          CopiedToEnd ↦ None Bytes;
+          SourceUnreadable e ↦ Some Bytes (error_reading task.source (resource_reason e));
+          TargetUnwritable e ↦ Some Bytes (error_writing task.name (resource_reason e))
+        }))
 ```
 
 ## Directories
@@ -3145,17 +3165,14 @@ where it says otherwise:
 - **`-s` and `--strip`** are refused by name, and no file is touched. GNU runs the
   program `strip` for them. `--strip-program` is accepted with GNU's warning, since
   without `-s` it does nothing.
-- **A source that is a pipe, a socket or a device** is refused with `not copying
-  special file` where GNU would open it, and what has the name of the copy
-  stays. GNU waits until somebody writes into a pipe. It copies what a device
-  gives, so `install /dev/null f` makes an empty file. No row has a device,
-  since a test may not make one.
 - **The source is opened first.** Where GNU has removed or renamed the
   destination and then cannot open the source, this tool has opened it before.
   If the source does not open, nothing changes, and there is no line `removed`
   or `(backup: …)`. If it does, the copy succeeds:
   - `install zero b`, where `zero` may not be read, leaves `b` alone. With GNU
-    `b` is gone.
+    `b` is gone. A socket cannot be opened either.
+  - `install p b` with a pipe `p` leaves `b` alone until somebody writes into `p`.
+    With GNU `b` is gone while it waits.
   - `install la la`, where `la` leads to `a`, makes `la` a copy of `a`. GNU
     removes the link and then finds no source.
   - `install d/x ld/x`, where `ld` leads to `d` and `d/x` has a second name,

@@ -1,0 +1,6 @@
+crates/ken-cli/tests/cat_coreutils_cp_pipes.rs	catalog/packages/	ken-cli::cat_coreutils_cp_pipes
+crates/ken-cli/tests/cat_coreutils_cp_pipes.rs	examples/cp/cp.ken.md	ken-cli::cat_coreutils_cp_pipes
+crates/ken-cli/tests/cat_coreutils_cp_pipes.rs	examples/install/install.ken.md	ken-cli::cat_coreutils_cp_pipes
+crates/ken-cli/tests/cat_coreutils_cp_pipes.rs	membership:examples	ken-cli::cat_coreutils_cp_pipes
+crates/ken-cli/tests/cat_coreutils_cp_pipes.rs	membership:examples/cp	ken-cli::cat_coreutils_cp_pipes
+crates/ken-cli/tests/cat_coreutils_cp_pipes.rs	membership:examples/install	ken-cli::cat_coreutils_cp_pipes

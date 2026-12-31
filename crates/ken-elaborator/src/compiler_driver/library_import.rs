@@ -731,9 +731,12 @@ fn import_library(
     for (export, root) in companion.exports.iter().zip(&roots) {
         let ty = match env.env.lookup(*root) {
             Some(Decl::Transparent {
-                ty, level_params, ..
+                ty,
+                body,
+                level_params,
+                ..
             }) if level_params.is_empty() => {
-                let admitted = export_type(env, &declared, ty);
+                let admitted = export_type(env, &declared, ty, body);
                 export.admitted(admitted, is_type(env, *root))
             }
             Some(Decl::Inductive(family)) if family.level_params.is_empty() => {

@@ -1712,7 +1712,7 @@ fn leading_arrows(mut ty: &Term) -> usize {
     count
 }
 
-fn leading_lambdas(mut t: &Term) -> usize {
+pub(crate) fn leading_lambdas(mut t: &Term) -> usize {
     let mut count = 0;
     while let Term::Lam(_, body) = t {
         (count, t) = (count + 1, body);

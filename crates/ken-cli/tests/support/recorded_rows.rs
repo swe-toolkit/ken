@@ -15,6 +15,9 @@
 //! accounts and who has each file. The changes of owners that a run has asked for are then
 //! among the lines that are compared, and so is [their order](same_order_of_calls).
 //!
+//! A row can also give what stands at the other end of a pipe, and says then what came through
+//! it: see [`Ends`].
+//!
 //! A `ken run` of a tool spends most of its time checking it. So a row test checks the tool
 //! once, forks, and runs the checked program in one child for each row, on the real host, with
 //! the library function behind `ken run`.
@@ -23,11 +26,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CString, OsStr};
 use std::fs::{File, Permissions};
-use std::io::Write;
-use std::os::fd::AsRawFd;
+use std::io::{ErrorKind, Read, Write};
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{symlink, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use ken_elaborator::modules::{discover_source_path, SourcePathKind};
@@ -228,7 +232,7 @@ pub fn rows_of(text: &'static str) -> Vec<Row> {
             ("not", ["walked", name]) => row.walked.push((name.to_string(), false)),
             (">", _) => row.answer().output.push(text.to_owned()),
             ("!", _) => row.answer().errors.push(text.to_owned()),
-            ("made" | "now" | "gone" | "call" | "refused", _) => {
+            ("made" | "now" | "gone" | "call" | "refused" | "read" | "unread", _) => {
                 row.answer().changes.push(in_full(line))
             }
             ("exit", [code]) => row.answer().exit = code.parse().unwrap(),
@@ -282,9 +286,12 @@ pub fn set_mode(path: &Path, mode: u32) {
 pub struct Place {
     pub outer: tempfile::TempDir,
     pub inner: PathBuf,
+    /// Where the tool starts: `inner`, or the folder of `in NAME`.
+    pub start: PathBuf,
     pub modes: Vec<(PathBuf, u32)>,
     pub times: Vec<(PathBuf, [Time; 2])>,
     pub faults: Vec<(String, i32)>,
+    pub ends: Ends,
     /// For the library of `support/stated_owners.rs`.
     pub stated: Vec<String>,
 }
@@ -299,10 +306,12 @@ impl Place {
         std::fs::write(outer.path().join("else/f"), "E").unwrap();
         let mut place = Place {
             outer,
+            start: inner.clone(),
             inner,
             modes: Vec::new(),
             times: Vec::new(),
             faults: Vec::new(),
+            ends: Ends::default(),
             stated: Vec::new(),
         };
         place.is_owned("1000 1000", &place.inner.clone());
@@ -347,6 +356,17 @@ impl Place {
         }
         if let ["as" | "fails" | "root" | "broken", ..] = words[..] {
             return self.stated.push(line.to_owned());
+        }
+        match words[..] {
+            ["in", name] => return self.start = self.path(name),
+            ["writer", name, text] => {
+                let end = (name.to_owned(), self.path(name), unescaped(text));
+                return self.ends.writers.push(end);
+            }
+            ["reader", name] => return self.ends.readers.push((name.to_owned(), self.path(name))),
+            ["limit", octets] => return self.ends.limit = Some(octets.parse().unwrap()),
+            ["pipes"] => return self.ends.of_streams = true,
+            _ => {}
         }
         let path = self.path(words[1]);
         let (mode, times) = match words[..] {
@@ -405,6 +425,91 @@ impl Place {
         if let Some((accessed, modified)) = times {
             self.times.push((path, [time(accessed), time(modified)]));
         }
+    }
+}
+
+/// What stands at the other ends of the pipes of a row, and where a write fails.
+#[derive(Default)]
+pub struct Ends {
+    /// `writer NAME TEXT`: when the tool opens the pipe to read it, the text is written to it and
+    /// that end is closed. If the tool never does, the answer has the line `unread NAME`.
+    pub writers: Vec<(String, PathBuf, Vec<u8>)>,
+    /// `reader NAME`: the pipe has a reader from the start. What came through it is the line
+    /// `read NAME TEXT` of the answer.
+    pub readers: Vec<(String, PathBuf)>,
+    /// `limit OCTETS`: a file cannot get longer than this.
+    pub limit: Option<u64>,
+    /// `pipes`: standard input and standard output are pipes. Else they are files.
+    pub of_streams: bool,
+}
+
+impl Ends {
+    /// Does `run` while the other ends are there. When the writers have ended, and their last
+    /// writes have moved the times, it does `look`, and only then reads the pipes. Returns what
+    /// the two gave, and the lines about the ends.
+    pub fn during<T, U>(
+        &self,
+        run: impl FnOnce() -> T,
+        look: impl FnOnce() -> U,
+    ) -> (T, U, Vec<String>) {
+        let read_end = |(name, path): &(String, PathBuf)| {
+            let mut options = File::options();
+            options.read(true).custom_flags(libc::O_NONBLOCK);
+            (name.clone(), options.open(path).unwrap())
+        };
+        let readers: Vec<(String, File)> = self.readers.iter().map(read_end).collect();
+        let ended = AtomicBool::new(false);
+        let mut told = Vec::new();
+        let ran = std::thread::scope(|scope| {
+            let ended = &ended;
+            let mut writers = Vec::new();
+            for (name, path, text) in &self.writers {
+                writers.push((name, scope.spawn(|| write_when_read(path, text, ended))));
+            }
+            let ran = run();
+            ended.store(true, Ordering::Relaxed);
+            for (name, writer) in writers {
+                if !writer.join().unwrap() {
+                    told.push(format!("unread {name}"));
+                }
+            }
+            ran
+        });
+        let seen = look();
+        for (name, mut reader) in readers {
+            told.push(format!("read {name} {}", escaped(&all_there(&mut reader))));
+        }
+        (ran, seen, told)
+    }
+}
+
+/// Writes the text to the pipe as soon as something has opened it to read. False if nothing has
+/// before `ended` is set.
+fn write_when_read(path: &Path, text: &[u8], ended: &AtomicBool) -> bool {
+    let mut options = File::options();
+    options.write(true).custom_flags(libc::O_NONBLOCK);
+    while !ended.load(Ordering::Relaxed) {
+        let Ok(mut pipe) = options.open(path) else {
+            std::thread::sleep(Duration::from_millis(1));
+            continue;
+        };
+        // SAFETY: the descriptor is open. The writes wait for room from here on.
+        let set = unsafe { libc::fcntl(pipe.as_raw_fd(), libc::F_SETFL, 0) };
+        assert_eq!(set, 0);
+        match pipe.write_all(text) {
+            Err(error) if error.kind() != ErrorKind::BrokenPipe => panic!("{path:?}: {error}"),
+            _ => return true,
+        }
+    }
+    false
+}
+
+/// What is in a pipe that is opened with `O_NONBLOCK`.
+fn all_there(pipe: &mut File) -> Vec<u8> {
+    let mut found = Vec::new();
+    match pipe.read_to_end(&mut found) {
+        Err(error) if error.kind() != ErrorKind::WouldBlock => panic!("{error}"),
+        _ => found,
     }
 }
 
@@ -1048,7 +1153,7 @@ pub fn run_row(
     streams: [File; 3],
     kept: &Path,
 ) -> Result<i32, String> {
-    std::env::set_current_dir(&place.inner).map_err(|error| error.to_string())?;
+    std::env::set_current_dir(&place.start).map_err(|error| error.to_string())?;
     for (file, stream) in streams.iter().zip(0..) {
         // SAFETY: both descriptors are open, and this process is a forked child whose
         // standard streams nothing else uses.
@@ -1074,13 +1179,25 @@ pub fn run_row(
         }
         refuse(call, *number)?;
     }
+    if let Some(octets) = place.ends.limit {
+        let limit = libc::rlimit {
+            rlim_cur: octets,
+            rlim_max: octets,
+        };
+        // SAFETY: `limit` is a valid limit, and this process is a forked child. Without the
+        // signal the write gives an error.
+        unsafe {
+            libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+            assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &limit), 0);
+        }
+    }
     stated_owners::start(&kept.join("stated"), &kept.join("owners"));
     let seen = ken_cli::run_elaborated_program_effect_observation(
         env,
         results,
         &row.args,
         &environment,
-        place.inner.as_os_str().as_bytes(),
+        place.start.as_os_str().as_bytes(),
         &mut ken_interp::PosixHost::new(),
     )
     .map_err(|error| format!("run error: {error:?}"))?;
@@ -1147,11 +1264,22 @@ pub fn run(program: &mut Option<Program>, row: &Row, place: &Place) -> Seen {
     std::fs::write(at("stdin"), &row.input).unwrap();
     let stated = place.stated.iter().map(|line| format!("{line}\n"));
     std::fs::write(at("stated"), stated.collect::<String>()).unwrap();
-    let streams = [
-        File::open(at("stdin")).unwrap(),
-        File::create(at("stdout")).unwrap(),
-        File::create(at("stderr")).unwrap(),
-    ];
+    let (mut streams, mut piped) = (
+        [
+            File::open(at("stdin")).unwrap(),
+            File::create(at("stdout")).unwrap(),
+            File::create(at("stderr")).unwrap(),
+        ],
+        None,
+    );
+    if place.ends.of_streams {
+        let (input, mut written) = std::io::pipe().unwrap();
+        written.write_all(&row.input).unwrap();
+        let (read, output) = std::io::pipe().unwrap();
+        streams[0] = OwnedFd::from(input).into();
+        streams[1] = OwnedFd::from(output).into();
+        piped = Some(File::from(OwnedFd::from(read)));
+    }
     out_lock.flush().unwrap();
     // SAFETY: the child runs only the interpreter, which starts no thread and takes no
     // lock of the harness's but the two held here. It leaves through `_exit`, so it never
@@ -1182,7 +1310,15 @@ pub fn run(program: &mut Option<Program>, row: &Row, place: &Place) -> Seen {
     let code = String::from_utf8(read("code")).unwrap().parse();
     Seen {
         exit: code.map_err(|_| String::from_utf8_lossy(&read("failure")).into_owned()),
-        output: read("stdout"),
+        output: piped.map_or_else(
+            || read("stdout"),
+            |mut pipe| {
+                // SAFETY: the descriptor is open. Nothing more comes, since the run has ended.
+                let set = unsafe { libc::fcntl(pipe.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) };
+                assert_eq!(set, 0);
+                all_there(&mut pipe)
+            },
+        ),
         errors: read("stderr"),
         owners: read("owners"),
     }
@@ -1232,11 +1368,11 @@ pub fn difference(program: &mut Option<Program>, row: &Row) -> Option<String> {
     let held = held(&place.inner, &before);
     place.stamp();
     let start = clock(libc::CLOCK_REALTIME_COARSE);
-    let seen = run(program, row, &place);
-    let end = clock(libc::CLOCK_REALTIME);
-    let after = entries(&place.inner);
+    let look = || (clock(libc::CLOCK_REALTIME), entries(&place.inner));
+    let (seen, (end, after), told) = place.ends.during(|| run(program, row, &place), look);
     drop(held);
     let mut found = changes(&before, &after, start, end);
+    found.extend(told);
     found.extend(changed_owners(&place, &[&before, &after], &seen));
     let outside_kept = outside() == before_outside;
     open_up(&place.inner);

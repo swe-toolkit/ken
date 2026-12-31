@@ -10,6 +10,20 @@
 //! The arguments that a function has already stay where they are, and the body is
 //! normalized again. That decides, as for any function of the program, what is computed
 //! before the function is handed on.
+//!
+//! **A `λ` goes around a function only if it is known to take that many arguments before
+//! it computes anything.** Otherwise the `λ` would move that work behind the last argument:
+//! it would run later than in `ken run`, and not at all if nobody gives the last one. So a
+//! choice is handed on only if each of its ends takes all the arguments of the type. This
+//! one stays as it stands, and native code refuses it:
+//!
+//! ```text
+//! keep (match c { True ↦ λa. let d = div 60 a in λb. add d b; False ↦ λa b. add a b }) xs
+//! ```
+//!
+//! That a parameter has a type with two arrows says nothing of the function that is passed
+//! for it. One argument is always safe: the choice is made before, and every function waits
+//! for its next argument.
 
 use super::defined_functions::called_inside;
 use super::taken_apart::with_running_parts;
@@ -28,14 +42,19 @@ enum Taken {
 
 struct Signature {
     ty: Term,
-    /// How many arguments a call needs before it runs. `None` for a name that stays.
-    needs: Option<usize>,
+    /// How many arguments a call takes before it runs. `None` if that is not known.
+    takes: Option<usize>,
+    /// Whether the name gets its `λ` where it has fewer.
+    is_written: bool,
     parameters: Vec<Taken>,
 }
 
 struct Names<'a> {
     env: &'a GlobalEnv,
     host_tree: GlobalId,
+    /// For each variable in scope, how many arguments it takes before it runs. That is
+    /// known only of one that a `let` binds, and 0 stands for the others.
+    scope: Vec<usize>,
     signatures: BTreeMap<GlobalId, Option<std::rc::Rc<Signature>>>,
     written: bool,
 }
@@ -47,6 +66,7 @@ pub(crate) fn write_out_names(env: &GlobalEnv, host_tree: GlobalId, t: &Term) ->
     let mut names = Names {
         env,
         host_tree,
+        scope: Vec::new(),
         signatures: BTreeMap::new(),
         written: false,
     };
@@ -107,6 +127,10 @@ impl Names<'_> {
         })
     }
 
+    fn arrows(&self, ty: &Term) -> usize {
+        domains_of(self.env, ty, usize::MAX).len()
+    }
+
     fn signature_of(&self, head: &Term) -> KernelResult<Signature> {
         let mut ctx = Context::new();
         let ty = infer(self.env, &ctx, head)?;
@@ -116,19 +140,20 @@ impl Names<'_> {
             parameters.push(self.taken(&ctx, &domain)?);
             ctx.push(domain);
         }
-        let needs = match head {
+        let takes = match head {
             Term::Const { id, .. } => match self.env.lookup(*id) {
                 // One whose body answers another function needs fewer than its type takes.
                 Some(Decl::Transparent { body, .. }) => Some(leading_lambdas(body)),
                 Some(Decl::Primitive { .. }) => Some(parameters.len()),
-                // A library function has its own step.
+                // Another object holds the body of a library function.
                 Some(Decl::Opaque { .. } | Decl::Inductive(_)) | None => None,
             },
             _ => Some(parameters.len()),
         };
         Ok(Signature {
+            is_written: is_function,
             ty,
-            needs: needs.filter(|_| is_function),
+            takes,
             parameters,
         })
     }
@@ -147,6 +172,57 @@ impl Names<'_> {
         signature
     }
 
+    /// `walked` for a part of the term under a binder of a variable that takes `takes`.
+    fn under<T>(&mut self, takes: usize, walked: impl FnOnce(&mut Self) -> T) -> T {
+        self.scope.push(takes);
+        let result = walked(self);
+        self.scope.pop();
+        result
+    }
+
+    /// How many more arguments the function `t` takes before it computes anything. What
+    /// is outside its `λ`s has been computed by then.
+    fn takes(&mut self, t: &Term) -> usize {
+        let (head, args) = peel_app(t);
+        let takes = match &head {
+            Term::Ascript(x, _) => self.takes(x),
+            Term::Lam(..) => leading_lambdas(&head),
+            Term::Var(i) => {
+                let level = self.scope.len().checked_sub(i + 1);
+                level.map_or(0, |level| self.scope[level])
+            }
+            Term::Let { val, body, .. } => {
+                let bound = self.takes(val);
+                self.under(bound, |names| names.takes(body))
+            }
+            Term::Elim { fam, methods, .. } => {
+                match known_method_binders(self.env, *fam, methods) {
+                    Some(binders) => methods
+                        .iter()
+                        .zip(binders)
+                        .map(|(method, binders)| self.arm_takes(method, binders))
+                        .min()
+                        .unwrap_or(0),
+                    None => 0,
+                }
+            }
+            head => {
+                let signature = self.signature(head);
+                signature.and_then(|s| s.takes).unwrap_or(0)
+            }
+        };
+        takes.saturating_sub(args.len())
+    }
+
+    /// [`Self::takes`] of the arm `t` behind its `binders`.
+    fn arm_takes(&mut self, t: &Term, binders: usize) -> usize {
+        match t {
+            t if binders == 0 => self.takes(t),
+            Term::Lam(_, body) => self.under(0, |names| names.arm_takes(body, binders - 1)),
+            _ => 0,
+        }
+    }
+
     fn walk(&mut self, t: &Term) -> Term {
         let (head, args) = peel_app(t);
         let Some(signature) = self.signature(&head) else {
@@ -158,6 +234,18 @@ impl Names<'_> {
                         head => self.walk(&head),
                     };
                     args.into_iter().fold(head, Term::app)
+                }
+                Term::Lam(domain, body) => {
+                    let body = self.under(0, |names| names.walk(body));
+                    Term::Lam(domain.clone(), Box::new(body))
+                }
+                Term::Let { ty, val, body } => {
+                    let bound = self.takes(val);
+                    Term::Let {
+                        ty: ty.clone(),
+                        val: Box::new(self.walk(val)),
+                        body: Box::new(self.under(bound, |names| names.walk(body))),
+                    }
                 }
                 t => with_running_parts(t, &mut |part| self.walk(part)),
             };
@@ -176,7 +264,8 @@ impl Names<'_> {
             let is_handed_on = definition && taken == Some(Taken::Function) && is_choice(a);
             let domain = is_handed_on
                 .then(|| self.parameter_type(&signature.ty, &args[..i]))
-                .flatten();
+                .flatten()
+                .filter(|domain| self.takes(a).max(1) >= self.arrows(domain));
             given.push(match domain {
                 Some(domain) => {
                     self.written = true;
@@ -185,10 +274,10 @@ impl Names<'_> {
                 None => walked,
             });
         }
-        let head = match signature.needs {
-            Some(needs) if args.len() < needs => {
+        let head = match signature.takes {
+            Some(takes) if signature.is_written && args.len() < takes => {
                 self.written = true;
-                let domains = domains_of(self.env, &signature.ty, needs);
+                let domains = domains_of(self.env, &signature.ty, takes);
                 let ty = signature.ty.clone();
                 Term::Ascript(Box::new(called_inside(domains, head)), Box::new(ty))
             }
@@ -217,7 +306,7 @@ impl Names<'_> {
 mod tests {
     use super::*;
     use crate::ElabEnv;
-    use ken_kernel::convert;
+    use ken_kernel::check;
 
     const SHARED: &str = "
 fn keep (f : Nat → Bool) (n : Nat) : Bool = match n { Zero ↦ f n; Suc m ↦ keep f m }
@@ -231,35 +320,67 @@ fn act (io : HostIO AFull Nat) (n : Nat) : HostIO AFull Nat = match n { Zero ↦
 fn run (f : Nat → HostIO AFull Nat) (n : Nat) : HostIO AFull Nat = match n { Zero ↦ f n; Suc m ↦ run f m }
 fn kind (n : Nat) : Type = match n { Zero ↦ Nat; Suc m ↦ kind m }
 fn kinds (f : Nat → Type) (n : Nat) : Nat = match n { Zero ↦ n; Suc m ↦ kinds f m }
+fn three (c : Nat) (a : Nat) : Nat → Bool = pick (plus a c)
+fn four (c : Nat) (a : Nat) (b : Nat) : Bool = pick (plus a c) b
+fn elsewhere (a : Nat) (b : Nat) : Bool = leq a b
 theorem itself (n : Nat) : Equal Nat n n = Refl
 fn laws (f : (n : Nat) → Equal Nat n n) (n : Nat) : Nat = match n { Zero ↦ n; Suc m ↦ laws f m }
 ";
 
-    /// The written form of the body `text` of a function of `n : Nat` and `io`.
+    /// `t` without the `λ`s that are only written around a function: `h` for
+    /// `(λa b. h a b : T)`, and `c` for `(λg. λa. g a : T) c`.
+    fn without_lambdas(t: &Term) -> Term {
+        fn bare(f: Term) -> Term {
+            let Term::Lam(domain, body) = f else { return f };
+            match bare(*body) {
+                Term::App(f, a) if *a == Term::var(0) && !mentions_any(&f, 0, 1) => {
+                    shift(&f, -1, 0)
+                }
+                body => Term::lam(*domain, body),
+            }
+        }
+        match map_children(t, &mut without_lambdas) {
+            Term::Ascript(f, ty) => match bare((*f).clone()) {
+                same if same == *f => Term::Ascript(f, ty),
+                Term::Lam(domain, body) if *body != Term::var(0) => {
+                    Term::Ascript(Box::new(Term::Lam(domain, body)), ty)
+                }
+                bare => bare,
+            },
+            Term::App(f, a) if matches!(&*f, Term::Lam(_, body) if **body == Term::var(0)) => *a,
+            t => t,
+        }
+    }
+
+    /// The parameters of the function whose body is written.
+    const PARAMETERS: &str = "(io : HostIO AFull Nat) (n : Nat) (l : Nat → Nat → Bool) \
+         (some : Option (Nat → Nat → Bool))";
+
+    /// The written form of the body `text` of a function of [`PARAMETERS`].
     fn written(ty: &str, text: &str) -> Option<Term> {
         let mut env = ElabEnv::new().expect("checked prelude");
-        let source = format!("{SHARED}fn it (io : HostIO AFull Nat) (n : Nat) : {ty} = {text}\n");
+        let source = format!("{SHARED}fn it {PARAMETERS} : {ty} = {text}\n");
         env.elaborate_file(&source)
             .unwrap_or_else(|error| panic!("{error:?}: {text}"));
         let Some(Decl::Transparent { ty, body, .. }) = env.env.lookup(env.globals["it"]) else {
             panic!("it has no body");
         };
-        let written = write_out_names(&env.env, env.prelude_env.itree_id, body);
-        // The kernel knows a function and its `λ` as one where it has the type. It has none
-        // for the arguments of a recursive function that it unfolds, nor for a recursive
-        // function in an arm that it leaves folded. A yes of either view is a proof.
-        let folded: Vec<_> = recursive_transparent_ids(&env.env).into_iter().collect();
-        let folded = env.env.with_recursion_barriers(&folded).expect("a view");
+        // A function whose body another object holds.
+        let exports = [env.globals["elsewhere"]];
+        let view = env.env.with_recursion_barriers(&exports).expect("a view");
+        let written = write_out_names(&view, env.prelude_env.itree_id, body);
         if let Some(written) = &written {
-            let same = |env: &GlobalEnv| convert(env, &Context::new(), ty, written, body);
-            assert!(same(&env.env) || same(&folded), "{text}: {written:?}");
+            check(&env.env, &Context::new(), written, ty)
+                .unwrap_or_else(|error| panic!("{text}: {error:?}: {written:?}"));
+            assert!(without_lambdas(written) == *body, "{text}: {written:?}");
         }
         written
     }
 
     /// SOURCE: `spec/40-runtime/42-evaluation.md` section 2. Promise class: durable
-    /// invariant. MEASURED: the kernel's conversion between the body and the written one,
-    /// and whether one was written. CLAIMED: the step writes the same function. GAP: the
+    /// invariant. MEASURED: whether one was written, that the kernel gives it the type of
+    /// the body, and that it is the body, term for term, once the `λ`s that only stand
+    /// around a function are taken away. CLAIMED: the step writes the same function. GAP: the
     /// listed bodies; what the normalizer then does with the arguments is for the rows of
     /// `rt_native_function_handed_on_by_name`.
     #[test]
@@ -315,9 +436,69 @@ fn laws (f : (n : Nat) → Equal Nat n n) (n : Nat) : Nat = match n { Zero ↦ n
             ("HostIO AFull Nat", "run (act io) n"),
             ("Nat", "kinds kind n"),
             ("Nat", "laws itself n"),
+            // Of a parameter only the type is known.
+            ("Bool", "order l n"),
+            ("Bool", "keep (l n) n"),
         ] {
             let written = written(ty, text);
             assert!(written.is_none(), "{text}: {written:?}");
         }
+    }
+
+    /// A function between two of whose arguments something is computed is handed on by a
+    /// choice only as it stands. Promise class: durable invariant (`42 §2`): a `λ` for all
+    /// arguments around such a choice would lose what is computed there. MEASURED: whether
+    /// the choice stands behind `λg`, for an end and for a twin of it that takes one
+    /// argument more. CLAIMED: each kind of end counts what it takes. GAP: the listed ends.
+    #[test]
+    fn a_choice_is_handed_on_if_each_end_takes_all_arguments() {
+        // Whether the first argument of `order` is `(λg. ..) choice`.
+        let is_handed_on = |end: &str| {
+            let choice = format!("match n {{ Zero ↦ λa b. leq b a; Suc _ ↦ {end} }}");
+            let Some(mut body) = written("Bool", &format!("order ({choice}) n")) else {
+                return false;
+            };
+            while let Term::Lam(_, inner) = body {
+                body = *inner;
+            }
+            let (_, args) = peel_app(&body);
+            let (_, handed_on) = peel_app(&args[0]);
+            handed_on.len() == 1 && is_choice(&handed_on[0])
+        };
+        for (one, two) in [
+            // `λ`s, counted in a row.
+            ("λa. pick a", "λa b. pick a b"),
+            // A definition, with and without an argument.
+            ("pick", "leq"),
+            ("three n", "four n"),
+            // What a parameter or a library function does is not known.
+            ("l", "λa b. l a b"),
+            ("elsewhere", "λa b. elsewhere a b"),
+            // A match, and a `let` in front.
+            (
+                "match n { Zero ↦ leq; Suc _ ↦ pick }",
+                "match n { Zero ↦ leq; Suc _ ↦ λa b. leq b a }",
+            ),
+            (
+                "let k : Nat = plus n n in λa. pick a",
+                "let k : Nat = plus n n in λa b. leq a k",
+            ),
+            // A variable that a `let` binds takes what its value does. Of others nothing
+            // is known.
+            (
+                "let f : Nat → Nat → Bool = pick in f",
+                "let f : Nat → Nat → Bool = leq in f",
+            ),
+            (
+                "match some { None ↦ leq; Some f ↦ f }",
+                "match some { None ↦ leq; Some _ ↦ leq }",
+            ),
+        ] {
+            assert!(!is_handed_on(one), "{one}");
+            assert!(is_handed_on(two), "{two}");
+        }
+        // One argument is all that the type of `keep`'s function takes.
+        let one = "keep (match n { Zero ↦ l n; Suc m ↦ pick m }) n";
+        assert!(written("Bool", one).is_some(), "{one}");
     }
 }

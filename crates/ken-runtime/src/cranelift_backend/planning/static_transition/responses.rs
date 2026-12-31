@@ -4249,6 +4249,7 @@ impl StaticTransitionPlan<'_> {
                 "the static response context plan phase A may run exactly once",
             ));
         }
+        self.performed_steps = self.derive_performed_steps()?;
         let roles = super::brackets::BracketRoles::from(symbols);
         let static_regions = super::brackets::build_bracket_static_regions(self, &roles)?;
         let marked = self.marked_bracket_response_contexts(&static_regions)?;
@@ -4257,13 +4258,14 @@ impl StaticTransitionPlan<'_> {
             &|parent, child| self.bracket_contexts_share_scope(parent, child),
         )?;
         self.bracket_settlements = bracket_settlements;
-        let (demands, marked_demands, deferred) = match self.static_response_context_demands_filtered(None, true)? {
+        let (demands, marked_demands, mut deferred) = match self.static_response_context_demands_filtered(None, true)? {
             Ok(classified) => classified,
             Err(infeasible) => {
                 self.static_response_infeasible = Some(infeasible);
                 return Ok(());
             }
         };
+        self.plain_stored_steps = self.take_stored_steps(&mut deferred);
         self.validate_marked_bracket_demands(&marked_demands)?;
         let causal_contexts = self.continuation_contexts.clone();
         let (contexts, preexisting_count) = self.response_context_union(
@@ -4580,7 +4582,7 @@ impl StaticTransitionPlan<'_> {
 
     fn static_response_phase_b_split_over(
         &self,
-        demands: Vec<StaticResponseContextDemand>,
+        mut demands: Vec<StaticResponseContextDemand>,
         has_unitless_response: bool,
         transport_sources: &BTreeSet<ContinuationCallIdentity>,
         relay_promotions: &BTreeSet<RelayPromotionKey>,
@@ -4589,6 +4591,9 @@ impl StaticTransitionPlan<'_> {
     {
         #[cfg(not(feature = "px8-ds-test-support"))]
         let _ = count_install_applications;
+        // A stored step has its context from phase A. It gets no owner, and it is no stage
+        // of the plane either.
+        demands.retain(|demand| self.performed_steps.contains(&demand.vis_origin));
         // Execute-then-resume serves a composed response plane: at least two
         // producer instances (call, provenance owner) have exclusively
         // predeclared transport sources. An instance that also has a
@@ -4831,7 +4836,7 @@ impl StaticTransitionPlan<'_> {
             BRACKET_ORDINARY_OWNER_MUTATION.with(|slot| slot.set(true));
             return Err(result?);
         }
-        let (demands, marked_demands, p1_deferred) =
+        let (demands, marked_demands, mut p1_deferred) =
             match self.static_response_context_demands_filtered(None, false)? {
                 Ok(classified) => classified,
                 Err(infeasible) => {
@@ -4857,6 +4862,7 @@ impl StaticTransitionPlan<'_> {
                 "a feasible response derivation retained a stale typed SSA refusal",
             ));
         }
+        let plain_stored_steps = self.take_stored_steps(&mut p1_deferred);
         self.validate_marked_bracket_demands(&marked_demands)?;
         // Phase A re-derivation: the owner-less context-entry plane over has-K-unit.
         let (mut expected_contexts, preexisting_count) = self.response_context_union(
@@ -4894,6 +4900,7 @@ impl StaticTransitionPlan<'_> {
             || self.static_response_continuations != expected_rows
             || self.bracket_rows != expected_bracket_rows
             || self.static_response_deferred != expected_deferred
+            || self.plain_stored_steps != plain_stored_steps
         {
             return Err(planner_error(
                 "the installed response context/continuation plane is not its exact closed derivation",
@@ -5138,7 +5145,9 @@ impl StaticTransitionPlan<'_> {
                 }
                 // The continuation of a step runs after it.
                 RuntimeExpr::Construct { constructor, args } if constructor == vis => {
-                    if let Some(RuntimeExpr::LexicalClosure { .. }) = args.last() {
+                    if let Some(RuntimeExpr::Closure { .. } | RuntimeExpr::LexicalClosure { .. }) =
+                        args.last()
+                    {
                         let k = self.semantic.child_origin(origin, args.len() - 1)?;
                         pending.push(self.semantic.child_origin(k, 0)?);
                     }
@@ -5165,8 +5174,74 @@ impl StaticTransitionPlan<'_> {
         Ok(answers)
     }
 
+    /// Takes the rows of stored steps out of `rows`. The missing unit of such a step says
+    /// nothing about the steps that are performed.
+    fn take_stored_steps(&self, rows: &mut Vec<DeferredResponseRow>) -> BTreeSet<StaticOriginId> {
+        let mut stored = BTreeSet::new();
+        rows.retain(|row| {
+            let performed = self.performed_steps.contains(&row.vis_origin);
+            if !performed {
+                stored.insert(row.vis_origin);
+            }
+            performed
+        });
+        stored
+    }
+
+    /// The steps that are performed where they stand. They are among the answers of a
+    /// function body, or of the action that a fold performs, wherever that fold stands. The
+    /// body is that of a declaration or of a closure that is not the continuation of a step:
+    /// a continuation runs only if its step does, so what it answers is found through a
+    /// performed step alone.
+    ///
+    /// The erasure writes a fold that performs only where it runs, never in the
+    /// continuation of a stored step (`in_stored_continuation`).
+    fn derive_performed_steps(&self) -> Result<BTreeSet<StaticOriginId>, CraneliftBackendError> {
+        let vis = &self.process_symbols.itree_vis;
+        let parents = response_parents(self)?;
+        let mut answers = BTreeSet::new();
+        for occurrence in self.source_occurrences.iter().flatten() {
+            let origin = occurrence.static_origin;
+            let parent = parents.get(&origin);
+            if parent.is_none() {
+                answers.append(&mut self.answers_of(origin)?);
+            }
+            let folds_an_action = matches!(occurrence.expr,
+                RuntimeExpr::ComputationalMatch { cases, .. }
+                    if cases.iter().any(|case| case.constructor == *vis));
+            if folds_an_action && !super::brackets::answers_with_an_action(self, origin)? {
+                answers.append(&mut self.answers_of(self.semantic.child_origin(origin, 0)?)?);
+            }
+            if !matches!(
+                occurrence.expr,
+                RuntimeExpr::Closure { .. } | RuntimeExpr::LexicalClosure { .. }
+            ) {
+                continue;
+            }
+            let continues_a_step = match parent {
+                Some(&(parent, position)) => matches!(self.planned_occurrence_expr(parent)?,
+                    RuntimeExpr::Construct { constructor, args }
+                        if constructor == vis && position + 1 == args.len()),
+                None => false,
+            };
+            if !continues_a_step {
+                answers.append(&mut self.answers_of(self.semantic.child_origin(origin, 0)?)?);
+            }
+        }
+        let mut performed = BTreeSet::new();
+        for origin in answers {
+            if matches!(self.planned_occurrence_expr(origin)?,
+                RuntimeExpr::Construct { constructor, .. } if constructor == vis)
+            {
+                performed.insert(origin);
+            }
+        }
+        Ok(performed)
+    }
+
     /// The first steps that the body at `root` performs, or `None` if they are not known.
-    /// The frontier walks into operands too, so a step found there makes it unknown.
+    /// The frontier walks into operands too. A stored step there is no step of the body,
+    /// and one that another function performs makes the frontier unknown.
     fn performed_response_frontier(
         &self,
         root: StaticOriginId,
@@ -5267,6 +5342,8 @@ impl StaticTransitionPlan<'_> {
                     || self.is_marked_bracket_settlement(origin);
                 if known {
                     Ok(Some(vec![origin]))
+                } else if !self.performed_steps.contains(&origin) {
+                    Ok(Some(Vec::new()))
                 } else {
                     Ok(None)
                 }
@@ -6001,12 +6078,13 @@ impl StaticTransitionPlan<'_> {
     fn return_protocol_candidate_rows(
         &self,
     ) -> Result<Vec<StaticResponseContinuation>, CraneliftBackendError> {
-        let (demands, _marked, _deferred) = self
+        let (mut demands, _marked, _deferred) = self
             .static_response_context_demands_filtered(None, false)?
             .map_err(|failure| planner_error(format!(
                 "returned-Vis response demand is infeasible at {:?}: {}",
                 failure.vis_origin(), failure.reason(),
             )))?;
+        demands.retain(|demand| self.performed_steps.contains(&demand.vis_origin));
         let mut resolved = self.resolve_static_response_context_demands(
             demands,
             &self.continuation_contexts,
