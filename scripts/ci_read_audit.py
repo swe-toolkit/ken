@@ -106,6 +106,10 @@ SIGNAL = re.compile(r"\d+\s+--- (?:(SIG[A-Z0-9_]+) \{.*\}|stopped by (SIG[A-Z0-9
 CHILD_TID = re.compile(r"[1-9]\d*$")
 CLONE_FLAG = re.compile(r"[A-Z][A-Z0-9_]*")
 ERRNO_RESULT = re.compile(r"-1 [A-Z][A-Z0-9_]*(?: \(.*\))?$")
+# What strace prints for a call that a signal ended before it did anything. The kernel
+# then ends it with EINTR or makes it again, which has a record of its own.
+RESTART_RESULT = re.compile(
+    r"\? (?:ERESTARTSYS|ERESTARTNOINTR|ERESTARTNOHAND|ERESTART_RESTARTBLOCK)(?: \(.*\))?$")
 FILE_RESULT = re.compile(r"-?\d+(?:<.*>(?:\(deleted\))?)?$")
 C_STRING = re.compile(r'"(?:[^"\\]|\\.)*"\Z')
 # How strace prints a path of 4,096 octets or more. The kernel refuses such a path
@@ -473,6 +477,9 @@ def trace_records(lines, *, require_closed=True):
         if pid in pending:
             raise AuditError(f"syscall before pending call resumed: {line!r}")
         syscall, args, result = match[3], match[4], match[5]
+        if RESTART_RESULT.fullmatch(result):
+            # It named its path, and gave no descriptor and no child: an error.
+            result = "-1" + result[1:]
         if require_closed:
             if result in NONRETURN:
                 if syscall in {"exit", "exit_group"} and not re.fullmatch(r"-?\d+", args):
@@ -1125,7 +1132,7 @@ def untraced_paths(policy, full_listing):
 
 
 def result_class(result):
-    if match := re.match(r"-1 (E[A-Z0-9]+)\b", result):
+    if match := re.match(r"-1 (E[A-Z0-9_]+)\b", result):
         return match[1]
     return "ok" if re.match(r"\d", result) else "attempted" if result == "?" else "unknown"
 
