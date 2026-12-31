@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-LOOK-UP-BEHIND-TWO-CHOICES
 title: "native-build refuses a program that looks a file up only if a name is given and then goes on: a bracket behind two matches, each with a pure arm, and a step after each"
-status: ready
+status: active
 owner: runtime
 size: S
 tier: T1

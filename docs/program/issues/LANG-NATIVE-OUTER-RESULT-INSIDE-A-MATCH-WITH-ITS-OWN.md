@@ -56,6 +56,10 @@ Node c d ↦ match c {
   that names this work order: with `Leaf 0` for `p` and `div_int 12 k` at a leaf, a
   run that takes the other arm answers under `ken run` and faults natively, if the
   container is known only while the program runs.
+- **The gap has a second form** (Architect `evt_27x8y2vmv1ejw`): the outer result is
+  read once, in a function that is given to a helper that folds, and the list ends
+  at run time. `ken run` answers 41 and native faults:
+  `/workspaces/ken/.scratch/arch-unread/p/n8_pick_runt.ken`.
 - **The rule** is `spec/40-runtime/42` §3.3 as that package changes it: a child's
   result is evaluated where it is read.
 
@@ -67,7 +71,8 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   the inner match, and that it's computed at most once in a run.
 - **AC-1.** Every program of the table equals `ken run` for 0 to 3 arguments, and so
   does `opt_sum` over a tree that a loop builds, five levels deep.
-- **AC-2.** The pinned row of the gap turns: both lanes answer. Its program and the
+- **AC-2.** The pinned row of the gap turns, and `n8_pick_runt` gets one: both lanes
+  answer. Its program and the
   known-tree twin have one row each with a child that faults and is read, and one
   with a child that faults and isn't.
 - **AC-3.** The work of `opt_sum` and of `twice` over a tree 20 levels deep, one
