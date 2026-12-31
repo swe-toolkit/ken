@@ -17,6 +17,7 @@ use ken_kernel::{
 mod defined_functions;
 mod kept_choice;
 mod kept_functions;
+mod names_written_out;
 mod taken_apart;
 pub(crate) use defined_functions::{binds_functions, define_functions, NoDefinitions};
 use defined_functions::Defined;
@@ -26,6 +27,7 @@ pub(crate) use kept_functions::kept_functions;
 use kept_functions::{
     holds_proof, is_constant, needs, storable, type_arguments, KeptFunction, KeptFunctions, Needs,
 };
+pub(crate) use names_written_out::write_out_names;
 pub(crate) use taken_apart::{pass_parts, take_apart};
 
 /// Kernel inference over a normalized body. `ken_kernel::normalize` drops the

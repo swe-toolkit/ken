@@ -3902,7 +3902,13 @@ fn normalize_native_closure(
             };
             let normalized_body = normalize(body);
             // Only now are the helpers unfolded that may complete a call or split one.
-            let Some(written_out) = libraries.write_out_calls(&normalized_body) else {
+            let named = crate::omega_erasure::write_out_names(
+                &env.env,
+                env.prelude_env.itree_id,
+                &normalized_body,
+            );
+            let term = named.as_ref().unwrap_or(&normalized_body);
+            let Some(written_out) = libraries.write_out_calls(term).or(named) else {
                 return Ok(normalized_body);
             };
             let normalized_body = normalize(&written_out);

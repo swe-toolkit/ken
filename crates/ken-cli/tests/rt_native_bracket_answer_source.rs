@@ -101,13 +101,9 @@ fn refuses(fixture: &'static str, reason: &str) {
     let built = row.build();
     let stderr = String::from_utf8(built.stderr).unwrap();
     assert_eq!(built.status.code(), Some(1), "{fixture}: {stderr}");
-    assert_eq!(
-        stderr
-            .lines()
-            .find(|line| line.starts_with("error["))
-            .and_then(|line| line.split_once("unsupported runtime-IR lowering: "))
-            .map(|(_, reason)| reason),
-        Some(reason),
+    let error = stderr.lines().find(|line| line.starts_with("error["));
+    assert!(
+        error.is_some_and(|line| line.ends_with(reason)),
         "{fixture}: {stderr}"
     );
     assert_eq!(
@@ -179,27 +175,29 @@ fn a_closure_field_refuses() {
     );
 }
 
-/// The functions here are recursive, so the call or the name survives to the
-/// planner; a non-recursive one is unfolded into its body first. A declaration
-/// call is admitted as a field whatever it returns, and lowering refuses.
+/// The functions here are recursive, so the call survives to the planner; a
+/// non-recursive one is unfolded into its body first. A declaration call is
+/// admitted as a field whatever it returns, and lowering refuses.
 #[test]
-fn a_field_that_holds_a_declared_function_refuses() {
-    for fixture in [
-        "m2_call_returns_function.ken",
-        "m3_call_returns_holder.ken",
-        "f4_function_name.ken",
-        "f5_partial_call.ken",
-    ] {
+fn a_field_that_holds_the_function_that_a_call_answers_refuses() {
+    for fixture in ["m2_call_returns_function.ken", "m3_call_returns_holder.ken"] {
         refuses(fixture, "Call: callee is not a closure");
     }
 }
 
-/// A primitive applied to too few arguments is a function, so the rule that a
-/// primitive call is data holds only because this refuses.
+/// A function by its name, and one with too few arguments, get their `λ` before
+/// the planner sees them. So they refuse as a closure does that is written in the
+/// field, and every call that the planner sees has its arguments.
 #[test]
-fn a_partly_applied_primitive_field_refuses() {
-    refuses(
+fn a_field_that_holds_a_function_by_its_name_refuses() {
+    for fixture in [
+        "f4_function_name.ken",
+        "f5_partial_call.ken",
         "f6_partial_primitive.ken",
-        "PrimitiveCall: add_int expects 2 args, got 1",
-    );
+    ] {
+        refuses(
+            fixture,
+            "a K capture has no closed static source coordinate",
+        );
+    }
 }
