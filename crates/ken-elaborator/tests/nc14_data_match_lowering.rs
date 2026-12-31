@@ -1148,6 +1148,65 @@ fn unreadable_match_motive_sort_rejects_before_runtime_program_success() {
     );
 }
 
+/// `λ(p : sort). λ(z : p). match True { False ↦ z; True ↦ z }`, where the match states no
+/// sort for its answer, as after the normalization of a native build.
+fn answers_a_variable(package_name: &str, sort: Term) -> (CheckedCorePackage, StableSymbol) {
+    let (mut package, target) = data_match_package(package_name);
+    let (bool_ty, false_ctor, true_ctor) = bool_data_symbols(package_name);
+    let table = table_many(&[
+        (GlobalId(1), target.clone()),
+        (GlobalId(10), bool_ty),
+        (GlobalId(11), false_ctor),
+        (GlobalId(12), true_ctor),
+    ]);
+    let matching = Term::Elim {
+        fam: GlobalId(10),
+        level_args: Vec::new(),
+        params: Vec::new(),
+        // Under its own binder, `p` is the third variable from the inside.
+        motive: Box::new(Term::lam(
+            Term::indformer(GlobalId(10), Vec::new()),
+            Term::var(2),
+        )),
+        methods: vec![Term::var(0), Term::var(0)],
+        indices: Vec::new(),
+        scrut: Box::new(Term::constructor(GlobalId(12), Vec::new())),
+    };
+    let body = Term::lam(sort, Term::lam(Term::var(0), matching));
+    replace_body(&mut package, &target, body, &table);
+    (package, target)
+}
+
+/// Durable invariant (`14-inductive.md` §3: a match may answer a proof or data). MEASURED:
+/// the lane of a match whose answer has a variable for its type. CLAIMED: a match on a proof
+/// is not taken for a match on data. THE GAP: the package is written by hand, since no
+/// `fn` of the source language answers a proof.
+#[test]
+fn a_match_that_answers_a_variable_is_data_only_where_the_variable_is_a_type() {
+    let (package, target) = answers_a_variable("nc14_variable_type_pkg", Term::Type(Level::zero()));
+    erase_checked_core_package_for_target(&package, [&target])
+        .expect("a value of a type parameter is data");
+
+    let (package, target) =
+        answers_a_variable("nc14_variable_prop_pkg", Term::Omega(Level::zero()));
+    assert_eq!(
+        erasure_lane(&package, &target),
+        "unreadable_match_motive_sort"
+    );
+}
+
+/// Durable invariant, as above, for a variable that stands for no type: its binder has the
+/// type `Bool`. No checked program has this match.
+#[test]
+fn a_match_that_answers_a_variable_of_no_sort_is_refused() {
+    let no_sort = Term::indformer(GlobalId(10), Vec::new());
+    let (package, target) = answers_a_variable("nc14_variable_no_sort_pkg", no_sort);
+    assert_eq!(
+        erasure_lane(&package, &target),
+        "unreadable_match_motive_sort"
+    );
+}
+
 #[test]
 fn unsupported_proof_only_match_rejects_before_runtime_program_success() {
     let (mut package, target) = data_match_package("nc14_proof_match_pkg");

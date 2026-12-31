@@ -237,7 +237,7 @@ fn domains(mut ty: &Term) -> Vec<Term> {
 }
 
 /// The function `f` as a `λ` for each of `domains` around its call.
-fn called_inside(domains: Vec<Term>, f: Term) -> Term {
+pub(super) fn called_inside(domains: Vec<Term>, f: Term) -> Term {
     let count = domains.len();
     let whole = weaken(&f, count as i64);
     let whole = (0..count).rev().map(Term::var).fold(whole, Term::app);

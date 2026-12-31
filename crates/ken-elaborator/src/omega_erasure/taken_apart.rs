@@ -236,7 +236,7 @@ pub(crate) fn pass_parts(t: &Term, taken: &BTreeMap<GlobalId, TakenApart>) -> Te
 }
 
 /// `t` with `walked` for each part that runs. A type, a motive and a proof stay as they are.
-fn with_running_parts(t: &Term, walked: &mut dyn FnMut(&Term) -> Term) -> Term {
+pub(super) fn with_running_parts(t: &Term, walked: &mut dyn FnMut(&Term) -> Term) -> Term {
     let mut boxed = |t: &Term| Box::new(walked(t));
     match t {
         Term::Lam(domain, body) => Term::Lam(domain.clone(), boxed(body)),

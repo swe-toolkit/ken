@@ -11,10 +11,9 @@
 //! section 4 for the agreement of the lanes.
 //!
 //! **Promise class.** Durable invariant: each program builds and both lanes end
-//! alike. The rows of `still_refused` are transition sentinels: they go when native
-//! code can take a function from the run, and the two whose argument grows when the
-//! walk over the fields of an answer needs no bound. That the chain keeps its
-//! functions is a normative vector of the ruling
+//! alike. The refusal in `with_a_need_of_its_own` is a transition sentinel: it goes
+//! when native code can take a function from the run in a field that another decides.
+//! That the chain keeps its functions is a normative vector of the ruling
 //! (`ken_elaborator::omega_erasure::kept_functions`).
 //!
 //! **MEASURED:** the program first ends with the stated status under `ken run`, and
@@ -661,58 +660,69 @@ fn number_in (t : Hold) : Int = match t {{ MkHold x _ ↦ x }}\n"
 }
 
 /// Beside a constant that decides another match, each of these answers still asks for
-/// one of its own. So the call is not written out, and native code refuses the function
-/// that is given to `twice`.
-mod still_refused {
+/// one of its own. So the call is not written out, and the function that is given to
+/// `twice` is chosen while the program runs.
+mod with_a_need_of_its_own {
     use super::*;
 
-    #[track_caller]
-    fn refused(definitions: &str, ty: &str, small: &str, large: &str, read: &str) {
+    fn source(definitions: &str, ty: &str, small: &str, large: &str, read: &str) -> String {
         let v = format!("{definitions}fn number_in (t : {ty}) : Int = {read}\n")
             + &by_number(ty, small, large);
-        let (_directory, built) = build(&beside_a_constant(&v, "number_in (v m)"));
-        assert_eq!(built.status.code(), Some(1), "{built:?}");
-        let text = String::from_utf8_lossy(&built.stderr);
-        let refusal = "::twice is not a static lexical closure";
-        assert!(text.contains(refusal), "{text}");
+        beside_a_constant(&v, "number_in (v m)")
+    }
+
+    /// The program builds, and for a length of three it ends with `status`.
+    #[track_caller]
+    fn taken(status: i32, [definitions, ty, small, large, read]: [&str; 5]) {
+        let source = source(definitions, ty, small, large, read);
+        assert_ends(&source, &[("ab", 24), ("abc", status), ("abcd", 28)]);
     }
 
     #[test]
     fn a_function_in_a_field() {
-        refused(
-            "data Holds (a : Type) : Type where { MkHolds : a → Holds a }\n",
-            "Holds (Int → Int)",
-            "MkHolds (Int → Int) (λx. add_int x n)",
-            "MkHolds (Int → Int) (λx. x)",
-            "match t { MkHolds g ↦ g (5 : Int) }",
+        taken(
+            19,
+            [
+                "data Holds (a : Type) : Type where { MkHolds : a → Holds a }\n",
+                "Holds (Int → Int)",
+                "MkHolds (Int → Int) (λx. add_int x n)",
+                "MkHolds (Int → Int) (λx. x)",
+                "match t { MkHolds g ↦ g (5 : Int) }",
+            ],
         );
     }
 
     #[test]
     fn a_function_that_a_value_decides() {
-        refused(
-            PICK,
-            "Pick False",
-            "MkPick False (λx. add_int x n)",
-            "MkPick False (λx. x)",
-            "match t { MkPick g ↦ g (5 : Int) }",
+        taken(
+            19,
+            [
+                PICK,
+                "Pick False",
+                "MkPick False (λx. add_int x n)",
+                "MkPick False (λx. x)",
+                "match t { MkPick g ↦ g (5 : Int) }",
+            ],
         );
     }
 
     #[test]
     fn a_function_that_a_type_constructor_decides() {
-        refused(
-            &format!("const Reader (a : Type) : Type = Int → a\n{WRAP}"),
-            "Wrap Reader",
-            "MkWrap Reader (λx. add_int x n)",
-            "MkWrap Reader (λx. x)",
-            "match t { MkWrap g ↦ g (5 : Int) }",
+        taken(
+            19,
+            [
+                &format!("const Reader (a : Type) : Type = Int → a\n{WRAP}"),
+                "Wrap Reader",
+                "MkWrap Reader (λx. add_int x n)",
+                "MkWrap Reader (λx. x)",
+                "match t { MkWrap g ↦ g (5 : Int) }",
+            ],
         );
     }
 
     #[test]
     fn a_function_that_another_field_decides() {
-        refused(
+        let source = source(
             "fn Sel (b : Bool) : Type = match b { True ↦ Int; False ↦ Int → Int }
 data Dp : Type where { MkDp : (b : Bool) → Int → Sel b → Dp }\n",
             "Dp",
@@ -720,24 +730,32 @@ data Dp : Type where { MkDp : (b : Bool) → Int → Sel b → Dp }\n",
             "MkDp False (2 : Int) (λx. x)",
             "match t { MkDp _ x _ ↦ x }",
         );
+        let (_directory, built) = build(&source);
+        assert_eq!(built.status.code(), Some(1), "{built:?}");
+        let text = String::from_utf8_lossy(&built.stderr);
+        let refusal = "a closure cannot cross the boundary";
+        assert!(text.contains(refusal), "{text}");
     }
 
     /// The type calls itself with another number each time, so the walk over its arms ends
-    /// by its bound. Native code would take the value.
+    /// by its bound, and the answer counts as one that asks for a constant.
     #[test]
     fn a_type_that_calls_itself_with_an_argument_that_grows() {
-        refused(
-            &format!(
-                "{TAG}data Both a b = MkBoth a b
+        taken(
+            16,
+            [
+                &format!(
+                    "{TAG}data Both a b = MkBoth a b
 fn Row (n : Int) (k : Nat) : Type =
   match k {{ Zero ↦ Int; Suc j ↦ Both (Tag n) (Row (add_int n (1 : Int)) j) }}
 fn Rows (k : Nat) : Type = Row three k
 data Dp : Type where {{ MkDp : (k : Nat) → Int → Rows k → Dp }}\n"
-            ),
-            "Dp",
-            "MkDp Zero n n",
-            "MkDp (Suc Zero) (2 : Int) (MkBoth (Tag three) Int (MkTag three n) n)",
-            "match t { MkDp _ x _ ↦ x }",
+                ),
+                "Dp",
+                "MkDp Zero n n",
+                "MkDp (Suc Zero) (2 : Int) (MkBoth (Tag three) Int (MkTag three n) n)",
+                "match t { MkDp _ x _ ↦ x }",
+            ],
         );
     }
 
@@ -767,7 +785,7 @@ data Dp : Type where {{ MkDp : (k : Nat) → Int → Rows k → Dp }}\n"
     #[test]
     fn families_whose_argument_grows() {
         let [definitions, small, large, read] = growing(14);
-        refused(&definitions, "Hold", &small, &large, &read);
+        taken(16, [&definitions, "Hold", &small, &large, &read]);
     }
 
     /// Four such families stay below the bound.
