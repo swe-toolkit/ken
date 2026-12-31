@@ -46,6 +46,29 @@ source-level producer program.
   saved bodies, while an admitted plain export stays linked from the
   archive.
 
+### runtime/native-library/partial-application-fault-before-unused-function-value
+
+- promise class: durable invariant.
+- spec: §49 §§4.1, 6 at exact Spec tip
+  `ff2488b6e8a77e94f062269323cbf3b3eb547042`; `42 §2`, §3.2; `18a §5.2`;
+  `45 §4`.
+- given: L exports `midway (x : Int) : Int → Int`, with checked body
+  `λx. let q : Int = div_int 12 x in λy. q`. Build L as a valid v7
+  library. C imports `midway` and evaluates `let unused : Int → Int =
+  midway x in 7`; the binding is strict and `unused` is never applied.
+  Compare the separate-library consumer with the same source-linked
+  program, using `x = 0` and `x = 3`.
+- expect: `midway` is in the second export table and has no native name.
+  With `x = 0`, both paths report a runtime division-by-zero fault while
+  evaluating `midway 0`; the consumer never applies the `Int → Int` result.
+  With `x = 3`, both complete and return `7`, without applying that result.
+  A build refusal or an unrelated runtime fault is not a pass.
+- why: the checked body computes after its first lambda but before its
+  second, so §49 places it in the second table. Strict application must
+  evaluate that computation before returning the inner function value;
+  delaying it until that value is called would miss the fault. The
+  nonzero control rejects an unconditional trap.
+
 ### runtime/native-library/generic-body-calls-linked-first-table-export
 
 - promise class: discriminating.
