@@ -15,7 +15,8 @@
 //! each of 24 levels exceeds. **CLAIMED:** a result that every run of a place reads is
 //! written once there, also under a call, and a fault is seen by the runs that read it and
 //! by no other. **THE GAP:** a result that some arms read and others don't, or that each of
-//! two arguments may read, is still written at each read.
+//! two arguments may read, is written once and still computed at each read. If no
+//! definition can give the answer, it is also written at each read.
 #![cfg(target_os = "linux")]
 
 use std::os::unix::process::CommandExt;
@@ -70,12 +71,19 @@ fn fold(arm: &str, tree: &str) -> String {
     let arm = arm
         .replace("$p", "(recursive result for p)")
         .replace("$more", "(recursive result for more)");
-    format!(
-        "{HEAD}
-fn cost (t : T) : Int = match t {{ Leaf j ↦ div_int 60 j; Node k c ↦ match c {{ Nil ↦ 0;
+    whole(&format!(
+        "fn cost (t : T) : Int = match t {{ Leaf j ↦ div_int 60 j; Node k c ↦ match c {{ Nil ↦ 0;
   Cons p more ↦ mod_int ({arm}) 97 }} }}
 
-fn answer (a : Int) : Int = cost {tree}
+fn answer (a : Int) : Int = cost {tree}"
+    ))
+}
+
+/// The program whose exit status is 100 and the `answer` for the number of operands.
+fn whole(functions: &str) -> String {
+    format!(
+        "{HEAD}
+{functions}
 
 proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
   match input {{ MkProcessInput operands _ _ ↦ host_pure AFull ExitCode
@@ -246,6 +254,125 @@ fn a_result_that_a_run_does_not_read_does_not_fault() {
             for (operands, expected) in ends.into_iter().enumerate() {
                 program.ends(name, operands, expected);
             }
+        }
+    }
+}
+
+/// One arm does not read the result, and one that does stands behind another decision.
+const IN_SOME_ARMS: &str = "match leq_int k 1 { True ↦ $p; False ↦
+  match leq_int k 2 { True ↦ add_int $p 1; False ↦
+    match leq_int k 3 { True ↦ 7; False ↦ $p } } }";
+
+/// Each argument may read the result, and the first does not use it.
+const IN_TWO_ARGUMENTS: &str = "add_int
+  (match leq_int k 1 { True ↦ 0; False ↦ let unused : Int = $p in 5 })
+  (match leq_int 6 k { True ↦ 0; False ↦ $p })";
+
+/// A tree with one child in each node, over a leaf that holds `leaf`. The keys are given
+/// from the lowest node to the uppermost.
+fn chain(leaf: &str, keys: &[&str]) -> String {
+    let leaf = format!("(Leaf {leaf})");
+    keys.iter().fold(leaf, |below, key| node(key, &[below]))
+}
+
+/// No place reads the result in every run, so it becomes a function that each read calls.
+#[test]
+fn a_result_that_only_some_arms_read_is_written_once() {
+    check_growth("some arms", IN_SOME_ARMS, 1, [4, 6, 8], 2, [107, 107]);
+}
+
+#[test]
+fn a_result_that_two_arguments_may_read_is_written_once() {
+    check_growth(
+        "two arguments",
+        IN_TWO_ARGUMENTS,
+        1,
+        [4, 6, 8],
+        2,
+        [150, 150],
+    );
+}
+
+/// The leaf holds the number of operands. Each node below the uppermost reads its child.
+/// No key is known to the build, which would otherwise decide what is read.
+#[test]
+fn a_call_faults_where_the_result_is_read_and_only_there() {
+    for (name, arm, top, ends) in [
+        (
+            "nobody uses it",
+            IN_TWO_ARGUMENTS,
+            "(add_int a 6)",
+            [None, Some(105)],
+        ),
+        (
+            "the arm is not taken",
+            IN_SOME_ARMS,
+            "(add_int a 3)",
+            [Some(107), Some(107)],
+        ),
+        (
+            "the arm is taken",
+            IN_SOME_ARMS,
+            "(add_int a 4)",
+            [None, Some(107)],
+        ),
+    ] {
+        let program = Program::built(&fold(
+            arm,
+            &chain(
+                "a",
+                &["(add_int a 2)", "(add_int a 1)", "(add_int a 2)", top],
+            ),
+        ));
+        for (operands, expected) in ends.into_iter().enumerate() {
+            program.ends(name, operands, expected);
+        }
+    }
+}
+
+/// The second child of each node faults without an operand, and nobody reads it.
+#[test]
+fn an_unread_brother_does_not_fault() {
+    let leaf = |number: &str| format!("(Leaf {number})");
+    let low = node("(add_int a 2)", &[leaf("(add_int a 2)"), leaf("a")]);
+    let middle = node("(add_int a 0)", &[low, leaf("a")]);
+    let top = node("(add_int a 2)", &[middle, leaf("a")]);
+    let program = Program::built(&fold(IN_SOME_ARMS, &top));
+    program.ends("two brothers", 0, Some(132));
+    program.ends("two brothers", 1, Some(107));
+}
+
+/// Native code cannot compile a function with such an answer once, so the result is still
+/// written at each read.
+#[test]
+fn an_answer_that_no_definition_can_give_still_builds() {
+    let reads = |read: &str| IN_SOME_ARMS.replace("$p", read);
+    let tree = chain("(add_int a 2)", &["(add_int a 1)", "(add_int a 0)"]);
+    let holds_a_function = format!(
+        "data Box = MkBox Int (Int → Int)
+fn open (b : Box) : Int = match b {{ MkBox v f ↦ f v }}
+fn cost (t : T) : Box = match t {{
+  Leaf j ↦ MkBox (div_int 60 j) (λx. add_int x 1);
+  Node k c ↦ match c {{ Nil ↦ MkBox 0 (λx. x);
+    Cons p _ ↦ MkBox ({}) (λx. add_int x k) }} }}
+fn answer (a : Int) : Int = open (cost {tree})",
+        reads("(open (recursive result for p))")
+    );
+    let has_a_computed_type = format!(
+        "fn Answer (t : T) : Type = match t {{ Leaf _ ↦ Int; Node _ _ ↦ Int }}
+fn number (t : T) : Answer t → Int = match t {{ Leaf _ ↦ λx. x; Node _ _ ↦ λx. x }}
+fn cost (t : T) : Answer t = match t {{ Leaf j ↦ div_int 60 j; Node k c ↦ match c {{ Nil ↦ 0;
+  Cons p _ ↦ {} }} }}
+fn answer (a : Int) : Int = cost {tree}",
+        reads("(number p (recursive result for p))")
+    );
+    for (name, text, ends) in [
+        ("it holds a function", holds_a_function, [132, 125]),
+        ("its type is computed", has_a_computed_type, [130, 121]),
+    ] {
+        let program = Program::built(&whole(&text));
+        for (operands, expected) in ends.into_iter().enumerate() {
+            program.ends(name, operands, Some(expected));
         }
     }
 }

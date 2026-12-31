@@ -969,10 +969,15 @@ impl<'a> Place<'a> {
         self.result(i).map(|result| result.needs)
     }
 
-    /// Whether variable `i` is a function that does not do the work.
-    fn is_harmless(self, defined: &Defined, i: usize) -> bool {
+    /// Whether variable `i` is a function that does not do the work, which is to fault if
+    /// `faulting`. A defined function never leads back into the definition being
+    /// normalized, but it can fault.
+    fn is_harmless(self, defined: &Defined, faulting: bool, i: usize) -> bool {
         self.depth.checked_sub(i + 1).is_some_and(|level| {
-            self.results.get(&level) == Some(&NEVER) || defined.borrow().contains(&level)
+            self.results.get(&level) == Some(&NEVER) || defined
+                    .borrow()
+                    .get(&level)
+                    .is_some_and(|faults| !(faulting && *faults))
         })
     }
 }
@@ -1308,7 +1313,7 @@ impl Reach {
             }
             Term::QuotElim { method, scrut, .. } => runs(scrut, 0) || runs(method, applied + 1),
             Term::Var(i) => {
-                (self.unknown_calls && applied > 0 && !scope.is_harmless(&self.defined, *i))
+                (self.unknown_calls && applied > 0 && !scope.is_harmless(&self.defined, !self.partial.is_empty(), *i))
                     || scope.needs(*i).is_some_and(|needed| applied >= needed)
             }
             Term::Const { .. } | Term::App(..) => {
@@ -1485,7 +1490,7 @@ impl Reach {
                     }
                 }
                 (self.unknown_calls
-                    && (matches!(head, Term::Var(i) if !scope.is_harmless(&self.defined, *i))
+                    && (matches!(head, Term::Var(i) if !scope.is_harmless(&self.defined, !self.partial.is_empty(), *i))
                         || (!self.hands_on.is_empty() && self.calls_given(env, scope, t))))
                     || mentions(f)
                     || mentions(a)
@@ -1522,7 +1527,7 @@ impl Reach {
     /// Whether evaluating `t` can call a function that `t` does not define, by what
     /// [`Self::hands_on`] says of the definitions.
     fn calls_given(&self, env: &GlobalEnv, scope: Place, t: &Term) -> bool {
-        let harmless = |i: usize| scope.is_harmless(&self.defined, i);
+        let harmless = |i: usize| scope.is_harmless(&self.defined, !self.partial.is_empty(), i);
         calls_given(env, &self.hands_on, &harmless, t, 0)
     }
 
@@ -1813,7 +1818,7 @@ impl Scope {
     fn keep(&mut self, env: &GlobalEnv, kept: &Kept) {
         self.bind(env, &kept.ty, &kept.written);
         if kept.function {
-            self.defined.borrow_mut().insert(self.len() - 1);
+            self.defined.borrow_mut().insert(self.len() - 1, kept.faults);
         }
     }
 
@@ -1896,6 +1901,8 @@ struct Kept {
     /// A function that becomes a definition ([`define_functions`]). It is never written
     /// back: nothing would reduce its call then.
     function: bool,
+    /// Whether a call of that function can fault.
+    faults: bool,
 }
 
 impl StrictHead<'_> {
@@ -2193,13 +2200,22 @@ impl StrictHead<'_> {
                 body = bound.unwrap_or(body);
             }
         }
+        let mut called = BTreeMap::new();
         for result in &results {
             let index = binders - 1 - result;
-            body = with_result_written(&body, index, &args[*result], binders);
+            let as_function = self.with_result_called(ctx, &body, index, &args[*result], binders);
+            body = if let Some((with_calls, ty)) = as_function {
+                called.insert(*result, ty);
+                with_calls
+            } else {
+                with_result_written(&body, index, &args[*result], binders)
+            };
         }
         ctx.truncate(depth);
         for (binder, domain) in domains.into_iter().enumerate().rev() {
-            body = if results.contains(&binder) {
+            body = if let Some(ty) = called.get(&binder) {
+                Term::lam(weaken(ty, binder as i64), body)
+            } else if results.contains(&binder) {
                 // Only types can still name it.
                 subst0(&body, &weaken(&args[binder], binder as i64))
             } else {
@@ -2207,8 +2223,68 @@ impl StrictHead<'_> {
             };
         }
         let given = args.into_iter().enumerate();
-        let given = given.filter(|(binder, _)| !results.contains(binder));
-        given.fold(body, |f, (_, a)| Term::app(f, a))
+        let given = given.filter(|(binder, _)| called.contains_key(binder) || !results.contains(binder));
+        given.fold(body, |f, (binder, a)| match called.get(&binder) {
+            Some(Term::Pi(unit, _)) => {
+                Term::app(f, Term::lam((**unit).clone(), weaken(&a, 1)))
+            }
+            _ => Term::app(f, a),
+        })
+    }
+
+    /// `body` with a call in place of each read of variable `index`, and the type of the
+    /// function that is called, if `result` would be written more than once and holds results
+    /// of its own. The function takes a unit and computes the result, so the result is
+    /// written once and still computed only by a run that reads it, at each read
+    /// ([`Self::defines`]). `body` stands under `binders` more binders than `result`.
+    fn with_result_called(
+        &self,
+        ctx: &Scope,
+        body: &Term,
+        index: usize,
+        result: &Term,
+        binders: usize,
+    ) -> Option<(Term, Term)> {
+        let families = self.work.choice?;
+        if !self.once
+            || !self.work.defines
+            || runtime_uses(body, index) < 2
+            || !self.has_results(ctx, result)
+        {
+            return None;
+        }
+        // The type has to hold outside the binders, and no type in the body may name the
+        // result: there it would be a function.
+        let ty = weaken(ctx.lookup(index)?, index as i64 + 1);
+        let unread = with_reads_replaced(body, index, &|_, _, _| Term::IntLit(0.into()));
+        if mentions_any(&ty, 0, binders) || mentions_any(&unread, index, 1) {
+            return None;
+        }
+        let unit = Term::constructor(families.mkunit, vec![]);
+        let with_calls = with_reads_replaced(body, index, &|_, path, at| {
+            with_projections(Term::app(Term::var(at), unit.clone()), path)
+        });
+        let answer = shift(&ty, 1 - binders as i64, 0);
+        Some((with_calls, Term::Pi(Box::new(result_parameter(families)), Box::new(answer))))
+    }
+
+    /// Whether `result` is a child's data and the child has children of its own.
+    fn has_results(&self, ctx: &Scope, result: &Term) -> bool {
+        if !self.is_childs_data(result) {
+            return false;
+        }
+        let Term::Elim { fam, scrut, .. } = result else {
+            return false;
+        };
+        let node = whnf_admitted(self.env, self.checked, ctx, scrut);
+        let Term::Constructor { id, .. } = application_head(&node) else {
+            return false;
+        };
+        let arm = self
+            .env
+            .constructor(*id)
+            .and_then(|(_, k)| results_of_arms(self.env, *fam).into_iter().nth(k));
+        arm.is_some_and(|arm| !arm.results.is_empty())
     }
 
     /// Whether `result`, of type `ty`, is one child's data: no evidence, which holds
@@ -2423,6 +2499,7 @@ impl StrictHead<'_> {
             only_once,
             for_arms: false,
             function: false,
+            faults: false,
         });
         kept.extend(more);
         (kept, head)
@@ -2549,6 +2626,7 @@ impl StrictHead<'_> {
                 only_once: true,
                 for_arms: false,
                 function: false,
+                faults: false,
             });
             return if choice.opened {
                 self.share_fields(ctx, kept, choice.value, &weaken(&ty, 1))
@@ -2569,6 +2647,7 @@ impl StrictHead<'_> {
             only_once: true,
             for_arms: false,
             function: false,
+            faults: false,
         });
         Term::var(0)
     }
@@ -2783,6 +2862,7 @@ impl StrictHead<'_> {
                             only_once: true,
                             for_arms: true,
                             function: false,
+                            faults: false,
                         });
                         a = Term::var(0);
                     }
@@ -3010,6 +3090,7 @@ impl StrictHead<'_> {
             only_once: false,
             for_arms: false,
             function: false,
+            faults: false,
         });
         Term::var(0)
     }
@@ -3592,6 +3673,16 @@ fn with_reads_replaced(
         // `runtime_uses` finds no use in any other form.
         t => t.clone(),
     }
+}
+
+/// The type of the parameter of a function that computes a recursive result. The ascription
+/// tells it from a function that a program makes, which is not defined if it can fault. The
+/// answer does not rest on that: a call of any defined function that can fault counts as one.
+fn result_parameter(families: ChoiceFamilies) -> Term {
+    Term::Ascript(
+        Box::new(Term::indformer(families.unit, vec![])),
+        Box::new(Term::Type(Level::zero())),
+    )
 }
 
 /// Whether a head normal form is stuck on variable 0.
@@ -4716,7 +4807,7 @@ fn normalize_components(
     }
     let (kept, is_bound) = match application_head(&h) {
         Term::Const { id, .. } => (work.kept.functions.get(id), false),
-        Term::Var(i) => (None, work.defined.borrow().contains(&(ctx.len() - 1 - i))),
+        Term::Var(i) => (None, work.defined.borrow().contains_key(&(ctx.len() - 1 - i))),
         _ => (None, false),
     };
     // A call that stays keeps its function whole: part of a call is not written out, and

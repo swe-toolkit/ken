@@ -16,7 +16,7 @@ use super::*;
 
 /// The functions of the bodies being normalized that are bound, by level. A call of one
 /// can neither fault nor call back into the definition being normalized.
-pub(super) type Defined = std::rc::Rc<RefCell<BTreeSet<usize>>>;
+pub(super) type Defined = std::rc::Rc<RefCell<BTreeMap<usize, bool>>>;
 
 /// The free variables of `t`, in types too.
 fn free_variables(t: &Term, bound: usize, found: &mut BTreeSet<usize>) {
@@ -96,7 +96,7 @@ impl StrictHead<'_> {
         }
         let read = captures(val);
         let is_plain = |i: &usize| {
-            work.defined.borrow().contains(&(ctx.len() - 1 - i))
+            work.defined.borrow().contains_key(&(ctx.len() - 1 - i))
                 || ctx.lookup(*i).is_some_and(|ty| {
                     !has_free_var(ty, 0) && plain(self.checked, &Context::new(), ty, &kept.absent)
                 })
@@ -105,7 +105,8 @@ impl StrictHead<'_> {
         named_constants(val, &mut named);
         if !read.iter().all(is_plain)
             || !named.is_disjoint(&work.calls.definitions)
-            || work.faults.call_reaches(self.env, ctx.len(), val, count)
+            || (work.faults.call_reaches(self.env, ctx.len(), val, count)
+                && !self.computes_result(val))
         {
             return false;
         }
@@ -129,6 +130,13 @@ impl StrictHead<'_> {
         })
     }
 
+    /// Whether `val` was made by [`Self::with_result_called`]. Only such a function is defined
+    /// although it can fault.
+    fn computes_result(&self, val: &Term) -> bool {
+        matches!((val, self.work.choice), (Term::Lam(parameter, _), Some(families))
+            if **parameter == result_parameter(families))
+    }
+
     /// Reduce `body` with its variable 0 bound to the function `val : ty`, which
     /// [`Self::defines`] accepts. `written` is `val` before it was reduced.
     pub(super) fn enter_function(
@@ -138,6 +146,8 @@ impl StrictHead<'_> {
         (written, val, ty): (Term, Term, Term),
         body: &Term,
     ) -> (Vec<Kept>, Term) {
+        let count = leading_lambdas(&val);
+        let faults = self.work.faults.call_reaches(self.env, ctx.len(), &val, count);
         let (at, before) = (ctx.len(), self.work.reduced_again.get());
         let function = Kept {
             ty,
@@ -146,6 +156,7 @@ impl StrictHead<'_> {
             only_once: true,
             for_arms: false,
             function: true,
+            faults,
         };
         ctx.keep(self.checked, &function);
         let (more, head) = self.head(ctx, body);
@@ -171,7 +182,7 @@ impl StrictHead<'_> {
         let Term::Var(i) = f else {
             return f;
         };
-        let is_defined = self.work.defined.borrow().contains(&(ctx.len() - 1 - i));
+        let is_defined = self.work.defined.borrow().contains_key(&(ctx.len() - 1 - i));
         match ctx.lookup(i) {
             Some(ty) if is_defined && leading_arrows(ty) > given => called_inside(domains(ty), f),
             _ => f,
