@@ -88,6 +88,25 @@ fn file_backed_mapping_executes_its_inner_result_consumer_on_both_engines() {
     ));
 }
 
+/// LANG-AUTHORITY-LEVELS-SAY-WHAT-THEY-ALLOW, AC-2. Promise class: normative compatibility
+/// vector. MEASURED: exit and effects of a program that declares the authority to read only and
+/// maps a file with the protection of the same name, in both engines. CLAIMED: the bare name is
+/// the authority and the qualified one the protection. THE GAP: one program; that the checker
+/// keeps the two apart is in `lang_strict_isolated_routes_inc2`.
+#[test]
+fn a_program_that_only_reads_maps_a_file_that_is_only_read() {
+    let source = SOURCE.replace("AFull", "APartial");
+    let (interpreted, native) = differential(&source).expect("read-only differential");
+    assert_eq!((interpreted.exit_status, native.exit_status), (60, 60));
+    assert_eq!(interpreted.effect_trace, native.effect_trace);
+    let requests = native.effect_trace.iter().filter_map(|event| match &event.request {
+        ken_runtime::CanonicalRequestV1::MappingAcquireFile { protection, .. } => Some(*protection),
+        _ => None,
+    });
+    let read_only = ken_host::MappingProtectionV1::ReadOnly;
+    assert_eq!(requests.collect::<Vec<_>>(), [read_only]);
+}
+
 #[test]
 fn inner_resource_bracket_ok_arm_is_not_skipped_or_reapplied() {
     let mutated = SOURCE.replace(

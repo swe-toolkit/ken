@@ -257,8 +257,8 @@ canonical_runtime_roles! {
     resource_open_metadata => "ResourceMetadata",
     resource_open_write_create => "ResourceWriteCreate",
     resource_open_write_existing => "ResourceWriteExisting",
-    mapping_read_only => "ReadOnly",
-    mapping_read_write => "ReadWrite",
+    mapping_read_only => "MappingProt.ReadOnly",
+    mapping_read_write => "MappingProt.ReadWrite",
     create_new => "CreateNew",
     create_or_truncate => "CreateOrTruncate",
     create_or_keep => "CreateOrKeep",
@@ -2159,6 +2159,18 @@ fn register_prelude_resource_seed(elab: &mut ElabEnv, type0: &Term) -> Result<Pr
     // reduces by ordinary delta/iota through its real body, and `read_bytes`
     // does too.
     //
+    // `MappingProt` stands before `Auth` and is scoped at once, as `ResourceKind` is. Both
+    // families have a leaf with the same name, and the bare one is that of `Auth`.
+    elab.elaborate_decl("data MappingProt = ReadOnly | ReadWrite")
+        .map_err(|e| ElabError::Internal(format!("prelude MappingProt failed: {e}")))?;
+    let mapping_prot_id = elab.globals["MappingProt"];
+    elab.module_state.scope_constructor_family(
+        &elab.env,
+        &mut elab.globals,
+        mapping_prot_id,
+        "MappingProt",
+    )?;
+
     // `Auth = ANone | APartial | AFull` — the authority-level lattice
     // (fs-read-file-lines-flip D2, operator-locked "type IS the manifest"
     // ruling). An ordinary checked inductive — data, not a proposition; the
@@ -2412,8 +2424,6 @@ fn register_prelude_buffer_views(elab: &mut ElabEnv) -> Result<PreludeBufferIds,
         "data MappingSource = Anonymous Int | FileBacked (Resource ResourceKind.FsHandle) Int",
     )
     .map_err(|e| ElabError::Internal(format!("prelude MappingSource failed: {e}")))?;
-    elab.elaborate_decl("data MappingProt = ReadOnly | ReadWrite")
-        .map_err(|e| ElabError::Internal(format!("prelude MappingProt failed: {e}")))?;
     elab.elaborate_decl("data MappingExtent = MkMappingExtent Int")
         .map_err(|e| ElabError::Internal(format!("prelude MappingExtent failed: {e}")))?;
     elab.elaborate_decl("data MappingWindow = MkMappingWindow Int Int")
@@ -4531,7 +4541,6 @@ pub fn register_prelude(elab: &mut ElabEnv) -> Result<PreludeEnv, ElabError> {
         "Nonblocking",
         "WriteProgress",
         "ResourceOpenMode",
-        "MappingProt",
         "ChildExit",
     ] {
         let parent_id = elab.globals[name];

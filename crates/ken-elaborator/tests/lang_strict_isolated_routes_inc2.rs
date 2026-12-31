@@ -208,7 +208,7 @@ fn scoped_family_and_state_bindings_are_checked_and_non_generic() {
         ("ReadProgress", "ReadEof"),
         ("WriteProgress", "Wrote"),
         ("ResourceOpenMode", "ResourceRead"),
-        ("MappingProt", "ReadOnly"),
+        ("MappingProt", "ReadWrite"),
         ("ChildExit", "Exited"),
     ] {
         let parent = env.globals[family];
@@ -218,4 +218,8 @@ fn scoped_family_and_state_bindings_are_checked_and_non_generic() {
         strict(&format!("const {leaf} : Nat = Zero\n"))
             .unwrap_or_else(|err| panic!("unrelated local {leaf} refused: {err:?}"));
     }
+    // The bare name is the authority level, another constructor of another family.
+    let level = env.globals["APartial"];
+    assert_eq!(env.env.constructor(level).unwrap().0.id, env.globals["Auth"]);
+    assert_ne!(level, env.globals["MappingProt.ReadOnly"]);
 }
