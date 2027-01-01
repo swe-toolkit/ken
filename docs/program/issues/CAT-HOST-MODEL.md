@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: [SPEC-HOST-MODEL, LANG-HOST-ANSWERS-DESCRIBED]
-blocks: [APP-COREUTILS-CAT-IS-PROVED, CAT-SYSTEM-IO-OPERAND-SOURCE]
+blocks: [APP-COREUTILS-CAT-IS-PROVED, CAT-SYSTEM-IO-OPERAND-SOURCE, CAT-HOST-MODEL-OPENING-THAT-CHANGES-A-FILE]
 github: null
 origin: "Operator 2026-12-31: \"yes, schedule the host model and cat proofs, and include proofs in the coreutils program in addition to breadth and GNU equivalence.\" Steward-framed the same day. L3."
 ---

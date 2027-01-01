@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-OUTER-RESULT-INSIDE-A-MATCH-WITH-ITS-OWN, LANG-NATIVE-FOLD-THAT-ANSWERS-DATA-GROWS-THE-BUILD]
-blocks: []
+blocks: [LANG-NATIVE-FOLD-THAT-STAYS-IS-WALKED-TWICE]
 github: null
 origin: "Adversary 2027-01-01, evt_950stwvsf1rd (UNION-83): the repair of OUTER-RESULT holds only if every fold of the definition can become a function. Steward-framed the same day. L1."
 ---
