@@ -324,7 +324,10 @@ fn parsing_numeric_loader_visible_inventory_is_exact() {
     let expected = names(&[
         "all_decimal",
         "char_to_digit",
+        "decimal_text",
         "is_decimal",
+        "is_signed_decimal",
+        "minus_sign",
         "negate_parsed",
         "numeric_argument_origin",
         "numeric_decimal_base",
@@ -349,6 +352,10 @@ fn parsing_numeric_loader_visible_inventory_is_exact() {
         "parse_nat_chars::nonempty",
         "render_decimal",
         "render_decimal_digits",
+        "signed_decimal",
+        "signed_decimal::below_zero",
+        "signed_decimal::from_zero_up",
+        "signed_decimal::only_digits_and_a_sign",
     ]);
     assert_eq!(
         catalog_publication::published_module_surfaces(&*NUMERIC_SOURCE, NUMERIC, "parsing_numeric"),
