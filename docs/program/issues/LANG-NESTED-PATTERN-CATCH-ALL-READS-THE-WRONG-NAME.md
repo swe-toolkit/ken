@@ -1,7 +1,7 @@
 ---
 id: LANG-NESTED-PATTERN-CATCH-ALL-READS-THE-WRONG-NAME
 title: "After a nested pattern, the arm for everything else reads another variable than the one that is written. The program is accepted and answers wrongly"
-status: ready
+status: active
 owner: foundation
 size: S
 tier: T1
@@ -52,6 +52,16 @@ fn pick (s0 : String) (s1 : String) (s2 : String) (a : Option Nat) : String =
 - **`w/letv` shows that the name need not be the arm's own:** `v` there is an
   ordinary `let` in front of the match, and the message is untrue.
 
+- **One cause, and it is wider** (`evt_52c7ynpqqwxyj`): a column that is split gives a
+  slot to every `_`, also to one that the source did not write. Three more places
+  count wrongly: literals (`Some (W1 5)` beside `Some _`), pairs and records, and
+  names inside an or-pattern. Two of them answer wrongly without an error.
+- **Beside it:** the type of an `as` name in a nested pair or record column is taken
+  one binder too near, so a correct program is refused with K0004.
+- **The ruling** (Architect `evt_4nncbva3x4vf6`) has the rule, a second half with
+  or-patterns (`k_hid1` to `k_hid4`), a third cause (E0038, `j_m2`), the rows, the
+  generator for AC-3 and the exact search for AC-5.
+
 If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Acceptance
@@ -69,6 +79,8 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   answer equals the one of the same match written flat.
 - **AC-4.** This theorem is refused before and proved after:
   `Equal String (pick s0 s1 s2 (Some Nat (Suc (Suc Zero)))) s1`.
+- **AC-4b.** The three further places and the `as` name have rows, and the generated
+  test of AC-3 covers literals, pairs, records and or-patterns.
 - **AC-5.** The 129 pairs are searched again with the repaired compiler: each
   file that holds one still checks, and the handoff names each program whose
   answer changed.

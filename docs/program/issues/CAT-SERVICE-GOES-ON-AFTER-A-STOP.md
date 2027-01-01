@@ -1,7 +1,7 @@
 ---
 id: CAT-SERVICE-GOES-ON-AFTER-A-STOP
 title: "A service that is stopped and continued, as with Ctrl-Z and fg, ends. The catalog's service loop and three example programs take an interrupted wait for a lost one"
-status: active
+status: merged
 owner: foundation
 size: S
 tier: T2

@@ -1,8 +1,8 @@
 ---
 id: CAT-PROCESS-REPORT-FOR-EVERY-TOOL
 title: "The package for messages, lost output and the exit code fits every tool: its own failure code, output that is lost in pieces, and one text for an error"
-status: ready
-owner: foundation
+status: active
+owner: ergo
 size: M
 tier: T1
 gate: architect

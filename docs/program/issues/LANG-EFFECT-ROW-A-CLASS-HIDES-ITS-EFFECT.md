@@ -68,6 +68,9 @@ a transition sentinel.
 - **AC-3.** Every catalog module and example that checks today still checks. If one
   is refused rightly, that is a hard stop, with its name.
 - **AC-4.** Each program answers the same from saved modules as from source.
+- **AC-5.** A `let` does not lose an action that a class field performs. Each form in
+  the table of `evt_3hf8qwhws6y4q` prints both lines under `ken run`, or is refused
+  with a text that fits. Some forms lose the action on main today, without an error.
 - **Mutations,** each red on a named row: a class carries no row; a read by position
   does not look at the field. CI is green.
 
