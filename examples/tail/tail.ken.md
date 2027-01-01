@@ -140,6 +140,8 @@ import Data.Numeric.Binary (BinNat, BinOf, BinZero, PosOne, bin_add, bin_leq, na
 
 import Data.Numeric.Nat.Arithmetic (add)
 
+import Data.Numeric.Nat.Order (leq_nat_add_mono)
+
 import Core.Logic.Conjunction (And)
 
 import Data.Binary.BytesJoin (bytes_join)
@@ -2014,7 +2016,8 @@ of the piece can be wanted, whatever comes later. How many are enough is found
 by counting as the scan counts, while the first pieces arrive.
 
 ```ken
--- A piece, and how many octets in it end an item.
+-- A piece, and a number of octets in it that end an item. There are at least so many: a
+-- piece that was not counted has 0.
 data Piece = MkPiece Bytes BinNat
 
 -- How many ends are enough. Until that is known: what a scan would still want after as many
@@ -2026,14 +2029,25 @@ data Held = MkHeld (List Piece) Tally
 
 fn nothing_held (count : Int) : Held = MkHeld (Nil Piece) (Counting (ItemsLeft count) BinZero)
 
-fn hold_one (item : Item) (drops : Bool) (piece : Bytes) (held : Held) : Held =
+fn hold_one (item : Item) (counts : Bool) (drops : Bool) (piece : Bytes) (held : Held) : Held =
   match held {
     MkHeld pieces tally ↦
-      let
-        text : List UInt8 = bytes_to_list piece;
-        all : List Piece = Cons Piece (MkPiece piece (ends_counted item text)) pieces
-      in
-        held_with drops all (tallied item text tally)
+      held_with
+        drops
+        (Cons Piece (piece_held item counts piece) pieces)
+        (tally_piece item piece tally)
+  }
+
+fn piece_held (item : Item) (counts : Bool) (piece : Bytes) : Piece =
+  match counts {
+    False ↦ MkPiece piece BinZero;
+    True ↦ MkPiece piece (ends_counted item (bytes_to_list piece))
+  }
+
+fn tally_piece (item : Item) (piece : Bytes) (tally : Tally) : Tally =
+  match tally {
+    Enough _ ↦ tally;
+    Counting _ _ ↦ tallied item (bytes_to_list piece) tally
   }
 
 fn held_with (drops : Bool) (pieces : List Piece) (tally : Tally) : Held =
@@ -2122,17 +2136,18 @@ fn texts (pieces : List Piece) : List Bytes =
 ```
 
 `held` is what the tool keeps after some pieces have arrived, the newest first. Each
-comes with whether the tool drops older pieces then.
+comes with whether the tool counts it, and whether it drops older pieces then.
 
 ```ken
-data Arrival = MkArrival Bytes Bool
+data Arrival = MkArrival Bytes Bool Bool
 
 fn held (item : Item) (count : Int) (arrivals : List Arrival) : Held =
   match arrivals {
     Nil ↦ nothing_held count;
     Cons arrival earlier ↦
       match arrival {
-        MkArrival piece drops ↦ hold_one item drops piece (held item count earlier)
+        MkArrival piece counts drops ↦
+          hold_one item counts drops piece (held item count earlier)
       }
   }
 
@@ -2146,7 +2161,7 @@ fn arrived (arrivals : List Arrival) : List UInt8 =
     Nil ↦ Nil UInt8;
     Cons arrival earlier ↦
       match arrival {
-        MkArrival piece _ ↦ list_append UInt8 (arrived earlier) (bytes_to_list piece)
+        MkArrival piece _ _ ↦ list_append UInt8 (arrived earlier) (bytes_to_list piece)
       }
   }
 
@@ -2231,7 +2246,7 @@ fn CountsRight (item : Item) (pieces : List Piece) : Prop =
       match first {
         MkPiece piece ends ↦
           And
-            (Equal Nat (nat_of_bin ends) (ends_in item (bytes_to_list piece)))
+            (Equal Bool (leq_nat (nat_of_bin ends) (ends_in item (bytes_to_list piece))) True)
             (CountsRight item older)
       }
   }
@@ -2279,10 +2294,11 @@ theorem held_is_enough
     Nil ↦ ((Proved, Refl), λ_.Refl);
     Cons arrival earlier ↦
       match arrival {
-        MkArrival piece drops ↦
+        MkArrival piece counts drops ↦
           one_more_is_enough
             item
             count
+            counts
             drops
             piece
             (arrived earlier)
@@ -2294,6 +2310,7 @@ theorem held_is_enough
 theorem one_more_is_enough
       (item : Item)
       (count : Int)
+      (counts : Bool)
       (drops : Bool)
       (piece : Bytes)
       (before : List UInt8)
@@ -2301,7 +2318,7 @@ theorem one_more_is_enough
     : HeldIsEnough item count before held
       → HeldIsEnough item count
         (list_append UInt8 before (bytes_to_list piece))
-        (hold_one item drops piece held) =
+        (hold_one item counts drops piece held) =
   match held {
     MkHeld pieces tally ↦
       λenough.
@@ -2309,18 +2326,70 @@ theorem one_more_is_enough
           item
           count
           drops
-          (Cons Piece (MkPiece piece (ends_counted item (bytes_to_list piece))) pieces)
+          (Cons Piece (piece_held item counts piece) pieces)
           (list_append UInt8 before (bytes_to_list piece))
-          (tallied item (bytes_to_list piece) tally)
-          (counted_right item (bytes_to_list piece), enough.1.1)
-          (tally_stays_right item count (bytes_to_list piece) tally (enough.1.2))
-          (piece_joins
+          (tally_piece item piece tally)
+          (piece_counted_right item counts piece pieces (enough.1.1))
+          (piece_tallied_right item count piece tally (enough.1.2))
+          (piece_still_joins
             item
             count
-            (in_order (texts pieces))
-            before
-            (bytes_to_list piece)
-            (enough.2))
+            counts
+            piece
+            pieces
+            (list_append UInt8 before (bytes_to_list piece))
+            (piece_joins
+              item
+              count
+              (in_order (texts pieces))
+              before
+              (bytes_to_list piece)
+              (enough.2)))
+  }
+
+theorem piece_still_joins
+      (item : Item)
+      (count : Int)
+      (counts : Bool)
+      (piece : Bytes)
+      (pieces : List Piece)
+      (all : List UInt8)
+    : SameLastItems item count
+        (list_append UInt8 (in_order (texts pieces)) (bytes_to_list piece))
+        all
+      → SameLastItems item count
+        (in_order (texts (Cons Piece (piece_held item counts piece) pieces)))
+        all =
+  match counts {
+    True ↦ λsame. same;
+    False ↦ λsame. same
+  }
+
+theorem piece_counted_right
+      (item : Item) (counts : Bool) (piece : Bytes) (pieces : List Piece)
+    : CountsRight item pieces
+      → CountsRight item (Cons Piece (piece_held item counts piece) pieces) =
+  match counts {
+    False ↦ λothers. (Proved, others);
+    True ↦
+      λothers.
+        (J
+          (λends _.Equal Bool (leq_nat ends (ends_in item (bytes_to_list piece))) True)
+          ((proof refl for leq_nat) (ends_in item (bytes_to_list piece)))
+          (sym
+            Nat
+            (nat_of_bin (ends_counted item (bytes_to_list piece)))
+            (ends_in item (bytes_to_list piece))
+            (counted_right item (bytes_to_list piece))),
+          others)
+  }
+
+theorem piece_tallied_right
+      (item : Item) (count : Int) (piece : Bytes) (tally : Tally)
+    : TallyRight count tally → TallyRight count (tally_piece item piece tally) =
+  match tally {
+    Enough _ ↦ λright. right;
+    Counting left seen ↦ tally_stays_right item count (bytes_to_list piece) (Counting left seen)
   }
 
 theorem dropping_is_safe
@@ -2455,7 +2524,7 @@ theorem onward_counts_right
       (piece : Bytes)
       (ends : BinNat)
       (older : List Piece)
-      (right : Equal Nat (nat_of_bin ends) (ends_in item (bytes_to_list piece)))
+      (right : Equal Bool (leq_nat (nat_of_bin ends) (ends_in item (bytes_to_list piece))) True)
       (others : CountsRight item (newest_with enough seen older))
       (found : Bool)
     : CountsRight item (newest_onward enough seen (MkPiece piece ends) older found) =
@@ -2728,68 +2797,38 @@ theorem seen_with_piece
       (piece : Bytes)
       (ends : BinNat)
       (later : List UInt8)
-      (right : Equal Nat (nat_of_bin ends) (ends_in item (bytes_to_list piece)))
+      (right : Equal Bool (leq_nat (nat_of_bin ends) (ends_in item (bytes_to_list piece))) True)
       (held : Equal Bool (leq_nat (nat_of_bin seen) (ends_in item later)) True)
     : Equal Bool
         (leq_nat
           (nat_of_bin (bin_add seen ends))
           (ends_in item (list_append UInt8 (bytes_to_list piece) later)))
         True =
-  trans
-    Bool
-    (leq_nat
-      (nat_of_bin (bin_add seen ends))
-      (ends_in item (list_append UInt8 (bytes_to_list piece) later)))
-    (leq_nat
-      (add (nat_of_bin seen) (ends_in item (bytes_to_list piece)))
-      (add (ends_in item later) (ends_in item (bytes_to_list piece))))
-    True
-    (trans
-      Bool
-      (leq_nat
-        (nat_of_bin (bin_add seen ends))
-        (ends_in item (list_append UInt8 (bytes_to_list piece) later)))
-      (leq_nat
-        (add (nat_of_bin seen) (ends_in item (bytes_to_list piece)))
-        (ends_in item (list_append UInt8 (bytes_to_list piece) later)))
-      (leq_nat
-        (add (nat_of_bin seen) (ends_in item (bytes_to_list piece)))
-        (add (ends_in item later) (ends_in item (bytes_to_list piece))))
-      (cong
-        Nat
+  J
+    (λsum _.
+      Equal
         Bool
-        (nat_of_bin (bin_add seen ends))
-        (add (nat_of_bin seen) (ends_in item (bytes_to_list piece)))
-        (λgiven. leq_nat given (ends_in item (list_append UInt8 (bytes_to_list piece) later)))
-        (trans
-          Nat
-          (nat_of_bin (bin_add seen ends))
-          (add (nat_of_bin seen) (nat_of_bin ends))
-          (add (nat_of_bin seen) (ends_in item (bytes_to_list piece)))
-          ((proof value for bin_add) seen ends)
-          (cong
-            Nat
-            Nat
-            (nat_of_bin ends)
-            (ends_in item (bytes_to_list piece))
-            (add (nat_of_bin seen))
-            right)))
-      (cong
+        (leq_nat sum (ends_in item (list_append UInt8 (bytes_to_list piece) later)))
+        True)
+    (J
+      (λall _. Equal Bool (leq_nat (add (nat_of_bin seen) (nat_of_bin ends)) all) True)
+      (leq_nat_add_mono
+        (nat_of_bin seen)
+        (ends_in item later)
+        (nat_of_bin ends)
+        (ends_in item (bytes_to_list piece))
+        held
+        right)
+      (sym
         Nat
-        Bool
         (ends_in item (list_append UInt8 (bytes_to_list piece) later))
         (add (ends_in item later) (ends_in item (bytes_to_list piece)))
-        (leq_nat (add (nat_of_bin seen) (ends_in item (bytes_to_list piece))))
         (ends_of_both item (bytes_to_list piece) later)))
-    (both_with (ends_in item (bytes_to_list piece)) (nat_of_bin seen) (ends_in item later) held)
-
-theorem both_with
-      (more : Nat) (a : Nat) (b : Nat) (held : Equal Bool (leq_nat a b) True)
-    : Equal Bool (leq_nat (add a more) (add b more)) True =
-  match more {
-    Zero ↦ held;
-    Suc fewer ↦ both_with fewer a b held
-  }
+    (sym
+      Nat
+      (nat_of_bin (bin_add seen ends))
+      (add (nat_of_bin seen) (nat_of_bin ends))
+      ((proof value for bin_add) seen ends))
 
 theorem ends_of_both
       (item : Item) (a : List UInt8) (b : List UInt8)
@@ -3801,12 +3840,12 @@ There are three ways to the text that is wanted:
   items of standard input and of a pipe are skipped as they are read. The tool
   holds one chunk.
 - **Hold.** The last items of standard input or of a pipe, or of a file of at
-  most 4096 octets. The tool keeps the pieces as they were read, and counts once
-  in each how many items end there. When at least 4 pieces have come since it
-  last did, and at least a 64th of those that it then kept, it drops all older
-  ones in which no wanted item can lie. So it holds little more than what may
-  still be written, and scans an octet twice: for the count, and in the end for
-  the start of the first item.
+  most 4096 octets. The tool keeps the pieces as they were read, with the number of
+  items that end in each. When at least 4 pieces have come since it last did, and at
+  least a 64th of those that it then kept, it drops all older ones in which no wanted
+  item can lie. So it holds little more than what may still be written. If one piece
+  had all that was wanted, the next 15 are not counted, and dropped with the 16th. So
+  the end of a long pipe is found without a look at most of it.
 - **Look back.** The last lines of a larger file. Blocks of 4096 octets are read
   from the end until `take_back` finds the start. That part of its block is
   written, and the file is copied from the end of the block on. So the tool
@@ -4078,9 +4117,9 @@ proc copy_piece
       }
   }
 
--- What is held, how many pieces came since older ones were dropped, at how many to drop
--- again, and the offset of the next read.
-data Holding = MkHolding Held Int Int Int
+-- What is held, whether each piece is counted, how many came since older ones were dropped,
+-- at how many to drop again, and the offset of the next read.
+data Holding = MkHolding Held Bool Int Int Int
 
 proc hold
       (item : Item) (count : Int) (source : Source) (output : Output)
@@ -4096,10 +4135,10 @@ proc hold
       Halt
       (λholding. source (held_to holding))
       (hold_piece item)
-      (MkHolding (nothing_held count) 0 fewest_new 0))
+      (MkHolding (nothing_held count) True 0 fewest_new 0))
     (λfed.
       match fed {
-        FedToEnd (MkHolding held _ _ offset) ↦
+        FedToEnd (MkHolding held _ _ _ offset) ↦
           host_bind
             ReadOnly
             (List Bytes)
@@ -4113,16 +4152,18 @@ proc hold
 
 fn held_to (holding : Holding) : Int =
   match holding {
-    MkHolding _ _ _ offset ↦ offset
+    MkHolding _ _ _ _ offset ↦ offset
   }
 
 const fewest_new : Int = 4
+
+const most_uncounted : Int = 16
 
 fn hold_piece
       (item : Item) (holding : Holding) (piece : Bytes)
     : HostIO ReadOnly (Turn Holding Halt) =
   match holding {
-    MkHolding held new limit offset ↦
+    MkHolding held counts new limit offset ↦
       let
         drops : Bool = leq_int limit (add_int new 1);
         end : Int = add_int offset (bytes_length piece)
@@ -4133,13 +4174,28 @@ fn hold_piece
           (Again
             Holding
             Halt
-            (holding_on drops (hold_one item drops piece held) (add_int new 1) limit end))
+            (holding_on
+              drops
+              counts
+              (hold_one item (bool_or counts drops) drops piece held)
+              (add_int new 1)
+              limit
+              end))
   }
 
-fn holding_on (dropped : Bool) (held : Held) (new : Int) (limit : Int) (end : Int) : Holding =
+fn holding_on
+      (dropped : Bool) (counts : Bool) (held : Held) (new : Int) (limit : Int) (end : Int)
+    : Holding =
   match dropped {
-    False ↦ MkHolding held new limit end;
-    True ↦ MkHolding held 0 (next_limit (how_many 0 (held_texts held))) end
+    False ↦ MkHolding held counts new limit end;
+    True ↦ holding_after held (how_many 0 (held_texts held)) end
+  }
+
+-- If one piece has all that is wanted, the pieces that come next are likely to go uncounted.
+fn holding_after (held : Held) (pieces : Int) (end : Int) : Holding =
+  match leq_int pieces 1 {
+    True ↦ MkHolding held False 0 most_uncounted end;
+    False ↦ MkHolding held True 0 (next_limit pieces) end
   }
 
 -- So many pieces may come before older ones are dropped again.
@@ -6056,9 +6112,12 @@ program. Every output equalled GNU's.
 | `-c 100000` | file, 256 KiB | 17 s | 89 MiB |
 | `-n +2` | file, 64 KiB | 16 s | 90 MiB |
 | `-n +2` | file, 256 KiB | 20 s | 89 MiB |
-| `-n 10` | pipe, 1 MiB | 26 s | 89 MiB |
-| `-n 99999999999` | pipe, 256 KiB | 134 s | 91 MiB |
-| `-c 100000` | pipe, 256 KiB | 79 s | 90 MiB |
+| `-n 10` | pipe, 1 MiB | 13 s | 103 MiB |
+| `-n 99999999999` | pipe, 256 KiB | 53 s | 103 MiB |
+| `-c 100000` | pipe, 256 KiB | 48 s | 103 MiB |
+
+The three runs from a pipe are newer than the others, and took the modules of the
+catalog from a folder of checked ones.
 
 A block that is scanned costs about 0.8 s, which is the interpreter's cost for a
 list cell and a few calls for each octet. `-n N` of a file scans the blocks that
@@ -6109,3 +6168,10 @@ The memory does not grow with the looks, but for a few levels of the loop.
   `-c` with and without `+`, `-5`, `-q`, `-v`, `-z`, several FILEs, standard input, a
   missing FILE, a directory and an N that is no number. With `-f` it writes what is
   added to a file. The rows of this tool's test run it under `ken run` only.
+- **The native program keeps a limited end of standard input.** What it keeps must
+  fit the resource profile that `ken native-build` was given. With 1 MiB of octets in
+  the persistent region it keeps about 1,030,000 octets: of `seq 200000` it writes the
+  last 155,000 lines and not the last 156,000. Then it prints `ken native trap:
+  capacity exhausted` with the resource and its limit, writes none of the lines and
+  ends by SIGABRT. It reads a FILE from its place, and the interpreter has no such
+  limit.
