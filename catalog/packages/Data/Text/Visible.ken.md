@@ -63,9 +63,19 @@ give the reason.
 
 ```ken
 import Core.Classes.LawfulClasses
-  (IsTrue, Ord_instance_Int, and_true, bool_and, bool_false_of_not_true, bool_not, bool_or)
+  (IsTrue,
+    Ord_instance_Int,
+    and_true,
+    bool_and,
+    bool_false_of_not_true,
+    bool_not,
+    bool_or,
+    or_left,
+    or_right)
 
 import Core.Logic.Transport (cong, sym, trans)
+
+import Data.Binary.EveryOctet (all_octets, holds_for_an_octet, is_octet)
 
 import Data.Collections.Derived (concat_map, list_append)
 
@@ -1187,23 +1197,259 @@ pub theorem visible_unpaired
   visible_unpaired_case m x rest cr_mode unpaired (visible_code x visible_cr_code) Refl
 ```
 
+`visible_line_feed` says that nothing is held back after a line feed, in any
+mode and from any state. So a client may render a text line by line.
+`visible_all_off` says that the mode without any switch changes nothing.
+
+```ken
+pub fn visible_kept (step : VisibleStep) : VisibleState =
+  match step {
+    MkVisibleStep _ state ↦ state
+  }
+
+pub theorem visible_line_feed
+      (m : VisibleMode)
+      (s : VisibleState)
+      (b : UInt8)
+      (lf : IsTrue (visible_code b visible_lf_code))
+    : Equal VisibleState
+        (visible_kept (visible_step m s (Cons UInt8 b (Nil UInt8))))
+        visible_start =
+  match s {
+    MkVisibleState held ↦
+      match held {
+        True ↦
+          cong
+            Bool
+            VisibleState
+            (visible_code b visible_lf_code)
+            True
+            (λnewline.
+              visible_kept (visible_glue m (visible_feed_held m b newline) (Nil UInt8)))
+            lf;
+        False ↦
+          cong
+            Bool
+            VisibleState
+            (bool_and (visible_cr_mode m) (visible_code b visible_cr_code))
+            False
+            (λhold. visible_kept (visible_glue m (visible_feed_clear m b hold) (Nil UInt8)))
+            (visible_and_false
+              (visible_cr_mode m)
+              (visible_code b visible_cr_code)
+              (visible_code_miss b visible_lf_code visible_cr_code lf visible_lf_not_cr))
+      }
+  }
+
+theorem visible_lf_not_cr : Equal Bool (eq_int visible_lf_code visible_cr_code) False = Proved
+
+pub const visible_off : VisibleMode = MkVisibleMode False False False
+
+pub theorem visible_all_off
+      (xs : List UInt8)
+    : Equal (List UInt8) (visible_list visible_off xs) xs =
+  trans
+    (List UInt8)
+    (visible_list visible_off xs)
+    (concat_map UInt8 UInt8 (visible_byte visible_off) xs)
+    xs
+    (visible_pointwise visible_off xs Proved)
+    (visible_each_off xs)
+
+theorem visible_each_off
+      (xs : List UInt8)
+    : Equal (List UInt8) (concat_map UInt8 UInt8 (visible_byte visible_off) xs) xs =
+  match xs {
+    Nil ↦ Proved;
+    Cons x rest ↦
+      trans
+        (List UInt8)
+        (list_append
+          UInt8
+          (visible_byte visible_off x)
+          (concat_map UInt8 UInt8 (visible_byte visible_off) rest))
+        (Cons UInt8 x (concat_map UInt8 UInt8 (visible_byte visible_off) rest))
+        (Cons UInt8 x rest)
+        (cong
+          (List UInt8)
+          (List UInt8)
+          (visible_byte visible_off x)
+          (Cons UInt8 x (Nil UInt8))
+          (λw. list_append UInt8 w (concat_map UInt8 UInt8 (visible_byte visible_off) rest))
+          (visible_off_byte
+            x
+            (visible_code x visible_ht_code)
+            (visible_code x visible_lf_code)))
+        (cong
+          (List UInt8)
+          (List UInt8)
+          (concat_map UInt8 UInt8 (visible_byte visible_off) rest)
+          rest
+          (Cons UInt8 x)
+          (visible_each_off rest))
+  }
+
+theorem visible_off_byte
+      (b : UInt8) (tab : Bool) (newline : Bool)
+    : Equal
+        (List UInt8)
+        (visible_byte_case False False False b tab newline)
+        (Cons UInt8 b (Nil UInt8)) =
+  match tab {
+    True ↦ Refl;
+    False ↦
+      match newline {
+        True ↦ Refl;
+        False ↦ Refl
+      }
+  }
+```
+
+`visible_under_v` says what `-v` is for. Every octet that it prints can be seen,
+from the space to the tilde, or is a line feed, or a tab if `-T` is off. The
+kernel does not know by itself that an unknown octet has a number from 0 to 255.
+So the law asks for it. Every octet that a file can hold has such a number.
+
+```ken
+pub fn is_visible (tab : Bool) (x : UInt8) : Bool =
+  bool_or
+    (visible_ascii_printable x)
+    (bool_or
+      (visible_code x visible_lf_code)
+      (bool_and (bool_not tab) (visible_code x visible_ht_code)))
+
+pub theorem visible_under_v
+      (tab : Bool) (ends : Bool) (xs : List UInt8) (octets : IsTrue (all_octets is_octet xs))
+    : IsTrue (all_octets (is_visible tab) (visible_list (MkVisibleMode True tab ends) xs)) =
+  trans
+    Bool
+    (all_octets (is_visible tab) (visible_list (MkVisibleMode True tab ends) xs))
+    (all_octets
+      (is_visible tab)
+      (concat_map UInt8 UInt8 (visible_byte (MkVisibleMode True tab ends)) xs))
+    True
+    (cong
+      (List UInt8)
+      Bool
+      (visible_list (MkVisibleMode True tab ends) xs)
+      (concat_map UInt8 UInt8 (visible_byte (MkVisibleMode True tab ends)) xs)
+      (all_octets (is_visible tab))
+      (visible_pointwise (MkVisibleMode True tab ends) xs Proved))
+    (each_under_v tab ends xs octets)
+
+theorem each_under_v
+      (tab : Bool) (ends : Bool) (xs : List UInt8)
+    : IsTrue (all_octets is_octet xs)
+      → IsTrue
+        (all_octets
+          (is_visible tab)
+          (concat_map UInt8 UInt8 (visible_byte (MkVisibleMode True tab ends)) xs)) =
+  match xs {
+    Nil ↦ λ_. Proved;
+    Cons x rest ↦
+      λoctets.
+        (proof joined for all_octets)
+          (is_visible tab)
+          (visible_byte (MkVisibleMode True tab ends) x)
+          (concat_map UInt8 UInt8 (visible_byte (MkVisibleMode True tab ends)) rest)
+          (byte_under_v
+            tab
+            ends
+            x
+            (visible_code x visible_ht_code)
+            (visible_code x visible_lf_code)
+            Refl
+            Refl
+            (visible_and_left (is_octet x) (all_octets is_octet rest) octets))
+          (each_under_v
+            tab
+            ends
+            rest
+            (visible_and_right (is_octet x) (all_octets is_octet rest) octets))
+  }
+
+theorem byte_under_v
+      (tab : Bool) (ends : Bool) (x : UInt8) (ht : Bool) (lf : Bool)
+    : Equal Bool (visible_code x visible_ht_code) ht
+      → Equal Bool (visible_code x visible_lf_code) lf
+      → IsTrue (is_octet x)
+      → IsTrue (all_octets (is_visible tab) (visible_byte_case True tab ends x ht lf)) =
+  match ht {
+    True ↦ λis_ht _ known. tab_under_v tab x is_ht known;
+    False ↦
+      match lf {
+        True ↦ λ_ is_lf _. line_feed_under_v tab ends x is_lf;
+        False ↦ λ_ _ known. caret_under_v tab x known
+      }
+  }
+
+theorem tab_under_v
+      (tab : Bool) (x : UInt8)
+    : IsTrue (visible_code x visible_ht_code)
+      → IsTrue (is_octet x)
+      → IsTrue (all_octets (is_visible tab) (visible_tab_form tab x)) =
+  match tab {
+    True ↦ λ_ known. caret_under_v True x known;
+    False ↦
+      λis_ht _.
+        one_visible
+          False
+          x
+          (or_right
+            (visible_ascii_printable x)
+            (bool_or (visible_code x visible_lf_code) (visible_code x visible_ht_code))
+            (or_right (visible_code x visible_lf_code) (visible_code x visible_ht_code) is_ht))
+  }
+
+theorem one_visible
+      (tab : Bool) (x : UInt8) (shown : IsTrue (is_visible tab x))
+    : IsTrue (all_octets (is_visible tab) (Cons UInt8 x (Nil UInt8))) =
+  and_true (is_visible tab x) True shown Proved
+
+theorem line_feed_under_v
+      (tab : Bool) (ends : Bool) (x : UInt8) (is_lf : IsTrue (visible_code x visible_lf_code))
+    : IsTrue (all_octets (is_visible tab) (visible_newline_form ends x)) =
+  let shown =
+    one_visible
+      tab
+      x
+      (or_right
+        (visible_ascii_printable x)
+        (bool_or
+          (visible_code x visible_lf_code)
+          (bool_and (bool_not tab) (visible_code x visible_ht_code)))
+        (or_left
+          (visible_code x visible_lf_code)
+          (bool_and (bool_not tab) (visible_code x visible_ht_code))
+          is_lf))
+  in
+    match ends {
+      True ↦ shown;
+      False ↦ shown
+    }
+
+-- The kernel computes each of the 256 cases.
+theorem caret_under_v
+      (tab : Bool) (x : UInt8) (known : IsTrue (is_octet x))
+    : IsTrue (all_octets (is_visible tab) (caret_byte x)) =
+  holds_for_an_octet (λoctet. all_octets (is_visible tab) (caret_byte octet)) x Proved known
+```
+
 ## Design notes
 
-**Classify by Int code.** The kernel treats a `UInt8` value as opaque: it
-computes `leq_int` on two `Int` literals, and nothing else about a byte. Every
-byte test therefore compares `uint8_to_int b` with an `Int` code, either by a
-range test or through `visible_code`. A successful `visible_code` test gives
-an `Int` equality by `int_eq_sound`, and rewriting with it lets the literal
-range tests compute. Two distinct codes are separated by a `Bool` case on
-`eq_int`, whose `True` side gives an `Int` equality that the kernel computes
-to `Bottom`.
+**Classify by Int code.** The kernel computes with the code of a byte that is a
+literal. For an unknown byte it computes `leq_int` only once a literal stands in
+the place of its code. Every byte test therefore compares `uint8_to_int b` with
+an `Int` code, either by a range test or through `visible_code`. A successful
+`visible_code` test gives an `Int` equality by `int_eq_sound`, and rewriting
+with it lets the literal range tests compute. Two distinct codes are separated
+by a `Bool` case on `eq_int`, whose `True` side gives an `Int` equality that the
+kernel computes to `Bottom`.
 
-**Shared marks.** Each occurrence of a `UInt8` literal elaborates to its own
-opaque constant, so two occurrences of `(94 : UInt8)` are not equal to the
-kernel. The laws compare what the renderer emits with the forms in their
-statements, so `^`, `M` and `$` are written once each as a private constant.
-For the same reason a raw carriage return is `int_to_uint8_raw
-visible_cr_code`, a term that is the same wherever it is written.
+**Shared marks.** `^`, `M` and `$` are written once each as a private constant,
+and a raw carriage return is `int_to_uint8_raw visible_cr_code`. The laws
+compare what the renderer emits with the forms in their statements, and both
+name the same constant.
 
 **A non-recursive caret.** `caret_byte` splits once on the high test. Its
 high branch applies the shared low-range analysis, `caret_seven`, to the
@@ -1226,11 +1472,12 @@ Only the mode with `-E` on and `-v` off creates one, but a supplied held
 state is honoured in every mode, so `visible_step` is total over its inputs
 and `visible_chunked` holds from either state.
 
-**The printable bound is tested.** With `-v` on, every output byte is
-printable ASCII, a line feed, or a tab when `-T` is off. Proving that would
-need the codes of the mark literals and of the computed control suffix,
-which the kernel does not compute. The test file evaluates the bound over
-all 256 bytes in all eight modes instead.
+**The bound under `-v` asks for known octets.** `visible_under_v` covers all 256
+bytes as computations, by `holds_for_an_octet` of
+[`Data.Binary.EveryOctet`](../Binary/EveryOctet.ken.md). For an unknown byte it
+has to be given that the byte is one of them. The table is needed for
+`caret_byte` only, since `visible_pointwise` takes the list apart and
+`visible_byte_case` the modes.
 
 ## References
 
@@ -1244,4 +1491,4 @@ The package declares no postulate and adds nothing to the trusted base. Its
 proofs use three trusted declarations that are already there: the `Ord Int`
 axiom `ord_int_trans`, reached as the `trans` field of the imported
 `Ord Int` instance; `int_eq_sound`, from the `Int` equality certificate; and
-the conversion fact `uint8_int_retract`.
+the conversion fact `uint8_int_retract`. The consumer is `examples/cat`.

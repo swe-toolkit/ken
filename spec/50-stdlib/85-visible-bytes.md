@@ -268,6 +268,15 @@ pub theorem visible_empty (m : VisibleMode)
 pub theorem visible_chunked (m : VisibleMode) (s : VisibleState)
       (a : List UInt8) (b : List UInt8)
     : Equal VisibleStep (visible_step m s (list_append UInt8 a b)) (visible_join_steps m s a b)
+
+pub fn is_visible (tab : Bool) (x : UInt8) : Bool =
+  bool_or (visible_ascii_printable x)
+    (bool_or (visible_code x visible_lf_code)
+      (bool_and (bool_not tab) (visible_code x visible_ht_code)))
+
+pub theorem visible_under_v (tab : Bool) (ends : Bool) (xs : List UInt8)
+      (octets : IsTrue (all_octets is_octet xs))
+    : IsTrue (all_octets (is_visible tab) (visible_list (MkVisibleMode True tab ends) xs))
 ```
 
 8. `visible_pointwise` permits independent byte processing in modes
@@ -280,6 +289,10 @@ pub theorem visible_chunked (m : VisibleMode) (s : VisibleState)
 12. `visible_chunked` lets the client change chunk boundaries without
     changing emissions or the state presented to the next chunk. It
     applies to either initial state; it does not insert any finish.
+13. `visible_under_v` bounds the output with `-v` on: every byte is
+    printable ASCII, LF, or HT with `-T` off. Its premise says that each
+    input byte is among the 256, in the vocabulary of
+    `Data.Binary.EveryOctet`.
 
 The byte cases cover both special bytes and all remaining bytes in
 all eight modes, using their code premises. The caret cases cover
@@ -321,9 +334,8 @@ consequence of `high` available from the conversion layer.
 The catalog test must evaluate singleton input at all 256 byte values
 in all eight flag modes. For every evaluated result with `-v` on, check
 that each output byte is printable ASCII (`0x20`–`0x7e`), LF, or HT with
-`-T` off. The test also compares exact output bytes in all modes. The
-printable-output bound is tested, not a Completion law for arbitrary
-lists: the kernel does not compute the codes of the output byte literals
-or of the computed caret suffix. This contract requires no new
-primitive, kernel change or class, and adds no identity to
-`trusted_base()`.
+`-T` off. The test also compares exact output bytes in all modes. L13
+states the printable-output bound for any list whose octets are known to
+be among the 256. The conversion layer does not give that premise for an
+unknown octet. This contract requires no new primitive, kernel change or
+class, and adds no identity to `trusted_base()`.

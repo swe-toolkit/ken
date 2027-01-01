@@ -1,7 +1,7 @@
 //! Checked clients for `spec/50-stdlib/85-visible-bytes.md`, the caret,
 //! per-byte and stream rendering of `Data.Text.Visible`.
 //!
-//! This file holds the trust pin, the clients of the twelve §85 Completion
+//! This file holds the trust pin, the clients of the thirteen §85 Completion
 //! laws, an outside client of the pointwise corollary that imports Derived's
 //! `concat_map_append`, the conformance seed's rendering and CR-stream rows
 //! read from the seed, the seed's caret and step observations, the 256-byte
@@ -60,7 +60,7 @@ fn row_held (s : VisibleStep) : Bool =
 "#;
 
 /// The public operations and proved laws of §85 the package owns.
-const PUBLIC_DEFINITIONS: [&str; 19] = [
+const PUBLIC_DEFINITIONS: [&str; 21] = [
     "caret_byte",
     "visible_byte",
     "visible_start",
@@ -80,6 +80,8 @@ const PUBLIC_DEFINITIONS: [&str; 19] = [
     "visible_unpaired",
     "visible_empty",
     "visible_chunked",
+    "is_visible",
+    "visible_under_v",
 ];
 
 /// The public data types of §85.
@@ -156,6 +158,11 @@ theorem client_chunked
       (m : VisibleMode) (s : VisibleState) (a : List UInt8) (b : List UInt8)
     : Equal VisibleStep (visible_step m s (list_append UInt8 a b)) (visible_join_steps m s a b) =
   visible_chunked m s a b
+
+theorem client_under_v
+      (tab : Bool) (ends : Bool) (xs : List UInt8) (octets : IsTrue (all_octets is_octet xs))
+    : IsTrue (all_octets (is_visible tab) (visible_list (MkVisibleMode True tab ends) xs)) =
+  visible_under_v tab ends xs octets
 "#;
 
 fn root() -> PathBuf {
@@ -170,6 +177,7 @@ fn providers() -> ElabEnv {
         "Core.Classes.LawfulClasses",
         "Core.Logic.Transport",
         "Data.Collections.Derived",
+        "Data.Binary.EveryOctet",
     ] {
         env.elaborate_module_from_roots(&[root()], provider)
             .unwrap_or_else(|error| panic!("provider {provider} roots-loads: {error:?}"));
@@ -299,7 +307,7 @@ fn public_surface_imports_from_outside() {
 }
 
 /// Source: §85.3 and the frame's AC-1. Promise class: durable invariant.
-/// MEASURED: twelve clients whose types restate the §85.3 statements of the
+/// MEASURED: thirteen clients whose types restate the §85.3 statements of the
 /// proved laws over the package's vocabulary elaborate after the package
 /// source in one Strict unit, and each body cites the owned law Const.
 /// CLAIMED: each proved law is kernel-checked at its stated type and binder
@@ -324,6 +332,7 @@ fn laws_check_at_stated_types() {
         ("client_unpaired", "visible_unpaired"),
         ("client_empty", "visible_empty"),
         ("client_chunked", "visible_chunked"),
+        ("client_under_v", "visible_under_v"),
     ] {
         cites(&env, client, env.globals[law], law);
     }
