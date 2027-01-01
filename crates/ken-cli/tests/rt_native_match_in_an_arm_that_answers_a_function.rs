@@ -1,5 +1,6 @@
 //! LANG-NATIVE-MATCH-IN-AN-ARM-THAT-ANSWERS-A-FUNCTION: a match whose arm is another match
-//! builds natively also if both answer a function of a proof about what is matched on.
+//! builds natively also if both answer a function of a proof about what is matched on, and a
+//! value keeps its form when only proofs in it speak of another number.
 //!
 //! **Source.** `spec/40-runtime/42-evaluation.md` section 2; `spec/10-kernel/16-observational.md`
 //! section 8.2; Architect `evt_2qbkdzs3xfcy0`.
@@ -295,5 +296,129 @@ fn run (n : Nat) : Nat = go n n"
         );
         let end = interpreted(&folder.path().join("program.ken"), 1);
         assert_eq!(end, Some((String::new(), 50 + one)), "{name}");
+    }
+}
+
+/// A family `P` with this field `field`, whose value is taken out of a family with an index.
+/// The arm answers a `P` of the number in that value, and the match one of the number outside:
+/// a cast, which stays because the value comes through a loop.
+fn cast(own: &str, constructors: &str, value: &str, low: &str) -> String {
+    format!(
+        "{own}
+data P (p : Nat) : Type where {{ {constructors} }}
+data Is : Nat → Type where {{ MkIs : (k : Nat) → P k → Is k }}
+fn made (n : Nat) (v : Nat) : Is n = MkIs n ({value})
+fn taken (n : Nat) (i : Is n) : P n = match i {{ MkIs k p ↦ p }}
+fn low (n : Nat) (x : P n) : Nat = match x {{ {low} }}
+fn go (k : Nat) (n : Nat) (i : Is n) : Nat = match k {{ Zero ↦ low n (taken n i); Suc j ↦ go j n i }}
+fn run (n : Nat) : Nat = go n n (made n (Suc n))"
+    )
+}
+
+const DIV: &str =
+    "data Div (d : Nat) (n : Nat) : Type where { MkDiv : (q : Nat) → Equal Nat n n → Div d n }
+data Either_ (a : Omega) (c : Omega) : Type where { L : a → Either_ a c; R : c → Either_ a c }";
+
+/// Architect `evt_5q19ytbst185c`. A value is taken for one of another number, which only
+/// proofs in it name: in a family of its own, under a proposition that is a parameter, in
+/// the family itself, in a list of it, one family further in, and in what a parameter
+/// answers. What is read after the cast is what was stored.
+#[test]
+fn a_value_keeps_its_form_when_only_proofs_name_the_number() {
+    for (name, own, constructors, value, low, answers) in [
+        (
+            "a family",
+            DIV,
+            "MkP : Nat → Div Zero p → P p",
+            "MkP n v (MkDiv Zero n v (same n))",
+            "MkP v d ↦ match d { MkDiv q _ ↦ Suc q }",
+            [2, 3, 4],
+        ),
+        (
+            "a proposition",
+            DIV,
+            "MkP : Nat → Either_ (Equal Nat p p) (Equal Nat Zero Zero) → P p",
+            "MkP n v (L (Equal Nat n n) (Equal Nat Zero Zero) (same n))",
+            "MkP v e ↦ match e { L _ ↦ v; R _ ↦ Zero }",
+            [1, 2, 3],
+        ),
+        (
+            "itself",
+            "",
+            "End : Equal Nat p p → P p; MkP : Nat → P p → P p",
+            "MkP n v (MkP n (Suc v) (End n (same n)))",
+            "End _ ↦ Zero; MkP _ r ↦ match r { End _ ↦ Zero; MkP w _ ↦ w }",
+            [2, 3, 4],
+        ),
+        (
+            "a list of itself",
+            "",
+            "MkP : Nat → List (P p) → P p",
+            "MkP n v (Cons (P n) (MkP n (Suc v) (Nil (P n))) (Nil (P n)))",
+            "MkP v r ↦ match r { Nil ↦ v; Cons x _ ↦ match x { MkP w _ ↦ w } }",
+            [2, 3, 4],
+        ),
+        (
+            "what a parameter answers",
+            "fn Ek (n : Nat) : Prop = Equal Nat n n
+data Wf (f : Nat → Omega) (q : Nat) : Type where { MkWf : Nat → f q → Wf f q }",
+            "MkP : Nat → Wf Ek p → P p",
+            "MkP n v (MkWf Ek n (Suc v) (same n))",
+            "MkP v r ↦ match r { MkWf w _ ↦ w }",
+            [2, 3, 4],
+        ),
+    ] {
+        ends(name, &cast(own, constructors, value, low), &all(answers));
+    }
+}
+
+/// What is stored is a function of a number or of a truth value, as the number says: in a
+/// field, one family further in, behind the field that holds the family itself, and through
+/// a parameter that answers types.
+#[test]
+fn a_value_whose_form_differs_with_the_number_stays_refused() {
+    const SEL: &str = "fn Sel (n : Nat) : Type = match n { Zero ↦ Nat; Suc _ ↦ Bool }";
+    for (name, own, constructors, value, low) in [
+        (
+            "a field",
+            "",
+            "MkP : Nat → (Sel p → Nat) → P p",
+            "MkP n v (λx. Zero)",
+            "MkP v _ ↦ v",
+        ),
+        (
+            "further in",
+            "data B (p : Nat) : Type where { MkB : Nat → (Sel p → Nat) → B p }",
+            "MkP : Nat → B p → P p",
+            "MkP n v (MkB n v (λx. Zero))",
+            "MkP v _ ↦ v",
+        ),
+        (
+            "behind itself",
+            "",
+            "End : Equal Nat p p → P p; MkP : Nat → P p → (Sel p → Nat) → P p",
+            "MkP n v (End n (same n)) (λx. Zero)",
+            "End _ ↦ Zero; MkP v _ _ ↦ v",
+        ),
+        (
+            "through a parameter",
+            "fn G (n : Nat) : Type = Sel n → Nat
+data Ho (f : Nat → Type) (q : Nat) : Type where { MkHo : f q → Ho f q }",
+            "MkP : Nat → Ho G p → P p",
+            "MkP n v (MkHo G n (λx. Zero))",
+            "MkP v _ ↦ v",
+        ),
+    ] {
+        let functions = cast(&format!("{SEL}\n{own}"), constructors, value, low);
+        let Build { folder, output } = build(&functions);
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success()
+                && error.contains("error[E0075]")
+                && error.contains("uses unsupported body term cast"),
+            "{name}: {output:?}"
+        );
+        let end = interpreted(&folder.path().join("program.ken"), 1);
+        assert_eq!(end, Some((String::new(), 52)), "{name}");
     }
 }

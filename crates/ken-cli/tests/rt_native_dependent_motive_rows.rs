@@ -110,28 +110,13 @@ fn p3_erased_constructor_fields_match_ken_run() {
     assert_parity("p3", P3, LARGE_PROFILE, &[(&[], 24), (&["one"], 22)]);
 }
 
-// Transition sentinel for the current motive-admission boundary. A future
-// extension admitting Type-sorted parameter-dependent fields must replace
-// this refusal with a parity row. The pin is for this Wrap field, not for
-// rejection of every possible motive with a relevant dependency.
+/// `Hit` stores a `Wrap n`, and no constructor of `Wrap` stores a value whose form
+/// depends on `n`. So a `Tag` has the same form for every `n`. The program was
+/// refused before; `a_value_whose_form_differs_with_the_number_stays_refused` in
+/// `rt_native_match_in_an_arm_that_answers_a_function` holds the other side.
 #[test]
-fn p4_type_sorted_dependency_refuses_native_build() {
-    let scratch = scratch_with_catalog();
-    let output = native_build(scratch.path(), P4, SMALL_PROFILE);
-    let stderr = std::str::from_utf8(&output.stderr).expect("UTF-8 diagnostic");
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    assert!(
-        stderr.lines().any(|line| {
-            line.starts_with("error[E0075]:")
-                && line.contains("in lane unsupported_dependent_motive:")
-        }),
-        "{stderr}"
-    );
-    assert!(output.stdout.is_empty());
-    assert!(fs::read_dir(scratch.path().join("native"))
-        .unwrap()
-        .next()
-        .is_none());
+fn p4_type_sorted_dependency_matches_ken_run() {
+    assert_parity("p4", P4, SMALL_PROFILE, &[(&[], 27), (&["one"], 23)]);
 }
 
 /// The head of each program below. Its exit status is 10 and what `main` computes; `n` is

@@ -6167,46 +6167,6 @@ fn index_only_dependent_motive_body(
     Ok(true)
 }
 
-/// Whether every constructor field of `family` whose checked type mentions the parameter at
-/// `position` is Ω-sorted. Those fields are erased, so what is stored does not depend on the
-/// parameter. Unreadable data gives no.
-fn parameter_reaches_only_proofs(
-    semantic: &CheckedCoreSemanticInputs,
-    family: &StableSymbol,
-    position: usize,
-) -> Result<bool, String> {
-    // The declared constructor population, from the family's delivered
-    // declaration bytes: `data.constructors` may be partial or empty.
-    let Some((parameters, constructors)) =
-        delivered_family_constructor_signatures(semantic, family)?
-    else {
-        return Ok(false);
-    };
-    let parameters = parameters.len();
-    for (fields, mut ty) in constructors {
-        for depth in 0..parameters + fields {
-            let mut pi = CanonicalCursor::new(&ty);
-            if pi.read_tag()? != "pi" {
-                return Ok(false);
-            }
-            let domain = capture_canonical_term(&mut pi)?;
-            let codomain = capture_canonical_term(&mut pi)?;
-            if pi.remaining() != 0 {
-                return Ok(false);
-            }
-            if depth >= parameters
-                && canonical_term_contains_free_var(&domain, depth - 1 - position)?
-                && delivered_sort_kind(semantic, SortScope::EMPTY, &domain)?
-                    != Some(SortKind::Omega)
-            {
-                return Ok(false);
-            }
-            ty = codomain;
-        }
-    }
-    Ok(true)
-}
-
 /// Every declared constructor of `family`, read from its delivered
 /// declaration bytes, with the types of the declared parameters. Each entry is the
 /// constructor's field count and its checked type (parameter Pis first).

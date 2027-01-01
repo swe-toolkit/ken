@@ -43,6 +43,14 @@ struct Comparison<'a> {
     next: usize,
     /// How many names may still be replaced by their definition. A type can call itself.
     names_left: usize,
+    /// The types of the parameters of the family that [`Self::fields_have_one_form`] asks
+    /// about. They are the outermost binders of each side then. Empty outside such a question.
+    parameters: Vec<Vec<u8>>,
+    /// The parameters of families on which nothing stored depends, those included for which
+    /// that is being asked.
+    not_stored: Vec<(StableSymbol, usize)>,
+    /// Those on which something stored may depend.
+    stored: Vec<(StableSymbol, usize)>,
 }
 
 pub(super) const MOST_NAMES: usize = 64;
@@ -215,6 +223,9 @@ impl<'a> Comparison<'a> {
             outer,
             next: 0,
             names_left: MOST_NAMES,
+            parameters: Vec::new(),
+            not_stored: Vec::new(),
+            stored: Vec::new(),
         }
     }
 
@@ -228,7 +239,35 @@ impl<'a> Comparison<'a> {
             outer: self.outer,
             inner: side.binders.len(),
         };
-        delivered_sort_kind(self.semantic, scope, &side.ty)
+        match delivered_sort_kind(self.semantic, scope, &side.ty)? {
+            None if self.is_a_proposition_given(side)? => Ok(Some(SortKind::Omega)),
+            kind => Ok(kind),
+        }
+    }
+
+    /// Whether a type is a proposition because a parameter stands at its head, or behind its
+    /// arrows, that is declared as one. Nothing but a proposition can be given for that.
+    fn is_a_proposition_given(&self, side: &Side) -> Result<bool, String> {
+        let mut cursor = CanonicalCursor::new(&side.ty);
+        let (mut binders, mut arity) = (side.binders.len(), 0);
+        let variable = loop {
+            match cursor.read_tag_ref()? {
+                "pi" if arity == 0 => {
+                    skip_term(&mut cursor)?;
+                    binders += 1;
+                }
+                "app" => arity += 1,
+                "var" => break cursor.read_u64()?,
+                _ => return Ok(false),
+            }
+        };
+        let level = usize::try_from(variable)
+            .ok()
+            .and_then(|variable| binders.checked_sub(variable + 1));
+        let Some(declared) = level.and_then(|level| self.parameters.get(level)) else {
+            return Ok(false);
+        };
+        Ok(applied_sort_kind(self.semantic, declared, arity)? == Some(SortKind::Omega))
     }
 
     fn same(&mut self, left: &Side, right: &Side) -> Result<bool, String> {
@@ -295,9 +334,9 @@ impl<'a> Comparison<'a> {
     }
 
     /// Whether two types of one family have the same form. Nothing of an index is stored.
-    /// A parameter is either the same, or a type of the same form, or nothing but proofs
-    /// speaks of it. For one that is a value or a constructor of types, having the same form
-    /// says nothing: a field may choose its type by it.
+    /// A parameter is either the same, or a type of the same form, or no field stores
+    /// anything that depends on it. For one that is a value or a constructor of types, having
+    /// the same form says nothing: a field may choose its type by it.
     fn same_family(
         &mut self,
         family: &StableSymbol,
@@ -326,10 +365,105 @@ impl<'a> Comparison<'a> {
             };
             let is_type = CanonicalCursor::new(ty).read_tag_ref()? == "type";
             if !(is_type && self.same(left, right)?)
-                && !parameter_reaches_only_proofs(self.semantic, family, position)?
+                && !self.parameter_is_not_stored(family, position)?
             {
                 return Ok(false);
             }
+        }
+        Ok(true)
+    }
+
+    /// Whether what a value of `family` stores does not depend on the parameter at `position`:
+    /// each field whose type names it has the same form whatever it is. Unreadable data gives
+    /// no.
+    ///
+    /// The question is about any two values of the parameter, so it is the same one when it
+    /// comes back while it is open, as for a family that holds itself. The answer is yes then:
+    /// a yes never turns another answer into a no, and one field that says no makes the whole
+    /// a no. Every answer is kept, or the time would double with each family in a chain.
+    fn parameter_is_not_stored(
+        &mut self,
+        family: &StableSymbol,
+        position: usize,
+    ) -> Result<bool, String> {
+        let question = (family.clone(), position);
+        if self.not_stored.contains(&question) {
+            return Ok(true);
+        }
+        // It was found although every open question counted as a yes.
+        if self.stored.contains(&question) {
+            return Ok(false);
+        }
+        let before = self.not_stored.len();
+        self.not_stored.push(question.clone());
+        let answer = self.fields_have_one_form(family, position)?;
+        if !answer {
+            // A yes since then may have relied on one here.
+            self.not_stored.truncate(before);
+            self.stored.push(question);
+        }
+        Ok(answer)
+    }
+
+    /// Whether each field of `family` has the same form whatever its parameter at `position`
+    /// is. Every other parameter and every field before it is the same on both sides.
+    fn fields_have_one_form(
+        &mut self,
+        family: &StableSymbol,
+        position: usize,
+    ) -> Result<bool, String> {
+        // The declared constructors: those in the metadata may be some of them only.
+        let declared = delivered_family_constructor_signatures(self.semantic, family)?;
+        let Some((parameters, constructors)) = declared else {
+            return Ok(false);
+        };
+        let around = std::mem::replace(&mut self.parameters, parameters);
+        let mut answer = Ok(true);
+        for (fields, ty) in constructors {
+            answer = self.fields_of_one_have_one_form(ty, fields, position);
+            if !matches!(answer, Ok(true)) {
+                break;
+            }
+        }
+        self.parameters = around;
+        answer
+    }
+
+    /// [`Self::fields_have_one_form`] for the constructor of type `ty` with this many `fields`.
+    fn fields_of_one_have_one_form(
+        &mut self,
+        mut ty: Vec<u8>,
+        fields: usize,
+        position: usize,
+    ) -> Result<bool, String> {
+        let parameters = self.parameters.len();
+        let mut binders = Vec::new();
+        for depth in 0..parameters + fields {
+            let mut pi = CanonicalCursor::new(&ty);
+            if pi.read_tag_ref()? != "pi" {
+                return Ok(false);
+            }
+            let domain = capture_canonical_term(&mut pi)?;
+            let codomain = capture_canonical_term(&mut pi)?;
+            if pi.remaining() != 0 {
+                return Ok(false);
+            }
+            if depth >= parameters
+                && canonical_term_contains_free_var(&domain, depth - 1 - position)?
+            {
+                let field = Side {
+                    ty: domain,
+                    binders: binders.clone(),
+                };
+                if !self.same(&field, &field)? {
+                    return Ok(false);
+                }
+            }
+            binders.push(match depth == position {
+                true => None,
+                false => self.shared(),
+            });
+            ty = codomain;
         }
         Ok(true)
     }
@@ -503,10 +637,43 @@ fn Grow (n : Nat) (k : Nat) : Type = match n { Zero ↦ Fin k; Suc m ↦ Grow m 
 data Hold (n : Nat) : Type where { MkHold : Ans n → Hold n }
 data Bound (n : Nat) : Type where { MkBound : Int → Holds (small n) → Bound n }
 data Of (f : Type → Type) : Type where { MkOf : f Int → Of f }
+data Either_ (a : Omega) (c : Omega) : Type where { L : a → Either_ a c; R : c → Either_ a c }
+data Given (f : Nat → Omega) (n : Nat) : Type where { MkGiven : Int → f n → Given f n }
+data Answers (f : Nat → Type) (n : Nat) : Type where { MkAnswers : f n → Answers f n }
+data Function (n : Nat) : Type where {
+  MkFunction : ((k : Nat) → Bound n → Either_ (Equal Nat k k) (Equal Nat n n)) → Function n }
+data Itself (n : Nat) : Type where {
+  Stop : Holds (small n) → Itself n; More : Int → Itself n → Itself n }
+data Listed (n : Nat) : Type where { MkListed : Bound n → List (Listed n) → Listed n }
+data Through (n : Nat) : Type where { MkThrough : Hold n → Through n }
+data ItselfAnd (n : Nat) : Type where {
+  End : Holds (small n) → ItselfAnd n; And : ItselfAnd n → Ans n → ItselfAnd n }
 fn Pick (n : Nat) : Type → Type = match n { Zero ↦ λa. a; Suc _ ↦ λa. Bool }
 proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
   : HostIO ReadOnly ExitCode visits [FS] = host_pure ReadOnly ExitCode ExitCode.Success
 ";
+
+    /// How many families each chain has. Asked without keeping the answers, the time would
+    /// double with each of them.
+    const CHAIN: usize = 30;
+
+    /// `Pair29 n` holds two of `Pair28 n`, and so on down to a proof about `n`. `Nest29 a`
+    /// holds a `Nest28 (Nest28 a)`, and so on down to an `a`.
+    fn chains() -> String {
+        let mut source = "data Pair0 (n : Nat) : Type where { MkPair0 : Holds (small n) → Pair0 n }
+data Nest0 (a : Type) : Type where { MkNest0 : a → Nest0 a }
+"
+        .to_owned();
+        for i in 1..CHAIN {
+            let of = i - 1;
+            source += &format!(
+                "data Pair{i} (n : Nat) : Type where {{ MkPair{i} : Pair{of} n → Pair{of} n → Pair{i} n }}
+data Nest{i} (a : Type) : Type where {{ MkNest{i} : Nest{of} (Nest{of} a) → Nest{i} a }}
+"
+            );
+        }
+        source
+    }
 
     /// Runs `ask` with the checked package of `DECLARATIONS` and these functions, and with
     /// what each of them answers and the types of its parameters, the innermost first.
@@ -517,7 +684,7 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
         // The stack that `elaborated_transfer_count_proof_motive_is_admitted_as_proof_only`
         // provisions for the same preparation, and why, stands there.
         let run = move || {
-            let mut source = DECLARATIONS.to_owned();
+            let mut source = DECLARATIONS.to_owned() + &chains();
             for (i, (parameters, ty)) in rows.iter().enumerate() {
                 source += &format!("fn row{i} {parameters} : Type = {ty}\n");
             }
@@ -644,6 +811,20 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
             ),
             ("(n : Nat) (m : Nat)", "Bound n → Bound m"),
             ("(n : Nat)", "Ans n → Ans n"),
+            // A proposition that is a parameter itself, and one that a parameter answers.
+            (
+                "(n : Nat) (m : Nat)",
+                "Either_ (Equal Nat n n) (Equal Nat m m) → Either_ (Equal Nat m m) (Equal Nat n n)",
+            ),
+            (
+                "(n : Nat) (m : Nat)",
+                "Given (λk. Holds (small k)) n → Given (λk. Holds (small k)) m",
+            ),
+            // The form of `Prime`: a function of a value that names the number only in proofs.
+            ("(n : Nat) (m : Nat)", "Function n → Function m"),
+            ("(n : Nat) (m : Nat)", "Itself n → Itself m"),
+            ("(n : Nat) (m : Nat)", "Listed n → Listed m"),
+            ("(n : Nat) (m : Nat)", "Pair29 n → Pair29 m"),
         ];
         with_types(SAME, |semantic, label, outer, ty| {
             let (left, right) = sides(&ty);
@@ -657,6 +838,14 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
             ("(n : Nat)", "(Holds (small n) → Int) → Int"),
             ("(n : Nat)", "(Holds (small n) → Int) → Int → Int"),
             ("(n : Nat)", "List (Fin n) → Option (Fin n)"),
+            ("(n : Nat) (m : Nat)", "Hold n → Hold m"),
+            // The field that differs stands one family further in, or behind the one that
+            // holds the family itself.
+            ("(n : Nat) (m : Nat)", "Through n → Through m"),
+            ("(n : Nat) (m : Nat)", "ItselfAnd n → ItselfAnd m"),
+            // A parameter that is a family of types is no proposition.
+            ("(n : Nat) (m : Nat)", "Answers Ans n → Answers Ans m"),
+            ("(n : Nat) (m : Nat)", "Nest29 (Ans n) → Nest29 (Ans m)"),
         ];
         with_types(OTHER, |semantic, label, outer, ty| {
             let (left, right) = sides(&ty);
