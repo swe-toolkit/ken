@@ -55,23 +55,29 @@ options.
 ```ken
 program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
-import Capability.Console.Text (write)
-
 import Capability.Process.Environment (environment_value)
 
-import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.Process.Options (Ending, OwnText, Refusal)
+
+import Capability.Process.Report
+  (MkPieceRule,
+    PieceRule,
+    Report,
+    RunEnds,
+    Sent,
+    StillOpen,
+    complain,
+    finish,
+    finish_early,
+    no_report,
+    put_piece,
+    stop)
 
 import Capability.System.Buffer (BufferHandle)
 
-import Capability.System.ErrorText
-  (LostOutput,
-    NoneLost,
-    after_message,
-    after_write,
-    io_error_errno,
-    io_error_text,
-    resource_io_error,
-    write_error_text)
+import Capability.System.ErrorText (io_error_text, resource_error_text)
 
 import Capability.System.IO
   (Again,
@@ -100,7 +106,7 @@ import Core.Classes.LawfulClasses (IsTrue, bool_and, bool_not, bool_or, bytes_de
 
 import Core.Logic.Transport (cong, sym, trans)
 
-import Data.Binary.BytesJoin (bytes_join)
+import Data.Binary.BytesJoin (around, bytes_join, one_octet)
 
 import Data.Collections.Derived (filter, list_append, reverse)
 
@@ -121,7 +127,7 @@ proc main
       match input {
         MkProcessInput argv env _ ↦
           match read_command (is_some Bytes (environment_value b"POSIXLY_CORRECT" env)) argv {
-            Err ending ↦ finish_early ending;
+            Err ending ↦ finish_early ReadOnly b"cut" ending;
             Ok job ↦ cut_buffered cap job
           }
       }
@@ -171,9 +177,6 @@ const nothing_seen : Seen =
     False
     False
     (Nil Bytes)
-
--- Why the options ended the run: a refusal for stderr or a text for stdout.
-data Ending = Refusal Bytes | OwnText Bytes
 
 -- What one argument leaves: options to go on with, an option that still needs its
 -- value with the message for a missing one, or the end of the run.
@@ -461,8 +464,6 @@ fn manner
           }
       }
   }
-
-fn one_octet (octet : UInt8) : Bytes = list_to_bytes (Cons UInt8 octet (Nil UInt8))
 
 fn misuse (problem : Bytes) : Ending = Refusal (with_hint problem)
 
@@ -1653,9 +1654,6 @@ message comes after it. Each FILE starts a new line, and with it a new input for
 `-d $'\n'`.
 
 ```ken
--- Whether every operand was fine, and the record of standard output.
-data Progress = MkProgress Bool Output
-
 -- One buffer serves every file.
 proc cut_buffered
       (cap : Cap ReadOnly) (job : Job)
@@ -1673,18 +1671,15 @@ proc cut_buffered
           ExitCode
           chunk_capacity
           (λbuffer.
-            resource_as_error
-              ReadOnly
-              ExitCode
-              (cut_each cap plan buffer (MkProgress True nothing_written) names)))
+            resource_as_error ReadOnly ExitCode (cut_each cap plan buffer no_report names)))
         (λdone.
           match done {
-            Err e ↦ complain (resource_reason e);
+            Err e ↦ stop ReadOnly b"cut" (resource_error_text e);
             Ok bracket ↦
               match resource_bracket_end ExitCode bracket {
                 ResourceReleased code ↦ host_pure ReadOnly ExitCode code;
-                ResourceUnreleased _ e ↦ complain (resource_reason e);
-                ResourceNoValue e ↦ complain (resource_reason e)
+                ResourceUnreleased _ e ↦ stop ReadOnly b"cut" (resource_error_text e);
+                ResourceNoValue e ↦ stop ReadOnly b"cut" (resource_error_text e)
               }
           })
   }
@@ -1693,115 +1688,104 @@ proc cut_each
       (cap : Cap ReadOnly)
       (plan : Plan)
       (buffer : BufferHandle)
-      (progress : Progress)
+      (report : Report)
       (names : List Bytes)
     : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match names {
-    Nil ↦
-      match progress {
-        MkProgress fine output ↦ finish fine output
-      };
+    Nil ↦ finish ReadOnly b"cut" report;
     Cons name rest ↦
       host_bind
         ReadOnly
-        Went
+        Sent
         ExitCode
-        (cut_operand cap plan buffer progress name)
+        (cut_operand cap plan buffer report name)
         (λwent.
           match went {
-            Halted halt ↦ give_up halt;
-            GoneOn next ↦ cut_each cap plan buffer next rest
+            RunEnds last ↦ finish ReadOnly b"cut" last;
+            StillOpen next ↦ cut_each cap plan buffer next rest
           })
   }
-
-data Went = GoneOn Progress | Halted Halt
 
 proc cut_operand
       (cap : Cap ReadOnly)
       (plan : Plan)
       (buffer : BufferHandle)
-      (progress : Progress)
+      (report : Report)
       (name : Bytes)
-    : HostIO ReadOnly Went
+    : HostIO ReadOnly Sent
     visits [FS, Console] =
   match name {
-    b"-" ↦ cut_source plan (readStdinChunk ReadOnly) name progress;
-    b"" ↦ failed name (io_error_text IOError.NotFound) progress;
+    b"-" ↦ cut_source plan (readStdinChunk ReadOnly) name report;
+    b"" ↦ failed name (io_error_text IOError.NotFound) report;
     _ ↦
       host_bind
         ReadOnly
-        (Result FileError (ResourceBracketResult Went Went))
-        Went
+        (Result FileError (ResourceBracketResult Sent Sent))
+        Sent
         (withResource
           ReadOnly
-          Went
-          Went
+          Sent
+          Sent
           cap
           name
           ResourceOpenMode.ResourceRead
           (λfile.
             resource_as_error
               ReadOnly
-              Went
-              (cut_source plan (readNextChunk ReadOnly file buffer) name progress)))
+              Sent
+              (cut_source plan (readNextChunk ReadOnly file buffer) name report)))
         (λdone.
           match done {
-            Err (MkFileError _ _ cause) ↦ failed name (io_error_text cause) progress;
+            Err (MkFileError _ _ cause) ↦ failed name (io_error_text cause) report;
             Ok bracket ↦
-              match resource_bracket_end Went bracket {
-                ResourceReleased went ↦ host_pure ReadOnly Went went;
+              match resource_bracket_end Sent bracket {
+                ResourceReleased went ↦ host_pure ReadOnly Sent went;
                 ResourceUnreleased went e ↦ not_closed name e went;
-                ResourceNoValue e ↦ not_closed name e (GoneOn progress)
+                ResourceNoValue e ↦ not_closed name e (StillOpen report)
               }
           })
   }
 
 -- Failing to close a file is reported as failing to read it.
 proc not_closed
-      (name : Bytes) (e : ResourceError) (went : Went)
-    : HostIO ReadOnly Went
+      (name : Bytes) (e : ResourceError) (went : Sent)
+    : HostIO ReadOnly Sent
     visits [Console] =
   match went {
-    Halted halt ↦ host_pure ReadOnly Went (Halted halt);
-    GoneOn progress ↦ failed name (resource_reason e) progress
+    RunEnds _ ↦ host_pure ReadOnly Sent went;
+    StillOpen report ↦ failed name (resource_error_text e) report
   }
 
 proc cut_source
-      (plan : Plan) (source : Source) (name : Bytes) (progress : Progress)
-    : HostIO ReadOnly Went
+      (plan : Plan) (source : Source) (name : Bytes) (report : Report)
+    : HostIO ReadOnly Sent
     visits [FS, Console] =
-  match progress {
-    MkProgress fine output ↦
-      host_bind
-        ReadOnly
-        Copied
-        Went
-        (copy plan source (MkCopying (first_place plan) output))
-        (λcopied.
-          match copied {
-            CopyHalted halt ↦ host_pure ReadOnly Went (Halted halt);
-            MkCopied last problem ↦
-              match problem {
-                None ↦ host_pure ReadOnly Went (GoneOn (MkProgress fine last));
-                Some why ↦ failed name why (MkProgress fine last)
-              }
-          })
-  }
+  host_bind
+    ReadOnly
+    Copied
+    Sent
+    (copy plan source (MkCopying (first_place plan) report))
+    (λcopied.
+      match copied {
+        CopyEnded last ↦ host_pure ReadOnly Sent (RunEnds last);
+        MkCopied last problem ↦
+          match problem {
+            None ↦ host_pure ReadOnly Sent (StillOpen last);
+            Some why ↦ failed name why last
+          }
+      })
 
 proc failed
-      (name : Bytes) (why : Bytes) (progress : Progress)
-    : HostIO ReadOnly Went
+      (name : Bytes) (why : Bytes) (report : Report)
+    : HostIO ReadOnly Sent
     visits [Console] =
-  match progress {
-    MkProgress _ output ↦
-      host_bind
-        ReadOnly
-        (Result IOError Unit)
-        Went
-        (report (around (shell_escape_bytes name) b": " why))
-        (λ_. host_pure ReadOnly Went (GoneOn (MkProgress False (with_message output))))
-  }
+  host_bind
+    ReadOnly
+    Report
+    Sent
+    (complain ReadOnly b"cut" (around (shell_escape_bytes name) b": " why) report)
+    (λlater. host_pure ReadOnly Sent (StillOpen later))
 ```
 
 ## Reading
@@ -1817,11 +1801,11 @@ const chunk_capacity : Int = 4096
 -- Reads the next chunk.
 const Source : Type = HostIO ReadOnly InputChunk
 
--- Where the last chunk ended, and the record of standard output.
-data Copying = MkCopying Place Output
+-- Where the last chunk ended, and what has failed so far.
+data Copying = MkCopying Place Report
 
--- The record of standard output, and why a read failed. Or standard output ended the run.
-data Copied = MkCopied Output (Option Bytes) | CopyHalted Halt
+-- What has failed so far, and why a read failed. Or standard output ended the run.
+data Copied = MkCopied Report (Option Bytes) | CopyEnded Report
 
 fn first_place (plan : Plan) : Place =
   match plan {
@@ -1875,7 +1859,7 @@ proc copy_turn
     : HostIO ReadOnly (Turn Copying Copied)
     visits [FS, Console] =
   match copying {
-    MkCopying place output ↦
+    MkCopying place report ↦
       host_bind
         ReadOnly
         InputChunk
@@ -1883,38 +1867,38 @@ proc copy_turn
         source
         (λobserved.
           match observed {
-            InputEnd ↦ copy_end (cut_end plan place) output (None Bytes);
+            InputEnd ↦ copy_end (cut_end plan place) report (None Bytes);
             InputFailed e ↦
-              copy_end (cut_end plan place) output (Some Bytes (resource_reason e));
+              copy_end (cut_end plan place) report (Some Bytes (resource_error_text e));
             InputOctets chunk ↦
               match cut_chunk plan place chunk {
                 MkSelected text next ↦
                   host_bind
                     ReadOnly
-                    (Result Halt Output)
+                    Sent
                     (Turn Copying Copied)
-                    (put text output)
+                    (put text report)
                     (λsent.
                       host_pure
                         ReadOnly
                         (Turn Copying Copied)
                         (match sent {
-                          Err halt ↦ Done Copying Copied (CopyHalted halt);
-                          Ok last ↦ Again Copying Copied (MkCopying next last)
+                          RunEnds last ↦ Done Copying Copied (CopyEnded last);
+                          StillOpen last ↦ Again Copying Copied (MkCopying next last)
                         }))
               }
           })
   }
 
 proc copy_end
-      (text : Bytes) (output : Output) (problem : Option Bytes)
+      (text : Bytes) (report : Report) (problem : Option Bytes)
     : HostIO ReadOnly (Turn Copying Copied)
     visits [Console] =
   host_bind
     ReadOnly
-    (Result Halt Output)
+    Sent
     (Turn Copying Copied)
-    (put text output)
+    (put text report)
     (λsent.
       host_pure
         ReadOnly
@@ -1923,150 +1907,35 @@ proc copy_end
           Copying
           Copied
           (match sent {
-            Err halt ↦ CopyHalted halt;
-            Ok last ↦ MkCopied last problem
+            RunEnds last ↦ CopyEnded last;
+            StillOpen last ↦ MkCopied last problem
           })))
 
 fn too_long (reached : Copying) : Copied =
   match reached {
-    MkCopying _ output ↦ MkCopied output (Some Bytes b"File too large")
+    MkCopying _ report ↦ MkCopied report (Some Bytes b"File too large")
   }
 ```
 
 ## Output and messages
 
-Text that standard output refuses is recorded as in
-`Capability.System.ErrorText`, and the run goes on. The end of the run reports
-the loss as `cut: write error`, with the reason unless a message came after the
-last lost text.
+`Capability.Process.Report` has the record of what has failed, the messages and
+the exit code. Text that standard output refuses is recorded, and the run goes on.
+The end of the run reports the loss as `cut: write error`, with the reason unless a
+message came after the last lost text.
 
-GNU collects its output in 4096 octets. When more than that is lost at once, it
-reports the loss and ends the run there. So the record also counts the octets
-since the last message. If the reader of a pipe has gone, the run ends at once and
-nothing is printed.
+GNU collects its output in 4096 octets, and notices a loss when it writes them out.
+So a loss ends the run at once if more than 4096 octets were written since the last
+message. If the reader of a pipe has gone, the run ends at once and nothing is
+printed.
 
 ```ken
--- The octets written since the last message, and what was lost.
-data Output = MkOutput Int LostOutput
+-- A lost piece ends the run if more than 4096 octets were written since the last message,
+-- lost or not.
+const lost_pieces : PieceRule = MkPieceRule 4097 b"write error"
 
-const nothing_written : Output = MkOutput 0 NoneLost
-
--- Why standard output ends the run.
-data Halt = ReaderGone | Refused IOError
-
-proc put
-      (text : Bytes) (output : Output)
-    : HostIO ReadOnly (Result Halt Output)
-    visits [Console] =
-  match text {
-    b"" ↦ host_pure ReadOnly (Result Halt Output) (Ok Halt Output output);
-    _ ↦
-      host_bind
-        ReadOnly
-        (Result IOError Unit)
-        (Result Halt Output)
-        (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout text))
-        (λsent.
-          host_pure
-            ReadOnly
-            (Result Halt Output)
-            (match output {
-              MkOutput before lost ↦
-                recorded (add_int before (bytes_length text)) sent (after_write sent lost)
-            }))
-  }
-
-fn recorded
-      (total : Int) (sent : Result IOError Unit) (lost : LostOutput)
-    : Result Halt Output =
-  match sent {
-    Ok _ ↦ Ok Halt Output (MkOutput total lost);
-    Err cause ↦
-      match is_broken_pipe cause {
-        True ↦ Err Halt Output ReaderGone;
-        False ↦
-          match leq_int total 4096 {
-            True ↦ Ok Halt Output (MkOutput total lost);
-            False ↦ Err Halt Output (Refused cause)
-          }
-      }
-  }
-
-fn is_broken_pipe (cause : IOError) : Bool =
-  match io_error_errno cause {
-    None ↦ False;
-    Some errno ↦ eq_int errno 32
-  }
-
-fn with_message (output : Output) : Output =
-  match output {
-    MkOutput _ lost ↦ MkOutput 0 (after_message lost)
-  }
-
-proc finish (fine : Bool) (output : Output) : HostIO ReadOnly ExitCode visits [Console] =
-  match output {
-    MkOutput _ lost ↦
-      match write_error_text lost {
-        Some problem ↦ complain problem;
-        None ↦
-          host_pure
-            ReadOnly
-            ExitCode
-            (match fine {
-              True ↦ ExitCode.Success;
-              False ↦ ExitCode.Failure 1
-            })
-      }
-  }
-
-proc give_up (halt : Halt) : HostIO ReadOnly ExitCode visits [Console] =
-  match halt {
-    ReaderGone ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 1);
-    Refused cause ↦ complain (bytes_concat b"write error: " (io_error_text cause))
-  }
-
-proc finish_early (ending : Ending) : HostIO ReadOnly ExitCode visits [Console] =
-  match ending {
-    Refusal problem ↦ complain problem;
-    OwnText text ↦
-      host_bind
-        ReadOnly
-        (Result Halt Output)
-        ExitCode
-        (put text nothing_written)
-        (λsent.
-          match sent {
-            Err halt ↦ give_up halt;
-            Ok output ↦ finish True output
-          })
-  }
-
--- Writes `cut: ` and the message to stderr.
-proc report (message : Bytes) : HostIO ReadOnly (Result IOError Unit) visits [Console] =
-  host_console
-    ReadOnly
-    (Result IOError Unit)
-    (write ConsoleStream.Stderr (around b"cut: " message b"\n"))
-
--- Reports the message and exits with 1, whether or not it could be written.
-proc complain (message : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
-  host_bind
-    ReadOnly
-    (Result IOError Unit)
-    ExitCode
-    (report message)
-    (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 1))
-
--- A host error has the C library's text. Every other resource failure is the
--- tool's own and has no errno.
-fn resource_reason (failure : ResourceError) : Bytes =
-  match resource_io_error failure {
-    Some cause ↦ io_error_text cause;
-    None ↦ b"Unrecognized error"
-  }
-
-fn around (before : Bytes) (text : Bytes) (after_it : Bytes) : Bytes =
-  bytes_concat before (bytes_concat text after_it)
+proc put (text : Bytes) (report : Report) : HostIO ReadOnly Sent visits [Console] =
+  put_piece ReadOnly b"cut" lost_pieces text report
 ```
 
 ## Exit codes
@@ -2146,5 +2015,5 @@ nothing is printed. The tool holds no more than here, so that is the runtime's.
 - **The tool builds natively,** in 7 minutes with a debug build of `ken` on a busy
   machine. That program equals GNU in all 662 recorded rows and in 1232 random
   command lines on random input. The test's rows run it under `ken run` only.
-- **Copied code.** The option loop, the proof about the reads and the record of
-  output follow `examples/head`. No catalog package holds an option parser.
+- **Copied code.** The option loop and the proof about the reads follow
+  `examples/head`. `Capability.Process.Options` could read the options.

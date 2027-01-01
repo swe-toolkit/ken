@@ -44,7 +44,7 @@ only `root` can take them back.
 shows what was asked for.
 
 ```ken
-import Capability.Parsing.Numeric (render_decimal)
+import Capability.Parsing.Numeric (decimal_text)
 
 import Capability.Process.Exit (host_bind, host_pure)
 
@@ -152,7 +152,7 @@ pub proc read_group (a : Auth) (word : Bytes) : HostIO a ReadOwner visits [Syste
               NotFound ↦ NoOwner (invalid b"group" word);
               ByName number ↦ OwnerIs (None Bytes) (group_alone number (GroupShown word));
               ByNumber number ↦
-                OwnerIs (None Bytes) (group_alone number (GroupShown (decimal number)))
+                OwnerIs (None Bytes) (group_alone number (GroupShown (decimal_text number)))
             }))
   }
 
@@ -202,7 +202,7 @@ fn only_group (word : Bytes) (name : Bytes) (found : Found) : Result Bytes NewOw
   match found {
     NotFound ↦ Err Bytes NewOwner (invalid b"group" word);
     ByName number ↦ Ok Bytes NewOwner (group_alone number (BothShown (bytes_concat b":" name)));
-    ByNumber number ↦ Ok Bytes NewOwner (group_alone number (GroupShown (decimal number)))
+    ByNumber number ↦ Ok Bytes NewOwner (group_alone number (GroupShown (decimal_text number)))
   }
 
 proc with_user
@@ -252,7 +252,10 @@ fn only_user (word : Bytes) (name : Bytes) (user : FoundUser) : Result Bytes New
     UserByName number _ ↦
       Ok Bytes NewOwner (MkNewOwner (Some Int number) (None Int) (UserShown name));
     UserByNumber number ↦
-      Ok Bytes NewOwner (MkNewOwner (Some Int number) (None Int) (UserShown (decimal number)))
+      Ok
+        Bytes
+        NewOwner
+        (MkNewOwner (Some Int number) (None Int) (UserShown (decimal_text number)))
   }
 
 fn both (user : Int) (group : Int) (user_text : Bytes) (group_text : Bytes) : NewOwner =
@@ -297,9 +300,9 @@ proc with_group
                 number
                 (match user_name {
                   Some name ↦ name;
-                  None ↦ decimal user
+                  None ↦ decimal_text user
                 })
-                (decimal number))
+                (decimal_text number))
         }))
 
 proc find_user (a : Auth) (name : Bytes) : HostIO a FoundUser visits [System] =
@@ -363,8 +366,6 @@ fn known (t : Type) (answer : Result IOError (Option t)) : Option t =
     Err _ ↦ None t;
     Ok found ↦ found
   }
-
-fn decimal (number : Int) : Bytes = bytes_encode (list_char_to_string (render_decimal number))
 ```
 
 ### Taking a word apart
@@ -481,7 +482,7 @@ pub proc account_text
         Bytes
         (match known Bytes found {
           Some name ↦ name;
-          None ↦ decimal number
+          None ↦ decimal_text number
         }))
 
 pub proc both_texts (a : Auth) (user : Int) (group : Int) : HostIO a Bytes visits [System] =

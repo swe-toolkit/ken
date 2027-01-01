@@ -35,7 +35,10 @@ use super::{
     MintedSpelling, ProviderExportIds,
 };
 use crate::ast::{DefKeyword, Fixity};
-use crate::classes::{ClassInfo, ClassKind, InstanceHeadKey, InstanceInfo, InstanceResolution};
+use crate::classes::{
+    ClassInfo, ClassKind, ClassView, FieldRelease, InstanceHeadKey, InstanceInfo,
+    InstanceResolution,
+};
 use crate::effects::RowType;
 use crate::elab::{named_field_telescope, ElabResult};
 use crate::error::Span;
@@ -185,7 +188,8 @@ struct NamedFields {
     name: String,
     param: Option<String>,
     field_names: Vec<String>,
-    purities: Option<Vec<Option<DefKeyword>>>,
+    /// For a class, the mark of each field and what a read of it releases.
+    marks: Option<Vec<(Option<DefKeyword>, FieldRelease)>>,
 }
 
 octets_struct!(NamedFields {
@@ -193,7 +197,7 @@ octets_struct!(NamedFields {
     name,
     param,
     field_names,
-    purities
+    marks
 });
 
 octets_struct!(ExportProvenance {
@@ -547,12 +551,16 @@ impl File {
             .filter(is_own)
             .filter_map(|id| {
                 let fields = classes.projection_by_type_id(id)?;
+                let marks = |class: ClassView<'_>| {
+                    let releases = class.field_releases.iter().cloned();
+                    class.field_purities.iter().copied().zip(releases).collect()
+                };
                 Some(NamedFields {
                     type_id: id,
                     name: fields.owner_name.into(),
                     param: fields.head_param.map(Into::into),
                     field_names: fields.field_names.to_vec(),
-                    purities: classes.class_by_id(id).map(|c| c.field_purities.to_vec()),
+                    marks: classes.class_by_id(id).map(marks),
                 })
             })
             .collect();
@@ -937,20 +945,22 @@ impl Checked {
                 kind.is_some() == fields.param.is_some() && types.len() == fields.field_names.len()
             })
             .ok_or_else(other)?;
-        match &fields.purities {
+        match &fields.marks {
             None => {
                 self.records.insert(fields.type_id, field_types);
             }
-            Some(purities) => {
-                if purities.len() != field_types.len() {
+            Some(marks) => {
+                if marks.len() != field_types.len() {
                     return Err(other());
                 }
+                let (field_purities, field_releases) = marks.iter().cloned().unzip();
                 self.classes.push(ClassInfo {
                     param: fields.param.clone(),
                     param_kind,
                     field_names: fields.field_names.clone(),
                     field_types,
-                    field_purities: purities.clone(),
+                    field_purities,
+                    field_releases,
                     type_id: fields.type_id,
                     kind: match ty {
                         Term::Omega(_) => ClassKind::Property,

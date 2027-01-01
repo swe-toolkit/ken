@@ -484,13 +484,12 @@ fn each_divergence_is_as_stated() {
     let value = vec![b'q'; KEPT_BACK + 1];
     let long: &[Entry] = &[(b"V", &value)];
     let full = "printenv: write error: No space left on device\n";
-    let gone = "printenv: write error: Broken pipe\n";
     check_rows(
         "each_divergence_is_as_stated",
         &[
             Table(&PLAIN, Stdout::Kept, refused),
             Table(long, Stdout::Full, &[(&[b"V"], 2, b"", full)]),
-            Table(&PLAIN, Stdout::Gone, &[(&[b"A"], 2, b"", gone)]),
+            Table(&PLAIN, Stdout::Gone, &[(&[b"A"], 2, b"", "")]),
             Table(&PLAIN, Stdout::ReadOnly, &[(&[b"A"], 0, b"", "")]),
         ],
     );

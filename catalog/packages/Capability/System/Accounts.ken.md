@@ -28,7 +28,7 @@ answers `None` if there is no such user, since a tool may then try something
 else, such as a number. If it does not, `no_such_user` is the message.
 
 ```ken
-import Capability.Parsing.Numeric (render_decimal)
+import Capability.Parsing.Numeric (decimal_text)
 
 import Capability.Process.Exit (host_bind, host_pure)
 
@@ -194,9 +194,7 @@ fn no_name_for (kind : AccountKind) (number : Int) : Bytes =
       OfUser ↦ b"cannot find name for user ID ";
       OfGroup ↦ b"cannot find name for group ID "
     })
-    (decimal number)
-
-fn decimal (number : Int) : Bytes = bytes_encode (list_char_to_string (render_decimal number))
+    (decimal_text number)
 ```
 
 ### Lines with accounts
@@ -285,7 +283,7 @@ proc read_account
     : HostIO a Line
     visits [System, Console] =
   match needs_name style {
-    False ↦ host_pure a Line (MkLine (decimal number) report);
+    False ↦ host_pure a Line (MkLine (decimal_text number) report);
     True ↦
       host_bind
         a
@@ -326,22 +324,23 @@ fn text_of
       (found : Result IOError (Option Bytes))
     : Text =
   match style {
-    NumberOnly ↦ MkText (decimal number) (None Bytes);
+    NumberOnly ↦ MkText (decimal_text number) (None Bytes);
     NumberAndName ↦ MkText (with_name number found) (None Bytes);
     NameOnly ↦
       match name_or_problem kind number found {
         Ok name ↦ MkText name (None Bytes);
-        Err problem ↦ MkText (decimal number) (Some Bytes problem)
+        Err problem ↦ MkText (decimal_text number) (Some Bytes problem)
       }
   }
 
 fn with_name (number : Int) (found : Result IOError (Option Bytes)) : Bytes =
   match found {
-    Err _ ↦ decimal number;
+    Err _ ↦ decimal_text number;
     Ok name ↦
       match name {
-        None ↦ decimal number;
-        Some text ↦ bytes_concat (decimal number) (bytes_concat b"(" (bytes_concat text b")"))
+        None ↦ decimal_text number;
+        Some text ↦
+          bytes_concat (decimal_text number) (bytes_concat b"(" (bytes_concat text b")"))
       }
   }
 ```

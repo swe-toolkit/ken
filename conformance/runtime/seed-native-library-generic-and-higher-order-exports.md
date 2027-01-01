@@ -1,19 +1,19 @@
 # Generic and higher-order native-library export cases
 
 Format: `../README.md`.
-Spec: Chapter 49 §§1–7.4; Chapter 46 §1.3; Chapter 33 §§1, 4, 6 at
-exact Spec tip `7d270be4e4bf0b9cd84631377d6381181a37fa6e`.
+Spec: Chapter 49 §§1–7.4; Chapter 46 §1.3; Chapter 33 §§1, 4–6 at
+exact Spec tip `a145116f25a271ee291c6b9d9e99ede211090dc0`.
 Architect rulings: `evt_76dsgfq2q9f9b` and `evt_2v992m3g4ewy`; four-change
 review delta: `evt_45vjd76fcsb62`.
 
-This seed covers companion version 7, exports compiled in the consumer,
+This seed covers companion version 8, exports compiled in the consumer,
 second-table ordering and cross-table identity, name reach from either
 export table, effect-row metadata, the §7 observations, and the named
-producer refusals. Valid v7 fixtures include the complete declaration
+producer refusals. Valid v8 fixtures include the complete declaration
 entries required for their exports and reached declarations unless a case
 changes them. The saved-export format remains v0 and the native-name scheme
-remains 2. Earlier product tests recorded below do not exercise v7
-class/instance declaration-table behavior; no v7 execution result is claimed.
+remains 2. Earlier product tests recorded below do not exercise v8
+class/instance declaration-table behavior; no v8 execution result is claimed.
 
 The nonempty-level-parameter producer refusal is unpinned here. No source
 input to the library builder reaches that state: 32's written levels are
@@ -53,7 +53,7 @@ source-level producer program.
   `ff2488b6e8a77e94f062269323cbf3b3eb547042`; `42 §2`, §3.2; `18a §5.2`;
   `45 §4`.
 - given: L exports `midway (x : Int) : Int → Int`, with checked body
-  `λx. let q : Int = div_int 12 x in λy. q`. Build L as a valid v7
+  `λx. let q : Int = div_int 12 x in λy. q`. Build L as a valid v8
   library. C imports `midway` and evaluates `let unused : Int → Int =
   midway x in 7`; the binding is strict and `unused` is never applied.
   Compare the separate-library consumer with the same source-linked
@@ -151,13 +151,13 @@ source-level producer program.
 - why: consumer-compiled bodies use the declaration identities in their
   saved closures, not a same-spelled module from another package.
 
-## Companion version 7 and second-table validation
+## Companion version 8 and second-table validation
 
 ### runtime/native-library/second-table-order-is-canonical-symbol-bytes
 
 - promise class: normative compatibility vector.
 - spec: §49 §§2, 2.2, 6, 7.2; §46 §5.1.
-- given: construct a valid version-7 companion with first-table `inc` and
+- given: construct a valid version-8 companion with first-table `inc` and
   second-table exports `zz` and `aaa`. Their stable symbols have the same
   prefix and final components of lengths two and three bytes. Derive the
   companion hash from the table encoded in the order of their
@@ -180,7 +180,7 @@ source-level producer program.
 
 - promise class: durable invariant.
 - spec: §49 §§2.2, 6.
-- given: start from an accepted version-7 companion with `inc` in the
+- given: start from an accepted version-8 companion with `inc` in the
   first table and a distinct second-table export. For the refusal, add
   the same `inc` symbol and public name to the second table, preserve
   canonical table ordering, recompute `companion_hash`, and pin the new
@@ -195,7 +195,7 @@ source-level producer program.
 
 - promise class: durable invariant.
 - spec: §49 §§2.2, 4.1, 6, 7.2.
-- given: start from an accepted version-7 companion with `inc : Int → Int`
+- given: start from an accepted version-8 companion with `inc : Int → Int`
   in the first table and matching saved export, archive, hash, and pin.
   For the refusal, move `inc` to the second table, keep its saved export
   and digest, recompute `companion_hash`, and use that digest as the
@@ -227,23 +227,25 @@ source-level producer program.
 ### runtime/native-library/big-follows-only-reached-class-field
 
 - promise class: durable invariant.
-- spec: §49 §§2.2, 4.1, 6, 7.2.
+- spec: §33 §5.2; §36 §§1.1, 1.4; §49 §§2.2, 4.1, 6, 7.2.
 - given: `big : Int → Int` passes a dictionary of private class `Acts`
   to `size_of`, whose body reads only its pure `size` field; `go` has a
-  `Console` row. `big` states an empty own row. Its v7 companion includes
-  the `Acts` class entry and the `Acts Bool` instance entry for the saved
-  closure, with field rows `[Console]` for `go` and empty for `size`. Its
+  `Console` row. `big` states an empty own row. Its v8 companion includes
+  the `Acts` class entry with the released row `[Console]` for `go` and an
+  empty row for `size`, plus the matching `Acts Bool` instance entry. Its
   twin binds `const alias : Acts Bool = Acts_instance_Bool` and calls
   `(alias).go n` without stating `Console`. Also supply a `wide` control
   whose stated row is a strict superset of the effects its body reaches.
 - expect: `big` is admitted in the first table and agrees with the source
-  build. The twin is refused by the producer before a companion is written,
-  naming `big` and the unstated `Console` effect. The `wide` control builds.
-- controls: The alias makes the `go` call source-accepted and changes only
-  the dictionary field read. The wide row shows that an over-approximation
-  remains valid.
-- why: the effect walk follows the field that is read, not every field of
-  the dictionary; `size` is pure even though `go` reaches `Console`.
+  build. Source checking refuses the alias-go twin with `E0038` before a
+  companion is written; this is not a producer-refusal case. The `wide`
+  control builds.
+- controls: `big` reads only `size` and remains accepted with an empty row;
+  the same class value's named `go` read is the source-refused twin. The
+  wide row shows that an over-approximation remains valid.
+- why: a named read releases the row of that field's declared type. The
+  source check reaches `go`'s `Console` row even though `big` only reads
+  `size`; the producer is not asked to validate the refused twin.
 
 ## Producer refusals by name
 
@@ -268,9 +270,9 @@ source-level producer program.
   `it has no body`, "it has a `requires` clause", or `its result is a type`.
   Other positive controls build and their programs answer as the source
   build. The row-in-type function is in the second table because of its
-  callable shape; it does not trigger an own-row refusal. The `big`
-  field-specific effect walk is covered above; class signatures are covered
-  in `seed-native-library-classes-and-instances.md`.
+  callable shape; it does not trigger an own-row refusal. The `big` source
+  row is covered above; the separate `Quiet` archive-walk sentinel and class
+  signatures are covered in `seed-native-library-classes-and-instances.md`.
 - why: a second-table body is useful only when the saved declaration
   contains enough information for the consumer to compile the same
   source-visible function.
@@ -283,8 +285,8 @@ source-level producer program.
   `(f : a →[e] b)`, input `(xs : List a)`, result `List b`, and row
   `visits [e]`. The same implicit `e` occurs in the argument and declared
   row.
-- expect: the producer refuses before writing a v7 companion because the
-  `effects` entry would contain row variable `e`. No v7 companion is emitted.
+- expect: the producer refuses before writing a v8 companion because the
+  `effects` entry would contain row variable `e`. No v8 companion is emitted.
 - why: the declaration-table encoding records concrete effect labels, not
   a row variable.
 
@@ -319,10 +321,11 @@ source state.
 First-party provenance includes the earlier Chapter 49 text at exact tip
 `52a2bb8ce7fe3db3b50908a4362a5ab073c38816`, the generic-export ruling
 `evt_76dsgfq2q9f9b`, its four-change child approval `evt_45vjd76fcsb62`,
-and the current v7 Chapter 49 text at exact Spec tip
-`7d270be4e4bf0b9cd84631377d6381181a37fa6e`. The `big` effect-walk row
-follows ruling `evt_79p35a9mm2x6c`. No external references, `local/refs`, or
-copyleft material were consulted.
+and current Chapter 49 and Chapter 33/39 text at exact Spec tip
+`a145116f25a271ee291c6b9d9e99ede211090dc0`. The v8 class-field row follows
+`evt_8gz0xzty31f4`; the retained cross-class coercion gap is from
+`evt_1072026xyynj7`. No external references, `local/refs`, or copyleft
+material were consulted.
 
 CV ran targeted local program tests at runtime code tip `f7215dc8b`:
 `rt_native_library_checked_exports` passed 7 named tests. The named emitter

@@ -15,10 +15,13 @@ class C A {
 }
 ```
 
-An unmarked field is status quo. A marked field is a checked surface signature:
-the parser stores the marker, the class registry carries it, instance fields are
-checked through the existing SURF-1 purity classifier, and `.field` projection
-surfaces the field purity so a use site classifies the projection correctly.
+An unmarked field remains unclassified for marker-based instance checking. A
+marked field is a checked surface signature: the parser stores the marker, the
+class registry carries it, instance fields are checked through the existing
+SURF-1 purity classifier, and `.field` projection carries that classification.
+Independently of the marker, a named class-field read releases the row written
+by its declared type; reading a class value by position releases all its field
+rows.
 
 **Trust posture.** The marker is elaborator metadata, erased before the kernel.
 It must not alter the class record type, the right-nested Sigma of field types,
@@ -35,10 +38,15 @@ not preserve field purity. A conforming build must drive the real producer path;
 do not hand-feed a synthetic `ClassInfo` or inspect only a parser token stream.
 
 **Citations.** `spec/30-surface/33-declarations.md §1` (definition purity
-keywords) and `§5` (classes as records), `36-effects.md §1.6` (the checked
-purity split), `39-elaboration.md §6` (class declaration, instance checking,
-projection), and `50-stdlib/56-effectful-classes.md §5.1`/`§5.2`
-(`proc traverse` is required and row-polymorphic).
+keywords) and `§5.2` (field-row release); `36-effects.md §§1.1, 1.4, 1.6`;
+`39-elaboration.md §§6.0, 6.1`; `32-grammar.md §4` and
+`34-data-match.md §§3, 3.1`; and `50-stdlib/56-effectful-classes.md
+§5.1`/`§5.2` (`proc traverse` is row-polymorphic). Exact Spec tip:
+`a145116f25a271ee291c6b9d9e99ede211090dc0`.
+
+**Clean-room record for the added case.** It was derived only from the exact
+Ken Spec and first-party rulings. No external references, `local/refs`, or
+copyleft material were consulted; no originality scan was applicable or run.
 
 ---
 
@@ -84,7 +92,7 @@ projection), and `50-stdlib/56-effectful-classes.md §5.1`/`§5.2`
   rejects it as an unexpected keyword, or drops the marker during class
   registration fails before CAT-2 D3 can resume.
 
-### surface/classes/unmarked-class-fields-remain-status-quo
+### surface/classes/unmarked-pure-class-field-remains-status-quo
 - spec: `33 §5`, `39 §6.1`, SURF-2 backward-compatibility guard
 - given: an existing unmarked structure class and instance, e.g.
 
@@ -98,20 +106,21 @@ projection), and `50-stdlib/56-effectful-classes.md §5.1`/`§5.2`
   ```
 
 - expect: **accepts** exactly as before SURF-2. The field has no stored purity
-  marker, so the instance field is checked only against the substituted field
-  type and projection has no extra purity classification. The existing Lc,
-  CAT-1, and lawful-class suites remain green with no field annotations added.
-- why: G4. The marker is optional and additive. A build that forces every class
-  field to choose `const`/`fn`/`proc`, or changes unmarked projection behavior,
-  breaks existing class programs rather than extending them.
+  marker, so its instance field is checked only against the substituted field
+  type. Because this fixture's declared type is pure, the named projection adds
+  no effect row. The existing Lc, CAT-1, and lawful-class suites remain green
+  with no field annotations added.
+- why: G4. The marker is optional and additive. This pure-field case preserves
+  the old path; it does not claim that an unmarked field with an effectful
+  declared type releases no row.
 
 ---
 
 ## CFP2 — Projection retains class-field purity
 
 ### surface/classes/proc-field-projection-classifies-proc
-- spec: `39 §6` (projection metadata), `36 §1.6` (proc classification),
-  `56 §5.2` (traverse stays `proc`)
+- spec: `33 §5.2`, `39 §6.0` (projection metadata),
+  `36 §1.6` (proc classification), `56 §5.2` (traverse stays `proc`)
 - given: a marked operation field, a valid `proc` implementation registered in
   an instance, and two use sites with the same projected call:
 
@@ -141,24 +150,207 @@ projection), and `50-stdlib/56-effectful-classes.md §5.1`/`§5.2`
   (`proc ok_use` versus `fn bad_use`), with the projected body held fixed.
 
 ### surface/classes/where-dict-proc-field-projection-classifies-proc
-- spec: `39 §6.2` (instance search supplies dictionary `d`), `39 §6` projection,
-  `36 §1.6`
+- spec: `33 §5.2`, `39 §§6.0, 6.2` (instance search supplies `d`),
+  `36 §§1.1, 1.6`
 - given: the same `Effectful Int` instance, but the field is reached through an
   implicit dictionary supplied by a `where` constraint:
 
   ```ken
   fn bad_where_use (x : Int) : Int where Effectful Int =
     d.step x
+
+  proc ok_where_use (x : Int) : Int visits [FS] where Effectful Int =
+    d.step x
   ```
 
-- expect: **rejects** through the same purity/classification path as the named
-  instance projection. The diagnostic identifies that the projected class field
-  is `proc`-classified; it is not a `NoInstance`, `UnresolvedCon`, or generic
-  projection error.
+- expect: `bad_where_use` rejects with the SURF-1 purity error for an escaping
+  `proc` field. `ok_where_use` accepts through the same dictionary projection.
+  Neither result is a `NoInstance`, `UnresolvedCon`, or generic projection
+  error.
+- controls: The two bodies use the same implicit dictionary and field; only
+  the enclosing keyword and declared row differ.
 - why: G2, dictionary-form. CAT-2 uses dictionary fields in generic bodies; a
   build that only handles concrete `Class_instance_Head.field` and drops the
   marker for an opaque bound dictionary would still leave `d.traverse` wrongly
   classifiable as pure.
+
+### surface/classes/data-held-class-row-survives-name-and-position-reads
+- promise class: durable invariant.
+- spec: `33 §5.2`, `34 §§2, 3.1`, `36 §§1.1, 1.4`, and `39 §6.0` at
+  exact Spec tip `a145116f25a271ee291c6b9d9e99ede211090dc0`.
+- given: an unmarked class whose first field has a declared `[Console]` arrow
+  and whose second field is pure, stored in a data type:
+
+  ```ken
+  class Acts a {
+    go : Int →[Console] Int
+    size : Int
+  }
+
+  proc go_bool (n : Int) : Int visits [Console] = n
+  instance Acts Bool { go = go_bool ; size = 7 }
+  data Box : Type where {
+    MkBox : Acts Bool → Box
+  }
+
+  fn go_by_name_fn (box : Box) (n : Int) : Int =
+    match box {
+      MkBox dictionary ↦ dictionary.go n
+    }
+  proc go_by_name_proc (box : Box) (n : Int) : Int visits [Console] =
+    match box {
+      MkBox dictionary ↦ dictionary.go n
+    }
+
+  fn size_by_position_fn (box : Box) : Int =
+    match box {
+      MkBox dictionary ↦ dictionary.2
+    }
+  proc size_by_position_proc (box : Box) : Int visits [Console] =
+    match box {
+      MkBox dictionary ↦ dictionary.2
+    }
+  fn size_by_name_fn (box : Box) : Int =
+    match box {
+      MkBox dictionary ↦ dictionary.size
+    }
+  ```
+
+- expect: `go_by_name_fn` and `size_by_position_fn` reject with `E0038` for
+  escaping `Console`. `go_by_name_proc` and `size_by_position_proc` accept
+  with `visits [Console]`. `size_by_name_fn` accepts without an effect row.
+- controls: Keep the same `Box`, class, and instance. Each `proc` has the same
+  body as its `fn` twin, with the declaration boundary changed to
+  `proc visits [Console]`. The two `size` functions differ only in selecting
+  the field by name or position.
+- why: Reading `go` by name releases the row in its declared arrow type even
+  though it is unmarked. Reading `size` by position releases every class
+  field's row, including `go`'s `Console` row. Reading `size` by name releases
+  only its pure row. Storing the class value in `Box` does not hide these rows.
+
+### surface/classes/class-patterns-release-field-rows
+
+- promise class: durable invariant.
+- spec: `32 §4`, `33 §5.2`, `34 §3.1`, `36 §§1.1, 1.4`.
+- given: an unmarked `Acts` class and `Acts Bool` instance, with the class
+  value held inside `Box`. A tuple pattern is nested below the `MkBox`
+  constructor; a record pattern selects class fields by their names:
+
+  ```ken
+  class Acts a {
+    go : Int →[Console] Int
+    size : Int
+  }
+  proc go_bool (n : Int) : Int visits [Console] = n
+  instance Acts Bool { go = go_bool ; size = 7 }
+  data Box : Type where {
+    MkBox : Acts Bool → Box
+  }
+
+  fn size_by_tuple_fn (box : Box) : Int =
+    match box {
+      MkBox (_, size) ↦ size
+    }
+  proc size_by_tuple_proc (box : Box) : Int visits [Console] =
+    match box {
+      MkBox (_, size) ↦ size
+    }
+
+  fn size_by_record_fn (dictionary : Acts Bool) : Int =
+    match dictionary {
+      { size = value } ↦ value
+    }
+  fn go_by_record_fn (dictionary : Acts Bool) (n : Int) : Int =
+    match dictionary {
+      { go = action } ↦ action n
+    }
+  proc go_by_record_proc (dictionary : Acts Bool) (n : Int)
+      : Int visits [Console] =
+    match dictionary {
+      { go = action } ↦ action n
+    }
+  ```
+
+- expect: `size_by_tuple_fn` rejects with `E0038` even though the acting
+  `go` field is `_`; `size_by_tuple_proc` accepts. `size_by_record_fn`
+  accepts because it reads only pure `size`. `go_by_record_fn` rejects with
+  `E0038`, and its `proc visits [Console]` twin accepts.
+- controls: The tuple pair differs only in the enclosing definition row.
+  The record pair keeps the named field pattern fixed and changes the same
+  boundary. The pure named-record case separates named reads from positional
+  reads.
+- why: A tuple pattern on a class value releases every field row at every
+  pattern depth, including a discarded field. A record pattern releases only
+  the rows of its named fields. These rows are deferred with the tuple and
+  record pattern surface slice named in `seed-data-match.md`.
+
+### surface/classes/refinement-coercion-reads-first-field-row
+
+- promise class: durable invariant.
+- spec: `33 §5.2`, `36 §§1.1, 1.4`, `39 §6.0`.
+- given: a one-field class whose record is a refinement of its first field:
+
+  ```ken
+  class One a {
+    proc go : Int →[FS] Int
+  }
+
+  proc go_bool (n : Int) : Int visits [FS] = n
+  instance One Bool { go = go_bool }
+
+  fn apply_first_fn (dictionary : One Bool) (n : Int) : Int =
+    dictionary n
+  proc apply_first_proc (dictionary : One Bool) (n : Int)
+      : Int visits [FS] = dictionary n
+
+  fn return_first_fn (dictionary : One Bool) : Int →[FS] Int = dictionary
+  proc return_first_proc (dictionary : One Bool) : Int →[FS] Int
+      visits [FS] = dictionary
+  ```
+
+- expect: `apply_first_fn` and `return_first_fn` reject with `E0038`.
+  Their `proc visits [FS]` twins accept.
+- controls: Each `fn`/`proc` pair uses the same class value and expression;
+  only the enclosing declared row differs. `return_first_fn` reads the
+  class value by coercing it to its first field without applying that field.
+- why: Using a class value as its first field is a positional read. Both a
+  direct call and a first-field coercion release the field's `FS` row.
+
+### surface/classes/instance-field-row-joins-head-row-per-field
+
+- promise class: durable invariant.
+- spec: `33 §5.2`, `36 §§1.1, 1.4`, `39 §6.0`.
+- given: an unmarked field whose type is the instance head, plus a pure
+  sibling field:
+
+  ```ken
+  class Runs a {
+    act : a
+    size : Int
+  }
+
+  proc file_action (n : Int) : Int visits [FS] = n
+  instance Runs (Int →[FS] Int) {
+    act = file_action
+    size = 7
+  }
+
+  fn call_act_fn (dictionary : Runs (Int →[FS] Int))
+      (n : Int) : Int = dictionary.act n
+  proc call_act_proc (dictionary : Runs (Int →[FS] Int))
+      (n : Int) : Int visits [FS] = dictionary.act n
+  fn read_size (dictionary : Runs (Int →[FS] Int)) : Int = dictionary.size
+  ```
+
+- expect: The instance accepts: the `FS` row carried by its head is joined
+  with the row released by this field for its instance check. `call_act_fn`
+  rejects with `E0038`; `call_act_proc` and `read_size` accept.
+- controls: The same instance includes both the effectful `act` field and
+  pure `size` field. The accepted pure read checks that the `act` field's
+  row does not become a row for every field.
+- why: Instance checking joins the head row with the read row of each
+  individual field. A field's effect cannot be rejected because the join
+  omitted the head, or spread to a pure sibling field.
 
 ---
 

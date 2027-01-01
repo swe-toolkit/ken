@@ -3247,9 +3247,9 @@ where it says otherwise:
 - **A new directory whose owner is refused** has mode 700. With GNU it has what MODE
   gives to the owner, and the sticky bit: 1700 for `-m 1777`, and 400 for `-m 444`.
   The message and the exit code are the same.
-- **A pipe whose reader has gone.** Both make every copy. GNU is then ended by
-  SIGPIPE, without a word. `ken` ignores that signal, so the tool reports `write
-  error: Broken pipe` and exits 1.
+- **A pipe whose reader has gone.** Both make every copy, and neither says a
+  word about it. GNU is then ended by SIGPIPE. `ken` ignores that signal, so the
+  tool exits with 1.
 - **A closed standard output** takes every `-v` line, with exit 0. GNU prints
   `write error: Bad file descriptor` and exits 1.
 - **A name that gets too long** with the suffix of a backup is an error, `File

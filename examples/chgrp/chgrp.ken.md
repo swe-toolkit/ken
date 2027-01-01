@@ -160,9 +160,9 @@ says otherwise.
   the file system, as with `examples/chmod`. From 10,001 entries on GNU can take
   another one. Only the order of the lines depends on it. There is no row, since
   it would take too long.
-- **A pipe whose reader has gone.** Both change everything. GNU is then ended by
-  SIGPIPE, without a word. `ken` ignores that signal, so the tool reports `write
-  error: Broken pipe` and exits with 1.
+- **A pipe whose reader has gone.** Both change everything, and neither says a
+  word about it. GNU is then ended by SIGPIPE. `ken` ignores that signal, so the
+  tool exits with 1.
 - **A closed standard output** takes every line, with exit 0. GNU prints `write
   error: Bad file descriptor` and exits with 1.
 

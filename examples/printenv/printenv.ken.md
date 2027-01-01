@@ -32,13 +32,13 @@ Allow` lets root run it.
 ```ken
 program capabilities FS ReadOnly, RootExecution Allow
 
-import Capability.Console.Text (write)
-
 import Capability.Process.Environment (process_environment)
 
-import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.Process.Exit (host_bind, host_pure)
 
-import Capability.System.ErrorText (NoneLost, after_write, write_error_text)
+import Capability.Process.Options (invalid_letter, misuse, unrecognized)
+
+import Capability.Process.Report (Report, finish_early_with, finish_with, no_report, put_text)
 
 import Core.Classes.LawfulClasses (bytes_deceq_eq)
 
@@ -55,8 +55,8 @@ proc main
   match input {
     MkProcessInput argv _ _ ↦
       match read_options b"\n" argv {
-        Refused problem ↦ misuse problem;
-        Print end names ↦ emit (report end names (process_environment input))
+        Refused problem ↦ finish_early_with ReadOnly b"printenv" 2 (misuse b"printenv" problem);
+        Print end names ↦ emit (answer end names (process_environment input))
       }
   }
 ```
@@ -102,7 +102,7 @@ fn argument_kind (argument : Bytes) : Argument =
                 45 ↦
                   match name {
                     Nil ↦ EndOfOptions;
-                    Cons _ _ ↦ Unknown (quoted b"unrecognized option '" argument)
+                    Cons _ _ ↦ Unknown (unrecognized argument)
                   };
                 _ ↦ letters more
               }
@@ -117,13 +117,9 @@ fn letters (octets : List UInt8) : Argument =
     Cons letter more ↦
       match letter {
         48 ↦ letters more;
-        _ ↦
-          Unknown
-            (quoted b"invalid option -- '" (list_to_bytes (Cons UInt8 letter (Nil UInt8))))
+        _ ↦ Unknown (invalid_letter letter)
       }
   }
-
-fn quoted (before : Bytes) (text : Bytes) : Bytes = bytes_concat before (bytes_concat text b"'")
 ```
 
 ## The values of a name
@@ -141,11 +137,11 @@ is the empty name with the value `x`. So the tool does not look for it.
 
 ```ken
 -- The lines to write, and whether every name was set.
-data Report = MkReport (List Bytes) Bool
+data Answer = MkAnswer (List Bytes) Bool
 
-fn report (end : Bytes) (names : List Bytes) (env : Env) : Report =
+fn answer (end : Bytes) (names : List Bytes) (env : Env) : Answer =
   match names {
-    Nil ↦ MkReport (entries end env) True;
+    Nil ↦ MkAnswer (entries end env) True;
     Cons _ _ ↦ look_up end names env
   }
 
@@ -162,18 +158,18 @@ fn entries (end : Bytes) (env : Env) : List Bytes =
       }
   }
 
-fn look_up (end : Bytes) (names : List Bytes) (env : Env) : Report =
+fn look_up (end : Bytes) (names : List Bytes) (env : Env) : Answer =
   match names {
-    Nil ↦ MkReport (Nil Bytes) True;
+    Nil ↦ MkAnswer (Nil Bytes) True;
     Cons name rest ↦ values_first (values_of end name env) (look_up end rest env)
   }
 
-fn values_first (found : List Bytes) (later : Report) : Report =
+fn values_first (found : List Bytes) (later : Answer) : Answer =
   match later {
-    MkReport lines all_set ↦
+    MkAnswer lines all_set ↦
       match found {
-        Nil ↦ MkReport lines False;
-        Cons _ _ ↦ MkReport (list_append Bytes found lines) all_set
+        Nil ↦ MkAnswer lines False;
+        Cons _ _ ↦ MkAnswer (list_append Bytes found lines) all_set
       }
   }
 
@@ -202,55 +198,33 @@ fn values (end : Bytes) (name : Bytes) (env : Env) : List Bytes =
 All lines go to one write, after they are joined. With nothing to print there
 is no write, so a standard output that takes no data is not an error then.
 
+`Capability.Process.Report` writes the lines and keeps whether that failed.
+`finish_with` takes two exit codes: 2 if the output was lost, whether or not every
+NAME was set, and otherwise 0 or 1 by the NAMEs. No message comes after the one
+write, so a loss is always reported with its reason. A message that cannot be
+written is dropped, and the exit is the same.
+
 ```ken
-proc emit (found : Report) : HostIO ReadOnly ExitCode visits [Console] =
+proc emit (found : Answer) : HostIO ReadOnly ExitCode visits [Console] =
   match found {
-    MkReport lines all_set ↦
-      match lines {
-        Nil ↦ host_pure ReadOnly ExitCode (exit_for all_set);
-        Cons _ _ ↦ emit_text (bytes_join lines) all_set
-      }
+    MkAnswer lines all_set ↦
+      host_bind
+        ReadOnly
+        Report
+        ExitCode
+        (match lines {
+          Nil ↦ host_pure ReadOnly Report no_report;
+          Cons _ _ ↦ put_text ReadOnly (bytes_join lines) no_report
+        })
+        (finish_with
+          ReadOnly
+          b"printenv"
+          2
+          (match all_set {
+            True ↦ ExitCode.Success;
+            False ↦ ExitCode.Failure 1
+          }))
   }
-
-fn exit_for (all_set : Bool) : ExitCode =
-  match all_set {
-    True ↦ ExitCode.Success;
-    False ↦ ExitCode.Failure 1
-  }
-```
-
-A failed write is reported with the record of lost output in
-`Capability.System.ErrorText`, and the exit is then 2, whether or not every
-NAME was set. No message comes after the one write, so the record always holds
-the reason. A message that cannot be written is dropped, and the exit is the
-same.
-
-```ken
-proc emit_text (text : Bytes) (all_set : Bool) : HostIO ReadOnly ExitCode visits [Console] =
-  host_bind
-    ReadOnly
-    (Result IOError Unit)
-    ExitCode
-    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout text))
-    (λwritten.
-      match write_error_text (after_write written NoneLost) {
-        None ↦ host_pure ReadOnly ExitCode (exit_for all_set);
-        Some problem ↦ complain problem
-      })
-
-proc misuse (problem : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
-  complain (bytes_concat problem b"\nTry 'printenv --help' for more information.")
-
-proc complain (problem : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
-  host_bind
-    ReadOnly
-    (Result IOError Unit)
-    ExitCode
-    (host_console
-      ReadOnly
-      (Result IOError Unit)
-      (write ConsoleStream.Stderr (bytes_concat b"printenv: " (bytes_concat problem b"\n"))))
-    (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 2))
 ```
 
 ## Exit codes
@@ -259,7 +233,7 @@ proc complain (problem : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   and the environment was written.
 - **1:** At least one NAME is not set.
 - **2:** An option was refused, or standard output could not be written. Stderr
-  says which.
+  says which, unless the reader of a pipe has gone.
 
 ## Divergences from GNU
 
@@ -276,7 +250,7 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   GNU left it out for a line of more than 4,096 octets on a full device, and
   gave it for some longer outputs to a file that reached its largest size.
 - **A reader that goes away.** GNU dies of SIGPIPE. Ken ignores that signal,
-  so the tool prints `printenv: write error: Broken pipe` and exits 2.
+  so the tool exits 2. Neither prints anything.
 - **A standard output that is closed, or open only for reading,** takes every
   write, and the exit is the same as for a write that worked. GNU prints
   `printenv: write error: Bad file descriptor` and exits 2.

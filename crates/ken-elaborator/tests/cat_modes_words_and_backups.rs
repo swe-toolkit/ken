@@ -60,8 +60,8 @@ fn the_shared_packages_add_no_trust() {
 /// MEASURED: a client that states the laws for all their arguments, with public names only.
 /// CLAIMED: an action changes no bit that it may not touch; a bit that no action settles stays;
 /// a mode such as `00755` is what the entry has afterwards; a whole word wins over a longer one;
-/// a suffix that is used has no slash; and a run that has failed cannot end with 0 after a
-/// warning. THE GAP: that a text is read as GNU reads it is shown by the rows of the tools.
+/// a suffix that is used has no slash; and a run that has failed keeps its failure code after
+/// a warning. THE GAP: that a text is read as GNU reads it is shown by the rows of the tools.
 #[test]
 fn a_client_gets_the_laws() {
     let mut env = ElabEnv::new().expect("prelude");
@@ -71,7 +71,7 @@ fn a_client_gets_the_laws() {
     env.elaborate_file(
         "import Core.Classes.LawfulClasses (IsTrue)\n\
          import Capability.Filesystem.Backup (has_slash, usable_octets)\n\
-         import Capability.Process.Report (Report, failure, report_code, report_warning)\n\
+         import Capability.Process.Report (Report, report_code_with, report_warning)\n\
          import Capability.Process.Word (Word, by_word, is_word, word_meaning)\n\
          import Data.Collections.Derived (filter)\n\
          import Data.Filesystem.ModeChange\n\
@@ -96,9 +96,10 @@ fn a_client_gets_the_laws() {
            by_word::whole_word_counts a t ws o g w rest there\n\
          theorem no_slash (s : List UInt8) : Equal Bool (has_slash (usable_octets s)) False =\n\
            usable_octets::stays_here s\n\
-         theorem still_failed (r : Report) (p : Equal ExitCode (report_code r) failure)\n\
-             : Equal ExitCode (report_code (report_warning r)) failure =\n\
-           report_code::warning_keeps_failure r p",
+         theorem still_failed (c : UInt8) (o : ExitCode) (r : Report)\n\
+             (p : Equal ExitCode (report_code_with c o r) (ExitCode.Failure c))\n\
+             : Equal ExitCode (report_code_with c o (report_warning r)) (ExitCode.Failure c) =\n\
+           report_code_with::warning_keeps_failure c o r p",
     )
     .expect("a client gets the laws");
 }

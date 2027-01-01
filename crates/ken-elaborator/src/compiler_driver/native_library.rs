@@ -36,7 +36,7 @@ use crate::saved_export::{
 };
 
 pub(super) const COMPANION_KIND: &str = "KenNativeLibraryCompanion";
-pub(super) const COMPANION_VERSION: u64 = 7;
+pub(super) const COMPANION_VERSION: u64 = 8;
 const COMPANION_SPEC_REF: &str = "spec/40-runtime/49-library-artifact-contract.md";
 const NAME_KIND: &str = "KenNativeLibraryExportName";
 const NAME_VERSION: u64 = 2;

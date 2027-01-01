@@ -373,7 +373,7 @@ impl Companion {
         let mut reader = Reader(fields);
         assert_eq!(
             (reader.text().as_str(), reader.number()),
-            ("KenNativeLibraryCompanion", 7)
+            ("KenNativeLibraryCompanion", 8)
         );
         reader.text();
         assert_eq!(

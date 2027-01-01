@@ -2,18 +2,19 @@
 
 Format: `../README.md`.
 Spec: Chapter 46 §1.3 and Chapter 49 §§2.2, 2.3, 3.2, 4, 5, 6,
-7.1, 7.3, and 7.5 at exact tip
-`6d0acd39c51cb615290aec94f2898871dedceb88`.
+7.1, 7.3, and 7.5 at exact Spec tip
+`a145116f25a271ee291c6b9d9e99ede211090dc0`.
 Ruling: Architect `evt_4k6bdr1v912hv` §§1, 3–8; amended AC-2:
 Steward `evt_6r8hjtq0pms76`.
 
-These are authored expectations, not execution results. For each of the
-nine source-equivalence rows, compare the same program built from the
-libraries' source with the program built from the pinned archives,
-companions, and saved exports. The build request supplies dependencies
-before dependents even when the program source imports fewer libraries.
-Source imports and request pins are separate: no library is discovered by
-source import.
+These are authored expectations, not execution results. Positive library
+fixtures use v8 `ken-library-static-v1` companions; version 0 through 7
+refusal is in `seed-native-library-data-values.md`. For each of the nine
+source-equivalence rows, compare the same program built from the libraries'
+source with the program built from the pinned archives, companions, and saved
+exports. The build request supplies dependencies before dependents even when
+the program source imports fewer libraries. Source imports and request pins
+are separate: no library is discovered by source import.
 
 For each changed-companion refusal, keep the archive and saved exports
 fixed unless the row says otherwise. Recompute `companion_hash` and the
@@ -408,10 +409,8 @@ These are authored mutation expectations, not reports of executed mutants.
 ## Provenance and evidence boundary
 
 First-party provenance: Architect ruling `evt_4k6bdr1v912hv` §8, amended
-AC-2 `evt_6r8hjtq0pms76`, Chapter 46 §1.3 and Chapter 49 at exact tip
-`6d0acd39c51cb615290aec94f2898871dedceb88`, and first principles. No
-external references or `local/refs` were consulted; there was no
-reference contact. These are authored expectations. No tests, builds,
-runtime execution, CI, or official conformance-runner results are
-claimed. Final exact-tip vote awaits review of the seed child on this
-corrected base.
+AC-2 `evt_6r8hjtq0pms76`, Chapter 46 §1.3, Chapter 49 at exact Spec tip
+`a145116f25a271ee291c6b9d9e99ede211090dc0`, and first principles. No external
+references or `local/refs` were consulted; there was no reference contact.
+These are authored expectations. No tests, builds, runtime execution, CI, or
+official conformance-runner results are claimed.

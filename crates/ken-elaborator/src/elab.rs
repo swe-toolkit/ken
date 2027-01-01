@@ -5,7 +5,7 @@
 //! lowering to checked subset Σ, `prove`/`law` declaration elaboration, `old` elaboration.
 
 use std::borrow::Cow;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 // Raw query aliases are intentionally conspicuous: any active-frame-reachable
@@ -47,7 +47,10 @@ mod scope_restore_tests;
 use crate::ast::{
     BinOp, DefKeyword, Fixity, FixityAssoc, LiteralPat, NumLit, RecursiveResultSelector,
 };
-use crate::classes::{ClassEnv, ClassInfo, ClassKind, InstanceConstraintInfo, InstanceHeadKey, InstanceInfo};
+use crate::classes::{
+    ClassEnv, ClassInfo, ClassKind, FieldRelease, InstanceConstraintInfo, InstanceHeadKey,
+    InstanceInfo,
+};
 use crate::data;
 use crate::error::{ArmDeadCause, ElabError, MissingPatternWitness, RecursiveResultSort, Span};
 use crate::numbers::{AddEntry, BinOpEntry, DivEntry, NumericEnv, NumericLitVal};
@@ -987,9 +990,9 @@ struct ElabCtx<'e> {
     /// values (`holds_under_enclosing_lets`). A performed `let`'s binder is a
     /// continuation's parameter and has none.
     let_values: Vec<(usize, Term)>,
-    /// Per entered match: (context base, virtual base, arm-stack base,
-    /// scrutinee latent).
-    match_entry_latents: Vec<(usize, usize, usize, crate::effects::RowType)>,
+    /// Per entered match: (context base, virtual base, arm-stack base, the
+    /// match's place, scrutinee latent).
+    match_entry_latents: Vec<(usize, usize, usize, Span, crate::effects::RowType)>,
     /// Per entered arm body: (lo, hi, vlo, vhi, latent).
     match_arm_latents: Vec<(usize, usize, usize, usize, crate::effects::RowType)>,
     /// The sink `§6.2` instance search appends its provenance to.
@@ -1366,32 +1369,51 @@ impl<'e> ElabCtx<'e> {
             })
     }
 
-    /// A match's scrutinee latent, read before any binder is pushed.
-    #[inline(never)]
-    fn enter_match_latent(&mut self, scrut: &RExpr) {
-        let latent = match self.effect_rows {
-            Some(rows) => {
-                let outer = |index, name: &str| self.surface_latent(index, name);
-                let mut scope = LatentScope::new(&outer)
-                    .with_alias(self.alias_latent())
-                    .with_cells(&self.cell_latents);
-                let row = infer_expr_row_type(scrut, &rows, None, &mut scope);
-                let named = bound_value_latent_from_row(scrut, &row, &rows, &scope);
-                row.join(named)
-            }
-            None => crate::effects::RowType::empty(),
+    /// With this a scan of a row sees what the reads of class values release that have been
+    /// noted so far (`note_class_read`): all those in an expression that is elaborated
+    /// already. The dictionary of a constraint is known by its note, so the constraints,
+    /// which could only name one of its instances, are left out.
+    fn noted_reads(&self) -> Option<ProjectionPurityCtx<'_>> {
+        Some(ProjectionPurityCtx {
+            env: &*self.env,
+            globals: self.globals,
+            class_env: self.class_env?,
+            local_constraints: &[],
+            class_reads: self.effect_rows?.class_reads?,
+        })
+    }
+
+    /// What a match's scrutinee and the names for its parts release.
+    fn scrutinee_latent(&self, scrut: &RExpr) -> crate::effects::RowType {
+        let Some(rows) = self.effect_rows else {
+            return crate::effects::RowType::empty();
         };
+        let outer = |index, name: &str| self.surface_latent(index, name);
+        let mut scope = LatentScope::new(&outer)
+            .with_alias(self.alias_latent())
+            .with_cells(&self.cell_latents);
+        let reads = self.noted_reads();
+        let row = infer_expr_row_type(scrut, &rows, reads.as_ref(), &mut scope);
+        let named = bound_value_latent_from_row(scrut, &row, &rows, reads.as_ref(), &scope);
+        row.join(named)
+    }
+
+    /// Opens the match at `span`, before any binder is pushed.
+    #[inline(never)]
+    fn enter_match_latent(&mut self, scrut: &RExpr, span: &Span) {
+        let latent = self.scrutinee_latent(scrut);
         self.match_entry_latents.push((
             self.ctx.len(),
             self.matrix_virtual_surface_positions.len(),
             self.match_arm_latents.len(),
+            span.clone(),
             latent,
         ));
     }
 
     #[inline(never)]
     fn leave_match_latent(&mut self) {
-        let (.., arm_base, _) = self
+        let (_, _, arm_base, ..) = self
             .match_entry_latents
             .pop()
             .expect("match latent is balanced with its match");
@@ -1403,9 +1425,15 @@ impl<'e> ElabCtx<'e> {
     /// so the arm-body choke stays a tail call.
     #[inline(never)]
     fn enter_arm_latent(&mut self) {
-        let Some((lo, vlo, arm_base, latent)) = self.match_entry_latents.last().cloned() else {
+        let Some((lo, vlo, arm_base, span, mut latent)) = self.match_entry_latents.last().cloned()
+        else {
             return;
         };
+        // The patterns of the arm are compiled. If they take a class value apart, the names
+        // in them release what that reads.
+        if let Some(reads) = self.effect_rows.and_then(|rows| rows.class_reads) {
+            latent = latent.join(reads.taken_apart.at(&span));
+        }
         self.match_arm_latents.truncate(arm_base);
         self.match_arm_latents.push((
             lo,
@@ -1433,7 +1461,7 @@ impl<'e> ElabCtx<'e> {
         let scope = LatentScope::new(&outer)
             .with_alias(self.alias_latent())
             .with_cells(&self.cell_latents);
-        let_binder_latent(ty_opt, rhs, &rows, &scope)
+        let_binder_latent(ty_opt, rhs, &rows, self.noted_reads().as_ref(), &scope)
     }
 
     fn push_let_latent(&mut self, latent: crate::effects::RowType) {
@@ -1535,13 +1563,27 @@ impl<'e> ElabCtx<'e> {
         self.space_state = Some((self.ctx.len() - 1, cell_types.to_vec()));
     }
 
+    /// The scrutinee is elaborated, and no binder of the match is pushed. Only now are the
+    /// reads of class values noted that stand in it.
+    #[inline(never)]
+    fn join_scrutinee_reads(&mut self, scrut: &RExpr) {
+        let reads = self.effect_rows.and_then(|rows| rows.class_reads);
+        if reads.is_none_or(ClassReads::is_empty) {
+            return;
+        }
+        let row = self.scrutinee_latent(scrut);
+        if let Some((.., latent)) = self.match_entry_latents.last_mut() {
+            *latent = latent.clone().join(row);
+        }
+    }
+
     /// A match scrutinee releases its checked type's carried rows into the
     /// innermost match's latent, whatever expression produced it. Its
     /// syntactic latent alone misses a cell, a projection or a call.
     fn join_scrutinee_carried_row(&mut self, scrut_ty: &Term) {
         let carried = type_carried_row(self, scrut_ty);
-        if let Some(entry) = self.match_entry_latents.last_mut() {
-            entry.3 = entry.3.clone().join(carried);
+        if let Some((.., latent)) = self.match_entry_latents.last_mut() {
+            *latent = latent.clone().join(carried);
         }
     }
 }
@@ -1553,16 +1595,13 @@ struct LiftBinding {
     support: Option<GlobalId>,
 }
 
+/// A name of one matrix row that stands for a matched value and has no core
+/// binder of its own. `slot` is its occurrence slot, or its virtual slot when
+/// it names a split column.
 #[derive(Clone)]
-struct MatrixAliasType {
-    name: String,
-    ty: Term,
-    install_depth: usize,
-}
-
-#[derive(Clone)]
-struct MatrixVirtualAlias {
+struct MatrixRowAlias {
     slot: usize,
+    virtual_slot: bool,
     name: String,
     occurrence: Term,
     ty: Term,
@@ -1585,21 +1624,17 @@ fn or_binder_type_error(mismatch: OrBinderTypeMismatch) -> ElabError {
     }
 }
 
+/// What the alternatives of one match's or-patterns have to agree on. Names,
+/// their types and hidden positions belong to a row, not to this frame.
 #[derive(Clone)]
 struct PatternAliasTypeFrame {
-    aliases: HashMap<(usize, usize), MatrixAliasType>,
-    /// Only slots originating inside `RPatKind::Or` require cross-alternative
-    /// common-context type equality. Other aliases may be revisited after a
-    /// wildcard row expands and retain their existing last-visit behavior.
-    or_slots: HashSet<(usize, usize)>,
+    /// The type of each or-pattern name at the first alternative that reached
+    /// it since the or-pattern was last expanded, with its context depth.
+    or_binder_types: HashMap<(usize, usize), (Term, usize)>,
     /// The context depth at the matrix column where each or-slot's residual
     /// row was duplicated. This is the exact common pre-branch context.
     or_common_depths: HashMap<(usize, usize), usize>,
     type_mismatch: Option<OrBinderTypeMismatch>,
-    /// Occurrence-backed variables and anonymous wildcards are lexical aliases,
-    /// not core binders. Their per-leaf core positions must be hidden while the
-    /// shared arm body is elaborated.
-    hidden_slots: HashSet<(usize, usize)>,
 }
 
 #[derive(Clone)]
@@ -2374,7 +2409,8 @@ fn prepare_performed_let_rhs(
         .with_alias(cx.alias_latent())
         .with_cells(&cx.cell_latents);
     if cx.numeric_env.effect_sequencing_ids().is_none()
-        || (let_rhs_row(rhs, &rows, None, &mut scope) == crate::effects::RowType::empty()
+        || (let_rhs_row(rhs, &rows, cx.noted_reads().as_ref(), &mut scope)
+            == crate::effects::RowType::empty()
             && !recursive_result_slot_may_perform(cx, rhs))
     {
         return Ok(None);
@@ -2388,7 +2424,21 @@ fn prepare_performed_let_rhs(
         })
         .transpose()?;
     let snapshot = annotation.as_ref().map(|_| refinement_snapshot::Snapshot::capture(cx));
-    let (mut rhs_core, mut rhs_ty) = infer(cx, rhs)?;
+    let inferred = infer(cx, rhs);
+    if let (Err(error), Some(_)) = (&inferred, &annotation) {
+        let error = error.clone();
+        if let Some(snapshot) = snapshot {
+            snapshot.rollback(cx)?;
+        }
+        // A record literal, for example, that holds the field of a class value: it needs the
+        // written type, and performs nothing.
+        return if only_class_reads_perform(cx, rhs) {
+            Ok(None)
+        } else {
+            Err(error)
+        };
+    }
+    let (mut rhs_core, mut rhs_ty) = inferred?;
     refine_let_rhs(cx, &mut rhs_core, &mut rhs_ty)?;
     let Some(tree) = let_itree_parts(cx, &rhs_ty) else {
         if let Some(snapshot) = snapshot {
@@ -2448,6 +2498,44 @@ fn recursive_result_slot_may_perform(cx: &ElabCtx<'_>, rhs: &RExpr) -> bool {
         })
 }
 
+/// Whether nothing but a read of a class value says that `rhs` performs.
+#[inline(never)]
+fn only_class_reads_perform(cx: &ElabCtx<'_>, rhs: &RExpr) -> bool {
+    let Some(rows) = cx.effect_rows else {
+        return false;
+    };
+    let outer = |index, name: &str| cx.surface_latent(index, name);
+    let mut scope = LatentScope::new(&outer)
+        .with_alias(cx.alias_latent())
+        .with_cells(&cx.cell_latents);
+    let_rhs_row(rhs, &rows, None, &mut scope) == crate::effects::RowType::empty()
+        && !recursive_result_slot_may_perform(cx, rhs)
+}
+
+/// Whether `value`, which a `let` has elaborated from `rhs`, shows an action that
+/// [`let_may_perform`] did not see before. Only then are the reads of class values noted
+/// that stand in `rhs`. A value that holds the action in something else stays as it is.
+/// An error can come of an action that stands where its result is wanted. So can a wrong
+/// value, which only the kernel refuses, where `ty_opt` is written: the type of the value
+/// is then not its own, and the sequenced arm decides (`prepare_performed_let_rhs`).
+#[inline(never)]
+fn performs_by_its_class_reads(
+    cx: &ElabCtx<'_>,
+    ty_opt: &Option<RType>,
+    rhs: &RExpr,
+    value: &Result<(Term, Term), ElabError>,
+    expected: Option<&Term>,
+) -> bool {
+    cx.effect_rows
+        .and_then(|rows| rows.class_reads)
+        .is_some_and(|reads| !reads.is_empty())
+        && (ty_opt.is_some()
+            || value
+                .as_ref()
+                .map_or(true, |(_, ty)| let_itree_parts(cx, ty).is_some()))
+        && let_may_perform(cx, rhs, expected)
+}
+
 /// Whether a `let` can take the `36 §2.4` sequenced arm. It reads the
 /// syntactic row plane or the selected recursive result's checked tree type.
 /// An ordinary `let` holds only a bool in its recursive frame.
@@ -2459,7 +2547,8 @@ fn let_may_perform(cx: &ElabCtx<'_>, rhs: &RExpr, expected: Option<&Term>) -> bo
         .with_alias(cx.alias_latent())
         .with_cells(&cx.cell_latents);
     cx.numeric_env.effect_sequencing_ids().is_some()
-        && (let_rhs_row(rhs, &rows, None, &mut scope) != crate::effects::RowType::empty()
+        && (let_rhs_row(rhs, &rows, cx.noted_reads().as_ref(), &mut scope)
+            != crate::effects::RowType::empty()
             || recursive_result_slot_may_perform(cx, rhs))
         && expected.map_or(true, |expected| let_itree_parts(cx, expected).is_some())
 }
@@ -2661,7 +2750,8 @@ fn refuse_unsequenced_performed_let(
 
 fn elaborate_if_condition(cx: &mut ElabCtx<'_>, condition: &RExpr) -> Result<Term, ElabError> {
     let (condition_core, condition_ty) = infer(cx, condition)?;
-    let (condition_core, _) = forget_subset_at_elimination_head(cx, condition_core, condition_ty);
+    let (condition_core, _) =
+        forget_subset_at_elimination_head(cx, condition_core, condition_ty, condition.span());
     let bool_ty = Term::indformer(cx.numeric_env.bool_id, vec![]);
     match kernel_check_current(cx, &condition_core, &bool_ty) {
         Ok(()) => {}
@@ -5030,7 +5120,7 @@ fn install_embedded_method_sentinels(
         plan_slots: Option<&[usize]>,
         next_elim: &mut usize,
         seen: &mut [bool],
-        repair_error: &std::cell::RefCell<Option<ElabError>>,
+        repair_error: &RefCell<Option<ElabError>>,
         local: usize,
     ) -> Term {
         let env: &GlobalEnv = &*cx.env;
@@ -5211,7 +5301,7 @@ fn install_embedded_method_sentinels(
             EmbeddedConvoyCompanion::IndexEquation(_) => true,
         })
         .collect();
-    let repair_error = std::cell::RefCell::new(None);
+    let repair_error = RefCell::new(None);
     let rewritten = go(
         cx,
         ctx,
@@ -11428,7 +11518,7 @@ fn infer_dependent_match_scrutinee(
     scrutinee: &RExpr,
 ) -> Result<(Box<Term>, Box<Term>), ElabError> {
     let (core, inferred) = infer(cx, scrutinee)?;
-    let (core, inferred) = forget_subset_at_elimination_head(cx, core, inferred);
+    let (core, inferred) = forget_subset_at_elimination_head(cx, core, inferred, scrutinee.span());
     let inferred = whnf(cx.env, &cx.ctx, &inferred);
     Ok((Box::new(core), Box::new(inferred)))
 }
@@ -11745,7 +11835,7 @@ fn check_match_dependent(
 ) -> Result<Term, ElabError> {
     let split_id = cx.mint_split();
     cx.active_splits.push(split_id);
-    cx.enter_match_latent(scrut);
+    cx.enter_match_latent(scrut, span);
     let snapshot = refinement_snapshot::Snapshot::capture_boxed(cx);
     let first = check_match_dependent_once(cx, scrut, equation, arms, expected, span, predicates);
     let result = finish_dependent_match_retry(
@@ -11836,6 +11926,7 @@ fn check_match_dependent_mode<const MAY_REFINE_GROUP_RESULT: bool>(
     let expected_zonked = zonked_dependent_expected(cx, expected);
     let original_expected = expected_zonked.as_ref();
     let (scrut_core, scrut_ty) = infer_dependent_match_scrutinee(cx, scrut)?;
+    cx.join_scrutinee_reads(scrut);
     cx.join_scrutinee_carried_row(&scrut_ty);
 
     let (d_id, family_level_args, scrut_args) = dependent_scrutinee_family(&scrut_ty, span)?;
@@ -15718,7 +15809,7 @@ fn infer_application_unsequenced(
         return Ok(call);
     }
     let (f_core, f_ty) = infer(cx, f)?;
-    let (f_core, f_ty) = forget_subset_at_elimination_head(cx, f_core, f_ty);
+    let (f_core, f_ty) = forget_subset_at_elimination_head(cx, f_core, f_ty, f.span());
     let f_ty_wh = whnf(cx.env, &cx.ctx, &f_ty);
     match f_ty_wh {
         Term::Pi(dom, cod) => {
@@ -15745,13 +15836,19 @@ fn elimination_head_type(cx: &ElabCtx<'_>, ty: Term) -> Term {
 /// so this works even when the base was an introduction form.
 #[inline(never)]
 fn forget_subset_at_elimination_head(
-    cx: &ElabCtx<'_>, core: Term, ty: Term,
+    cx: &ElabCtx<'_>,
+    core: Term,
+    ty: Term,
+    span: &Span,
 ) -> (Term, Term) {
     match subset_refinement(cx, &ty) {
-        Some((carrier, _)) => (
-            Term::proj1(Term::Ascript(Box::new(core), Box::new(ty))),
-            carrier,
-        ),
+        Some((carrier, _)) => {
+            note_class_read(cx, &ty, ClassRead::Whole, span);
+            (
+                Term::proj1(Term::Ascript(Box::new(core), Box::new(ty))),
+                carrier,
+            )
+        }
         None => (core, ty),
     }
 }
@@ -15859,7 +15956,7 @@ fn infer_sequenced_bind(
             infer_expr_row_type(
                 &body_expr,
                 &rows,
-                None,
+                cx.noted_reads().as_ref(),
                 &mut LatentScope::new(&outer)
                     .with_alias(cx.alias_latent())
                     .with_cells(&cx.cell_latents),
@@ -16534,6 +16631,83 @@ fn infer_j(
     Ok((term_j, result_ty))
 }
 
+fn named_type_head(ty: &Term) -> Option<GlobalId> {
+    match ty {
+        Term::App(head, _) => match head.as_ref() {
+            Term::Const { id, .. } => Some(*id),
+            _ => None,
+        },
+        Term::Const { id, .. } => Some(*id),
+        _ => None,
+    }
+}
+
+/// The class whose value has the type `ty`, however many definitions stand in front of it.
+/// For the kernel the class is a pair type like any other, so the reduction stops at each
+/// class of which a field releases something.
+fn class_of_value(cx: &ElabCtx<'_>, ty: &Term) -> Option<GlobalId> {
+    let classes = cx.class_env?;
+    let ty = cx.metas.zonk_term(ty);
+    let class = |ty: &Term| named_type_head(ty).filter(|id| classes.class_by_id(*id).is_some());
+    if matches!(ty, Term::Sigma(..)) {
+        return None;
+    }
+    class(&ty).or_else(|| {
+        let is_definition = |id: &GlobalId| cx.env.transparent_body(*id).is_some();
+        let mut acting = classes.classes_that_release();
+        acting.retain(is_definition);
+        if acting.is_empty() {
+            return None;
+        }
+        let folded = cx.env.with_recursion_barriers(&acting);
+        class(&whnf(&folded.expect("these are definitions"), &cx.ctx, &ty))
+    })
+}
+
+/// How a value is read whose type may be a class.
+enum ClassRead<'r> {
+    /// One field, by its name.
+    Field(usize),
+    /// The fields that a record pattern names.
+    Named(&'r [usize]),
+    /// By position, by a tuple pattern, or by its use as its first field, which a refinement
+    /// type allows. What is left after such a read is a pair to which no class belongs, so
+    /// this one pays for every field.
+    Whole,
+}
+
+/// Every place that takes a value apart asks here, with the type of the value as it was
+/// inferred and the place of the expression that reads it (`33 §5.2`).
+fn note_class_read(cx: &ElabCtx<'_>, ty: &Term, read: ClassRead<'_>, span: &Span) {
+    let Some(reads) = cx.effect_rows.and_then(|rows| rows.class_reads) else {
+        return;
+    };
+    let class = class_of_value(cx, ty).and_then(|id| cx.class_env?.class_by_id(id));
+    let Some(class) = class else {
+        return;
+    };
+    for field in 0..class.field_releases.len() {
+        let is_read = match read {
+            ClassRead::Field(read) => field == read,
+            ClassRead::Named(read) => read.contains(&field),
+            ClassRead::Whole => true,
+        };
+        let row = class.released_row(field);
+        if is_read && !is_empty_closed_row(&row) {
+            let noted = match read {
+                ClassRead::Field(_) => &reads.by_name,
+                ClassRead::Named(_) | ClassRead::Whole => &reads.taken_apart,
+            };
+            noted.join(span, row);
+        }
+    }
+}
+
+fn named_projection_owner(cx: &ElabCtx<'_>, ty: &Term) -> bool {
+    named_type_head(ty).is_some_and(|id| cx.class_env
+        .is_some_and(|classes| classes.projection_by_type_id(id).is_some()))
+}
+
 /// `e.field` — Σ-record field projection (`33 §5.2` η). Infers `e`'s type,
 /// identifies which registered named-field owner produced its transparent
 /// type identity, finds `field`'s
@@ -16543,19 +16717,6 @@ fn infer_j(
 /// its own self-projection off the SAME base (works whether `base` is a
 /// concrete instance value or an opaque bound variable like a `where`-
 /// supplied dictionary).
-fn named_projection_owner(cx: &ElabCtx<'_>, ty: &Term) -> bool {
-    let id = match ty {
-        Term::App(head, _) => match head.as_ref() {
-            Term::Const { id, .. } => Some(*id),
-            _ => None,
-        },
-        Term::Const { id, .. } => Some(*id),
-        _ => None,
-    };
-    id.is_some_and(|id| cx.class_env
-        .is_some_and(|classes| classes.projection_by_type_id(id).is_some()))
-}
-
 fn infer_proj(
     cx: &mut ElabCtx,
     base: &RExpr,
@@ -16568,7 +16729,7 @@ fn infer_proj(
     let (base_core, base_ty) = if named_projection_owner(cx, &base_ty) {
         (base_core, base_ty)
     } else {
-        forget_subset_at_elimination_head(cx, base_core, base_ty)
+        forget_subset_at_elimination_head(cx, base_core, base_ty, base.span())
     };
     // Deliberately inspect `base_ty` AS ELABORATED (never `whnf`'d): a named
     // owner type is itself `Decl::Transparent`, so `whnf` would eagerly unfold
@@ -16613,6 +16774,7 @@ fn infer_proj(
             name: field.to_string(),
             span: span.clone(),
         })?;
+    note_class_read(cx, &base_ty, ClassRead::Field(idx), span);
 
     // Build proj1(proj2^idx(base_core)) — field `idx`'s value. Each
     // earlier field's self-projection (proj1(proj2^j(base_core)), j<idx)
@@ -16646,6 +16808,7 @@ fn infer_positional_proj(
     span: &Span,
 ) -> Result<(Term, Term), ElabError> {
     let (base_core, base_ty) = infer(cx, base)?;
+    note_class_read(cx, &base_ty, ClassRead::Whole, span);
     let base_ty_wh = whnf(cx.env, &cx.ctx, &base_ty);
     let Term::Sigma(domain, codomain) = base_ty_wh else {
         return Err(ElabError::PositionalProjectionNotPair {
@@ -16899,7 +17062,7 @@ fn elab_binop(
     span: &Span,
 ) -> Result<(Term, Term), ElabError> {
     let (lhs_core, lhs_ty) = infer(cx, lhs)?;
-    let (lhs_core, lhs_ty) = forget_subset_at_elimination_head(cx, lhs_core, lhs_ty);
+    let (lhs_core, lhs_ty) = forget_subset_at_elimination_head(cx, lhs_core, lhs_ty, lhs.span());
     let lhs_ty_wh = whnf(cx.env, &cx.ctx, &lhs_ty);
 
     match op {
@@ -17578,6 +17741,7 @@ fn coerce_refinement(
         return Ok(pair);
     }
     if let Some((carrier, _)) = subset_refinement(cx, &source) {
+        note_class_read(cx, &source, ClassRead::Whole, span);
         let typed = Term::Ascript(Box::new(core), Box::new(source));
         return coerce_refinement(cx, Term::proj1(typed), &carrier, &target, span);
     }
@@ -18802,6 +18966,21 @@ fn field_type_earns_proc(ty: &RType, is_applicative: &dyn Fn(&RType) -> bool) ->
         || type_has_applicative_row_polymorphic_contract(ty, is_applicative)
 }
 
+/// What a read of a class field releases (`33 §5.2`): the row that its type writes, with
+/// what a named type in it carries, as for a parameter.
+fn class_field_release(field: &RClassField, effect_rows: &CheckedEffectRows<'_>) -> FieldRelease {
+    let row = written_type_row(&field.ty, effect_rows);
+    let labels = row.concrete_effects();
+    let is_unknown = |label: &String| label.starts_with(UNKNOWN_ROW_VARIABLE);
+    let writes_a_variable = labels.effects().any(is_unknown);
+    let is_open = field.purity == Some(DefKeyword::Proc) && is_empty_closed_row(&row);
+    if writes_a_variable || is_open {
+        FieldRelease::OwnLabel
+    } else {
+        FieldRelease::Row(row)
+    }
+}
+
 fn class_field_declared_row(keyword: DefKeyword, field_name: &str) -> crate::effects::RowType {
     match keyword {
         DefKeyword::Proc => {
@@ -18894,9 +19073,7 @@ struct ProjectionPurityCtx<'a> {
     globals: &'a HashMap<String, GlobalId>,
     class_env: &'a ClassEnv,
     local_constraints: &'a [RInstanceConstraint],
-    // None means an unresolved RCon in a dictionary domain: projecting it
-    // must be treated as unknown, never as an empty effect row.
-    bound_dict_classes: &'a [(String, Option<GlobalId>)],
+    class_reads: &'a ClassReads,
 }
 
 fn instance_class_for_global(
@@ -18968,129 +19145,29 @@ fn projected_instance_id(base: &RExpr, ctx: &ProjectionPurityCtx<'_>) -> Option<
     }
 }
 
+/// What the projection of `field` from `base` at `span` releases if `base` is a class value:
+/// the row of the field in an instance that is named, and else what its class says of the
+/// field.
 fn projected_field_row_type(
     base: &RExpr,
     field: &str,
+    span: &Span,
     ctx: Option<&ProjectionPurityCtx<'_>>,
 ) -> crate::effects::RowType {
     let Some(ctx) = ctx else {
         return crate::effects::RowType::empty();
     };
-    if let RExpr::RVar(_, name, _) = base {
-        if let Some((_, class_id)) = ctx.bound_dict_classes.iter().find(|(n, _)| n == name) {
-            return class_id.map_or_else(
-                || crate::effects::RowType::singleton("unknown checked class owner"),
-                |id| projected_class_field_row_type(ctx.class_env, id, field),
-            );
-        }
-    }
-    let Some(instance_id) = projected_instance_id(base, ctx) else {
-        return crate::effects::RowType::empty();
-    };
-    let Some(instance) = instance_class_for_global(ctx.class_env, instance_id) else {
-        return crate::effects::RowType::empty();
-    };
-    let class_name = &instance.class_name;
-    let Some(class_info) = ctx.class_env.class_by_id(instance.class_id) else {
-        return crate::effects::RowType::singleton("unknown checked class owner");
-    };
-    let Some(idx) = class_info
-        .projection
-        .field_names
-        .iter()
-        .position(|n| n == field)
-    else {
-        return crate::effects::RowType::empty();
-    };
-    if let Some(row) = ctx
-        .class_env
-        .instances_by_id
-        .values()
-        .find(|inst| inst.instance_id == instance_id)
-        .and_then(|inst| inst.field_effect_rows.get(idx))
+    projected_instance_id(base, ctx)
+        .and_then(|id| instance_class_for_global(ctx.class_env, id))
+        .and_then(|instance| {
+            let class = ctx.class_env.class_by_id(instance.class_id)?;
+            let names = class.projection.field_names;
+            let field = names.iter().position(|name| name == field)?;
+            instance.field_effect_rows.get(field)
+        })
         .filter(|row| !is_empty_closed_row(row))
-    {
-        return row.clone();
-    }
-    match class_info.field_purities.get(idx).copied().flatten() {
-        Some(DefKeyword::Proc) => crate::effects::RowType::singleton(format!(
-            "projected proc class field `{}.{}`",
-            class_name, field
-        )),
-        _ => crate::effects::RowType::empty(),
-    }
-}
-
-fn projected_class_field_row_type(
-    class_env: &ClassEnv,
-    class_id: GlobalId,
-    field: &str,
-) -> crate::effects::RowType {
-    let Some(class_info) = class_env.class_by_id(class_id) else {
-        return crate::effects::RowType::singleton("unknown checked class owner");
-    };
-    let Some(idx) = class_info
-        .projection
-        .field_names
-        .iter()
-        .position(|n| n == field)
-    else {
-        return crate::effects::RowType::empty();
-    };
-    match class_info.field_purities.get(idx).copied().flatten() {
-        Some(DefKeyword::Proc) => crate::effects::RowType::singleton(format!(
-            "projected proc class field `{}.{}`",
-            class_info.projection.owner_name, field
-        )),
-        _ => crate::effects::RowType::empty(),
-    }
-}
-
-fn class_id_for_dictionary_type(
-    env: &GlobalEnv,
-    class_env: &ClassEnv,
-    globals: &HashMap<String, GlobalId>,
-    ty: &RType,
-) -> Option<Option<GlobalId>> {
-    let mut head = ty;
-    while let RType::RApp(f, _, _) = head {
-        head = f.as_ref();
-    }
-    let id = match head {
-        RType::RCheckedGlobal { id, .. } => *id,
-        RType::RCon(name, _) => match globals.get(name).copied() {
-            Some(id) => id,
-            None => return Some(None), // unknown owner must not become an empty row
-        },
-        _ => return None,
-    };
-    if class_env.class_by_id(id).is_some() {
-        Some(Some(id))
-    } else if env.lookup(id).is_some() {
-        // A checked non-class declaration (record, data, alias) binds no
-        // dictionary; projecting it takes the ordinary record path.
-        None
-    } else {
-        // An id with no checked declaration stays an unknown owner.
-        Some(Some(id))
-    }
-}
-
-fn collect_bound_dictionary_params(
-    ty: Option<&RType>,
-    env: &GlobalEnv,
-    globals: &HashMap<String, GlobalId>,
-    class_env: &ClassEnv,
-) -> Vec<(String, Option<GlobalId>)> {
-    let mut dicts = Vec::new();
-    let mut cur = ty;
-    while let Some(RType::RPi(name, domain, codomain, _)) = cur {
-        if let Some(class_id) = class_id_for_dictionary_type(env, class_env, globals, domain) {
-            dicts.push((name.clone(), class_id));
-        }
-        cur = Some(codomain);
-    }
-    dicts
+        .cloned()
+        .unwrap_or_else(|| ctx.class_reads.by_name.at(span))
 }
 
 /// Two indices for one effect assertion: mutable spellings support local
@@ -19104,9 +19181,54 @@ pub(crate) struct CheckedEffectRows<'a> {
     carried_ids: &'a HashMap<GlobalId, crate::effects::RowType>,
     charged_names: &'a HashMap<String, Option<Vec<bool>>>,
     charged_ids: &'a HashMap<GlobalId, Vec<bool>>,
+    /// Where elaboration notes what each read of a class value releases.
+    class_reads: Option<&'a ClassReads>,
+}
+
+/// What the reads of class values in a declaration release (`33 §5.2`), by the place of the
+/// expression that reads. Only the checked type of a value says that it is a class, and the
+/// row traversal has no types. So elaboration notes it here (`note_class_read`), and the
+/// traversal takes it where that expression stands (`check_surface_purity`).
+#[derive(Default)]
+pub(crate) struct ClassReads {
+    /// Apart from the others, because an instance that is named says more of its field than
+    /// the class does.
+    by_name: NotedRows,
+    taken_apart: NotedRows,
+}
+
+#[derive(Default)]
+struct NotedRows(RefCell<HashMap<(usize, usize), crate::effects::RowType>>);
+
+impl NotedRows {
+    fn join(&self, span: &Span, row: crate::effects::RowType) {
+        let mut noted = self.0.borrow_mut();
+        let noted = noted
+            .entry((span.start, span.end))
+            .or_insert_with(crate::effects::RowType::empty);
+        *noted = noted.clone().join(row);
+    }
+
+    fn at(&self, span: &Span) -> crate::effects::RowType {
+        let noted = self.0.borrow().get(&(span.start, span.end)).cloned();
+        noted.unwrap_or_else(crate::effects::RowType::empty)
+    }
+}
+
+impl ClassReads {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.by_name.0.borrow().is_empty() && self.taken_apart.0.borrow().is_empty()
+    }
 }
 
 impl<'a> CheckedEffectRows<'a> {
+    pub(crate) fn noting(self, class_reads: &'a ClassReads) -> Self {
+        Self {
+            class_reads: Some(class_reads),
+            ..self
+        }
+    }
+
     pub(crate) fn new(
         names: &'a HashMap<String, crate::effects::RowType>,
         ids: &'a HashMap<GlobalId, crate::effects::RowType>,
@@ -19115,7 +19237,15 @@ impl<'a> CheckedEffectRows<'a> {
         charged_names: &'a HashMap<String, Option<Vec<bool>>>,
         charged_ids: &'a HashMap<GlobalId, Vec<bool>>,
     ) -> Self {
-        Self { names, ids, carried_names, carried_ids, charged_names, charged_ids }
+        Self {
+            names,
+            ids,
+            carried_names,
+            carried_ids,
+            charged_names,
+            charged_ids,
+            class_reads: None,
+        }
     }
 }
 
@@ -19303,6 +19433,9 @@ fn written_expr_row(expr: &RExpr, rows: &CheckedEffectRows<'_>) -> crate::effect
     }
 }
 
+/// The label of a row variable, which a type hides from whoever uses the value.
+const UNKNOWN_ROW_VARIABLE: &str = "unknown latent row variable";
+
 fn written_latent_row(row: &crate::ast::EffectRowSyntax) -> crate::effects::RowType {
     let heads = if row.heads.is_empty() {
         crate::effects::RowType::empty()
@@ -19314,7 +19447,7 @@ fn written_latent_row(row: &crate::ast::EffectRowSyntax) -> crate::effects::RowT
     match &row.tail {
         None => heads,
         Some(tail) => heads.join(crate::effects::RowType::singleton(format!(
-            "unknown latent row variable `{tail}`"
+            "{UNKNOWN_ROW_VARIABLE} `{tail}`"
         ))),
     }
 }
@@ -19405,6 +19538,7 @@ fn let_binder_latent(
     ty_opt: &Option<RType>,
     val: &RExpr,
     effect_rows: &CheckedEffectRows<'_>,
+    projection_ctx: Option<&ProjectionPurityCtx<'_>>,
     scope: &LatentScope<'_>,
 ) -> crate::effects::RowType {
     ty_opt
@@ -19412,24 +19546,28 @@ fn let_binder_latent(
         .map_or_else(crate::effects::RowType::empty, |ty| {
             written_type_row(ty, effect_rows)
         })
-        .join(bound_value_latent(val, effect_rows, scope))
+        .join(bound_value_latent(val, effect_rows, projection_ctx, scope))
 }
 
 /// The row a bound value releases when it is applied: a named value's row,
-/// a built closure's body row, and the rows an ascription writes.
+/// a built closure's body row, and the rows an ascription writes. A class
+/// value that is bound as its first field releases what that reads.
 fn bound_value_latent(
     val: &RExpr,
     effect_rows: &CheckedEffectRows<'_>,
+    projection_ctx: Option<&ProjectionPurityCtx<'_>>,
     scope: &LatentScope<'_>,
 ) -> crate::effects::RowType {
     match val {
-        RExpr::RVar(index, name, _) => scope.lookup(*index, name),
+        RExpr::RVar(index, name, _) => {
+            class_read_row(val, projection_ctx).join(scope.lookup(*index, name))
+        }
         RExpr::RSlotLocal { latent, .. } => latent.clone(),
-        RExpr::RPatternAlias(..) => scope.alias.clone(),
+        RExpr::RPatternAlias(..) => class_read_row(val, projection_ctx).join(scope.alias.clone()),
         RExpr::RCon(..) | RExpr::RCheckedGlobal { .. } => infer_expr_row_type(
             val,
             effect_rows,
-            None,
+            projection_ctx,
             &mut LatentScope::new(&|_, _| crate::effects::RowType::empty()),
         ),
         RExpr::RLam(..) => {
@@ -19437,15 +19575,20 @@ fn bound_value_latent(
             infer_expr_row_type(
                 val,
                 effect_rows,
-                None,
+                projection_ctx,
                 &mut LatentScope::new(&outer)
                     .with_alias(scope.alias.clone())
                     .with_cells(scope.cells),
             )
         }
-        RExpr::RAsc(inner, ty, _) => {
-            written_type_row(ty, effect_rows).join(bound_value_latent(inner, effect_rows, scope))
-        }
+        RExpr::RAsc(inner, ty, _) => class_read_row(val, projection_ctx)
+            .join(written_type_row(ty, effect_rows))
+            .join(bound_value_latent(
+                inner,
+                effect_rows,
+                projection_ctx,
+                scope,
+            )),
         // Any other value releases what evaluating it performs, read in the
         // closure body's delegating scope. Types and literals read as pure.
         _ => {
@@ -19453,7 +19596,7 @@ fn bound_value_latent(
             infer_expr_row_type(
                 val,
                 effect_rows,
-                None,
+                projection_ctx,
                 &mut LatentScope::new(&outer)
                     .with_alias(scope.alias.clone())
                     .with_cells(scope.cells),
@@ -19470,6 +19613,7 @@ fn bound_value_latent_from_row(
     val: &RExpr,
     row: &crate::effects::RowType,
     effect_rows: &CheckedEffectRows<'_>,
+    projection_ctx: Option<&ProjectionPurityCtx<'_>>,
     scope: &LatentScope<'_>,
 ) -> crate::effects::RowType {
     match val {
@@ -19478,9 +19622,10 @@ fn bound_value_latent_from_row(
         | RExpr::RPatternAlias(..)
         | RExpr::RCon(..)
         | RExpr::RCheckedGlobal { .. }
-        | RExpr::RLam(..) => bound_value_latent(val, effect_rows, scope),
-        RExpr::RAsc(inner, ty, _) => written_type_row(ty, effect_rows)
-            .join(bound_value_latent_from_row(inner, row, effect_rows, scope)),
+        | RExpr::RLam(..) => bound_value_latent(val, effect_rows, projection_ctx, scope),
+        RExpr::RAsc(inner, ty, _) => class_read_row(val, projection_ctx)
+            .join(written_type_row(ty, effect_rows))
+            .join(bound_value_latent_from_row(inner, row, effect_rows, projection_ctx, scope)),
         _ => row.clone(),
     }
 }
@@ -19571,9 +19716,44 @@ fn let_rhs_row(
 ) -> crate::effects::RowType {
     match val {
         RExpr::RLam(..) => crate::effects::RowType::empty(),
-        RExpr::RAsc(inner, _, _) => let_rhs_row(inner, effect_rows, projection_ctx, scope),
+        RExpr::RAsc(inner, _, _) => class_read_row(val, projection_ctx).join(let_rhs_row(
+            inner,
+            effect_rows,
+            projection_ctx,
+            scope,
+        )),
         _ => infer_expr_row_type(val, effect_rows, projection_ctx, scope),
     }
+}
+
+/// What `expr` itself releases by taking a class value apart.
+fn class_read_row(
+    expr: &RExpr,
+    projection_ctx: Option<&ProjectionPurityCtx<'_>>,
+) -> crate::effects::RowType {
+    projection_ctx.map_or_else(crate::effects::RowType::empty, |ctx| {
+        ctx.class_reads.taken_apart.at(expr.span())
+    })
+}
+
+/// The same for the groups that the fixities make of `operands`: elaboration sees each as an
+/// expression from its first operand to its last (`reassociate_rexpr`), and here the row of
+/// operands is still flat.
+fn class_read_row_of_groups(
+    operands: &[RExpr],
+    projection_ctx: Option<&ProjectionPurityCtx<'_>>,
+) -> crate::effects::RowType {
+    let mut row = crate::effects::RowType::empty();
+    let Some(ctx) = projection_ctx.filter(|ctx| !ctx.class_reads.is_empty()) else {
+        return row;
+    };
+    for (at, first) in operands.iter().enumerate() {
+        for last in &operands[at + 1..] {
+            let group = Span::merge(first.span(), last.span());
+            row = row.join(ctx.class_reads.taken_apart.at(&group));
+        }
+    }
+    row
 }
 
 fn infer_expr_row_type(
@@ -19582,7 +19762,8 @@ fn infer_expr_row_type(
     projection_ctx: Option<&ProjectionPurityCtx<'_>>,
     scope: &mut LatentScope<'_>,
 ) -> crate::effects::RowType {
-    match expr {
+    let read = class_read_row(expr, projection_ctx);
+    let row = match expr {
         RExpr::RCon(name, _) => effect_rows
             .names
             .get(name)
@@ -19635,7 +19816,13 @@ fn infer_expr_row_type(
                 .map_or_else(crate::effects::RowType::empty, |ty| {
                     written_type_row(ty, effect_rows)
                 })
-                .join(bound_value_latent_from_row(val, &row, effect_rows, scope));
+                .join(bound_value_latent_from_row(
+                    val,
+                    &row,
+                    effect_rows,
+                    projection_ctx,
+                    scope,
+                ));
             scope.entered.push((Some(name.clone()), latent));
             let body_row = infer_expr_row_type(body, effect_rows, projection_ctx, scope);
             scope.entered.pop();
@@ -19660,8 +19847,8 @@ fn infer_expr_row_type(
             row
         }
         RExpr::RPosProj(e, _, _) => infer_expr_row_type(e, effect_rows, projection_ctx, scope),
-        RExpr::RProj(e, field, _) => infer_expr_row_type(e, effect_rows, projection_ctx, scope)
-            .join(projected_field_row_type(e, field, projection_ctx)),
+        RExpr::RProj(e, field, span) => infer_expr_row_type(e, effect_rows, projection_ctx, scope)
+            .join(projected_field_row_type(e, field, span, projection_ctx)),
         // The operands' rows, joined -- identical to `RBinOp` below, because
         // the operator itself is a global binding and contributes no row of
         // its own at this stage.
@@ -19691,7 +19878,7 @@ fn infer_expr_row_type(
                     row = row.join(operator_row.clone());
                 }
             }
-            row
+            row.join(class_read_row_of_groups(operands, projection_ctx))
         }
         RExpr::RMatch { scrut, arms, .. } => {
             let mut row = infer_expr_row_type(scrut, effect_rows, projection_ctx, scope);
@@ -19727,11 +19914,31 @@ fn infer_expr_row_type(
                 projection_ctx,
                 scope,
             )),
-    }
+    };
+    read.join(row)
+}
+
+/// Whether a space operation declares what its body does.
+fn check_operation_row(
+    name: &str,
+    declared: &crate::effects::RowType,
+    inferred: &crate::effects::RowType,
+    span: &Span,
+) -> Result<(), ElabError> {
+    let decl = crate::effects::EffectDecl::new(name).with_declared_row_type(declared.clone());
+    crate::effects::check_decl_poly(&decl, inferred, &crate::effects::EffectRow::empty()).map_err(
+        |err| ElabError::TypeMismatch {
+            span: span.clone(),
+            reason: format!("false purity or effect escape in `{name}`: {err}"),
+        },
+    )
 }
 
 /// SURF-1 D2 purity-keyword check (`36 §1.6`) over the current production
 /// declaration path. Legacy `view` stays unchecked until the D3/D4 migration.
+///
+/// It is asked before the elaboration, with nothing in `class_reads`, and once more after
+/// it, with what the elaboration noted there.
 pub(crate) fn check_surface_purity(
     rdecl: &RDecl,
     effect_rows: &HashMap<String, crate::effects::RowType>,
@@ -19744,6 +19951,7 @@ pub(crate) fn check_surface_purity(
     refinement_facts: &RefinementFacts,
     globals: &HashMap<String, GlobalId>,
     class_env: &ClassEnv,
+    class_reads: &ClassReads,
 ) -> Result<(), ElabError> {
     let (keyword, is_space_op, visits, constraints) = match &rdecl.kind {
         RDeclKind::View {
@@ -19757,14 +19965,12 @@ pub(crate) fn check_surface_purity(
     };
 
     let declared = surface_declared_row_type(rdecl)?.unwrap_or_else(crate::effects::RowType::empty);
-    let bound_dict_classes =
-        collect_bound_dictionary_params(rdecl.ty.as_ref(), env, globals, class_env);
     let projection_ctx = ProjectionPurityCtx {
         env,
         globals,
         class_env,
         local_constraints: constraints,
-        bound_dict_classes: &bound_dict_classes,
+        class_reads,
     };
     let rows = CheckedEffectRows::new(effect_rows, effect_rows_by_id, carried_rows, carried_rows_by_id, charged_names, charged_ids);
     let mut scope = LatentScope::new(&|_, _| crate::effects::RowType::empty());
@@ -21368,6 +21574,7 @@ fn elaborate_associated_rdecl(
             &*refinement_facts,
             class_env,
             rdecl,
+            effect_rows,
             param,
             param_kind.as_ref(),
             fields,
@@ -21714,6 +21921,7 @@ fn elab_class_decl(
     refinement_facts: &RefinementFacts,
     class_env: &mut ClassEnv,
     rdecl: &RDecl,
+    effect_rows: &CheckedEffectRows<'_>,
     param: &Option<String>,
     param_kind: Option<&RType>,
     fields: &[RClassField],
@@ -21808,6 +22016,10 @@ fn elab_class_decl(
             field_names: fields.iter().map(|f| f.name.clone()).collect(),
             field_types: field_types.clone(),
             field_purities: fields.iter().map(|f| f.purity).collect(),
+            field_releases: fields
+                .iter()
+                .map(|field| class_field_release(field, effect_rows))
+                .collect(),
             type_id: id,
             kind,
             module_id: class_env.current_module,
@@ -21845,12 +22057,13 @@ fn compute_ordered_field_values(
     class_id: GlobalId,
     head_name: &str,
     head_core: &Term,
+    head_row: &crate::effects::RowType,
     fields: &[(String, RExpr)],
     constraints: &[RInstanceConstraint],
     effect_rows: &CheckedEffectRows<'_>,
     span: &Span,
 ) -> Result<(Vec<Term>, Vec<crate::effects::RowType>), ElabError> {
-    let (field_names, field_types, field_purities, has_param) = {
+    let (field_names, field_types, field_purities, field_claims, has_param) = {
         let ci = class_env
             .class_by_id(class_id)
             .ok_or_else(|| ElabError::UnresolvedCon {
@@ -21861,26 +22074,17 @@ fn compute_ordered_field_values(
             ci.projection.field_names.to_vec(),
             ci.projection.field_types.to_vec(),
             ci.field_purities.to_vec(),
+            (0..ci.field_releases.len())
+                .map(|i| match ci.field_releases[i] {
+                    FieldRelease::Row(_) => Some(ci.released_row(i).join(head_row.clone())),
+                    FieldRelease::OwnLabel => None,
+                })
+                .collect::<Vec<_>>(),
             ci.projection.head_param.is_some(),
         )
     };
-    let mut bound_dict_classes: Vec<(String, Option<GlobalId>)> = constraints
-        .iter()
-        .map(|constraint| {
-            let id = checked_class_id(
-                class_env,
-                cx.globals,
-                &constraint.class_name,
-                constraint.class_id,
-                span,
-            )
-            .expect("prerequisite checked before instance fields");
-            (constraint.binder.clone(), Some(id))
-        })
-        .collect();
-    if constraints.len() == 1 && constraints[0].binder != "d" {
-        bound_dict_classes.push(("d".to_string(), bound_dict_classes[0].1));
-    }
+    let no_reads = ClassReads::default();
+    let class_reads = effect_rows.class_reads.unwrap_or(&no_reads);
     let mut values: Vec<Term> = Vec::new();
     let mut field_rows: Vec<crate::effects::RowType> = Vec::new();
     for (i, fname) in field_names.iter().enumerate() {
@@ -21898,66 +22102,46 @@ fn compute_ordered_field_values(
         }
         args.extend(values.iter().cloned());
         let expected = ken_kernel::subst::subst_tel(&field_types[i], &args);
-        let projection_ctx = ProjectionPurityCtx {
-            env: cx.env,
-            globals: cx.globals,
-            class_env,
-            local_constraints: constraints,
-            bound_dict_classes: &bound_dict_classes,
-        };
-        let field_row = infer_expr_row_type(
-            &fields[pos].1, effect_rows, Some(&projection_ctx),
-            &mut LatentScope::new(&|_, _| crate::effects::RowType::empty()),
-        );
-        if let Some(keyword) = field_purities[i] {
-            check_instance_field_purity(
-                keyword,
-                class_name,
-                fname,
+        let checked_row = |cx: &ElabCtx| {
+            let projection_ctx = ProjectionPurityCtx {
+                env: cx.env,
+                globals: cx.globals,
+                class_env,
+                local_constraints: constraints,
+                class_reads,
+            };
+            let row = infer_expr_row_type(
                 &fields[pos].1,
                 effect_rows,
-                cx.env,
-                cx.refinement_facts,
-                cx.globals,
-                class_env,
-                constraints,
-                &bound_dict_classes,
-                span,
-            )?;
-        }
+                Some(&projection_ctx),
+                &mut LatentScope::new(&|_, _| crate::effects::RowType::empty()),
+            );
+            let claim = field_claims[i].as_ref();
+            check_instance_field_purity(field_purities[i], class_name, fname, claim, &row, span)?;
+            Ok::<_, ElabError>(row)
+        };
+        // Before the elaboration, and once more with what it noted, as for a declaration.
+        checked_row(cx)?;
         let v = check(cx, &fields[pos].1, &expected, span)?;
         values.push(cx.metas.zonk_term(&v));
-        field_rows.push(field_row);
+        field_rows.push(checked_row(cx)?);
     }
     Ok((values, field_rows))
 }
 
+/// Whether an instance does with a field no more than it may (`33 §5.2`): `claim`, which is
+/// what a read of the field releases and what the head of the instance carries. None is for a
+/// field that releases a label of its own, which nobody can pay. `inferred` is what the
+/// instance does.
 fn check_instance_field_purity(
-    keyword: DefKeyword,
+    keyword: Option<DefKeyword>,
     class_name: &str,
     field_name: &str,
-    expr: &RExpr,
-    effect_rows: &CheckedEffectRows<'_>,
-    env: &GlobalEnv,
-    refinement_facts: &RefinementFacts,
-    globals: &HashMap<String, GlobalId>,
-    class_env: &ClassEnv,
-    constraints: &[RInstanceConstraint],
-    bound_dict_classes: &[(String, Option<GlobalId>)],
+    claim: Option<&crate::effects::RowType>,
+    inferred: &crate::effects::RowType,
     span: &Span,
 ) -> Result<(), ElabError> {
-    let projection_ctx = ProjectionPurityCtx {
-        env,
-        globals,
-        class_env,
-        local_constraints: constraints,
-        bound_dict_classes,
-    };
-    let inferred = infer_expr_row_type(
-        expr, effect_rows, Some(&projection_ctx),
-        &mut LatentScope::new(&|_, _| crate::effects::RowType::empty()),
-    );
-    let impure = !is_empty_closed_row(&inferred);
+    let impure = !is_empty_closed_row(inferred);
     match keyword {
         // DS-8b (`docs/program/wp/ds-8b-pure-into-proc-widening.md`):
         // covariant subsumption `∅ ⊆ open row` (SURF-1 §1.6 do-not-optimize)
@@ -21971,16 +22155,31 @@ fn check_instance_field_purity(
         // a pure witness for a `proc` field now falls through to the
         // catch-all `Ok(())` below, same as it already did for an impure
         // witness. The DANGEROUS direction is untouched — see the next arm.
-        DefKeyword::Const | DefKeyword::Fn if impure => {
+        Some(keyword @ (DefKeyword::Const | DefKeyword::Fn)) if impure => {
             let declared = class_field_declared_row(keyword, field_name);
             let decl = crate::effects::EffectDecl::new(&format!("{}.{}", class_name, field_name))
                 .with_declared_row_type(declared);
-            crate::effects::check_decl_poly(&decl, &inferred, &crate::effects::EffectRow::empty())
+            crate::effects::check_decl_poly(&decl, inferred, &crate::effects::EffectRow::empty())
                 .map_err(|err| ElabError::TypeMismatch {
                     span: span.clone(),
                     reason: format!(
                         "class field `{}.{}` requires `{:?}` but instance implementation is effectful: {}",
                         class_name, field_name, keyword, err
+                    ),
+                })
+        }
+        Some(DefKeyword::Proc) | None if impure => {
+            let Some(claim) = claim else {
+                return Ok(());
+            };
+            let decl = crate::effects::EffectDecl::new(&format!("{class_name}.{field_name}"))
+                .with_declared_row_type(claim.clone());
+            crate::effects::check_decl_poly(&decl, inferred, &crate::effects::EffectRow::empty())
+                .map_err(|err| ElabError::TypeMismatch {
+                    span: span.clone(),
+                    reason: format!(
+                        "the instance does more than the type of class field \
+                         `{class_name}.{field_name}` says: {err}"
                     ),
                 })
         }
@@ -22260,6 +22459,7 @@ fn elab_instance_decl(
     });
 
     // ---- admit the instance ----------------------------------------------
+    let head_row = written_type_row(head_type, effect_rows);
     let (instance_id, field_effect_rows, field_obligations) = if has_self_ref {
         // Direct self-referential constraint: encode as a fixpoint-arrow so
         // sct_check sees the self-loop in App position and rejects (`39 §6.4`).
@@ -22308,6 +22508,7 @@ fn elab_instance_decl(
                 class_type_id,
                 &head_name,
                 &head_core,
+                &head_row,
                 fields,
                 constraints,
                 effect_rows,
@@ -22351,6 +22552,7 @@ fn elab_instance_decl(
                 class_type_id,
                 &head_name,
                 &head_core,
+                &head_row,
                 fields,
                 constraints,
                 effect_rows,
@@ -23194,17 +23396,8 @@ pub(crate) fn elaborate_space_decl(
             &operation.body, &rows, None, &mut scope,
         )
             .join(crate::effects::RowType::singleton(space.name.clone()));
-        let effect_decl = crate::effects::EffectDecl::new(&qualified_name)
-            .with_declared_row_type(declared_row.clone());
-        crate::effects::check_decl_poly(
-            &effect_decl,
-            &inferred_row,
-            &crate::effects::EffectRow::empty(),
-        )
-        .map_err(|err| ElabError::TypeMismatch {
-            span: operation.span.clone(),
-            reason: format!("false purity or effect escape in `{qualified_name}`: {err}"),
-        })?;
+        check_operation_row(&qualified_name, &declared_row, &inferred_row, &operation.span)?;
+        let class_reads = ClassReads::default();
         let mut cx = ElabCtx::new(
             &mut elab.env,
             &elab.globals,
@@ -23217,7 +23410,7 @@ pub(crate) fn elaborate_space_decl(
             &elab.class_env,
             &mut elab.resolution_provenance,
             &elab.standard_operators,
-            CheckedEffectRows::new(&elab.effect_rows, &elab.effect_rows_by_id, &elab.type_carried_rows, &elab.type_carried_rows_by_id, &elab.type_charged_args, &elab.type_charged_args_by_id),
+            rows.noting(&class_reads),
             param_latents,
         )
         .with_preconditions(&elab.preconditions, PremiseHoles::Reported);
@@ -23315,6 +23508,17 @@ pub(crate) fn elaborate_space_decl(
                 )
             }
         };
+        // Once more with what the elaboration noted, as for a top-level proc.
+        let projection_ctx = ProjectionPurityCtx {
+            env: cx.env,
+            globals: cx.globals,
+            class_env: &elab.class_env,
+            local_constraints: &[],
+            class_reads: &class_reads,
+        };
+        let row = infer_expr_row_type(&operation.body, &rows, Some(&projection_ctx), &mut scope);
+        let row = row.join(inferred_row);
+        check_operation_row(&qualified_name, &declared_row, &row, &operation.span)?;
         cx.space_state = None;
         cx.hidden_positions.pop();
         cx.ctx.pop();
@@ -25705,13 +25909,10 @@ fn infer_virtual_pattern_alias(
         .flat_map(|region| region.iter().rev())
         .find(|alias| alias.virtual_slot == Some(slot) && alias.name == name)
         .cloned()
-        .ok_or_else(|| ElabError::TypeMismatch {
-            span: span.clone(),
-            reason: format!(
-                "split-column binder '{name}' is bound by a variable row while another field \
-                 of the same constructor is also split; bind it by its constructor pattern \
-                 in each arm or split it in a separate match"
-            ),
+        .ok_or_else(|| {
+            ElabError::Internal(format!(
+                "'{name}' at {span:?} names a split match column that its own row did not name"
+            ))
         })?;
     materialize_pattern_alias(cx, alias, name).map(Some)
 }
@@ -25896,12 +26097,15 @@ struct RowState {
     /// Source slots for split columns missing from `cx.ctx`, per arm. A
     /// constructor pattern does not create one; a wildcard/variable does.
     virtual_surface_positions: Vec<usize>,
-    /// Split-column variables have a whole-value matrix occurrence, not a
-    /// context binder. These entries align with the virtual slot above.
-    virtual_aliases: Vec<MatrixVirtualAlias>,
-    /// Emitted flat columns visible to another row but not bound by this
-    /// row's source pattern. Installed only while elaborating this leaf.
+    /// Names of this row that stand for a whole matched value: split-column
+    /// variables and names in occurrence slots. Alternatives of an or-pattern
+    /// are rows of one arm, and each has its own.
+    aliases: Vec<MatrixRowAlias>,
+    /// Emitted visible columns for which the resolver counted no binder in
+    /// this row. Installed only while elaborating this leaf.
     row_hidden_surface_positions: Vec<usize>,
+    /// Slots of the or-patterns that this row is an alternative of.
+    open_or_slots: HashSet<usize>,
     arm_idx: usize,
 }
 
@@ -25923,7 +26127,7 @@ impl RowState {
         for occurrence in self.binding_occurrences.iter_mut().flatten() {
             *occurrence = weaken(occurrence, 1);
         }
-        for alias in &mut self.virtual_aliases {
+        for alias in &mut self.aliases {
             alias.occurrence = weaken(&alias.occurrence, 1);
         }
         self
@@ -25942,16 +26146,39 @@ impl RowState {
         self.under_core_binder().mark_current_real()
     }
 
+    /// Whether the resolver counted a source binder for this row's current
+    /// column: the source wrote a `_`, a name or a literal there, and it does
+    /// not live in an occurrence slot. Ask before aliases are exposed.
+    fn current_takes_source_slot(&self) -> bool {
+        let current = &self.real_occurrences[0];
+        current.source_binding
+            && current.surface_binder
+            && matches!(
+                pattern_without_aliases(&self.real_pats[0]).kind,
+                RPatKind::Wild | RPatKind::Var(_, None) | RPatKind::Literal(_, None)
+            )
+    }
+
+    /// The current column gets the visible core binder at `position`. Hide it
+    /// from this row unless the source counted it.
+    fn reserve_visible_column(mut self, position: usize) -> Self {
+        if self.real_occurrences[0].surface_binder && !self.current_takes_source_slot() {
+            self.row_hidden_surface_positions.push(position);
+        }
+        self
+    }
+
     /// Supply the current value to a source binding position. Generated
     /// wildcard columns introduced while expanding a catch-all are not new
-    /// source binders and therefore never enter this list.
+    /// source binders and therefore never enter this list. Columns of a
+    /// record come in declaration order and have occurrence slots instead.
     fn bind_current_occurrence(mut self) -> Self {
         let current = self
             .real_occurrences
             .first()
             .expect("a bound matrix column has an aligned occurrence");
         debug_assert!(current.live);
-        if current.source_binding {
+        if current.source_binding && current.surface_binder {
             self.binding_occurrences.push(Some(current.term.clone()));
         }
         self
@@ -25968,6 +26195,35 @@ impl RowState {
         }
         debug_assert!(self.binding_occurrences[slot].is_none());
         self.binding_occurrences[slot] = Some(current.term.clone());
+        self
+    }
+
+    /// The current column is split into parts, so its core binder is hidden.
+    /// If the source counted a binder for it, give this row a virtual slot,
+    /// and an alias for the name.
+    ///
+    /// Call this after the column's value is live and before its aliases are
+    /// exposed. `column_type` is valid at `split_depth`, the depth in front of
+    /// the column's own binder.
+    fn reserve_split_column(mut self, split_depth: usize, column_type: &Term) -> Self {
+        debug_assert!(self.real_occurrences[0].live);
+        if !self.current_takes_source_slot() {
+            return self;
+        }
+        let slot = self.virtual_surface_positions.len();
+        self.virtual_surface_positions.push(split_depth);
+        let name = match &pattern_without_aliases(&self.real_pats[0]).kind {
+            RPatKind::Var(name, None) if name != "_" => name.clone(),
+            _ => return self,
+        };
+        self.aliases.push(MatrixRowAlias {
+            slot,
+            virtual_slot: true,
+            name,
+            occurrence: self.real_occurrences[0].term.clone(),
+            ty: column_type.clone(),
+            install_depth: split_depth,
+        });
         self
     }
 
@@ -26028,11 +26284,9 @@ impl RowState {
         self
     }
 
-    /// The occurrence vector supplied at the leaf, in resolver binding order.
-    /// The as-pattern consumer will extend this vector with alias positions;
-    /// keeping the accessor on the production leaf boundary prevents a second
-    /// pattern walk from becoming a competing occurrence derivation.
-    fn leaf_binding_occurrences(&self) -> &[Option<Term>] {
+    /// A row that reaches a leaf has consumed every column. The white-box tests
+    /// read its occurrence vector, which is in resolver binding order, here.
+    fn check_leaf_occurrences(&self) {
         self.assert_occurrence_alignment();
         debug_assert!(self.real_pats.is_empty());
         #[cfg(test)]
@@ -26041,7 +26295,54 @@ impl RowState {
                 trace.leaves.push(self.binding_occurrences.clone());
             }
         });
-        &self.binding_occurrences
+    }
+}
+
+/// Alternatives of an or-pattern share the arm's body, so a name must have one
+/// type in all of them, read in the context where the or-pattern was expanded.
+fn compare_or_binder_type(
+    cx: &mut ElabCtx,
+    arm_idx: usize,
+    slot: usize,
+    name: &str,
+    ty: &Term,
+    span: &Span,
+) {
+    let depth = cx.ctx.len();
+    let frame = cx
+        .pattern_alias_type_frames
+        .last_mut()
+        .expect("infer_match installs an alias-type frame before matrix compilation");
+    let Some((prior_ty, prior_depth)) = frame.or_binder_types.get(&(arm_idx, slot)).cloned() else {
+        frame.or_binder_types.insert((arm_idx, slot), (ty.clone(), depth));
+        return;
+    };
+    let common_depth = *frame
+        .or_common_depths
+        .get(&(arm_idx, slot))
+        .expect("an or-pattern slot is registered when its residual row expands");
+    let lower = |ty: &Term, depth: usize| {
+        lower_pattern_type_to_common(ty, depth.checked_sub(common_depth)?)
+    };
+    let equal = match (lower(&prior_ty, prior_depth), lower(ty, depth)) {
+        (Some(prior_ty), Some(ty)) => {
+            let mut common_ctx = cx.ctx.clone();
+            common_ctx.truncate(common_depth);
+            let prior_ty = cx.metas.zonk_term(&prior_ty);
+            let ty = cx.metas.zonk_term(&ty);
+            convert_type(cx.env, &common_ctx, &prior_ty, &ty)
+        }
+        _ => false,
+    };
+    if !equal {
+        cx.pattern_alias_type_frames
+            .last_mut()
+            .expect("alias-type frame remains installed")
+            .type_mismatch
+            .get_or_insert(OrBinderTypeMismatch {
+                name: name.to_string(),
+                span: span.clone(),
+            });
     }
 }
 
@@ -26049,75 +26350,6 @@ impl RowState {
 /// Surface `as` keeps its inner matcher; record-contained variables become a
 /// wildcard after recording their projected value because record columns are
 /// declaration-ordered rather than lexical kernel binders.
-fn install_matrix_alias_type(
-    cx: &mut ElabCtx,
-    arm_idx: usize,
-    slot: usize,
-    alias: MatrixAliasType,
-    span: &Span,
-) {
-    let frame = cx
-        .pattern_alias_type_frames
-        .last()
-        .expect("infer_match installs an alias-type frame before matrix compilation");
-    let prior = frame.aliases.get(&(arm_idx, slot)).cloned();
-    if let Some(prior) = prior {
-        let is_or_slot = cx
-            .pattern_alias_type_frames
-            .last()
-            .expect("alias-type frame remains installed")
-            .or_slots
-            .contains(&(arm_idx, slot));
-        if !is_or_slot {
-            cx.pattern_alias_type_frames
-                .last_mut()
-                .expect("alias-type frame remains installed")
-                .aliases
-                .insert((arm_idx, slot), alias);
-            return;
-        }
-        let common_depth = *cx
-            .pattern_alias_type_frames
-            .last()
-            .expect("alias-type frame remains installed")
-            .or_common_depths
-            .get(&(arm_idx, slot))
-            .expect("an or-pattern slot is registered when its residual row expands");
-        let prior_drop = prior.install_depth.checked_sub(common_depth);
-        let alias_drop = alias.install_depth.checked_sub(common_depth);
-        let prior_common =
-            prior_drop.and_then(|drop| lower_pattern_type_to_common(&prior.ty, drop));
-        let alias_common =
-            alias_drop.and_then(|drop| lower_pattern_type_to_common(&alias.ty, drop));
-        let equal = match (prior_common, alias_common) {
-            (Some(prior_ty), Some(alias_ty)) => {
-                let mut common_ctx = cx.ctx.clone();
-                common_ctx.truncate(common_depth);
-                let prior_ty = cx.metas.zonk_term(&prior_ty);
-                let alias_ty = cx.metas.zonk_term(&alias_ty);
-                convert_type(cx.env, &common_ctx, &prior_ty, &alias_ty)
-            }
-            _ => false,
-        };
-        if !equal {
-            let frame = cx
-                .pattern_alias_type_frames
-                .last_mut()
-                .expect("alias-type frame remains installed");
-            frame.type_mismatch.get_or_insert(OrBinderTypeMismatch {
-                name: alias.name,
-                span: span.clone(),
-            });
-        }
-        return;
-    }
-    cx.pattern_alias_type_frames
-        .last_mut()
-        .expect("alias-type frame remains installed")
-        .aliases
-        .insert((arm_idx, slot), alias);
-}
-
 #[inline(never)]
 fn expose_current_pattern_aliases(
     cx: &mut ElabCtx,
@@ -26145,25 +26377,18 @@ fn expose_current_pattern_aliases(
                 .is_none_or(Option::is_none),
             "each resolver slot must receive exactly one matrix occurrence"
         );
-        if occurrence_var {
-            cx.pattern_alias_type_frames
-                .last_mut()
-                .expect("infer_match installs an alias-type frame before matrix compilation")
-                .hidden_slots
-                .insert((row.arm_idx, slot));
-        }
         if name != "_" {
-            install_matrix_alias_type(
-                cx,
-                row.arm_idx,
+            if row.open_or_slots.contains(&slot) {
+                compare_or_binder_type(cx, row.arm_idx, slot, &name, current_ty, &span);
+            }
+            row.aliases.push(MatrixRowAlias {
                 slot,
-                MatrixAliasType {
-                    name,
-                    ty: current_ty.clone(),
-                    install_depth: cx.ctx.len(),
-                },
-                &span,
-            );
+                virtual_slot: false,
+                name,
+                occurrence: row.real_occurrences[0].term.clone(),
+                ty: current_ty.clone(),
+                install_depth: cx.ctx.len(),
+            });
         }
         row = row.bind_current_occurrence_at(slot);
         if occurrence_var {
@@ -26213,18 +26438,10 @@ fn build_alias_rows(
     scrut_core: &Term,
     scrut_ty: &Term,
 ) -> Vec<RowState> {
-    let mut or_slots = HashSet::new();
-    for (arm_idx, arm) in arms.iter().enumerate() {
-        let mut slots = HashSet::new();
-        collect_or_pattern_slots(&arm.pat, false, &mut slots);
-        or_slots.extend(slots.into_iter().map(|slot| (arm_idx, slot)));
-    }
     cx.pattern_alias_type_frames.push(PatternAliasTypeFrame {
-        aliases: HashMap::new(),
-        or_slots,
+        or_binder_types: HashMap::new(),
         or_common_depths: HashMap::new(),
         type_mismatch: None,
-        hidden_slots: HashSet::new(),
     });
     let mut rows = Vec::with_capacity(arms.len());
     for (i, arm) in arms.iter().enumerate() {
@@ -26233,8 +26450,9 @@ fn build_alias_rows(
             real_occurrences: vec![MatrixOccurrence::live(scrut_core.clone())],
             binding_occurrences: Vec::new(),
             virtual_surface_positions: Vec::new(),
-            virtual_aliases: Vec::new(),
+            aliases: Vec::new(),
             row_hidden_surface_positions: Vec::new(),
+            open_or_slots: HashSet::new(),
             arm_idx: i,
         };
         rows.push(expose_current_pattern_aliases(cx, row, scrut_ty));
@@ -26248,61 +26466,10 @@ struct PatternAliasLeafScope {
 }
 
 #[inline(never)]
-fn enter_pattern_alias_leaf(
-    cx: &mut ElabCtx,
-    arm_idx: usize,
-    binding_occurrences: &[Option<Term>],
-    _real_depth: usize,
-    virtual_surface_positions: &[usize],
-    virtual_aliases: &[MatrixVirtualAlias],
-    row_hidden_surface_positions: &[usize],
-) -> PatternAliasLeafScope {
-    let frame = cx
-        .pattern_alias_type_frames
-        .last()
-        .expect("infer_match alias-type frame must span matrix compilation");
-    let alias_types = frame
-        .aliases
-        .iter()
-        .filter(|((candidate, _), _)| *candidate == arm_idx)
-        .map(|((_, slot), alias)| (*slot, alias.clone()))
-        .collect::<Vec<_>>();
-    let hidden_slots = frame
-        .hidden_slots
-        .iter()
-        .filter(|(candidate, _)| *candidate == arm_idx)
-        .map(|(_, slot)| *slot)
-        .collect::<Vec<_>>();
-    let mut active_aliases = Vec::with_capacity(alias_types.len() + virtual_aliases.len());
-    for (slot, alias) in alias_types {
-        let occurrence = binding_occurrences
-            .get(slot)
-            .and_then(Clone::clone)
-            .unwrap_or_else(|| {
-                panic!("pattern slot {slot} is absent from its matrix-leaf occurrence vector")
-            });
-        active_aliases.push(ActivePatternAlias {
-            slot,
-            virtual_slot: None,
-            name: alias.name,
-            occurrence,
-            occurrence_depth: cx.ctx.len(),
-            ty: alias.ty,
-            install_depth: alias.install_depth,
-        });
-    }
+fn enter_pattern_alias_leaf(cx: &mut ElabCtx, row: &RowState) -> PatternAliasLeafScope {
+    row.check_leaf_occurrences();
     let hidden_base = cx.hidden_positions.len();
-    for slot in hidden_slots {
-        let Some(Term::Var(index)) = binding_occurrences.get(slot).and_then(Option::as_ref) else {
-            continue;
-        };
-        if let Some(position) = cx.ctx.len().checked_sub(index + 1) {
-            if !cx.hidden_positions.contains(&position) {
-                cx.hidden_positions.push(position);
-            }
-        }
-    }
-    for &position in row_hidden_surface_positions {
+    for &position in &row.row_hidden_surface_positions {
         debug_assert!(position < cx.ctx.len());
         if !cx.hidden_positions.contains(&position) {
             cx.hidden_positions.push(position);
@@ -26310,19 +26477,23 @@ fn enter_pattern_alias_leaf(
     }
     let virtual_base = cx.matrix_virtual_surface_positions.len();
     cx.matrix_virtual_surface_positions
-        .extend_from_slice(virtual_surface_positions);
-    for alias in virtual_aliases {
-        debug_assert!(alias.slot < virtual_surface_positions.len());
-        active_aliases.push(ActivePatternAlias {
-            slot: alias.slot,
-            virtual_slot: Some(virtual_base + alias.slot),
-            name: alias.name.clone(),
-            occurrence: alias.occurrence.clone(),
-            occurrence_depth: cx.ctx.len(),
-            ty: alias.ty.clone(),
-            install_depth: alias.install_depth,
-        });
-    }
+        .extend_from_slice(&row.virtual_surface_positions);
+    let active_aliases = row
+        .aliases
+        .iter()
+        .map(|alias| {
+            debug_assert!(!alias.virtual_slot || alias.slot < row.virtual_surface_positions.len());
+            ActivePatternAlias {
+                slot: alias.slot,
+                virtual_slot: alias.virtual_slot.then_some(virtual_base + alias.slot),
+                name: alias.name.clone(),
+                occurrence: alias.occurrence.clone(),
+                occurrence_depth: cx.ctx.len(),
+                ty: alias.ty.clone(),
+                install_depth: alias.install_depth,
+            }
+        })
+        .collect();
     cx.active_pattern_aliases.push(active_aliases);
     PatternAliasLeafScope { hidden_base, virtual_base }
 }
@@ -26337,17 +26508,9 @@ fn leave_pattern_alias_leaf(cx: &mut ElabCtx, scope: PatternAliasLeafScope) {
 fn infer_arm_at_matrix_leaf(
     cx: &mut ElabCtx,
     arm: &RMatchArm,
-    arm_idx: usize,
-    binding_occurrences: &[Option<Term>],
-    real_depth: usize,
-    virtual_surface_positions: &[usize],
-    virtual_aliases: &[MatrixVirtualAlias],
-    row_hidden_surface_positions: &[usize],
+    row: &RowState,
 ) -> Result<(Option<Term>, Term, Term), ElabError> {
-    let scope = enter_pattern_alias_leaf(
-        cx, arm_idx, binding_occurrences, real_depth, virtual_surface_positions,
-        virtual_aliases, row_hidden_surface_positions,
-    );
+    let scope = enter_pattern_alias_leaf(cx, row);
     let result = (|| {
         let guard_result = arm
             .guard
@@ -26367,18 +26530,10 @@ fn infer_arm_at_matrix_leaf(
 fn check_arm_at_matrix_leaf(
     cx: &mut ElabCtx,
     arm: &RMatchArm,
-    arm_idx: usize,
-    binding_occurrences: &[Option<Term>],
-    real_depth: usize,
-    virtual_surface_positions: &[usize],
-    virtual_aliases: &[MatrixVirtualAlias],
-    row_hidden_surface_positions: &[usize],
+    row: &RowState,
     expected: &Term,
 ) -> Result<(Option<Term>, Term), ElabError> {
-    let scope = enter_pattern_alias_leaf(
-        cx, arm_idx, binding_occurrences, real_depth, virtual_surface_positions,
-        virtual_aliases, row_hidden_surface_positions,
-    );
+    let scope = enter_pattern_alias_leaf(cx, row);
     let result = (|| {
         let guard_result = arm
             .guard
@@ -27131,15 +27286,10 @@ impl LiteralComparatorPlan {
     }
 }
 
-fn expose_current_literal_occurrence(cx: &mut ElabCtx<'_>, mut row: RowState) -> RowState {
+fn expose_current_literal_occurrence(mut row: RowState) -> RowState {
     let RPatKind::Literal(literal, Some(slot)) = row.real_pats[0].kind.clone() else {
         return row;
     };
-    cx.pattern_alias_type_frames
-        .last_mut()
-        .expect("literal matrix compilation occurs inside an alias frame")
-        .hidden_slots
-        .insert((row.arm_idx, slot));
     row = row.bind_current_occurrence_at(slot);
     row.real_occurrences[0].source_binding = false;
     row.real_pats[0].kind = RPatKind::Literal(literal, None);
@@ -27278,9 +27428,11 @@ fn compile_literal_column_once(
     let current_ty = weaken(&col_types[0], 1);
     let mut entered_rows = Vec::with_capacity(rows.len());
     for row in rows {
-        let row = row.enter_current_real_binder();
+        let row = row
+            .reserve_visible_column(cx.ctx.len())
+            .enter_current_real_binder();
         let row = expose_current_pattern_aliases(cx, row, &current_ty);
-        entered_rows.push(expose_current_literal_occurrence(cx, row));
+        entered_rows.push(expose_current_literal_occurrence(row));
     }
     let rows = entered_rows;
 
@@ -27459,6 +27611,7 @@ fn compile_tuple_column(
     arm_used: &mut [bool],
     subsumed_by: &mut [Vec<usize>],
 ) -> Result<Term, ElabError> {
+    note_class_read(cx, &col_types[0], ClassRead::Whole, top_span);
     let current_ty = whnf(cx.env, &cx.ctx, &col_types[0]);
     let Term::Sigma(domain, codomain) = current_ty else {
         return Err(ElabError::TypeMismatch {
@@ -27471,21 +27624,26 @@ fn compile_tuple_column(
     debug_assert!(rows
         .iter()
         .all(|row| row.real_occurrences[0].live == current_is_live));
+    let split_depth = cx.ctx.len();
     if !current_is_live {
         cx.push_match_binder(col_types[0].clone(), MatchBinderOrigin::UserLocal);
         cx.hidden_positions.push(cx.ctx.len() - 1);
         rows = rows
             .into_iter()
             .map(RowState::enter_current_real_binder)
-            .map(|row| expose_current_pattern_aliases(cx, row, &col_types[0]))
             .collect();
     }
+    let rows: Vec<RowState> = rows
+        .into_iter()
+        .map(|row| row.reserve_split_column(split_depth, &col_types[0]))
+        .collect();
+    let current_ty = weaken(&col_types[0], (cx.ctx.len() - split_depth) as i64);
     let result = (|| {
     let pair_occurrence = rows[0].real_occurrences[0].term.clone();
 
     let mut component_rows = Vec::with_capacity(rows.len());
     for row in rows {
-        let row = expose_current_pattern_aliases(cx, row, &col_types[0]);
+        let row = expose_current_pattern_aliases(cx, row, &current_ty);
         match row.real_pats[0].kind.clone() {
             RPatKind::Tuple(components) if components.len() >= 2 => {
                 let first = components[0].clone();
@@ -27711,25 +27869,36 @@ fn compile_record_column(
     debug_assert!(rows
         .iter()
         .all(|row| row.real_occurrences[0].live == current_is_live));
+    let split_depth = cx.ctx.len();
     if !current_is_live {
         cx.push_match_binder(col_types[0].clone(), MatchBinderOrigin::UserLocal);
         cx.hidden_positions.push(cx.ctx.len() - 1);
         rows = rows
             .into_iter()
             .map(RowState::enter_current_real_binder)
-            .map(|row| expose_current_pattern_aliases(cx, row, &col_types[0]))
             .collect();
     }
+    let rows: Vec<RowState> = rows
+        .into_iter()
+        .map(|row| row.reserve_split_column(split_depth, &col_types[0]))
+        .collect();
+    let current_ty = weaken(&col_types[0], (cx.ctx.len() - split_depth) as i64);
     let result = (|| {
     let record_occurrence = rows[0].real_occurrences[0].term.clone();
 
     let mut field_rows = Vec::with_capacity(rows.len());
     for row in rows {
-        let row = expose_current_pattern_aliases(cx, row, &col_types[0]);
+        let row = expose_current_pattern_aliases(cx, row, &current_ty);
         match row.real_pats[0].kind.clone() {
             RPatKind::Record(fields) => {
                 let (patterns, source_bindings) =
                     normalize_record_row(&fields, &projection, &row.real_pats[0].span)?;
+                let names = projection.field_names.iter().enumerate();
+                let named: Vec<usize> = names
+                    .filter(|(_, name)| fields.iter().any(|field| field.label == **name))
+                    .map(|(i, _)| i)
+                    .collect();
+                note_class_read(cx, &col_types[0], ClassRead::Named(&named), top_span);
                 field_rows.push(row.specialize_projected_record_column(patterns, source_bindings));
             }
             RPatKind::Wild | RPatKind::Var(_, _) => {
@@ -27849,7 +28018,10 @@ fn expanding_or_slots(pattern: &RPattern) -> Option<HashSet<usize>> {
 #[inline(never)]
 fn expand_current_or_rows(cx: &mut ElabCtx, rows: Vec<RowState>) -> Vec<RowState> {
     let mut expanded = Vec::new();
-    for row in rows {
+    for mut row in rows {
+        // A match reaches one or-pattern once for each bucket of an earlier
+        // column. Each time its alternatives are compared anew. An or-pattern
+        // inside an alternative belongs to the comparison that is open.
         if let Some(slots) = expanding_or_slots(&row.real_pats[0]) {
             let common_depth = cx.ctx.len();
             let frame = cx
@@ -27857,10 +28029,10 @@ fn expand_current_or_rows(cx: &mut ElabCtx, rows: Vec<RowState>) -> Vec<RowState
                 .last_mut()
                 .expect("or-pattern expansion occurs inside an alias-type frame");
             for slot in slots {
-                frame
-                    .or_common_depths
-                    .entry((row.arm_idx, slot))
-                    .or_insert(common_depth);
+                if row.open_or_slots.insert(slot) {
+                    frame.or_common_depths.insert((row.arm_idx, slot), common_depth);
+                    frame.or_binder_types.remove(&(row.arm_idx, slot));
+                }
             }
         }
         let alternatives = expand_top_or_pattern(row.real_pats[0].clone());
@@ -27947,8 +28119,6 @@ fn check_matrix_first_result_leaf(
     cx: &mut ElabCtx,
     first_arm: &RMatchArm,
     first_row: &RowState,
-    first_occurrences: &[Option<Term>],
-    real_depth_so_far: usize,
     owner: usize,
     ret_ty_slot: &Option<Term>,
 ) -> Result<(Option<Term>, Term, Term), ElabError> {
@@ -27957,11 +28127,7 @@ fn check_matrix_first_result_leaf(
     ))?;
     let depth = matrix_telescope_depth(cx, cx.matrix_entries[owner].outer_ctx_len)?;
     let body_ty_ctx = weaken(seed, depth as i64);
-    let (guard, body) = check_arm_at_matrix_leaf(
-        cx, first_arm, first_row.arm_idx, first_occurrences, real_depth_so_far,
-        &first_row.virtual_surface_positions, &first_row.virtual_aliases,
-        &first_row.row_hidden_surface_positions, &body_ty_ctx,
-    )?;
+    let (guard, body) = check_arm_at_matrix_leaf(cx, first_arm, first_row, &body_ty_ctx)?;
     Ok((guard, body, body_ty_ctx))
 }
 
@@ -27973,7 +28139,6 @@ fn compile_match_leaf(
     cx: &mut ElabCtx,
     arms: &[RMatchArm],
     rows: &[RowState],
-    real_depth_so_far: usize,
     top_span: &Span,
     root_frame_depth: usize,
     ret_ty_slot: &mut Option<Term>,
@@ -28024,37 +28189,19 @@ fn compile_match_leaf(
         }
         return reuse_matrix_first_leaf(cx, owner, first_row.arm_idx);
     }
-    let first_occurrences = first_row.leaf_binding_occurrences().to_vec();
     let first_arm = &arms[first_row.arm_idx];
     // A known result belongs to the source match, even at its first leaf.
     // Inferring that leaf instead silently replaces a named refinement result
     // with its carrier before any leaf is checked against the predicate.
     let (first_guard, first_body, body_ty_ctx) = if ret_ty_slot.is_some() {
-        check_matrix_first_result_leaf(
-            cx, first_arm, first_row, &first_occurrences, real_depth_so_far,
-            owner, ret_ty_slot,
-        )?
+        check_matrix_first_result_leaf(cx, first_arm, first_row, owner, ret_ty_slot)?
     } else {
-        infer_arm_at_matrix_leaf(
-            cx, first_arm, first_row.arm_idx, &first_occurrences, real_depth_so_far,
-            &first_row.virtual_surface_positions, &first_row.virtual_aliases,
-            &first_row.row_hidden_surface_positions,
-        )?
+        infer_arm_at_matrix_leaf(cx, first_arm, first_row)?
     };
     let mut branches = vec![(first_row.arm_idx, first_guard, first_body)];
     for row in &candidates[1..=fallback] {
-        let occurrences = row.leaf_binding_occurrences().to_vec();
-        let (guard, body) = check_arm_at_matrix_leaf(
-            cx,
-            &arms[row.arm_idx],
-            row.arm_idx,
-            &occurrences,
-            real_depth_so_far,
-            &row.virtual_surface_positions,
-            &row.virtual_aliases,
-            &row.row_hidden_surface_positions,
-            &body_ty_ctx,
-        )?;
+        let (guard, body) =
+            check_arm_at_matrix_leaf(cx, &arms[row.arm_idx], row, &body_ty_ctx)?;
         branches.push((row.arm_idx, guard, body));
     }
     let (_, fallback_guard, mut body_core) = branches
@@ -28080,7 +28227,7 @@ fn compile_match_leaf(
                 arm_span: arms[first_row.arm_idx].span.clone(),
                 escaping_binder: recover_escaping_pattern_binder(
                     &arms[first_row.arm_idx].pat,
-                    &first_occurrences,
+                    &first_row.binding_occurrences,
                     index,
                     derived_depth,
                 ),
@@ -28203,7 +28350,6 @@ fn compile_match_matrix(
             cx,
             arms,
             &rows,
-            real_depth_so_far,
             top_span,
             root_frame_depth,
             ret_ty_slot,
@@ -28408,11 +28554,9 @@ fn compile_match_matrix(
                 let visible_position = cx.ctx.len() - 1;
                 let new_rows: Vec<RowState> = rows
                     .into_iter()
-                    .map(|mut row| {
-                        if surface_binder && !row.real_occurrences[0].source_binding {
-                            row.row_hidden_surface_positions.push(visible_position);
-                        }
-                        row.enter_current_real_binder()
+                    .map(|row| {
+                        row.reserve_visible_column(visible_position)
+                            .enter_current_real_binder()
                     })
                     .map(|row| expose_current_pattern_aliases(cx, row, &current_ty))
                     .map(|row| row.bind_current_occurrence().drop_current_column())
@@ -28464,34 +28608,8 @@ fn compile_match_matrix(
             let split_depth = cx.ctx.len();
             let rows: Vec<RowState> = rows
                 .into_iter()
-                .map(|mut row| {
-                    let pattern = pattern_without_aliases(&row.real_pats[0]);
-                    let split_name = match &pattern.kind {
-                        RPatKind::Var(name, None) if name != "_" => Some(name.clone()),
-                        _ => None,
-                    };
-                    let virtual_slot = if row.real_occurrences[0].surface_binder && matches!(
-                        pattern.kind,
-                        RPatKind::Wild | RPatKind::Var(_, _)
-                    ) {
-                        let slot = row.virtual_surface_positions.len();
-                        row.virtual_surface_positions.push(split_depth);
-                        Some(slot)
-                    } else {
-                        None
-                    };
-                    row = row.enter_current_real_binder();
-                    if let (Some(slot), Some(name)) = (virtual_slot, split_name) {
-                        row.virtual_aliases.push(MatrixVirtualAlias {
-                            slot,
-                            name,
-                            occurrence: row.real_occurrences[0].term.clone(),
-                            ty: col_types[0].clone(),
-                            install_depth: split_depth,
-                        });
-                    }
-                    row
-                })
+                .map(RowState::enter_current_real_binder)
+                .map(|row| row.reserve_split_column(split_depth, &col_types[0]))
                 .map(|row| expose_current_pattern_aliases(cx, row, &col_types[0]))
                 .collect();
             #[cfg(test)]
@@ -29408,6 +29526,8 @@ fn infer_tuple_match(
     }
 
     let (scrut_core, scrut_ty_raw) = infer(cx, scrut)?;
+    cx.join_scrutinee_reads(scrut);
+    note_class_read(cx, &scrut_ty_raw, ClassRead::Whole, span);
     let scrut_ty = whnf(cx.env, &cx.ctx, &scrut_ty_raw);
     cx.join_scrutinee_carried_row(&scrut_ty);
     if !matches!(scrut_ty, Term::Sigma(_, _)) {
@@ -29496,8 +29616,9 @@ fn infer_record_match(
     let (scrut_core, scrut_ty) = if named_projection_owner(cx, &scrut_ty) {
         (scrut_core, scrut_ty)
     } else {
-        forget_subset_at_elimination_head(cx, scrut_core, scrut_ty)
+        forget_subset_at_elimination_head(cx, scrut_core, scrut_ty, scrut.span())
     };
+    cx.join_scrutinee_reads(scrut);
     record_pattern_projection(cx, &scrut_ty, span)?;
     let root_frame_depth = cx.indexed_match_roots.len();
     let seed = check_mode_result_seed(cx, expected);
@@ -29633,7 +29754,9 @@ fn infer_or_match(
     }
 
     let (scrut_core, scrut_ty_raw) = infer(cx, scrut)?;
-    let (scrut_core, scrut_ty_raw) = forget_subset_at_elimination_head(cx, scrut_core, scrut_ty_raw);
+    let (scrut_core, scrut_ty_raw) =
+        forget_subset_at_elimination_head(cx, scrut_core, scrut_ty_raw, scrut.span());
+    cx.join_scrutinee_reads(scrut);
     let scrut_ty = whnf(cx.env, &cx.ctx, &scrut_ty_raw);
     cx.join_scrutinee_carried_row(&scrut_ty);
     let (head, _) = peel_app(&scrut_ty);
@@ -29761,8 +29884,9 @@ fn infer_literal_match(
     let (scrut_core, scrut_ty) = if literal_expected_is(cx, &scrut_ty, cx.numeric_env.char_id) {
         (scrut_core, scrut_ty)
     } else {
-        forget_subset_at_elimination_head(cx, scrut_core, scrut_ty)
+        forget_subset_at_elimination_head(cx, scrut_core, scrut_ty, scrut.span())
     };
+    cx.join_scrutinee_reads(scrut);
     let root_frame_depth = cx.indexed_match_roots.len();
     let seed = check_mode_result_seed(cx, expected);
     let (body_core, ret_ty_slot, arm_used, subsumed_by) = compile_result_matrix_entry(
@@ -29825,7 +29949,7 @@ fn infer_match_entered(
     expected: Option<&Term>,
     predicates: &[ResultPredicate],
 ) -> Result<(Term, Term), ElabError> {
-    cx.enter_match_latent(scrut);
+    cx.enter_match_latent(scrut, span);
     let result = infer_match_with_predicates(cx, scrut, arms, span, expected, predicates);
     cx.leave_match_latent();
     result
@@ -29864,7 +29988,9 @@ fn infer_match_with_predicates(
 
     // 1. Infer the checked scrutinee and forget a subset only at this head.
     let (scrut_core, scrut_ty_raw) = infer(cx, scrut)?;
-    let (scrut_core, scrut_ty_raw) = forget_subset_at_elimination_head(cx, scrut_core, scrut_ty_raw);
+    let (scrut_core, scrut_ty_raw) =
+        forget_subset_at_elimination_head(cx, scrut_core, scrut_ty_raw, scrut.span());
+    cx.join_scrutinee_reads(scrut);
     let scrut_ty = whnf(cx.env, &cx.ctx, &scrut_ty_raw);
     cx.join_scrutinee_carried_row(&scrut_ty);
 
@@ -32511,6 +32637,7 @@ mod match_matrix_occurrence_tests {
         ElabEnv,
     };
     use ken_kernel::Term;
+    use std::collections::HashSet;
 
     fn pat(kind: RPatKind) -> RPattern {
         RPattern {
@@ -32525,8 +32652,9 @@ mod match_matrix_occurrence_tests {
             real_occurrences: vec![MatrixOccurrence::live(occurrence)],
             binding_occurrences: Vec::new(),
             virtual_surface_positions: Vec::new(),
-            virtual_aliases: Vec::new(),
+            aliases: Vec::new(),
             row_hidden_surface_positions: Vec::new(),
+            open_or_slots: HashSet::new(),
             arm_idx: 0,
         }
     }
@@ -32592,7 +32720,7 @@ mod match_matrix_occurrence_tests {
 
         assert!(state.real_pats.is_empty());
         assert_eq!(
-            state.leaf_binding_occurrences(),
+            state.binding_occurrences,
             &[
                 Some(Term::var(4)),
                 Some(Term::var(3)),
@@ -32680,8 +32808,9 @@ mod match_matrix_occurrence_tests {
             ],
             binding_occurrences: vec![Some(Term::var(1))],
             virtual_surface_positions: Vec::new(),
-            virtual_aliases: Vec::new(),
+            aliases: Vec::new(),
             row_hidden_surface_positions: Vec::new(),
+            open_or_slots: HashSet::new(),
             arm_idx: 0,
         }
         .under_core_binder();
@@ -33006,116 +33135,11 @@ mod class_identity_resolution_tests {
             globals: &elab.globals,
             class_env: &elab.class_env,
             local_constraints: &[],
-            bound_dict_classes: &[],
+            class_reads: &ClassReads::default(),
         };
         assert_eq!(constraint_instance_id(&constraint, &ctx), None);
         constraint.class_id = Some(class_id);
         assert_eq!(constraint_instance_id(&constraint, &ctx), Some(instance_id));
-    }
-
-    /// Promise class: durable invariant (spec 36 §1.6).
-    /// MEASURED: an unresolved RCon dictionary domain retains an unknown
-    /// owner and its projection contributes a nonempty unknown-effect row.
-    /// CLAIMED: a missing class selection cannot silently become pure.
-    /// THE GAP: unknown is a conservative row, not a proof of actual effects.
-    #[test]
-    fn unresolved_dictionary_rcon_never_defaults_to_an_empty_effect_row() {
-        let elab = crate::ElabEnv::new().expect("prelude");
-        let span = Span::zero();
-        let ty = RType::RPi(
-            "d".to_owned(),
-            Box::new(RType::RCon("UnselectedClass".to_owned(), span.clone())),
-            Box::new(RType::RCon("Nat".to_owned(), span.clone())),
-            span.clone(),
-        );
-        let dictionaries =
-            collect_bound_dictionary_params(Some(&ty), &elab.env, &elab.globals, &elab.class_env);
-        assert_eq!(dictionaries, vec![("d".to_owned(), None)]);
-        let ctx = ProjectionPurityCtx {
-            env: &elab.env,
-            globals: &elab.globals,
-            class_env: &elab.class_env,
-            local_constraints: &[],
-            bound_dict_classes: &dictionaries,
-        };
-        let projected =
-            projected_field_row_type(&RExpr::RVar(0, "d".to_owned(), span), "step", Some(&ctx));
-        assert_eq!(
-            projected,
-            crate::effects::RowType::singleton("unknown checked class owner")
-        );
-    }
-
-    /// Promise class: durable invariant (spec 36 §1.6).
-    /// MEASURED: a checked non-class binds no dictionary in either reference
-    /// form, while a two-argument class head and an unchecked id stay bound.
-    /// CLAIMED: purity classification uses checked identity, not a negative
-    /// record test or the depth of the application spine. THE GAP: the unit
-    /// test checks the classifier; the refinement fixture checks its caller.
-    #[test]
-    fn checked_non_class_domain_binds_no_dictionary() {
-        let mut elab = crate::ElabEnv::new().expect("prelude");
-        elab.elaborate_file("class C a {}")
-            .expect("checked class fixture");
-        let span = Span::zero();
-        let pi = |domain: RType| {
-            RType::RPi(
-                "b".to_owned(),
-                Box::new(domain),
-                Box::new(RType::RCon("Nat".to_owned(), span.clone())),
-                span.clone(),
-            )
-        };
-        let dictionaries = |domain| {
-            collect_bound_dictionary_params(
-                Some(&pi(domain)),
-                &elab.env,
-                &elab.globals,
-                &elab.class_env,
-            )
-        };
-        assert!(dictionaries(RType::RCon("Nat".to_owned(), span.clone())).is_empty());
-        let nat_id = elab.globals["Nat"];
-        assert!(dictionaries(RType::RCheckedGlobal {
-            name: "Nat".to_owned(),
-            id: nat_id,
-            span: span.clone(),
-        })
-        .is_empty());
-
-        let class_id = elab.globals["C"];
-        assert!(elab.class_env.class_by_id(class_id).is_some());
-        let class_head = RType::RApp(
-            Box::new(RType::RApp(
-                Box::new(RType::RCon("C".to_owned(), span.clone())),
-                Box::new(RType::RCon("Nat".to_owned(), span.clone())),
-                span.clone(),
-            )),
-            Box::new(RType::RCon("Nat".to_owned(), span.clone())),
-            span.clone(),
-        );
-        assert_eq!(
-            dictionaries(class_head),
-            vec![("b".to_owned(), Some(class_id))]
-        );
-        assert_eq!(
-            dictionaries(RType::RCheckedGlobal {
-                name: "selected class".to_owned(),
-                id: class_id,
-                span: span.clone(),
-            }),
-            vec![("b".to_owned(), Some(class_id))]
-        );
-        let unchecked_id = GlobalId(u32::MAX);
-        assert!(elab.env.lookup(unchecked_id).is_none());
-        assert_eq!(
-            dictionaries(RType::RCheckedGlobal {
-                name: "unknown selected owner".to_owned(),
-                id: unchecked_id,
-                span: span.clone(),
-            }),
-            vec![("b".to_owned(), Some(unchecked_id))]
-        );
     }
 
     /// Promise class: durable invariant (spec 36 §1.6).

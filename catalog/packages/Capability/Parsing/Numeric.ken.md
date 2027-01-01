@@ -43,7 +43,7 @@ import Capability.Diagnostics.Core
 
 import Core.Logic.Transport (cong, trans)
 
-import Core.Classes.LawfulClasses (IsTrue, bool_and, charToInt)
+import Core.Classes.LawfulClasses (IsTrue, bool_and, bool_or, charToInt)
 
 import Data.Numeric.Nat.Arithmetic (mul)
 
@@ -628,9 +628,16 @@ theorem format_digits_roundtrip
 
 `render_decimal` emits the unsigned decimal representation for every value
 from zero up. The depth that bounds it leaves room for 2^64 digits, more than
-any memory holds. A negative value gives `0`, so a caller prints the sign
-itself. The law establishes that the output consists of decimal digits, not
-numeric injectivity or a parse/render round trip.
+any memory holds. A negative value gives `0`.
+
+`signed_decimal` is for every number: one below zero gets a minus sign and the
+digits of its opposite. `decimal_text` is the same as octets, for a tool that
+prints it.
+
+The laws establish that `render_decimal` gives decimal digits only, what
+`signed_decimal` puts before them, and that nothing else is in its text. That the
+digits have the value of the number is not proved: it needs laws about `div_int`
+and `mod_int`, and the catalog has none.
 
 ```ken
 pub fn is_decimal (c : Char) : Bool =
@@ -647,6 +654,88 @@ pub fn render_decimal (value : Int) : List Char =
 
 pub theorem render_decimal_digits (value : Int) : IsTrue (all_decimal (render_decimal value)) =
   digits_text_decimal (decimal_digits sixteen value (Nil Digit))
+
+pub fn decimal_text (value : Int) : Bytes =
+  bytes_encode (list_char_to_string (signed_decimal value))
+
+pub fn signed_decimal (value : Int) : List Char =
+  signed_from (leq_int numeric_zero_accumulator value) value
+
+fn signed_from (natural : Bool) (value : Int) : List Char =
+  match natural {
+    True ↦ render_decimal value;
+    False ↦ Cons Char minus_sign (render_decimal (sub_int numeric_zero_accumulator value))
+  }
+
+-- Digits, with at most one minus sign before them.
+
+pub fn is_signed_decimal (cs : List Char) : Bool =
+  match cs {
+    Nil ↦ True;
+    Cons c rest ↦ bool_and (bool_or (is_minus c) (is_decimal c)) (all_decimal rest)
+  }
+
+pub const minus_sign : Char = 45
+
+fn is_minus (c : Char) : Bool = eq_int (charToInt c) 45
+
+pub proof from_zero_up for signed_decimal
+      (value : Int) (natural : Equal Bool (leq_int numeric_zero_accumulator value) True)
+    : Equal (List Char) (signed_decimal value) (render_decimal value) =
+  cong
+    Bool
+    (List Char)
+    (leq_int numeric_zero_accumulator value)
+    True
+    (λfound. signed_from found value)
+    natural
+
+pub proof below_zero for signed_decimal
+      (value : Int) (negative : Equal Bool (leq_int numeric_zero_accumulator value) False)
+    : Equal
+        (List Char)
+        (signed_decimal value)
+        (Cons Char minus_sign (render_decimal (sub_int numeric_zero_accumulator value))) =
+  cong
+    Bool
+    (List Char)
+    (leq_int numeric_zero_accumulator value)
+    False
+    (λfound. signed_from found value)
+    negative
+
+pub proof only_digits_and_a_sign for signed_decimal
+      (value : Int)
+    : IsTrue (is_signed_decimal (signed_decimal value)) =
+  signed_from_digits (leq_int numeric_zero_accumulator value) value
+
+theorem signed_from_digits
+      (natural : Bool) (value : Int)
+    : IsTrue (is_signed_decimal (signed_from natural value)) =
+  match natural {
+    True ↦ digits_are_signed (render_decimal value) (render_decimal_digits value);
+    False ↦ render_decimal_digits (sub_int numeric_zero_accumulator value)
+  }
+
+theorem digits_are_signed
+      (cs : List Char)
+    : IsTrue (all_decimal cs) → IsTrue (is_signed_decimal cs) =
+  match cs {
+    Nil ↦ λ_. Proved;
+    Cons c rest ↦ or_before (is_minus c) (is_decimal c) (all_decimal rest)
+  }
+
+theorem or_before
+      (minus : Bool) (digit : Bool) (digits : Bool)
+    : IsTrue (bool_and digit digits) → IsTrue (bool_and (bool_or minus digit) digits) =
+  match digit {
+    True ↦
+      match minus {
+        True ↦ λh. h;
+        False ↦ λh. h
+      };
+    False ↦ λh. absurd h
+  }
 
 data Digit : Type where {
   D0 : Digit;
@@ -825,7 +914,10 @@ const parsed_negative_result : Result Diagnostic Int = parse_int example_numeric
 `parse_int`, `parse_int_chars`, `parse_nat`, and `parse_nat_chars`. The nine
 attached laws are `parse_digits_at::{accepted_digit, empty, invalid_digit}`,
 `parse_int_chars::{bare_sign, empty, signed, unsigned}`, and
-`parse_nat_chars::{empty, nonempty}`.
+`parse_nat_chars::{empty, nonempty}`. The text of a number has `render_decimal`,
+`signed_decimal`, `decimal_text`, `minus_sign`, `is_decimal`, `all_decimal` and
+`is_signed_decimal`, with the laws `render_decimal_digits` and
+`signed_decimal::{below_zero, from_zero_up, only_digits_and_a_sign}`.
 
 **Derivation.** Parsing uses structural recursion on `List Char`, positions use
 structural `Nat`, and values use the landed `charToInt`, `leq_int`, `eq_int`,

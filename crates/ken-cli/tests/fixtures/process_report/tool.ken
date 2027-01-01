@@ -1,0 +1,120 @@
+program capabilities FS NoAccess
+
+import Capability.Parsing.Numeric (decimal_text)
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.Process.Options (misuse)
+
+import Capability.Process.Report
+  (MkPieceRule,
+    PieceRule,
+    Report,
+    RunEnds,
+    Sent,
+    StillOpen,
+    complain,
+    finish_early_with,
+    finish_with,
+    no_report,
+    put_piece,
+    put_text,
+    report_failure,
+    warn)
+
+import Data.Binary.BytesJoin (around, one_octet)
+
+const ends_at_4096 : PieceRule = MkPieceRule 4096 b"lost at once"
+
+-- Each word is one step: `text` writes 4,000 octets with `put_text`; 95, 96 and 200 are pieces
+-- of that length.
+proc steps (words : List Bytes) (report : Report) : HostIO NoAccess ExitCode visits [Console] =
+  match words {
+    Nil ↦ finish_with NoAccess b"tool" 3 (ExitCode.Failure 4) report;
+    Cons word rest ↦
+      match word {
+        b"text" ↦ then_steps rest (put_text NoAccess (octets 4000) report);
+        b"95" ↦ after_piece rest (piece 95 report);
+        b"96" ↦ after_piece rest (piece 96 report);
+        b"200" ↦ after_piece rest (piece 200 report);
+        b"message" ↦ then_steps rest (complain NoAccess b"tool" b"a message" report);
+        b"warning" ↦ then_steps rest (warn NoAccess b"tool" b"a warning" report);
+        b"silent" ↦ steps rest (report_failure report);
+        b"numbers" ↦ then_steps rest (put_numbers numbers report);
+        _ ↦
+          finish_early_with
+            NoAccess
+            b"tool"
+            3
+            (misuse b"tool" (around b"not a step: '" word (one_octet 39)))
+      }
+  }
+
+proc then_steps
+      (rest : List Bytes) (step : HostIO NoAccess Report)
+    : HostIO NoAccess ExitCode
+    visits [Console] =
+  host_bind NoAccess Report ExitCode step (λlater. steps rest later)
+
+proc piece (length : Int) (report : Report) : HostIO NoAccess Sent visits [Console] =
+  put_piece NoAccess b"tool" ends_at_4096 (octets length) report
+
+proc after_piece
+      (rest : List Bytes) (sending : HostIO NoAccess Sent)
+    : HostIO NoAccess ExitCode
+    visits [Console] =
+  host_bind
+    NoAccess
+    Sent
+    ExitCode
+    sending
+    (λsent.
+      match sent {
+        StillOpen later ↦ steps rest later;
+        RunEnds last ↦ finish_with NoAccess b"tool" 3 (ExitCode.Failure 4) last
+      })
+
+-- So many octets, up to 4,000.
+fn octets (length : Int) : Bytes =
+  match bytes_slice
+    (ten_times (ten_times b"0123456789012345678901234567890123456789"))
+    0 length {
+    Some text ↦ text;
+    None ↦ b""
+  }
+
+fn ten_times (text : Bytes) : Bytes =
+  let
+    two : Bytes = bytes_concat text text;
+    four : Bytes = bytes_concat two two
+  in
+    bytes_concat two (bytes_concat four four)
+
+const numbers : List Int =
+  Cons Int 0
+  (Cons Int 7
+  (Cons Int (sub_int 0 1)
+  (Cons Int (sub_int 0 10)
+  (Cons Int (sub_int 0 9223372036854775808)
+  (Cons Int 100000000000000000000
+  (Nil Int))))))
+
+proc put_numbers (left : List Int) (report : Report) : HostIO NoAccess Report visits [Console] =
+  match left {
+    Nil ↦ host_pure NoAccess Report report;
+    Cons number rest ↦
+      host_bind
+        NoAccess
+        Report
+        Report
+        (put_text NoAccess (bytes_concat (decimal_text number) b"\n") report)
+        (λlater. put_numbers rest later)
+  }
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps NoAccess)
+    : HostIO NoAccess ExitCode
+    visits [Console] =
+  match input {
+    MkProcessInput argv _ _ ↦ steps argv no_report
+  }

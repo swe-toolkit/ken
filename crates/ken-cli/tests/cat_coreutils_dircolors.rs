@@ -217,7 +217,7 @@ fn streams_and_pipes_are_as_stated() {
     for (stdout, script, operand, code, told) in [
         (full.into(), plain, "f", 1, lost("No space left on device")),
         // GNU is ended by a signal, without a word.
-        (unread.into(), plain, "f", 1, lost("Broken pipe")),
+        (unread.into(), plain, "f", 1, Vec::new()),
         // GNU says `Bad file descriptor` and exits with 1.
         (Stdio::null(), &closed_output, "f", 0, Vec::new()),
         (Stdio::piped(), &closed_input, "-", 0, empty.to_vec()),

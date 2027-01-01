@@ -18,7 +18,9 @@ use super::library_effects::{
 };
 use crate::ast::DefKeyword;
 use crate::checked_core::{CanonicalCursor, CanonicalSink, StableSymbol};
-use crate::classes::{ClassInfo, ClassKind, InstanceConstraintInfo, InstanceHeadKey, InstanceInfo};
+use crate::classes::{
+    ClassInfo, ClassKind, FieldRelease, InstanceConstraintInfo, InstanceHeadKey, InstanceInfo,
+};
 use crate::elab::{instance_head_key, named_field_telescope, rtype_head_name};
 use crate::error::Span;
 use crate::resolve::RType;
@@ -28,11 +30,20 @@ use crate::ElabEnv;
 /// Everything of the library that its saved exports hold, by the saved symbols.
 pub(super) type Contained = BTreeMap<StableSymbol, GlobalId>;
 
-/// The content of an entry of the kind `class`: the fields in their order, each with the
-/// mark that the source gives it (`33 §5.2`).
+/// The content of an entry of the kind `class`: the fields in their order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeclaredClass {
-    pub fields: Vec<(String, Option<DefKeyword>)>,
+    pub fields: Vec<DeclaredField>,
+}
+
+/// A field with the mark that the source gives it and what a read of it releases
+/// (`33 §5.2`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeclaredField {
+    pub name: String,
+    pub mark: Option<DefKeyword>,
+    /// None if it is a label of its own, which the program forms from the names.
+    pub releases: Option<Labels>,
 }
 
 /// The content of an entry of the kind `instance`.
@@ -80,19 +91,35 @@ pub enum InstanceHead {
 }
 
 impl DeclaredClass {
-    pub(super) fn of(env: &ElabEnv, id: GlobalId) -> Option<Self> {
-        let class = env.class_env.class_by_id(id)?;
-        let fields = class.projection.field_names.iter().cloned();
-        let fields = fields.zip(class.field_purities.iter().copied());
-        Some(Self {
-            fields: fields.collect(),
-        })
+    /// As the source states it, or None for a declaration that is no class.
+    pub(super) fn of(env: &ElabEnv, id: GlobalId) -> Result<Option<Self>, String> {
+        let Some(class) = env.class_env.class_by_id(id) else {
+            return Ok(None);
+        };
+        let field = |(i, name): (usize, &String)| {
+            Ok(DeclaredField {
+                name: name.clone(),
+                mark: class.field_purities[i],
+                releases: match &class.field_releases[i] {
+                    FieldRelease::Row(row) => Some(labels(Some(row))?),
+                    FieldRelease::OwnLabel => None,
+                },
+            })
+        };
+        let names = class.projection.field_names.iter().enumerate();
+        let fields = names.map(field).collect::<Result<_, String>>()?;
+        Ok(Some(Self { fields }))
     }
 
     pub(super) fn encode(&self) -> Vec<u8> {
         let mut out = CanonicalSink::new();
         out.seq_len(self.fields.len());
-        for (name, mark) in &self.fields {
+        for DeclaredField {
+            name,
+            mark,
+            releases,
+        } in &self.fields
+        {
             out.str(name);
             out.u64(match mark {
                 None => 0,
@@ -100,6 +127,13 @@ impl DeclaredClass {
                 Some(DefKeyword::Fn) => 2,
                 Some(DefKeyword::Proc) => 3,
             });
+            match releases {
+                Some(labels) => {
+                    out.u64(0);
+                    put_labels(&mut out, labels);
+                }
+                None => out.u64(1),
+            }
         }
         out.finish()
     }
@@ -114,11 +148,20 @@ impl DeclaredClass {
                 3 => Some(DefKeyword::Proc),
                 other => return Err(format!("{other} is no mark of a field")),
             };
-            Ok((name, mark))
+            let releases = match cursor.read_u64()? {
+                0 => Some(read_labels(cursor)?),
+                1 => None,
+                other => return Err(format!("{other} is no release of a field")),
+            };
+            Ok(DeclaredField {
+                name,
+                mark,
+                releases,
+            })
         };
         let fields = (0..cursor.read_count()?).map(|_| field(cursor));
         let fields = fields.collect::<Result<Vec<_>, String>>()?;
-        let names = fields.iter().map(|(name, _)| name);
+        let names = fields.iter().map(|field| &field.name);
         if names.collect::<BTreeSet<_>>().len() != fields.len() {
             return Err("two fields have one name".to_string());
         }
@@ -132,14 +175,18 @@ impl DeclaredClass {
         if field_types.len() != self.fields.len() {
             return Err("it has another number of fields".to_string());
         }
-        let (field_names, field_purities) = self.fields.iter().cloned().unzip();
+        let release = |field: &DeclaredField| match &field.releases {
+            Some(labels) => FieldRelease::Row(row(labels)),
+            None => FieldRelease::OwnLabel,
+        };
         Ok(ClassInfo {
             // Every reader asks only whether there is one.
             param: param_kind.is_some().then(|| "a".to_string()),
             param_kind,
-            field_names,
+            field_names: self.fields.iter().map(|f| f.name.clone()).collect(),
             field_types,
-            field_purities,
+            field_purities: self.fields.iter().map(|f| f.mark).collect(),
+            field_releases: self.fields.iter().map(release).collect(),
             type_id: id,
             kind: if matches!(sort, Term::Omega(_)) {
                 ClassKind::Property
@@ -402,11 +449,12 @@ pub(super) fn library_classes(
 ) -> Result<DeclarationTable, Refused> {
     let mut table = Vec::new();
     for (symbol, id) in contained {
-        if let Some(class) = DeclaredClass::of(env, *id) {
+        let refused = |reason| (symbol.clone(), reason);
+        if let Some(class) = DeclaredClass::of(env, *id).map_err(refused)? {
             table.push((symbol.clone(), DeclaredFact::Class(class)));
         }
         let instance = DeclaredInstance::of(env, *id);
-        if let Some(instance) = instance.map_err(|reason| (symbol.clone(), reason))? {
+        if let Some(instance) = instance.map_err(refused)? {
             table.push((symbol.clone(), DeclaredFact::Instance(instance)));
         }
     }

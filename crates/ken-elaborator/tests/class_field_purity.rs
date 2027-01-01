@@ -151,7 +151,7 @@ fn surf2_d1_marked_instance_fields_and_projection_are_checked() {
     assert!(
         bad_bound.contains("false purity or effect escape")
             && bad_bound.contains("EffectEscapes")
-            && bad_bound.contains("projected proc class field `Effectful.step`"),
+            && bad_bound.contains("FS"),
         "bound dictionary proc projection must be visible to SURF-1 checking: {bad_bound}"
     );
 
@@ -179,7 +179,8 @@ fn surf2_d1_marked_instance_fields_and_projection_are_checked() {
     ));
     assert!(
         bad_projection_bool.contains("false purity or effect escape")
-            && bad_projection_bool.contains("EffectEscapes"),
+            && bad_projection_bool.contains("EffectEscapes")
+            && bad_projection_bool.contains("FS"),
         "AC6: the proc field must still classify proc at the use site even \
          though this instance's witness is pure: {bad_projection_bool}"
     );

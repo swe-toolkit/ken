@@ -168,7 +168,7 @@ fn expand_names_the_write_although_the_close_fails() {
 /// ended by SIGPIPE. The run ends at once: `numfmt` and `unexpand` do not come to what they
 /// would refuse.
 #[test]
-fn a_pipe_without_a_reader_is_a_write_error() {
+fn a_pipe_without_a_reader_ends_the_run_without_a_word() {
     let long = format!("1000\n{}1\nx\n", "0".repeat(4200));
     let run = Run::with(&[("f", b"a\tb\n"), ("long", long.as_bytes())]);
     for (command, input) in [
@@ -180,9 +180,7 @@ fn a_pipe_without_a_reader_is_a_write_error() {
         ("seq 3", None),
         ("unexpand f nope", None),
     ] {
-        let tool = command.split(' ').next().unwrap();
-        let said = format!("{tool}: write error: Broken pipe\n");
         let ended = run.ends(command, input, pipe_without_a_reader());
-        assert_eq!(ended, (Some(1), said), "{command}");
+        assert_eq!(ended, (Some(1), String::new()), "{command}");
     }
 }

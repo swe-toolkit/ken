@@ -32,7 +32,7 @@ import Core.Classes.LawfulClasses (bool_or, bytes_deceq_eq)
 
 import Core.Logic.Transport (cong)
 
-import Data.Binary.BytesJoin (bytes_join)
+import Data.Binary.BytesJoin (around, bytes_join)
 
 import Data.Collections.Derived (filter, map)
 
@@ -134,9 +134,6 @@ fn word_names (a : Type) (word : Word a) : Bytes =
         Some second ↦ around name b"', '" second
       }
   }
-
-fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
-  bytes_concat before (bytes_concat text after)
 ```
 
 ## Using it

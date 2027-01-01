@@ -770,8 +770,8 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   operand, so `unexpand f -a` looks for a file `-a`.
 - **Large sizes.** A size below 2^63 that is too large to build as a `Nat`
   does not finish. GNU stops with `memory exhausted`.
-- **A pipe whose reader has gone** gives `unexpand: write error: Broken pipe` and
-  exit 1. GNU is ended by SIGPIPE and says nothing.
+- **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
+  signal, so the tool exits with 1. Neither prints anything.
 - **An empty name** names the working directory to the host, so the tool prints
   `unexpand: '': Is a directory`. GNU prints `No such file or directory`.
 - **Closed standard input** reads as empty, and the exit is 0. GNU prints

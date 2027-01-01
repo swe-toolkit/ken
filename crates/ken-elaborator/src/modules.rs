@@ -28,6 +28,7 @@ use crate::ast::{
     BoundaryHeader, CtorDecl, Decl, ExplicitDataCtor, ExportForm, Fixity, ImportItem, ImportKind,
     Type,
 };
+use crate::elab::ClassReads;
 use crate::error::{ElabError, Span};
 use crate::resolve::{
     self, RCtorDecl, RDecl, RDeclKind, RExplicitCtorDecl, RExpr, RInfixOperator,
@@ -5508,14 +5509,15 @@ fn elaborate_checked_as(
     })
 }
 
-#[inline(never)]
-fn elaborate_checked_spine_free(
-    elab: &mut ElabEnv,
-    rdecl: &crate::resolve::RDecl,
-) -> Result<crate::elab::ElabResult, ElabError> {
+fn check_purity(
+    elab: &ElabEnv,
+    effect_rows: &HashMap<String, crate::effects::RowType>,
+    rdecl: &RDecl,
+    class_reads: &ClassReads,
+) -> Result<(), ElabError> {
     crate::elab::check_surface_purity(
         rdecl,
-        &elab.effect_rows,
+        effect_rows,
         &elab.effect_rows_by_id,
         &elab.type_carried_rows,
         &elab.type_carried_rows_by_id,
@@ -5525,7 +5527,31 @@ fn elaborate_checked_spine_free(
         &elab.refinement_facts,
         &elab.globals,
         &elab.class_env,
-    )?;
+        class_reads,
+    )
+}
+
+/// The same check with what the elaboration of `rdecl` noted. Without a note it would say
+/// the same again.
+fn check_noted_purity(
+    elab: &ElabEnv,
+    effect_rows: &HashMap<String, crate::effects::RowType>,
+    rdecl: &RDecl,
+    class_reads: &ClassReads,
+) -> Result<(), ElabError> {
+    if class_reads.is_empty() {
+        return Ok(());
+    }
+    check_purity(elab, effect_rows, rdecl, class_reads)
+}
+
+#[inline(never)]
+fn elaborate_checked_spine_free(
+    elab: &mut ElabEnv,
+    rdecl: &crate::resolve::RDecl,
+) -> Result<crate::elab::ElabResult, ElabError> {
+    let class_reads = ClassReads::default();
+    check_purity(elab, &elab.effect_rows, rdecl, &class_reads)?;
     let standard_operators_here = elab.standard_operators.clone();
     let result = crate::elab::elaborate_rdecl_v1_with_effect_rows(
         &mut elab.env,
@@ -5536,7 +5562,8 @@ fn elaborate_checked_spine_free(
         &mut elab.class_env,
         &mut elab.resolution_provenance,
         &standard_operators_here,
-        &crate::elab::CheckedEffectRows::new(&elab.effect_rows, &elab.effect_rows_by_id, &elab.type_carried_rows, &elab.type_carried_rows_by_id, &elab.type_charged_args, &elab.type_charged_args_by_id),
+        &crate::elab::CheckedEffectRows::new(&elab.effect_rows, &elab.effect_rows_by_id, &elab.type_carried_rows, &elab.type_carried_rows_by_id, &elab.type_charged_args, &elab.type_charged_args_by_id)
+            .noting(&class_reads),
         &mut elab.fixities,
         &mut elab.fixity_spans,
         &mut elab.ctor_decl_spans,
@@ -5544,6 +5571,7 @@ fn elaborate_checked_spine_free(
         None,
         rdecl,
     )?;
+    check_noted_purity(elab, &elab.effect_rows, rdecl, &class_reads)?;
     register_obligation_holes(elab, &result);
     register_effect_row(elab, rdecl, &result);
     Ok(result)
@@ -5555,19 +5583,8 @@ fn elaborate_checked_with_fixity(
     rdecl: &crate::resolve::RDecl,
     declared_fixity: Option<&PendingFixity>,
 ) -> Result<crate::elab::ElabResult, ElabError> {
-    crate::elab::check_surface_purity(
-        rdecl,
-        &elab.effect_rows,
-        &elab.effect_rows_by_id,
-        &elab.type_carried_rows,
-        &elab.type_carried_rows_by_id,
-        &elab.type_charged_args,
-        &elab.type_charged_args_by_id,
-        &elab.env,
-        &elab.refinement_facts,
-        &elab.globals,
-        &elab.class_env,
-    )?;
+    let class_reads = ClassReads::default();
+    check_purity(elab, &elab.effect_rows, rdecl, &class_reads)?;
     let standard_operators_here = elab.standard_operators.clone();
     let result = crate::elab::elaborate_rdecl_v1_with_effect_rows(
         &mut elab.env,
@@ -5578,7 +5595,8 @@ fn elaborate_checked_with_fixity(
         &mut elab.class_env,
         &mut elab.resolution_provenance,
         &standard_operators_here,
-        &crate::elab::CheckedEffectRows::new(&elab.effect_rows, &elab.effect_rows_by_id, &elab.type_carried_rows, &elab.type_carried_rows_by_id, &elab.type_charged_args, &elab.type_charged_args_by_id),
+        &crate::elab::CheckedEffectRows::new(&elab.effect_rows, &elab.effect_rows_by_id, &elab.type_carried_rows, &elab.type_carried_rows_by_id, &elab.type_charged_args, &elab.type_charged_args_by_id)
+            .noting(&class_reads),
         &mut elab.fixities,
         &mut elab.fixity_spans,
         &mut elab.ctor_decl_spans,
@@ -5586,6 +5604,7 @@ fn elaborate_checked_with_fixity(
         declared_fixity.map(|pending| (pending.fixity, pending.declaration_span.clone())),
         rdecl,
     )?;
+    check_noted_purity(elab, &elab.effect_rows, rdecl, &class_reads)?;
     if let Some(pending) = declared_fixity {
         install_declared_fixity(elab, &result.name, result.def_id, pending)?;
     }
@@ -6408,6 +6427,7 @@ fn elaborate_mutual_group_with_fixities(
     elab: &mut ElabEnv,
     members: &[crate::resolve::RDecl],
     declared_fixities: &[PendingFixity],
+    class_reads: &ClassReads,
 ) -> Result<Vec<crate::elab::ElabResult>, ElabError> {
     let member_fixities = members
         .iter()
@@ -6437,7 +6457,8 @@ fn elaborate_mutual_group_with_fixities(
         &elab.class_env,
         &mut elab.resolution_provenance,
         &standard_operators_for_group,
-        &crate::elab::CheckedEffectRows::new(&elab.effect_rows, &elab.effect_rows_by_id, &elab.type_carried_rows, &elab.type_carried_rows_by_id, &elab.type_charged_args, &elab.type_charged_args_by_id),
+        &crate::elab::CheckedEffectRows::new(&elab.effect_rows, &elab.effect_rows_by_id, &elab.type_carried_rows, &elab.type_carried_rows_by_id, &elab.type_charged_args, &elab.type_charged_args_by_id)
+            .noting(class_reads),
         &mut elab.fixities,
         &mut elab.fixity_spans,
         &mut elab.refinement_facts,
@@ -7103,6 +7124,7 @@ fn expand_scope_frame<'d>(
                             });
                         }
                         let mut group_effect_rows = elab.effect_rows.clone();
+                        let class_reads = ClassReads::default();
                         for rdecl in &members {
                             if let Some(row) = crate::elab::surface_declared_row_type(rdecl)? {
                                 group_effect_rows.insert(rdecl.name.clone(), row);
@@ -7142,19 +7164,7 @@ fn expand_scope_frame<'d>(
                                     rdecl.name
                                 )));
                             }
-                            crate::elab::check_surface_purity(
-                                rdecl,
-                                &group_effect_rows,
-                                &elab.effect_rows_by_id,
-                                &elab.type_carried_rows,
-                                &elab.type_carried_rows_by_id,
-                                &elab.type_charged_args,
-                                &elab.type_charged_args_by_id,
-                                &elab.env,
-                                &elab.refinement_facts,
-                                &elab.globals,
-                                &elab.class_env,
-                            )?;
+                            check_purity(elab, &group_effect_rows, rdecl, &class_reads)?;
                         }
                         let mut group_names = members
                             .iter()
@@ -7170,9 +7180,16 @@ fn expand_scope_frame<'d>(
                             .collect();
                         let results = with_declaration_identities(
                             elab, group_owner, members[0].span.clone(), declared,
-                            |elab| elaborate_mutual_group_with_fixities(
-                                elab, &members, &declared_fixities,
-                            ),
+                            |elab| {
+                                let results = elaborate_mutual_group_with_fixities(
+                                    elab, &members, &declared_fixities, &class_reads,
+                                )?;
+                                for rdecl in &members {
+                                    let rows = &group_effect_rows;
+                                    check_noted_purity(elab, rows, rdecl, &class_reads)?;
+                                }
+                                Ok(results)
+                            },
                         )?;
                         let mut footprinted = Vec::new();
                         for ((&index, rdecl), mut result) in

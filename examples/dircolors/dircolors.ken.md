@@ -1029,9 +1029,8 @@ Measured against coreutils 9.7 with `LC_ALL=C`. All but the last have test rows:
   another answer than from GNU. `Data.Text.ShellPattern` says which, under
   "Lists with another answer than in C".
 - **`--help` and `--version`** print this tool's own text.
-- **A pipe whose reader has gone.** GNU is ended by SIGPIPE, without a word.
-  `ken` ignores that signal, so the tool reports `write error: Broken pipe` and
-  exits with 1.
+- **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
+  signal, so the tool exits with 1. Neither prints anything.
 - **Closed standard streams.** A closed standard input is empty, and a closed
   standard output takes everything, both with exit 0. GNU reports `Bad file
   descriptor` and exits with 1.

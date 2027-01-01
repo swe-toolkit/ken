@@ -56,7 +56,7 @@ use bracket_regions::collect_normalized_bracket_regions;
 use library_import::{import_libraries, ImportingProgram};
 use constructor_digests::constructor_digests;
 pub use bracket_regions::NormalizedBracketRegion;
-pub use library_classes::{DeclaredClass, DeclaredInstance, InstanceHead};
+pub use library_classes::{DeclaredClass, DeclaredField, DeclaredInstance, InstanceHead};
 pub use library_effects::{DeclaredEffects, DeclaredFact, Premises};
 pub use library_import::{
     Companions, ImportedLibraries, LibraryImport, LibraryImportCheck,

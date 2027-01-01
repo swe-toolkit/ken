@@ -596,8 +596,8 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   1 but names the mistake.
 - **`POSIXLY_CORRECT`** is ignored. With it GNU ends the options at the first
   operand, so `date +%Y -u` is refused.
-- **A pipe whose reader has gone** gives `date: write error: Broken pipe` and
-  exit 1. GNU is ended by SIGPIPE and says nothing.
+- **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
+  signal, so the tool exits with 1. Neither prints anything.
 
 ## Authoring findings
 

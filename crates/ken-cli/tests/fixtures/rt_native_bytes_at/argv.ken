@@ -1,0 +1,120 @@
+program capabilities FS FullAccess
+
+-- Octets at places made at run time. The arguments are any number of rows, each
+-- JOB INDEX TEXT. Each row prints a line: "none", or the octet in brackets.
+--
+--   a   TEXT, with the index used where it is computed
+--   b   the same, with the index made from a number above 2^64
+--   c   the same, with the text and the index carried through a recursive
+--       function's parameters
+--   j   TEXT joined to itself
+--   l   the literal "0123456789abcdef" and not TEXT, the index used where it is
+--       computed
+--   m   the same literal, with the index carried
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+fn digits_value (acc : Int) (xs : List UInt8) : Int =
+  match xs {
+    Nil ↦ acc;
+    Cons d rest ↦
+      digits_value (add_int (mul_int acc (10 : Int)) (sub_int (uint8_to_int d) (48 : Int))) rest
+  }
+
+fn signed (octets : List UInt8) : Int =
+  match octets {
+    Nil ↦ (0 : Int);
+    Cons first rest ↦
+      match eq_int (uint8_to_int first) (45 : Int) {
+        True ↦ sub_int (0 : Int) (digits_value (0 : Int) rest);
+        False ↦ digits_value (0 : Int) octets
+      }
+  }
+
+fn number (text : Bytes) : Int = signed (bytes_to_list text)
+
+fn octet (text : Bytes) (index : Int) : Bytes =
+  match bytes_at text index {
+    None ↦ b"none";
+    Some found ↦
+      bytes_concat (bytes_concat b"[" (list_to_bytes (Cons UInt8 found (Nil UInt8)))) b"]"
+  }
+
+fn carried (turns : List UInt8) (text : Bytes) (index : Int) : Bytes =
+  match turns {
+    Nil ↦ octet text index;
+    Cons _ rest ↦ carried rest text index
+  }
+
+fn carried_index (turns : List UInt8) (index : Int) : Bytes =
+  match turns {
+    Nil ↦ octet b"0123456789abcdef" index;
+    Cons _ rest ↦ carried_index rest index
+  }
+
+fn from_literal (job : Int) (index : Int) : Bytes =
+  match eq_int job 108 {
+    True ↦ octet b"0123456789abcdef" (add_int index 0);
+    False ↦ carried_index (bytes_to_list b"turns") index
+  }
+
+fn from_text (job : Int) (index : Int) (text : Bytes) : Bytes =
+  match eq_int job 97 {
+    True ↦ octet text (add_int index 0);
+    False ↦
+      match eq_int job 98 {
+        True ↦ octet text (sub_int (add_int index 18446744073709551616) 18446744073709551616);
+        False ↦
+          match eq_int job 99 {
+            True ↦ carried (bytes_to_list b"turns") text index;
+            False ↦ octet (bytes_concat text text) index
+          }
+      }
+  }
+
+fn letter (text : Bytes) : Int =
+  match bytes_at text 0 {
+    None ↦ (0 : Int);
+    Some found ↦ uint8_to_int found
+  }
+
+fn row (job : Int) (index : Int) (text : Bytes) : Bytes =
+  match leq_int 108 job {
+    True ↦ from_literal job index;
+    False ↦ from_text job index text
+  }
+
+fn answers (arguments : List Bytes) : Bytes =
+  match arguments {
+    Nil ↦ b"";
+    Cons job rest ↦
+      match rest {
+        Nil ↦ b"no index";
+        Cons index texts ↦
+          match texts {
+            Nil ↦ b"no text";
+            Cons text rows ↦
+              bytes_concat
+                (row (letter job) (number index) text)
+                (bytes_concat b"\n" (answers rows))
+          }
+      }
+  }
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
+    visits [FS, Console] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      host_bind
+        FullAccess
+        (Result IOError Unit)
+        ExitCode
+        (host_console
+          FullAccess
+          (Result IOError Unit)
+          (write ConsoleStream.Stdout (answers arguments)))
+        (λ_. host_pure FullAccess ExitCode ExitCode.Success)
+  }

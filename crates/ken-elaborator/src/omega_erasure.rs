@@ -2123,7 +2123,7 @@ impl StrictHead<'_> {
     /// says so, and it is not reduced for that: a method that reads a result twice would be
     /// reduced twice at each level.
     fn awaits_container(&self, ctx: &Scope, result: &Term) -> bool {
-        if self.is_childs_data(result) {
+        if self.is_childs_data(ctx, result) {
             return false;
         }
         match whnf_admitted(self.env, self.checked, ctx, result) {
@@ -2142,15 +2142,26 @@ impl StrictHead<'_> {
         }
     }
 
-    /// Whether `result` is a fold whose motive answers a family or a primitive type that is
-    /// no evidence. Where the motive does not show it, the answer is no.
-    fn is_childs_data(&self, result: &Term) -> bool {
+    /// Whether `result` is a fold whose motive answers a primitive type, a pair, or a family
+    /// that is no evidence. Only the type is reduced for that. Where the motive does not show
+    /// it, the answer is no. No fold that answers a pair is evidence: a field that is a pair
+    /// has a written pair of results.
+    fn is_childs_data(&self, ctx: &Scope, result: &Term) -> bool {
         let Term::Elim { motive, .. } = result else {
             return false;
         };
-        match application_head(motive_result(motive)) {
+        let mut ctx = ctx.types.clone();
+        let mut answer = &**motive;
+        while let Term::Ascript(x, _) | Term::Lam(_, x) = answer {
+            if let Term::Lam(domain, _) = answer {
+                ctx.push((**domain).clone());
+            }
+            answer = x;
+        }
+        match application_head(&whnf(self.checked, &ctx, answer)) {
             Term::IndFormer { id, .. } => self.checked.all_support_origin(*id).is_none(),
             Term::Const { id, .. } => self.checked.transparent_body(*id).is_none(),
+            Term::Sigma(..) => true,
             _ => false,
         }
     }
@@ -2283,7 +2294,7 @@ impl StrictHead<'_> {
 
     /// Whether `result` is a child's data and the child has children of its own.
     fn has_results(&self, ctx: &Scope, result: &Term) -> bool {
-        if !self.is_childs_data(result) {
+        if !self.is_childs_data(ctx, result) {
             return false;
         }
         let Term::Elim { fam, scrut, .. } = result else {
@@ -3465,34 +3476,71 @@ fn repeats(env: &GlobalEnv, host_tree: Option<GlobalId>, t: &Term, i: usize, arg
     }
 }
 
+/// Whether a value of type `ty` is a type or a proof. Nothing of one runs (`42 §3.2`), so
+/// what it names is not read there.
+fn never_runs(checked: &GlobalEnv, ctx: &Context, ty: &Term) -> bool {
+    is_omega_classified(checked, ctx, ty).unwrap_or(false)
+        || matches!(whnf(checked, ctx, ty), Term::Type(_) | Term::Omega(_))
+}
+
+/// [`never_runs`] for the value `part` of a pair. The kernel infers no type for a bare `λ`,
+/// and one that answers a proof is a proof.
+fn part_never_runs(checked: &GlobalEnv, ctx: &Context, part: &Term) -> bool {
+    if let Term::Lam(domain, body) = part {
+        let mut ctx = ctx.clone();
+        ctx.push((**domain).clone());
+        return part_never_runs(checked, &ctx, body);
+    }
+    infer_node(checked, ctx, part).is_ok_and(|ty| never_runs(checked, ctx, &ty))
+}
+
 /// Whether every run of `t`, applied to `args` arguments, evaluates variable `i`: the
 /// lower twin of [`path_uses`]. A function that is not applied here may never be. An
-/// argument that erasure drops is not evaluated.
-fn always_reads(env: &GlobalEnv, t: &Term, i: usize, args: usize) -> bool {
+/// argument that erasure drops is not evaluated, nor is a proof in a pair or a `let`.
+/// `ctx` is the scope of `t`, and is left as it was.
+fn always_reads(head: &StrictHead<'_>, ctx: &mut Scope, t: &Term, i: usize, args: usize) -> bool {
+    let (env, checked, depth) = (head.env, head.checked, ctx.len());
     match t {
         Term::Var(j) => *j == i,
-        Term::Lam(_, x) => args > 0 && always_reads(env, x, i + 1, args - 1),
+        Term::Lam(domain, x) => {
+            args > 0 && {
+                ctx.push((**domain).clone());
+                let reads = always_reads(head, ctx, x, i + 1, args - 1);
+                ctx.truncate(depth);
+                reads
+            }
+        }
         Term::App(..) => {
             let (given, _) = application_arguments(env, t);
-            let head = application_head(t);
-            let read: Vec<_> = given.iter().map(|a| always_reads(env, a, i, 0)).collect();
-            always_reads(env, head, i, given.len() + args)
+            let function = application_head(t);
+            let read: Vec<_> = given
+                .iter()
+                .map(|a| always_reads(head, ctx, a, i, 0))
+                .collect();
+            always_reads(head, ctx, function, i, given.len() + args)
                 || (read.contains(&true) && {
-                    let erased = erased_arguments(env, head, given.len());
+                    let erased = erased_arguments(env, function, given.len());
                     read.into_iter()
                         .zip(erased)
                         .any(|(read, erased)| read && !erased)
                 })
         }
-        Term::Pair(a, b) => always_reads(env, a, i, 0) || always_reads(env, b, i, 0),
+        Term::Pair(a, b) => [a, b].into_iter().any(|part| {
+            always_reads(head, ctx, part, i, 0) && !part_never_runs(checked, ctx, part)
+        }),
         Term::Ascript(x, _) | Term::Cast(_, _, _, x) | Term::J(_, x, _) => {
-            always_reads(env, x, i, args)
+            always_reads(head, ctx, x, i, args)
         }
         Term::Proj1(x) | Term::Proj2(x) | Term::QuotClass(x) | Term::TruncProj(x) => {
-            always_reads(env, x, i, 0)
+            always_reads(head, ctx, x, i, 0)
         }
-        Term::Let { val, body, .. } => {
-            always_reads(env, val, i, 0) || always_reads(env, body, i + 1, args)
+        Term::Let { ty, val, body } => {
+            (always_reads(head, ctx, val, i, 0) && !never_runs(checked, ctx, ty)) || {
+                ctx.bind(checked, ty, val);
+                let reads = always_reads(head, ctx, body, i + 1, args);
+                ctx.truncate(depth);
+                reads
+            }
         }
         Term::Elim {
             fam,
@@ -3501,14 +3549,17 @@ fn always_reads(env: &GlobalEnv, t: &Term, i: usize, args: usize) -> bool {
             ..
         } => {
             let binders = method_binders(env, *fam);
-            let in_arm = |(method, (fields, hypotheses)): (&Term, (usize, usize))| {
-                always_reads(env, method, i, fields + hypotheses + args)
-            };
-            always_reads(env, scrut, i, 0)
-                || (binders.len() == methods.len() && methods.iter().zip(binders).all(in_arm))
+            always_reads(head, ctx, scrut, i, 0)
+                || (binders.len() == methods.len()
+                    && methods
+                        .iter()
+                        .zip(binders)
+                        .all(|(method, (fields, hypotheses))| {
+                            always_reads(head, ctx, method, i, fields + hypotheses + args)
+                        }))
         }
         Term::QuotElim { method, scrut, .. } => {
-            always_reads(env, scrut, i, 0) || always_reads(env, method, i, args + 1)
+            always_reads(head, ctx, scrut, i, 0) || always_reads(head, ctx, method, i, args + 1)
         }
         _ => false,
     }
@@ -4458,9 +4509,10 @@ fn bind_result(t: &Term, i: usize, ty: Term) -> Term {
 /// `t` with a `let` for variable `i`, of type `ty`, in each place where every run reads it,
 /// if the text there reads it more than once or a run can do so. `None` if there is no
 /// such place. The way there goes past a `let`, into the arms of a match, if their own
-/// work does not read the variable, and into the arguments of a call, which are always
-/// evaluated. An argument that erasure drops is left alone: nothing runs there. Anywhere
-/// else the result is written, and computed, at each read.
+/// work does not read the variable, and into the arguments of a call and the parts of a
+/// pair, which are always evaluated. An argument that erasure drops and a proof in a pair
+/// are left alone: nothing runs there. Anywhere else the result is written, and computed,
+/// at each read.
 ///
 /// The `let` can stand in front of work that faults itself. Every run that gets there
 /// reads the result, so a run that faults still does, but it can be the other fault that
@@ -4487,12 +4539,14 @@ fn bind_where_read(
     if !is_enclosed && !is_repeated {
         return None;
     }
-    if is_repeated && always_reads(head.env, t, i, 0) {
+    if is_repeated && always_reads(head, ctx, t, i, 0) {
         return (!is_function(head.checked, ctx, t)).then(|| bind_result(t, i, ty.clone()));
     }
     let depth = ctx.len();
     match t {
-        Term::Let { ty: of, val, body } if runtime_uses(val, i) == 0 => {
+        Term::Let { ty: of, val, body }
+            if runtime_uses(val, i) == 0 || never_runs(head.checked, ctx, of) =>
+        {
             ctx.bind(head.checked, of, val);
             let bound = bind_where_read(head, ctx, body, i + 1, &weaken(ty, 1), written_out, known);
             ctx.truncate(depth);
@@ -4579,6 +4633,24 @@ fn bind_where_read(
             }
             any.then(|| args.into_iter().fold(function, Term::app))
         }
+        Term::Pair(..) | Term::Proj1(_) | Term::Proj2(_) | Term::Ascript(..) => {
+            let (mut any, mut is_left) = (false, false);
+            let bound = map_children(t, &mut |part| {
+                if runtime_uses(part, i) == 0 || part_never_runs(head.checked, ctx, part) {
+                    return part.clone();
+                }
+                let bound = bind_where_read(head, ctx, part, i, ty, written_out, known);
+                any |= bound.is_some();
+                is_left |= bound.is_none()
+                    && in_front
+                    && read_beside_own_results(head.env, part, i, depth, written_out);
+                bound.unwrap_or_else(|| part.clone())
+            });
+            if is_left && !is_function(head.checked, ctx, t) {
+                return Some(bind_result(t, i, ty.clone()));
+            }
+            any.then_some(bound)
+        }
         t if is_enclosed && !is_function(head.checked, ctx, t) => {
             Some(bind_result(t, i, ty.clone()))
         }
@@ -4636,7 +4708,12 @@ fn bind_before_first_turn(
     let arms = arms.map(|(ordinal, (method, (fields, turns)))| {
         let (domains, body) = opened(method, fields + turns)?;
         let up = domains.len();
-        let arm = if always_reads(head.env, body, i + up, 0) {
+        for domain in &domains {
+            ctx.push(domain.clone());
+        }
+        let reads = always_reads(head, ctx, body, i + up, 0);
+        ctx.truncate(ctx.len() - up);
+        let arm = if reads {
             any |= known.get(&level).is_none_or(|known| *known == ordinal);
             bind_result(&weaken(t, up as i64), i + up, weaken(ty, up as i64))
         } else if (0..turns).all(|turn| runtime_uses(body, turn) == 0) {

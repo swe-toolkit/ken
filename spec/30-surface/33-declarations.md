@@ -913,9 +913,29 @@ class_field ::= field_name : type
               | (const | fn | proc) field_name : type
 ```
 
-An unmarked field is **unclassified** and keeps the pre-SURF-2 behaviour: the
-instance field is checked only against its declared type, and projection carries
-no extra static-purity signal. A marked field's keyword is a **checked
+An unmarked field is **unclassified**: it has no keyword to satisfy. Its
+instance field is checked against its declared type, and the effect row that
+this type writes belongs to it (`36 §1.1`): a plain arrow writes the empty row.
+
+Whatever its marker, a field releases the effect row that its declared type
+writes (`36 §1.1`). A `proc` field whose type writes no closed row releases a
+label of its own, which no `visits` covers. Reading a field by its name
+releases that field's row, wherever the class value comes from: a parameter,
+a constraint's dictionary, an instance, a pair, a record or a data type.
+Reading a class value by position releases the rows of all its fields.
+Handing a class value on releases nothing; the function that reads it does.
+A tuple pattern on a class value is a read by position, at every depth of a
+pattern; a record pattern reads the fields that it names. A class value that
+is used as its first field, because the class is a refinement of that
+field's type, is read by position too.
+
+An instance may not do more than its class says. The row of an instance's
+field must be covered by the row that a read of the field releases, joined
+with the row that the instance's head carries; otherwise the instance is
+refused with E0038. A field that releases a label of its own is not limited
+in this way. A pure implementation of an effectful field is accepted.
+
+A marked field's keyword is a **checked
 signature** over the field declaration itself, reusing the definition-level
 SURF-1 purity discipline (`§1`, `36 §1.6`): `const`/`fn` fields must be pure
 with the corresponding explicit-value-arity classification, and `proc` fields
