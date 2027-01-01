@@ -31,6 +31,10 @@ takes calendar dates by this.
 | quoting a name | `env`, 55 lines | `Data.Text.OperandQuote` exists |
 | a free name of random letters | `mktemp`, `cp`, `ln` | new `Data.Text.RandomName`, the even choice of `mktemp` |
 
+- **A sixth piece** (Architect `evt_2hbbshp3qnjgd`): seven places have a private
+  `starts_with` on `Bytes`: the packages Options, Word and ShellPattern, and
+  `cp`, `ls`, `sort` and `touch`. One public function replaces all of them.
+
 ## Acceptance
 
 - **AC-1.** One candidate for each piece, or two together. The code moves with

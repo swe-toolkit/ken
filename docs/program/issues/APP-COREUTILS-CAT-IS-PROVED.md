@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-CAT-IS-PROVED
 title: "cat is the first tool whose page proves what it prints, for all files and options, and shows a reader what Ken is for"
-status: ready
+status: active
 owner: ergo
 size: M
 tier: T1
@@ -31,12 +31,19 @@ and the kernel checks them.
 ## Deliverable, in two candidates
 
 1. **The pure part. It needs only the option library:** without options the
-output is the input; the output does not depend on where the input is cut into
-pieces; the numbers go up by one from 1; `-s` leaves no two blank lines
-together; `-v` leaves no control octet but newline and tab. 2. **The whole
-program, against the model:** the output is the rendered content of the operands
-in order; an operand that cannot be read gives one message, and the others are
-still printed; the exit code is 0 exactly if nothing failed.
+   output is the input; the output does not depend on where the input is cut
+   into pieces; the numbers go up by one from 1; `-s` leaves no two blank lines
+   together; `-v` leaves no control octet but newline and tab.
+2. **The whole program, against the model:** the output is the rendered content
+   of the operands in order; an operand that cannot be read gives one message,
+   and the others are still printed; the exit code is 0 exactly if nothing
+   failed.
+
+The first candidate holds three things beside the page (Architect
+`evt_2658fzr87ap04`): the catalog page `Data.Binary.EveryOctet`, the law
+`visible_under_v` in `Data.Text.Visible`, and law 13 in chapter 85. The theorem
+about `-v` asks that the octets are among the 256, since the kernel does not
+know it by itself, and the page says so.
 
 ## Acceptance
 

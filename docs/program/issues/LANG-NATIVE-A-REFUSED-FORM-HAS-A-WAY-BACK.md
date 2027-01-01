@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-A-REFUSED-FORM-HAS-A-WAY-BACK
 title: "A native build tries another form if the one that a repair picked is refused when the object is written"
-status: ready
+status: active
 owner: runtime
 size: M
 tier: T1
@@ -67,8 +67,11 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   of OUTER-RESULT and KEPT-CHOICE stay green, and a program that can fault there
   stays refused.
 - **AC-3.** A program that builds at the first form gives the same object and is
-  not built twice. A program that is refused in every form gives the refusal of
-  the first one, in at most three times its time.
+  not built twice. The same functions in another order, explained, count as the
+  same object. A program that is refused in every form gives the refusal of
+  the first one, in at most three times its time. A very small program may take
+  about a second more, if the third form needs a lower bound in steps (Architect
+  `evt_29316z17r6te9`).
 - **Mutation.** The way back switched off turns AC-1 red. CI is green.
 
 ## Stop
