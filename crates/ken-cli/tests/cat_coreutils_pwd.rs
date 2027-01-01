@@ -413,6 +413,24 @@ fn options_are_read_as_by_gnu() {
             misuse!("unrecognized option '--foo=3'"),
         ),
         (&[b"---"], 1, b"", misuse!("unrecognized option '---'")),
+        (&[b"--logical"], 0, logical, b""),
+        (&[b"-L", b"--physical"], 0, physical, b""),
+        (&[b"x", b"--l", b"--p"], 0, physical, WARNING),
+        (&[b"--p"], 0, physical, b""),
+        (
+            &[b"--logical=3"],
+            1,
+            b"",
+            misuse!("option '--logical' doesn't allow an argument"),
+        ),
+        (
+            &[b"--="],
+            1,
+            b"",
+            misuse!(
+                "option '--=' is ambiguous; possibilities: '--logical' '--physical' '--help' '--version'"
+            ),
+        ),
     ];
     // `-L` is the default then, and the first ARG ends the options.
     let posix: &[Case] = &[
@@ -593,54 +611,35 @@ fn a_failed_write_is_reported_as_by_gnu() {
 }
 
 /// Promise class: normative compatibility vector; the tool's own answers, each a
-/// stated divergence. GNU takes `--logical` and `--physical`, and any start of them, prints its help
-/// and version, and refuses a value with `option '--logical' doesn't allow an
-/// argument`. It ends by SIGPIPE where the reader has gone. It reports `Bad file
-/// descriptor`, with exit 1, where stdout is only for reading.
+/// stated divergence. GNU has texts of its own for its help and version. It ends by
+/// SIGPIPE where the reader has gone. It reports `Bad file descriptor`, with exit 1,
+/// where stdout is only for reading.
 #[test]
 fn each_other_divergence_is_as_stated() {
     let folder = Folder::new();
     let real = folder.at(b"/d/real");
     let link: &[Entry] = &[(b"PWD", &folder.at(b"/d/link"))];
-    let long: &[Case] = &[
-        (
-            &[b"--logical"],
-            1,
-            b"",
-            misuse!("unrecognized option '--logical'"),
-        ),
-        (
-            &[b"--physical"],
-            1,
-            b"",
-            misuse!("unrecognized option '--physical'"),
-        ),
-        (&[b"--p"], 1, b"", misuse!("unrecognized option '--p'")),
-        (
-            &[b"--logical=3"],
-            1,
-            b"",
-            misuse!("unrecognized option '--logical=3'"),
-        ),
-        (
-            &[b"--help"],
-            1,
-            b"",
-            misuse!("unrecognized option '--help'"),
-        ),
-        (
-            &[b"--version"],
-            1,
-            b"",
-            misuse!("unrecognized option '--version'"),
-        ),
+    let help: &[u8] = b"usage: pwd [OPTION]...
+Print the path of the working directory.
+
+  -L, --logical   print PWD, if it names the directory
+  -P, --physical  print the path without links (default)
+      --help      print this text
+      --version   print the tool's name
+
+If POSIXLY_CORRECT is set, -L is the default.
+";
+    // No warning about the ARG.
+    let texts: &[Case] = &[
+        (&[b"--help"], 0, help, b""),
+        (&[b"x", b"--h", b"-x"], 0, help, b""),
+        (&[b"--version"], 0, b"pwd (Ken examples)\n", b""),
     ];
-    let gone = b"pwd: write error: Broken pipe\n";
     check_rows(
         "each_other_divergence_is_as_stated",
         &[
-            Table((link, &real), Stdout::Kept, long),
-            Table((link, &real), Stdout::Gone, &[(&[], 1, b"", gone)]),
+            Table((link, &real), Stdout::Kept, texts),
+            Table((link, &real), Stdout::Gone, &[(&[], 1, b"", b"")]),
             Table((link, &real), Stdout::ReadOnly, &[(&[], 0, b"", b"")]),
         ],
     );

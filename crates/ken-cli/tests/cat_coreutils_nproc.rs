@@ -499,11 +499,8 @@ fn each_divergence_is_as_stated() {
         (refused, Answer::new(b"", unknown, 1)),
         (row("nproc --ver"), own_name()),
         (row("nproc x --version --bad"), own_name()),
-        // GNU is ended by SIGPIPE.
-        (
-            row("nproc").into(Out::Gone),
-            Answer::new(b"", "nproc: write error: Broken pipe\n", 1),
-        ),
+        // GNU is ended by SIGPIPE. Neither has a message.
+        (row("nproc").into(Out::Gone), Answer::new(b"", "", 1)),
         // GNU reports `Bad file descriptor` and exits 1.
         (row("nproc").into(Out::Closed), Answer::new(b"", "", 0)),
     ];

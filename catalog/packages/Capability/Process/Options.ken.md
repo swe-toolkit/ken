@@ -94,12 +94,11 @@ pub fn read_described
     argv
 
 fn described_names (a : Type) (options : List (Described a)) : List (ValuedName a) =
-  concat_map (Described a) (ValuedName a) (names_of_one a) options
+  map (Described a) (ValuedName a) (names_of_one a) options
 
-fn names_of_one (a : Type) (option : Described a) : List (ValuedName a) =
+fn names_of_one (a : Type) (option : Described a) : ValuedName a =
   match option {
-    MkDescribed _ longs rule _ meaning ↦
-      map Bytes (ValuedName a) (λlong. MkValuedName a long (takes_by rule) meaning) longs
+    MkDescribed _ longs rule _ meaning ↦ MkValuedNames a longs (takes_by rule) meaning
   }
 
 fn takes_by (rule : ValueRule) : Takes =
@@ -464,7 +463,9 @@ they are, and refuses those that it does not know.
 ```ken
 pub data Takes = NoValue | MayTake | MustTake
 
-pub data ValuedName a = MkValuedName Bytes Takes a
+-- The long name of an option, or all of them if it has several.
+
+pub data ValuedName a = MkValuedName Bytes Takes a | MkValuedNames (List Bytes) Takes a
 
 -- A letter or a long option with its value, if it has one, or an operand.
 
@@ -473,7 +474,14 @@ pub data Given a =
   | GivenLong a (Option Bytes)
   | GivenOperand Bytes
 
-export NoValue, MayTake, MustTake, MkValuedName, GivenLetter, GivenLong, GivenOperand
+export NoValue,
+  MayTake,
+  MustTake,
+  MkValuedName,
+  MkValuedNames,
+  GivenLetter,
+  GivenLong,
+  GivenOperand
 
 -- `takes` says it for each letter. `first_ends`: whether the first operand ends the options.
 
@@ -836,8 +844,10 @@ fn begins_operands (first_ends : Bool) (shape : Shape) : Bool =
 
 ### Long names
 
-A long option may be shortened to any start that fits one name only. If a start
-fits several, the text lists them in the order of the tool's own list.
+A long option may be shortened to any start that fits one option only. It may fit
+several names of that option, and then it stands for the first of them. If it fits
+several options, the text lists all names that fit, in the order of the tool's own
+list.
 
 ```ken
 -- A long option's name without its dashes, and what follows a `=`.
@@ -868,7 +878,7 @@ fn find_long
   }
 
 fn found_among
-      (a : Type) (argument : Bytes) (value : Option Bytes) (fits : List (ValuedName a))
+      (a : Type) (argument : Bytes) (value : Option Bytes) (fits : List (Fit a))
     : Found a =
   match fits {
     Nil ↦ NoSuchName a (unrecognized argument);
@@ -880,43 +890,54 @@ fn found_among
             a
             (bytes_concat
               (around b"option '" argument b"' is ambiguous; possibilities:")
-              (possibilities a (Cons (ValuedName a) only more)))
+              (possibilities a (Cons (Fit a) only more)))
       }
   }
 
--- The entry with this whole name, or else all that start with it.
-fn fitting (a : Type) (names : List (ValuedName a)) (start : Bytes) : List (ValuedName a) =
-  match filter (ValuedName a) (is_named a start) names {
-    Nil ↦ filter (ValuedName a) (starts_with a start) names;
-    Cons only _ ↦ Cons (ValuedName a) only (Nil (ValuedName a))
+-- An option that fits, with the names of it that do, the first one apart.
+
+pub data Fit a = MkFit Bytes (List Bytes) Takes a
+
+-- The option with this whole name, or else all with a name that starts with it.
+fn fitting (a : Type) (names : List (ValuedName a)) (start : Bytes) : List (Fit a) =
+  match concat_map (ValuedName a) (Fit a) (fit_by a (bytes_deceq_eq start)) names {
+    Nil ↦ concat_map (ValuedName a) (Fit a) (fit_by a (starts_with start)) names;
+    Cons only _ ↦ Cons (Fit a) only (Nil (Fit a))
   }
 
-fn is_named (a : Type) (whole : Bytes) (entry : ValuedName a) : Bool =
-  match entry {
-    MkValuedName name _ _ ↦ bytes_deceq_eq name whole
-  }
-
-fn starts_with (a : Type) (start : Bytes) (entry : ValuedName a) : Bool =
-  match entry {
-    MkValuedName name _ _ ↦
-      match bytes_slice name 0 (bytes_length start) {
-        None ↦ False;
-        Some found ↦ bytes_deceq_eq found start
-      }
-  }
-
-fn possibilities (a : Type) (names : List (ValuedName a)) : Bytes =
-  match names {
-    Nil ↦ b"";
-    Cons entry more ↦
-      match entry {
-        MkValuedName name _ _ ↦ bytes_concat (around b" '" name b"'") (possibilities a more)
-      }
-  }
-
-fn with_value (a : Type) (entry : ValuedName a) (value : Option Bytes) : Found a =
-  match entry {
+fn fit_by (a : Type) (fits : Bytes → Bool) (option : ValuedName a) : List (Fit a) =
+  match option {
     MkValuedName name takes meaning ↦
+      match fits name {
+        False ↦ Nil (Fit a);
+        True ↦ Cons (Fit a) (MkFit a name (Nil Bytes) takes meaning) (Nil (Fit a))
+      };
+    MkValuedNames names takes meaning ↦
+      match filter Bytes fits names {
+        Nil ↦ Nil (Fit a);
+        Cons first others ↦ Cons (Fit a) (MkFit a first others takes meaning) (Nil (Fit a))
+      }
+  }
+
+fn starts_with (start : Bytes) (name : Bytes) : Bool =
+  match bytes_slice name 0 (bytes_length start) {
+    None ↦ False;
+    Some found ↦ bytes_deceq_eq found start
+  }
+
+fn possibilities (a : Type) (fits : List (Fit a)) : Bytes =
+  bytes_join (map Bytes Bytes around_name (concat_map (Fit a) Bytes (fit_names a) fits))
+
+fn around_name (name : Bytes) : Bytes = around b" '" name b"'"
+
+fn fit_names (a : Type) (fit : Fit a) : List Bytes =
+  match fit {
+    MkFit first others _ _ ↦ Cons Bytes first others
+  }
+
+fn with_value (a : Type) (fit : Fit a) (value : Option Bytes) : Found a =
+  match fit {
+    MkFit name _ takes meaning ↦
       match value {
         Some _ ↦
           match takes {
@@ -1073,7 +1094,7 @@ What a list has to say in some less common cases:
 - **The order is that of GNU's table,** if the messages have to be the same. GNU
   lists the names that fit a short start in this order. Two names of one option
   can be two entries for that reason: `chmod` has `--reference` between `--quiet`
-  and `--silent`.
+  and `--silent`. A start that fits both entries is ambiguous then.
 - **There are no hidden options.** A name that GNU's help leaves out is described,
   and stands in the help.
 
@@ -1160,14 +1181,10 @@ pub fn first_piece (pieces : List Bytes) : Option Bytes =
 pub fn label_as_piece (a : Type) (option : Described a) : Option Bytes =
   Some Bytes (option_label a option)
 
-pub fn names_for
-      (a : Type) (options : List (Described a)) (text : List UInt8)
-    : List (ValuedName a) =
+pub fn names_for (a : Type) (options : List (Described a)) (text : List UInt8) : List (Fit a) =
   fitting_split a (described_names a options) (split_value text)
 
-fn fitting_split
-      (a : Type) (names : List (ValuedName a)) (split : Split)
-    : List (ValuedName a) =
+fn fitting_split (a : Type) (names : List (ValuedName a)) (split : Split) : List (Fit a) =
   match split {
     MkSplit octets _ ↦ fitting a names (dashed octets)
   }
@@ -1178,7 +1195,7 @@ pub fn unrecognized (argument : Bytes) : Bytes = around b"unrecognized option '"
 
 theorem not_found
       (a : Type) (names : List (ValuedName a)) (argument : Bytes) (split : Split)
-    : Equal (List (ValuedName a)) (fitting_split a names split) (Nil (ValuedName a))
+    : Equal (List (Fit a)) (fitting_split a names split) (Nil (Fit a))
       → Equal
         (Found a)
         (find_long a names argument split)
@@ -1186,10 +1203,10 @@ theorem not_found
   match split {
     MkSplit octets value ↦
       cong
-        (List (ValuedName a))
+        (List (Fit a))
         (Found a)
         (fitting a names (dashed octets))
-        (Nil (ValuedName a))
+        (Nil (Fit a))
         (found_among a argument value)
   }
 
@@ -1205,7 +1222,7 @@ pub proof undescribed_name for read_described
       (rest : List Bytes)
       (text : List UInt8)
       (long : Equal Shape (shape_of first) (LongText text))
-      (unknown : Equal (List (ValuedName a)) (names_for a options text) (Nil (ValuedName a)))
+      (unknown : Equal (List (Fit a)) (names_for a options text) (Nil (Fit a)))
     : Equal
         (Result Ending s)
         (read_described a s tool options first_ends step seen (Cons Bytes first rest))
@@ -1846,8 +1863,11 @@ option does. But a native program cannot be built with a list whose elements hol
 functions, and a name leaves the meaning in one `match`, where the checker sees
 that none is missing.
 
-**A short start that fits two names of one option** is ambiguous here. GNU accepts
-it, as in `date --u`, which fits `--utc` and `--universal`.
+**All names of an option in one entry.** GNU takes `date --u`, which fits `--utc`
+and `--universal`, because both are the same option. The reader sees that from the
+entry, and need not compare what the tool calls its options. A tool that gives its
+long names itself has `MkValuedName` for an option with one name, and
+`MkValuedNames` for one with several.
 
 **A state and a step, not a list of what was read.** A list would be simpler to go
 through. But a function that builds one calls itself once for each argument and
@@ -1878,9 +1898,12 @@ a hypothesis, and the tests of the tools show that `--` has it.
 All declarations are transparent checked terms over `List`, `Bytes` and
 `Result`. The package adds no postulate and no primitive, so its
 `trusted_base()` delta is empty. The types `Split`, `Found` and `LettersRead`,
-`find_long` and what it calls are private. `examples/cat`, `examples/basename`,
-`examples/dirname`, `examples/printenv` and `examples/uname` describe their options.
-The other consumers are `examples/yes`, `examples/sleep`, `examples/id`,
-`examples/whoami`, `examples/groups`, `examples/ls`, `examples/install`,
-`examples/dircolors`, `examples/nice` and
+`find_long` and what it calls are private, and so is the constructor of `Fit`.
+These describe their options:
+`examples/cat`, `examples/basename`, `examples/dirname`, `examples/mkdir`,
+`examples/nproc`, `examples/printenv`, `examples/pwd`, `examples/readlink`,
+`examples/realpath`, `examples/rmdir` and `examples/uname`. The other consumers
+are `examples/yes`, `examples/sleep`, `examples/id`, `examples/whoami`,
+`examples/groups`, `examples/ls`, `examples/install`, `examples/dircolors`,
+`examples/nice` and
 [`Capability.Filesystem.OwnerChange`](../Filesystem/OwnerChange.ken.md).

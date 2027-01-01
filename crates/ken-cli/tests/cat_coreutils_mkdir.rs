@@ -11,6 +11,7 @@
 use std::ffi::OsStr;
 use std::fs::File;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -59,10 +60,20 @@ fn tree(root: &Path) -> Vec<Vec<u8>> {
     out
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Out {
+    Kept,
+    /// `/dev/full`, which refuses every write.
+    Full,
+    /// A pipe that nobody reads.
+    Gone,
+    /// No descriptor 1 at all.
+    Closed,
+}
+
 /// Runs the tool with `args` in a fresh directory holding `file` and the
-/// directories `pre`. `full_stdout` sends stdout to `/dev/full`, so every
-/// write to it fails.
-fn run_with(pre: &[&str], args: &[&[u8]], full_stdout: bool) -> Ran {
+/// directories `pre`.
+fn run_with(pre: &[&str], args: &[&[u8]], out: Out) -> Ran {
     let outer = tempfile::tempdir_in("/tmp").unwrap();
     let dir = tempfile::tempdir_in(outer.path()).unwrap();
     let root = dir.path().join("root");
@@ -71,19 +82,30 @@ fn run_with(pre: &[&str], args: &[&[u8]], full_stdout: bool) -> Ran {
     for made in pre {
         std::fs::create_dir_all(root.join(made)).unwrap();
     }
-    let stdout = if full_stdout {
-        File::options().write(true).open("/dev/full").unwrap()
-    } else {
-        File::create(dir.path().join("stdout")).unwrap()
+    let stdout = match out {
+        Out::Kept | Out::Closed => Stdio::from(File::create(dir.path().join("stdout")).unwrap()),
+        Out::Full => Stdio::from(File::options().write(true).open("/dev/full").unwrap()),
+        Out::Gone => Stdio::from(std::io::pipe().unwrap().1),
     };
+    let mut ken = Command::new(env!("CARGO_BIN_EXE_ken"));
+    if let Out::Closed = out {
+        // SAFETY: `close` may be called between fork and exec.
+        unsafe {
+            ken.pre_exec(|| match libc::close(1) {
+                0 => Ok(()),
+                _ => Err(std::io::Error::last_os_error()),
+            });
+        }
+    }
     let started = Instant::now();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ken"))
+    let mut child = ken
         .arg("run")
         .arg(source())
         .arg("--")
         .args(args.iter().map(|arg| OsStr::from_bytes(arg)))
         .current_dir(&root)
         .env("LC_ALL", "C")
+        .env_remove("POSIXLY_CORRECT")
         .env_remove("RUST_MIN_STACK")
         .stdin(Stdio::null())
         .stdout(stdout)
@@ -104,11 +126,7 @@ fn run_with(pre: &[&str], args: &[&[u8]], full_stdout: bool) -> Ran {
     eprintln!("mkdir {args:?}: {:?} (watchdog {RUN:?})", started.elapsed());
     Ran {
         code: status.code().expect("the tool exited with a code"),
-        stdout: if full_stdout {
-            Vec::new()
-        } else {
-            std::fs::read(dir.path().join("stdout")).unwrap()
-        },
+        stdout: std::fs::read(dir.path().join("stdout")).unwrap_or_default(),
         stderr: std::fs::read(dir.path().join("stderr")).unwrap(),
         tree: tree(&root),
     }
@@ -116,7 +134,7 @@ fn run_with(pre: &[&str], args: &[&[u8]], full_stdout: bool) -> Ran {
 
 /// Asserts the exit code, stdout, stderr and resulting tree of one run.
 fn runs(pre: &[&str], args: &[&[u8]], code: i32, stdout: &[u8], stderr: &[u8], after: &[&[u8]]) {
-    let ran = run_with(pre, args, false);
+    let ran = run_with(pre, args, Out::Kept);
     let shown = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
     assert_eq!(ran.code, code, "mkdir {args:?}: {:?}", shown(&ran.stderr));
     assert_eq!(
@@ -411,6 +429,114 @@ fn no_operand_and_an_unknown_option_exit_1_with_the_try_line() {
     runs(&[], &[b"a", b"-vx"], 1, b"", &invalid, &[b"file"]);
 }
 
+/// Promise class: normative compatibility vector, recorded from GNU 9.7.
+#[test]
+fn long_options_match_gnu() {
+    let made = b"mkdir: created directory 'x'\nmkdir: created directory 'x/y'\n";
+    let after: [&[u8]; 3] = [b"file", b"x/", b"x/y/"];
+    runs(&[], &[b"--parents", b"x/y"], 0, b"", b"", &after);
+    runs(&[], &[b"x/y", b"--p", b"--verb"], 0, made, b"", &after);
+    for (option, problem) in [
+        (
+            "--parents=1",
+            "option '--parents' doesn't allow an argument",
+        ),
+        (
+            "--v",
+            "option '--v' is ambiguous; possibilities: '--verbose' '--version'",
+        ),
+        ("--foo", "unrecognized option '--foo'"),
+    ] {
+        let refused = [b"mkdir: ", problem.as_bytes(), b"\n", TRY].concat();
+        runs(
+            &[],
+            &[b"a", option.as_bytes()],
+            1,
+            b"",
+            &refused,
+            &[b"file"],
+        );
+    }
+}
+
+/// Promise class: normative compatibility vector, recorded from GNU 9.7. The
+/// first DIR ends the options then.
+#[test]
+fn posixly_correct_ends_the_options_at_the_first_operand() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let root = dir.path().join("root");
+    std::fs::create_dir(&root).unwrap();
+    let ran = Command::new(env!("CARGO_BIN_EXE_ken"))
+        .arg("run")
+        .arg(source())
+        .args(["--", "-v", "a", "-p"])
+        .current_dir(&root)
+        .env("POSIXLY_CORRECT", "")
+        .env_remove("RUST_MIN_STACK")
+        .stdin(Stdio::null())
+        .output()
+        .expect("run mkdir");
+    let made = "mkdir: created directory 'a'\nmkdir: created directory '-p'\n";
+    assert_eq!(String::from_utf8_lossy(&ran.stderr), "");
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), made);
+    assert_eq!(ran.status.code(), Some(0));
+    assert_eq!(tree(&root), [b"-p/".to_vec(), b"a/".to_vec()]);
+}
+
+/// Promise class: normative compatibility vector, for what the tool itself says. The
+/// page states each of these differences from GNU, which has the options of the
+/// mode, names them where a short start fits several, and has texts of its own.
+/// It is ended by SIGPIPE where the reader has gone, and reports `Bad file
+/// descriptor`, with exit 1, where stdout is closed.
+#[test]
+fn each_divergence_is_as_stated() {
+    for (option, problem) in [
+        ("-m", "invalid option -- 'm'"),
+        ("-Z", "invalid option -- 'Z'"),
+        ("--mode=755", "unrecognized option '--mode=755'"),
+        ("--context", "unrecognized option '--context'"),
+        (
+            "--=",
+            "option '--=' is ambiguous; possibilities: \
+             '--parents' '--verbose' '--help' '--version'",
+        ),
+    ] {
+        let refused = [b"mkdir: ", problem.as_bytes(), b"\n", TRY].concat();
+        runs(
+            &[],
+            &[option.as_bytes(), b"a"],
+            1,
+            b"",
+            &refused,
+            &[b"file"],
+        );
+    }
+    let help: &[u8] = b"usage: mkdir [OPTION]... DIR...
+Make each DIR, which must not be there yet.
+
+  -p, --parents  make missing parents too, accept an existing directory
+  -v, --verbose  print a line for each directory that was made
+      --help     print this text
+      --version  print the tool's name
+";
+    runs(&[], &[b"a", b"--help"], 0, help, b"", &[b"file"]);
+    runs(
+        &[],
+        &[b"--vers"],
+        0,
+        b"mkdir (Ken examples)\n",
+        b"",
+        &[b"file"],
+    );
+    for (out, code) in [(Out::Gone, 1), (Out::Closed, 0)] {
+        let ran = run_with(&[], &[b"-v", b"a", b"b"], out);
+        assert_eq!(ran.code, code, "{out:?}");
+        assert_eq!(String::from_utf8_lossy(&ran.stderr), "", "{out:?}");
+        let after = [b"a/".to_vec(), b"b/".to_vec(), b"file".to_vec()];
+        assert_eq!(ran.tree, after, "{out:?}");
+    }
+}
+
 #[test]
 fn a_double_dash_ends_the_options() {
     runs(&[], &[b"-p", b"--", b"-v"], 0, b"", b"", &[b"-v/", b"file"]);
@@ -482,7 +608,7 @@ fn v_lines_use_double_quotes_only_where_gnu_does() {
 /// is made, with the C library's reason, as GNU does.
 #[test]
 fn a_failed_v_write_exits_1_after_making_every_directory() {
-    let ran = run_with(&[], &[b"-v", b"a", b"b"], true);
+    let ran = run_with(&[], &[b"-v", b"a", b"b"], Out::Full);
     assert_eq!(ran.code, 1);
     assert_eq!(
         String::from_utf8_lossy(&ran.stderr),
@@ -509,7 +635,7 @@ fn a_message_after_the_last_lost_line_drops_the_reason() {
         (&[b"-v", b"a", b"b"], known),
     ];
     for (args, last) in rows {
-        let ran = run_with(&["a"], args, true);
+        let ran = run_with(&["a"], args, Out::Full);
         assert_eq!(ran.code, 1, "mkdir {args:?}");
         assert_eq!(
             String::from_utf8_lossy(&ran.stderr),

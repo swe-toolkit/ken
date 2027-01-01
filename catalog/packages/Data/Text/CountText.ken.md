@@ -1150,5 +1150,6 @@ here uses them.
 `leading_digits::rest_is_the_end`, `signed_count::{printed_number, reads_back}`,
 `whole_count::printed_number` and `scale_of::named_only`.
 
-**Consumers.** `examples/head`, `examples/split`, `examples/tail` and
+**Consumers.** `examples/head`, `examples/nproc`, `examples/split`,
+`examples/tail` and
 [`Capability.System.OwnerWords`](../../Capability/System/OwnerWords.ken.md).

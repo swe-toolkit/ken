@@ -35,7 +35,9 @@ const TRY: &str = "\nTry 'tool --help' for more information.";
 /// THE GAP: one table; the reading below it has rows of its own in the tools.
 #[test]
 fn a_description_is_read_as_getopt_reads_its_table() {
-    let rows: [(&[&str], &str); 8] = [
+    let rows: [(&[&str], &str); 9] = [
+        // `--u` fits two names of one option.
+        (&["--u", "--uni", "-u"], "universal universal universal "),
         (&["-n5", "-n", "6", "--lines=7", "--li", "8"], "lines<5> lines<6> lines<7> lines<8> "),
         (&["-n", "--help"], "lines<--help> "),
         (&["--backup", "x", "--backup=y", "--back="], "backup <x> backup<y> backup<> "),
@@ -55,7 +57,9 @@ fn a_description_is_read_as_getopt_reads_its_table() {
 /// there with the message of GNU. THE GAP: as above.
 #[test]
 fn an_option_that_is_not_described_is_refused() {
-    let rows: [(&[&str], &str); 6] = [
+    let rows: [(&[&str], &str); 8] = [
+        (&["--u=1"], "option '--utc' doesn't allow an argument"),
+        (&["--uni=1"], "option '--universal' doesn't allow an argument"),
         (&["-sx", "--help"], "invalid option -- 'x'"),
         (&["--shell"], "unrecognized option '--shell'"),
         (
@@ -82,6 +86,7 @@ fn the_help_has_each_option_in_the_order_of_the_description() {
                           for that shell
                           and its relatives
   -f[HOW]                 go on
+  -u, --utc, --universal  that time
       --help              print this text
 ";
     assert_eq!(said(&fixture("tool.ken"), &["--help"]), help);

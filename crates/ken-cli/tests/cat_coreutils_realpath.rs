@@ -600,11 +600,20 @@ fn each_divergence_is_as_stated() {
     }
     let mut rows = vec![
         row("--version").prints("realpath (Ken examples)"),
-        // GNU is ended by SIGPIPE.
-        row("d").into(Out::Gone).fails("write error: Broken pipe"),
+        // GNU is ended by SIGPIPE. Neither has a message.
+        Row {
+            exit: 1,
+            ..row("d").into(Out::Gone)
+        },
         // GNU reports `Bad file descriptor` and exits 1.
         row("d").into(Out::Closed),
     ];
+    // GNU says `File name too long`.
+    let long = format!("s{}", "/x".repeat(2_048));
+    for option in ["-s", "-L"] {
+        let row = row(&format!("{option} {long}"));
+        rows.push(row.fails(&format!("{long}: Not a directory")));
+    }
     // GNU never ends for these.
     for option in ["-P", "-e", "-m", "-Lm"] {
         let mut row = row(&format!("{option} grow turns wa wb ld"));

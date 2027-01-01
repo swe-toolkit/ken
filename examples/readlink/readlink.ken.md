@@ -18,6 +18,7 @@ ken run examples/readlink/readlink.ken.md -- [OPTION]... FILE...
 | `-q`, `--quiet`, `-s`, `--silent` | give no reason if there is nothing to print (this is so without an option too) |
 | `-v`, `--verbose` | give the reason |
 | `-z`, `--zero` | end each line with a NUL and not with a newline |
+| `--help`, `--version` | print this tool's text and exit |
 
 The last one of `-f`, `-e` and `-m` holds, and the last one of `-q`, `-s` and
 `-v`.
@@ -27,11 +28,10 @@ The last one of `-f`, `-e` and `-m` holds, and the last one of `-q`, `-s` and
 1. [The program](#the-program)
 2. [What is printed for a FILE](#what-is-printed-for-a-file)
 3. [Options](#options)
-4. [Long options](#long-options)
-5. [Messages](#messages)
-6. [Exit codes](#exit-codes)
-7. [Divergences from GNU](#divergences-from-gnu)
-8. [Authoring findings](#authoring-findings)
+4. [Messages](#messages)
+5. [Exit codes](#exit-codes)
+6. [Divergences from GNU](#divergences-from-gnu)
+7. [Authoring findings](#authoring-findings)
 
 ## The program
 
@@ -44,8 +44,6 @@ This is no error.
 
 ```ken
 program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
-
-import Capability.Console.Text (write)
 
 import Capability.Filesystem.Authority (read_link)
 
@@ -65,16 +63,34 @@ import Capability.Filesystem.Path.Resolve
     Name,
     whole_text)
 
-import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
+import Capability.Process.Exit (host_bind, host_fs, host_pure)
 
-import Capability.System.ErrorText
-  (LostOutput, NoneLost, after_message, after_write, io_error_text, write_error_text)
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    MkDescribed,
+    OwnText,
+    Valueless,
+    first_operand_ends,
+    letter,
+    letter_and_name,
+    letters_once,
+    misuse,
+    only_name,
+    options_help,
+    read_described)
 
-import Core.Classes.LawfulClasses (bool_or, bytes_deceq_eq)
+import Capability.Process.Report
+  (Report, complain, finish, finish_early, no_report, put_text, report_failure, warn)
 
-import Data.Binary.BytesJoin (bytes_join)
+import Capability.System.ErrorText (io_error_text)
 
-import Data.Collections.Derived (filter, reverse)
+import Data.Binary.BytesJoin (around, bytes_join)
+
+import Data.Collections.Derived (reverse)
 
 import Data.Text.ShellEscape (shell_escape_bytes)
 
@@ -86,11 +102,11 @@ proc main
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput argv env directory ↦
-          match read_options (is_set b"POSIXLY_CORRECT" env) no_settings argv {
-            Err ending ↦ finish_early ending;
+          match read_command_line (first_operand_ends env) argv {
+            Err ending ↦ finish_early ReadOnly b"readlink" ending;
             Ok settings ↦
               match operands_of settings {
-                Nil ↦ finish_early (misuse b"missing operand");
+                Nil ↦ finish_early ReadOnly b"readlink" (misuse b"readlink" b"missing operand");
                 Cons first more ↦
                   let job : Job ReadOnly =
                     job_in ReadOnly cap (presence_of settings) directory
@@ -103,31 +119,26 @@ proc main
                           settings
                           (last_end settings)
                           (Cons Bytes first more)
-                          started;
+                          no_report;
                       Cons _ _ ↦
                         host_bind
                           ReadOnly
-                          Status
+                          Report
                           ExitCode
                           (warn_of_no_end settings)
-                          (λstatus.
+                          (λreport.
                             print_all
                               cap
                               job
                               settings
                               (line_end settings)
                               (Cons Bytes first more)
-                              status)
+                              report)
                     }
               }
           }
       }
   }
-
--- Whether something went wrong, and what became of the lines on stdout.
-data Status = MkStatus Bool LostOutput
-
-const started : Status = MkStatus False NoneLost
 
 proc print_all
       (cap : Cap ReadOnly)
@@ -135,10 +146,15 @@ proc print_all
       (settings : Settings)
       (end : Bytes)
       (files : List Bytes)
-      (status : Status)
+      (report : Report)
     : HostIO ReadOnly ExitCode
     visits [FS, Console] =
-  host_bind ReadOnly Status ExitCode (print_each cap job settings end files status) finish
+  host_bind
+    ReadOnly
+    Report
+    ExitCode
+    (print_each cap job settings end files report)
+    (finish ReadOnly b"readlink")
 
 proc print_each
       (cap : Cap ReadOnly)
@@ -146,57 +162,42 @@ proc print_each
       (settings : Settings)
       (end : Bytes)
       (files : List Bytes)
-      (status : Status)
-    : HostIO ReadOnly Status
+      (report : Report)
+    : HostIO ReadOnly Report
     visits [FS, Console] =
   match files {
-    Nil ↦ host_pure ReadOnly Status status;
+    Nil ↦ host_pure ReadOnly Report report;
     Cons file rest ↦
       host_bind
         ReadOnly
-        Status
-        Status
+        Report
+        Report
         (host_bind
           ReadOnly
           Outcome
-          Status
+          Report
           (outcome_for cap job (wanted_of settings) file)
-          (λoutcome. print_outcome settings end file outcome status))
+          (λoutcome. print_outcome settings end file outcome report))
         (λnext. print_each cap job settings end rest next)
   }
 
 proc print_outcome
-      (settings : Settings) (end : Bytes) (file : Bytes) (outcome : Outcome) (status : Status)
-    : HostIO ReadOnly Status
+      (settings : Settings) (end : Bytes) (file : Bytes) (outcome : Outcome) (report : Report)
+    : HostIO ReadOnly Report
     visits [Console] =
   match outcome {
-    Shows text ↦ announce (bytes_concat text end) status;
+    Shows text ↦ put_text ReadOnly (bytes_concat text end) report;
     Nothing reason ↦
       match verbose settings {
-        True ↦ warn (failure_text file reason) status;
-        False ↦ host_pure ReadOnly Status (failed status)
+        True ↦ complain ReadOnly b"readlink" (failure_text file reason) report;
+        False ↦ host_pure ReadOnly Report (report_failure report)
       }
   }
 
-proc warn_of_no_end (settings : Settings) : HostIO ReadOnly Status visits [Console] =
+proc warn_of_no_end (settings : Settings) : HostIO ReadOnly Report visits [Console] =
   match without_end settings {
-    False ↦ host_pure ReadOnly Status started;
-    True ↦
-      host_bind
-        ReadOnly
-        (Result IOError Unit)
-        Status
-        (report b"ignoring --no-newline with multiple arguments")
-        (λ_. host_pure ReadOnly Status started)
-  }
-
-fn is_set (name : Bytes) (env : List (Prod Bytes Bytes)) : Bool =
-  match env {
-    Nil ↦ False;
-    Cons entry rest ↦
-      match entry {
-        MkProd key _ ↦ bool_or (bytes_deceq_eq key name) (is_set name rest)
-      }
+    False ↦ host_pure ReadOnly Report no_report;
+    True ↦ warn ReadOnly b"readlink" b"ignoring --no-newline with multiple arguments" no_report
   }
 ```
 
@@ -338,198 +339,107 @@ fn with_file (seen : Settings) (file : Bytes) : Settings =
     MkSettings wanted reasons bare octet files ↦
       MkSettings wanted reasons bare octet (Cons Bytes file files)
   }
-
-fn with_files (seen : Settings) (more : List Bytes) : Settings =
-  match more {
-    Nil ↦ seen;
-    Cons file rest ↦ with_files (with_file seen file) rest
-  }
-
--- Why the options ended the run: a refusal for stderr or a text for stdout.
-data Ending = Refusal Bytes | OwnText Bytes
-
-fn read_options (posix : Bool) (seen : Settings) (argv : List Bytes) : Result Ending Settings =
-  match argv {
-    Nil ↦ Ok Ending Settings seen;
-    Cons first rest ↦
-      match argument_kind first {
-        Operand ↦
-          match posix {
-            True ↦ Ok Ending Settings (with_files seen argv);
-            False ↦ read_options posix (with_file seen first) rest
-          };
-        EndOfOptions ↦ Ok Ending Settings (with_files seen rest);
-        ShortOptions letters ↦
-          match read_letters seen letters {
-            Err ending ↦ Err Ending Settings ending;
-            Ok settings ↦ read_options posix settings rest
-          };
-        LongOption name ↦
-          match read_long seen first (split_value name) {
-            Err ending ↦ Err Ending Settings ending;
-            Ok settings ↦ read_options posix settings rest
-          }
-      }
-  }
-
-data Argument = Operand | EndOfOptions | LongOption (List UInt8) | ShortOptions (List UInt8)
-
-fn argument_kind (argument : Bytes) : Argument =
-  match bytes_to_list argument {
-    Nil ↦ Operand;
-    Cons first rest ↦
-      match first {
-        45 ↦
-          match rest {
-            Nil ↦ Operand;
-            Cons second name ↦
-              match second {
-                45 ↦
-                  match name {
-                    Nil ↦ EndOfOptions;
-                    Cons _ _ ↦ LongOption name
-                  };
-                _ ↦ ShortOptions rest
-              }
-          };
-        _ ↦ Operand
-      }
-  }
-
-fn read_letters (seen : Settings) (letters : List UInt8) : Result Ending Settings =
-  match letters {
-    Nil ↦ Ok Ending Settings seen;
-    Cons letter more ↦
-      match letter {
-        102 ↦ read_letters (with_switch (PathSwitch LastMayMiss) seen) more;
-        101 ↦ read_letters (with_switch (PathSwitch AllPresent) seen) more;
-        109 ↦ read_letters (with_switch (PathSwitch AnyMayMiss) seen) more;
-        110 ↦ read_letters (with_switch NoEndSwitch seen) more;
-        113 ↦ read_letters (with_switch QuietSwitch seen) more;
-        115 ↦ read_letters (with_switch QuietSwitch seen) more;
-        118 ↦ read_letters (with_switch VerboseSwitch seen) more;
-        122 ↦ read_letters (with_switch ZeroSwitch seen) more;
-        _ ↦
-          Err
-            Ending
-            Settings
-            (misuse
-              (around
-                b"invalid option -- '"
-                (list_to_bytes (Cons UInt8 letter (Nil UInt8)))
-                b"'"))
-      }
-  }
-
-fn misuse (problem : Bytes) : Ending =
-  Refusal (bytes_concat problem b"\nTry 'readlink --help' for more information.")
 ```
 
-## Long options
-
-A long option may be shortened to any start that fits one name only. A name that
-is written in full counts as itself, although `--canonicalize` is also the start
-of two others. The table has every name that GNU knows, in the order in which
-GNU lists them if a start fits several. No option takes a value.
+`Capability.Process.Options` reads the arguments and makes the text of `--help`
+from this list. The entries stand in the order in which GNU lists the names if a
+start fits several options.
 
 ```ken
-data LongKind = LongSwitch Switch | LongText Bytes
+-- The tool's own name for each option.
+data Meaning = Switches Switch | PrintsHelp | PrintsVersion
 
-data LongName = MkLongName Bytes LongKind
-
-const long_names : List LongName =
+const options : List (Described Meaning) =
   Cons
-    LongName
-    (MkLongName b"--canonicalize" (LongSwitch (PathSwitch LastMayMiss)))
-    (Cons LongName (MkLongName b"--canonicalize-existing" (LongSwitch (PathSwitch AllPresent)))
-    (Cons LongName (MkLongName b"--canonicalize-missing" (LongSwitch (PathSwitch AnyMayMiss)))
-    (Cons LongName (MkLongName b"--no-newline" (LongSwitch NoEndSwitch))
-    (Cons LongName (MkLongName b"--quiet" (LongSwitch QuietSwitch))
-    (Cons LongName (MkLongName b"--silent" (LongSwitch QuietSwitch))
-    (Cons LongName (MkLongName b"--verbose" (LongSwitch VerboseSwitch))
-    (Cons LongName (MkLongName b"--zero" (LongSwitch ZeroSwitch))
-    (Cons LongName (MkLongName b"--help" (LongText help_text))
-    (Cons LongName (MkLongName b"--version" (LongText b"readlink (Ken examples)\n"))
-    (Nil LongName))))))))))
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'f'
+      Proved
+      b"--canonicalize"
+      Valueless
+      b"print the whole path; only its last name may be missing"
+      (Switches (PathSwitch LastMayMiss)))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'e'
+      Proved
+      b"--canonicalize-existing"
+      Valueless
+      b"the same, and no name may be missing"
+      (Switches (PathSwitch AllPresent)))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'm'
+      Proved
+      b"--canonicalize-missing"
+      Valueless
+      b"the same, and any name may be missing"
+      (Switches (PathSwitch AnyMayMiss)))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'n'
+      Proved
+      b"--no-newline"
+      Valueless
+      b"print nothing after the line of a single FILE"
+      (Switches NoEndSwitch))
+  (Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Cons UInt8 (letter 'q' Proved) (Cons UInt8 (letter 's' Proved) (Nil UInt8)))
+      (Cons Bytes b"--quiet" (Cons Bytes b"--silent" (Nil Bytes)))
+      Valueless
+      (Cons Bytes b"give no reason for a failure (default)" (Nil Bytes))
+      (Switches QuietSwitch))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'v'
+      Proved
+      b"--verbose"
+      Valueless
+      b"give the reason"
+      (Switches VerboseSwitch))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'z'
+      Proved
+      b"--zero"
+      Valueless
+      b"end each line with a NUL, not a newline"
+      (Switches ZeroSwitch))
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning))))))))))
 
--- A long option's name without its dashes, and whether a `=` follows it.
-data Long = MkLong (List UInt8) Bool
+theorem each_letter_once : Equal Bool (letters_once Meaning options) True = Proved
 
-fn split_value (octets : List UInt8) : Long =
-  match octets {
-    Nil ↦ MkLong (Nil UInt8) False;
-    Cons first rest ↦
-      match first {
-        61 ↦ MkLong (Nil UInt8) True;
-        _ ↦
-          match split_value rest {
-            MkLong name has_value ↦ MkLong (Cons UInt8 first name) has_value
-          }
-      }
-  }
+fn read_command_line (posix : Bool) (argv : List Bytes) : Result Ending Settings =
+  read_described Meaning Settings b"readlink" options posix after_argument no_settings argv
 
-fn read_long (seen : Settings) (argument : Bytes) (long : Long) : Result Ending Settings =
-  match long {
-    MkLong octets has_value ↦
-      let given : Bytes =
-        bytes_concat b"--" (list_to_bytes octets)
-      in
-        match filter LongName (is_long given) long_names {
-          Cons exact _ ↦ chosen seen exact has_value;
-          Nil ↦
-            match filter LongName (long_starts_with given) long_names {
-              Nil ↦
-                Err Ending Settings (misuse (around b"unrecognized option '" argument b"'"));
-              Cons only more ↦
-                match more {
-                  Nil ↦ chosen seen only has_value;
-                  Cons _ _ ↦
-                    Err
-                      Ending
-                      Settings
-                      (misuse
-                        (bytes_concat
-                          (around b"option '" argument b"' is ambiguous; possibilities:")
-                          (possibilities (Cons LongName only more))))
-                }
-            }
-        }
-  }
-
-fn is_long (given : Bytes) (entry : LongName) : Bool =
-  match entry {
-    MkLongName name _ ↦ bytes_deceq_eq name given
-  }
-
-fn long_starts_with (start : Bytes) (entry : LongName) : Bool =
-  match entry {
-    MkLongName name _ ↦
-      match bytes_slice name 0 (bytes_length start) {
-        None ↦ False;
-        Some found ↦ bytes_deceq_eq found start
-      }
-  }
-
-fn possibilities (names : List LongName) : Bytes =
-  match names {
-    Nil ↦ b"";
-    Cons entry more ↦
-      match entry {
-        MkLongName name _ ↦ bytes_concat (around b" '" name b"'") (possibilities more)
-      }
-  }
-
-fn chosen (seen : Settings) (found : LongName) (has_value : Bool) : Result Ending Settings =
-  match found {
-    MkLongName name kind ↦
-      match has_value {
-        True ↦
-          Err Ending Settings (misuse (around b"option '" name b"' doesn't allow an argument"));
-        False ↦
-          match kind {
-            LongSwitch switch ↦ Ok Ending Settings (with_switch switch seen);
-            LongText text ↦ Err Ending Settings (OwnText text)
-          }
+fn after_argument (seen : Settings) (chosen : Chosen Meaning) : Result Ending Settings =
+  match chosen {
+    ChosenOperand file ↦ Ok Ending Settings (with_file seen file);
+    ChosenOption meaning _ ↦
+      match meaning {
+        Switches switch ↦ Ok Ending Settings (with_switch switch seen);
+        PrintsHelp ↦ Err Ending Settings (OwnText help_text);
+        PrintsVersion ↦ Err Ending Settings (OwnText b"readlink (Ken examples)\n")
       }
   }
 
@@ -538,21 +448,8 @@ const help_text : Bytes =
     (Cons Bytes b"usage: readlink [OPTION]... FILE...\n"
     (Cons Bytes b"Print the text of each FILE that is a symbolic link.\n"
     (Cons Bytes b"\n"
-    (Cons Bytes b"  -f, --canonicalize           print the whole path of FILE, without links,\n"
-    (Cons
-      Bytes
-      b"                               '.' and '..'; only the last name may be missing\n"
-    (Cons Bytes b"  -e, --canonicalize-existing  the same, and no name may be missing\n"
-    (Cons Bytes b"  -m, --canonicalize-missing   the same, and any name may be missing\n"
-    (Cons
-      Bytes
-      b"  -n, --no-newline             print nothing after the line of a single FILE\n"
-    (Cons Bytes b"  -q, --quiet, -s, --silent    give no reason for a failure (default)\n"
-    (Cons Bytes b"  -v, --verbose                give the reason\n"
-    (Cons Bytes b"  -z, --zero                   end each line with NUL\n"
-    (Cons Bytes b"      --help                   print this text\n"
-    (Cons Bytes b"      --version                print the tool's name\n"
-    (Nil Bytes))))))))))))))
+    (Cons Bytes (options_help Meaning options)
+    (Nil Bytes)))))
 ```
 
 ## Messages
@@ -563,54 +460,12 @@ there, but is no link. Without `-v` only the exit code tells of a failure. These
 messages come without `-v` too: a refused option, a missing FILE, `-n` with
 several FILEs, and a failed write.
 
-Each line is written when it is known. A failed write is reported at the end,
-with the record of lost output in `Capability.System.ErrorText`.
+Each line is written when it is known. `Capability.Process.Report` keeps what went
+wrong, and a failed write is reported at the end.
 
 ```ken
 fn failure_text (path : Bytes) (reason : IOError) : Bytes =
   bytes_concat (shell_escape_bytes path) (bytes_concat b": " (io_error_text reason))
-
-fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
-  bytes_concat before (bytes_concat text after)
-
-proc announce (line : Bytes) (status : Status) : HostIO ReadOnly Status visits [Console] =
-  host_bind
-    ReadOnly
-    (Result IOError Unit)
-    Status
-    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout line))
-    (λwritten.
-      host_pure
-        ReadOnly
-        Status
-        (match status {
-          MkStatus bad output ↦ MkStatus bad (after_write written output)
-        }))
-
-fn failed (status : Status) : Status =
-  match status {
-    MkStatus _ output ↦ MkStatus True output
-  }
-
-proc warn (message : Bytes) (status : Status) : HostIO ReadOnly Status visits [Console] =
-  host_bind
-    ReadOnly
-    (Result IOError Unit)
-    Status
-    (report message)
-    (λ_.
-      host_pure
-        ReadOnly
-        Status
-        (match status {
-          MkStatus _ output ↦ MkStatus True (after_message output)
-        }))
-
-proc report (message : Bytes) : HostIO ReadOnly (Result IOError Unit) visits [Console] =
-  host_console
-    ReadOnly
-    (Result IOError Unit)
-    (write ConsoleStream.Stderr (around b"readlink: " message b"\n"))
 ```
 
 ## Exit codes
@@ -619,39 +474,7 @@ proc report (message : Bytes) : HostIO ReadOnly (Result IOError Unit) visits [Co
   `--version`.
 - **1:** A FILE is no link, or has no such path, or the tool cannot look at it.
   Also if an option was refused, no FILE was given, or standard output could not
-  be written.
-
-```ken
-proc finish (status : Status) : HostIO ReadOnly ExitCode visits [Console] =
-  match status {
-    MkStatus bad output ↦
-      match write_error_text output {
-        Some problem ↦ stop problem;
-        None ↦
-          host_pure
-            ReadOnly
-            ExitCode
-            (match bad {
-              True ↦ ExitCode.Failure 1;
-              False ↦ ExitCode.Success
-            })
-      }
-  }
-
-proc finish_early (ending : Ending) : HostIO ReadOnly ExitCode visits [Console] =
-  match ending {
-    Refusal text ↦ stop text;
-    OwnText text ↦ host_bind ReadOnly Status ExitCode (announce text started) finish
-  }
-
-proc stop (message : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
-  host_bind
-    ReadOnly
-    (Result IOError Unit)
-    ExitCode
-    (report message)
-    (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 1))
-```
+  be written. Stderr says so, unless the reader of a pipe has gone.
 
 ## Divergences from GNU
 
@@ -662,9 +485,8 @@ last one:
   with `-f`, `-e` and `-m`. GNU never ends. Without these options both print its
   text.
 - **`--help` and `--version`** print this tool's own text.
-- **A pipe whose reader has gone.** GNU is ended by SIGPIPE, without a word.
-  `ken` ignores that signal, so the tool reports `write error: Broken pipe` and
-  exits 1.
+- **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
+  signal, so the tool exits with 1. Neither prints anything.
 - **A closed standard output** takes every line, with exit 0. GNU prints
   `write error: Bad file descriptor` and exits 1.
 - **The number of links.** With `-f`, `-e` and `-m` the tool stops with
@@ -674,15 +496,12 @@ last one:
 
 ## Authoring findings
 
-- **The tool builds natively, and the build is slow.** `ken native-build` took
-  18 s of processor time, and the object file has 4.7 million octets.
-  The native tool was compared with `ken run` for links, a file that is no link,
-  missing names, a link to itself, `-f`, `-e`, `-m`, `-n` and `-v`, with standard
-  output normal and full. Both gave the same output and exit code.
+- **The tool builds natively.** `ken native-build` took 13 s of processor time with
+  an optimized compiler. The program gives GNU's output, messages and exit code on
+  600 generated command lines with links, missing names and loops. The rows of the
+  test run it under `ken run` only.
 - **The checking dominates.** With a `ken` that was not optimized it took 13 s
   of processor time, before `main` starts.
 - **A FILE of many names is slow to parse.** `path_parse` puts each name at the
   end of those it has so far. A FILE of 2,047 times `./` took more than 50 s
   with that `ken`.
-- **Copied code.** The options are read as `examples/realpath` reads them. No
-  catalog package holds an option parser.

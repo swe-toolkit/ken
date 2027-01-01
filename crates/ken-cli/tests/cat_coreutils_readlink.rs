@@ -543,8 +543,11 @@ fn each_divergence_is_as_stated() {
     place.make("link grow grow/x");
     let mut rows = vec![
         row("--version").prints("readlink (Ken examples)"),
-        // GNU is ended by SIGPIPE.
-        row("lf").into(Out::Gone).fails("write error: Broken pipe"),
+        // GNU is ended by SIGPIPE. Neither has a message.
+        Row {
+            exit: 1,
+            ..row("lf").into(Out::Gone)
+        },
         // GNU reports `Bad file descriptor` and exits 1.
         row("lf").into(Out::Closed),
         row("grow").prints("grow/x"),
