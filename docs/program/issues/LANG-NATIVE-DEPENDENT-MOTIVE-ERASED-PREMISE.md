@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-DEPENDENT-MOTIVE-ERASED-PREMISE
 title: "native-build refuses a match whose result type carries an equation or proof about its index (E0075 unsupported_dependent_motive), so a function that recurses on an indexed value under a premise does not build. ken run accepts it"
-status: ready
+status: active
 owner: runtime
 size: M
 tier: T1
@@ -16,8 +16,8 @@ origin: "Architect evt_5wa565pv5hbg3, successor A of LANG-NATIVE-ERASURE-RECURSI
 
 ## Objective
 
-The three programs of `LANG-NATIVE-ERASURE-RECURSIVE-PREMISE` build natively
-and print what `ken run` prints.
+A match whose answer type follows its value, or carries a premise about it, builds
+natively and prints what `ken run` prints.
 
 ## Fixed inputs (measured at `e60f526ca` with the predecessor's prototype)
 
@@ -41,6 +41,15 @@ and print what `ken run` prints.
 
 If a fixed input is false on the landed base, stop and report the mismatch.
 
+## Ruling (Architect `evt_kmas5e1vzqhc`, 2027-01-01)
+
+- Both halves are one package: the reading of the motive (its section 1), and the
+  arguments that go into the arms, with one writer for the binders (section 2).
+- `r1_arrow`, `r3_lambda` and `factor_fuel` also answer a function. That is refused
+  without any dependent type, and it belongs to
+  `LANG-NATIVE-RECURSIVE-FUNCTION-ANSWERS-A-FUNCTION`.
+- An argument that can fault does not move in front of the match.
+
 ## Deliverable
 
 AC-0, to the Architect before code: the reading of each motive, and the first
@@ -48,8 +57,9 @@ refusal, if any, after both are read. Then the repair.
 
 ## Acceptance
 
-- **AC-1.** The three programs build natively and equal the interpreter. The
-  sentinels go.
+- **AC-1.** `r2_nat` and the rows of section 4 of the ruling build natively and
+  equal the interpreter. `r1_arrow` and `r3_lambda` are sentinels at their next
+  refusal; each names the package that retires it.
 - **AC-1b.** The three examples are built once each; the next first refusal of each
   is quoted, or it builds.
 - **AC-2.** A motive whose branches differ in a type that is present at run

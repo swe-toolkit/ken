@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-KEPT-CHOICE-HIDES-A-FAULT
 title: "A native program loses a division by zero if it computes which of two functions to use, keeps the choice, and one of them divides before it asks for its next argument"
-status: active
+status: merged
 owner: language
 size: S
 tier: T1

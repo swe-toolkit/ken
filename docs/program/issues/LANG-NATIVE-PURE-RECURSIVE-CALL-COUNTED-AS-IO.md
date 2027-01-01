@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-PURE-RECURSIVE-CALL-COUNTED-AS-IO
 title: "native-build refuses a pure function that passes match r { Nil ↦ ...; Cons _ t ↦ itself t ... } to another recursive function, and says the argument performs a HostIO computation. printf stops there"
-status: active
+status: merged
 owner: foundation
 size: S
 tier: T1

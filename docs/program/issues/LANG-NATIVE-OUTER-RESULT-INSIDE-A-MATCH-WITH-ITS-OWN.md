@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-OUTER-RESULT-INSIDE-A-MATCH-WITH-ITS-OWN
 title: "A fold is refused natively if it reads a child's result inside a match that has recursive results of its own, such as a sum over two optional children (E0079), and one that builds can fault where `ken run` answers"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1

@@ -1,6 +1,6 @@
 ---
 id: LANG-NATIVE-RECURSIVE-FUNCTION-ANSWERS-A-FUNCTION
-title: "A recursive function whose answer is a function is refused natively, though the same function with its arguments written as parameters builds: sort stops there"
+title: "A recursive function whose answer is a function is refused natively, though the same function with its arguments written as parameters builds: sort and factor stop there"
 status: ready
 owner: language
 size: S
@@ -33,6 +33,11 @@ two arguments, builds natively and equals `ken run`.
   `LANG-NATIVE-CHOSEN-FUNCTION-LOSES-ITS-FAULT`). So the arguments may be
   written as parameters only if nothing that can fault stands in front of the
   answer.
+- **`factor` stops here too** (`factor_fuel`), behind
+  `LANG-NATIVE-DEPENDENT-MOTIVE-ERASED-PREMISE`, and so do its sentinels
+  `r1_arrow` and `r3_lambda`. The Architect's programs without a dependent type are
+  in `/workspaces/ken/tmp/stw-answers-function/`: `b_fn` and `b_fn2` are refused with
+  N0001, `b_pf`, whose argument is a proof, with E0079.
 - **`sort` has a second refusal,** the form of
   `LANG-NATIVE-DATA-THAT-HOLDS-A-FUNCTION`, also in `read_inputs`, which
   performs.
@@ -42,11 +47,13 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 ## Acceptance
 
 - **AC-0 (Architect), before code.** The rule, and what stays refused.
-- **AC-1.** `r_answers` and `s_values` build and equal `ken run`.
+- **AC-1.** `r_answers`, `s_values`, `b_fn`, `b_fn2` and `b_pf` build and equal
+  `ken run`. The sentinels `r1_arrow` and `r3_lambda` go, or move to the next
+  refusal, which is quoted.
 - **AC-2.** A form that divides in front of its answer keeps its fault: built
   and right, or refused. It is never lost.
-- **AC-3.** `sort` is built once, with a limit of 20 minutes and 8 GB: it equals
-  `ken run`, or its next refusal is quoted.
+- **AC-3.** `factor` and `sort` are built once each, with a limit of 20 minutes
+  and 8 GB: each equals `ken run`, or its next refusal is quoted.
 - **Mutation.** Without the repair AC-1 is red; without the condition on faults
   AC-2 is red. CI is green.
 
