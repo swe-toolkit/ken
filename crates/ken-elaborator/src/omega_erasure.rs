@@ -1041,6 +1041,9 @@ pub(crate) struct KeptWork {
     /// stays as it is, and what comes out is no normal form.
     steps: std::cell::Cell<usize>,
     most_steps: Option<usize>,
+    /// Whether a body is reduced only to learn what it runs first. No stored action is written
+    /// out then ([`StrictHead::is_run_first_and_once`]).
+    only_asks: std::cell::Cell<bool>,
 }
 
 impl KeptWork {
@@ -2468,6 +2471,8 @@ impl StrictHead<'_> {
         ty: Term,
         body: Term,
     ) -> (Vec<Kept>, Term) {
+        #[cfg(test)]
+        BODIES_REDUCED.with(|bodies| bodies.set(bodies.get() + 1));
         let runs = self.must_run(ctx, &val, &ty);
         let shares = path_uses(self.env, &body, 0, 0) > 1 && self.shareable(ctx, &val, &ty);
         let again = self.once && (runtime_uses(&body, 0) > 1 || self.repeats(&body, 0, 0));
@@ -2547,6 +2552,14 @@ impl StrictHead<'_> {
         let only_once = !faults && !shares;
         let at = ctx.len();
         let written = weaken(&val, by);
+        // A call performs where it stands, so an action that is stored must not be one.
+        if !only_once {
+            if let Some(action) = self.procedures_written_out(&v) {
+                if !self.is_run_first_and_once(ctx, &ty, &written, &body) {
+                    return self.enter(ctx, kept, action, ty, body);
+                }
+            }
+        }
         ctx.bind(self.checked, &ty, &written);
         let (more, head) = self.head(ctx, &body);
         // The first and only thing the body runs is this value: running it in
@@ -2555,13 +2568,6 @@ impl StrictHead<'_> {
         if more.is_empty() && stuck_on_newest(&head) && runtime_uses(&head, 0) == 1 {
             ctx.pop();
             return (kept, subst0(&head, &v));
-        }
-        // A call performs where it stands, so an action that is stored must not be one.
-        if !only_once {
-            if let Some(action) = self.procedures_written_out(&v) {
-                ctx.truncate(at);
-                return self.enter(ctx, kept, action, ty, body);
-            }
         }
         // Reducing the body can leave one use that runs once, or none. Nothing
         // is computed twice then.
@@ -2593,6 +2599,28 @@ impl StrictHead<'_> {
         });
         kept.extend(more);
         (kept, head)
+    }
+
+    /// Whether variable 0 of `body`, bound to `written : ty`, is the first and only thing
+    /// that it runs. No action is written out for this answer: the time would double with
+    /// each stored action in a row.
+    fn is_run_first_and_once(
+        &self,
+        ctx: &mut Scope,
+        ty: &Term,
+        written: &Term,
+        body: &Term,
+    ) -> bool {
+        #[cfg(test)]
+        BODIES_REDUCED.with(|bodies| bodies.set(bodies.get() + 1));
+        let (at, copies) = (ctx.len(), self.work.copies.get());
+        let before = self.work.only_asks.replace(true);
+        ctx.bind(self.checked, ty, written);
+        let (more, head) = self.head(ctx, body);
+        ctx.truncate(at);
+        self.work.only_asks.set(before);
+        self.work.copies.set(copies);
+        more.is_empty() && stuck_on_newest(&head) && runtime_uses(&head, 0) == 1
     }
 
     /// Reduce `body` with its variable 0 bound to the value of `choice`, of type `ty`.
@@ -3192,6 +3220,9 @@ impl StrictHead<'_> {
     /// kept procedure at which its value begins written out. `None` if there is none.
     /// Written out the action is a value, and only what can fault in it is bound.
     fn procedures_written_out(&self, v: &Term) -> Option<Term> {
+        if self.work.only_asks.get() {
+            return None;
+        }
         let written_out = |t: &Term| self.procedures_written_out(t);
         match v {
             Term::Ascript(x, _) => written_out(x),
@@ -5587,6 +5618,12 @@ pub(crate) fn checked_body_preorder_id_at_path(
         descend(child, tail, next)
     }
     descend(body, path, &mut 0)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many bodies were reduced with their variable bound, or to learn what they run first.
+    pub(crate) static BODIES_REDUCED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]

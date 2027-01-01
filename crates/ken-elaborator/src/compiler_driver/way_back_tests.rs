@@ -346,3 +346,38 @@ fn a_program_keeps_its_procedures_if_it_can() {
         }
     });
 }
+
+/// `count` actions that are built, and can fault, before the first write.
+fn stored_in_a_row(count: usize) -> String {
+    let join = |part: &dyn Fn(usize) -> String| (0..count).map(part).collect::<String>();
+    let parameters = join(&|i| format!(" (a{i} : HostIO FullAccess Int)"));
+    let performed = join(&|i| format!("host_bind FullAccess Int ExitCode a{i} (λ_. "));
+    let actions = join(&|i| format!(" (big name (add_int {i} (div_int 6 (bytes_length name))))"));
+    let ends = ")".repeat(count);
+    format!(
+        "
+proc all{parameters} : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result IOError Unit) ExitCode (put b\"all\") (λ_.
+    {performed}host_pure FullAccess ExitCode ExitCode.Success{ends})
+proc go (name : Bytes) : HostIO FullAccess ExitCode visits [FS, Console] = all{actions}"
+    )
+}
+
+/// MEASURED: how many bodies are reduced for four stored actions in a row and for eight.
+/// SOURCE: Architect evt_5gn0rsvcydtdn. CLAIMED: the work grows with the square of their
+/// number at most, and does not double with each. THE GAP: one shape, and the bodies are
+/// counted, not their size.
+#[test]
+fn stored_actions_in_a_row_do_not_double_the_work() {
+    on_native_stack(|| {
+        let [four, eight] = [4, 8].map(|count| {
+            let text = performing(&stored_in_a_row(count));
+            let source = CompilerSource::new("main.ken", text).with_roots(native_fixture_roots());
+            let bodies = &crate::omega_erasure::BODIES_REDUCED;
+            bodies.set(0);
+            prepare_native_program_sources("row", vec![source]).expect("a program that builds");
+            bodies.get()
+        });
+        assert!(eight <= 4 * four, "{four} bodies, then {eight}");
+    });
+}

@@ -1,5 +1,5 @@
-//! A direct self-recursive performed bind runs natively; result-position
-//! calls beneath a case split remain outside direct-style lowering.
+//! A direct self-recursive performed bind runs natively, also where the call is
+//! the result of an arm and the action that the match chooses is bound.
 
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
