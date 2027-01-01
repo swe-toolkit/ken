@@ -1,13 +1,13 @@
 ---
 id: LANG-NESTED-PATTERN-CATCH-ALL-READS-THE-WRONG-NAME
 title: "After a nested pattern, the arm for everything else reads another variable than the one that is written. The program is accepted and answers wrongly"
-status: active
+status: merged
 owner: foundation
 size: S
 tier: T1
 gate: architect
 depends_on: []
-blocks: []
+blocks: [LANG-NESTED-PATTERN-ANSWER-OF-A-PARAMETER-TYPE]
 github: null
 origin: "foundation-implementer 2026-12-31, evt_5x9n8dp7s3n7e, beside CAT-SERVICE-GOES-ON-AFTER-A-STOP. Reproduced by the Steward in 22 programs, natively too, and framed the same day. L3 ring, for the language."
 ---

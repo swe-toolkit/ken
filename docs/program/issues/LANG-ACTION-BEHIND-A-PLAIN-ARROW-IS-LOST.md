@@ -1,7 +1,7 @@
 ---
 id: LANG-ACTION-BEHIND-A-PLAIN-ARROW-IS-LOST
 title: "A procedure handed to a parameter whose type writes no effect loses its action in a let: the program goes on without it and without an error"
-status: ready
+status: active
 owner: language
 size: S
 tier: T1

@@ -1,13 +1,13 @@
 ---
 id: LANG-NATIVE-FOLD-THAT-ANSWERS-DATA-GROWS-THE-BUILD
 title: "A fold that answers a pair, an Option, a record, a list or an alias of Int still builds slower with each level of the tree, up to no end"
-status: ready
+status: merged
 owner: runtime
 size: S
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-RESULT-WRITTEN-AT-EACH-READ-GROWS-THE-BUILD, LANG-NATIVE-OUTER-RESULT-INSIDE-A-MATCH-WITH-ITS-OWN]
-blocks: []
+blocks: [LANG-NATIVE-ONE-FOLD-UNDOES-THE-REPAIR-OF-ANOTHER, LANG-NATIVE-PROOF-NAMES-A-RESULT-GROWS-THE-BUILD]
 github: null
 origin: "Adversary 2026-12-31, evt_5c12w4xkar8ad (UNION-82): the rest of the regression of UNION-79. Steward-framed the same day. L1."
 ---

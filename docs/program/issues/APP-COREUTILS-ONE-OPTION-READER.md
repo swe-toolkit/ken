@@ -50,10 +50,15 @@ a number with a unit. Each tool describes its options and keeps its answers.
   option (`date --u`). The reader does not yet, so it learns that before the batch
   that opens them (Architect `evt_12yzsc18r6myg`).
 - **Each tool has recorded GNU rows,** and they are the control.
-- **Before `date` and `dircolors`:** GNU takes a short start that fits several
-  long names when all of them are one option. The reader refuses it today
-  (`evt_57kf6ffx4p5bh`). It learns this in the batch that opens the first of the
-  two.
+- **`printf` after `\c`:** the text ends there and GNU ends with 0. The page ends
+  with 1 when an argument before it was no number (`evt_24t4tg1aydj84`). It gets a
+  recorded row and GNU's exit code when its batch opens it.
+- **A letter outside ASCII** passes the reader's checks today (Adversary
+  `evt_1vxv51ze32vtv`): with `'é'` the theorem is proved and no terminal can give
+  the option; with `'š'` only `--help` fails, with X0001 or a native trap. The
+  first batch makes such a description impossible or refused with a clear message,
+  with a row for each. The page's sentence on letters that are not described says
+  what `undescribed_letter` proves: the first letter of an argument.
 - **Two pages say something untrue about native builds:** `split` builds, and
   its page says that it does not; the page of `ls` quotes a refusal that is no
   longer the one that comes. Each is corrected when its page is opened.
