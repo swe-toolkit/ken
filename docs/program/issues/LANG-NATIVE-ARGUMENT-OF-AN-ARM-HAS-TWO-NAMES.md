@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-ARGUMENT-OF-AN-ARM-HAS-TWO-NAMES
 title: "A native build stops with \"please report this compiler bug\" when a function takes a value behind its match, is called with a variable, and its arm opens a bracket whose body acts"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1

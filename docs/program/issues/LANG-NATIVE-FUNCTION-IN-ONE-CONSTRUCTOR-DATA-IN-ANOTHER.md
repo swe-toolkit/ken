@@ -39,6 +39,16 @@ in sum (map (λx. match h { Fn g ↦ g x; Num b ↦ add_int b x }) three)
   `/workspaces/ken/tmp/stw-refused.NHY2/p/`, run with `c.sh`: `u_kind` is
   refused with the text above; `u_kind0`, where `Operand` has no field, builds
   and is right with the first compiler of DATA-THAT-HOLDS.
+- **`examples/tsort` stops here too** (2027-01-01): its `Certified` holds a
+  function and a list beside it, inside an `Option`. Reduced, in
+  `/workspaces/ken/tmp/stw-tsort.twJV/p/`, run with `c.sh`: `a_option`,
+  `c_option_unread` (the function is never called), `d_two_choices`, `f_flat`
+  (`Empty | Full fn list`) and `i_option_const` are refused. `b_plain` (one
+  constructor), `g_option_fn` (an `Option` of a function), `h_only_fn` (a record
+  with the function alone) and `e_control` build and are right.
+- **So the rule seems to be:** refused if the constructor with the function also
+  holds a computed value and the other arm makes another constructor. A
+  constructor without fields does not help then.
 - **Likely place, read and not traced:** `build_constructor` in
   `omega_erasure/kept_choice.rs` cannot build one value out of two constructors, so
   the choice stays a match and native code would have to store the function.
@@ -60,6 +70,8 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   and the one over `Result` build and equal `ken run` in both arms.
 - **AC-1b.** `u_kind` builds and equals `ken run`. `examples/uniq` is built once: it
   equals `ken run`, or its next refusal is quoted.
+- **AC-1c.** `a_option` and `f_flat` build and equal `ken run`. `examples/tsort`
+  is built once, as `uniq` is.
 - **AC-2.** What an arm computes is computed once, and a fault in the arm that is not
   chosen does not happen.
 - **AC-3.** The header of `rt_native_function_built_once.rs` names what stays

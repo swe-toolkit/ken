@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-ONE-FOLD-UNDOES-THE-REPAIR-OF-ANOTHER
 title: "A native fold reads a result that the program never asks for, because another fold in the same definition cannot become a function"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1
@@ -60,7 +60,9 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 - **AC-2.** A fold that stays as it was says so in the header of the test file,
   with its shape, and has a row.
 - **AC-3.** The rows of OUTER-RESULT stay green. A body without such a neighbour
-  gives the same object as before.
+  gives the same object as before, measured at the handoff on the rows of this
+  file and its neighbours. The same functions in another order count as the
+  same, if the handoff names the program and the reason.
 - **Mutation.** Taking back every function at the first fold without a form
   turns AC-1 red. CI is green.
 

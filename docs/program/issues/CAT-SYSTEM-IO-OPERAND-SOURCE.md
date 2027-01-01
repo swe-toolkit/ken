@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: [CAT-HOST-MODEL]
-blocks: []
+blocks: [CAT-SYSTEM-IO-FOLD-FILE-ON-THE-OPERAND-PARTS]
 github: null
 origin: "Operator 2026-12-31: \"dispatch an agent to review the extant coreutils examples for similar direct implementations that can be uses of catalog packages, either packages we have already implemented or ones that we should implement.\" From that review, /workspaces/ken/tmp/stw-reuse-review/REPORT.md. L3."
 ---

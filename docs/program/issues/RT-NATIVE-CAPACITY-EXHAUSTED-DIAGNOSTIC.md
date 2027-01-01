@@ -1,13 +1,13 @@
 ---
 id: RT-NATIVE-CAPACITY-EXHAUSTED-DIAGNOSTIC
 title: "A native program that runs out of a declared resource exits 1 and prints nothing, exactly like one that chose ExitCode.Failure 1. Name the resource, its limit and the request on stderr"
-status: active
+status: merged
 owner: verify
 size: S
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-DIVISION-BY-ZERO-DIAGNOSTIC]
-blocks: []
+blocks: [RT-NATIVE-START-AND-END-FAILURES-ARE-SILENT]
 github: null
 origin: "Adversary evt_3jvp4kve1yqtm, finding 1, on landing 9b631d1ce; the behaviour is older than that landing. Spec 44 §2. Steward-framed 2026-12-22."
 ---
