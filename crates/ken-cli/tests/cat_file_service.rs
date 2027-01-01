@@ -614,7 +614,7 @@ fn a_stopped_service_serves_on_and_closes_the_idle_peer() {
     );
     let goes_on = Instant::now();
     stopped_program::go_on(run.child.id());
-    let received = partial.read(&mut [0]);
+    let received = stopped_program::read_past_signals(&mut partial, &mut [0]);
     let close = goes_on.elapsed();
     eprintln!("idle EOF {close:?} after the stop (bound {IDLE_CLOSE_BOUND:?})");
     assert_eq!(

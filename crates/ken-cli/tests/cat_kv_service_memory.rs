@@ -323,7 +323,8 @@ impl Peer {
     }
 
     fn eof(&mut self) {
-        assert_eq!(self.0.read(&mut [0]).expect("EOF, not a timeout"), 0);
+        let received = stopped_program::read_past_signals(&mut self.0, &mut [0]);
+        assert_eq!(received.expect("EOF, not a timeout"), 0);
     }
 
     fn finish(&mut self) {

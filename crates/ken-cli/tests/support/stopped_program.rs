@@ -1,7 +1,7 @@
 //! Stops a program and lets it go on, as Ctrl-Z and `fg` do.
 
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -86,4 +86,23 @@ pub fn stop_the_waiting(leader: u32) {
 #[track_caller]
 pub fn go_on(leader: u32) {
     send(leader, libc::SIGCONT);
+}
+
+/// Reads once, and again for as long as a signal ends the read.
+///
+/// The parent is told when its child stops and when it goes on. It ignores that signal, but
+/// under a tracer, as in CI, the signal reaches it all the same, and a read from a socket with a
+/// timeout then ends as interrupted. `Read::read` hands that on. The other readers of `std`, such
+/// as `read_exact` and `read_until`, go on by themselves.
+#[allow(
+    dead_code,
+    reason = "not every test that stops a program reads by itself"
+)]
+pub fn read_past_signals(from: &mut impl Read, into: &mut [u8]) -> io::Result<usize> {
+    loop {
+        match from.read(into) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            done => return done,
+        }
+    }
 }
