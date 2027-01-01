@@ -1272,10 +1272,10 @@ Measured against coreutils 9.7 with `LC_ALL=C`. All but the last have test rows:
 - **Closed standard streams.** A closed standard input is empty and a closed
   standard output takes everything, with exit 0. GNU prints
   `Bad file descriptor` and exits 1.
-- **Sizes out of reach.** After `2^54` reads the tool prints `File too large` and
-  exits 1. No file is that long, since a full read has 4096 octets. A pipe can
+- **Sizes out of reach.** After almost `2^55` reads the tool prints `File too large`
+  and exits 1. No file is that long, since a full read has 4096 octets. A pipe can
   give one octet at a time, and then a read takes 0.09 s, so the end is more than
-  50 million years away. That is why this one has no row.
+  100 million years away. That is why this one has no row.
 
 ## Time and memory
 

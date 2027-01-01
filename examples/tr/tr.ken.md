@@ -2313,10 +2313,10 @@ Measured against coreutils 9.7 with `LC_ALL=C`. All but the last have test rows:
 - **Closed standard streams.** A closed standard input is empty and a closed
   standard output takes everything, with exit 0. GNU prints
   `Bad file descriptor` and exits 1.
-- **Input out of reach.** After 2^54 reads the tool prints
+- **Input out of reach.** After almost 2^55 reads the tool prints
   `read error: File too large` and exits 1. Even if each read gives a single
   octet, that is far away: such a read took 10 ms under `ken run` and 0.012 ms
-  in the native program, which makes 5 million and 6000 years. That is why this
+  in the native program, which makes 11 million and 13,000 years. That is why this
   one has no row.
 
 ## Time and memory

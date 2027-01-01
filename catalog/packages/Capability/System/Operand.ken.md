@@ -413,10 +413,11 @@ the law for that.
 
 ## Design notes
 
-**The bound.** `feed` makes at most `64 * (2^49 - 1)` turns, which is more than
-`2^54`. Running out counts as a failed read with errno 27, `File too large`. No
-host says that: it is the loop's own. `copyToEnd` of `System.IO` says
-`NoProgress` there.
+**The bound.** `feed` makes at most `64 * (2^49 - 1)` turns, which is `2^55 - 64`:
+64 blocks of one turn before the first of the 48 levels is used up, and 64 blocks
+for each level, the last of `2^48` turns. Running out counts as a failed read
+with errno 27, `File too large`. No host says that: it is the loop's own.
+`copyToEnd` of `System.IO` says `NoProgress` there.
 
 **A buffer for each file.** One buffer could serve all operands of a run, but
 then each tool would have to make it and to handle its failures. Making one

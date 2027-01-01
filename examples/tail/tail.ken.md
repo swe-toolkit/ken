@@ -6089,10 +6089,10 @@ options that follow. All have test rows, but for the last two and where it says 
 - **Standard input is read from where it stands to its end,** also when it is a
   file. GNU looks for the last lines from the end of that file. Both write the
   same and leave the file at its end.
-- **Sizes out of reach.** After `2^54` reads the tool prints `File too large`
+- **Sizes out of reach.** After almost `2^55` reads the tool prints `File too large`
   and exits 1. No file is that long, since a full read has 4096 octets and a
   file has fewer than 2^63. A pipe can give one octet at a time, and then a read
-  takes about 5 ms, so the end is about three million years away. A tool that
+  takes about 5 ms, so the end is more than five million years away. A tool that
   follows ends in the same way after as many steps, with one for each name and
   one more in every look. That is why this one has no row.
 

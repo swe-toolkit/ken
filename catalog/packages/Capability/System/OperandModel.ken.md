@@ -1132,7 +1132,7 @@ pub theorem run_host_with_operand
 The proofs follow the two procedures. First `feed`: one turn, then the loop.
 
 ```ken
--- So many turns `feed` makes at most: 64 * (2^49 - 1), which is more than 2^54.
+-- So many turns `feed` makes at most: 64 * (2^49 - 1), which is 2^55 - 64.
 
 pub const most_turns : Nat = turns_in feed_levels feed_blocks Zero
 
