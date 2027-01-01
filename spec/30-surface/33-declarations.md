@@ -930,10 +930,11 @@ is used as its first field, because the class is a refinement of that
 field's type, is read by position too.
 
 An instance may not do more than its class says. The row of an instance's
-field must be covered by the row that a read of the field releases, joined
-with the row that the instance's head carries; otherwise the instance is
-refused with E0038. A field that releases a label of its own is not limited
-in this way. A pure implementation of an effectful field is accepted.
+field must be covered by the row that a read of the field releases; otherwise
+the instance is refused with E0038. A row that the instance's head writes or
+carries does not count: the type of a class value does not hold it, so no
+reader could pay for it. A field that releases a label of its own is not
+limited in this way. A pure implementation of an effectful field is accepted.
 
 A marked field's keyword is a **checked
 signature** over the field declaration itself, reusing the definition-level
