@@ -375,6 +375,11 @@ fn a_copy_is_written_while_the_pipe_is_read() {
 }
 
 /// Compares the most memory that `ken run` has in use for 64 KiB and for 2 MiB out of a pipe.
+///
+/// Other work on the machine only adds to what a run needs: of six runs of the short copy, five
+/// were within 0.5 MiB and one had 5.5 MiB more. So the least of several counts. The short copy
+/// runs three times before anything is compared, because one high value there would hide a tool
+/// that keeps the text. The long one runs until it is low enough, up to five times.
 fn check_memory(tool: &str) {
     let most = |size: usize| {
         let place = Place::new(b"");
@@ -397,16 +402,22 @@ fn check_memory(tool: &str) {
         run.child = Command::new("true").spawn().unwrap();
         usage.ru_maxrss
     };
-    let (short, long) = (most(1 << 16), most(1 << 21));
-    eprintln!("{tool}: {short} KiB, {long} KiB");
-    assert!(long < short + 1024, "{tool}: {short} KiB, {long} KiB");
+    let short = (0..3).map(|_| most(1 << 16)).min().unwrap();
+    let mut long = i64::MAX;
+    for _ in 0..5 {
+        long = long.min(most(1 << 21));
+        eprintln!("{tool}: {short} KiB, {long} KiB");
+        if long < short + 1024 {
+            return;
+        }
+    }
+    panic!("{tool}: {short} KiB, {long} KiB");
 }
 
 /// AC-3. Promise class: durable invariant.
 ///
-/// MEASURED: the most memory that a short and a long copy had in use. CLAIMED: the tool does not
-/// keep what it has copied. THE GAP: 1 MiB, since two runs of one command differ by up to half of
-/// that.
+/// MEASURED: the most memory that a short and a long copy had in use, the least of a few runs
+/// each. CLAIMED: the tool does not keep what it has copied. THE GAP: 1 MiB.
 #[test]
 fn a_long_copy_from_a_pipe_needs_no_more_memory() {
     check_memory("cp");
