@@ -32,14 +32,13 @@ unfinished last line carry over from each operand to the next.
 4. [Numbering and squeezing](#numbering-and-squeezing)
 5. [The operands in turn](#the-operands-in-turn)
 6. [Reading](#reading)
-7. [Opening a file](#opening-a-file)
-8. [Output and messages](#output-and-messages)
-9. [Exit codes](#exit-codes)
-10. [Divergences from GNU cat](#divergences-from-gnu-cat)
-11. [Time](#time)
-12. [The theorems](#the-theorems)
-13. [The proofs](#the-proofs)
-14. [Authoring findings](#authoring-findings)
+7. [Output and messages](#output-and-messages)
+8. [Exit codes](#exit-codes)
+9. [Divergences from GNU cat](#divergences-from-gnu-cat)
+10. [Time](#time)
+11. [The theorems](#the-theorems)
+12. [The proofs](#the-proofs)
+13. [Authoring findings](#authoring-findings)
 
 ## What is proved
 
@@ -110,39 +109,20 @@ import Capability.Process.Options
     options_help,
     read_described)
 
-import Capability.System.Buffer (BufferHandle)
+import Capability.System.ErrorText (io_error_text, is_broken_pipe, resource_error_text)
 
-import Capability.System.ErrorText (io_error_errno, io_error_text, resource_io_error)
+import Capability.System.IO (Again, Done, Turn)
 
-import Capability.System.IO
-  (Again,
-    Done,
-    InputChunk,
-    InputEnd,
-    InputFailed,
-    InputOctets,
-    Turn,
-    loop_doublings,
-    readNextChunk,
-    readStdinChunk,
-    repeat_turns)
-
-import Capability.System.Resource
-  (ResourceBodyOk,
-    ResourceBodyResult,
-    ResourceBracketBodyAndReleaseError,
-    ResourceBracketBodyError,
-    ResourceBracketOk,
-    ResourceBracketReleaseError,
-    ResourceBracketResult,
-    ResourceEnd,
-    ResourceNoValue,
-    ResourceReleased,
-    ResourceUnreleased,
-    resource_as_error,
-    resource_bracket_end,
-    withBuffer,
-    withResource)
+import Capability.System.Operand
+  (Fed,
+    FedToEnd,
+    FedToFailure,
+    FedUntil,
+    OperandAnswer,
+    OperandRead,
+    OperandUnclosed,
+    OperandUnopened,
+    feedOperand)
 
 import Core.Classes.LawfulClasses
   (IsTrue, Ord_instance_Int, and_true, bool_and, bool_not, bool_or, or_left, or_right)
@@ -188,28 +168,36 @@ proc main
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
-        MkProcessInput argv _ _ ↦
-          match read_command_line argv {
-            Err ending ↦
-              match ending {
-                Refusal problem ↦ complain problem (ExitCode.Failure 1);
-                RefusalWith code problem ↦ complain problem code;
-                OwnText text ↦ print_text text
-              };
-            Ok asked ↦
-              match asked {
-                MkAsked settings operands ↦
-                  cat_run cap settings (or_standard_input (reverse Bytes operands))
-              }
-          }
+        MkProcessInput argv _ _ ↦ cat cap (read_command_line argv)
       }
   }
 
+proc cat
+      (cap : Cap ReadOnly) (read : Result Ending Asked)
+    : HostIO ReadOnly ExitCode
+    visits [FS, Console] =
+  match read {
+    Err ending ↦
+      match ending {
+        Refusal problem ↦ complain problem (ExitCode.Failure 1);
+        RefusalWith code problem ↦ complain problem code;
+        OwnText text ↦ print_text text
+      };
+    Ok asked ↦
+      match asked {
+        MkAsked options operands ↦
+          cat_each cap options beginning ExitCode.Success (or_standard_input operands)
+      }
+  }
+
+-- The operands stand last one first.
 fn or_standard_input (operands : List Bytes) : List Bytes =
   match operands {
-    Nil ↦ Cons Bytes (t "-") (Nil Bytes);
-    Cons first rest ↦ Cons Bytes first rest
+    Nil ↦ Cons Bytes standard_input_name (Nil Bytes);
+    Cons _ _ ↦ reverse Bytes operands
   }
+
+const standard_input_name : Bytes = b"-"
 ```
 
 ## Options
@@ -332,7 +320,7 @@ fn short_switch
     : Described Meaning =
   only_letter Meaning short fits Valueless text (Switches switch)
 
--- No letter has two meanings.
+-- The check of the table above: no letter stands in it twice.
 theorem each_letter_once : Equal Bool (letters_once Meaning options) True = Proved
 ```
 
@@ -571,53 +559,9 @@ standard output stops the run at once. After the last operand a CR still
 held is written as it is.
 
 ```ken
--- How one operand ended. Written: all of it was written. Failed: it could
--- not be opened, read or closed, with the cursor after its last octet written
--- and the reason. WriteFailed: standard output failed. Lost: the file's
--- bracket failed in a way that carries no cursor; it does not occur while the
--- body closes the file itself and always returns its outcome.
-data Outcome = Written Cursor | Failed Cursor Bytes | WriteFailed IOError | Lost Bytes
-
--- The client buffer's capacity in octets, and the size of a Console read.
-const chunk_capacity : Int = 4096
-
--- One buffer serves every file. It is released after the last write.
-proc cat_run
-      (cap : Cap ReadOnly) (options : Options) (operands : List Bytes)
-    : HostIO ReadOnly ExitCode
-    visits [FS, Console] =
-  host_bind
-    ReadOnly
-    (Result ResourceError (ResourceBracketResult Unit ExitCode))
-    ExitCode
-    (withBuffer ReadOnly Unit ExitCode chunk_capacity (cat_buffered cap options operands))
-    (λbuffered.
-      match buffered {
-        Ok (ResourceBracketOk code) ↦ host_pure ReadOnly ExitCode code;
-        Ok (ResourceBracketBodyError _) ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 1);
-        Ok (ResourceBracketReleaseError _) ↦
-          complain (t "cannot release the read buffer") (ExitCode.Failure 1);
-        Ok (ResourceBracketBodyAndReleaseError _ _) ↦
-          complain (t "cannot release the read buffer") (ExitCode.Failure 1);
-        Err _ ↦ complain (t "cannot allocate the read buffer") (ExitCode.Failure 1)
-      })
-
-proc cat_buffered
-      (cap : Cap ReadOnly) (options : Options) (operands : List Bytes) (buffer : BufferHandle)
-    : HostIO ReadOnly (ResourceBodyResult Unit ExitCode)
-    visits [FS, Console] =
-  host_bind
-    ReadOnly
-    ExitCode
-    (ResourceBodyResult Unit ExitCode)
-    (cat_each cap buffer options beginning ExitCode.Success operands)
-    (λcode.
-      host_pure ReadOnly (ResourceBodyResult Unit ExitCode) (ResourceBodyOk Unit ExitCode code))
-
 -- `code` is Success until an operand fails.
 proc cat_each
       (cap : Cap ReadOnly)
-      (buffer : BufferHandle)
       (options : Options)
       (cursor : Cursor)
       (code : ExitCode)
@@ -629,202 +573,116 @@ proc cat_each
     Cons name rest ↦
       host_bind
         ReadOnly
-        Outcome
+        (OperandAnswer (Fed Cursor IOError))
         ExitCode
-        (cat_operand cap buffer options name cursor)
-        (λoutcome.
-          match outcome {
-            Written next ↦ cat_each cap buffer options next code rest;
-            WriteFailed cause ↦ write_failed cause;
-            Lost why ↦ complain (about name why) (ExitCode.Failure 1);
-            Failed next why ↦
-              host_bind
-                ReadOnly
-                (Result IOError Unit)
-                ExitCode
-                (report (about name why))
-                (λ_. cat_each cap buffer options next (ExitCode.Failure 1) rest)
-          })
+        (feedOperand ReadOnly Cursor IOError cap name (write_piece options) cursor)
+        (λanswer. cat_after cap options name code rest (outcome cursor answer))
   }
 
-proc cat_operand
+proc cat_after
       (cap : Cap ReadOnly)
-      (buffer : BufferHandle)
       (options : Options)
       (name : Bytes)
-      (cursor : Cursor)
-    : HostIO ReadOnly Outcome
+      (code : ExitCode)
+      (rest : List Bytes)
+      (ended : Outcome)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
-  match is_dash name {
-    True ↦ copy options (readStdinChunk ReadOnly) cursor;
-    False ↦ cat_file cap buffer options name cursor
-  }
-
-fn is_dash (name : Bytes) : Bool =
-  match bytes_to_list name {
-    Nil ↦ False;
-    Cons dash rest ↦
-      match rest {
-        Cons _ _ ↦ False;
-        Nil ↦ is_byte dash (45 : Int)
+  match ended {
+    WriteFailed cause ↦ write_failed cause;
+    Copied next problem ↦
+      match problem {
+        None ↦ cat_each cap options next code rest;
+        Some why ↦
+          host_bind
+            ReadOnly
+            (Result IOError Unit)
+            ExitCode
+            (report (about name why))
+            (λ_. cat_each cap options next (ExitCode.Failure 1) rest)
       }
   }
 
 proc cat_end (cursor : Cursor) (code : ExitCode) : HostIO ReadOnly ExitCode visits [Console] =
-  match cursor {
-    MkCursor _ _ held ↦
-      host_bind
-        ReadOnly
-        (Result IOError Unit)
-        ExitCode
-        (put (list_to_bytes (visible_finish held)))
-        (λwritten.
-          match written {
-            Err cause ↦ write_failed cause;
-            Ok _ ↦ host_pure ReadOnly ExitCode code
-          })
+  host_bind
+    ReadOnly
+    (Result IOError Unit)
+    ExitCode
+    (put (list_to_bytes (held_back cursor)))
+    (end_after code)
+
+proc end_after
+      (code : ExitCode) (written : Result IOError Unit)
+    : HostIO ReadOnly ExitCode
+    visits [Console] =
+  match written {
+    Err cause ↦ write_failed cause;
+    Ok _ ↦ host_pure ReadOnly ExitCode code
   }
 
--- Renders one chunk, writes it and passes the cursor on.
-proc emit
-      (options : Options) (cursor : Cursor) (chunk : Bytes)
-    : HostIO ReadOnly (Result IOError Cursor)
-    visits [Console] =
-  match chunk_rendered options cursor chunk {
-    MkRendered output next ↦
-      host_bind
-        ReadOnly
-        (Result IOError Unit)
-        (Result IOError Cursor)
-        (put output)
-        (λwritten.
-          host_pure
-            ReadOnly
-            (Result IOError Cursor)
-            (match written {
-              Err cause ↦ Err IOError Cursor cause;
-              Ok _ ↦ Ok IOError Cursor next
-            }))
+fn held_back (cursor : Cursor) : List UInt8 =
+  match cursor {
+    MkCursor _ _ held ↦ visible_finish held
   }
 ```
 
 ## Reading
 
-A file and standard input are read alike, in order, a chunk of at most 4096
-octets at a time, and each chunk is written before the next is read. So FILE may
-also be a pipe or a terminal: `cat p`, `cat <(cmd)` and `cat /dev/stdin` wait
-for their writer, as GNU's do. A read that fails part way returns the cursor
-after the last chunk, so the next operand's first line gets the right number. A
-second `-` finds standard input at its end and adds nothing.
+`feedOperand` of `Capability.System.Operand` opens an operand, or takes standard
+input for `-`, reads it in order, in pieces of at most 4096 octets, and closes it.
+`write_piece` is all that `cat` does with a piece: it renders and writes it before
+the next one is read. So FILE may also be a pipe or a terminal: `cat p`,
+`cat <(cmd)` and `cat /dev/stdin` wait for their writer, as GNU's do.
 
-`copy` is `repeat_turns` from `Capability.System.IO`. Its bound of 2^54 reads is
-not reached by any real input, and an input that long would be refused.
-
-```ken
-proc copy
-      (options : Options) (source : HostIO ReadOnly InputChunk) (cursor : Cursor)
-    : HostIO ReadOnly Outcome
-    visits [FS, Console] =
-  host_bind
-    ReadOnly
-    (Turn Cursor Outcome)
-    Outcome
-    (repeat_turns ReadOnly Cursor Outcome (copy_chunk options source) loop_doublings cursor)
-    (λturn.
-      host_pure
-        ReadOnly
-        Outcome
-        (match turn {
-          Done outcome ↦ outcome;
-          Again reached ↦ Failed reached too_large
-        }))
-
-proc copy_chunk
-      (options : Options) (source : HostIO ReadOnly InputChunk) (cursor : Cursor)
-    : HostIO ReadOnly (Turn Cursor Outcome)
-    visits [FS, Console] =
-  host_bind
-    ReadOnly
-    InputChunk
-    (Turn Cursor Outcome)
-    source
-    (λchunk.
-      match chunk {
-        InputEnd ↦
-          host_pure ReadOnly (Turn Cursor Outcome) (Done Cursor Outcome (Written cursor));
-        InputFailed e ↦
-          host_pure
-            ReadOnly
-            (Turn Cursor Outcome)
-            (Done Cursor Outcome (Failed cursor (resource_reason e)));
-        InputOctets octets ↦
-          host_bind
-            ReadOnly
-            (Result IOError Cursor)
-            (Turn Cursor Outcome)
-            (emit options cursor octets)
-            (λwritten.
-              host_pure
-                ReadOnly
-                (Turn Cursor Outcome)
-                (match written {
-                  Err cause ↦ Done Cursor Outcome (WriteFailed cause);
-                  Ok next ↦ Again Cursor Outcome next
-                }))
-      })
-```
-
-## Opening a file
-
-The bracket that closes the file keeps the cursor even when the close fails,
-because the body hands over its outcome with `resource_as_error`. A failed close
-is reported only if nothing failed before it.
+A read that fails part way returns the cursor after the last piece, so the next
+operand's first line gets the right number. A second `-` finds standard input at
+its end and adds nothing. A failed close is reported only if no read failed
+before it.
 
 ```ken
-proc cat_file
-      (cap : Cap ReadOnly)
-      (buffer : BufferHandle)
-      (options : Options)
-      (path : Bytes)
-      (cursor : Cursor)
-    : HostIO ReadOnly Outcome
-    visits [FS, Console] =
-  host_bind
-    ReadOnly
-    (Result FileError (ResourceBracketResult Outcome Outcome))
-    Outcome
-    (withResource
-      ReadOnly
-      Outcome
-      Outcome
-      cap
-      path
-      ResourceOpenMode.ResourceRead
-      (λfile.
-        resource_as_error
-          ReadOnly
-          Outcome
-          (copy options (readNextChunk ReadOnly file buffer) cursor)))
-    (λopened.
-      host_pure
-        ReadOnly
-        Outcome
-        (match opened {
-          Err (MkFileError _ _ cause) ↦ Failed cursor (io_error_text cause);
-          Ok bracket ↦ closed_outcome (resource_bracket_end Outcome bracket)
-        }))
+proc write_piece
+      (options : Options) (cursor : Cursor) (piece : Bytes)
+    : HostIO ReadOnly (Turn Cursor IOError)
+    visits [Console] =
+  write_rendered (chunk_rendered options cursor piece)
 
-fn closed_outcome (ended : ResourceEnd Outcome) : Outcome =
-  match ended {
-    ResourceReleased outcome ↦ outcome;
-    ResourceNoValue e ↦ Lost (resource_reason e);
-    ResourceUnreleased outcome e ↦
-      match outcome {
-        Written next ↦ Failed next (resource_reason e);
-        Failed next why ↦ Failed next why;
-        WriteFailed cause ↦ WriteFailed cause;
-        Lost why ↦ Lost why
-      }
+proc write_rendered
+      (rendered : Rendered)
+    : HostIO ReadOnly (Turn Cursor IOError)
+    visits [Console] =
+  match rendered {
+    MkRendered output next ↦
+      host_bind
+        ReadOnly
+        (Result IOError Unit)
+        (Turn Cursor IOError)
+        (put output)
+        (λwritten. host_pure ReadOnly (Turn Cursor IOError) (written_turn next written))
+  }
+
+-- The next piece starts at the cursor that this one left.
+fn written_turn (next : Cursor) (written : Result IOError Unit) : Turn Cursor IOError =
+  match written {
+    Err cause ↦ Done Cursor IOError cause;
+    Ok _ ↦ Again Cursor IOError next
+  }
+
+-- How one operand ended: with the cursor after its last octet written and the failure to report,
+-- if any, or because standard output failed.
+data Outcome = Copied Cursor (Option ResourceError) | WriteFailed IOError
+
+fn outcome (cursor : Cursor) (answer : OperandAnswer (Fed Cursor IOError)) : Outcome =
+  match answer {
+    OperandUnopened why ↦ Copied cursor (Some ResourceError why);
+    OperandRead fed ↦ fed_outcome fed (None ResourceError);
+    OperandUnclosed fed why ↦ fed_outcome fed (Some ResourceError why)
+  }
+
+fn fed_outcome (fed : Fed Cursor IOError) (closing : Option ResourceError) : Outcome =
+  match fed {
+    FedToEnd next ↦ Copied next closing;
+    FedToFailure next why ↦ Copied next (Some ResourceError why);
+    FedUntil cause ↦ WriteFailed cause
   }
 ```
 
@@ -841,46 +699,38 @@ has gone, nothing is printed.
 
 ```ken
 proc print_text (text : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
-  host_bind
-    ReadOnly
-    (Result IOError Unit)
-    ExitCode
-    (put text)
-    (λwritten.
-      match written {
-        Err cause ↦ write_failed cause;
-        Ok _ ↦ host_pure ReadOnly ExitCode ExitCode.Success
-      })
+  host_bind ReadOnly (Result IOError Unit) ExitCode (put text) (end_after ExitCode.Success)
 
--- Writes `output` to stdout. Nothing is written for an empty output.
 proc put (output : Bytes) : HostIO ReadOnly (Result IOError Unit) visits [Console] =
-  match eq_int (bytes_length output) (0 : Int) {
-    True ↦ host_pure ReadOnly (Result IOError Unit) (Ok IOError Unit MkUnit);
-    False ↦ host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout output)
-  }
+  host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout output)
 
 proc write_failed (cause : IOError) : HostIO ReadOnly ExitCode visits [Console] =
-  match is_broken_pipe cause {
+  fail_unless_silent (is_broken_pipe cause) (write_problem cause)
+
+fn write_problem (cause : IOError) : Bytes =
+  bytes_concat (t "write error: ") (io_error_text cause)
+
+proc fail_unless_silent
+      (silent : Bool) (message : Bytes)
+    : HostIO ReadOnly ExitCode
+    visits [Console] =
+  match silent {
     True ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 1);
-    False ↦
-      complain (bytes_concat (t "write error: ") (io_error_text cause)) (ExitCode.Failure 1)
+    False ↦ complain message (ExitCode.Failure 1)
   }
 
-fn is_broken_pipe (cause : IOError) : Bool =
-  match io_error_errno cause {
-    None ↦ False;
-    Some errno ↦ eq_int errno (32 : Int)
-  }
-
-fn about (name : Bytes) (why : Bytes) : Bytes =
-  bytes_concat (shell_escape_bytes name) (bytes_concat (t ": ") why)
+fn about (name : Bytes) (why : ResourceError) : Bytes =
+  bytes_concat (shell_escape_bytes name) (bytes_concat (t ": ") (resource_error_text why))
 
 -- Writes `cat: ` and one line to stderr.
 proc report (message : Bytes) : HostIO ReadOnly (Result IOError Unit) visits [Console] =
   host_console
     ReadOnly
     (Result IOError Unit)
-    (write ConsoleStream.Stderr (bytes_concat (t "cat: ") (bytes_concat message (t "\n"))))
+    (write ConsoleStream.Stderr (message_line message))
+
+fn message_line (message : Bytes) : Bytes =
+  bytes_concat (t "cat: ") (bytes_concat message (t "\n"))
 
 -- Writes one line to stderr and exits with `code`, whether or not the line
 -- could be written.
@@ -892,18 +742,6 @@ proc complain (message : Bytes) (code : ExitCode) : HostIO ReadOnly ExitCode vis
     (report message)
     (λ_. host_pure ReadOnly ExitCode code)
 
-const too_large : Bytes = t "File too large"
-
--- A host error has the C library's text. Every other resource failure is the
--- tool's own and has no errno.
-fn resource_reason (failure : ResourceError) : Bytes =
-  match resource_io_error failure {
-    Some cause ↦ io_error_text cause;
-    None ↦ t "Unrecognized error"
-  }
-
-fn is_byte (b : UInt8) (code : Int) : Bool = eq_int (uint8_to_int b) code
-
 fn t (text : String) : Bytes = bytes_encode text
 ```
 
@@ -911,8 +749,7 @@ fn t (text : String) : Bytes = bytes_encode text
 
 - **0:** every operand was written, or `--help` or `--version` was printed.
 - **1:** an operand could not be opened, read or closed; an option was
-  refused; a write to standard output failed; or the read buffer could not
-  be had or released.
+  refused; or a write to standard output failed.
 
 These are GNU's codes. A failed write stops the run. A failed operand does
 not.
@@ -927,8 +764,6 @@ otherwise.
   chunk written is there to be read. GNU prints
   `cat: f: input file is output file` and exits 1. Ken's Console says nothing
   about which file standard output is, so the tool cannot compare them.
-- **An empty name** names the working directory here, so it prints
-  `cat: '': Is a directory`. GNU prints `No such file or directory`.
 - **A pipe whose reader has gone.** GNU is ended by `SIGPIPE`, which a shell
   shows as 141. `ken` ignores that signal, so the tool exits 1. Neither
   prints anything.
@@ -937,26 +772,32 @@ otherwise.
   empty input, or a write that succeeds.
 - **`POSIXLY_CORRECT`** is ignored. With it set, GNU takes every argument
   after the first operand as an operand, so `cat f -n` looks for a file `-n`.
-- **Sizes out of reach.** An input that has not ended after 2^54 reads prints
+- **Sizes out of reach.** An input that has not ended after about 2^55 reads prints
   `File too large`. This cannot be tested.
 
 ## Time
 
-Processor time on a shared machine, with the debug build of `ken` and 64
-KiB of input. About 12 s of each run is checking the program.
+Processor time of `ken run` with an optimized `ken` and 64 KiB of input. 1.9 s of
+each run is checking the program.
 
 | Run | Input | Time |
 |---|---|---|
-| `cat` | 3277 lines of text | 17 s |
-| `cat -E` | 3277 lines of text | 64 s |
-| `cat -n` | 3277 lines of text | 86 s |
-| `cat -bsA` | 3277 lines of text | 97 s |
-| `cat -A` | every octet 256 times | 63 s |
+| `cat` | 4,605 lines of text | 2.0 s |
+| `cat -E` | 4,605 lines of text | 4.3 s |
+| `cat -n` | 4,605 lines of text | 6.9 s |
+| `cat -bsA` | 4,605 lines of text | 7.6 s |
+| `cat -A` | every octet 256 times | 5.7 s |
 
-Every output equalled GNU's. The peak resident size was between 69 MB and
-87 MB. A chunk is written before the next is read, so no operand is held
-whole. The time per octet is the interpreter's cost for a list cell and a
-few calls; it belongs to the runtime, not to this tool.
+Every output equalled GNU's, and no run took more than 78 MB. A piece is written
+before the next is read, so no operand is held whole. The time per octet is the
+interpreter's cost for a list cell and a few calls. It belongs to the runtime,
+not to this tool.
+
+**Memory of a native build.** A line option makes the output of a whole piece
+before it is written. With 65,536 nodes in the build's profile, `-n` has room for
+about 720 lines in one piece of 4,096 octets, and a file of shorter lines ends the
+program with exit 1. With 4,194,304 nodes a piece full of two-letter lines has
+room.
 
 ## The theorems
 
@@ -977,11 +818,6 @@ fn printed_from (options : Options) (cursor : Cursor) (pieces : List Bytes) : Oc
         MkRendered output next ↦
           list_append UInt8 (bytes_to_list output) (printed_from options next rest)
       }
-  }
-
-fn held_back (cursor : Cursor) : Octets =
-  match cursor {
-    MkCursor _ _ held ↦ visible_finish held
   }
 
 fn input_of (pieces : List Bytes) : Octets =
@@ -3073,6 +2909,8 @@ theorem digits_visible
           (digits_visible rest ((proof right for bool_and) (is_digit x) (all_digits rest) all))
   }
 
+fn is_byte (b : UInt8) (code : Int) : Bool = eq_int (uint8_to_int b) code
+
 theorem digit_visible (x : UInt8) (digit : IsTrue (is_digit x)) : IsTrue (is_visible False x) =
   let code : Int =
     uint8_to_int x
@@ -3192,6 +3030,14 @@ theorem lines_of_all
 - **`J` keeps a proof short.** It finds the two sides of an equation by itself,
   where `trans` and `cong` want them written out. The first version of the proofs
   had 2,500 lines, this one has under 2,000.
+- **The catalog reads the operands.** The first version of this tool opened,
+  read and closed its files itself, with one buffer for the whole run.
+  `feedOperand` took some 180 lines out of it, and the native program got 4
+  percent smaller at the same speed. A buffer for each operand does not show in
+  the time of 2,000 small files.
+- **No test before an empty write.** The tool once skipped it, by asking for the
+  length of the output. Writing nothing succeeds also on a full device and to a
+  pipe whose reader has gone, so the question was superfluous.
 - **Each option had stood in three places:** in a table of letters, in a table
   of names and in the help. The first version of this tool had a reader of its
   own for the two tables. Now one list serves all three, and the reader is that

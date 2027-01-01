@@ -31,7 +31,7 @@ const BUILD_SECONDS: libc::rlim_t = 600;
 
 const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
 
-// The tool's buffer capacity, `chunk_capacity` in cat.ken.md.
+// The octets of one read, `piece_length` of `Capability.System.Operand`.
 const CHUNK: usize = 4096;
 
 fn tool() -> PathBuf {
@@ -578,7 +578,7 @@ fn standard_input_matches_gnu() {
 #[test]
 fn unreadable_operands_are_named_and_the_rest_written() {
     let long = "n".repeat(256);
-    let args = ["-n", "a", "missing", "d", "a b", &long, "b"];
+    let args = ["-n", "a", "missing", "d", "", "a b", &long, "b"];
     let ran = run(Case {
         files: &[("a", b"1\n\n2"), ("b", b"3\n4\n")],
         dirs: &["d"],
@@ -588,6 +588,7 @@ fn unreadable_operands_are_named_and_the_rest_written() {
     let stderr = format!(
         "cat: missing: No such file or directory\n\
          cat: d: Is a directory\n\
+         cat: '': No such file or directory\n\
          cat: 'a b': No such file or directory\n\
          cat: {long}: File name too long\n"
     );
@@ -759,6 +760,26 @@ fn a_reader_that_has_gone_ends_the_run_in_silence() {
     assert_ran(&ran, &args, 1, b"", "");
 }
 
+/// Where nothing is to be written, no write can fail: an empty file goes to a full device and to a
+/// pipe whose reader has gone, and the exit is 0, as with GNU.
+#[test]
+fn an_empty_output_goes_anywhere() {
+    for ran in empty_outputs(run) {
+        assert_ran(&ran, &["none"], 0, b"", "");
+    }
+}
+
+fn empty_outputs(run: impl Fn(Case) -> Ran) -> [Ran; 2] {
+    [Out::Full, Out::NoReader].map(|out| {
+        run(Case {
+            files: &[("none", b"")],
+            args: &["none"],
+            out,
+            ..Case::default()
+        })
+    })
+}
+
 /// Scripts that run the tool as `"$@"` in a folder with the files `f` and `large`,
 /// and what GNU `cat` leaves on standard output there.
 const FROM_ELSEWHERE: &[(&str, &str)] = &[
@@ -915,6 +936,9 @@ fn the_native_program_equals_the_interpreter() {
     }
 
     let (tool, native) = (tool(), artifact.join("ken-starter"));
+    for ran in empty_outputs(|case| run_program(Command::new(&native), case)) {
+        assert_ran(&ran, &["none"], 0, b"", "");
+    }
     let ken = env!("CARGO_BIN_EXE_ken");
     reads_from_elsewhere(
         &[ken.as_ref(), "run".as_ref(), tool.as_ref(), "--".as_ref()],
