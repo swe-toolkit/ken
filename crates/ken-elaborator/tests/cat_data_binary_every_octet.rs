@@ -32,24 +32,32 @@ fn the_package_adds_no_trust() {
     assert_eq!(trusted(&env), before);
 }
 
-/// Promise class: durable invariant. MEASURED: a client that counts through the list is accepted if
-/// it counts from 0 to 255, and refused if it starts at 1. CLAIMED: the list has every code from 0
-/// to 255, in order, so the premise `is_octet` can be met for every octet of a file. THE GAP: the
-/// premise itself for each of the 256, which takes the kernel too long.
+/// Promise class: durable invariant. MEASURED: a client that walks through the list is accepted if it
+/// claims that the first code is 0, each later one is one more than the code before it, and the last
+/// is 255. With 1 for the first it is refused. CLAIMED: the list has every code from 0 to 255, in
+/// order, so the premise `is_octet` can be met for every octet of a file. THE GAP: the premise itself
+/// for each of the 256, which takes the kernel too long.
 #[test]
 fn the_list_counts_from_0_to_255() {
+    // A counter that is handed down would reach the kernel as 256 sums in one another.
     let client = |first: u8| -> Result<(), ElabError> {
         let unit = format!(
             "import Core.Classes.LawfulClasses (IsTrue, bool_and)\n\n\
              import {MODULE} (every_octet)\n\n\
-             fn counts_up (from : Int) (octets : List UInt8) : Bool =\n  \
+             fn counts_up (before : UInt8) (octets : List UInt8) : Bool =\n  \
                match octets {{\n    \
-                 Nil ↦ eq_int from 256;\n    \
+                 Nil ↦ eq_int (uint8_to_int before) 255;\n    \
                  Cons x rest ↦\n      \
-                   bool_and (eq_int (uint8_to_int x) from) (counts_up (add_int from 1) rest)\n  \
+                   bool_and\n        \
+                     (eq_int (uint8_to_int x) (add_int (uint8_to_int before) 1))\n        \
+                     (counts_up x rest)\n  \
                }}\n\n\
-             const in_order : Bool = counts_up {first} every_octet\n\n\
-             theorem from_first_to_255 : IsTrue in_order = Proved\n"
+             fn from_first (octets : List UInt8) : Bool =\n  \
+               match octets {{\n    \
+                 Nil ↦ False;\n    \
+                 Cons x rest ↦ bool_and (eq_int (uint8_to_int x) {first}) (counts_up x rest)\n  \
+               }}\n\n\
+             theorem from_first_to_255 : IsTrue (from_first every_octet) = Proved\n"
         );
         let mut env = ElabEnv::new().expect("prelude");
         env.elaborate_isolated_file_strict_v1(&[catalog_or::catalog_root()], &unit)
