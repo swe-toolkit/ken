@@ -36,9 +36,9 @@ removes LF before decoding and writes the result.
 
 The program declares `program capabilities FS ReadOnly "/" FollowWithinScope`:
 it can read any file that its user can read and cannot write one, and it follows
-every symbolic link. `RootExecution Allow` lets root run it. It uses the
-interpreter and makes no native parity claim. `main` reads the arguments, and
-anything it cannot accept ends with the usage line and exit 2.
+every symbolic link. `RootExecution Allow` lets root run it. It also
+[builds natively](#authoring-findings), for small files. `main` reads the
+arguments, and anything it cannot accept ends with the usage line and exit 2.
 
 ```ken
 program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
@@ -471,3 +471,11 @@ failed release. Those bullets say so.
   `to_host`, returns an `Option`, because `octet_value` is an `Int` the
   type does not bound; the tool converts with `octet_value` and
   `int_to_uint8_raw` instead, as the value is always below 256.
+- **The tool builds natively, and holds a small file.** The resource profile that
+  `ken native-build` is given fixes the memory of the program, and the whole file
+  and its text are in it at once. With 65,536 nodes in each region the program
+  encodes a file of up to 7,834 octets, and with `-d` it writes up to 7,533. With one
+  more octet it prints `ken native trap: capacity exhausted: invocation nodes: limit
+  65536, requested 65537` and ends by SIGABRT. Up to there its output and exit code
+  equal GNU's for a file, an empty one, a missing one, `-w 0`, `-w 7` and `-d`. The
+  rows of this tool's test run it under `ken run` only, which has no such limit.

@@ -251,8 +251,11 @@ fn a_program_without_room_does_not_blame_a_division() {
     let long = format!("{}7", "0".repeat(100_000));
     let arguments = [long.as_str(), "3", "2", "1"];
     let native = program.native(&arguments);
-    assert_eq!(native.status, Some(1), "{native:?}");
-    assert!(!native.stderr.contains("division"), "{native:?}");
+    assert_eq!(native.status, None, "{native:?}");
+    assert_eq!(
+        native.stderr,
+        "ken native trap: capacity exhausted: persistent nodes: limit 65536, requested 65537\n"
+    );
     let interpreted = program.interpreted(&arguments);
     assert_eq!(interpreted.status, Some(BOTH_AGREE), "{interpreted:?}");
 }

@@ -227,13 +227,15 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   prints `echo: write error: Bad file descriptor` and exits 1.
 - **Many arguments in the native program.** Built with the resource profile of
   this tool's test, the program wrote 20,158 STRINGs, and 10,485 with `-e`. With
-  one more it runs out of memory and exits 1 without a message. From about 22,600
+  one more it runs out of memory, names the limit on standard error and ends by
+  SIGABRT. From about 22,600
   STRINGs without `-e` it overflows the 8 MiB stack that this profile states and
   dies of SIGSEGV.
 - **Memory of the native program.** The resource profile given to
   `ken native-build` fixes it for the whole run. When it runs out, the
-  program exits 1 without a message. The profile in this tool's test has
-  room to decode about 32,000 octets. The interpreter has neither limit.
+  program names the limit on standard error and ends by SIGABRT. The profile in
+  this tool's test has room to decode about 32,000 octets. The interpreter has
+  neither limit.
 
 ## Authoring findings
 

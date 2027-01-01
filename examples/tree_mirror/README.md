@@ -36,10 +36,12 @@ checksum on each copy line. Stdout reports counts by action kind.
 | 4 | Exhausted walk budget, unclean destination, or duplicate paths; no filesystem mutation. |
 
 The example also builds with `ken native-build`, and the executable takes the
-same arguments. On the profile the tests use, it has room for 37 directories
+same arguments. On the profile the tests use, it has room for 44 directories
 side by side or a chain of 36; 1,600 files in one directory still fit. On a
-larger tree it exits 1 without a message, and it may have begun to write `DEST`.
-Use the interpreter for more.
+larger tree it prints a line such as `ken native trap: capacity exhausted:
+invocation nodes: limit 65536, requested 65537` on stderr and ends by SIGABRT,
+which a shell reports as 134. It may have begun to write `DEST` by then. Use the
+interpreter for more.
 
 Source symlinks are not opened, even when they point inside the scope. A
 destination containing a symlink or other non-regular entry is refused before

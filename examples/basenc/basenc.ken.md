@@ -1660,8 +1660,16 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   was encoded. The test does it with every octet in every place of a group.
   `Protocol.Encoding.Base64` and `Protocol.Encoding.Base32` have that proof. They
   split an octet into bits, and they need the whole text at once.
-- **The native build.** `ken native-build` did not finish, and was stopped after
-  20 minutes. The tool runs in the interpreter and makes no native claim.
+- **The tool builds natively, and its memory is limited.** `ken native-build` took
+  about two minutes on a busy machine. The resource profile that it is given fixes
+  the memory of the program, and the program gives most of it back from one chunk
+  of the input to the next. With 65,536 nodes in each region it wrote and read
+  back 262,144 octets in base64, base64url, base32 and base32hex, and read that many
+  back from every other form. It writes up to 4,068 octets in base16, 1,412 in each
+  form of base2 and 16,156 in z85. With four more it prints `ken native trap:
+  capacity exhausted: invocation nodes: limit 65536, requested 65537` and ends by
+  SIGABRT. Up to there its output equals GNU's. The rows of this tool's test run it
+  under `ken run` only, which has no such limit.
 - **Time.** With the debug build of `ken`, checking the program took about 12 s of
   processor time, and then each octet of the input 1 to 2 ms, and 4 ms for the
   eight symbols of base2.

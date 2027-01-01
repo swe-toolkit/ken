@@ -191,10 +191,10 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   write, so the tool runs on until it is stopped. GNU prints
   `yes: standard output: Bad file descriptor` and exits 1.
 - **Many STRINGs in a native run.** The resource profile that `ken native-build` is
-  given fixes the memory for them. When it runs out, the program exits 1 without a
-  message. With the profile of this tool's test it took 12,544 STRINGs of two octets,
-  and not one more. This one has no row, since it depends on the profile. The
-  interpreter has no such limit.
+  given fixes the memory for them. When it runs out, the program names the limit on
+  standard error and ends by SIGABRT. With the profile of this tool's test it took
+  12,544 STRINGs of two octets, and not one more. This one has no row, since it
+  depends on the profile. The interpreter has no such limit.
 
 ## Time and memory
 

@@ -522,7 +522,7 @@ impl Built {
 }
 
 /// AC-1 and AC-3. Without the record in the loop the program dies of SIGSEGV
-/// after 174 turns, and with 4 GiB of stack it exits 1 after 2,338, out of nodes.
+/// after 174 turns, and with 4 GiB of stack it ran out of nodes after 2,338.
 #[test]
 fn an_event_loop_after_setup_steps_runs_in_constant_stack_and_nodes() {
     let built = build([EVENTS, SETUP]);
@@ -553,7 +553,7 @@ fn an_event_loop_after_setup_steps_runs_in_constant_stack_and_nodes() {
 
 /// AC-1 and AC-3, for a loop of one procedure, as the client of `datagram_probe`
 /// has. Without the record it dies of SIGSEGV after 952 turns, and with 4 GiB of
-/// stack it exits 1 after 5,036, out of nodes.
+/// stack it ran out of nodes after 5,036.
 #[test]
 fn a_procedure_that_calls_itself_after_setup_steps_runs_in_constant_stack_and_nodes() {
     let built = build([ONE_PROCEDURE, SETUP]);
@@ -574,7 +574,7 @@ fn a_loop_beside_an_arm_that_returns_a_step_runs_in_constant_stack_and_nodes() {
 /// AC-4. The call of the inner loop has the buffer's release after it. A release
 /// before that loop is done would end the program with 20, and none at all with
 /// 25. Without the record the program dies of SIGSEGV after 552 turns, and with
-/// 4 GiB of stack it exits 1 after 1,309, out of nodes.
+/// 4 GiB of stack it ran out of nodes after 1,309.
 #[test]
 fn a_loop_inside_a_bracket_ends_before_the_resource_is_released() {
     let built = build([A_LOOP_INSIDE_A_BRACKET, SETUP]);
