@@ -28,8 +28,8 @@ messages stay in the tool.
 
 `OperandRead` holds what came of reading. `OperandUnopened` says that nothing
 was read, and why: the file could not be opened, or there was no room for a
-buffer. With `OperandUnclosed` everything was read, and then a release failed.
-So nothing that was read is lost over a failed closing.
+buffer. With `OperandUnclosed` the reading ended as its value says, and then a
+release failed. So nothing that was read is lost over a failed closing.
 
 ```ken
 export StandardInput,

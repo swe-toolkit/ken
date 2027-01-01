@@ -554,7 +554,7 @@ fn piece_first (e : Type) (piece : List UInt8) (arrived : Arrived e) : Arrived e
     MkArrived pieces ended left ↦ MkArrived e (Cons (List UInt8) piece pieces) ended left
   }
 
-pub fn all_octets (e : Type) (arrived : Arrived e) : List UInt8 =
+pub fn octets_of_arrived (e : Type) (arrived : Arrived e) : List UInt8 =
   match arrived {
     MkArrived pieces _ left ↦ list_append UInt8 (list_concat UInt8 pieces) left
   }
@@ -2338,7 +2338,10 @@ pub theorem pieces_are_the_octets
       (e : Type) (end : Option e) (room : Nat) (reads : Nat)
     : (chances : List (Chance e))
       → (octets : List UInt8)
-      → Equal (List UInt8) (all_octets e (arrivals e end room reads chances octets)) octets =
+      → Equal
+        (List UInt8)
+        (octets_of_arrived e (arrivals e end room reads chances octets))
+        octets =
   match reads {
     Zero ↦ λchances octets. Refl;
     Suc fewer ↦
@@ -2366,13 +2369,13 @@ theorem piece_and_the_others
         → (octets : List UInt8)
         → Equal
         (List UInt8)
-        (all_octets e (arrivals e end room reads chances octets))
+        (octets_of_arrived e (arrivals e end room reads chances octets))
         octets)
       (found : Reading e)
     : ReadsPiece e octets end found
       → Equal
         (List UInt8)
-        (all_octets e (arrivals_onward e end room reads chances octets found))
+        (octets_of_arrived e (arrivals_onward e end room reads chances octets found))
         octets =
   match found {
     FindsEnd ↦ λ_. Refl;
@@ -2381,7 +2384,7 @@ theorem piece_and_the_others
       λpiece.
         trans
           (List UInt8)
-          (all_octets
+          (octets_of_arrived
             e
             (piece_first
               e
@@ -2391,7 +2394,7 @@ theorem piece_and_the_others
           octets
           (trans
             (List UInt8)
-            (all_octets
+            (octets_of_arrived
               e
               (piece_first
                 e
@@ -2400,7 +2403,7 @@ theorem piece_and_the_others
             (list_append
               UInt8
               (Cons UInt8 x taken)
-              (all_octets e (arrivals e end room reads (later (Chance e) chances) left)))
+              (octets_of_arrived e (arrivals e end room reads (later (Chance e) chances) left)))
             (list_append UInt8 (Cons UInt8 x taken) left)
             (octets_of_first
               e
@@ -2409,7 +2412,7 @@ theorem piece_and_the_others
             (cong
               (List UInt8)
               (List UInt8)
-              (all_octets e (arrivals e end room reads (later (Chance e) chances) left))
+              (octets_of_arrived e (arrivals e end room reads (later (Chance e) chances) left))
               left
               (list_append UInt8 (Cons UInt8 x taken))
               (same (later (Chance e) chances) left)))
@@ -2420,8 +2423,8 @@ theorem octets_of_first
       (e : Type) (piece : List UInt8) (arrived : Arrived e)
     : Equal
         (List UInt8)
-        (all_octets e (piece_first e piece arrived))
-        (list_append UInt8 piece (all_octets e arrived)) =
+        (octets_of_arrived e (piece_first e piece arrived))
+        (list_append UInt8 piece (octets_of_arrived e arrived)) =
   match arrived {
     MkArrived pieces _ left ↦
       (proof assoc for list_append) UInt8 piece (list_concat UInt8 pieces) left
@@ -3721,7 +3724,7 @@ theorem arrived_whole
       (octets : List UInt8)
       (arrived : Arrived e)
     : ArrivedWhole e arrived
-      → Equal (List UInt8) (all_octets e arrived) octets
+      → Equal (List UInt8) (octets_of_arrived e arrived) octets
       → And
         (Equal
           (Prod (Fed s r) w)

@@ -15,6 +15,7 @@ const MODULE: &str = "Capability.System.HostModel";
 const REQUESTS: &str = include_str!("fixtures/host_model/requests.ken");
 const BRACKETS: &str = include_str!("fixtures/host_model/brackets.ken");
 const WORLDS: &str = include_str!("fixtures/host_model/worlds.ken");
+const OPENINGS: &str = include_str!("fixtures/host_model/openings.ken");
 
 /// What the package imports. Their own axioms are trusted wherever they are loaded.
 const IMPORTS: [&str; 13] = [
@@ -181,6 +182,43 @@ fn the_private_names_stay_private() {
 #[test]
 fn small_worlds_answer_as_written_down() {
     check(WORLDS).unwrap_or_else(|error| panic!("{error:?}"));
+}
+
+/// CAT-HOST-MODEL-OPENING-THAT-CHANGES-A-FILE, AC-1. Promise class: durable invariant.
+///
+/// MEASURED: theorems about a program that opens a file and does nothing with it, for every host
+/// that agrees, every world, path and mode: `other_visited` is set at the end if the mode is
+/// `ResourceWriteCreate`, and is as before if not. Of the program that empties a file, the claim
+/// that the indicator is as before is refused, and so is the claim that it is set for the program
+/// that only reads. CLAIMED: no theorem can say of a program that creates or empties a file that
+/// it stayed within the description. THE GAP: that the host changes files in this mode alone is
+/// not seen here.
+#[test]
+fn an_opening_that_can_change_a_file_shows() {
+    check(OPENINGS).unwrap_or_else(|error| panic!("{error:?}"));
+    for (case, source) in [
+        (
+            "emptying a file shows nothing",
+            changed(
+                OPENINGS,
+                "        True =\n  the_mode_decides",
+                "        (other_visited world) =\n  the_mode_decides",
+            ),
+        ),
+        (
+            "reading a file shows",
+            changed(
+                OPENINGS,
+                "        (other_visited world) =\n  the_mode_decides",
+                "        True =\n  the_mode_decides",
+            ),
+        ),
+    ] {
+        match check(&source) {
+            Err(error) => assert!(is_mismatch(&error), "{case}: {error:?}"),
+            Ok(_) => panic!("{case} is taken"),
+        }
+    }
 }
 
 /// AC-4. Promise class: durable invariant.
