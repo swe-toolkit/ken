@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-UNREAD-CHILD-RESULT-HIDES-A-FAULT, LANG-NATIVE-RESULT-WRITTEN-AT-EACH-READ-GROWS-THE-BUILD]
-blocks: []
+blocks: [LANG-NATIVE-A-REFUSED-FORM-HAS-A-WAY-BACK]
 github: null
 origin: "Architect evt_4eg5rz4ewdvbw section 3, on a gap that runtime-implementer reported (evt_20trxcydgxfrg). Steward-framed 2026-12-31; moved up the same day (evt_5zyf7nkk9g9sv). L1."
 ---

@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-REST-OF-THE-WORK-COMPUTED-BEFORE-THE-STEP
 title: "A loop that hands the rest of its work on as an argument is refused natively as soon as the program holds a division that can fault: shuf stops there"
-status: ready
+status: active
 owner: runtime
 size: M
 tier: T1
@@ -46,8 +46,11 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   to fault, so that the question does not come up.
 - **AC-1.** `h_lines` and `h_alone` build and equal `ken run`, for lists of 0, 1
   and 1,000 lines.
-- **AC-2.** The same with a division by zero in the second round: the lines
-  before it are written or not, exactly as with `ken run`.
+- **AC-2** (amended, `evt_48ze504z6xqnz`). `d_late`, whose fault comes after an
+  operation, builds and equals `ken run`, also past its fault. `d_text`,
+  `d_early`, `d_high` and `d_data`, whose fault would come before an operation or
+  whose function nobody knows, are refused; none of them writes a line that
+  `ken run` does not write.
 - **AC-3.** `shuf` is built once: it equals `ken run`, or its next refusal is
   quoted.
 - **Mutation.** The argument performed at its use turns AC-2 red. CI is green.

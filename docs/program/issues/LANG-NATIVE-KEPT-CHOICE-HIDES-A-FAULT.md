@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-CHOSEN-FUNCTION-LOSES-ITS-FAULT]
-blocks: [LANG-NATIVE-FUNCTION-PARAMETER-PARTLY-APPLIED-OR-MOVED]
+blocks: [LANG-NATIVE-FUNCTION-PARAMETER-PARTLY-APPLIED-OR-MOVED, LANG-NATIVE-A-REFUSED-FORM-HAS-A-WAY-BACK]
 github: null
 origin: "language-implementer evt_7jwmca0nfpbmk and evt_28d1nkfeb0rbp, found beside LANG-NATIVE-CHOSEN-FUNCTION-LOSES-ITS-FAULT. On main since UNION-54 at least. Steward-framed 2026-12-31. L1b."
 ---

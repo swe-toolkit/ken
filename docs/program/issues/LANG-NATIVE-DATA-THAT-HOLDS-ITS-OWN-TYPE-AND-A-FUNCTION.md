@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-DATA-THAT-HOLDS-ITS-OWN-TYPE-AND-A-FUNCTION
 title: "A recursive function that takes a data value with a function and a list of the same type in it, such as a command with its subcommands, is refused natively"
-status: ready
+status: active
 owner: foundation
 size: S
 tier: T1
@@ -38,9 +38,10 @@ fn run (b : Chain) (s : Int) (w : List Int) : Int = match w {
 - **The control is there:** the row "its own field" of `still_refused` in
   `rt_native_data_with_a_function_handed_on.rs`. `ken run` ends with 14 and 23.
 - **The rule as proposed and approved in principle:** a type stays whole only
-  where it comes back while its own parts are being listed. The family is
-  remembered by its id, not as the type with its arguments. Otherwise `data N a
-  = MkN (N (List a)) (Int → Int)` would never end.
+  where it comes back while its own parts are being listed. Only a family that
+  stands in its own declared fields is remembered, by its id. With every family
+  remembered, `Held (Held (Int → Int))`, which builds today, would be refused
+  (`evt_7kfm79ahtjtvf`).
 
 If a fixed input is false on the landed base, stop and report the mismatch.
 
@@ -50,10 +51,13 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   place in the list equal `ken run` for 0 to 3 arguments, or the second one is
   named with its refusal and the work order that owns it.
 - **AC-2.** The compiler comes to an end on `Loop` directly and inside another
-  type (the rows of `a_type_without_a_last_part`), and on the type `N` above.
-- **AC-3.** Rows that build today have the same objects.
-- **Mutation.** The family remembered with its arguments: the row with `N` does
-  not end and is stopped by its time limit. CI is green.
+  type (the rows of `a_type_without_a_last_part`), and on a type that holds
+  itself and whose functions stand in a list.
+- **AC-3.** Rows that build today have the same objects. `Held (Held (Int →
+  Int))`, handed through a loop, is a new row and equals `ken run`.
+- **Mutations.** No family remembered: the rows with `Loop` do not end and are
+  stopped by their limit. Every family remembered: the row with `Held` in `Held`
+  is refused. CI is green.
 
 ## Stop
 

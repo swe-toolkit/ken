@@ -1,7 +1,7 @@
 ---
 id: CAT-HOST-MODEL-OPENING-THAT-CHANGES-A-FILE
 title: "The host model proves that a program which empties a file changes nothing"
-status: ready
+status: merged
 owner: foundation
 size: S
 tier: T1
