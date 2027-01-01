@@ -665,6 +665,79 @@ class ParserTests(unittest.TestCase):
                                  f'audit inconclusive (opaque record) without known group exit: {entry!r}')
                 self.assertEqual(discharged, [])
 
+    # Reduced from a local run of 200 children, each killed through a pidfd in
+    # a loop of system calls. CI run 53060205148, shard 6, has the same entry:
+    # Ken's own host ends the command of `timeout` in this way.
+    pidfd_entry = '2885418 ???( <unfinished ...>'
+    pidfd_start = [
+        '2885053 execve("/usr/local/python/current/bin/python3", ["python3", "-I", "p.py", "200"], 0x7fff295a5068) = 0',
+        '2885053 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, '
+        'child_tidptr=0x75507aa6de50) = 2885418',
+    ]
+    pidfd_call = '2885053 pidfd_send_signal(3<pid:2885418>, SIGKILL, NULL, 0 <unfinished ...>'
+    pidfd_result = '2885053 <... pidfd_send_signal resumed>) = 0'
+    pidfd_entry_end = '2885418 <... ??? resumed>)              = ?'
+    pidfd_wait = ['2885053 waitid(P_PIDFD, 3<pid:2885418>,  <unfinished ...>',
+                  '2885418 +++ killed by SIGKILL +++',
+                  '2885053 <... waitid resumed>{si_signo=SIGCHLD, si_code=CLD_KILLED, si_pid=2885418, '
+                  'si_status=SIGKILL}, WEXITED, NULL) = 0']
+    pidfd_end = ['2885053 exit_group(0)                   = ?', '2885053 +++ exited with 0 +++']
+
+    def test_opaque_entry_discharged_by_sigkill_through_a_pidfd(self):
+        for tail in ([], [self.pidfd_entry_end]):
+            with self.subTest(paired=bool(tail)):
+                discharged = []
+                reads = list(trace_events(
+                    [*self.pidfd_start, self.pidfd_call, self.pidfd_entry, self.pidfd_result, *tail,
+                     *self.pidfd_wait, *self.pidfd_end], '/',
+                    group_exit_unfinished=lambda *item: discharged.append(item)))
+                self.assertEqual([read.path for read in reads], ['/usr/local/python/current/bin/python3'])
+                self.assertEqual(discharged, [('2885418', 'sigkill')])
+
+    def test_opaque_entry_pidfd_refusals(self):
+        # Each row leaves open that the entry's call ran before the process died.
+        start, call, entry, result, wait, end = (self.pidfd_start, self.pidfd_call, self.pidfd_entry,
+                                                 self.pidfd_result, self.pidfd_wait, self.pidfd_end)
+        process = '3<pid:2885418>'
+        for label, records in (
+            ('p1 another signal is sent', [*start, call.replace('SIGKILL', 'SIGTERM'), entry, result, *wait, *end]),
+            ('p2 a pidfd of another process', [*start, call.replace('2885418', '2885417'), entry, result, *wait, *end]),
+            # strace asks for the process at each call: the number names a new
+            # process once it was closed and used again.
+            ('p3 a number that was closed and used again',
+             [*start, f'2885053 pidfd_send_signal({process}, 0, NULL, 0) = 0', f'2885053 close({process}) = 0',
+              call.replace('2885418', '2885417'), entry, result, *wait, *end]),
+            ('p4 a pidfd whose process is not known',
+             [*start, call.replace(process, '3<anon_inode:[pidfd]>'), entry, result, *wait, *end]),
+            ('p5 a number that strace did not decode', [*start, call.replace(process, '3'), entry, result, *wait, *end]),
+            ('p6 the call fails',
+             [*start, call, entry, result.replace('= 0', '= -1 EPERM (Operation not permitted)'), *wait, *end]),
+            ('p7 the call begins after the entry', [*start, entry, call, result, *wait, *end]),
+            ('p8 the call returned before the entry',
+             [*start, call.replace(' <unfinished ...>', ') = 0'), entry, *wait, *end]),
+            ('p9 the entry ends before the call returns',
+             [*start, call, entry, self.pidfd_entry_end, result, *wait, *end]),
+            ('p10 the call shows no result',
+             [*start, call, entry, result.replace('= 0', '= ?'), wait[1], '2885053 +++ killed by SIGKILL +++']),
+            ('p11 flags that change whom it reaches',
+             [*start, call.replace('NULL, 0', 'NULL, 0x4'), entry, result, *wait, *end]),
+        ):
+            with self.subTest(label):
+                discharged = []
+                with self.assertRaises(AuditError) as error:
+                    list(trace_events(records, '/', group_exit_unfinished=lambda *item: discharged.append(item)))
+                self.assertEqual(str(error.exception),
+                                 f'audit inconclusive (opaque record) without known group exit: {entry!r}')
+                self.assertEqual(discharged, [])
+
+    def test_opaque_context_shows_a_signal_through_a_pidfd(self):
+        call = self.pidfd_call.replace('SIGKILL', 'SIGTERM')
+        records = [*self.pidfd_start, call, self.pidfd_entry, self.pidfd_result, *self.pidfd_wait, *self.pidfd_end]
+        with self.assertRaises(OpaqueRecordError) as error:
+            list(trace_events(records, '/'))
+        _, *shown = opaque_context(records, error.exception)
+        self.assertEqual(shown, records[1:-len(self.pidfd_end)])
+
     # Reduced from CI run 52408069701, shard 4: the records that create, start,
     # signal and end its processes. A worker of `ken run` finds its parent gone
     # and kills itself (thread 23189) while its other thread (23190) runs.
@@ -830,8 +903,8 @@ class ReapProducerTests(unittest.TestCase):
         self.env.pop('KEN_READ_AUDIT_UNTRACED', None)
         self.wrapper = Path(__file__).resolve().with_name('ci-read-audit-run')
 
-    def run_fixture(self, *argv):
-        subprocess.run([self.wrapper, *argv], cwd=self.root, env=self.env, check=True, timeout=12)
+    def run_fixture(self, *argv, timeout=12):
+        subprocess.run([self.wrapper, *argv], cwd=self.root, env=self.env, check=True, timeout=timeout)
         trace, = self.root.glob(f'{Path(argv[0]).name}.*')
         return trace.read_text().splitlines()
 
@@ -888,6 +961,27 @@ for t in threads: t.join()
         self.assertTrue(self.parse(killed))
         self.assertTrue(any('+++ killed by SIGKILL +++' in line for line in killed))
         self.assertTrue(any('--- SIGCHLD ' in line for line in killed))
+
+    def test_children_killed_through_a_pidfd_are_never_inconclusive(self):
+        # A child dies at the entry of a call in about one of 100 kills. The
+        # wait before a kill moves it over the child's loop.
+        lines = self.run_fixture(sys.executable, '-I', '-c', '''
+import os, signal, time
+for i in range(200):
+    r, w = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        os.write(w, b"x")
+        while True: os.access("/probe", 0)
+    os.read(r, 1); os.close(r); os.close(w)
+    fd = os.pidfd_open(pid)
+    time.sleep(0.0002 + 0.000037 * (i % 50))
+    signal.pidfd_send_signal(fd, signal.SIGKILL)
+    os.waitid(os.P_PIDFD, fd, os.WEXITED); os.close(fd)
+''', timeout=60)
+        self.assertTrue(self.parse(lines))
+        sent = sum('pidfd_send_signal(' in line and '<pid:' in line for line in lines)
+        self.assertEqual(sent, 200)
 
     def test_real_killed_tracer_has_no_root_reap(self):
         probe = self.root / 'root-input'
@@ -1967,6 +2061,22 @@ test lib.rs - h (line 3) ... ignored
             ):
                 with self.subTest(binary=binary, args=args):
                     self.assertEqual(subprocess.run([runner, binary, *args], env=env).returncode, rc)
+
+    def test_runner_asks_for_the_process_behind_a_pidfd_if_strace_can_say_it(self):
+        runner = Path(__file__).with_name("ci-read-audit-run")
+        option = '--decode-fds=path,pidfd'
+        for known, wanted in ((True, option), (False, '-y')):
+            with self.subTest(known=known), tempfile.TemporaryDirectory() as d:
+                stub = Path(d) / 'strace'
+                refuses = f'case " $* " in *" {option} "*) exit 1 ;; esac\n'
+                stub.write_text('#!/bin/sh\n' + ('' if known else refuses) + f'printf "%s\\n" "$*" >> {d}/asked\n')
+                stub.chmod(0o755)
+                env = {**os.environ, 'PATH': d + os.pathsep + os.defpath, 'KEN_READ_AUDIT_DIR': d}
+                env.pop('KEN_READ_AUDIT_UNTRACED', None)
+                subprocess.run([runner, '/bin/true'], env=env, check=True)
+                *_, traced = Path(d, 'asked').read_text().splitlines()
+                self.assertTrue(traced.endswith(' -- /bin/true'), traced)
+                self.assertEqual({option, '-y'} & set(traced.split()), {wanted})
 
     def test_runner_doctest_without_package_returns_98(self):
         runner = Path(__file__).with_name("ci-read-audit-run")

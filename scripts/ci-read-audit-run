@@ -36,5 +36,8 @@ fi
 trace_set=%file,%process,getdents,getdents64,fstat,close,close_range,dup2,dup3,io_uring_setup
 trace="$KEN_READ_AUDIT_DIR/$name.$$"
 printf '# ken-read-trace: %s\n' "$trace_set" > "$trace"
-exec strace -f --seccomp-bpf --quiet=attach -e signal=all -y -e trace="$trace_set" \
+# The path behind each descriptor, and the process behind a pidfd if this strace can say it.
+fds=--decode-fds=path,pidfd
+strace "$fds" -V >/dev/null 2>&1 || fds=-y
+exec strace -f --seccomp-bpf --quiet=attach -e signal=all "$fds" -e trace="$trace_set" \
   -A -o "$trace" -- "$@"

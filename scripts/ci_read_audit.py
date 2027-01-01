@@ -94,7 +94,10 @@ RESUME = re.compile(r"(\d+)\s+<\.\.\. (\w+) resumed>(.*)$")
 DETACHED = re.compile(r"(\d+)\s+(\w+)\((.*)\s*<detached \.\.\.>$")
 NONRETURN = {"?", "? <unavailable>"}
 OPAQUE_CALL = re.compile(r"(\d+)\s+\?\?\?\(\)\s+=\s+(\?|\? <unavailable>)$")
-KILL_ARGS = re.compile(r"(\d+), SIGKILL$")
+# What each call says that sends SIGKILL to one process. A pidfd names its process
+# only if strace could look it up, which it does for each call anew.
+KILL_ARGS = {"kill": re.compile(r"(\d+), SIGKILL$"),
+             "pidfd_send_signal": re.compile(r"\d+<pid:(\d+)>, SIGKILL, NULL, 0$")}
 OPAQUE_START = re.compile(r"(\d+)\s+\?\?\?\(\s*<unfinished \.\.\.>$")
 OPAQUE_END = re.compile(r"(\d+)\s+<\.\.\. \?\?\? resumed>\)\s+= \?$")
 EXITED = re.compile(r"(\d+)\s+\+\+\+ exited with \d+ \+\+\+$")
@@ -232,7 +235,7 @@ def unfinished_reads(syscall, prefix, cwd, *, include_dirfd=False, null_statx=No
 
 
 def descriptor_path(descriptor):
-    # -y marks an unlinked file: after the brackets on an fd argument, inside
+    # strace marks an unlinked file: after the brackets on an fd argument, inside
     # them on AT_FDCWD (the kernel's " (deleted)" readlink suffix).
     match = re.fullmatch(r"(?:AT_FDCWD|\d+)<(/.*?)(?: \(deleted\))?>(?:\(deleted\))?", descriptor)
     return match[1] if match else None
@@ -418,7 +421,7 @@ def trace_records(lines, *, require_closed=True):
                 in_exec = frozenset(other for other, entry in pending.items() if entry[1] in EXECS)
                 # Likewise each SIGKILL still being sent, by its sender.
                 in_kill = frozenset((other, sent[1]) for other, entry in pending.items()
-                                    if entry[1] == "kill" and (sent := KILL_ARGS.fullmatch(entry[2])))
+                                    if entry[1] in KILL_ARGS and (sent := KILL_ARGS[entry[1]].fullmatch(entry[2])))
                 queued[index] = (pid, "???", (in_exec, in_kill), None, line)
             else:
                 if killed[1] in opaque:
@@ -631,7 +634,7 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None,
                     # it may have run. A kill that returns later proves nothing.
                     entry[-2].clear()
                 continue
-            if syscall == "kill" and result in {"0", "?"}:
+            if syscall in KILL_ARGS and result in {"0", "?"}:
                 for _, entry_group, since, *_, senders, sent in undischarged.values():
                     # A sender that kills its own process gets no result. It
                     # died inside the call, and SIGKILL ends a process as a
@@ -743,7 +746,7 @@ def opaque_context(lines, error):
     They are those of its thread group, and those by which another thread
     created, signalled or waited for a member.
     """
-    names = CREATION | {"kill", "tkill", "tgkill", "wait4", "waitid"}
+    names = CREATION | KILL_ARGS.keys() | {"tkill", "tgkill", "wait4", "waitid"}
     before = collections.deque(maxlen=CONTEXT_BEFORE)
     after, last, omitted = [], collections.deque(maxlen=CONTEXT_LAST), 0
     following = set()  # threads whose unfinished call names a member

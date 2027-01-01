@@ -1,0 +1,915 @@
+//! Folds that read a child's result inside another match with recursive results of its own.
+//! Native code reads a recursive result only in the arm that gets it. So such a fold becomes
+//! a function that calls itself, and each read is a call where it stands:
+//!
+//! ```text
+//! match t { Node c d ↦ match c { Some p ↦ match d {
+//!   None ↦ result p; Some q ↦ add (result p) (result q) } .. } .. }
+//! ```
+//! becomes `f t`, where
+//! ```text
+//! f = λt. match t { Node c d ↦ match c { Some p ↦ match d {
+//!   None ↦ f p; Some q ↦ add (f p) (f q) } .. } .. }
+//! ```
+//!
+//! What the fold reads from around it is passed on as arguments. The kernel checks `f`, and
+//! that it ends. A run computes a child's result where it reads it, as `42 §3.3` asks, and
+//! not at all if it does not.
+
+use super::defined_functions::{binds_functions, define_functions, free_variables};
+use super::defined_functions::{Definition, NoDefinitions};
+use super::*;
+
+/// A body, ready to be compiled, and the functions made from it.
+pub(crate) struct Finished {
+    pub(crate) body: Term,
+    /// Those that do not call themselves, except through the function whose body it was.
+    pub(crate) functions: Vec<Definition>,
+    /// Those that do. The functions of a group call each other.
+    pub(crate) groups: Vec<Vec<Definition>>,
+}
+
+impl Finished {
+    pub(crate) fn as_it_is(body: Term) -> Self {
+        Self {
+            body,
+            functions: Vec::new(),
+            groups: Vec::new(),
+        }
+    }
+}
+
+/// The normal form `body` with a call of a function for each fold that reads a child's
+/// result inside another match with results of its own, if `with_folds` is set, and for
+/// each function that it binds. `host` is the family of actions: a fold that performs stays.
+///
+/// The second answer is whether there was such a fold. After an error `env` holds nothing
+/// that was made here.
+pub(crate) fn with_definitions(
+    env: &mut Cow<'_, GlobalEnv>,
+    host: GlobalId,
+    body: Term,
+    with_folds: bool,
+) -> (Result<Finished, NoDefinitions>, bool) {
+    let has_folds = with_folds && has_enclosed_results(env, host, &body);
+    if !has_folds && !binds_functions(&body) {
+        return (Ok(Finished::as_it_is(body)), false);
+    }
+    let env = env.to_mut();
+    let before = ken_kernel::env_mark(env);
+    let finished = defined(env, host, body, has_folds).or_else(|error| {
+        ken_kernel::rollback_to_mark(env, before)?;
+        Err(error)
+    });
+    (finished, has_folds)
+}
+
+fn defined(
+    env: &mut GlobalEnv,
+    host: GlobalId,
+    body: Term,
+    has_folds: bool,
+) -> Result<Finished, NoDefinitions> {
+    let (body, mut groups) = match has_folds {
+        true => define_folds(env, host, &body)?,
+        false => (body, Vec::new()),
+    };
+    let mut functions = Vec::new();
+    let mut without_functions = |body: &Term| {
+        let (body, made) = define_functions(env, body)?;
+        functions.extend(made);
+        Ok::<_, NoDefinitions>(body)
+    };
+    let body = without_functions(&body)?;
+    for function in groups.iter_mut().flatten() {
+        function.body = without_functions(&function.body)?;
+    }
+    Ok(Finished {
+        body,
+        functions,
+        groups,
+    })
+}
+
+/// What stands for a variable of the fold in the function made from it.
+#[derive(Clone, Copy)]
+enum Place {
+    /// The variable of this level.
+    Is(usize),
+    /// The result of the child that this level holds: a call.
+    Result(usize),
+    /// The results for the container that this level holds. A match on them becomes one on
+    /// the container.
+    Evidence(usize),
+    /// Nothing. A fold that reads such a variable stays.
+    Lost,
+}
+
+/// Whether a run of a fold in `t`, a normal form, reads a child's result inside another
+/// match with results of its own. One that performs, with an answer of the family `host`,
+/// does not count.
+fn has_enclosed_results(env: &GlobalEnv, host: GlobalId, t: &Term) -> bool {
+    fn walk(env: &GlobalEnv, host: GlobalId, t: &Term, depth: usize) -> bool {
+        needs_function(env, host, t, depth)
+            || match t {
+                Term::Lam(_, x) => walk(env, host, x, depth + 1),
+                Term::Let { val, body, .. } => {
+                    walk(env, host, val, depth) || walk(env, host, body, depth + 1)
+                }
+                Term::Pi(..) | Term::Sigma(..) => false,
+                Term::Elim { methods, scrut, .. } => {
+                    walk(env, host, scrut, depth)
+                        || methods.iter().any(|m| walk(env, host, m, depth))
+                }
+                // No other form binds a variable.
+                t => t.children().into_iter().any(|x| walk(env, host, x, depth)),
+            }
+    }
+    walk(env, host, t, 0)
+}
+
+/// Whether `t`, under `depth` binders, is a fold that has to become a function.
+fn needs_function(env: &GlobalEnv, host: GlobalId, t: &Term, depth: usize) -> bool {
+    let Term::Elim {
+        fam,
+        motive,
+        methods,
+        ..
+    } = t
+    else {
+        return false;
+    };
+    can_be_function(env, host, *fam, motive)
+        && uses_induction(env, *fam, methods)
+        && reads_enclosed(env, *fam, methods, depth)
+}
+
+/// Whether a fold over `fam` with this `motive` can become a function: it answers data.
+fn can_be_function(env: &GlobalEnv, host: GlobalId, fam: GlobalId, motive: &Term) -> bool {
+    let answer = motive_result(motive);
+    let performs = matches!(application_head(answer), Term::IndFormer { id, .. } if *id == host);
+    let is_data = !performs && !matches!(answer, Term::Pi(..));
+    is_data && fam != host && env.all_support_origin(fam).is_none()
+}
+
+/// Whether an arm of a match on `fam` reads one of its results, or a part of one, inside
+/// another match with results of its own.
+fn reads_enclosed(env: &GlobalEnv, fam: GlobalId, methods: &[Term], depth: usize) -> bool {
+    results_of_arms(env, fam)
+        .into_iter()
+        .zip(methods)
+        .any(|(arm, method)| {
+            let Some((_, body)) = opened(method, arm.binders) else {
+                return false;
+            };
+            let inside = depth + arm.binders;
+            let levels: Levels = arm
+                .results
+                .iter()
+                .map(|(result, _)| depth + result)
+                .collect();
+            levels.iter().any(|level| {
+                read_beside_own_results(env, body, inside - 1 - level, inside, &Levels::new())
+            }) || parts_read_enclosed(env, body, inside, &levels)
+        })
+}
+
+/// [`reads_enclosed`] for each match in `t` on one of the `results`.
+fn parts_read_enclosed(env: &GlobalEnv, t: &Term, depth: usize, results: &Levels) -> bool {
+    match t {
+        Term::Lam(_, x) => parts_read_enclosed(env, x, depth + 1, results),
+        Term::Let { val, body, .. } => {
+            parts_read_enclosed(env, val, depth, results)
+                || parts_read_enclosed(env, body, depth + 1, results)
+        }
+        Term::Pi(..) | Term::Sigma(..) => false,
+        Term::Elim {
+            fam,
+            methods,
+            scrut,
+            ..
+        } => {
+            (is_among(scrut, depth, results) && reads_enclosed(env, *fam, methods, depth))
+                || parts_read_enclosed(env, scrut, depth, results)
+                || methods
+                    .iter()
+                    .any(|m| parts_read_enclosed(env, m, depth, results))
+        }
+        t => t
+            .children()
+            .into_iter()
+            .any(|x| parts_read_enclosed(env, x, depth, results)),
+    }
+}
+
+/// `body` with a call of a function that calls itself for each fold that
+/// [`has_enclosed_results`] finds. The kernel checks every function when `env` takes it.
+fn define_folds(
+    env: &mut GlobalEnv,
+    host: GlobalId,
+    body: &Term,
+) -> Result<(Term, Vec<Vec<Definition>>), NoDefinitions> {
+    let mut folds = Folds {
+        env,
+        host,
+        open: Vec::new(),
+        started: 0,
+        is_inside: false,
+        around: Around::default(),
+        made: Vec::new(),
+    };
+    let body = folds.walk(&mut Vec::new(), body)?;
+    Ok((body, folds.made))
+}
+
+/// A function that is not yet defined. Its number stands for it.
+struct Open {
+    itself: GlobalId,
+    ty: Term,
+    body: Term,
+}
+
+/// The recursive results that the folds around a term have for it.
+#[derive(Default)]
+struct Around {
+    /// Their levels.
+    results: Levels,
+    /// Whether an arm around the term does not bind them in place, so that any variable
+    /// may be one.
+    has_unknown: bool,
+}
+
+struct Folds<'a> {
+    env: &'a mut GlobalEnv,
+    host: GlobalId,
+    /// The functions of the group that is being made.
+    open: Vec<Open>,
+    /// How many functions of the group are begun.
+    started: u32,
+    /// Whether the walk is in the body of a function of the group.
+    is_inside: bool,
+    /// What the folds around the walk have, in the body that it is in.
+    around: Around,
+    /// The finished groups. In each the function of the outermost fold stands last.
+    made: Vec<Vec<Definition>>,
+}
+
+/// What stands for function number `at` of a group until the kernel gives it a name.
+fn placeholder(at: u32) -> GlobalId {
+    GlobalId(u32::MAX - at)
+}
+
+impl Folds<'_> {
+    fn walk(&mut self, scope: &mut Vec<Term>, t: &Term) -> Result<Term, NoDefinitions> {
+        if needs_function(self.env, self.host, t, scope.len()) || self.is_inner(t) {
+            return self.define(scope, t);
+        }
+        Ok(match t {
+            Term::Lam(domain, body) => {
+                Term::lam((**domain).clone(), self.under(scope, domain, body)?)
+            }
+            Term::Let { ty, val, body } => Term::Let {
+                ty: ty.clone(),
+                val: Box::new(self.walk(scope, val)?),
+                body: Box::new(self.under(scope, ty, body)?),
+            },
+            Term::Pi(..) | Term::Sigma(..) => t.clone(),
+            Term::Elim {
+                fam,
+                level_args,
+                params,
+                motive,
+                methods,
+                indices,
+                scrut,
+            } => Term::Elim {
+                fam: *fam,
+                level_args: level_args.clone(),
+                params: params.clone(),
+                motive: motive.clone(),
+                methods: self.arms(scope, *fam, methods)?,
+                indices: indices.clone(),
+                scrut: Box::new(self.walk(scope, scrut)?),
+            },
+            // No other form binds a variable.
+            t => {
+                let mut error = None;
+                let walked = map_children(t, &mut |x| match self.walk(scope, x) {
+                    Ok(x) => x,
+                    Err(e) => {
+                        error = Some(e);
+                        x.clone()
+                    }
+                });
+                match error {
+                    Some(error) => return Err(error),
+                    None => walked,
+                }
+            }
+        })
+    }
+
+    /// The arms of a match on `fam`, each walked with its recursive results marked.
+    fn arms(
+        &mut self,
+        scope: &mut Vec<Term>,
+        fam: GlobalId,
+        methods: &[Term],
+    ) -> Result<Vec<Term>, NoDefinitions> {
+        let arms = results_of_arms(self.env, fam);
+        if arms.len() != methods.len() {
+            return Err(NoDefinitions::FoldStays);
+        }
+        let mut walked = Vec::with_capacity(methods.len());
+        for (method, arm) in methods.iter().zip(arms) {
+            let around = Around {
+                results: arm
+                    .results
+                    .iter()
+                    .map(|(result, _)| scope.len() + result)
+                    .chain(self.around.results.iter().copied())
+                    .collect(),
+                has_unknown: self.around.has_unknown
+                    || (!arm.results.is_empty() && leading_lambdas(method) < arm.binders),
+            };
+            let before = std::mem::replace(&mut self.around, around);
+            let method = self.walk(scope, method);
+            self.around = before;
+            walked.push(method?);
+        }
+        Ok(walked)
+    }
+
+    fn under(
+        &mut self,
+        scope: &mut Vec<Term>,
+        domain: &Term,
+        body: &Term,
+    ) -> Result<Term, NoDefinitions> {
+        scope.push(domain.clone());
+        let body = self.walk(scope, body);
+        scope.pop();
+        body
+    }
+
+    /// Whether `t` is a fold in the body of a function of the group. Native code can go on
+    /// after a call of such a function in one fold at most, and not in one over what the
+    /// call answers. So each of them is a function too, and none is left in the bodies.
+    fn is_inner(&self, t: &Term) -> bool {
+        let Term::Elim {
+            fam,
+            motive,
+            methods,
+            ..
+        } = t
+        else {
+            return false;
+        };
+        self.is_inside
+            && can_be_function(self.env, self.host, *fam, motive)
+            && uses_induction(self.env, *fam, methods)
+    }
+
+    /// Makes a function of the fold `t` of `scope` and answers its call.
+    fn define(&mut self, scope: &mut Vec<Term>, t: &Term) -> Result<Term, NoDefinitions> {
+        let Term::Elim {
+            fam,
+            scrut,
+            params,
+            motive,
+            methods,
+            ..
+        } = t
+        else {
+            unreachable!("only a fold becomes a function");
+        };
+        let depth = scope.len();
+        let scrut = self.walk(scope, scrut)?;
+        // What the function reads, and what the types of that read, by level.
+        let mut read = BTreeSet::new();
+        let mut open = Vec::new();
+        let add = |t: &Term, depth: usize, open: &mut Vec<usize>| {
+            let mut found = BTreeSet::new();
+            free_variables(t, 0, &mut found);
+            open.extend(found.into_iter().map(|i| depth - 1 - i));
+        };
+        for part in params.iter().chain(methods).chain([&**motive]) {
+            add(part, depth, &mut open);
+        }
+        while let Some(level) = open.pop() {
+            if read.insert(level) {
+                add(&scope[level], level, &mut open);
+            }
+        }
+        // As an argument a recursive result is computed at the call, whether the function
+        // reads it or not.
+        if self.around.has_unknown || !read.is_disjoint(&self.around.results) {
+            return Err(NoDefinitions::FoldStays);
+        }
+        let itself = placeholder(self.started);
+        self.started += 1;
+        let mut making = Making {
+            env: self.env,
+            itself,
+            fold: *fam,
+            captures: read.len(),
+            scope: Vec::new(),
+            places: Vec::new(),
+        };
+        for (level, ty) in scope.iter().enumerate() {
+            if read.contains(&level) {
+                let ty = making.convert(ty).ok_or(NoDefinitions::FoldStays)?;
+                making.bind(ty, Place::Is(making.scope.len()));
+            } else {
+                making.places.push(Place::Lost);
+            }
+        }
+        let (ty, value) = making.function(t).ok_or(NoDefinitions::FoldStays)?;
+        let domains = making.scope;
+        let ty = domains
+            .iter()
+            .rev()
+            .fold(ty, |ty, domain| Term::pi(domain.clone(), ty));
+        let value = under_lambdas(domains, value);
+        let was_inside = std::mem::replace(&mut self.is_inside, true);
+        let around = std::mem::take(&mut self.around);
+        let body = self.walk(&mut Vec::new(), &value);
+        self.around = around;
+        self.is_inside = was_inside;
+        self.open.push(Open {
+            itself,
+            ty,
+            body: body?,
+        });
+        let head = match was_inside {
+            true => itself,
+            false => self.close()?,
+        };
+        let given = read.into_iter().map(|level| Term::var(depth - 1 - level));
+        let call = given.fold(Term::const_(head, Vec::new()), Term::app);
+        Ok(Term::app(call, scrut))
+    }
+
+    /// Defines the functions of the group and answers the name of the first one begun.
+    fn close(&mut self) -> Result<GlobalId, NoDefinitions> {
+        let open = std::mem::take(&mut self.open);
+        self.started = 0;
+        let specs = open.iter().map(|function| {
+            (
+                "a fold of the native build".to_string(),
+                Vec::new(),
+                function.ty.clone(),
+            )
+        });
+        let staged = ken_kernel::stage_placeholders(self.env, specs.collect())?;
+        let names: BTreeMap<_, _> = open
+            .iter()
+            .map(|f| f.itself)
+            .zip(staged.ids().iter().copied())
+            .collect();
+        let bodies: Vec<_> = open.iter().map(|f| renamed(&f.body, &names)).collect();
+        let hinted: Result<Vec<_>, _> = bodies
+            .iter()
+            .map(|body| reascribe_motives(self.env, &mut Context::new(), body))
+            .collect();
+        ken_kernel::admit_pending(self.env, staged, hinted?).map_err(|(error, _)| error)?;
+        let group = open.into_iter().zip(bodies).map(|(f, body)| Definition {
+            id: names[&f.itself],
+            ty: f.ty,
+            body,
+        });
+        self.made.push(group.collect());
+        Ok(names[&placeholder(0)])
+    }
+}
+
+/// `t` with the constants of `names` under their new ones.
+fn renamed(t: &Term, names: &BTreeMap<GlobalId, GlobalId>) -> Term {
+    match t {
+        Term::Const { id, .. } if names.contains_key(id) => Term::const_(names[id], Vec::new()),
+        t => map_children(t, &mut |x| renamed(x, names)),
+    }
+}
+
+/// The making of a function from a fold.
+struct Making<'a> {
+    env: &'a GlobalEnv,
+    /// What stands for the function.
+    itself: GlobalId,
+    /// The family that the fold recurs over.
+    fold: GlobalId,
+    /// How many of the function's variables are what the fold reads from around it. The
+    /// next one is the value that it takes apart.
+    captures: usize,
+    /// The types of the function's variables in scope, each in the scope of those before.
+    scope: Vec<Term>,
+    /// What stands for each variable of the fold in scope, by level.
+    places: Vec<Place>,
+}
+
+impl Making<'_> {
+    /// Binds a variable of the function, and one of the fold that `place` stands for.
+    fn bind(&mut self, ty: Term, place: Place) {
+        self.scope.push(ty);
+        self.places.push(place);
+    }
+
+    fn var(&self, level: usize) -> Term {
+        Term::var(self.scope.len() - 1 - level)
+    }
+
+    fn call(&self, child: usize) -> Term {
+        let head = Term::const_(self.itself, Vec::new());
+        let given = (0..self.captures).map(|level| self.var(level));
+        Term::app(given.fold(head, Term::app), self.var(child))
+    }
+
+    /// The type of a variable, in the scope of now, reduced to its head.
+    fn type_of(&self, level: usize) -> Term {
+        let ty = weaken(&self.scope[level], (self.scope.len() - level) as i64);
+        whnf(
+            self.env,
+            &Context::from_types(self.scope.iter().cloned()),
+            &ty,
+        )
+    }
+
+    fn convert(&mut self, t: &Term) -> Option<Term> {
+        Some(match t {
+            Term::Var(i) => match self.places[self.places.len() - 1 - i] {
+                Place::Is(level) => self.var(level),
+                Place::Result(child) => self.call(child),
+                Place::Evidence(_) | Place::Lost => return None,
+            },
+            Term::Lam(a, b) => Term::lam(self.convert(a)?, self.under(a, b)?),
+            Term::Pi(a, b) => Term::pi(self.convert(a)?, self.under(a, b)?),
+            Term::Sigma(a, b) => Term::sigma(self.convert(a)?, self.under(a, b)?),
+            Term::Let { ty, val, body } => Term::Let {
+                ty: Box::new(self.convert(ty)?),
+                val: Box::new(self.convert(val)?),
+                body: Box::new(self.under(ty, body)?),
+            },
+            Term::Elim {
+                fam,
+                motive,
+                methods,
+                scrut,
+                ..
+            } if self.env.all_support_origin(*fam).is_some() => match self.evidence(scrut) {
+                Some(container) => self.on_container(*fam, motive, methods, container)?,
+                None => self.parts(t)?,
+            },
+            t => self.parts(t)?,
+        })
+    }
+
+    fn under(&mut self, domain: &Term, body: &Term) -> Option<Term> {
+        let domain = self.convert(domain)?;
+        self.bind(domain, Place::Is(self.scope.len()));
+        let body = self.convert(body);
+        self.scope.pop();
+        self.places.pop();
+        body
+    }
+
+    /// `t`, which binds nothing itself, with its parts converted.
+    fn parts(&mut self, t: &Term) -> Option<Term> {
+        let mut is_whole = true;
+        let converted = map_children(t, &mut |x| {
+            let part = if is_whole { self.convert(x) } else { None };
+            is_whole &= part.is_some();
+            part.unwrap_or_else(|| x.clone())
+        });
+        is_whole.then_some(converted)
+    }
+
+    /// The container whose results `scrut` is.
+    fn evidence(&self, scrut: &Term) -> Option<usize> {
+        match scrut {
+            Term::Ascript(x, _) => self.evidence(x),
+            Term::Var(i) => match self.places[self.places.len() - 1 - i] {
+                Place::Evidence(container) => Some(container),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// What stands for the result that comes from the field `child`, in a binder of the
+    /// type `result`.
+    fn place_of_result(&self, child: usize, result: &Term) -> Place {
+        let is = |t: &Term, of: &dyn Fn(GlobalId) -> bool| matches!(application_head(t), Term::IndFormer { id, .. } if of(*id));
+        if is(&self.type_of(child), &|id| id == self.fold) {
+            Place::Result(child)
+        } else if is(result, &|id| self.env.all_support_origin(id).is_some()) {
+            Place::Evidence(child)
+        } else {
+            Place::Lost
+        }
+    }
+
+    /// The type and the value of the function for the fold `t`, behind what it reads from
+    /// around it.
+    fn function(&mut self, t: &Term) -> Option<(Term, Term)> {
+        let Term::Elim {
+            fam,
+            level_args,
+            params,
+            motive,
+            methods,
+            indices,
+            ..
+        } = t
+        else {
+            return None;
+        };
+        let fam = *fam;
+        let ind = self.env.inductive(fam)?;
+        if !indices.is_empty() || methods.len() != ind.constructors.len() {
+            return None;
+        }
+        let depth = self.scope.len();
+        let here: Option<Vec<_>> = params.iter().map(|p| self.convert(p)).collect();
+        let taken = here?
+            .into_iter()
+            .fold(Term::indformer(fam, level_args.clone()), Term::app);
+        let motive_here = self.convert(motive)?;
+        let ty = Term::pi(
+            taken.clone(),
+            applied(&weaken(&motive_here, 1), Term::var(0)),
+        );
+        // The function's own argument is no variable of the fold.
+        self.bind(taken.clone(), Place::Lost);
+        let (scrut_scope, places) = (self.scope.len(), self.places.len());
+        // The parts of the fold are read as if it stood below that argument.
+        let params: Option<Vec<_>> = params.iter().map(|p| self.convert(&weaken(p, 1))).collect();
+        let motive = self.convert(&weaken(motive, 1))?;
+        let mut arms = Vec::new();
+        for (method, c) in methods.iter().zip(&ind.constructors) {
+            let shapes = recursive_shapes(self.env, c, fam, ind.params.len()).ok()?;
+            let method = weaken(method, 1);
+            let (binders, body) = opened(&method, c.args.len() + shapes.len())?;
+            let mut domains = Vec::new();
+            for (binder, domain) in binders.iter().enumerate() {
+                let place = match binder.checked_sub(c.args.len()) {
+                    None => Place::Is(self.scope.len()),
+                    Some(at) => {
+                        let child = scrut_scope + shapes[at].position;
+                        self.place_of_result(child, domain)
+                    }
+                };
+                let domain = self.convert(domain)?;
+                domains.push(domain.clone());
+                self.bind(domain, place);
+            }
+            let arm = self.convert(body);
+            self.scope.truncate(scrut_scope);
+            self.places.truncate(places);
+            arms.push(under_lambdas(domains, arm?));
+        }
+        self.scope.truncate(depth);
+        self.places.truncate(places - 1);
+        let value = Term::Elim {
+            fam,
+            level_args: level_args.clone(),
+            params: params?,
+            motive: Box::new(motive),
+            methods: arms,
+            indices: Vec::new(),
+            scrut: Box::new(Term::var(0)),
+        };
+        Some((ty, Term::lam(taken, value)))
+    }
+
+    /// The match with `methods` on the results for a `container`, as a match on that.
+    fn on_container(
+        &mut self,
+        support: GlobalId,
+        motive: &Term,
+        methods: &[Term],
+        container: usize,
+    ) -> Option<Term> {
+        let (fam, ..) = self.env.all_support_origin(support)?;
+        let (ind, evidence) = (self.env.inductive(fam)?, self.env.inductive(support)?);
+        let (head, params) = peel_app(&self.type_of(container));
+        let Term::IndFormer { id, level_args } = head else {
+            return None;
+        };
+        if id != fam || params.len() != ind.params.len() || methods.len() != ind.constructors.len()
+        {
+            return None;
+        }
+        // The motive takes the container and its results. It cannot name those.
+        let (binders, answer) = opened(motive, 2)?;
+        let taken = self.convert(&binders[0])?;
+        self.bind(taken.clone(), Place::Is(self.scope.len()));
+        self.places.push(Place::Lost);
+        let answer = self.convert(answer);
+        self.places.pop();
+        self.places.pop();
+        self.scope.pop();
+        let motive = Term::lam(taken, answer?);
+        let mut arms = Vec::new();
+        for (ordinal, method) in methods.iter().enumerate() {
+            let (c, with) = (&ind.constructors[ordinal], &evidence.constructors[ordinal]);
+            let from = all_support_evidence_positions(self.env, support, ordinal).ok()?;
+            let own = recursive_shapes(self.env, c, fam, ind.params.len()).ok()?;
+            let given = recursive_shapes(self.env, with, support, evidence.params.len()).ok()?;
+            let fields = c.args.len();
+            let (depth, places) = (self.scope.len(), self.places.len());
+            // The container's fields, the results they hold, and what the match itself
+            // answers for the containers among them.
+            let (binders, body) = opened(method, fields + from.len() + given.len())?;
+            let mut domains = Vec::new();
+            for domain in &binders[..fields] {
+                let domain = self.convert(domain)?;
+                domains.push(domain.clone());
+                self.bind(domain, Place::Is(self.scope.len()));
+            }
+            for (field, result) in from.iter().zip(&binders[fields..]) {
+                let place = self.place_of_result(depth + field, result);
+                self.places.push(place);
+            }
+            for shape in &own {
+                let field = self.var(depth + shape.position);
+                let up = (self.scope.len() - depth) as i64;
+                let domain = applied(&weaken(&motive, up), field);
+                domains.push(domain.clone());
+                self.scope.push(domain);
+            }
+            for shape in &given {
+                let field = *from.get(shape.position.checked_sub(fields)?)?;
+                let at = own.iter().position(|own| own.position == field)?;
+                self.places.push(Place::Is(depth + fields + at));
+            }
+            let arm = self.convert(body);
+            self.scope.truncate(depth);
+            self.places.truncate(places);
+            arms.push(under_lambdas(domains, arm?));
+        }
+        Some(Term::Elim {
+            fam,
+            level_args,
+            params,
+            motive: Box::new(motive),
+            methods: arms,
+            indices: Vec::new(),
+            scrut: Box::new(self.var(container)),
+        })
+    }
+}
+
+/// `motive` applied to `value`, without the redex.
+fn applied(motive: &Term, value: Term) -> Term {
+    match motive {
+        Term::Ascript(motive, _) => applied(motive, value),
+        Term::Lam(_, body) => subst0(body, &value),
+        motive => Term::app(motive.clone(), value),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ElabEnv;
+
+    const TREES: &str = "\
+data T = Leaf Int | Node (List T) (List T)
+const tree : T = Node (Cons T (Leaf 5) (Cons T (Leaf 1) (Nil T)))
+  (Cons T (Node (Cons T (Leaf 7) (Nil T)) (Nil T)) (Cons T (Leaf 2) (Nil T)))
+";
+
+    /// `TREES` and `source`, and the normal form of its function `name`.
+    fn normal_form(source: &str, name: &str) -> (ElabEnv, Term) {
+        let mut elaborated = ElabEnv::new().expect("checked prelude");
+        elaborated
+            .elaborate_file(&format!("{TREES}{source}"))
+            .unwrap_or_else(|error| panic!("{error:?}: {source}"));
+        let env = &elaborated.env;
+        let id = elaborated.globals[name];
+        let (_, body) = env.transparent_body(id).expect("a body");
+        let folds = BTreeSet::new();
+        // As in a native build, no function that calls itself is unfolded.
+        let recursive: Vec<_> = recursive_transparent_ids(env).into_iter().collect();
+        let barrier = env.with_recursion_barriers(&recursive).expect("barriers");
+        let mut work = KeptWork::of(
+            env,
+            &barrier,
+            &[(id, &body)],
+            &folds,
+            elaborated.prelude_env.itree_id,
+            KeptFunctions::default(),
+            ChoiceFamilies::of(&elaborated.prelude_env),
+        );
+        work.enter_definition(id);
+        let mut memo = ClassifyMemo::new();
+        let body = &body;
+        let mut ctx = Context::new();
+        let normal =
+            normalize_runtime_body(&barrier, env, &mut ctx, body, &folds, &work, &mut memo);
+        (elaborated, normal)
+    }
+
+    fn finished(elaborated: &ElabEnv, body: Term) -> (GlobalEnv, Result<Finished, NoDefinitions>) {
+        let mut env = Cow::Owned(elaborated.env.clone());
+        let host = elaborated.prelude_env.itree_id;
+        let (finished, has_folds) = with_definitions(&mut env, host, body, true);
+        assert!(has_folds);
+        (env.into_owned(), finished)
+    }
+
+    /// SOURCE: `spec/40-runtime/42-evaluation.md` §3.3. Promise class: durable invariant.
+    /// MEASURED: by the kernel, what the fold answers for one tree before and after, and how
+    /// many functions it became. CLAIMED: the functions compute what the fold does, and no
+    /// fold is left in them. THE GAP: one tree, without a fault.
+    #[test]
+    fn a_fold_and_the_functions_made_of_it_answer_the_same() {
+        let sum = |arm: &str| {
+            format!(
+                "fn sum (t : T) : Int = match t {{ Leaf k ↦ k; Node c d ↦ match c {{ Nil ↦ 1;
+  Cons p more ↦ match d {{ Nil ↦ recursive result for p; Cons q rest ↦ {arm} }} }} }}"
+            )
+        };
+        let (p, q) = ("(recursive result for p)", "(recursive result for q)");
+        for (arm, functions) in [
+            (format!("add_int (mul_int 10 {p}) {q}"), 1),
+            (
+                format!("add_int (mul_int 10 {p}) (add_int {q} (recursive result for rest))"),
+                2,
+            ),
+        ] {
+            let (elaborated, normal) = normal_form(&sum(&arm), "sum");
+            let (env, finished) = finished(&elaborated, normal.clone());
+            let finished = finished.expect("functions");
+            let tree = elaborated.env.transparent_body(elaborated.globals["tree"]);
+            let (_, tree) = tree.expect("a tree");
+            // The kernel reduces a match on evidence only with the type of its motive.
+            let [before, after] = [&normal, &finished.body].map(|body| {
+                let mut ctx = Context::new();
+                let body = reascribe_motives(&env, &mut ctx, body).expect("typed motives");
+                ken_kernel::normalize(&env, &ctx, &Term::app(body, tree.clone()))
+            });
+            assert!(matches!(before, Term::IntLit(_)), "{before:?}");
+            assert_eq!(before, after, "{arm}");
+            let made: Vec<_> = finished.groups.iter().map(Vec::len).collect();
+            assert_eq!(made, [functions], "{arm}");
+            fn has_fold(env: &GlobalEnv, t: &Term) -> bool {
+                matches!(t, Term::Elim { fam, methods, .. } if uses_induction(env, *fam, methods))
+                    || t.children().into_iter().any(|x| has_fold(env, x))
+            }
+            for function in finished.groups.iter().flatten() {
+                assert!(
+                    !has_fold(&env, &function.body),
+                    "{arm}: {:?}",
+                    function.body
+                );
+            }
+        }
+    }
+
+    /// SOURCE: `spec/40-runtime/42-evaluation.md` §3.3. Promise class: durable invariant.
+    /// MEASURED: a fold that reads the result of a fold around it, which is no function
+    /// itself because it answers one. CLAIMED: that result is not handed on as an argument,
+    /// where a run would compute it unread, and the environment is left as it was. THE GAP:
+    /// no source is known whose normal form has this, so the fold around is built by hand.
+    #[test]
+    fn a_fold_that_reads_the_result_of_one_around_it_stays() {
+        let (elaborated, sum) = normal_form(
+            "data N = Z | S N
+fn sum (g : Int → Int) (t : T) : Int = match t { Leaf k ↦ g k; Node c d ↦ match c {
+  Nil ↦ 1; Cons p _ ↦ match d { Nil ↦ recursive result for p;
+    Cons q _ ↦ add_int (recursive result for p) (recursive result for q) } } }",
+            "sum",
+        );
+        let family = |name: &str| Term::indformer(elaborated.globals[name], Vec::new());
+        let int = Term::const_(elaborated.globals["Int"], Vec::new());
+        let function = Term::pi(int.clone(), int.clone());
+        // λt n. match n { Z ↦ λs. s; S m ↦ λs. sum (result m) t }
+        let answer = |given: Term| {
+            let call = Term::app(Term::app(sum.clone(), given), Term::var(4));
+            let next = [family("N"), function.clone(), int.clone()];
+            let fold = Term::Elim {
+                fam: elaborated.globals["N"],
+                level_args: Vec::new(),
+                params: Vec::new(),
+                motive: Box::new(Term::lam(family("N"), function.clone())),
+                methods: vec![
+                    Term::lam(int.clone(), Term::var(0)),
+                    under_lambdas(next.to_vec(), beta_reduce(&call)),
+                ],
+                indices: Vec::new(),
+                scrut: Box::new(Term::var(0)),
+            };
+            under_lambdas(vec![family("T"), family("N")], fold)
+        };
+        let before = elaborated.env.declarations().len();
+        let (env, refused) = finished(&elaborated, answer(Term::var(1)));
+        let refused = refused.err().expect("no function");
+        assert!(matches!(refused, NoDefinitions::FoldStays), "{refused:?}");
+        assert_eq!(env.declarations().len(), before);
+
+        // With a function that is no such result it becomes one.
+        let (_, made) = finished(&elaborated, answer(Term::lam(int.clone(), Term::var(0))));
+        assert_eq!(made.expect("a function").groups.len(), 1);
+    }
+}

@@ -15,12 +15,14 @@ use ken_kernel::{
 };
 
 mod defined_functions;
+mod folds_as_functions;
 mod kept_choice;
 mod kept_functions;
 mod names_written_out;
 mod taken_apart;
-pub(crate) use defined_functions::{binds_functions, define_functions, NoDefinitions};
 use defined_functions::Defined;
+pub(crate) use defined_functions::NoDefinitions;
+pub(crate) use folds_as_functions::{with_definitions, Finished};
 pub(crate) use kept_choice::ChoiceFamilies;
 use kept_choice::{mentions_any, KeptChoice};
 pub(crate) use kept_functions::kept_functions;
@@ -1013,6 +1015,10 @@ pub(crate) struct KeptWork {
     defines: bool,
     /// The functions in scope that become one.
     defined: Defined,
+    /// Whether a recursive result that is read inside another match with results of its own
+    /// is bound in front of that, where it can fault. Otherwise such a read stays where it
+    /// is, and [`with_definitions`] makes a call of it.
+    binds_in_front: bool,
     /// How many times a body was reduced again because a function in front of it is used
     /// once at most.
     reduced_again: std::cell::Cell<usize>,
@@ -1075,6 +1081,12 @@ impl KeptWork {
     /// written at each use.
     pub(crate) fn set_defines(&mut self, defines: bool) {
         self.defines = defines;
+    }
+
+    /// Whether a recursive result that is read inside another match with results of its own
+    /// is bound in front of that.
+    pub(crate) fn set_binds_in_front(&mut self, binds: bool) {
+        self.binds_in_front = binds;
     }
 
     /// Prepare to normalize the body of `id`: its cycle is every definition
@@ -1898,7 +1910,7 @@ struct Kept {
     /// Kept for the arms of a stuck match. The match is given it later, so one
     /// use here becomes one in each arm that reads it.
     for_arms: bool,
-    /// A function that becomes a definition ([`define_functions`]). It is never written
+    /// A function that becomes a definition ([`define_functions`](defined_functions::define_functions)). It is never written
     /// back: nothing would reduce its call then.
     function: bool,
     /// Whether a call of that function can fault.
@@ -2196,7 +2208,8 @@ impl StrictHead<'_> {
             let index = binders - 1 - result;
             let ty = ctx.lookup(index).map(|ty| weaken(ty, index as i64 + 1));
             if let Some(ty) = ty.filter(|ty| self.is_single(ctx, ty, &args[*result])) {
-                let bound = bind_where_read(self, ctx, &body, index, &ty, &written_out);
+                let known = Known::new();
+                let bound = bind_where_read(self, ctx, &body, index, &ty, &written_out, &known);
                 body = bound.unwrap_or(body);
             }
         }
@@ -4399,7 +4412,7 @@ fn bind_parts_where_read(
     let Ok((first, second)) = pair_of_results(shape) else {
         let is_data = head.bindable(ctx, ty);
         return is_data
-            .then(|| bind_where_read(head, ctx, t, i, ty, &Levels::new()))
+            .then(|| bind_where_read(head, ctx, t, i, ty, &Levels::new(), &Known::new()))
             .flatten();
     };
     let Term::Sigma(first_ty, second_ty) = whnf(head.checked, ctx, ty) else {
@@ -4455,11 +4468,10 @@ fn bind_result(t: &Term, i: usize, ty: Term) -> Term {
 /// or its place, this has to be looked at again.
 ///
 /// Native code cannot read the result inside a match that reads recursive results of its
-/// own, so it is bound in front of that. A run that does not read it there sees its fault:
-/// `LANG-NATIVE-OUTER-RESULT-INSIDE-A-MATCH-WITH-ITS-OWN`. A match on `written_out`
-/// evidence is no such match, since it is reduced away. That holds for one container of a
-/// node. For a second one beside it the fault is seen, also in a tree that the source
-/// writes out.
+/// own. If the fold cannot be a function that calls itself ([`with_definitions`]), the
+/// result is bound in front of such a match. A run that does not read it there then sees
+/// its fault. A match on `written_out` evidence is no such match, since it is reduced away.
+/// `known` has the constructor of each variable that the way there matched on.
 fn bind_where_read(
     head: &StrictHead<'_>,
     ctx: &mut Scope,
@@ -4467,8 +4479,10 @@ fn bind_where_read(
     i: usize,
     ty: &Term,
     written_out: &Levels,
+    known: &Known,
 ) -> Option<Term> {
-    let is_enclosed = read_beside_own_results(head.env, t, i, ctx.len(), written_out);
+    let in_front = head.work.binds_in_front;
+    let is_enclosed = in_front && read_beside_own_results(head.env, t, i, ctx.len(), written_out);
     let is_repeated = runtime_uses(t, i) > 1 || reads_again(head, t, i);
     if !is_enclosed && !is_repeated {
         return None;
@@ -4480,7 +4494,7 @@ fn bind_where_read(
     match t {
         Term::Let { ty: of, val, body } if runtime_uses(val, i) == 0 => {
             ctx.bind(head.checked, of, val);
-            let bound = bind_where_read(head, ctx, body, i + 1, &weaken(ty, 1), written_out);
+            let bound = bind_where_read(head, ctx, body, i + 1, &weaken(ty, 1), written_out, known);
             ctx.truncate(depth);
             Some(Term::Let {
                 ty: of.clone(),
@@ -4498,12 +4512,17 @@ fn bind_where_read(
             scrut,
         } if runtime_uses(scrut, i) == 0
             && (is_among(scrut, depth, written_out)
-                || !reads_own_results(head.env, *fam, methods)) =>
+                || match in_front {
+                    true => !reads_own_results(head.env, *fam, methods),
+                    false => !uses_induction(head.env, *fam, methods),
+                }) =>
         {
-            let known = evidence_in_arms(head.env, *fam, scrut, depth, written_out);
+            let evidence = evidence_in_arms(head.env, *fam, scrut, depth, written_out);
             let binders = known_method_binders(head.env, *fam, methods)?;
             let mut any = false;
-            let mut arm = |((method, binders), known): ((&Term, usize), &Levels)| {
+            let mut arm = |(ordinal, ((method, binders), evidence)): (_, ((&Term, _), _))| {
+                let mut known = known.clone();
+                known.extend(matched_level(scrut, depth).map(|level| (level, ordinal)));
                 let mut domains = Vec::new();
                 let mut body = method;
                 while domains.len() < binders {
@@ -4517,15 +4536,15 @@ fn bind_where_read(
                 let bound = (domains.len() == binders)
                     .then(|| {
                         let ty = weaken(ty, binders as i64);
-                        bind_where_read(head, ctx, body, i + binders, &ty, known)
+                        bind_where_read(head, ctx, body, i + binders, &ty, evidence, &known)
                     })
                     .flatten();
                 ctx.truncate(depth);
                 any |= bound.is_some();
                 bound.map_or_else(|| method.clone(), |body| under_lambdas(domains, body))
             };
-            let arms = methods.iter().zip(binders).zip(&known);
-            let methods = arms.map(&mut arm).collect();
+            let arms = methods.iter().zip(binders).zip(&evidence);
+            let methods = arms.enumerate().map(&mut arm).collect();
             any.then(|| Term::Elim {
                 fam: *fam,
                 level_args: level_args.clone(),
@@ -4536,15 +4555,19 @@ fn bind_where_read(
                 scrut: scrut.clone(),
             })
         }
+        Term::Elim { scrut, .. } if !in_front && runtime_uses(scrut, i) == 0 => {
+            bind_before_first_turn(head, ctx, t, i, ty, known)
+        }
         Term::App(..) => {
             let (function, mut args) = peel_app(t);
             let erased = erased_arguments(head.env, &function, args.len());
-            let encloses =
-                |t: &Term| read_beside_own_results(head.env, t, i, depth, written_out);
+            let encloses = |t: &Term| {
+                in_front && read_beside_own_results(head.env, t, i, depth, written_out)
+            };
             let mut any = false;
             let mut is_left = encloses(&function);
             for (a, _) in args.iter_mut().zip(erased).filter(|(_, erased)| !erased) {
-                if let Some(bound) = bind_where_read(head, ctx, a, i, ty, written_out) {
+                if let Some(bound) = bind_where_read(head, ctx, a, i, ty, written_out, known) {
                     *a = bound;
                     any = true;
                 } else {
@@ -4561,6 +4584,95 @@ fn bind_where_read(
         }
         _ => None,
     }
+}
+
+/// The number of the constructor that each of some variables has, by level.
+type Known = BTreeMap<usize, usize>;
+
+/// The level of the variable that a match under `depth` binders is on.
+fn matched_level(scrut: &Term, depth: usize) -> Option<usize> {
+    match scrut {
+        Term::Var(i) => Some(depth - 1 - i),
+        _ => None,
+    }
+}
+
+/// The fold `t`, which can read variable `i` in each of its turns, with a `let` for it in
+/// front, for a value whose first turn always reads it. If that value's constructor is not
+/// `known`, a match on it stands around: an arm of that has the fold behind the `let`, the
+/// fold as it is, or the fold's own arm if no turn follows. So the fold stands at most once
+/// for each constructor, however many results it reads. `None` if no first turn always reads
+/// the variable.
+fn bind_before_first_turn(
+    head: &StrictHead<'_>,
+    ctx: &mut Scope,
+    t: &Term,
+    i: usize,
+    ty: &Term,
+    known: &Known,
+) -> Option<Term> {
+    let Term::Elim {
+        fam,
+        level_args,
+        params,
+        motive,
+        methods,
+        indices,
+        scrut,
+    } = t
+    else {
+        return None;
+    };
+    // The arms of the match around answer what the fold does, so that has to be one type.
+    let binders = indices.len() + 1;
+    let answers_one_type =
+        leading_lambdas(motive) == binders && !mentions_any(motive_result(motive), 0, binders);
+    let level = matched_level(scrut, ctx.len())?;
+    if !answers_one_type || is_function(head.checked, ctx, t) {
+        return None;
+    }
+    let mut any = false;
+    let arms = methods.iter().zip(method_binders(head.env, *fam)).enumerate();
+    let arms = arms.map(|(ordinal, (method, (fields, turns)))| {
+        let (domains, body) = opened(method, fields + turns)?;
+        let up = domains.len();
+        let arm = if always_reads(head.env, body, i + up, 0) {
+            any |= known.get(&level).is_none_or(|known| *known == ordinal);
+            bind_result(&weaken(t, up as i64), i + up, weaken(ty, up as i64))
+        } else if (0..turns).all(|turn| runtime_uses(body, turn) == 0) {
+            body.clone()
+        } else {
+            weaken(t, up as i64)
+        };
+        Some(under_lambdas(domains, arm))
+    });
+    let methods = arms.collect::<Option<_>>()?;
+    match any {
+        false => None,
+        true if known.contains_key(&level) => Some(bind_result(t, i, ty.clone())),
+        true => Some(Term::Elim {
+            fam: *fam,
+            level_args: level_args.clone(),
+            params: params.clone(),
+            motive: motive.clone(),
+            methods,
+            indices: indices.clone(),
+            scrut: scrut.clone(),
+        }),
+    }
+}
+
+/// The domains of the first `binders` `λ`s of `t`, and what stands under them.
+fn opened(mut t: &Term, binders: usize) -> Option<(Vec<Term>, &Term)> {
+    let mut domains = Vec::with_capacity(binders);
+    for _ in 0..binders {
+        let Term::Lam(domain, body) = t else {
+            return None;
+        };
+        domains.push((**domain).clone());
+        t = body;
+    }
+    Some((domains, t))
 }
 
 /// Whether a match reads a recursive result of its own: an induction hypothesis, or a
@@ -6440,7 +6552,7 @@ mod tests {
             &work,
             &mut ClassifyMemo::new(),
         );
-        assert!(binds_functions(&normalized), "{normalized:?}");
+        assert!(defined_functions::binds_functions(&normalized), "{normalized:?}");
         let found = dividends_in_order(&normalized, elaborated.globals["div_int"]);
         let expected = [6, 7].map(|n| Term::IntLit(n.into())).to_vec();
         assert_eq!(found, [expected], "{normalized:?}");
@@ -6742,6 +6854,30 @@ mod tests {
                 "{leaf}; {node}: {normalized:?}"
             );
         }
+    }
+
+    /// Conformance: `whole-pair-child-results-are-read-left-to-right`, for native code. Each
+    /// result has a `let`, and what a `let` binds is computed before what follows it.
+    #[test]
+    fn a_whole_pair_of_results_is_read_from_left_to_right() {
+        fn bound(t: &Term, found: &mut Vec<&'static str>) {
+            if let Term::Let { val, .. } = t {
+                found.extend(match &**val {
+                    Term::Proj1(_) => Some("first"),
+                    Term::Proj2(_) => Some("second"),
+                    _ => None,
+                });
+            }
+            t.children().into_iter().for_each(|x| bound(x, found));
+        }
+        let normalized = normalized_fold(
+            "fn fold (t : Rose) : Int = match t { Tip n ↦ div_int 7 n; Join k _ ↦ k; \
+             Fork b ↦ match b { MkBox p ↦ \
+             let q : (a : Int) × Int = recursive result for p in q.1 } }",
+        );
+        let mut found = Vec::new();
+        bound(&normalized, &mut found);
+        assert_eq!(found, ["first", "second"], "{normalized:?}");
     }
 
     /// Durable invariant (Architect evt_24bn7qxqh7aeb): a `match` whose methods

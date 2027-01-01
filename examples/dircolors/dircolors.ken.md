@@ -1047,12 +1047,7 @@ Measured against coreutils 9.7 with `LC_ALL=C`. All but the last have test rows:
   code come from the catalog too.
 - **The tool reads its own database.** So there is one way from a database to the
   colours, and what `-p` prints cannot say something else than the tool does.
-- **There is no native program.** `ken native-build` refuses the page after 21 s:
-
-  ```text
-  error[E0079]: ken native-build: unsupported checked-core expression lowering for
-  decl:native-program::main [host_computation_argument]: the call argument at
-  checked path [1, 1, 0, 1, 0, 1, 1, 1, 1, 18, 18, 18, 1, 1, 1, 1, 1, 0, 1, 1, 17,
-  11, 3] performs a HostIO computation when the call is made; native code cannot
-  defer it to where the callee uses it
-  ```
+- **The tool builds natively.** `ken native-build` took 15 s of processor time with a
+  release build of `ken`. The program and `ken run` gave the same output, messages and
+  exit code for 8 command lines. The rows of this tool's test run it under `ken run`
+  only.
