@@ -49,7 +49,7 @@ exception from the `-T` flag; R09/R10 show why there is no decode law.
 
 ## stdlib/text/visible-bytes-caret-and-byte
 
-- spec: §85.1, §85.4.1 and §85.5.
+- spec: §85.1, §85.4.1, §85.4.2 L13, and §85.5.
 - given: observe the direct `caret_byte` results for HT, LF, DEL,
   `0x89`, `0x8a`, `0xa0`, `0xff`, and the low control `0x01`.
 - expect: `b"^I"`, `b"^J"`, `b"^?"`, `b"M-^I"`, `b"M-^J"`,
@@ -111,7 +111,7 @@ supplied state even though that mode cannot create a held CR.
 
 ## stdlib/text/visible-bytes-refused-twins
 
-- spec: §85.4.1 L2/L4, §85.4.2 L9, and the tested bound in §85.5.
+- spec: §85.4.1 L2/L4, §85.4.2 L9/L13, and the tested bound in §85.5.
 - given: change only the stated operation at its seam. Keep inputs,
   assertions and other flags unchanged. The changed operation must
   still evaluate; import, check or evaluation failure is not a byte
@@ -121,6 +121,6 @@ supplied state even though that mode cannot create a held CR.
 
 | Twin | Honest control | Refused result and assertion |
 | --- | --- | --- |
-| T01: preserve HT after `M-` | `caret_byte 0x89` and its `-v` rendering give `b"M-^I"`; the computed low byte is `0x09` | `b"M-\t"` disagrees with L4's expected form at this input: the high test on the input is true and on the computed low byte is false. L2 gives `^I` for that low control. With `-T` off the tested bound admits either spelling, so compare exact bytes. |
-| T02: add `0x41` instead of `0x40` for low controls | `caret_byte 0x01` and R10 give `b"^A"` | The in-range `0x42` gives `b"^B"`, which disagrees with L2. Both outputs satisfy the tested bound; the exact spelling distinguishes them. |
+| T01: preserve HT after `M-` | `caret_byte 0x89` and its `-v` rendering give `b"M-^I"`; the computed low byte is `0x09` | `b"M-\t"` disagrees with L4's expected form at this input: the high test on the input is true and on the computed low byte is false. L2 gives `^I` for that low control. With `-T` off both spellings satisfy L13's bound and the tested bound, so compare exact bytes. |
+| T02: add `0x41` instead of `0x40` for low controls | `caret_byte 0x01` and R10 give `b"^A"` | The in-range `0x42` gives `b"^B"`, which disagrees with L2. Both outputs satisfy L13's bound and the tested bound; the exact spelling distinguishes them. |
 | T03: skip CR lookahead when `-v` is off and `-E` on | C06 gives `b"^M$\n"` for successive bytes with Int codes 13 and 10 | `b"\r$\n"` disagrees with L9 on those codes in CR mode; the standalone CR of C03 still renders raw. |
