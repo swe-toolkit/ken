@@ -98,11 +98,11 @@ fn lv0() -> Level {
     Level::zero()
 }
 
-fn ty0() -> Term {
+pub(crate) fn ty0() -> Term {
     Term::ty(lv0())
 }
 
-fn om0() -> Term {
+pub(super) fn om0() -> Term {
     Term::omega(lv0())
 }
 
@@ -118,20 +118,20 @@ fn ty1() -> Term {
 
 /// `Var` for the logical (left-to-right, 0-indexed) binder position `i` in a
 /// bound-context of total length `len` (last-bound = `Var(0)`).
-fn v(len: usize, i: usize) -> Term {
+pub(crate) fn v(len: usize, i: usize) -> Term {
     Term::var(len - 1 - i)
 }
 
 /// `Ck p̄ ā` / `f x1 x2 …` — left-fold application (declaration order).
-fn apply_all(head: Term, args: &[Term]) -> Term {
+pub(crate) fn apply_all(head: Term, args: &[Term]) -> Term {
     args.iter().fold(head, |f, a| Term::app(f, a.clone()))
 }
 
-fn pi_chain(domains: &[Term], body: Term) -> Term {
+pub(crate) fn pi_chain(domains: &[Term], body: Term) -> Term {
     domains.iter().rev().fold(body, |acc, d| Term::pi(d.clone(), acc))
 }
 
-fn lam_chain(domains: &[Term], body: Term) -> Term {
+pub(crate) fn lam_chain(domains: &[Term], body: Term) -> Term {
     domains.iter().rev().fold(body, |acc, d| Term::lam(d.clone(), acc))
 }
 
@@ -145,7 +145,7 @@ fn lam_chain(domains: &[Term], body: Term) -> Term {
 /// motive here must therefore be wrapped in `Term::Ascript(motive, motive_ty)`
 /// — exactly `k1p5_wstyle.rs`'s own dependent-motive test does — so `infer`'s
 /// `Ascript` arm can dispatch to `check(motive, motive_ty)` instead.
-fn ascribed(term: Term, ty: Term) -> Term {
+pub(crate) fn ascribed(term: Term, ty: Term) -> Term {
     Term::Ascript(Box::new(term), Box::new(ty))
 }
 

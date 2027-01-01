@@ -444,7 +444,7 @@ pub const PRELUDE_FLOOR_NAMES: [&str; 64] = [
 /// Each checked package identity has exactly one explicit-import home. The
 /// pre-source ID is bound only in that home's scope, then published by its
 /// ordinary `export`; it does not become an ambient floor binding.
-pub const PRELUDE_PACKAGE_HOMES: [(&str, &str); 274] = [
+pub const PRELUDE_PACKAGE_HOMES: [(&str, &str); 311] = [
     ("Capability.Console.Text", "IO"),
     ("Capability.Console.Text", "write"),
     ("Capability.Console.Text", "read"),
@@ -719,6 +719,43 @@ pub const PRELUDE_PACKAGE_HOMES: [(&str, &str); 274] = [
     ("Capability.System.Host", "group_by_name"),
     ("Capability.System.Host", "user_groups"),
     ("Capability.System.Host", "niceness"),
+    ("Capability.System.HostModel", "SpanTold"),
+    ("Capability.System.HostModel", "MkSpanTold"),
+    ("Capability.System.HostModel", "ReadTold"),
+    ("Capability.System.HostModel", "ReadToldSome"),
+    ("Capability.System.HostModel", "ReadToldEof"),
+    ("Capability.System.HostModel", "HostRequest"),
+    ("Capability.System.HostModel", "AskOpen"),
+    ("Capability.System.HostModel", "AskBuffer"),
+    ("Capability.System.HostModel", "AskReadNext"),
+    ("Capability.System.HostModel", "AskFreeze"),
+    ("Capability.System.HostModel", "AskMetadata"),
+    ("Capability.System.HostModel", "AskClose"),
+    ("Capability.System.HostModel", "AskConsole"),
+    ("Capability.System.HostModel", "AskOther"),
+    ("Capability.System.HostModel", "HostReply"),
+    ("Capability.System.HostModel", "answer_told"),
+    ("Capability.System.HostModel", "span_told"),
+    ("Capability.System.HostModel", "buffer_told"),
+    ("Capability.System.HostModel", "read_told"),
+    ("Capability.System.HostModel", "HostAnswers"),
+    ("Capability.System.HostModel", "HostAgrees"),
+    ("Capability.System.HostModel", "run_host"),
+    ("Capability.System.HostModel", "run_result"),
+    ("Capability.System.HostModel", "run_world"),
+    ("Capability.System.HostModel", "run_host_next"),
+    ("Capability.System.HostModel", "run_host_pure"),
+    ("Capability.System.HostModel", "run_host_bind"),
+    ("Capability.System.HostModel", "FirstAnswerAgrees"),
+    ("Capability.System.HostModel", "first_answer_agrees"),
+    ("Capability.System.HostModel", "settled"),
+    ("Capability.System.HostModel", "ResourceRun"),
+    ("Capability.System.HostModel", "run_host_with_resource"),
+    ("Capability.System.HostModel", "BufferRun"),
+    ("Capability.System.HostModel", "run_host_with_buffer"),
+    ("Capability.System.HostModel", "read_window"),
+    ("Capability.System.HostModel", "ReadNextRun"),
+    ("Capability.System.HostModel", "run_host_read_next"),
 ];
 
 /// Checked bindings admitted with the exact compiler-bootstrap `Pair` type.

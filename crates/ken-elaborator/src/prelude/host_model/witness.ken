@@ -1,0 +1,530 @@
+-- A host that agrees with a model, for every type of worlds and every `says`.
+--
+-- It gives the answers of the model, and for the number of a handle the handle that
+-- `hold` keeps under it. `other` answers what the model does not describe. At a
+-- line of the form `MATCH name prefix` the test builds the match over the file
+-- operations out of the functions with that prefix.
+theorem witness_unit (u : Unit) : Equal Unit MkUnit u =
+  match u {
+    MkUnit ↦ Proved
+  }
+
+-- What is given by `give` and then described is what it was given for.
+theorem witness_back
+      (e : Type)
+      (t : Type)
+      (u : Type)
+      (give : u → t)
+      (told : t → u)
+      (back : (n : u) → Equal u (told (give n)) n)
+      (said : Result e u)
+    : Equal (Result e u) (answer_told e t u told (answer_told e u t give said)) said =
+  match said {
+    Err _ ↦ Refl;
+    Ok n ↦ private_cong u (Result e u) (λm. Ok e u m) (told (give n)) n (back n)
+  }
+
+fn witness_progress
+      (hold : (k : ResourceKind) → Nat → Resource k) (told : ReadTold)
+    : ReadProgress =
+  match told {
+    ReadToldSome span predecessor remaining ↦
+      match span {
+        MkSpanTold origin start budget ↦
+          ReadSome
+            (BufferSpan.PrivateBufferSpan (hold ResourceKind.Buffer origin) start budget)
+            (TransferCount.PrivateTransferCount predecessor remaining)
+      };
+    ReadToldEof ↦ ReadEof
+  }
+
+theorem witness_progress_back
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (hold : (k : ResourceKind) → Nat → Resource k)
+      (held : (k : ResourceKind) → (n : Nat) → Equal Nat (number k (hold k n)) n)
+      (told : ReadTold)
+    : Equal ReadTold (read_told number (witness_progress hold told)) told =
+  match told {
+    ReadToldSome span predecessor remaining ↦
+      match span {
+        MkSpanTold origin start budget ↦
+          private_cong
+            Nat
+            ReadTold
+            (λn. ReadToldSome (MkSpanTold n start budget) predecessor remaining)
+            (number ResourceKind.Buffer (hold ResourceKind.Buffer origin))
+            origin
+            (held ResourceKind.Buffer origin)
+      };
+    ReadToldEof ↦ Proved
+  }
+
+-- The answers to the file operations.
+fn witness_answer_at
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (hold : (k : ResourceKind) → Nat → Resource k)
+      (other : HostAnswers a w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (world : w)
+      (op : FSOp a)
+    : Type =
+  fs_resp a op
+
+fn witness_answer_other
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (hold : (k : ResourceKind) → Nat → Resource k)
+      (other : HostAnswers a w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (world : w)
+      (op : FSOp a)
+    : fs_resp a op =
+  other world (private_fs_op a op)
+
+fn witness_answer_PrivateFsOpen
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (hold : (k : ResourceKind) → Nat → Resource k)
+      (other : HostAnswers a w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (world : w)
+      (cap : Cap a)
+      (path : Bytes)
+      (mode : ResourceOpenMode)
+    : Result FileError (Resource ResourceKind.FsHandle) =
+  answer_told
+    FileError
+    Nat
+    (Resource ResourceKind.FsHandle)
+    (hold ResourceKind.FsHandle)
+    (says world (AskOpen (cap_number cap) path mode))
+
+fn witness_answer_PrivateBufferAllocate
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (hold : (k : ResourceKind) → Nat → Resource k)
+      (other : HostAnswers a w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (world : w)
+      (capacity : Int)
+    : Result ResourceError (Resource ResourceKind.Buffer) =
+  answer_told
+    ResourceError
+    Nat
+    (Resource ResourceKind.Buffer)
+    (hold ResourceKind.Buffer)
+    (says world (AskBuffer capacity))
+
+fn witness_answer_PrivateFsReadNext
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (hold : (k : ResourceKind) → Nat → Resource k)
+      (other : HostAnswers a w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (world : w)
+      (file : Resource ResourceKind.FsHandle)
+      (buffer : Resource ResourceKind.Buffer)
+      (start : Int)
+      (length : Int)
+    : Result ResourceError ReadProgress =
+  answer_told
+    ResourceError
+    ReadTold
+    ReadProgress
+    (witness_progress hold)
+    (says
+      world
+      (AskReadNext
+        (number ResourceKind.FsHandle file)
+        (number ResourceKind.Buffer buffer)
+        start
+        length))
+
+fn witness_answer_PrivateBufferFreeze
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (hold : (k : ResourceKind) → Nat → Resource k)
+      (other : HostAnswers a w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (world : w)
+      (buffer : Resource ResourceKind.Buffer)
+      (start : Int)
+      (length : Int)
+      (origin : Resource ResourceKind.Buffer)
+    : Result ResourceError Bytes =
+  says
+    world
+    (AskFreeze
+      (number ResourceKind.Buffer buffer)
+      start
+      length
+      (number ResourceKind.Buffer origin))
+
+fn witness_answer_PrivateFsHandleMetadata
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (hold : (k : ResourceKind) → Nat → Resource k)
+      (other : HostAnswers a w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (world : w)
+      (file : Resource ResourceKind.FsHandle)
+    : Result ResourceError FileMetadata =
+  says world (AskMetadata (number ResourceKind.FsHandle file))
+
+fn witness_answer_PrivateBracketRelease
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (hold : (k : ResourceKind) → Nat → Resource k)
+      (other : HostAnswers a w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (world : w)
+      (kind : ResourceKind)
+      (resource : Resource kind)
+    : Result ResourceError Unit =
+  says world (AskClose kind (number kind resource))
+
+-- MATCH witness_fs witness_answer
+fn witness_console
+      (a : Auth)
+      (w : Type)
+      (other : HostAnswers a w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (world : w)
+      (op : ConsoleOp)
+    : console_resp op =
+  match op {
+    Read stream limit ↦ says world (AskConsole (Read stream limit));
+    Write stream bytes ↦ says world (AskConsole (Write stream bytes));
+    Flush stream ↦
+      other world (InR (FSOp a) AmbientOp (InL ConsoleOp AmbientTailOp (Flush stream)));
+    IsTerminal stream ↦
+      other world (InR (FSOp a) AmbientOp (InL ConsoleOp AmbientTailOp (IsTerminal stream)))
+  }
+
+fn witness_ambient
+      (a : Auth)
+      (w : Type)
+      (other : HostAnswers a w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (world : w)
+      (op : AmbientOp)
+    : ambient_resp op =
+  match op {
+    InL console ↦ witness_console a w other says world console;
+    InR tail ↦ other world (InR (FSOp a) AmbientOp (InR ConsoleOp AmbientTailOp tail))
+  }
+
+fn witness_host
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (hold : (k : ResourceKind) → Nat → Resource k)
+      (other : HostAnswers a w)
+      (says : w → (q : HostRequest) → HostReply q)
+    : HostAnswers a w =
+  λworld op.
+    match op {
+      InL fs ↦ witness_fs a w number cap_number hold other says world fs;
+      InR ambient ↦ witness_ambient a w other says world ambient
+    }
+
+-- The agreement, operation by operation.
+theorem witness_other
+      (t : Type) (got : t) (said : (q : HostRequest) → HostReply q)
+    : private_agrees_told t (private_other t) got said =
+  witness_unit (said AskOther)
+
+fn witness_agrees_at
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (hold : (k : ResourceKind) → Nat → Resource k)
+      (held : (k : ResourceKind) → (n : Nat) → Equal Nat (number k (hold k n)) n)
+      (other : HostAnswers a w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (world : w)
+      (op : FSOp a)
+    : Prop =
+  private_agrees_told
+    (fs_resp a op)
+    (private_fs_told a number cap_number op)
+    (witness_fs a w number cap_number hold other says world op)
+    (says world)
+
+theorem witness_agrees_other
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (hold : (k : ResourceKind) → Nat → Resource k)
+      (held : (k : ResourceKind) → (n : Nat) → Equal Nat (number k (hold k n)) n)
+      (other : HostAnswers a w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (world : w)
+      (op : FSOp a)
+    : private_agrees_told
+        (fs_resp a op)
+        (private_told_other a number cap_number op)
+        (witness_answer_other a w number cap_number hold other says world op)
+        (says world) =
+  witness_other
+    (fs_resp a op)
+    (witness_answer_other a w number cap_number hold other says world op)
+    (says world)
+
+theorem witness_agrees_PrivateFsOpen
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (hold : (k : ResourceKind) → Nat → Resource k)
+      (held : (k : ResourceKind) → (n : Nat) → Equal Nat (number k (hold k n)) n)
+      (other : HostAnswers a w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (world : w)
+      (cap : Cap a)
+      (path : Bytes)
+      (mode : ResourceOpenMode)
+    : private_agrees_told
+        (Result FileError (Resource ResourceKind.FsHandle))
+        (private_told_PrivateFsOpen a number cap_number cap path mode)
+        (witness_answer_PrivateFsOpen a w number cap_number hold other says world cap path mode)
+        (says world) =
+  witness_back
+    FileError
+    (Resource ResourceKind.FsHandle)
+    Nat
+    (hold ResourceKind.FsHandle)
+    (number ResourceKind.FsHandle)
+    (held ResourceKind.FsHandle)
+    (says world (AskOpen (cap_number cap) path mode))
+
+theorem witness_agrees_PrivateBufferAllocate
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (hold : (k : ResourceKind) → Nat → Resource k)
+      (held : (k : ResourceKind) → (n : Nat) → Equal Nat (number k (hold k n)) n)
+      (other : HostAnswers a w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (world : w)
+      (capacity : Int)
+    : private_agrees_told
+        (Result ResourceError (Resource ResourceKind.Buffer))
+        (private_told_PrivateBufferAllocate a number cap_number capacity)
+        (witness_answer_PrivateBufferAllocate
+          a
+          w
+          number
+          cap_number
+          hold
+          other
+          says
+          world
+          capacity)
+        (says world) =
+  witness_back
+    ResourceError
+    (Resource ResourceKind.Buffer)
+    Nat
+    (hold ResourceKind.Buffer)
+    (number ResourceKind.Buffer)
+    (held ResourceKind.Buffer)
+    (says world (AskBuffer capacity))
+
+theorem witness_agrees_PrivateFsReadNext
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (hold : (k : ResourceKind) → Nat → Resource k)
+      (held : (k : ResourceKind) → (n : Nat) → Equal Nat (number k (hold k n)) n)
+      (other : HostAnswers a w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (world : w)
+      (file : Resource ResourceKind.FsHandle)
+      (buffer : Resource ResourceKind.Buffer)
+      (start : Int)
+      (length : Int)
+    : private_agrees_told
+        (Result ResourceError ReadProgress)
+        (private_told_PrivateFsReadNext a number cap_number file buffer start length)
+        (witness_answer_PrivateFsReadNext
+          a
+          w
+          number
+          cap_number
+          hold
+          other
+          says
+          world
+          file
+          buffer
+          start
+          length)
+        (says world) =
+  witness_back
+    ResourceError
+    ReadProgress
+    ReadTold
+    (witness_progress hold)
+    (read_told number)
+    (witness_progress_back number hold held)
+    (says
+      world
+      (AskReadNext
+        (number ResourceKind.FsHandle file)
+        (number ResourceKind.Buffer buffer)
+        start
+        length))
+
+theorem witness_agrees_PrivateBufferFreeze
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (hold : (k : ResourceKind) → Nat → Resource k)
+      (held : (k : ResourceKind) → (n : Nat) → Equal Nat (number k (hold k n)) n)
+      (other : HostAnswers a w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (world : w)
+      (buffer : Resource ResourceKind.Buffer)
+      (start : Int)
+      (length : Int)
+      (origin : Resource ResourceKind.Buffer)
+    : private_agrees_told
+        (Result ResourceError Bytes)
+        (private_told_PrivateBufferFreeze a number cap_number buffer start length origin)
+        (witness_answer_PrivateBufferFreeze
+          a
+          w
+          number
+          cap_number
+          hold
+          other
+          says
+          world
+          buffer
+          start
+          length
+          origin)
+        (says world) =
+  Refl
+
+theorem witness_agrees_PrivateFsHandleMetadata
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (hold : (k : ResourceKind) → Nat → Resource k)
+      (held : (k : ResourceKind) → (n : Nat) → Equal Nat (number k (hold k n)) n)
+      (other : HostAnswers a w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (world : w)
+      (file : Resource ResourceKind.FsHandle)
+    : private_agrees_told
+        (Result ResourceError FileMetadata)
+        (private_told_PrivateFsHandleMetadata a number cap_number file)
+        (witness_answer_PrivateFsHandleMetadata
+          a
+          w
+          number
+          cap_number
+          hold
+          other
+          says
+          world
+          file)
+        (says world) =
+  Refl
+
+theorem witness_agrees_PrivateBracketRelease
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (hold : (k : ResourceKind) → Nat → Resource k)
+      (held : (k : ResourceKind) → (n : Nat) → Equal Nat (number k (hold k n)) n)
+      (other : HostAnswers a w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (world : w)
+      (kind : ResourceKind)
+      (resource : Resource kind)
+    : private_agrees_told
+        (Result ResourceError Unit)
+        (private_told_PrivateBracketRelease a number cap_number kind resource)
+        (witness_answer_PrivateBracketRelease
+          a
+          w
+          number
+          cap_number
+          hold
+          other
+          says
+          world
+          kind
+          resource)
+        (says world) =
+  Refl
+
+-- MATCH witness_fs_agrees witness_agrees
+theorem witness_ambient_agrees
+      (a : Auth)
+      (w : Type)
+      (other : HostAnswers a w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (world : w)
+      (op : AmbientOp)
+    : private_agrees_told
+        (ambient_resp op)
+        (private_ambient_told op)
+        (witness_ambient a w other says world op)
+        (says world) =
+  match op {
+    InL console ↦
+      match console {
+        Read _ _ ↦ Refl;
+        Write _ _ ↦ Refl;
+        Flush _ ↦ witness_unit (says world AskOther);
+        IsTerminal _ ↦ witness_unit (says world AskOther)
+      };
+    InR _ ↦ witness_unit (says world AskOther)
+  }
+
+theorem witness_host_agrees
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (hold : (k : ResourceKind) → Nat → Resource k)
+      (held : (k : ResourceKind) → (n : Nat) → Equal Nat (number k (hold k n)) n)
+      (other : HostAnswers a w)
+      (says : w → (q : HostRequest) → HostReply q)
+    : HostAgrees a w number cap_number
+        (witness_host a w number cap_number hold other says)
+        says =
+  λworld op.
+    match op {
+      InL fs ↦ witness_fs_agrees a w number cap_number hold held other says world fs;
+      InR ambient ↦ witness_ambient_agrees a w other says world ambient
+    }

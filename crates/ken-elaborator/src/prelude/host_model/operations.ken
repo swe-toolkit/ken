@@ -1,0 +1,151 @@
+-- The host model, 3 of 4: the description of each operation.
+--
+-- The operations of `HostIO`, and the answer to each.
+fn private_op (a : Auth) : Type = Coproduct (FSOp a) AmbientOp
+
+fn private_resp (a : Auth) (op : private_op a) : Type =
+  resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp op
+
+fn private_fs_op (a : Auth) (op : FSOp a) : private_op a = InL (FSOp a) AmbientOp op
+
+fn span_told (number : (k : ResourceKind) → Resource k → Nat) (span : BufferSpan) : SpanTold =
+  MkSpanTold
+    (number ResourceKind.Buffer (buffer_span_origin span))
+    (buffer_span_start span)
+    (buffer_span_budget span)
+
+fn buffer_told
+      (number : (k : ResourceKind) → Resource k → Nat) (buffer : BufferHandle)
+    : Prod Nat Int =
+  MkProd
+    Nat
+    Int
+    (number ResourceKind.Buffer (buffer_handle_resource buffer))
+    (buffer_handle_capacity buffer)
+
+fn read_told
+      (number : (k : ResourceKind) → Resource k → Nat) (progress : ReadProgress)
+    : ReadTold =
+  match progress {
+    ReadSome span count ↦
+      ReadToldSome
+        (span_told number span)
+        (transfer_count_predecessor count)
+        (transfer_count_remaining count);
+    ReadEof ↦ ReadToldEof
+  }
+
+-- How an answer reads as a reply: as itself, or as nothing at all. These have names, so
+-- that a proof by `Refl` about a reply meets no function without one.
+fn private_itself (t : Type) (value : t) : t = value
+
+fn private_nothing (t : Type) (value : t) : Unit = MkUnit
+
+-- An operation that the model says nothing about.
+const private_other (t : Type) : PrivateTold t = PrivateMkTold t AskOther (private_nothing t)
+
+fn private_question (t : Type) (told : PrivateTold t) : HostRequest =
+  match told {
+    PrivateMkTold q _ ↦ q
+  }
+
+-- The arms of `private_fs_told`, which the compiler builds: one for each operation
+-- that is described, and one for all others.
+fn private_told_at
+      (a : Auth)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (op : FSOp a)
+    : Type =
+  PrivateTold (fs_resp a op)
+
+fn private_told_other
+      (a : Auth)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (op : FSOp a)
+    : PrivateTold (fs_resp a op) =
+  private_other (fs_resp a op)
+
+fn private_told_PrivateFsOpen
+      (a : Auth)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (cap : Cap a)
+      (path : Bytes)
+      (mode : ResourceOpenMode)
+    : PrivateTold (Result FileError (Resource ResourceKind.FsHandle)) =
+  PrivateMkTold
+    (Result FileError (Resource ResourceKind.FsHandle))
+    (AskOpen (cap_number cap) path mode)
+    (answer_told FileError (Resource ResourceKind.FsHandle) Nat (number ResourceKind.FsHandle))
+
+fn private_told_PrivateBufferAllocate
+      (a : Auth)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (capacity : Int)
+    : PrivateTold (Result ResourceError (Resource ResourceKind.Buffer)) =
+  PrivateMkTold
+    (Result ResourceError (Resource ResourceKind.Buffer))
+    (AskBuffer capacity)
+    (answer_told ResourceError (Resource ResourceKind.Buffer) Nat (number ResourceKind.Buffer))
+
+fn private_told_PrivateFsReadNext
+      (a : Auth)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (file : Resource ResourceKind.FsHandle)
+      (buffer : Resource ResourceKind.Buffer)
+      (start : Int)
+      (length : Int)
+    : PrivateTold (Result ResourceError ReadProgress) =
+  PrivateMkTold
+    (Result ResourceError ReadProgress)
+    (AskReadNext
+      (number ResourceKind.FsHandle file)
+      (number ResourceKind.Buffer buffer)
+      start
+      length)
+    (answer_told ResourceError ReadProgress ReadTold (read_told number))
+
+fn private_told_PrivateBufferFreeze
+      (a : Auth)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (buffer : Resource ResourceKind.Buffer)
+      (start : Int)
+      (length : Int)
+      (origin : Resource ResourceKind.Buffer)
+    : PrivateTold (Result ResourceError Bytes) =
+  PrivateMkTold
+    (Result ResourceError Bytes)
+    (AskFreeze
+      (number ResourceKind.Buffer buffer)
+      start
+      length
+      (number ResourceKind.Buffer origin))
+    (private_itself (Result ResourceError Bytes))
+
+fn private_told_PrivateFsHandleMetadata
+      (a : Auth)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (file : Resource ResourceKind.FsHandle)
+    : PrivateTold (Result ResourceError FileMetadata) =
+  PrivateMkTold
+    (Result ResourceError FileMetadata)
+    (AskMetadata (number ResourceKind.FsHandle file))
+    (private_itself (Result ResourceError FileMetadata))
+
+fn private_told_PrivateBracketRelease
+      (a : Auth)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (kind : ResourceKind)
+      (resource : Resource kind)
+    : PrivateTold (Result ResourceError Unit) =
+  PrivateMkTold
+    (Result ResourceError Unit)
+    (AskClose kind (number kind resource))
+    (private_itself (Result ResourceError Unit))

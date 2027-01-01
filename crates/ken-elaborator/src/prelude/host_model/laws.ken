@@ -1,0 +1,953 @@
+-- The host model, 4 of 4: the run of an action, and its laws.
+fn private_console_told (op : ConsoleOp) : PrivateTold (console_resp op) =
+  match op {
+    Read stream limit ↦
+      PrivateMkTold
+        (Result IOError ReadResult)
+        (AskConsole (Read stream limit))
+        (private_itself (Result IOError ReadResult));
+    Write stream bytes ↦
+      PrivateMkTold
+        (Result IOError Unit)
+        (AskConsole (Write stream bytes))
+        (private_itself (Result IOError Unit));
+    Flush stream ↦ private_other (console_resp (Flush stream));
+    IsTerminal stream ↦ private_other (console_resp (IsTerminal stream))
+  }
+
+fn private_ambient_told (op : AmbientOp) : PrivateTold (ambient_resp op) =
+  match op {
+    InL console ↦ private_console_told console;
+    InR tail ↦ private_other (ambient_tail_resp tail)
+  }
+
+fn private_host_told
+      (a : Auth)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (op : private_op a)
+    : PrivateTold (private_resp a op) =
+  match op {
+    InL fs ↦ private_fs_told a number cap_number fs;
+    InR ambient ↦ private_ambient_told ambient
+  }
+
+fn private_host_request
+      (a : Auth)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (op : private_op a)
+    : HostRequest =
+  private_question (private_resp a op) (private_host_told a number cap_number op)
+
+-- The host: a parameter of every theorem, and never given by a public definition.
+fn HostAnswers (a : Auth) (w : Type) : Type = w → (op : private_op a) → private_resp a op
+
+-- The actual answer `got`, read as a reply, is what the model said.
+fn private_agrees_told
+      (t : Type) (told : PrivateTold t) (got : t) (said : (q : HostRequest) → HostReply q)
+    : Prop =
+  match told {
+    PrivateMkTold q reply ↦ Equal (HostReply q) (reply got) (said q)
+  }
+
+fn private_agrees_at
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (host : HostAnswers a w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (world : w)
+      (op : private_op a)
+    : Prop =
+  private_agrees_told
+    (private_resp a op)
+    (private_host_told a number cap_number op)
+    (host world op)
+    (says world)
+
+fn HostAgrees
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (host : HostAnswers a w)
+      (says : w → (q : HostRequest) → HostReply q)
+    : Prop =
+  (world : w) → (op : private_op a) → private_agrees_at a w number cap_number host says world op
+
+fn private_after
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (after : w → HostRequest → w)
+      (world : w)
+      (op : private_op a)
+    : w =
+  after world (private_host_request a number cap_number op)
+
+fn run_host
+      (a : Auth)
+      (w : Type)
+      (r : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (host : HostAnswers a w)
+      (after : w → HostRequest → w)
+      (world : w)
+      (action : HostIO a r)
+    : Prod r w =
+  private_run_tree
+    (private_op a)
+    (private_resp a)
+    r
+    w
+    host
+    (private_after a w number cap_number after)
+    world
+    action
+
+-- The result of a run, and the world that it left.
+fn run_result (r : Type) (w : Type) (ended : Prod r w) : r =
+  match ended {
+    MkProd value _ ↦ value
+  }
+
+fn run_world (r : Type) (w : Type) (ended : Prod r w) : w =
+  match ended {
+    MkProd _ world ↦ world
+  }
+
+-- An action that depends on the result of another, run in the world that it left.
+fn run_host_next
+      (a : Auth)
+      (w : Type)
+      (x : Type)
+      (r : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (host : HostAnswers a w)
+      (after : w → HostRequest → w)
+      (next : x → HostIO a r)
+      (ended : Prod x w)
+    : Prod r w =
+  match ended {
+    MkProd value world ↦ (run_host a w r number cap_number host after world (next value))
+  }
+
+theorem run_host_pure
+      (a : Auth)
+      (w : Type)
+      (r : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (host : HostAnswers a w)
+      (after : w → HostRequest → w)
+      (world : w)
+      (value : r)
+    : Equal
+        (Prod r w)
+        (run_host a w r number cap_number host after world (host_pure a r value))
+        (MkProd r w value world) =
+  Refl
+
+theorem run_host_bind
+      (a : Auth)
+      (w : Type)
+      (x : Type)
+      (r : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (host : HostAnswers a w)
+      (after : w → HostRequest → w)
+      (world : w)
+      (action : HostIO a x)
+      (next : x → HostIO a r)
+    : Equal
+        (Prod r w)
+        (run_host a w r number cap_number host after world (host_bind a x r action next))
+        (run_host_next
+          a
+          w
+          x
+          r
+          number
+          cap_number
+          host
+          after
+          next
+          (run_host a w x number cap_number host after world action)) =
+  private_run_tree_bind
+    (private_op a)
+    (private_resp a)
+    x
+    r
+    w
+    host
+    (private_after a w number cap_number after)
+    next
+    world
+    action
+
+fn FirstAnswerAgrees
+      (a : Auth)
+      (w : Type)
+      (r : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (host : HostAnswers a w)
+      (after : w → HostRequest → w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (world : w)
+      (action : HostIO a r)
+    : Prop =
+  private_first
+    (private_op a)
+    (private_resp a)
+    r
+    w
+    host
+    (private_after a w number cap_number after)
+    (private_agrees_at a w number cap_number host says)
+    world
+    action
+
+theorem first_answer_agrees
+      (a : Auth)
+      (w : Type)
+      (r : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (host : HostAnswers a w)
+      (after : w → HostRequest → w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (agrees : HostAgrees a w number cap_number host says)
+      (world : w)
+      (action : HostIO a r)
+    : FirstAnswerAgrees a w r number cap_number host after says world action =
+  private_first_agrees
+    (private_op a)
+    (private_resp a)
+    r
+    w
+    host
+    (private_after a w number cap_number after)
+    (private_agrees_at a w number cap_number host says)
+    agrees
+    world
+    action
+
+-- The settlement at the end of a bracket, by what the model says in the world in
+-- which the body ended.
+fn settled
+      (o : Type)
+      (e : Type)
+      (r : Type)
+      (w : Type)
+      (says : w → (q : HostRequest) → HostReply q)
+      (after : w → HostRequest → w)
+      (kind : ResourceKind)
+      (number : Nat)
+      (ended : Prod (ResourceBodyResult e r) w)
+    : Prod (Result o (ResourceBracketResult e r)) w =
+  match ended {
+    MkProd body_result world ↦
+      MkProd
+        (Result o (ResourceBracketResult e r))
+        w
+        (resource_settle_result_for o e r body_result (says world (AskClose kind number)))
+        (after world (AskClose kind number))
+  }
+
+-- `release_if_live` as the tree that it is.
+fn private_release
+      (a : Auth)
+      (o : Type)
+      (e : Type)
+      (r : Type)
+      (kind : ResourceKind)
+      (resource : Resource kind)
+    : ResourceBodyResult e r
+      → ITree (private_op a) (private_resp a) (Result o (ResourceBracketResult e r)) =
+  private_visit
+    (private_op a)
+    (private_resp a)
+    (ResourceBodyResult e r)
+    (Result o (ResourceBracketResult e r))
+    (private_fs_op a (PrivateBracketRelease a kind resource))
+    (resource_settle_result_for o e r)
+
+theorem private_release_agrees
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (host : HostAnswers a w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (agrees : HostAgrees a w number cap_number host says)
+      (kind : ResourceKind)
+      (resource : Resource kind)
+      (at : w)
+    : Equal
+        (Result ResourceError Unit)
+        (host at (private_fs_op a (PrivateBracketRelease a kind resource)))
+        (says at (AskClose kind (number kind resource))) =
+  agrees at (private_fs_op a (PrivateBracketRelease a kind resource))
+
+theorem private_release_settles
+      (a : Auth)
+      (o : Type)
+      (e : Type)
+      (w : Type)
+      (r : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (host : HostAnswers a w)
+      (after : w → HostRequest → w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (agrees : HostAgrees a w number cap_number host says)
+      (kind : ResourceKind)
+      (resource : Resource kind)
+      (ended : Prod (ResourceBodyResult e r) w)
+    : Equal
+        (Prod (Result o (ResourceBracketResult e r)) w)
+        (private_run_rest
+          (private_op a)
+          (private_resp a)
+          (ResourceBodyResult e r)
+          (Result o (ResourceBracketResult e r))
+          w
+          host
+          (private_after a w number cap_number after)
+          (private_release a o e r kind resource)
+          ended)
+        (settled o e r w says after kind (number kind resource) ended) =
+  private_close
+    (private_op a)
+    (private_resp a)
+    w
+    host
+    (private_after a w number cap_number after)
+    (ResourceBodyResult e r)
+    (Result o (ResourceBracketResult e r))
+    (private_fs_op a (PrivateBracketRelease a kind resource))
+    (resource_settle_result_for o e r)
+    (λat. says at (AskClose kind (number kind resource)))
+    (private_release_agrees a w number cap_number host says agrees kind resource)
+    ended
+
+-- The parts of a bracket that the two laws pass on. They have names, because a
+-- client's proof binds a variable of a type that mentions them.
+fn private_refusal (e : Type) (t : Type) (error : e) : Result e t = Err e t error
+
+fn private_file_is
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (file : Resource ResourceKind.FsHandle)
+      (told : Nat)
+    : Prop =
+  Equal Nat (number ResourceKind.FsHandle file) told
+
+fn private_buffer_is
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (capacity : Int)
+      (buffer : BufferHandle)
+      (told : Nat)
+    : Prop =
+  Equal (Prod Nat Int) (buffer_told number buffer) (MkProd Nat Int told capacity)
+
+fn private_buffer_of (capacity : Int) (resource : Resource ResourceKind.Buffer) : BufferHandle =
+  PrivateBufferHandle resource capacity
+
+-- The opening of a file: its answer, what the model says of it, and the law.
+fn private_resource_answer
+      (a : Auth)
+      (w : Type)
+      (host : HostAnswers a w)
+      (cap : Cap a)
+      (path : Bytes)
+      (mode : ResourceOpenMode)
+      (world : w)
+    : Result FileError (Resource ResourceKind.FsHandle) =
+  host world (private_fs_op a (PrivateFsOpen a cap path mode))
+
+theorem private_resource_agrees
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (host : HostAnswers a w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (agrees : HostAgrees a w number cap_number host says)
+      (cap : Cap a)
+      (path : Bytes)
+      (mode : ResourceOpenMode)
+      (world : w)
+    : Equal
+        (Result FileError Nat)
+        (answer_told
+          FileError
+          (Resource ResourceKind.FsHandle)
+          Nat
+          (number ResourceKind.FsHandle)
+          (private_resource_answer a w host cap path mode world))
+        (says world (AskOpen (cap_number cap) path mode)) =
+  agrees world (private_fs_op a (PrivateFsOpen a cap path mode))
+
+fn ResourceRun
+      (a : Auth)
+      (w : Type)
+      (e : Type)
+      (r : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (host : HostAnswers a w)
+      (after : w → HostRequest → w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (body : Resource ResourceKind.FsHandle → HostIO a (ResourceBodyResult e r))
+      (world : w)
+      (final : Prod (Result FileError (ResourceBracketResult e r)) w)
+      (said : Result FileError Nat)
+    : Prop =
+  private_bracket_run
+    (private_op a)
+    (private_resp a)
+    w
+    host
+    (private_after a w number cap_number after)
+    FileError
+    Nat
+    (Resource ResourceKind.FsHandle)
+    (ResourceBodyResult e r)
+    (Result FileError (ResourceBracketResult e r))
+    (private_refusal FileError (ResourceBracketResult e r))
+    (private_file_is number)
+    (settled FileError e r w says after ResourceKind.FsHandle)
+    body
+    world
+    final
+    said
+
+theorem run_host_with_resource
+      (a : Auth)
+      (w : Type)
+      (e : Type)
+      (r : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (host : HostAnswers a w)
+      (after : w → HostRequest → w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (agrees : HostAgrees a w number cap_number host says)
+      (cap : Cap a)
+      (path : Bytes)
+      (mode : ResourceOpenMode)
+      (body : Resource ResourceKind.FsHandle → HostIO a (ResourceBodyResult e r))
+      (world : w)
+      (final : Prod (Result FileError (ResourceBracketResult e r)) w)
+      (each : ResourceRun
+        a
+        w
+        e
+        r
+        number
+        cap_number
+        host
+        after
+        says
+        body
+        (after world (AskOpen (cap_number cap) path mode))
+        final
+        (says world (AskOpen (cap_number cap) path mode)))
+    : Equal
+        (Prod (Result FileError (ResourceBracketResult e r)) w)
+        (run_host
+          a
+          w
+          (Result FileError (ResourceBracketResult e r))
+          number
+          cap_number
+          host
+          after
+          world
+          (withResource a e r cap path mode body))
+        final =
+  private_bracket
+    (private_op a)
+    (private_resp a)
+    w
+    host
+    (private_after a w number cap_number after)
+    FileError
+    (Resource ResourceKind.FsHandle)
+    Nat
+    (Resource ResourceKind.FsHandle)
+    (ResourceBodyResult e r)
+    (Result FileError (ResourceBracketResult e r))
+    (private_refusal FileError (ResourceBracketResult e r))
+    (number ResourceKind.FsHandle)
+    (private_itself (Resource ResourceKind.FsHandle))
+    (private_file_is number)
+    (settled FileError e r w says after ResourceKind.FsHandle)
+    body
+    (λ_. Refl)
+    (private_release a FileError e r ResourceKind.FsHandle)
+    (private_release_settles
+      a
+      FileError
+      e
+      w
+      r
+      number
+      cap_number
+      host
+      after
+      says
+      agrees
+      ResourceKind.FsHandle)
+    (after world (AskOpen (cap_number cap) path mode))
+    final
+    (says world (AskOpen (cap_number cap) path mode))
+    each
+    (private_resource_answer a w host cap path mode world)
+    (private_resource_agrees a w number cap_number host says agrees cap path mode world)
+
+-- The same for a buffer. The body gets the handle with its capacity.
+fn private_buffer_answer
+      (a : Auth) (w : Type) (host : HostAnswers a w) (capacity : Int) (world : w)
+    : Result ResourceError (Resource ResourceKind.Buffer) =
+  host world (private_fs_op a (PrivateBufferAllocate a capacity))
+
+theorem private_buffer_agrees
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (host : HostAnswers a w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (agrees : HostAgrees a w number cap_number host says)
+      (capacity : Int)
+      (world : w)
+    : Equal
+        (Result ResourceError Nat)
+        (answer_told
+          ResourceError
+          (Resource ResourceKind.Buffer)
+          Nat
+          (number ResourceKind.Buffer)
+          (private_buffer_answer a w host capacity world))
+        (says world (AskBuffer capacity)) =
+  agrees world (private_fs_op a (PrivateBufferAllocate a capacity))
+
+fn BufferRun
+      (a : Auth)
+      (w : Type)
+      (e : Type)
+      (r : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (host : HostAnswers a w)
+      (after : w → HostRequest → w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (capacity : Int)
+      (body : BufferHandle → HostIO a (ResourceBodyResult e r))
+      (world : w)
+      (final : Prod (Result ResourceError (ResourceBracketResult e r)) w)
+      (said : Result ResourceError Nat)
+    : Prop =
+  private_bracket_run
+    (private_op a)
+    (private_resp a)
+    w
+    host
+    (private_after a w number cap_number after)
+    ResourceError
+    Nat
+    (BufferHandle)
+    (ResourceBodyResult e r)
+    (Result ResourceError (ResourceBracketResult e r))
+    (private_refusal ResourceError (ResourceBracketResult e r))
+    (private_buffer_is number capacity)
+    (settled ResourceError e r w says after ResourceKind.Buffer)
+    body
+    world
+    final
+    said
+
+theorem run_host_with_buffer
+      (a : Auth)
+      (w : Type)
+      (e : Type)
+      (r : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (host : HostAnswers a w)
+      (after : w → HostRequest → w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (agrees : HostAgrees a w number cap_number host says)
+      (capacity : Int)
+      (body : BufferHandle → HostIO a (ResourceBodyResult e r))
+      (world : w)
+      (final : Prod (Result ResourceError (ResourceBracketResult e r)) w)
+      (each : BufferRun
+        a
+        w
+        e
+        r
+        number
+        cap_number
+        host
+        after
+        says
+        capacity
+        body
+        (after world (AskBuffer capacity))
+        final
+        (says world (AskBuffer capacity)))
+    : Equal
+        (Prod (Result ResourceError (ResourceBracketResult e r)) w)
+        (run_host
+          a
+          w
+          (Result ResourceError (ResourceBracketResult e r))
+          number
+          cap_number
+          host
+          after
+          world
+          (withBuffer a e r capacity body))
+        final =
+  private_bracket
+    (private_op a)
+    (private_resp a)
+    w
+    host
+    (private_after a w number cap_number after)
+    ResourceError
+    (Resource ResourceKind.Buffer)
+    Nat
+    (BufferHandle)
+    (ResourceBodyResult e r)
+    (Result ResourceError (ResourceBracketResult e r))
+    (private_refusal ResourceError (ResourceBracketResult e r))
+    (number ResourceKind.Buffer)
+    (private_buffer_of capacity)
+    (private_buffer_is number capacity)
+    (settled ResourceError e r w says after ResourceKind.Buffer)
+    body
+    (λ_. Refl)
+    (private_release a ResourceError e r ResourceKind.Buffer)
+    (private_release_settles
+      a
+      ResourceError
+      e
+      w
+      r
+      number
+      cap_number
+      host
+      after
+      says
+      agrees
+      ResourceKind.Buffer)
+    (after world (AskBuffer capacity))
+    final
+    (says world (AskBuffer capacity))
+    each
+    (private_buffer_answer a w host capacity world)
+    (private_buffer_agrees a w number cap_number host says agrees capacity world)
+
+-- The decisions of `readNext` about its window, with what each of them leads to.
+fn private_admit
+      (t : Type)
+      (refused : t)
+      (nothing : t)
+      (asked : t)
+      (starts : Bool)
+      (reaches : Bool)
+      (fits : Bool)
+      (empty : Bool)
+    : t =
+  match starts {
+    False ↦ refused;
+    True ↦
+      match reaches {
+        False ↦ refused;
+        True ↦
+          match fits {
+            False ↦ refused;
+            True ↦
+              match empty {
+                True ↦ nothing;
+                False ↦ asked
+              }
+          }
+      }
+  }
+
+theorem private_admitted
+      (t : Type)
+      (u : Type)
+      (holds : t → u → Prop)
+      (refused : t)
+      (nothing : t)
+      (asked : t)
+      (refused2 : u)
+      (nothing2 : u)
+      (asked2 : u)
+      (if_refused : holds refused refused2)
+      (if_nothing : holds nothing nothing2)
+      (if_asked : holds asked asked2)
+      (starts : Bool)
+      (reaches : Bool)
+      (fits : Bool)
+      (empty : Bool)
+    : holds
+        (private_admit t refused nothing asked starts reaches fits empty)
+        (private_admit u refused2 nothing2 asked2 starts reaches fits empty) =
+  match starts {
+    False ↦ if_refused;
+    True ↦
+      match reaches {
+        False ↦ if_refused;
+        True ↦
+          match fits {
+            False ↦ if_refused;
+            True ↦
+              match empty {
+                True ↦ if_nothing;
+                False ↦ if_asked
+              }
+          }
+      }
+  }
+
+-- What a read in order makes of its window: an error, `None` for a read that asks
+-- nothing, or the length that it asks for.
+fn read_window
+      (start : Int) (length : Int) (capacity : Int)
+    : (Result ResourceError (Option Int)) =
+  let effective =
+    buffer_min_int length (sub_int capacity start)
+  in
+    private_admit
+      (Result ResourceError (Option Int))
+      (Err ResourceError (Option Int) InvalidBounds)
+      (Ok ResourceError (Option Int) (None Int))
+      (Ok ResourceError (Option Int) (Some Int effective))
+      (leq_int (0 : Int) start)
+      (leq_int (0 : Int) length)
+      (leq_int start capacity)
+      (eq_int effective (0 : Int))
+
+-- How a read in order ends. Without a request it answers by itself in the world as
+-- it is; otherwise its answer is what the model says, in the world after that request.
+fn ReadNextRun
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (after : w → HostRequest → w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (file : Resource ResourceKind.FsHandle)
+      (buffer : BufferHandle)
+      (start : Int)
+      (world : w)
+      (window : Result ResourceError (Option Int))
+      (ended : Prod (Result ResourceError ReadProgress) w)
+    : Prop =
+  match window {
+    Err error ↦
+      Equal
+        (Prod (Result ResourceError ReadProgress) w)
+        ended
+        (MkProd
+          (Result ResourceError ReadProgress)
+          w
+          (Err ResourceError ReadProgress error)
+          world);
+    Ok asked ↦
+      match asked {
+        None ↦
+          Equal
+            (Prod (Result ResourceError ReadProgress) w)
+            ended
+            (MkProd
+              (Result ResourceError ReadProgress)
+              w
+              (Ok ResourceError ReadProgress ReadEof)
+              world);
+        Some length ↦
+          And
+            (Equal
+              (Result ResourceError ReadTold)
+              (answer_told
+                ResourceError
+                ReadProgress
+                ReadTold
+                (read_told number)
+                (run_result (Result ResourceError ReadProgress) w ended))
+              (says
+                world
+                (AskReadNext
+                  (number ResourceKind.FsHandle file)
+                  (number ResourceKind.Buffer (buffer_handle_resource buffer))
+                  start
+                  length)))
+            (Equal
+              (Prod (Result ResourceError ReadProgress) w)
+              ended
+              (MkProd
+                (Result ResourceError ReadProgress)
+                w
+                (run_result (Result ResourceError ReadProgress) w ended)
+                (after
+                  world
+                  (AskReadNext
+                    (number ResourceKind.FsHandle file)
+                    (number ResourceKind.Buffer (buffer_handle_resource buffer))
+                    start
+                    length))))
+      }
+  }
+
+-- The one request of `readNext`.
+fn private_read
+      (a : Auth)
+      (file : Resource ResourceKind.FsHandle)
+      (buffer : BufferHandle)
+      (start : Int)
+      (effective : Int)
+    : HostIO a (Result ResourceError ReadProgress) =
+  Vis
+    (private_op a)
+    (private_resp a)
+    (Result ResourceError ReadProgress)
+    (private_fs_op a (PrivateFsReadNext a file (buffer_handle_resource buffer) start effective))
+    (λgot. Ret (private_op a) (private_resp a) (Result ResourceError ReadProgress) got)
+
+fn private_read_ends
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (host : HostAnswers a w)
+      (after : w → HostRequest → w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (file : Resource ResourceKind.FsHandle)
+      (buffer : BufferHandle)
+      (start : Int)
+      (world : w)
+      (window : Result ResourceError (Option Int))
+      (action : HostIO a (Result ResourceError ReadProgress))
+    : Prop =
+  ReadNextRun
+    a
+    w
+    number
+    after
+    says
+    file
+    buffer
+    start
+    world
+    window
+    (run_host a w (Result ResourceError ReadProgress) number cap_number host after world action)
+
+theorem private_read_asks
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (host : HostAnswers a w)
+      (after : w → HostRequest → w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (agrees : HostAgrees a w number cap_number host says)
+      (file : Resource ResourceKind.FsHandle)
+      (buffer : BufferHandle)
+      (start : Int)
+      (effective : Int)
+      (world : w)
+    : private_read_ends a w number cap_number host after says file buffer start world
+        (Ok ResourceError (Option Int) (Some Int effective))
+        (private_read a file buffer start effective) =
+  first_answer_agrees
+    a
+    w
+    (Result ResourceError ReadProgress)
+    number
+    cap_number
+    host
+    after
+    says
+    agrees
+    world
+    (private_read a file buffer start effective)
+
+theorem run_host_read_next
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (host : HostAnswers a w)
+      (after : w → HostRequest → w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (agrees : HostAgrees a w number cap_number host says)
+      (file : Resource ResourceKind.FsHandle)
+      (buffer : BufferHandle)
+      (start : Int)
+      (length : Int)
+      (world : w)
+    : ReadNextRun a w number after says file buffer start world
+        (read_window start length (buffer_handle_capacity buffer))
+        (run_host
+          a
+          w
+          (Result ResourceError ReadProgress)
+          number
+          cap_number
+          host
+          after
+          world
+          (readNext a file buffer (MkBufferWindow start length))) =
+  let effective =
+    buffer_min_int length (sub_int (buffer_handle_capacity buffer) start)
+  in
+    private_admitted
+      (Result ResourceError (Option Int))
+      (HostIO a (Result ResourceError ReadProgress))
+      (private_read_ends a w number cap_number host after says file buffer start world)
+      (Err ResourceError (Option Int) InvalidBounds)
+      (Ok ResourceError (Option Int) (None Int))
+      (Ok ResourceError (Option Int) (Some Int effective))
+      (Ret
+        (private_op a)
+        (private_resp a)
+        (Result ResourceError ReadProgress)
+        (Err ResourceError ReadProgress InvalidBounds))
+      (Ret
+        (private_op a)
+        (private_resp a)
+        (Result ResourceError ReadProgress)
+        (Ok ResourceError ReadProgress ReadEof))
+      (private_read a file buffer start effective)
+      Refl
+      Refl
+      (private_read_asks
+        a
+        w
+        number
+        cap_number
+        host
+        after
+        says
+        agrees
+        file
+        buffer
+        start
+        effective
+        world)
+      (leq_int (0 : Int) start)
+      (leq_int (0 : Int) length)
+      (leq_int start (buffer_handle_capacity buffer))
+      (eq_int effective (0 : Int))

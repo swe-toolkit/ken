@@ -1,0 +1,32 @@
+-- The host model, 2 of 4: requests and replies in public words.
+--
+-- A span: the number of its buffer, its start and its budget.
+data SpanTold = MkSpanTold Nat Int Nat
+
+-- A read: the span, the predecessor of the count, and what is left of the budget.
+-- The predecessor makes a successful read of nothing impossible to write down.
+data ReadTold = ReadToldSome SpanTold Nat Nat | ReadToldEof
+
+-- The arguments stand in the order of the operation (`99-host-model §3.1`).
+-- Handles and capabilities appear as numbers.
+data HostRequest =
+  AskOpen Nat Bytes ResourceOpenMode
+  | AskBuffer Int
+  | AskReadNext Nat Nat Int Int
+  | AskFreeze Nat Int Int Nat
+  | AskMetadata Nat
+  | AskClose ResourceKind Nat
+  | AskConsole ConsoleOp
+  | AskOther
+
+fn HostReply (q : HostRequest) : Type =
+  match q {
+    AskOpen _ _ _ ↦ Result FileError Nat;
+    AskBuffer _ ↦ Result ResourceError Nat;
+    AskReadNext _ _ _ _ ↦ Result ResourceError ReadTold;
+    AskFreeze _ _ _ _ ↦ Result ResourceError Bytes;
+    AskMetadata _ ↦ Result ResourceError FileMetadata;
+    AskClose _ _ ↦ Result ResourceError Unit;
+    AskConsole op ↦ console_resp op;
+    AskOther ↦ Unit
+  }

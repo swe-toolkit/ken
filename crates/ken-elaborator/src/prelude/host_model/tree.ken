@@ -1,0 +1,358 @@
+-- The host model, 1 of 4: laws of `private_run_tree` over an arbitrary tree.
+--
+-- They know nothing of the operations of `HostIO`. Every name that starts with
+-- `private_` is hidden from source (`99-host-model §3`).
+theorem private_sym (t : Type) (x : t) (y : t) (p : Equal t x y) : Equal t y x =
+  J (λz _. Equal t z x) Refl p
+
+theorem private_trans
+      (t : Type) (x : t) (y : t) (z : t) (p : Equal t x y) (q : Equal t y z)
+    : Equal t x z =
+  J (λu _. Equal t x u) p q
+
+theorem private_cong
+      (t : Type) (u : Type) (f : t → u) (x : t) (y : t) (p : Equal t x y)
+    : Equal u (f x) (f y) =
+  J (λz _. Equal u (f x) (f z)) Refl p
+
+-- The same outcome, with the value of a success described.
+fn answer_told (e : Type) (t : Type) (u : Type) (told : t → u) (got : Result e t) : Result e u =
+  match got {
+    Err error ↦ Err e u error;
+    Ok value ↦ Ok e u (told value)
+  }
+
+-- What the run of `tree` does first: nothing, or one visit at which `agree` holds
+-- and after which the run goes on with the host's answer.
+fn private_first
+      (e : Type)
+      (resp : e → Type)
+      (r : Type)
+      (w : Type)
+      (host : w → (op : e) → resp op)
+      (after : w → e → w)
+      (agree : w → e → Prop)
+      (world : w)
+      (tree : ITree e resp r)
+    : Prop =
+  match tree {
+    Ret value ↦
+      Equal
+        (Prod r w)
+        (private_run_tree e resp r w host after world tree)
+        (MkProd r w value world);
+    Vis op next ↦
+      And
+        (agree world op)
+        (Equal
+          (Prod r w)
+          (private_run_tree e resp r w host after world tree)
+          (private_run_tree e resp r w host after (after world op) (next (host world op))))
+  }
+
+theorem private_first_agrees
+      (e : Type)
+      (resp : e → Type)
+      (r : Type)
+      (w : Type)
+      (host : w → (op : e) → resp op)
+      (after : w → e → w)
+      (agree : w → e → Prop)
+      (agrees : (world : w) → (op : e) → agree world op)
+      (world : w)
+      (tree : ITree e resp r)
+    : private_first e resp r w host after agree world tree =
+  match tree {
+    Ret _ ↦ Refl;
+    Vis op next ↦
+      and_intro
+        (agree world op)
+        (Equal
+          (Prod r w)
+          (private_run_tree e resp r w host after world (Vis e resp r op next))
+          (private_run_tree e resp r w host after (after world op) (next (host world op))))
+        (agrees world op)
+        Refl
+  }
+
+-- One visit, and the answer that `finish` makes of it.
+fn private_visit
+      (e : Type)
+      (resp : e → Type)
+      (x : Type)
+      (y : Type)
+      (close : e)
+      (finish : x → resp close → y)
+      (value : x)
+    : ITree e resp y =
+  Vis e resp y close (λanswer. Ret e resp y (finish value answer))
+
+-- The same by what the model said, at the world in which the body ended.
+fn private_closed
+      (e : Type)
+      (resp : e → Type)
+      (w : Type)
+      (after : w → e → w)
+      (x : Type)
+      (y : Type)
+      (close : e)
+      (finish : x → resp close → y)
+      (said : w → resp close)
+      (ended : Prod x w)
+    : Prod y w =
+  match ended {
+    MkProd value at ↦ MkProd y w (finish value (said at)) (after at close)
+  }
+
+theorem private_close
+      (e : Type)
+      (resp : e → Type)
+      (w : Type)
+      (host : w → (op : e) → resp op)
+      (after : w → e → w)
+      (x : Type)
+      (y : Type)
+      (close : e)
+      (finish : x → resp close → y)
+      (said : w → resp close)
+      (agrees : (at : w) → Equal (resp close) (host at close) (said at))
+      (ended : Prod x w)
+    : Equal
+        (Prod y w)
+        (private_run_rest e resp x y w host after (private_visit e resp x y close finish) ended)
+        (private_closed e resp w after x y close finish said ended) =
+  match ended {
+    MkProd value at ↦
+      private_cong
+        (resp close)
+        (Prod y w)
+        (λanswer. MkProd y w (finish value answer) (after at close))
+        (host at close)
+        (said at)
+        (agrees at)
+  }
+
+-- The rest of a bracket, once its acquisition has been answered.
+fn private_opened
+      (e : Type)
+      (resp : e → Type)
+      (o : Type)
+      (t : Type)
+      (h : Type)
+      (x : Type)
+      (y : Type)
+      (refused : o → y)
+      (wrap : t → h)
+      (body : h → ITree e resp x)
+      (release : t → x → ITree e resp y)
+      (got : Result o t)
+    : ITree e resp y =
+  match got {
+    Err error ↦ Ret e resp y (refused error);
+    Ok resource ↦ bind e resp x y (body (wrap resource)) (release resource)
+  }
+
+-- What must hold of a bracket for its run to end in `final`, by what the model
+-- said of the acquisition. A success speaks about every handle that is described
+-- so, since a description does not determine the handle.
+fn private_bracket_run
+      (e : Type)
+      (resp : e → Type)
+      (w : Type)
+      (host : w → (op : e) → resp op)
+      (after : w → e → w)
+      (o : Type)
+      (u : Type)
+      (h : Type)
+      (x : Type)
+      (y : Type)
+      (refused : o → y)
+      (same : h → u → Prop)
+      (settle : u → Prod x w → Prod y w)
+      (body : h → ITree e resp x)
+      (world : w)
+      (final : Prod y w)
+      (said : Result o u)
+    : Prop =
+  match said {
+    Err error ↦ Equal (Prod y w) (MkProd y w (refused error) world) final;
+    Ok acquired ↦
+      (handle : h)
+        → same handle acquired → Equal
+        (Prod y w)
+        (settle acquired (private_run_tree e resp x w host after world (body handle)))
+        final
+  }
+
+-- A tree, then its release: by the law of `bind` and the law of the release.
+theorem private_released
+      (e : Type)
+      (resp : e → Type)
+      (w : Type)
+      (host : w → (op : e) → resp op)
+      (after : w → e → w)
+      (x : Type)
+      (y : Type)
+      (tree : ITree e resp x)
+      (release : x → ITree e resp y)
+      (settle : Prod x w → Prod y w)
+      (closes : (ended : Prod x w)
+        → Equal
+        (Prod y w)
+        (private_run_rest e resp x y w host after release ended)
+        (settle ended))
+      (world : w)
+      (final : Prod y w)
+      (given : Equal
+        (Prod y w)
+        (settle (private_run_tree e resp x w host after world tree))
+        final)
+    : Equal
+        (Prod y w)
+        (private_run_tree e resp y w host after world (bind e resp x y tree release))
+        final =
+  J
+    (λlater _.
+      Equal
+        (Prod y w)
+        (private_run_tree e resp y w host after world (bind e resp x y tree release))
+        later)
+    (J
+      (λlater _.
+        Equal
+          (Prod y w)
+          (private_run_tree e resp y w host after world (bind e resp x y tree release))
+          later)
+      (private_run_tree_bind e resp x y w host after release world tree)
+      (closes (private_run_tree e resp x w host after world tree)))
+    given
+
+-- The law of every bracket, by cases on the actual answer `got`. It agrees with
+-- `said`, so `each` speaks about the same case.
+theorem private_bracket
+      (e : Type)
+      (resp : e → Type)
+      (w : Type)
+      (host : w → (op : e) → resp op)
+      (after : w → e → w)
+      (o : Type)
+      (t : Type)
+      (u : Type)
+      (h : Type)
+      (x : Type)
+      (y : Type)
+      (refused : o → y)
+      (told : t → u)
+      (wrap : t → h)
+      (same : h → u → Prop)
+      (settle : u → Prod x w → Prod y w)
+      (body : h → ITree e resp x)
+      (self : (resource : t) → same (wrap resource) (told resource))
+      (release : t → x → ITree e resp y)
+      (closes : (resource : t)
+        → (ended : Prod x w)
+        → Equal
+        (Prod y w)
+        (private_run_rest e resp x y w host after (release resource) ended)
+        (settle (told resource) ended))
+      (world : w)
+      (final : Prod y w)
+      (said : Result o u)
+      (each : private_bracket_run
+        e
+        resp
+        w
+        host
+        after
+        o
+        u
+        h
+        x
+        y
+        refused
+        same
+        settle
+        body
+        world
+        final
+        said)
+      (got : Result o t)
+    : Equal (Result o u) (answer_told o t u told got) said
+      → Equal
+        (Prod y w)
+        (private_run_tree
+          e
+          resp
+          y
+          w
+          host
+          after
+          world
+          (private_opened e resp o t h x y refused wrap body release got))
+        final =
+  match got {
+    Err error ↦
+      λagrees.
+        (J
+          (λgiven_answer _.
+            private_bracket_run
+              e
+              resp
+              w
+              host
+              after
+              o
+              u
+              h
+              x
+              y
+              refused
+              same
+              settle
+              body
+              world
+              final
+              given_answer)
+          each
+          (private_sym (Result o u) (answer_told o t u told (Err o t error)) said agrees));
+    Ok resource ↦
+      λagrees.
+        private_released
+          e
+          resp
+          w
+          host
+          after
+          x
+          y
+          (body (wrap resource))
+          (release resource)
+          (settle (told resource))
+          (closes resource)
+          world
+          final
+          (J
+            (λgiven_answer _.
+              private_bracket_run
+                e
+                resp
+                w
+                host
+                after
+                o
+                u
+                h
+                x
+                y
+                refused
+                same
+                settle
+                body
+                world
+                final
+                given_answer)
+            each
+            (private_sym (Result o u) (answer_told o t u told (Ok o t resource)) said agrees)
+            (wrap resource)
+            (self resource))
+  }

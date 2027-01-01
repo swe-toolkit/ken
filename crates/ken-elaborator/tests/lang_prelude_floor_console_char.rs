@@ -417,6 +417,49 @@ fn console_stream_family_and_eq_char_keep_exact_checked_ids_without_trust() {
     ] {
         expected_added.insert(("Capability.System.Readiness".to_string(), name.to_string()));
     }
+    // Transition sentinel: LANG-HOST-ANSWERS-DESCRIBED adds the home of the description of
+    // requests and answers. A later home expansion must update this inventory.
+    for name in [
+        "SpanTold",
+        "MkSpanTold",
+        "ReadTold",
+        "ReadToldSome",
+        "ReadToldEof",
+        "HostRequest",
+        "AskOpen",
+        "AskBuffer",
+        "AskReadNext",
+        "AskFreeze",
+        "AskMetadata",
+        "AskClose",
+        "AskConsole",
+        "AskOther",
+        "HostReply",
+        "answer_told",
+        "span_told",
+        "buffer_told",
+        "read_told",
+        "HostAnswers",
+        "HostAgrees",
+        "run_host",
+        "run_result",
+        "run_world",
+        "run_host_next",
+        "run_host_pure",
+        "run_host_bind",
+        "FirstAnswerAgrees",
+        "first_answer_agrees",
+        "settled",
+        "ResourceRun",
+        "run_host_with_resource",
+        "BufferRun",
+        "run_host_with_buffer",
+        "read_window",
+        "ReadNextRun",
+        "run_host_read_next",
+    ] {
+        expected_added.insert(("Capability.System.HostModel".to_string(), name.to_string()));
+    }
     for (home, name) in [
         ("Capability.Time.Monotonic", "monotonic_now"),
         ("Capability.Time.Monotonic", "sleep_until"),
