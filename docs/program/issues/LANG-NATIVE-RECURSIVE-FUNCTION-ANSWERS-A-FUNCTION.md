@@ -1,13 +1,13 @@
 ---
 id: LANG-NATIVE-RECURSIVE-FUNCTION-ANSWERS-A-FUNCTION
 title: "A recursive function whose answer is a function is refused natively, though the same function with its arguments written as parameters builds: sort and factor stop there"
-status: active
+status: merged
 owner: language
 size: S
 tier: T1
 gate: architect
 depends_on: []
-blocks: []
+blocks: [LANG-NATIVE-MATCH-IN-AN-ARM-THAT-ANSWERS-A-FUNCTION]
 github: null
 origin: "Research evt_69fc68p4z8pgr, 2026-12-31, asked by the Steward why dd and sort do not build natively, for the operator's ruling of that day: clear the common native refusals before linux ABI 2. L1."
 ---

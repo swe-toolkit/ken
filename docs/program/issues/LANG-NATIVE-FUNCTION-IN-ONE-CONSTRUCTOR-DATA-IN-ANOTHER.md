@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-CHOSEN-FUNCTIONS-IN-A-CHAIN]
-blocks: [LANG-NATIVE-FUNCTIONS-IN-A-LIST-MADE-AT-RUN-TIME, LANG-NATIVE-FUNCTION-BEHIND-A-MATCH-ON-AN-INDEXED-FAMILY]
+blocks: [LANG-NATIVE-FUNCTION-BEHIND-A-MATCH-ON-AN-INDEXED-FAMILY]
 github: null
 origin: "Adversary evt_16g3g3ptcjm04 (hunt of UNION-50), 2026-12-29. Steward-framed 2026-12-29. L1b."
 ---
@@ -77,6 +77,8 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   chosen does not happen.
 - **AC-3.** The header of `rt_native_function_built_once.rs` names what stays
   refused.
+- **AC-4.** If it lands after `LANG-NATIVE-FUNCTIONS-IN-A-LIST-MADE-AT-RUN-TIME`, it
+  owes that frame's AC-4. Both packages stay (`evt_hybrbv49af9y`).
 - **Mutation.** Without the repair AC-1 is red. CI is green.
 
 ## Stop

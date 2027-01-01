@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-PLANNER-LISTS-ALL-CALLS-AGAIN
 title: "The planner of the native compiler lists all calls of the program again for each answer that it follows, and plans the whole program three times: 490 of the 576 seconds of sort"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1
@@ -40,8 +40,9 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 - **AC-1.** The three programs of the growth: the time in the planner grows no
   faster than the size of the program, and the third takes less than 30 s.
-- **AC-2.** The object of every program of the named test files is octet for
-  octet the same. This package changes no plan.
+- **AC-2** (amended, `evt_56aphvm9mhzqa`). The object of each of 436 kept programs
+  and 14 tools is octet for octet the same, or the refusal says the same. This
+  package changes no plan.
 - **AC-3.** The reason for the second and the third planning is in the handoff.
   If one can go without a change of a plan, it goes; otherwise it is named with
   its place.

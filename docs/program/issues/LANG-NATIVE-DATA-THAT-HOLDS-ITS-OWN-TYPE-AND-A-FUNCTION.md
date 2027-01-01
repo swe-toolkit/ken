@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-DATA-THAT-HOLDS-ITS-OWN-TYPE-AND-A-FUNCTION
 title: "A recursive function that takes a data value with a function and a list of the same type in it, such as a command with its subcommands, is refused natively"
-status: active
+status: merged
 owner: foundation
 size: S
 tier: T1
