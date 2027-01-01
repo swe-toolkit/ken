@@ -1740,10 +1740,15 @@ fn calls_given(
 
 /// Every constant `t` names where it runs.
 fn named_constants(t: &Term, found: &mut BTreeSet<GlobalId>) {
+    for_each_named(t, &mut |id| {
+        found.insert(id);
+    });
+}
+
+/// `found` gets each constant that `t` names where it runs, once for each place.
+fn for_each_named(t: &Term, found: &mut dyn FnMut(GlobalId)) {
     match t {
-        Term::Const { id, .. } => {
-            found.insert(*id);
-        }
+        Term::Const { id, .. } => found(*id),
         Term::Lam(_, x)
         | Term::Ascript(x, _)
         | Term::Cast(_, _, _, x)
@@ -1751,22 +1756,22 @@ fn named_constants(t: &Term, found: &mut BTreeSet<GlobalId>) {
         | Term::Proj1(x)
         | Term::Proj2(x)
         | Term::QuotClass(x)
-        | Term::TruncProj(x) => named_constants(x, found),
+        | Term::TruncProj(x) => for_each_named(x, found),
         Term::App(a, b) | Term::Pair(a, b) => {
-            named_constants(a, found);
-            named_constants(b, found);
+            for_each_named(a, found);
+            for_each_named(b, found);
         }
         Term::Let { val, body, .. } => {
-            named_constants(val, found);
-            named_constants(body, found);
+            for_each_named(val, found);
+            for_each_named(body, found);
         }
         Term::Elim { methods, scrut, .. } => {
-            named_constants(scrut, found);
-            methods.iter().for_each(|m| named_constants(m, found));
+            for_each_named(scrut, found);
+            methods.iter().for_each(|m| for_each_named(m, found));
         }
         Term::QuotElim { method, scrut, .. } => {
-            named_constants(method, found);
-            named_constants(scrut, found);
+            for_each_named(method, found);
+            for_each_named(scrut, found);
         }
         _ => {}
     }
@@ -2551,6 +2556,13 @@ impl StrictHead<'_> {
             ctx.pop();
             return (kept, subst0(&head, &v));
         }
+        // A call performs where it stands, so an action that is stored must not be one.
+        if !only_once {
+            if let Some(action) = self.procedures_written_out(&v) {
+                ctx.truncate(at);
+                return self.enter(ctx, kept, action, ty, body);
+            }
+        }
         // Reducing the body can leave one use that runs once, or none. Nothing
         // is computed twice then.
         let last = more.len();
@@ -3159,6 +3171,9 @@ impl StrictHead<'_> {
         if !set.evaluation_reaches(self.env, ctx.len(), &v) || (sharing && builds_value(self.env, &v)) {
             return v;
         }
+        if let Some(action) = self.procedures_written_out(&v) {
+            return self.field(ctx, kept, &action, Some(ty), set);
+        }
         let written = weaken(a, (ctx.len() - depth) as i64);
         ctx.bind(self.checked, &ty, &written);
         kept.push(Kept {
@@ -3171,6 +3186,69 @@ impl StrictHead<'_> {
             faults: false,
         });
         Term::var(0)
+    }
+
+    /// `v`, an action that is about to be stored because it can fault, with each call of a
+    /// kept procedure at which its value begins written out. `None` if there is none.
+    /// Written out the action is a value, and only what can fault in it is bound.
+    fn procedures_written_out(&self, v: &Term) -> Option<Term> {
+        let written_out = |t: &Term| self.procedures_written_out(t);
+        match v {
+            Term::Ascript(x, _) => written_out(x),
+            Term::Let { ty, val, body } => Some(Term::Let {
+                ty: ty.clone(),
+                val: val.clone(),
+                body: Box::new(written_out(body)?),
+            }),
+            Term::Elim {
+                fam,
+                level_args,
+                params,
+                motive,
+                methods,
+                indices,
+                scrut,
+            } => {
+                let binders = known_method_binders(self.env, *fam, methods)?;
+                let first = written_out(scrut);
+                let mut any = first.is_some();
+                let arms = methods.iter().zip(binders).map(|(method, binders)| {
+                    let arm = opened(method, binders).and_then(|(domains, body)| {
+                        Some(under_lambdas(domains, written_out(body)?))
+                    });
+                    any |= arm.is_some();
+                    arm.unwrap_or_else(|| method.clone())
+                });
+                let methods = arms.collect();
+                any.then(|| Term::Elim {
+                    fam: *fam,
+                    level_args: level_args.clone(),
+                    params: params.clone(),
+                    motive: motive.clone(),
+                    methods,
+                    indices: indices.clone(),
+                    scrut: first.map_or_else(|| scrut.clone(), Box::new),
+                })
+            }
+            Term::Const { .. } | Term::App(..) => {
+                let (head, args) = peel_app(v);
+                let head = match &head {
+                    Term::Const { id, level_args } => {
+                        self.work
+                            .kept
+                            .functions
+                            .get(id)
+                            .filter(|one| one.performs)?;
+                        let (params, body) = self.checked.transparent_body(*id)?;
+                        subst_levels(&body, &params, level_args)
+                    }
+                    Term::Elim { .. } => written_out(&head)?,
+                    _ => return None,
+                };
+                Some(args.into_iter().fold(head, Term::app))
+            }
+            _ => None,
+        }
     }
 
     /// Proofs are erased, so they never run.
@@ -4972,7 +5050,15 @@ fn written_out(
                 memo.steps = Some(0);
                 return false;
             }
-            let left = needs(checked, &work.kept, &mut alone.types, origin, parameters, &normal);
+            let left = needs(
+                checked,
+                &work.kept,
+                &mut alone.types,
+                origin,
+                parameters,
+                function.performs,
+                &normal,
+            );
             left.is_less_than(&function.needs)
         });
         work.faults.results.replace(marks.0);
@@ -6677,6 +6763,7 @@ mod tests {
             &folds,
             tree,
             families,
+            true,
         )
         .expect("the functions that are compiled once");
         let bodies = [(probe, &body)];

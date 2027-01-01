@@ -1474,8 +1474,10 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each but the last has a test row
 
 - **The umask is out of reach.** A tool that makes a file can learn it from the
   mode of that file, but `chmod` makes none.
-- **The native build.** `ken native-build` was stopped after 20 minutes, with no
-  program and no refusal, as with `examples/head` and `examples/wc`. The cause is
-  not known. The tool runs under `ken run` and makes no native claim.
+- **The tool builds natively.** `ken native-build` took 114 s of processor time. Of 34
+  command lines the program gave for 30 what GNU `chmod` gives: output, messages, exit
+  status and the mode of every file. The other four are `+x`, `=r` and `-w`, which
+  need the umask, and `--reference`. The rows of this tool's test run it in the
+  interpreter only.
 - **Reading a directory is written here again.** `du`, `ls` and `rm` have the same
   loop.

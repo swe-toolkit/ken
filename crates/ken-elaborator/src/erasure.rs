@@ -2094,6 +2094,27 @@ fn kept_function(
     })
 }
 
+/// Whether a [`kept_function`] answers a host computation, by its checked type.
+fn kept_procedure(
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    symbol: &StableSymbol,
+    spine: &CheckedHostSpineV1,
+) -> Result<bool, ErasureError> {
+    let type_error = |reason| expression_lowering_error(symbol, "host_answer_member_type", reason);
+    let Some(mut answer) =
+        checked_core::delivered_transparent_type(semantic, symbol).map_err(type_error)?
+    else {
+        return Ok(false);
+    };
+    while let Some(codomain) =
+        checked_core::checked_pi_codomain_through_aliases(semantic, &answer, 1, &spine.host_io)
+            .map_err(type_error)?
+    {
+        answer = codomain;
+    }
+    is_host_io_type(&answer, semantic, symbol, &spine.host_io, Some(&spine.ret))
+}
+
 /// A full-arity direct call to an emitted recursive member, in a computational
 /// match's scrutinee or as a checked HostIO computation's answer, is lowered
 /// as a call to that one emission, never as an inlined first unfolding: a
@@ -2758,32 +2779,9 @@ fn performed_bind_call(
         ));
     };
     native_plans.retire_performed_bind_match(&owner, view)?;
-    if let (true, Some(spine)) = (recursive, spine) {
-        // The host route keeps the checked invocation wrapper and its marker,
-        // and lowers a closure the callee calls as a performing closure.
-        let call = lower_checked_host_computation(
-            &view.scrutinee, declarations, semantic, stack, root, context_depth, spine,
-            branch_remap, scrutinee_path, Some(native_plans), parent_oriented_frame,
-        )?;
-        return Ok(Some((call, ret_branch)));
-    }
-    if recursive {
-        let call = lower_body_term_with_plans(
-            &view.scrutinee,
-            declarations,
-            semantic,
-            stack,
-            root,
-            context_depth,
-            branch_remap,
-            scrutinee_path,
-            native_plans,
-            parent_oriented_frame,
-        )?;
-        return Ok(Some((call, ret_branch)));
-    }
-    let call = lower_emitted_member_call(
+    let call = lower_performed_call(
         &view.scrutinee,
+        recursive,
         declarations,
         semantic,
         stack,
@@ -2794,6 +2792,70 @@ fn performed_bind_call(
         native_plans,
         parent_oriented_frame,
         spine,
+    )?;
+    Ok(Some((call, ret_branch)))
+}
+
+/// Lower `term`, a full call of a member that performs, where it is performed. Its value is the
+/// payload. `recursive` says that it is a checked recursive invocation.
+#[allow(clippy::too_many_arguments)]
+fn lower_performed_call(
+    term: &CheckedCoreBodyTerm,
+    recursive: bool,
+    declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    stack: &mut Vec<StableSymbol>,
+    root: &StableSymbol,
+    context_depth: usize,
+    branch_remap: Option<&BranchBinderRemap>,
+    path: &[u64],
+    native_plans: &mut NativeLoweringPlanCollector,
+    parent_oriented_frame: Option<u64>,
+    spine: Option<&CheckedHostSpineV1>,
+) -> Result<RuntimeExpr, ErasureError> {
+    if let (true, Some(spine)) = (recursive, spine) {
+        // The host route keeps the checked invocation wrapper and its marker,
+        // and lowers a closure the callee calls as a performing closure.
+        return lower_checked_host_computation(
+            term,
+            declarations,
+            semantic,
+            stack,
+            root,
+            context_depth,
+            spine,
+            branch_remap,
+            path,
+            Some(native_plans),
+            parent_oriented_frame,
+        );
+    }
+    if recursive {
+        return lower_body_term_with_plans(
+            term,
+            declarations,
+            semantic,
+            stack,
+            root,
+            context_depth,
+            branch_remap,
+            path,
+            native_plans,
+            parent_oriented_frame,
+        );
+    }
+    lower_emitted_member_call(
+        term,
+        declarations,
+        semantic,
+        stack,
+        root,
+        context_depth,
+        branch_remap,
+        path,
+        native_plans,
+        parent_oriented_frame,
+        spine,
     )?
     .ok_or_else(|| {
         expression_lowering_error(
@@ -2801,8 +2863,69 @@ fn performed_bind_call(
             "performed_bind_call_shape",
             "a performing member scrutinee is not one full-arity emitted call",
         )
-    })?;
-    Ok(Some((call, ret_branch)))
+    })
+}
+
+/// A call that performs, at the end of a computation that is performed here but read as a
+/// tree, as the ending of a bracket inside another one is. The reader gets the `Ret` of the
+/// payload, as from a bind over the call. `None` if `term` is no full call of a named member
+/// that performs: the call of a formal stays refused.
+#[allow(clippy::too_many_arguments)]
+fn performed_call_as_ret(
+    term: &CheckedCoreBodyTerm,
+    declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    stack: &mut Vec<StableSymbol>,
+    root: &StableSymbol,
+    context_depth: usize,
+    branch_remap: Option<&BranchBinderRemap>,
+    path: &[u64],
+    native_plans: &mut NativeLoweringPlanCollector,
+    parent_oriented_frame: Option<u64>,
+) -> Result<Option<RuntimeExpr>, ErasureError> {
+    let (Some(authority), Some(host_io), Some((symbol, arity))) = (
+        &native_plans.performed_members,
+        &native_plans.host_answer_family,
+        declaration_application(term),
+    ) else {
+        return Ok(None);
+    };
+    if !authority.members.contains(symbol)
+        || !answers_host_io(
+            symbol,
+            arity,
+            declarations,
+            semantic,
+            root,
+            host_io,
+            Some(&authority.ret),
+        )?
+    {
+        return Ok(None);
+    }
+    let ret = authority.ret.to_string();
+    let spine = native_plans.host_scrutinee_spine.clone();
+    let call = lower_performed_call(
+        term,
+        recursive_application_spine(term).is_some(),
+        declarations,
+        semantic,
+        stack,
+        root,
+        context_depth,
+        branch_remap,
+        path,
+        native_plans,
+        parent_oriented_frame,
+        spine.as_ref(),
+    )?;
+    Ok(Some(RuntimeExpr::Let {
+        value: Box::new(call),
+        body: Box::new(RuntimeExpr::Construct {
+            constructor: ret,
+            args: vec![RuntimeExpr::Var(0)],
+        }),
+    }))
 }
 
 /// Follow a scrutinee's result positions through checked metadata wrappers,
@@ -3204,9 +3327,13 @@ fn lower_host_closure(
         //
         // The attempt accepts a body that ends in a call of another member, whatever
         // that member answers. So the member's own answer decides whether it performs. A
-        // kept function answers a number or bytes, so it is not asked.
+        // function that does not recur is attempted only if its type says that it answers a
+        // computation, as a kept procedure does.
         let mut trial = native_plans.as_deref().cloned();
-        let attempt = (!kept_function(&package.artifact.semantic, &symbol)).then(|| {
+        let semantic = &package.artifact.semantic;
+        let attempted =
+            !kept_function(semantic, &symbol) || kept_procedure(semantic, &symbol, spine)?;
+        let attempt = attempted.then(|| {
             lower_checked_host_declaration(
                 validated,
                 requested_targets,
@@ -6358,6 +6485,23 @@ fn lower_body_term_with_plans(
         .clone();
     let ends_continuation = std::mem::take(&mut native_plans.ends_host_continuation);
     let performed_here = std::mem::take(&mut native_plans.performed_here);
+    if performed_here && !ends_continuation {
+        let call = performed_call_as_ret(
+            term,
+            declarations,
+            semantic,
+            stack,
+            root,
+            context_depth,
+            branch_remap,
+            path,
+            native_plans,
+            parent_oriented_frame,
+        )?;
+        if let Some(call) = call {
+            return Ok(call);
+        }
+    }
     refuse_host_call_as_data(
         term, false, ends_continuation, &owner, declarations, semantic, root, context_depth,
         branch_remap, path, native_plans,

@@ -6790,6 +6790,22 @@ fn delivered_transparent_body(
     Ok(delivered_definition(semantic, symbol)?.map(|(_, body)| body))
 }
 
+/// The declared type of a transparent declaration.
+pub(crate) fn delivered_transparent_type(
+    semantic: &CheckedCoreSemanticInputs,
+    symbol: &StableSymbol,
+) -> Result<Option<Vec<u8>>, String> {
+    let Some(bytes) = semantic.declarations.get(symbol) else {
+        return Ok(None);
+    };
+    let mut cursor = CanonicalCursor::new(bytes);
+    if cursor.read_tag()? != "transparent" || decode_stable_symbol(&mut cursor)? != *symbol {
+        return Ok(None);
+    }
+    decode_level_params(&mut cursor)?;
+    capture_canonical_term(&mut cursor).map(Some)
+}
+
 /// The level parameters and the body of a transparent declaration.
 fn delivered_definition(
     semantic: &CheckedCoreSemanticInputs,
