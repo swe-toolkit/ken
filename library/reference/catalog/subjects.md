@@ -4,14 +4,13 @@ Availability: **current**
 
 Authority: **derived reference**
 
-This path-preserving index records the first heading of the 40 package sources
+This path-preserving index records the first heading of the 39 package sources
 represented by registered catalog cards. A raw `^# ` search finds one first
-heading in each of 76 checked package documents; the other 36 sources have no
+heading in each of 75 checked package documents; the other 36 sources have no
 registered card in this index. Thus the raw heading population is larger than
 the card-derived subject population.
 
 ```text
-catalog/packages/Application/CommandLine/ArgParse.ken.md:1:# ArgParse
 catalog/packages/Application/Configuration/Decoder.ken.md:1:# Application.Configuration.Decoder
 catalog/packages/Application/Input/Schema.ken.md:1:# Schema
 catalog/packages/Capability/Console/Text.ken.md:1:# `Console` — ordinary text-output helpers

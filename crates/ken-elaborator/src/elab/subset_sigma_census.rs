@@ -59,18 +59,18 @@ fn take_pairs() -> Vec<PairWitness> {
     PAIRS.with(|pairs| std::mem::take(&mut *pairs.borrow_mut()))
 }
 
-// Promise class: transition sentinel. The frame pins these six dependency
+// Promise class: transition sentinel. The frame pins these five dependency
 // closures at the candidate base. Changing their catalog dependency graph
-// requires re-running the introduction census rather than re-recording 16.
+// requires re-running the introduction census rather than re-recording 13.
 // MEASURED: exact roots-loaded results and the pairs emitted at the checked
 // introduction seam, with a second kernel check on each pair.
-// CLAIMED: the six baseline closures stay admitted with sixteen independently
+// CLAIMED: the five baseline closures stay admitted with thirteen independently
 // checked subset pairs and no trusted assumption in a proof field.
 // THE GAP: this does not census a newly added catalog root; the independent
 // 78-root population/parity sweep is a separate acceptance measurement.
 #[cfg(all(test, feature = "catalog-unit-tests"))]
 #[test]
-fn catalog_six_closures_introduce_sixteen_independently_checked_pairs() {
+fn catalog_five_closures_introduce_thirteen_independently_checked_pairs() {
     // Baseline's measured prelude peak was 1,982,464 bytes at 569f52f19.
     // A stated 8 MiB stack provisions more than 6 MiB of headroom for
     // dependency-heavy roots loading; this test does not pin stack depth.
@@ -82,7 +82,6 @@ fn catalog_six_closures_introduce_sixteen_independently_checked_pairs() {
                 .join("../..")
                 .join("catalog/packages");
             let closures = [
-                ("Application.CommandLine.ArgParse", 3),
                 ("Application.Configuration.Decoder", 3),
                 ("Application.Input.Schema", 3),
                 ("Capability.Console.Text", 1),
@@ -122,8 +121,8 @@ fn catalog_six_closures_introduce_sixteen_independently_checked_pairs() {
             }
             assert!(outcomes.iter().zip(closures).all(|(outcome, (name, expected))|
                 outcome == &format!("{name}: obligations={expected} pairs={expected} open=0 trusted=0 expected={expected}")),
-                "six-closure admission and independent pair-check boundary: {outcomes:?}");
-            assert_eq!(total_pairs, 16, "all sixteen introduction events are paired");
+                "five-closure admission and independent pair-check boundary: {outcomes:?}");
+            assert_eq!(total_pairs, 13, "all thirteen introduction events are paired");
             assert_eq!(all_sites.len(), 4, "three Doc leaves and one Console source site");
         })
         .expect("stated catalog stack")
