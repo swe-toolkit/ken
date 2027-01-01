@@ -1,13 +1,13 @@
 ---
 id: RT-NATIVE-BYTES-AT-COMPUTED-INDEX
 title: "Ordinary code is refused natively: one octet of a Bytes value at a place that the program computes. bytes_at builds only with an index known at compile time"
-status: active
+status: merged
 owner: verify
 size: S
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-BYTES-SLICE-RUNTIME-SPAN]
-blocks: [RT-NATIVE-LOOP-OVER-BLOCKS-OF-DD]
+blocks: [RT-NATIVE-LOOP-OVER-BLOCKS-OF-DD, RT-NATIVE-ANSWER-OF-BYTES-AT-KEPT-AS-DATA]
 github: null
 origin: "First native refusal of examples/basenc; reduced by the Steward 2026-12-31 for the operator's ruling of that day: clear the common native refusals before linux ABI 2. L1b."
 ---

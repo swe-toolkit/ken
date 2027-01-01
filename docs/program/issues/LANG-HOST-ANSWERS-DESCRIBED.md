@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: [SPEC-HOST-MODEL]
-blocks: [CAT-HOST-MODEL]
+blocks: [CAT-HOST-MODEL, LANG-HOST-MODEL-LOADED-ON-DEMAND]
 github: null
 origin: "Operator 2026-12-31: \"yes, schedule the host model and cat proofs, and include proofs in the coreutils program in addition to breadth and GNU equivalence.\" Architect ruling evt_2h6wef57z0vg7 the same day. L3."
 ---

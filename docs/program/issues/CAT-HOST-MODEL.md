@@ -1,7 +1,7 @@
 ---
 id: CAT-HOST-MODEL
 title: "A catalog package that runs an action against a pure model of files and the console, with the laws that a proof about a tool needs"
-status: ready
+status: active
 owner: foundation
 size: M
 tier: T1
