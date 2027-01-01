@@ -139,10 +139,11 @@ fn unexpand_goes_on_after_a_lost_output() {
     ]);
 }
 
-/// AC-2. Promise class: normative compatibility vector for the row with a good output, and for
-/// the exit code of the other; GNU names the file there as well, since it reads on after a small
-/// loss. MEASURED: `expand` with a file whose close fails. CLAIMED: a failed write is reported
-/// whether or not the file can be closed. The first row shows that the close does fail.
+/// AC-2. Promise class: normative compatibility vector. MEASURED: `expand` with a file whose close
+/// fails, once with a good output and once with a full one. CLAIMED: a failed write is reported
+/// whether or not the file can be closed. The file is named as well, since the tool reads on after
+/// a small loss, and the reason of the loss is left out after that message. The first row shows
+/// that the close does fail.
 #[cfg(target_arch = "x86_64")]
 #[test]
 fn expand_names_the_write_although_the_close_fails() {
@@ -160,8 +161,9 @@ fn expand_names_the_write_although_the_close_fails() {
     run.preload = Some(library);
     let unclosed = "expand: closed: Input/output error\n".to_owned();
     let good = run.ends("expand closed", None, Stdio::null());
-    assert_eq!(good, (Some(1), unclosed));
-    run.into_full(&[("expand closed", None, 1, &format!("expand: {FULL}"))]);
+    assert_eq!(good, (Some(1), unclosed.clone()));
+    let both = format!("{unclosed}expand: write error\n");
+    run.into_full(&[("expand closed", None, 1, &both)]);
 }
 
 /// Promise class: normative compatibility vector, for what the tools themselves say. GNU's are
