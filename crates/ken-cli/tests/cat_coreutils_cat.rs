@@ -922,3 +922,64 @@ fn the_native_program_equals_the_interpreter() {
     );
     reads_from_elsewhere(&[native.as_ref()], &large);
 }
+
+/// APP-COREUTILS-CAT-IS-PROVED. Promise class: durable invariant. MEASURED: `ken check` on the page
+/// as it is, and with one fault in the program: a number for blank lines under `-b`, numbers that go
+/// up by two, blank lines that are forgotten, a cursor that is lost at the end of a chunk, and a
+/// number that ends with NUL. CLAIMED: the theorems of the page are about the program that runs, and
+/// a fault in what it prints breaks one of them. THE GAP: a fault in `label` that keeps its octets
+/// visible, which only the rows above see, and all that is not in `printed`.
+#[test]
+fn a_fault_in_the_program_breaks_a_theorem() {
+    let page = std::fs::read_to_string(tool()).unwrap();
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let catalog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog");
+    std::os::unix::fs::symlink(catalog.canonicalize().unwrap(), dir.path().join("catalog"))
+        .unwrap();
+    let changes = [
+        ("", "", true),
+        (
+            "    NonblankLines ↦ False\n",
+            "    NonblankLines ↦ True\n",
+            false,
+        ),
+        (
+            "(add_int number (1 : Int)) MidLine held x",
+            "(add_int number (2 : Int)) MidLine held x",
+            false,
+        ),
+        (
+            "False ↦ shown mode number (LineStart True) held x",
+            "False ↦ shown mode number (LineStart False) held x",
+            false,
+        ),
+        (
+            "MkRendered (list_to_bytes emitted) next\n          };",
+            "MkRendered (list_to_bytes emitted) cursor\n          };",
+            false,
+        ),
+        ("const tab : UInt8 = 9", "const tab : UInt8 = 0", false),
+    ];
+    for (right, wrong, holds) in changes {
+        if !holds {
+            assert_eq!(
+                page.matches(right).count(),
+                1,
+                "the page has {right:?} once"
+            );
+        }
+        let changed = dir.path().join("cat.ken.md");
+        std::fs::write(&changed, page.replacen(right, wrong, 1)).unwrap();
+        let checked = Command::new(env!("CARGO_BIN_EXE_ken"))
+            .arg("check")
+            .arg(&changed)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&checked.stderr);
+        assert_eq!(checked.status.success(), holds, "{wrong:?}: {said}");
+        let refusal = ["error[K0004]", "error[E0038]"]
+            .iter()
+            .any(|code| said.contains(code));
+        assert_eq!(refusal, !holds, "{wrong:?}: {said}");
+    }
+}
