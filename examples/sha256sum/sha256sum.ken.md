@@ -412,8 +412,7 @@ fn t (text : String) : Bytes = bytes_encode text
   fold the chunks as `cksum` folds `crc32_update`.
 - **Interpreter cost.** `ken run` takes several seconds per 64-octet block
   of digest work, so the tests keep every file at two blocks or fewer.
-- **Native build.** `ken native-build` refuses the program inside the
-  package: `E0075`, `Protocol::Encoding::Sha256::padding_plan` uses an
-  unsupported dependent motive for `Nat` (lane
-  `unsupported_dependent_motive`). Native is out of scope here, and the
-  package is not changed.
+- **Native build.** `ken native-build` builds the program. Because every chunk
+  of a file is kept until it ends, the size of the files is limited by the
+  `invocation` and `persistent` limits of the resource profile. Past them the
+  program ends with 1 and prints nothing.

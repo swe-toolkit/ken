@@ -5,7 +5,11 @@
 //! it maps producer-local kernel ids to stable package symbols and encodes the
 //! checked-core semantic inputs without making module paths kernel features.
 
+mod given_arguments;
 mod lifted_ih;
+mod same_form;
+
+pub use given_arguments::MatchArgument;
 pub(crate) use lifted_ih::project_lifted_ih_uses;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -374,6 +378,9 @@ pub struct CheckedCoreMatchView {
     /// A motive dependent only through one erased proof domain; its branch
     /// methods carry an extra Ω binder after the constructor telescope.
     pub convoy_erased_proof_binder: bool,
+    /// The arguments that the match still takes, if it answers a function whose type names
+    /// the matched value. The decoder hands each into the arms ([`given_arguments`]).
+    pub arguments: Vec<MatchArgument>,
     // Erasure-only projection. Never serialized, and absent on a public
     // checked body view until direct elimination has validated the source pair.
     pub(crate) support_elimination: Option<CheckedSupportElimination>,
@@ -1820,7 +1827,13 @@ pub fn checked_core_body_view_for_selection(
     for symbol in &selection.reachable_declarations {
         declarations.insert(
             symbol.clone(),
-            decode_declaration_body_view(semantic, selection, symbol, BodyTypeArguments::Carry)?,
+            decode_declaration_body_view(
+                semantic,
+                selection,
+                symbol,
+                BodyTypeArguments::Carry,
+                BodyMatchArguments::InTheArms,
+            )?,
         );
     }
 
@@ -1856,6 +1869,29 @@ pub(crate) fn validated_declaration_body_view(
     )
 }
 
+/// The body as it is written, for a reader that walks the checked term beside it. The
+/// arguments of a match stand around the match, and nothing is asked of them here.
+pub(crate) fn validated_declaration_body_view_as_written(
+    validated: ValidatedCheckedCorePackage<'_>,
+    selection: &CheckedCoreBodyViewSelection,
+    symbol: &StableSymbol,
+) -> Result<CheckedCoreDeclarationBodyView, CheckedCoreBodyViewError> {
+    selected_declaration_body_view(
+        validated,
+        selection,
+        symbol,
+        BodyTypeArguments::Carry,
+        BodyMatchArguments::AsWritten,
+    )
+}
+
+/// Where the arguments of a match that answers a function stand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BodyMatchArguments {
+    InTheArms,
+    AsWritten,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum BodyTypeArguments {
     Carry,
@@ -1870,6 +1906,22 @@ pub(crate) fn validated_declaration_body_view_with_type_arguments(
     symbol: &StableSymbol,
     type_arguments: BodyTypeArguments,
 ) -> Result<CheckedCoreDeclarationBodyView, CheckedCoreBodyViewError> {
+    selected_declaration_body_view(
+        validated,
+        selection,
+        symbol,
+        type_arguments,
+        BodyMatchArguments::InTheArms,
+    )
+}
+
+fn selected_declaration_body_view(
+    validated: ValidatedCheckedCorePackage<'_>,
+    selection: &CheckedCoreBodyViewSelection,
+    symbol: &StableSymbol,
+    type_arguments: BodyTypeArguments,
+    match_arguments: BodyMatchArguments,
+) -> Result<CheckedCoreDeclarationBodyView, CheckedCoreBodyViewError> {
     let semantic = check_selection_against_package(validated.package(), selection)?;
     if !selection.reachable_declarations.contains(symbol) {
         return Err(
@@ -1879,7 +1931,7 @@ pub(crate) fn validated_declaration_body_view_with_type_arguments(
             },
         );
     }
-    decode_declaration_body_view(semantic, selection, symbol, type_arguments)
+    decode_declaration_body_view(semantic, selection, symbol, type_arguments, match_arguments)
 }
 
 /// Decide whether a checked runtime match actually consumes a computational
@@ -2309,6 +2361,7 @@ fn decode_declaration_body_view(
     selection: &CheckedCoreBodyViewSelection,
     symbol: &StableSymbol,
     type_arguments: BodyTypeArguments,
+    match_arguments: BodyMatchArguments,
 ) -> Result<CheckedCoreDeclarationBodyView, CheckedCoreBodyViewError> {
     let bytes = semantic.declarations.get(symbol).ok_or_else(|| {
         CheckedCoreBodyViewError::MissingDeclarationBody {
@@ -2317,6 +2370,7 @@ fn decode_declaration_body_view(
     })?;
     let mut cursor = CanonicalCursor::new(bytes);
     cursor.body_type_arguments = type_arguments;
+    cursor.body_match_arguments = match_arguments;
     let kind = cursor
         .read_tag()
         .map_err(|reason| malformed_body(symbol, reason))?;
@@ -2368,6 +2422,12 @@ fn decode_declaration_body_view(
         return Err(CheckedCoreBodyViewError::TrailingCanonicalBytes {
             symbol: symbol.clone(),
             remaining: cursor.remaining(),
+        });
+    }
+    if let Some(family) = given_arguments::waits_for_a_proof(&body) {
+        return Err(CheckedCoreBodyViewError::UnsupportedDependentMotive {
+            symbol: symbol.clone(),
+            family: family.clone(),
         });
     }
 
@@ -3620,6 +3680,7 @@ pub(crate) struct CanonicalCursor<'a> {
     bytes: &'a [u8],
     pos: usize,
     body_type_arguments: BodyTypeArguments,
+    body_match_arguments: BodyMatchArguments,
 }
 
 impl<'a> CanonicalCursor<'a> {
@@ -3628,6 +3689,7 @@ impl<'a> CanonicalCursor<'a> {
             bytes,
             pos: 0,
             body_type_arguments: BodyTypeArguments::Carry,
+            body_match_arguments: BodyMatchArguments::InTheArms,
         }
     }
 
@@ -3857,9 +3919,13 @@ fn decode_supported_body_term_after_tag(
                 plan,
             );
         }
-        "cast" => {
-            BodyChildren::Identity(Some(decode_body_cast_prefix(tag, cursor, semantic, owner)?))
-        }
+        "cast" => BodyChildren::Identity(Some(decode_body_cast_prefix(
+            tag,
+            cursor,
+            semantic,
+            owner,
+            type_context,
+        )?)),
         "lam" => BodyChildren::Lambda(decode_body_lambda_header(
             cursor,
             semantic,
@@ -3888,6 +3954,7 @@ fn decode_supported_body_term_after_tag(
         child_expected,
         plan,
     )?;
+    let mut argument_start = 0;
     let second = match children {
         BodyChildren::Identity(_) => return Ok(first),
         BodyChildren::CollapsedPair(_) => {
@@ -3902,6 +3969,7 @@ fn decode_supported_body_term_after_tag(
             ));
         }
         BodyChildren::Application { function_start } => {
+            argument_start = cursor.pos;
             match prepare_body_argument(
                 cursor,
                 semantic,
@@ -3910,7 +3978,10 @@ fn decode_supported_body_term_after_tag(
                 function_start,
                 &first,
             )? {
-                BodyArgument::Value(value) => return Ok(finish_body_application(first, value)),
+                BodyArgument::Value(value) => {
+                    let term = &cursor.bytes[argument_start..cursor.pos];
+                    return finish_body_application(semantic, owner, first, value, term);
+                }
                 BodyArgument::Decode(expected) => BodySecondChild::Argument(expected),
             }
         }
@@ -3937,12 +4008,18 @@ fn decode_supported_body_term_after_tag(
         child_expected,
         plan,
     )?;
-    Ok(match second {
-        BodySecondChild::Argument(_) => finish_body_application(first, child),
-        BodySecondChild::Let { value_type, .. } => {
-            finish_body_let(value_type, erased_binder(plan, node_id), first, child)
+    match second {
+        BodySecondChild::Argument(_) => {
+            let term = &cursor.bytes[argument_start..cursor.pos];
+            finish_body_application(semantic, owner, first, child, term)
         }
-    })
+        BodySecondChild::Let { value_type, .. } => Ok(finish_body_let(
+            value_type,
+            erased_binder(plan, node_id),
+            first,
+            child,
+        )),
+    }
 }
 
 // The non-leaf arms that decode one or two immediate children share the
@@ -4230,19 +4307,36 @@ fn prepare_body_argument(
         .map_err(|reason| malformed_body(owner, reason))
 }
 
+/// `term` is the checked term of the argument.
 #[inline(never)]
 fn finish_body_application(
+    semantic: &CheckedCoreSemanticInputs,
+    owner: &StableSymbol,
     function: CheckedCoreBodyTerm,
     argument: CheckedCoreBodyTerm,
-) -> CheckedCoreBodyTerm {
-    if let CheckedCoreBodyTerm::PrimitiveApplication(mut view) = function {
-        view.arguments.push(argument);
-        return CheckedCoreBodyTerm::PrimitiveApplication(view);
-    }
-    CheckedCoreBodyTerm::Application {
+    term: &[u8],
+) -> Result<CheckedCoreBodyTerm, CheckedCoreBodyViewError> {
+    let function = match function {
+        CheckedCoreBodyTerm::PrimitiveApplication(mut view) => {
+            view.arguments.push(argument);
+            return Ok(CheckedCoreBodyTerm::PrimitiveApplication(view));
+        }
+        CheckedCoreBodyTerm::Match(view) if !view.arguments.is_empty() => {
+            let family = view.family_symbol.clone();
+            return given_arguments::give(semantic, view, &argument, term)
+                .map_err(|reason| malformed_body(owner, reason))?
+                .map(CheckedCoreBodyTerm::Match)
+                .ok_or_else(|| CheckedCoreBodyViewError::UnsupportedDependentMotive {
+                    symbol: owner.clone(),
+                    family,
+                });
+        }
+        function => function,
+    };
+    Ok(CheckedCoreBodyTerm::Application {
         function: Box::new(function),
         argument: Box::new(argument),
-    }
+    })
 }
 
 #[inline(never)]
@@ -4266,11 +4360,12 @@ fn decode_body_cast_prefix(
     cursor: &mut CanonicalCursor<'_>,
     semantic: &CheckedCoreSemanticInputs,
     owner: &StableSymbol,
+    type_context: &[Vec<u8>],
 ) -> Result<Vec<u8>, CheckedCoreBodyViewError> {
-    // Index refinement changes types but not the stored representation.
+    // Nothing is done at run time, so the value must fit both types as it is stored.
     let source = decode_body_canonical_term(cursor, owner)?;
     let target = decode_body_canonical_term(cursor, owner)?;
-    if !index_erased_equal(semantic, &source, &target)
+    if !same_form::have_the_same_form(semantic, type_context, &source, &target)
         .map_err(|reason| malformed_body(owner, reason))?
     {
         return Err(CheckedCoreBodyViewError::UnsupportedTermShape {
@@ -5546,7 +5641,14 @@ fn decode_supported_match_view(
     let indices = decode_match_indices(cursor, owner, &header)?;
     let scrutinee =
         decode_supported_body_term(cursor, semantic, selection, owner, type_context, None, plan)?;
-    Ok(finish_match_view(header, indices, scrutinee, branches, node_id))
+    let view = finish_match_view(header, indices, scrutinee, branches, node_id);
+    if !given_arguments::can_be_given(&view) {
+        return Err(CheckedCoreBodyViewError::UnsupportedDependentMotive {
+            symbol: owner.clone(),
+            family: view.family_symbol,
+        });
+    }
+    Ok(CheckedCoreBodyTerm::Match(view))
 }
 
 struct MatchDecodeHeader<'a> {
@@ -5557,6 +5659,7 @@ struct MatchDecodeHeader<'a> {
     motive: Vec<u8>,
     computational_recursive_hypotheses: bool,
     convoy_erased_proof_binder: bool,
+    arguments: Vec<MatchArgument>,
     method_count: usize,
 }
 
@@ -5608,6 +5711,18 @@ fn decode_match_header<'a>(
         shape,
         Some(MotiveShape::Convoyed | MotiveShape::IndexConvoyed)
     );
+    let arguments = if shape == Some(MotiveShape::OneForm)
+        && cursor.body_match_arguments == BodyMatchArguments::InTheArms
+    {
+        given_arguments::of_motive(semantic, type_context, &motive, data.index_count + 1)
+            .map_err(|reason| malformed_body(owner, reason))?
+            .ok_or_else(|| CheckedCoreBodyViewError::UnsupportedDependentMotive {
+                symbol: owner.clone(),
+                family: family_symbol.clone(),
+            })?
+    } else {
+        Vec::new()
+    };
 
     let method_count = cursor
         .read_len()
@@ -5628,6 +5743,7 @@ fn decode_match_header<'a>(
         motive,
         computational_recursive_hypotheses,
         convoy_erased_proof_binder,
+        arguments,
         method_count,
     })
 }
@@ -5782,7 +5898,7 @@ fn finish_match_view(
     scrutinee: CheckedCoreBodyTerm,
     branches: Vec<CheckedCoreMatchBranchView>,
     checked_node_id: Option<u32>,
-) -> CheckedCoreBodyTerm {
+) -> CheckedCoreMatchView {
     let MatchDecodeHeader {
         family_symbol,
         level_args,
@@ -5790,9 +5906,10 @@ fn finish_match_view(
         motive,
         computational_recursive_hypotheses,
         convoy_erased_proof_binder,
+        arguments,
         ..
     } = header;
-    CheckedCoreBodyTerm::Match(CheckedCoreMatchView {
+    CheckedCoreMatchView {
         family_symbol,
         level_args,
         parameters,
@@ -5802,10 +5919,11 @@ fn finish_match_view(
         branches,
         computational_recursive_hypotheses,
         convoy_erased_proof_binder,
+        arguments,
         support_elimination: None,
         lifted_host_match_ordinal: None,
         checked_node_id,
-    })
+    }
 }
 
 fn checked_constructor_view(
@@ -5887,9 +6005,8 @@ fn validate_supported_match_motive(
         Some(
             MotiveShape::ConstantType
             | MotiveShape::Convoyed
-            | MotiveShape::IndexDependent
             | MotiveShape::IndexConvoyed
-            | MotiveShape::ParameterIrrelevantDependent,
+            | MotiveShape::OneForm,
         ) => Ok(true),
         Some(MotiveShape::Dependent) => Err(CheckedCoreBodyViewError::UnsupportedDependentMotive {
             symbol: owner.clone(),
@@ -5927,15 +6044,13 @@ enum MotiveShape {
     /// Any dependence on the scrutinee is confined to the domain of a
     /// trailing Π whose branch binder and call argument the plan erases.
     Convoyed,
-    IndexDependent,
     /// The convoy motive `Π(Eq ..). Π(w : F ..). R` of `index_convoy_telescope`.
     /// Its branch methods take that proof as an erased binder after the
     /// constructor telescope, like `Convoyed`.
     IndexConvoyed,
-    /// A rigid family spine whose binder-dependent parameters reach only
-    /// Ω-sorted constructor fields (`parameter_irrelevant_dependent_motive_body`).
-    /// Representation is binder-independent, as for `IndexDependent`.
-    ParameterIrrelevantDependent,
+    /// The type names the matched value, but every value of it has the same form at run
+    /// time, whatever was matched ([`same_form`]).
+    OneForm,
     Dependent,
     ProofOnly,
 }
@@ -5962,50 +6077,6 @@ fn family_spine_head(
         }
         _ => Ok(None),
     }
-}
-
-/// Two canonical types equal except in index arguments, compared through Π.
-/// Family heads, level arguments, and parameters must be byte-identical.
-fn index_erased_equal(
-    semantic: &CheckedCoreSemanticInputs,
-    left: &[u8],
-    right: &[u8],
-) -> Result<bool, String> {
-    if left == right {
-        return Ok(true);
-    }
-    let mut l = CanonicalCursor::new(left);
-    let mut r = CanonicalCursor::new(right);
-    if l.read_tag()? == "pi" && r.read_tag()? == "pi" {
-        let left_domain = capture_canonical_term(&mut l)?;
-        let left_codomain = capture_canonical_term(&mut l)?;
-        let right_domain = capture_canonical_term(&mut r)?;
-        let right_codomain = capture_canonical_term(&mut r)?;
-        return Ok(l.remaining() == 0
-            && r.remaining() == 0
-            && index_erased_equal(semantic, &left_domain, &right_domain)?
-            && index_erased_equal(semantic, &left_codomain, &right_codomain)?);
-    }
-    let (mut left_args, mut right_args) = (Vec::new(), Vec::new());
-    let mut l = CanonicalCursor::new(left);
-    let mut r = CanonicalCursor::new(right);
-    let (Some((family, left_head)), Some((_, right_head))) = (
-        family_spine_head(&mut l, &mut left_args)?,
-        family_spine_head(&mut r, &mut right_args)?,
-    ) else {
-        return Ok(false);
-    };
-    if left_head != right_head || l.remaining() != 0 || r.remaining() != 0 {
-        return Ok(false);
-    }
-    let Some(data) = semantic.data_metadata.get(&family) else {
-        return Ok(false);
-    };
-    let arity = data.parameter_count + data.index_count;
-    Ok(data.index_count > 0
-        && left_args.len() == arity
-        && right_args.len() == arity
-        && left_args[..data.parameter_count] == right_args[..data.parameter_count])
 }
 
 /// An indexed family's parameters must be independent of every motive binder.
@@ -6036,50 +6107,24 @@ fn index_only_dependent_motive_body(
     Ok(true)
 }
 
-/// A rigid family spine `F p̄ ī` in which some parameter mentions a motive
-/// binder, and every constructor field whose checked type mentions such a
-/// parameter is Ω-sorted. Indices and Ω fields are erased, so the runtime
-/// representation does not depend on the binder. Unreadable data refuses.
-fn parameter_irrelevant_dependent_motive_body(
+/// Whether every constructor field of `family` whose checked type mentions the parameter at
+/// `position` is Ω-sorted. Those fields are erased, so what is stored does not depend on the
+/// parameter. Unreadable data gives no.
+fn parameter_reaches_only_proofs(
     semantic: &CheckedCoreSemanticInputs,
-    body: &[u8],
-    binders: usize,
+    family: &StableSymbol,
+    position: usize,
 ) -> Result<bool, String> {
-    let mut cursor = CanonicalCursor::new(body);
-    let mut args = Vec::new();
-    let Some((family, _)) = family_spine_head(&mut cursor, &mut args)? else {
-        return Ok(false);
-    };
-    if cursor.remaining() != 0 {
-        return Ok(false);
-    }
-    let Some(data) = semantic.data_metadata.get(&family) else {
-        return Ok(false);
-    };
-    if args.len() != data.parameter_count + data.index_count {
-        return Ok(false);
-    }
-    let mut dependent_parameters = Vec::new();
-    for (position, parameter) in args[..data.parameter_count].iter().enumerate() {
-        if mentions_motive_binder(parameter, binders)? {
-            dependent_parameters.push(position);
-        }
-    }
-    if dependent_parameters.is_empty() {
-        return Ok(false);
-    }
     // The declared constructor population, from the family's delivered
     // declaration bytes: `data.constructors` may be partial or empty.
-    let Some((declared_parameters, constructors)) =
-        delivered_family_constructor_signatures(semantic, &family)?
+    let Some((parameters, constructors)) =
+        delivered_family_constructor_signatures(semantic, family)?
     else {
         return Ok(false);
     };
-    if declared_parameters != data.parameter_count {
-        return Ok(false);
-    }
+    let parameters = parameters.len();
     for (fields, mut ty) in constructors {
-        for depth in 0..data.parameter_count + fields {
+        for depth in 0..parameters + fields {
             let mut pi = CanonicalCursor::new(&ty);
             if pi.read_tag()? != "pi" {
                 return Ok(false);
@@ -6089,15 +6134,12 @@ fn parameter_irrelevant_dependent_motive_body(
             if pi.remaining() != 0 {
                 return Ok(false);
             }
-            if depth >= data.parameter_count {
-                for &position in &dependent_parameters {
-                    if canonical_term_contains_free_var(&domain, depth - 1 - position)?
-                        && delivered_sort_kind(semantic, SortScope::EMPTY, &domain)?
-                            != Some(SortKind::Omega)
-                    {
-                        return Ok(false);
-                    }
-                }
+            if depth >= parameters
+                && canonical_term_contains_free_var(&domain, depth - 1 - position)?
+                && delivered_sort_kind(semantic, SortScope::EMPTY, &domain)?
+                    != Some(SortKind::Omega)
+            {
+                return Ok(false);
             }
             ty = codomain;
         }
@@ -6106,13 +6148,13 @@ fn parameter_irrelevant_dependent_motive_body(
 }
 
 /// Every declared constructor of `family`, read from its delivered
-/// declaration bytes, with the declared parameter count. Each entry is the
+/// declaration bytes, with the types of the declared parameters. Each entry is the
 /// constructor's field count and its checked type (parameter Pis first).
 /// `None` when the family declaration is not delivered.
 fn delivered_family_constructor_signatures(
     semantic: &CheckedCoreSemanticInputs,
     family: &StableSymbol,
-) -> Result<Option<(usize, Vec<(usize, Vec<u8>)>)>, String> {
+) -> Result<Option<(Vec<Vec<u8>>, Vec<(usize, Vec<u8>)>)>, String> {
     let Some(bytes) = semantic.declarations.get(family) else {
         return Ok(None);
     };
@@ -6122,7 +6164,7 @@ fn delivered_family_constructor_signatures(
         return Err(format!("family {family} has mismatched declaration bytes"));
     }
     decode_level_params(&mut cursor)?;
-    let parameters = capture_canonical_terms(&mut cursor)?.len();
+    let parameters = capture_canonical_terms(&mut cursor)?;
     skip_terms(&mut cursor)?; // indices
     skip_level(&mut cursor)?;
     skip_term(&mut cursor)?; // former type
@@ -6253,9 +6295,17 @@ fn inspect_non_dependent_motive(
     let erased_only_dependency = if kind == Some(SortKind::Type) && dependent {
         let mut pi = CanonicalCursor::new(&body);
         if pi.read_tag()? == "pi" {
-            skip_term(&mut pi)?; // syntactic candidate; the method's plan marker is authority
+            // Syntactic candidate; the method's plan marker is authority. A domain that is
+            // known to hold values makes no candidate.
+            let domain = capture_canonical_term(&mut pi)?;
+            let scope = SortScope {
+                outer: type_context,
+                inner: binders,
+            };
             let codomain = capture_canonical_term(&mut pi)?;
-            pi.remaining() == 0 && !mentions_motive_binder(&codomain, binders + 1)?
+            pi.remaining() == 0
+                && !mentions_motive_binder(&codomain, binders + 1)?
+                && delivered_sort_kind(semantic, scope, &domain)? != Some(SortKind::Type)
         } else {
             false
         }
@@ -6266,12 +6316,10 @@ fn inspect_non_dependent_motive(
         Some(SortKind::Omega) => Some(MotiveShape::ProofOnly),
         Some(SortKind::Type) if dependent && erased_only_dependency => Some(MotiveShape::Convoyed),
         Some(SortKind::Type) if dependent => {
-            Some(if index_only_dependent_motive_body(semantic, &body, binders)? {
-                MotiveShape::IndexDependent
-            } else if index_convoy_telescope(semantic, &body, binders)? {
+            Some(if index_convoy_telescope(semantic, &body, binders)? {
                 MotiveShape::IndexConvoyed
-            } else if parameter_irrelevant_dependent_motive_body(semantic, &body, binders)? {
-                MotiveShape::ParameterIrrelevantDependent
+            } else if same_form::has_one_form(semantic, type_context, &body, binders)? {
+                MotiveShape::OneForm
             } else {
                 MotiveShape::Dependent
             })
@@ -6786,7 +6834,7 @@ fn delivered_sort_kind(
                 _ => None,
             }
         }
-        "app" | "ind_former" | "const" | "var" => {
+        "app" | "ind_former" | "const" | "var" | "elim" => {
             return head_spine_sort_kind(semantic, scope, ty);
         }
         _ => return Ok(None),
@@ -6866,6 +6914,20 @@ fn head_spine_sort_kind(
     scope: SortScope<'_>,
     ty: &[u8],
 ) -> Result<Option<SortKind>, String> {
+    if let Some(arms) = same_form::type_choice(semantic, ty)? {
+        // The sort of its arms, if that is one.
+        let mut kind = None;
+        for (binders, place) in arms {
+            let inner = scope.inner + binders;
+            let scope = SortScope { inner, ..scope };
+            let of_arm = delivered_sort_kind(semantic, scope, &ty[place])?;
+            if of_arm.is_none() || kind.is_some_and(|kind| Some(kind) != of_arm) {
+                return Ok(None);
+            }
+            kind = of_arm;
+        }
+        return Ok(kind);
+    }
     let mut cursor = CanonicalCursor::new(ty);
     if let Some((head, arity)) = head_and_arity(&mut cursor)? {
         if cursor.remaining() != 0 {
@@ -7533,6 +7595,7 @@ fn canonical_term_contains_free_var(bytes: &[u8], target: usize) -> Result<bool,
     Ok(contains)
 }
 
+/// Reads the whole term also after a hit: what stands behind it is read next.
 fn term_contains_free_var(cursor: &mut CanonicalCursor<'_>, target: usize) -> Result<bool, String> {
     match cursor.read_tag()?.as_str() {
         "type" | "omega" => {
@@ -7558,19 +7621,12 @@ fn term_contains_free_var(cursor: &mut CanonicalCursor<'_>, target: usize) -> Re
         "elim" => {
             decode_stable_symbol(cursor)?;
             skip_levels(cursor)?;
-            if terms_contain_free_var(cursor, target)? {
-                return Ok(true);
-            }
-            if term_contains_free_var(cursor, target)? {
-                return Ok(true);
-            }
-            if terms_contain_free_var(cursor, target)? {
-                return Ok(true);
-            }
-            if terms_contain_free_var(cursor, target)? {
-                return Ok(true);
-            }
-            term_contains_free_var(cursor, target)
+            let parameters = terms_contain_free_var(cursor, target)?;
+            let motive = term_contains_free_var(cursor, target)?;
+            let methods = terms_contain_free_var(cursor, target)?;
+            let indices = terms_contain_free_var(cursor, target)?;
+            let scrutinee = term_contains_free_var(cursor, target)?;
+            Ok(parameters || motive || methods || indices || scrutinee)
         }
         "pi" | "sigma" => {
             let left = term_contains_free_var(cursor, target)?;
@@ -7620,13 +7676,11 @@ fn term_contains_free_var(cursor: &mut CanonicalCursor<'_>, target: usize) -> Re
 }
 
 fn terms_contain_free_var(cursor: &mut CanonicalCursor<'_>, target: usize) -> Result<bool, String> {
-    let len = cursor.read_len()?;
-    for _ in 0..len {
-        if term_contains_free_var(cursor, target)? {
-            return Ok(true);
-        }
+    let mut contains = false;
+    for _ in 0..cursor.read_len()? {
+        contains |= term_contains_free_var(cursor, target)?;
     }
-    Ok(false)
+    Ok(contains)
 }
 
 fn decode_levels(cursor: &mut CanonicalCursor<'_>) -> Result<Vec<CheckedCoreLevelView>, String> {
@@ -10661,7 +10715,7 @@ fn target (n : Int) : Int = n
         assert_eq!(err.lane(), "missing_match_branch_data");
     }
 
-    fn indexed_type_fixture() -> (CheckedCoreSemanticInputs, StableSymbolTable) {
+    pub(super) fn indexed_type_fixture() -> (CheckedCoreSemanticInputs, StableSymbolTable) {
         let nat = decl_symbol("Nat");
         let succ = StableSymbol::constructor(&nat, "Suc");
         let vec = decl_symbol("Vec");
@@ -10686,11 +10740,56 @@ fn target (n : Int) : Int = n
             (GlobalId(4), succ),
             (GlobalId(5), other),
             (GlobalId(6), decl_symbol("Int")),
+            (GlobalId(7), StableSymbol::constructor(&decl_symbol("Vec"), "Make")),
+            (
+                GlobalId(8),
+                StableSymbol::constructor(&decl_symbol("OtherIndexed"), "Make"),
+            ),
         ]);
+        // A package delivers the declaration of each former that a motive names. A value of
+        // the two families holds one of their parameter.
+        let ty = Term::ty(Level::zero());
+        let nat = Term::indformer(GlobalId(1), vec![]);
+        let opaque = |id, ty: Term| Decl::Opaque {
+            id: GlobalId(id),
+            name: String::new(),
+            level_params: Vec::new(),
+            ty,
+        };
+        let indexed = |id, make| {
+            let made = indexed_type(id, Term::var(1), Term::IntLit(0.into()));
+            Decl::Inductive(ken_kernel::InductiveDecl {
+                id: GlobalId(id),
+                level_params: Vec::new(),
+                params: vec![ty.clone()],
+                parameter_polarities: Vec::new(),
+                indices: vec![nat.clone()],
+                level: Level::zero(),
+                constructors: vec![ken_kernel::ConstructorDecl {
+                    id: GlobalId(make),
+                    args: vec![Term::var(0)],
+                    target_indices: vec![Term::IntLit(0.into())],
+                    type_: Term::pi(ty.clone(), Term::pi(Term::var(0), made)),
+                    recursive_positions: Vec::new(),
+                }],
+                former_type: Term::pi(ty.clone(), Term::pi(nat.clone(), ty.clone())),
+            })
+        };
+        for (id, declaration) in [
+            (1, opaque(1, ty.clone())),
+            (2, indexed(2, 7)),
+            (3, opaque(3, Term::pi(nat.clone(), ty.clone()))),
+            (5, indexed(5, 8)),
+            (6, opaque(6, ty.clone())),
+        ] {
+            let symbol = table.resolve_global(GlobalId(id)).expect("a symbol").clone();
+            let bytes = canonical_decl_bytes(&declaration, &table).expect("a declaration");
+            semantic.declarations.insert(symbol, bytes);
+        }
         (semantic, table)
     }
 
-    fn indexed_type(family: u32, parameter: Term, index: Term) -> Term {
+    pub(super) fn indexed_type(family: u32, parameter: Term, index: Term) -> Term {
         Term::app(
             Term::app(Term::indformer(GlobalId(family), vec![]), parameter),
             index,
@@ -10833,7 +10932,7 @@ fn target (n : Int) : Int = n
         let bytes = canonical_term_bytes(&motive, &table).unwrap();
         assert_eq!(
             closed_motive_shape(&semantic, &bytes, 1).unwrap(),
-            Some(MotiveShape::IndexDependent)
+            Some(MotiveShape::OneForm)
         );
         let family = decl_symbol("Nat");
         let data = DataMetadata {
@@ -10934,27 +11033,32 @@ fn target (n : Int) : Int = n
         );
     }
 
-    /// The pre-existing syntactic Convoyed arm keeps precedence over the
-    /// index-only arms. The method's plan marker remains the authority for
-    /// this shape.
+    /// Promise class: durable invariant. MEASURED: a function type whose one argument is a
+    /// vector, with an answer that names nothing. CLAIMED: an argument that is known to hold
+    /// a value is not taken for the one proof of the `Convoyed` shape, which the method's
+    /// plan marker could only refuse. THE GAP: one type. A proof in that place is the row "a
+    /// type behind a proof" of `a_variable_is_read_where_the_binder_around_the_match_is_a_type`.
     #[test]
-    fn decoded_function_valued_vec_motive_with_index_free_codomain_stays_convoyed() {
+    fn a_vec_argument_before_an_index_free_answer_is_a_value() {
         let (semantic, bytes) = decoded_vec_motive(false);
         let data = &semantic.data_metadata[&decl_symbol("Vec")];
+        let binders = data.index_count + 1;
         assert_eq!(
-            closed_motive_shape(&semantic, &bytes, data.index_count + 1).unwrap(),
-            Some(MotiveShape::Convoyed)
+            closed_motive_shape(&semantic, &bytes, binders).unwrap(),
+            Some(MotiveShape::OneForm)
         );
+        let taken = given_arguments::of_motive(&semantic, &[], &bytes, binders).unwrap();
+        assert_eq!(taken, Some(vec![MatchArgument::Value]));
     }
 
-    /// Promise class: durable invariant. Of the Π-valued dependent motives, only
-    /// `Π(Eq Nat k n). Π(w : Vec Int k). R`, with `R` neither a Π nor mentioning
-    /// a motive binder, is `IndexConvoyed`. Each shape here is `Dependent` and
-    /// refuses as `UnsupportedDependentMotive` (E0075): no equation, an
-    /// ordinary argument without an equation (addAll), an ordinary argument
-    /// after the sibling (zipAdd), and a second sibling (zip3).
+    /// Promise class: durable invariant. MEASURED: function types whose arguments and answer
+    /// name the matched vector's length. CLAIMED: each is read, and the match is told which
+    /// of its arguments are proofs. Whether the arms can take them is asked of the whole
+    /// match: `rt_convoy_motive_gate` has programs of these forms (addAll, zipAdd, zip3)
+    /// whose arms use a recursive result, and they are refused. THE GAP: four forms.
     #[test]
-    fn decoded_function_valued_vec_motives_outside_the_convoy_are_dependent() {
+    fn function_valued_vec_motives_outside_the_convoy_say_what_they_take() {
+        use MatchArgument::{Proof, Value};
         let (semantic, table) = indexed_type_fixture();
         let nat = Term::indformer(GlobalId(1), vec![]);
         let int = Term::const_(GlobalId(6), vec![]);
@@ -10966,47 +11070,65 @@ fn target (n : Int) : Int = n
             Box::new(Term::var(4)),
         );
         let shapes = [
-            ("no equation", Term::pi(vec_at(1), vec_at(2))),
-            ("addAll", Term::pi(int.clone(), vec_at(2))),
+            ("no equation", Term::pi(vec_at(1), vec_at(2)), vec![Value]),
+            ("addAll", Term::pi(int.clone(), vec_at(2)), vec![Value]),
             (
                 "zipAdd",
                 Term::pi(
                     equation.clone(),
                     Term::pi(vec_at(2), Term::pi(int.clone(), vec_at(7))),
                 ),
+                vec![Proof, Value, Value],
             ),
             (
                 "zip3",
                 Term::pi(equation, Term::pi(vec_at(2), Term::pi(vec_at(3), vec_at(7)))),
+                vec![Proof, Value, Value],
             ),
         ];
-        let family = decl_symbol("Vec");
-        let data = &semantic.data_metadata[&family];
+        let binders = semantic.data_metadata[&decl_symbol("Vec")].index_count + 1;
         let vec_k = indexed_type(2, int.clone(), Term::var(0));
-        for (label, body) in shapes {
+        for (label, body, arguments) in shapes {
             let motive = Term::Ascript(
                 Box::new(Term::lam(nat.clone(), Term::lam(vec_k.clone(), body))),
                 Box::new(Term::pi(nat.clone(), Term::pi(vec_k.clone(), Term::ty(Level::zero())))),
             );
             let bytes = canonical_term_bytes(&motive, &table).unwrap();
             assert_eq!(
-                closed_motive_shape(&semantic, &bytes, data.index_count + 1).unwrap(),
-                Some(MotiveShape::Dependent),
+                closed_motive_shape(&semantic, &bytes, binders).unwrap(),
+                Some(MotiveShape::OneForm),
                 "{label}"
             );
-            assert!(
-                matches!(
-                    validate_closed_motive(
-                        &semantic,
-                        &decl_symbol("zipPrimitive"),
-                        &family,
-                        data,
-                        &bytes
-                    ),
-                    Err(CheckedCoreBodyViewError::UnsupportedDependentMotive { .. })
-                ),
-                "{label}"
-            );
+            let taken = given_arguments::of_motive(&semantic, &[], &bytes, binders).unwrap();
+            assert_eq!(taken, Some(arguments), "{label}");
+        }
+    }
+
+    /// Durable invariant. MEASURED: a function type whose domain is a match, with a variable
+    /// in each part of the match in turn. CLAIMED: the answer is read where it stands, after
+    /// the whole match, whether or not that has the variable. THE GAP: one form of match.
+    #[test]
+    fn a_match_is_read_to_its_end_also_after_the_variable_is_found() {
+        let (_, table) = indexed_type_fixture();
+        let nat = Term::indformer(GlobalId(1), vec![]);
+        let wanted = 3;
+        for place in 0..6 {
+            let at = |here: usize| Term::var(if here == place { wanted } else { 0 });
+            let domain = Term::Elim {
+                fam: GlobalId(1),
+                level_args: Vec::new(),
+                params: vec![at(0), at(0)],
+                motive: Box::new(at(1)),
+                methods: vec![at(2), at(2)],
+                indices: vec![at(3), at(3)],
+                scrut: Box::new(at(4)),
+            };
+            for answer in [nat.clone(), Term::var(wanted + 1), Term::var(wanted)] {
+                let expected = place < 5 || answer == Term::var(wanted + 1);
+                let bytes = canonical_term_bytes(&Term::pi(domain.clone(), answer), &table);
+                let found = canonical_term_contains_free_var(&bytes.unwrap(), wanted);
+                assert_eq!(found, Ok(expected), "part {place}");
+            }
         }
     }
 
@@ -11053,7 +11175,7 @@ fn target (n : Int) : Int = n
             let l = canonical_term_bytes(&left, &table).unwrap();
             let r = canonical_term_bytes(&right, &table).unwrap();
             assert_eq!(
-                index_erased_equal(&semantic, &l, &r).unwrap(),
+                same_form::have_the_same_form(&semantic, &[], &l, &r).unwrap(),
                 expected,
                 "{label}"
             );

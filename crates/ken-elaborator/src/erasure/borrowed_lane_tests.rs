@@ -33,6 +33,7 @@ fn emitted_lane(
         branches: vec![],
         computational_recursive_hypotheses: false,
         convoy_erased_proof_binder: false,
+        arguments: Vec::new(),
         support_elimination: None,
         lifted_host_match_ordinal: None,
         checked_node_id: None,
