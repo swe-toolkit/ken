@@ -606,6 +606,13 @@ postulate or `trusted_base()` identity (§38 §1.9, §1.11):
   `take_stdout`, `read_pipe`. `ChildStdio` is exported with all three
   public constructors; the plan constructor stays private.
 
+`Capability.System.HostModel` homes the checked description of what a
+`HostIO` action asks and is answered (`50-stdlib/99-host-model §3`):
+the request and reply types with all their constructors, the run of an
+action and its laws. It adds no floor member, primitive, postulate or
+`trusted_base()` identity. The private operations it describes, and the
+functions that describe them, stay without a source name.
+
 `ChildExit` and `MappingProt` remain scoped floor families, not
 package-home rows. `withMapping` remains in
 `Capability.System.Resource`. Increment 3a adds `SpawnPlan`,
