@@ -16,17 +16,20 @@ origin: "verify-implementer evt_4d87mryaj7ha1, case 2, and Architect evt_4zcddmb
 
 ## Objective
 
-`p_bracket.ken` builds natively and equals `ken run`: a procedure writes through
-another one that recurs, and its own answer ends the body of a bracket.
+`bracket_once_rec1.ken` builds natively and equals `ken run`: a procedure that is
+called once writes through another one that recurs, and its own answer ends the
+body of a bracket.
 
 ## Fixed inputs
 
-- **Programs** in `/workspaces/ken/tmp/stw-answer-in-bracket/`. On `76aef2ffa`:
+- **Programs** in `/workspaces/ken/tmp/stw-answer-in-bracket/`, with the repair of
+  `LANG-NATIVE-PERFORMING-HELPER-WRITTEN-OUT-AT-EVERY-CALL` (`69d5e912d`):
 
 | Program | Native |
 |---|---|
-| `p_bracket`, where the called `putr` recurs | refused |
-| `k_loud`, `k_loud_once`, where the called `loud` does not recur | build today, refused if `loud` is kept as a call |
+| `bracket_once_rec1`: `big`, called once, calls `putr`, which recurs | refused; `ken run` ends with 21 |
+| `p_bracket`, where `big` is called twice and so stays a procedure | builds and is right |
+| `k_loud`, `k_loud_once`, where the called `loud` does not recur | build and are right |
 | `k_result`, `k_count`, `k_exit`, `k_data`, `k_once`, the neighbours | build and are right, also with kept calls |
 
 - **The refusal:** N0003, "Constructor: child 0 is held with a ActivationOwned
@@ -43,10 +46,9 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 - **AC-0 (Architect), before code.** The cause, by programs that differ in one
   place each, and who owns the answer after the repair.
-- **AC-1.** `p_bracket` builds and equals `ken run` with no operand, a short one
-  and a long one. So does a twin where the answer leaves two brackets.
-- **AC-2.** `k_loud` and `k_loud_once` build with the called procedure kept: a
-  test sees the calls in the object, and no second try.
+- **AC-1.** `bracket_once_rec1` builds and equals `ken run` with no operand, a
+  short one and a long one. So does a twin where the answer leaves two brackets.
+- **AC-2.** `p_bracket`, `k_loud` and `k_loud_once` keep their objects.
 - **AC-3.** A loop of 100,000 such answers does not grow with its rounds.
 - **Mutation.** Without the repair AC-1 is red. CI is green.
 

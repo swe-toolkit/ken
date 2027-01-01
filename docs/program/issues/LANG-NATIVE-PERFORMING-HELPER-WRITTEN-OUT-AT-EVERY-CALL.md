@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-PERFORMING-HELPER-WRITTEN-OUT-AT-EVERY-CALL
 title: "A native program holds a copy of a procedure for every call of it, and the copies multiply through the procedures that it calls: dd does not finish its build"
-status: active
+status: merged
 owner: verify
 size: M
 tier: T1

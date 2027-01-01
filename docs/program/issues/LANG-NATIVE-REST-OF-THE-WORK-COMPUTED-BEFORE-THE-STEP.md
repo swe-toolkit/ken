@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-REST-OF-THE-WORK-COMPUTED-BEFORE-THE-STEP
 title: "A loop that hands the rest of its work on as an argument is refused natively as soon as the program holds a division that can fault: shuf stops there"
-status: active
+status: merged
 owner: runtime
 size: M
 tier: T1

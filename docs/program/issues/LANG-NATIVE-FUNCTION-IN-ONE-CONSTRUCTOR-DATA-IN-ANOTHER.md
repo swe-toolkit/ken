@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-CHOSEN-FUNCTIONS-IN-A-CHAIN]
-blocks: [LANG-NATIVE-FUNCTIONS-IN-A-LIST-MADE-AT-RUN-TIME]
+blocks: [LANG-NATIVE-FUNCTIONS-IN-A-LIST-MADE-AT-RUN-TIME, LANG-NATIVE-FUNCTION-BEHIND-A-MATCH-ON-AN-INDEXED-FAMILY]
 github: null
 origin: "Adversary evt_16g3g3ptcjm04 (hunt of UNION-50), 2026-12-29. Steward-framed 2026-12-29. L1b."
 ---
@@ -52,9 +52,10 @@ in sum (map (λx. match h { Fn g ↦ g x; Num b ↦ add_int b x }) three)
 - **Likely place, read and not traced:** `build_constructor` in
   `omega_erasure/kept_choice.rs` cannot build one value out of two constructors, so
   the choice stays a match and native code would have to store the function.
-- **A second program:** a function answered by a match on `Tag : Bool → Type` or on
-  `Vec (Suc Zero)`, with one arm. Refused, N0001, "callee is not a closure". With the
-  number taken out first it builds.
+- **A match on an indexed family** is refused for another cause and has its own
+  package, `LANG-NATIVE-FUNCTION-BEHIND-A-MATCH-ON-AN-INDEXED-FAMILY`.
+  Its three programs, and a value that is handed to a recursive function, stay
+  refused here (`evt_25jvvyx26wh16`).
 - Programs, seven refused and five controls:
   `/workspaces/ken/tmp/adversary-scratch/function-in-one-constructor-number-in-another/`.
 
