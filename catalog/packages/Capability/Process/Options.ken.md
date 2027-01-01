@@ -42,7 +42,8 @@ there, the next argument is the value, whatever it looks like: `-w 80`,
 ```ken
 import Capability.Process.Environment (environment_value)
 
-import Core.Classes.LawfulClasses (DecEq_instance_UInt8, bytes_deceq_eq, charToInt)
+import Core.Classes.LawfulClasses
+  (DecEq_instance_UInt8, bool_and, bool_not, bytes_deceq_eq, charToInt)
 
 import Core.Logic.Transport (cong, trans)
 
@@ -176,24 +177,40 @@ Most options have a letter and a name, or one of them, and one line of help. A
 letter is given as a character, `'w'`, and a long name with its dashes,
 `b"--width"`. `letters_once` tells whether no letter is described twice.
 
+A letter is one octet of an argument, so not every character can be one. Behind the
+character stands the evidence that `fits_as_letter` holds for it: a character of
+ASCII that can be seen, and not the dash. For a character that fits this is
+`Proved`. For `'é'` the checker refuses `Proved`, and with it the description.
+
 ```ken
 pub fn letter_and_name
-      (a : Type) (short : Char) (long : Bytes) (rule : ValueRule) (text : Bytes) (meaning : a)
+      (a : Type)
+      (short : Char)
+      (fits : Equal Bool (fits_as_letter short) True)
+      (long : Bytes)
+      (rule : ValueRule)
+      (text : Bytes)
+      (meaning : a)
     : Described a =
   MkDescribed
     a
-    (Cons UInt8 (letter short) (Nil UInt8))
+    (Cons UInt8 (letter short fits) (Nil UInt8))
     (Cons Bytes long (Nil Bytes))
     rule
     (Cons Bytes text (Nil Bytes))
     meaning
 
 pub fn only_letter
-      (a : Type) (short : Char) (rule : ValueRule) (text : Bytes) (meaning : a)
+      (a : Type)
+      (short : Char)
+      (fits : Equal Bool (fits_as_letter short) True)
+      (rule : ValueRule)
+      (text : Bytes)
+      (meaning : a)
     : Described a =
   MkDescribed
     a
-    (Cons UInt8 (letter short) (Nil UInt8))
+    (Cons UInt8 (letter short fits) (Nil UInt8))
     (Nil Bytes)
     rule
     (Cons Bytes text (Nil Bytes))
@@ -210,7 +227,15 @@ pub fn only_name
     (Cons Bytes text (Nil Bytes))
     meaning
 
-pub fn letter (short : Char) : UInt8 = int_to_uint8_raw (charToInt short)
+pub fn letter (short : Char) (_fits : Equal Bool (fits_as_letter short) True) : UInt8 =
+  int_to_uint8_raw (charToInt short)
+
+-- From `!` to `~`, but not `-`.
+
+pub fn fits_as_letter (short : Char) : Bool =
+  bool_and
+    (bool_and (leq_int 33 (charToInt short)) (leq_int (charToInt short) 126))
+    (bool_not (eq_int (charToInt short) 45))
 
 pub fn letters_once (a : Type) (options : List (Described a)) : Bool =
   none_twice (concat_map (Described a) UInt8 (letters_of a) options)
@@ -620,7 +645,9 @@ pub fn first_operand_ends (environment : List (Prod Bytes Bytes)) : Bool =
   is_some Bytes (environment_value b"POSIXLY_CORRECT" environment)
 ```
 
-The dashes at the start decide what an argument is.
+The dashes at the start decide what an argument is. Only the octets of an option
+become a list. An operand may be long, and a list of it takes far more memory than
+the text, which a native program has to get from a fixed amount.
 
 ```ken
 -- The octets are those after the dash or the two dashes.
@@ -630,25 +657,31 @@ pub data Shape = Plain | TwoDashes | LongText (List UInt8) | Letters (List UInt8
 export Plain, TwoDashes, LongText, Letters
 
 pub fn shape_of (argument : Bytes) : Shape =
-  match bytes_to_list argument {
-    Nil ↦ Plain;
-    Cons first rest ↦
+  match bytes_at argument 0 {
+    None ↦ Plain;
+    Some first ↦
       match first {
         45 ↦
-          match rest {
-            Nil ↦ Plain;
-            Cons second name ↦
+          match bytes_at argument 1 {
+            None ↦ Plain;
+            Some second ↦
               match second {
                 45 ↦
-                  match name {
+                  match octets_from 2 argument {
                     Nil ↦ TwoDashes;
-                    Cons _ _ ↦ LongText name
+                    Cons first_of_name name ↦ LongText (Cons UInt8 first_of_name name)
                   };
-                _ ↦ Letters rest
+                _ ↦ Letters (octets_from 1 argument)
               }
           };
         _ ↦ Plain
       }
+  }
+
+fn octets_from (start : Int) (argument : Bytes) : List UInt8 =
+  match bytes_slice argument start (sub_int (bytes_length argument) start) {
+    None ↦ Nil UInt8;
+    Some octets ↦ bytes_to_list octets
   }
 ```
 
@@ -968,12 +1001,13 @@ data Setting = Loud | Times | PrintsHelp
 const settings : List (Described Setting) =
   Cons
     (Described Setting)
-    (letter_and_name Setting 'l' b"--loud" Valueless b"write in capitals" Loud)
+    (letter_and_name Setting 'l' Proved b"--loud" Valueless b"write in capitals" Loud)
   (Cons
     (Described Setting)
     (letter_and_name
       Setting
       'n'
+      Proved
       b"--times"
       (ValueMustFollow b"COUNT")
       b"write it COUNT times"
@@ -1085,8 +1119,9 @@ fn asked_to_be_loud (input : ProcessInput) : Result Ending Bool =
 
 Three laws are about described options. The help has a line for each option and no
 other, in the order of the description, and each begins with the label of its
-option. That holds for any column. A letter or a name that is not described ends
-the run with GNU's message.
+option. That holds for any column. If the first letter of an argument is not
+described, or if its long name is not, the run ends there with GNU's message. A
+letter further on has no law, but rows in the tests.
 
 The last two have two premises: the shape of the argument, and that the search in
 the description finds nothing. A tool can compute the second one for a letter,
@@ -1798,6 +1833,14 @@ pub proof reads_the_same for read_up_to_ending
 `read_valued_arguments` with the names and letters of the list. So its laws hold
 for described options too.
 
+**Evidence for each letter, and not a check when the tool runs.** With `'é'` a
+description would state the octet 233, which is not what `-é` has in UTF-8, and
+with `'š'` a number that is no octet. A check while the tool runs would find
+that only when somebody runs it. A letter with a refinement type would need no
+`Proved`, but `ken run` runs a program in which the condition of such a type is
+still open. Who builds a `MkDescribed` from octets of its own gives no evidence:
+any octet but the dash can stand in an argument.
+
 **A plain name for each option, not a function.** The list could hold what each
 option does. But a native program cannot be built with a list whose elements hold
 functions, and a name leaves the meaning in one `match`, where the checker sees
@@ -1835,7 +1878,9 @@ a hypothesis, and the tests of the tools show that `--` has it.
 All declarations are transparent checked terms over `List`, `Bytes` and
 `Result`. The package adds no postulate and no primitive, so its
 `trusted_base()` delta is empty. The types `Split`, `Found` and `LettersRead`,
-`find_long` and what it calls are private. `examples/cat` describes its options.
-The other consumers are `examples/id`, `examples/whoami`, `examples/groups`,
-`examples/ls`, `examples/install`, `examples/dircolors`, `examples/nice` and
+`find_long` and what it calls are private. `examples/cat`, `examples/basename`,
+`examples/dirname`, `examples/printenv` and `examples/uname` describe their options.
+The other consumers are `examples/yes`, `examples/sleep`, `examples/id`,
+`examples/whoami`, `examples/groups`, `examples/ls`, `examples/install`,
+`examples/dircolors`, `examples/nice` and
 [`Capability.Filesystem.OwnerChange`](../Filesystem/OwnerChange.ken.md).

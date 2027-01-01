@@ -31,7 +31,7 @@ data Name = Lines | Backup | Shell | Follow | Help
 const options : List (Described Name) =
   Cons
     (Described Name)
-    (letter_and_name Name 'n' b"--lines" (ValueMustFollow b"NUM") b"so many lines" Lines)
+    (letter_and_name Name 'n' Proved b"--lines" (ValueMustFollow b"NUM") b"so many lines" Lines)
   (Cons
     (Described Name)
     (only_name Name b"--backup" (ValueMayFollow b"CONTROL") b"keep the old one" Backup)
@@ -39,12 +39,12 @@ const options : List (Described Name) =
     (Described Name)
     (MkDescribed
       Name
-      (Cons UInt8 (letter 's') (Cons UInt8 (letter 'S') (Nil UInt8)))
+      (Cons UInt8 (letter 's' Proved) (Cons UInt8 (letter 'S' Proved) (Nil UInt8)))
       (Cons Bytes b"--sh" (Cons Bytes b"--bourne-shell-and-relatives" (Nil Bytes)))
       Valueless
       (Cons Bytes b"for that shell" (Cons Bytes b"and its relatives" (Nil Bytes)))
       Shell)
-  (Cons (Described Name) (only_letter Name 'f' (ValueMayFollow b"HOW") b"go on" Follow)
+  (Cons (Described Name) (only_letter Name 'f' Proved (ValueMayFollow b"HOW") b"go on" Follow)
   (Cons (Described Name) (only_name Name b"--help" Valueless b"print this text" Help)
   (Nil (Described Name))))))
 

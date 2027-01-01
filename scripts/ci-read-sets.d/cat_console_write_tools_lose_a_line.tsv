@@ -1,9 +1,9 @@
 crates/ken-cli/tests/cat_console_write_tools_lose_a_line.rs	catalog/packages/	ken-cli::cat_console_write_tools_lose_a_line
 crates/ken-cli/tests/cat_console_write_tools_lose_a_line.rs	examples/base32/base32.ken.md	ken-cli::cat_console_write_tools_lose_a_line
 crates/ken-cli/tests/cat_console_write_tools_lose_a_line.rs	examples/base64/base64.ken.md	ken-cli::cat_console_write_tools_lose_a_line
-crates/ken-cli/tests/cat_console_write_tools_lose_a_line.rs	examples/basename/basename.ken	ken-cli::cat_console_write_tools_lose_a_line
+crates/ken-cli/tests/cat_console_write_tools_lose_a_line.rs	examples/basename/basename.ken.md	ken-cli::cat_console_write_tools_lose_a_line
 crates/ken-cli/tests/cat_console_write_tools_lose_a_line.rs	examples/cat/cat.ken.md	ken-cli::cat_console_write_tools_lose_a_line
-crates/ken-cli/tests/cat_console_write_tools_lose_a_line.rs	examples/dirname/dirname.ken	ken-cli::cat_console_write_tools_lose_a_line
+crates/ken-cli/tests/cat_console_write_tools_lose_a_line.rs	examples/dirname/dirname.ken.md	ken-cli::cat_console_write_tools_lose_a_line
 crates/ken-cli/tests/cat_console_write_tools_lose_a_line.rs	examples/expand/expand.ken.md	ken-cli::cat_console_write_tools_lose_a_line
 crates/ken-cli/tests/cat_console_write_tools_lose_a_line.rs	examples/head/head.ken.md	ken-cli::cat_console_write_tools_lose_a_line
 crates/ken-cli/tests/cat_console_write_tools_lose_a_line.rs	examples/tac/tac.ken	ken-cli::cat_console_write_tools_lose_a_line

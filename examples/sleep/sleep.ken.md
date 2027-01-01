@@ -1,11 +1,12 @@
 # `sleep`: wait for a time
 
-`sleep [--] NUMBER[SUFFIX]...` waits for the sum of its operands, as GNU
+`sleep NUMBER[SUFFIX]...` waits for the sum of its operands, as GNU
 `sleep` 9.7 does with `LC_ALL=C`. It writes the same stderr and exits with
 the same status. Run it with no filesystem access needed:
 
 ```sh
-ken run examples/sleep/sleep.ken.md -- [--] NUMBER[SUFFIX]...
+ken run examples/sleep/sleep.ken.md -- NUMBER[SUFFIX]...
+ken run examples/sleep/sleep.ken.md -- OPTION
 ```
 
 A NUMBER is decimal, with an optional fraction: `5`, `0.25`, `.5` and `1.`
@@ -14,6 +15,9 @@ minutes, hours or days; with no SUFFIX it counts seconds. `sleep 1.5m 30`
 waits two minutes. An operand outside that grammar is reported, every
 operand is checked, and the run exits 1 without waiting: `sleep 0 x y`
 reports `'x'` and `'y'` and exits 1.
+
+`--help` and `--version` are the only options. They print this tool's text
+and exit.
 
 ## Contents
 
@@ -32,8 +36,7 @@ The program declares `program capabilities FS ReadOnly`, as the other
 coreutils examples do, and never uses the filesystem. `RootExecution
 Allow` lets root run it. The clock is not a filesystem authority:
 `monotonic_now` and `sleep_until` come from `Capability.Time.Monotonic`
-and visit `Clock` through `host_clock`. The tool runs in the interpreter
-and makes no native parity claim.
+and visit `Clock` through `host_clock`.
 
 `main` refuses an empty argument list, then reads the options, then the
 operands. A refused option or operand ends the run before the clock is
@@ -42,13 +45,17 @@ read.
 ```ken
 program capabilities FS ReadOnly, RootExecution Allow
 
-import Capability.Console.Text (write)
+import Capability.Process.Exit (host_bind, host_clock, host_pure)
 
-import Capability.Process.Exit (host_bind, host_clock, host_console, host_pure)
+import Capability.Process.Options (Ending, first_operand_ends, misuse, read_operands)
+
+import Capability.Process.Report (finish_early, stop)
 
 import Capability.Time.Monotonic (monotonic_now, sleep_until)
 
-import Data.Text.OperandQuote (quote_operand_list)
+import Data.Binary.BytesJoin (bytes_join)
+
+import Data.Text.OperandQuote (quote_operand_bytes)
 
 import Data.Time.DurationText (DecimalSeconds, MkDecimalSeconds, parse_duration)
 
@@ -57,13 +64,13 @@ proc main
     : HostIO ReadOnly ExitCode
     visits [Console, Clock] =
   match input {
-    MkProcessInput argv _ _ ↦
+    MkProcessInput argv env _ ↦
       match argv {
-        Nil ↦ refuse (t "sleep: missing operand\n");
+        Nil ↦ refuse b"missing operand";
         Cons _ _ ↦
-          match parse argv {
-            Refused problem ↦ refuse problem;
-            Parsed operands ↦
+          match read_operands b"sleep" help_text version_text (first_operand_ends env) argv {
+            Err ending ↦ finish_early ReadOnly b"sleep" ending;
+            Ok operands ↦
               match reading operands {
                 Invalid names ↦ refuse (invalid_lines names);
                 Valid total ↦ wait total
@@ -71,6 +78,9 @@ proc main
           }
       }
   }
+
+proc refuse (problem : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
+  finish_early ReadOnly b"sleep" (misuse b"sleep" problem)
 ```
 
 GNU checks for a missing operand before it reads options, and only when
@@ -79,65 +89,30 @@ for nothing, and exits 0, and the tool does the same.
 
 ## Options
 
-`sleep` has no options of its own. GNU reads options anywhere among the
-operands, until `--`, so any argument that starts with `-` and is not `-`
-alone or `--` is refused, even after an operand: `sleep 0 -x` prints
-`invalid option -- 'x'`. A cluster such as `-xy` names its first letter,
-and so does a negative number: `sleep -1` prints `invalid option -- '1'`.
-An argument that starts with `--` and has more after it is a long option,
-refused as `unrecognized option '--foo'`. The first refused option in
-argument order is the one named, and it is named before any operand is
-read: `sleep x -y` names `-y` and not `x`. Every argument after `--` is an
-operand, so `sleep -- -1` reports `-1` as an invalid time interval.
+`read_operands` of `Capability.Process.Options` reads the arguments, as for
+every tool that has no options of its own. An option may stand anywhere among
+the operands, until `--`, so any other argument that starts with `-` and is not
+`-` alone is refused, even after an operand: `sleep 0 -x` prints
+`invalid option -- 'x'`. That holds for a negative number too: `sleep -1` prints
+`invalid option -- '1'`. The first option that is refused is the one named,
+before any operand is read: `sleep x -y` names `-y` and not `x`. After `--`
+every argument is an operand, so `sleep -- -1` reports `-1` as an invalid time
+interval. If `POSIXLY_CORRECT` is in the environment, the first operand ends the
+options as `--` does.
 
 ```ken
-data Argument = Operand | EndOfOptions | LongOption | ShortOption UInt8
+const version_text : Bytes = b"sleep (Ken examples)\n"
 
-fn argument_kind (argument : Bytes) : Argument =
-  match bytes_to_list argument {
-    Nil ↦ Operand;
-    Cons dash rest ↦
-      match is_byte dash (45 : Int) {
-        False ↦ Operand;
-        True ↦
-          match rest {
-            Nil ↦ Operand;
-            Cons second more ↦
-              match is_byte second (45 : Int) {
-                False ↦ ShortOption second;
-                True ↦
-                  match more {
-                    Nil ↦ EndOfOptions;
-                    Cons _ _ ↦ LongOption
-                  }
-              }
-          }
-      }
-  }
-
-data Parse = Parsed (List Bytes) | Refused Bytes
-
-fn parse (args : List Bytes) : Parse =
-  match args {
-    Nil ↦ Parsed (Nil Bytes);
-    Cons argument rest ↦
-      match argument_kind argument {
-        Operand ↦
-          match parse rest {
-            Refused problem ↦ Refused problem;
-            Parsed operands ↦ Parsed (Cons Bytes argument operands)
-          };
-        EndOfOptions ↦ Parsed rest;
-        LongOption ↦
-          Refused
-            (bytes_concat (t "sleep: unrecognized option '") (bytes_concat argument (t "'\n")));
-        ShortOption letter ↦
-          Refused
-            (bytes_concat
-              (t "sleep: invalid option -- '")
-              (bytes_concat (one_byte letter) (t "'\n")))
-      }
-  }
+const help_text : Bytes =
+  bytes_join
+    (Cons Bytes b"usage: sleep NUMBER[SUFFIX]...\n"
+    (Cons Bytes b"   or: sleep OPTION\n"
+    (Cons Bytes b"Wait for the sum of the NUMBERs, which may have a fraction. SUFFIX is s for\n"
+    (Cons Bytes b"seconds, as without one, m for minutes, h for hours or d for days.\n"
+    (Cons Bytes b"\n"
+    (Cons Bytes b"      --help     print this text\n"
+    (Cons Bytes b"      --version  print the tool's name\n"
+    (Nil Bytes))))))))
 ```
 
 ## Operands
@@ -149,22 +124,24 @@ for `c / 10^k` seconds, or `None` for an operand outside the grammar.
 argument order, so that each is reported once and the run waits for
 nothing.
 
+`Data.Text.CountText`, which reads the numbers of most tools, does not fit
+here: it reads whole numbers, and `1.5m` has a fraction.
+
 ```ken
-data Reading = Valid DecimalSeconds | Invalid (List (List UInt8))
+data Reading = Valid DecimalSeconds | Invalid (List Bytes)
 
 fn reading (operands : List Bytes) : Reading =
   match operands {
     Nil ↦ Valid (MkDecimalSeconds (0 : Int) Zero);
-    Cons operand rest ↦
-      combine (bytes_to_list operand) (parse_duration (bytes_to_list operand)) (reading rest)
+    Cons operand rest ↦ combine operand (parse_duration (bytes_to_list operand)) (reading rest)
   }
 
-fn combine (operand : List UInt8) (parsed : Option DecimalSeconds) (later : Reading) : Reading =
+fn combine (operand : Bytes) (parsed : Option DecimalSeconds) (later : Reading) : Reading =
   match parsed {
     None ↦
       match later {
-        Valid _ ↦ Invalid (Cons (List UInt8) operand (Nil (List UInt8)));
-        Invalid names ↦ Invalid (Cons (List UInt8) operand names)
+        Valid _ ↦ Invalid (Cons Bytes operand (Nil Bytes));
+        Invalid names ↦ Invalid (Cons Bytes operand names)
       };
     Some value ↦
       match later {
@@ -266,7 +243,7 @@ proc wait (total : DecimalSeconds) : HostIO ReadOnly ExitCode visits [Console, C
 
 proc wait_until (deadline : Int) : HostIO ReadOnly ExitCode visits [Console, Clock] =
   match leq_int deadline last_deadline {
-    False ↦ say (t "sleep: time interval too long for the clock\n") (ExitCode.Failure 1);
+    False ↦ stop ReadOnly b"sleep" b"time interval too long for the clock";
     True ↦
       host_bind
         ReadOnly
@@ -285,13 +262,15 @@ const last_deadline : Int = sub_int (mul_int (4294967296 : Int) (4294967296 : In
 
 ## Messages and exit codes
 
-- **0:** The tool waited for the sum of the operands, or there was none.
+- **0:** The tool waited for the sum of the operands, or there was none, or it
+  printed the text of `--help` or `--version`.
 - **1:** An option was refused, there was no argument, or an operand was
   not a time interval; stderr says so, then gives GNU's `Try` line, and
   the tool does not wait. Or the deadline was past the clock's range, and
-  stderr says so without a `Try` line.
+  stderr says so without a `Try` line. Or the text of an option could not be
+  written.
 
-Each refused operand gets its own line, quoted by `quote_operand_list`
+Each refused operand gets its own line, quoted by `quote_operand_bytes`
 from `Data.Text.OperandQuote` as GNU quotes it in the C locale: in single
 quotes, with `\'` and `\\` for an apostrophe and a backslash and the C
 escapes or three octal digits for the other bytes. So `it's` is reported
@@ -301,37 +280,19 @@ as `'it\'s'` and `n<LF>l` as `'n\nl'`:
     Try 'sleep --help' for more information.
 
 ```ken
-fn invalid_lines (names : List (List UInt8)) : Bytes =
+-- The lines for the refused operands. The first has no `sleep: ` yet, and none has one at
+-- the end.
+fn invalid_lines (names : List Bytes) : Bytes =
   match names {
-    Nil ↦ list_to_bytes (Nil UInt8);
+    Nil ↦ b"";
     Cons name rest ↦
       bytes_concat
-        (bytes_concat
-          (t "sleep: invalid time interval ")
-          (bytes_concat (list_to_bytes (quote_operand_list name)) (t "\n")))
-        (invalid_lines rest)
+        (bytes_concat b"invalid time interval " (quote_operand_bytes name))
+        (match rest {
+          Nil ↦ b"";
+          Cons _ _ ↦ bytes_concat b"\nsleep: " (invalid_lines rest)
+        })
   }
-
-proc refuse (problem : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
-  say
-    (bytes_concat problem (t "Try 'sleep --help' for more information.\n"))
-    (ExitCode.Failure 1)
-
--- Writes `message` to stderr and exits with `code`. A failure to write it
--- is not reported.
-proc say (message : Bytes) (code : ExitCode) : HostIO ReadOnly ExitCode visits [Console] =
-  host_bind
-    ReadOnly
-    (Result IOError Unit)
-    ExitCode
-    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stderr message))
-    (λ_. host_pure ReadOnly ExitCode code)
-
-fn one_byte (octet : UInt8) : Bytes = list_to_bytes (Cons UInt8 octet (Nil UInt8))
-
-fn is_byte (octet : UInt8) (code : Int) : Bool = eq_int (uint8_to_int octet) code
-
-fn t (text : String) : Bytes = bytes_encode text
 ```
 
 ## Divergences from GNU sleep
@@ -345,15 +306,13 @@ fn t (text : String) : Bytes = bytes_encode text
   past 2^64 nanoseconds on the monotonic clock, about 584 years after its
   baseline, exits 1 with `sleep: time interval too long for the clock`.
   GNU clamps such a total and waits for a very long time.
-- **`POSIXLY_CORRECT`** is ignored. With it GNU ends the options at the first
-  operand, so `sleep 0 -x` reports `-x` as an invalid time interval.
-- **Long options.** GNU takes `--help` and `--version`, and any
-  abbreviation of them. The tool refuses them as GNU refuses an unknown
-  long option, with `unrecognized option '--help'`, the `Try` line, and
-  exit 1.
+- **`--help` and `--version`** print this tool's own text.
 
 ## Authoring findings
 
+- **The tool builds natively.** `ken native-build` took 5 s of processor time with
+  an optimized compiler. The program gives GNU's output, messages and exit code on
+  400 generated command lines. The rows of the test run it in the interpreter only.
 - **No conversion to nanoseconds in the catalog.** `Data.Time.DurationText`
   returns exact decimal seconds and leaves the conversion to the client,
   as §86 says. The conversion and the exact sum of two values are written

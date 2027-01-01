@@ -96,15 +96,41 @@ fn a_letter_that_is_described_twice_is_refused_by_the_checker() {
     let dir = with_catalog();
     for (letter, accepted) in [("'f'", true), ("'n'", false)] {
         let program = dir.path().join("tool.ken");
-        let described = source.replace("Name 'f' (", &format!("Name {letter} ("));
+        let described = source.replace("Name 'f' ", &format!("Name {letter} "));
         assert_eq!(described == source, accepted, "the fixture has the letter in this form");
         std::fs::write(&program, described).unwrap();
-        let mut ken = Command::new(env!("CARGO_BIN_EXE_ken"));
-        let checked = ken.arg("check").arg(&program).output().unwrap();
-        let said = String::from_utf8_lossy(&checked.stderr);
-        assert_eq!(checked.status.success(), accepted, "{letter}: {said}");
-        assert_eq!(said.contains("K0004"), !accepted, "{letter}: {said}");
+        check(&program, accepted, letter);
     }
+}
+
+/// Promise class: durable invariant. MEASURED: `ken check` and `ken run` on the fixture with a
+/// letter outside ASCII, a dash or a blank in the place of `f`. CLAIMED: a description cannot
+/// state a letter that its option does not get from an argument, such as `\u{e9}`, which is two
+/// octets in UTF-8, or `\u{161}`, whose number is no octet at all. THE GAP: a tool that builds a
+/// `MkDescribed` from octets of its own.
+#[test]
+fn a_letter_that_cannot_be_given_is_refused_by_the_checker() {
+    let source = std::fs::read_to_string(fixture("tool.ken")).unwrap();
+    let dir = with_catalog();
+    for letter in ["'\u{e9}'", "'\u{161}'", "'-'", "' '"] {
+        let program = dir.path().join("tool.ken");
+        let described = source.replace("Name 'f' ", &format!("Name {letter} "));
+        assert_ne!(described, source, "the fixture has the letter in this form");
+        std::fs::write(&program, described).unwrap();
+        check(&program, false, letter);
+        let mut ken = Command::new(env!("CARGO_BIN_EXE_ken"));
+        let ran = ken.arg("run").arg(&program).args(["--", "--help"]).output().unwrap();
+        assert!(!ran.status.success() && ran.stdout.is_empty(), "{letter}: {ran:?}");
+        assert!(String::from_utf8_lossy(&ran.stderr).contains("K0004"), "{letter}: {ran:?}");
+    }
+}
+
+fn check(program: &Path, accepted: bool, letter: &str) {
+    let mut ken = Command::new(env!("CARGO_BIN_EXE_ken"));
+    let checked = ken.arg("check").arg(program).output().unwrap();
+    let said = String::from_utf8_lossy(&checked.stderr);
+    assert_eq!(checked.status.success(), accepted, "{letter}: {said}");
+    assert_eq!(said.contains("K0004"), !accepted, "{letter}: {said}");
 }
 
 /// A folder from which `ken` finds the catalog of the repository.

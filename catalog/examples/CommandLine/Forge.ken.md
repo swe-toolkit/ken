@@ -48,14 +48,21 @@ data Command = Build | Inspect
 const own_options : List (Described Own) =
   Cons
     (Described Own)
-    (letter_and_name Own 'v' b"--verbose" Valueless b"show each step" Verbose)
+    (letter_and_name Own 'v' Proved b"--verbose" Valueless b"show each step" Verbose)
   (Cons (Described Own) (only_name Own b"--help" Valueless b"print this text" OwnHelp)
   (Nil (Described Own)))
 
 const build_options : List (Described ForBuild) =
   Cons
     (Described ForBuild)
-    (letter_and_name ForBuild 'o' b"--output" (ValueMustFollow b"FILE") b"write to FILE" Output)
+    (letter_and_name
+      ForBuild
+      'o'
+      Proved
+      b"--output"
+      (ValueMustFollow b"FILE")
+      b"write to FILE"
+      Output)
   (Cons
     (Described ForBuild)
     (only_name ForBuild b"--help" Valueless b"print this text" BuildHelp)
@@ -67,13 +74,14 @@ const inspect_options : List (Described ForInspect) =
     (letter_and_name
       ForInspect
       'f'
+      Proved
       b"--format"
       (ValueMustFollow b"NAME")
       b"the form of the report"
       Format)
   (Cons
     (Described ForInspect)
-    (letter_and_name ForInspect 'q' b"--quiet" Valueless b"leave out the headings" Quiet)
+    (letter_and_name ForInspect 'q' Proved b"--quiet" Valueless b"leave out the headings" Quiet)
   (Cons
     (Described ForInspect)
     (only_name ForInspect b"--help" Valueless b"print this text" InspectHelp)

@@ -404,6 +404,21 @@ fn options_are_read_as_by_gnu() {
             misuse!("unrecognized option '--foo=3'"),
         ),
         (&[b"---"], 2, b"", misuse!("unrecognized option '---'")),
+        (&[b"--null", b"A"], 0, b"1\0", ""),
+        (&[b"--n", b"-0", b"A"], 0, b"1\0", ""),
+        (&[b"A", b"--null"], 1, b"1\n", ""),
+        (
+            &[b"--null=3"],
+            2,
+            b"",
+            misuse!("option '--null' doesn't allow an argument"),
+        ),
+        (
+            &[b"--=1"],
+            2,
+            b"",
+            misuse!("option '--=1' is ambiguous; possibilities: '--null' '--help' '--version'"),
+        ),
     ];
     // `POSIXLY_CORRECT` changes nothing.
     let posix: &[Entry] = &[(b"A", b"1"), (b"POSIXLY_CORRECT", b"1")];
@@ -434,6 +449,7 @@ fn a_failed_write_is_reported_as_by_gnu() {
         (&[b"A", b"nope"], 2, b"", full),
         (&[b"nope"], 1, b"", ""),
         (&[b"-x"], 2, b"", x),
+        (&[b"--help"], 2, b"", full),
     ];
     check_rows(
         "a_failed_write_is_reported_as_by_gnu",
@@ -448,38 +464,23 @@ fn a_failed_write_is_reported_as_by_gnu() {
 }
 
 /// Promise class: normative compatibility vector; the tool's own answers, each
-/// a stated divergence. GNU takes `--null`, and any start of it, as `-0`, and
-/// refuses a value for it with `option '--null' doesn't allow an argument`. It
-/// prints its help and version. A longer line than `KEPT_BACK` gives it no
-/// reason on a full device. It ends by SIGPIPE where the reader has gone. It
-/// reports `Bad file descriptor`, with exit 2, where stdout is only for reading.
+/// a stated divergence. GNU has texts of its own for its help and version. A
+/// longer line than `KEPT_BACK` gives it no reason on a full device. It ends by
+/// SIGPIPE where the reader has gone. It reports `Bad file descriptor`, with exit
+/// 2, where stdout is only for reading.
 #[test]
 fn each_divergence_is_as_stated() {
-    let refused: &[Case] = &[
-        (
-            &[b"--null", b"A"],
-            2,
-            b"",
-            misuse!("unrecognized option '--null'"),
-        ),
-        (
-            &[b"--null=3"],
-            2,
-            b"",
-            misuse!("unrecognized option '--null=3'"),
-        ),
-        (
-            &[b"--help"],
-            2,
-            b"",
-            misuse!("unrecognized option '--help'"),
-        ),
-        (
-            &[b"--version"],
-            2,
-            b"",
-            misuse!("unrecognized option '--version'"),
-        ),
+    let help: &[u8] = b"usage: printenv [OPTION]... [NAME]...
+Print the value of each NAME, or the whole environment if there is no NAME.
+
+  -0, --null     end each entry or value with a NUL, not a newline
+      --help     print this text
+      --version  print the tool's name
+";
+    let texts: &[Case] = &[
+        (&[b"--help"], 0, help, ""),
+        (&[b"-0", b"--h", b"-x"], 0, help, ""),
+        (&[b"--version"], 0, b"printenv (Ken examples)\n", ""),
     ];
     let value = vec![b'q'; KEPT_BACK + 1];
     let long: &[Entry] = &[(b"V", &value)];
@@ -487,7 +488,7 @@ fn each_divergence_is_as_stated() {
     check_rows(
         "each_divergence_is_as_stated",
         &[
-            Table(&PLAIN, Stdout::Kept, refused),
+            Table(&PLAIN, Stdout::Kept, texts),
             Table(long, Stdout::Full, &[(&[b"V"], 2, b"", full)]),
             Table(&PLAIN, Stdout::Gone, &[(&[b"A"], 2, b"", "")]),
             Table(&PLAIN, Stdout::ReadOnly, &[(&[b"A"], 0, b"", "")]),
