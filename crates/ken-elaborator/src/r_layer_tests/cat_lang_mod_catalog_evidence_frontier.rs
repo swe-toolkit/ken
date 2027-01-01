@@ -44,18 +44,28 @@ fn written_segments(path: &Path) -> BTreeSet<String> {
 
 /// Direct imports, prelude-floor identities, and grants to this package home
 /// also bring their checked types and bodies. Those dependencies are not
-/// additional source prerequisites of the importing unit.
+/// additional source prerequisites of the importing unit. An inductive type
+/// also brings the evidence families that the kernel generated with it, and
+/// their constructors. They have no name, and the declaration of the type does
+/// not mention them, so they are read from the kernel's own record of the type
+/// and not recognized by their form.
 fn explained_identity_closure(env: &ElabEnv, seed: BTreeSet<GlobalId>) -> BTreeSet<GlobalId> {
     let mut reached = seed;
     let mut pending = reached.iter().copied().collect::<Vec<_>>();
     while let Some(identity) = pending.pop() {
+        let mut dependencies = BTreeSet::new();
         if let Some(declaration) = env.env.lookup(identity) {
-            let mut dependencies = BTreeSet::new();
             collect_decl_globals(declaration, &mut dependencies);
-            for dependency in dependencies {
-                if reached.insert(dependency) {
-                    pending.push(dependency);
-                }
+        }
+        for family in env.env.all_supports_for(identity) {
+            dependencies.insert(*family);
+            if let Some(family) = env.env.inductive(*family) {
+                dependencies.extend(family.constructors.iter().map(|ctor| ctor.id));
+            }
+        }
+        for dependency in dependencies {
+            if reached.insert(dependency) {
+                pending.push(dependency);
             }
         }
     }
@@ -398,7 +408,8 @@ fn build_census(
 /// completeness claim. A prerequisite is an identity the unit's source reaches
 /// without an explaining direct import. Identities the root's source does not
 /// write may be explained by the checked types and bodies of directly explained
-/// identities. A written identity needs a direct explanation. THE GAP: this
+/// identities, and by the evidence families that the kernel generated with an
+/// explained type. A written identity needs a direct explanation. THE GAP: this
 /// census does not guard Strict resolution against fallback; the Strict
 /// resolver suites do. Provider-wide export sets can over-explain selective
 /// imports on Strict-success rows; Strict resolution guards that boundary.
@@ -729,6 +740,36 @@ fn system_error_file_operation_is_floor_not_home_granted() {
             );
         }
         other => panic!("System.Error must have exact evidence: {other:?}"),
+    }
+}
+
+/// Promise class: durable invariant.
+///
+/// MEASURED: two data types with a parameter, for each of which the kernel
+/// records generated evidence families without a name. The closure from the one
+/// type holds its families with their constructors, and none of the other type,
+/// which it does not reach. CLAIMED: an imported type explains its generated
+/// families, and a family of a type that the unit does not reach stays
+/// unexplained. THE GAP: which pages use such a family is measured by the four
+/// parts above.
+#[test]
+fn a_type_explains_only_its_own_generated_families() {
+    let mut env = ElabEnv::new().expect("base environment");
+    env.elaborate_file("data Near a = MkNear a | Far Nat\ndata Other a = MkOther a\n")
+        .expect("both types are admitted");
+    let named: BTreeSet<_> = env.globals.values().copied().collect();
+    let reached = explained_identity_closure(&env, BTreeSet::from([env.globals["Near"]]));
+    for (host, is_reached) in [("Near", true), ("Other", false)] {
+        let families = env.env.all_supports_for(env.globals[host]);
+        assert!(!families.is_empty(), "the kernel generates one for {host}");
+        for id in families {
+            let family = env.env.inductive(*id).expect("a family");
+            assert!(!family.constructors.is_empty());
+            for id in family.constructors.iter().map(|ctor| ctor.id).chain([*id]) {
+                assert!(!named.contains(&id), "{host}: {id:?} has no name");
+                assert_eq!(reached.contains(&id), is_reached, "{host}: {id:?}");
+            }
+        }
     }
 }
 
