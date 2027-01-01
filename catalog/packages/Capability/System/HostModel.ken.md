@@ -4324,6 +4324,9 @@ does. That Linux does is for the tests to show. In particular:
 - A file that was opened only for its metadata cannot be read: the host answers
   `RightNotHeld`. The model reads whatever `names_of` gives for that mode, so the
   world has to say so.
+- The host's console read takes at most 65,536 octets. In the model a read that no
+  chance shortens takes all that was asked for. So a theorem about a larger console
+  read has to allow a shorter answer.
 - Other operations change nothing in the model except `other_visited`. A theorem
   that uses the model shows that it stays as it was.
 
