@@ -205,7 +205,9 @@ independently, even when they differ. Preserve the difference between a
 short positive read, EOF and refusal, and between all error payloads.
 The returned span's origin, start and budget and the count's remaining
 budget are part of the reply, not facts inferred from an untrusted
-integer. `AskOther` is the explicit exception below.
+integer. The length that a freeze asks for is the span's budget as an
+`Int` (`told_length`), and a client can prove that from the span's
+description. `AskOther` is the explicit exception below.
 
 ### 3.4 Agreement has a witness
 
@@ -292,6 +294,13 @@ Prelude laws:
   `ResourceError`. The success premise ranges over the real buffer handles
   described by `k` and the requested capacity. A client can scope a buffer
   around the whole copy, regardless of how many reads it contains.
+- `run_host_read_next`: an admitted **positive** in-order read visits
+  `AskReadNext` exactly once. Its described result equals `says` there and
+  the world is `after` there. The invalid and zero-effective window arms
+  leave the world alone. This law lets a client distinguish a short positive
+  read from EOF without assuming the full request was met. It is a
+  prelude law because the decision about the window stands in the private
+  body of `readNext`. `read_window` is that decision in public words.
 
 For both brackets, the public calculation `settled` uses `AskClose` of the
 bracket's kind and number in the **body's final world**. It consults `says`
@@ -306,11 +315,6 @@ when the body returned an error. Refusal to acquire cannot make that visit.
 Catalog laws, using those equations and the checked definitions of the
 wrappers:
 
-- `run_host_read_next`: an admitted **positive** in-order read visits
-  `AskReadNext` exactly once. Its described result equals `says` there and
-  the world is `after` there. The invalid and zero-effective window arms
-  leave the world alone. This law lets a client distinguish a short positive
-  read from EOF without assuming the full request was met.
 - `run_host_span_bytes`: `spanBytes` visits `AskFreeze` once with the actual
   buffer/span descriptions, returns its reply, and leaves the specified
   world. `readNextChunk` uses this visit only on `ReadSome`: EOF or a read
