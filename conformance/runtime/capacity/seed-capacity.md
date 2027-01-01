@@ -15,11 +15,12 @@ profile, but no case observes a per-value runtime identity.
 - **Exercise a declared profile.** A resource-limit case first declares the
   resource and limit it is testing. It does not infer a capacity unit from an
   implementation's current store.
-- **Observe values and typed outcomes.** Tests compare extensional values,
-  named errors, and canonical bytes only for the durably canonicalizable
-  domain. For proved `Map`/`Set` package trees they compare extensional equality,
-  ordered `to_list`, and durable round-trip, never internal bytes. Allocation
-  counters are admissible only when a profile declares them.
+- **Observe values and outcomes.** Tests compare extensional values, typed
+  outcomes, process termination, and canonical bytes only for the durably
+  canonicalizable domain. For proved `Map`/`Set` package trees they compare
+  extensional equality and ordered `to_list`, plus durable round-trip, never
+  internal bytes. Allocation counters are admissible only when a profile
+  declares them.
 - **No hidden representation oracle.** A pointer, slot, table bucket, page,
   arena, allocation order, or collector schedule is not a Ken observation.
 - **Keep the closure boundary stronger.** Making storage private does not grant
@@ -52,6 +53,31 @@ profile, but no case observes a per-value runtime identity.
   accounting unit. A silent success/drop and the typed refusal are the
   discriminating pair. Control-stack exhaustion is covered separately because
   no frame remains to return a typed result.
+
+## runtime/capacity/native-declared-limit-failure-reports-and-signals
+- spec: `spec/40-runtime/44-capacity.md §2`
+- given: For a Linux deployment whose explicit native runtime profile declares
+  a finite non-stack resource R with limit L, build a program that reaches a
+  capacity failure at top level by requesting N units of R, where N > L. Let
+  that failure end the program; capture its standard error and OS wait status.
+  Also build and run, under the same profile, a control program that returns
+  its own exit code 134 without exhausting a resource.
+- measured: successful native builds, both OS wait statuses, and the
+  capacity-failing program's standard error.
+- expect: the capacity-failing program ends by the OS-reported `SIGABRT`, not
+  by a normal exit code. Its standard error contains a line that names resource
+  R and identifies L as its limit and N as the requested amount. The control
+  exits normally with its program-owned code 134; its wait status is a normal
+  exit, not `SIGABRT`.
+- controls: Both programs use the same declared profile. The harness observes
+  wait-status kind and signal, not only a shell's numeric status, so the
+  control's 134 cannot masquerade as `SIGABRT`.
+- why: A typed operation result alone does not establish the compiled
+  program's process-level diagnostic and termination behavior.
+- oracle: §2 requires the line to identify the resource, limit, and requested
+  amount, and requires Linux `SIGABRT`. It does not fix diagnostic wording,
+  punctuation, or field order. Assert only the named values; any concrete line
+  spelling is `(oracle)`.
 
 ## runtime/capacity/control-stack-exhaustion-is-fatal-at-guard
 
@@ -188,6 +214,8 @@ profile, but no case observes a per-value runtime identity.
 - **AC4:** `space-reset-is-isolated` +
   `escape-survives-sender-reset`.
 - **AC5:** `large-values-remain-safe`.
+- **Native non-stack failure reporting (`44 §2`):**
+  `native-declared-limit-failure-reports-and-signals`.
 - **Control-stack exception (`44 §2`):**
   `control-stack-exhaustion-is-fatal-at-guard`.
 - **Supporting profile/safety cases:** `declared-resource-profile-accounting` +
@@ -199,8 +227,9 @@ profile, but no case observes a per-value runtime identity.
 
 - Every capacity case uses the resource and accounting unit declared by its
   profile; no case silently promotes a current storage statistic into universal
-  semantics. The control stack is the exception to typed capacity results and
-  has its own fatal-signal case.
+  semantics. The typed-outcome case covers operation-level refusal; the native
+  limit case separately covers stderr and process status. Control-stack
+  exhaustion has its own fatal-signal case.
 - Every lifetime case compares extensional values and canonical bytes only for
   the durably canonicalizable domain. Proved `Map`/`Set` package trees are
   compared by extensional equality, ordered `to_list`, and durable round-trip,
