@@ -6865,7 +6865,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_aggregate
             continue;
         };
         let seat = occurrence.static_origin;
-        for owner in inline_synthesized_seat_emission_owners(plan, &origins, seat)? {
+        for owner in inline_synthesized_seat_emission_owners(&origins, seat)? {
             for semantic_use in &uses {
                 let mut children = Vec::with_capacity(semantic_use.children.len());
                 for (position, child) in semantic_use.children.iter().enumerate() {
@@ -6937,7 +6937,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_aggregate
     // record has no fields, so no compiler-created field-name authority is
     // needed or inferred.
     for (seat, position) in unit_boundary_environment_fields(plan)? {
-        for owner in inline_synthesized_seat_emission_owners(plan, &origins, seat)? {
+        for owner in inline_synthesized_seat_emission_owners(&origins, seat)? {
             records.push(PlannedAggregateOwnership {
                 id: AggregateOccurrenceId(0),
                 producer: AggregateOccurrenceProducer::SynthesizedUse {
@@ -6971,7 +6971,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_aggregate
         };
         let seat = occurrence.static_origin;
         let _ = captures;
-        let mut owners = inline_synthesized_seat_emission_owners(plan, &origins, seat)?;
+        let mut owners = inline_synthesized_seat_emission_owners(&origins, seat)?;
         owners.extend(
             continuation_result_proofs
                 .iter()
@@ -7070,7 +7070,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_aggregate
             if !matches!(plan.planned_occurrence_expr(member)?, RuntimeExpr::LexicalClosure { .. }) {
                 continue;
             }
-            for owner in inline_synthesized_seat_emission_owners(plan, &origins, member)? {
+            for owner in inline_synthesized_seat_emission_owners(&origins, member)? {
                 let Some(environment) = records.iter().find(|record| {
                     matches!(
                         &record.producer,
@@ -12135,7 +12135,7 @@ impl StaticTransitionPlan<'_> {
                 ) {
                     continue;
                 }
-                let owners = inline_synthesized_seat_emission_owners(self, &origins, member)?;
+                let owners = inline_synthesized_seat_emission_owners(&origins, member)?;
                 if owners.is_empty() {
                     return Err(unpaired());
                 }
@@ -12311,7 +12311,7 @@ pub(super) fn issue_closure_argument_flow_carriers(
             if !matches!(plan.planned_occurrence_expr(member)?, RuntimeExpr::LexicalClosure { .. }) {
                 continue;
             }
-            for owner in inline_synthesized_seat_emission_owners(plan, &origins, member)? {
+            for owner in inline_synthesized_seat_emission_owners(&origins, member)? {
                 let find = |root: SynthesizedAggregateRoot, role: SynthesizedAggregateRole| {
                     plan.aggregate_ownership.iter().find(|record| {
                         matches!(
@@ -12539,9 +12539,9 @@ fn boundary_bind_continuation_is_authorized(
     // Both values are emitted in the same owner. Otherwise a source occurrence
     // could borrow another specialization's environment record.
     let origins = UnitEmissionOrigins::of(plan)?;
-    if !inline_synthesized_seat_emission_owners(plan, &origins, seat)?
+    if !inline_synthesized_seat_emission_owners(&origins, seat)?
         .contains(&environment.owner())
-        || !inline_synthesized_seat_emission_owners(plan, &origins, *resume_site)?
+        || !inline_synthesized_seat_emission_owners(&origins, *resume_site)?
             .contains(&environment.owner())
     {
         return Ok(false);
@@ -14482,7 +14482,7 @@ mod tests {
             .expect("the fixture has an effect seat")
             .static_origin;
         let origins = UnitEmissionOrigins::of(&plan).expect("the units' origins read");
-        let owner = *inline_synthesized_seat_emission_owners(&plan, &origins, seat)
+        let owner = *inline_synthesized_seat_emission_owners(&origins, seat)
             .expect("the seat has emission owners")
             .first()
             .expect("a seat is emitted by at least its own predeclared unit");

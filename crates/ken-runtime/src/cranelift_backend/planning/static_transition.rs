@@ -931,27 +931,38 @@ fn runtime_value_lifetime(value: &crate::RuntimeValue) -> PlannedReferentLifetim
 /// The source origins each emittable unit emits, read once for a pass that
 /// asks about many seats. Reading them walks every source occurrence, so a
 /// pass that read them per seat cost seats x units x occurrences.
-pub(super) struct UnitEmissionOrigins {
+///
+/// It borrows the plan that it was made from, and who takes it reads that plan.
+pub(super) struct UnitEmissionOrigins<'p, 'src> {
+    plan: &'p StaticTransitionPlan<'src>,
     units: BTreeMap<(PredeclaredFunctionId, StaticOriginId), BTreeSet<StaticOriginId>>,
+    /// The units that emit each origin, in the order of the plan.
+    emitters: BTreeMap<StaticOriginId, Vec<(PredeclaredFunctionId, AbiUnitDefinition)>>,
+    /// Made when it is first asked for. An error is kept, for the next one who asks.
+    continuations: std::cell::OnceCell<Result<ContinuationBodies, CraneliftBackendError>>,
     foreign_k_bodies: Vec<ForeignKBody>,
 }
 
-impl UnitEmissionOrigins {
-    pub(super) fn of(plan: &StaticTransitionPlan<'_>) -> Result<Self, CraneliftBackendError> {
+impl<'p, 'src> UnitEmissionOrigins<'p, 'src> {
+    pub(super) fn of(plan: &'p StaticTransitionPlan<'src>) -> Result<Self, CraneliftBackendError> {
         let mut units = BTreeMap::new();
+        let mut emitters = BTreeMap::<_, Vec<_>>::new();
         let planned = plan.emittable_units()?;
         let by_function = units::UnitsByFunction::of(&planned);
         let workers = plan.source_emission_workers(&planned);
         for unit in &planned {
             let origins = plan.source_origins_of_unit(by_function.only(unit.function())?, &workers)?;
+            for origin in &origins {
+                emitters.entry(*origin).or_default().push((unit.function(), unit.definition()));
+            }
             units.insert((unit.function(), unit.body_occurrence()), origins);
         }
-        Ok(Self { units, foreign_k_bodies: plan.foreign_k_bodies()? })
+        let foreign_k_bodies = plan.foreign_k_bodies()?;
+        Ok(Self { plan, units, emitters, continuations: std::cell::OnceCell::new(), foreign_k_bodies })
     }
 
     fn emits(
         &self,
-        plan: &StaticTransitionPlan<'_>,
         function: PredeclaredFunctionId,
         body: StaticOriginId,
         origin: StaticOriginId,
@@ -959,8 +970,76 @@ impl UnitEmissionOrigins {
         match self.units.get(&(function, body)) {
             Some(origins) => Ok(origins.contains(&origin)),
             // Not a planned unit: the uncached reader reports why.
-            None => Ok(plan.emission_source_origins(function, body)?.contains(&origin)),
+            None => Ok(self.plan.emission_source_origins(function, body)?.contains(&origin)),
         }
+    }
+
+    fn continuations(&self) -> Result<&ContinuationBodies, CraneliftBackendError> {
+        self.continuations
+            .get_or_init(|| ContinuationBodies::of(self.plan))
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+}
+
+/// The case bodies that the continuation specializations select, for a pass that asks for
+/// many origins which of them hold it.
+struct ContinuationBodies {
+    /// The specializations that select a body, each with its place in the plan's order.
+    selecting: BTreeMap<StaticOriginId, Vec<(usize, ContinuationSpecializationId)>>,
+    /// The origins that have an origin as a child: the source child relation, turned round.
+    parents: BTreeMap<StaticOriginId, Vec<StaticOriginId>>,
+}
+
+impl ContinuationBodies {
+    fn of(plan: &StaticTransitionPlan<'_>) -> Result<Self, CraneliftBackendError> {
+        let mut selecting = BTreeMap::<_, Vec<_>>::new();
+        for (place, unit) in plan.continuation_units()?.iter().enumerate() {
+            let frame = plan.planned_occurrence_expr(unit.continuation_origin())?;
+            let RuntimeExpr::ComputationalMatch { cases, .. } = frame else {
+                return Err(planner_error(
+                    "a continuation specialization's continuation origin is not a computational \
+                     frame, so its emitted body cannot be identified",
+                ));
+            };
+            let alternative = unit.producer_alternative() as usize;
+            if cases.get(alternative).is_none() {
+                return Err(planner_error(
+                    "a continuation specialization's selected alternative is outside its \
+                     computational frame",
+                ));
+            }
+            let body_position = alternative
+                .checked_add(1)
+                .ok_or_else(|| planner_capacity_error("continuation case position overflows"))?;
+            let body = plan.semantic.child_origin(unit.continuation_origin(), body_position)?;
+            selecting.entry(body).or_default().push((place, unit.id()));
+        }
+        let mut parents = BTreeMap::<_, Vec<_>>::new();
+        for node in &plan.nodes {
+            let origin = StaticOriginId(node.id.0);
+            // As in `occurrence_subtree_contains`, an origin without a child range has none.
+            for child in plan.semantic.child_origins(origin).into_iter().flatten() {
+                parents.entry(*child).or_default().push(origin);
+            }
+        }
+        Ok(Self { selecting, parents })
+    }
+
+    /// The specializations whose selected body holds `origin`, in the order of the plan.
+    /// This goes up from `origin`, where `occurrence_subtree_contains` goes down each body.
+    fn holding(&self, origin: StaticOriginId) -> Vec<ContinuationSpecializationId> {
+        let mut found = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut open = vec![origin];
+        while let Some(at) = open.pop() {
+            if seen.insert(at) {
+                found.extend(self.selecting.get(&at).into_iter().flatten().copied());
+                open.extend(self.parents.get(&at).into_iter().flatten().copied());
+            }
+        }
+        found.sort_unstable();
+        found.into_iter().map(|(_, id)| id).collect()
     }
 }
 
@@ -987,8 +1066,7 @@ impl UnitEmissionOrigins {
 /// environment is force-emitted at a different seat and uses its explicit force
 /// relation instead.
 fn emission_owners_containing(
-    plan: &StaticTransitionPlan<'_>,
-    origins: &UnitEmissionOrigins,
+    origins: &UnitEmissionOrigins<'_, '_>,
     origin: StaticOriginId,
 ) -> Result<Vec<ContinuationEmissionOwner>, CraneliftBackendError> {
     let mut owners = Vec::new();
@@ -996,39 +1074,16 @@ fn emission_owners_containing(
     // body can be emitted both in place and as a separate predeclared worker,
     // so synthesized records are issued to every generated emission that
     // actually contains this seat.
-    for unit in plan.emittable_units()? {
-        if origins.emits(plan, unit.function(), unit.body_occurrence(), origin)? {
-            // The owner the unit's body is lowered under (`define_unit_body`):
-            // `ClosureArgument(S)` for a closure-argument unit, otherwise
-            // `Predeclared(function)`. Issuing under the bare function would
-            // leave a closure-argument body's synthesized uses with no record
-            // under the owner it reads them with.
-            owners.push(plan.abi_unit_emission_owner(&unit.definition(), unit.function())?);
-        }
+    for (function, definition) in origins.emitters.get(&origin).into_iter().flatten() {
+        // The owner the unit's body is lowered under (`define_unit_body`):
+        // `ClosureArgument(S)` for a closure-argument unit, otherwise
+        // `Predeclared(function)`. Issuing under the bare function would
+        // leave a closure-argument body's synthesized uses with no record
+        // under the owner it reads them with.
+        owners.push(origins.plan.abi_unit_emission_owner(definition, *function)?);
     }
-    for unit in plan.continuation_units()? {
-        let frame = plan.planned_occurrence_expr(unit.continuation_origin())?;
-        let RuntimeExpr::ComputationalMatch { cases, .. } = frame else {
-            return Err(planner_error(
-                "a continuation specialization's continuation origin is not a computational \
-                 frame, so its emitted body cannot be identified",
-            ));
-        };
-        let alternative = unit.producer_alternative() as usize;
-        if cases.get(alternative).is_none() {
-            return Err(planner_error(
-                "a continuation specialization's selected alternative is outside its \
-                 computational frame",
-            ));
-        }
-        let body_position = alternative
-            .checked_add(1)
-            .ok_or_else(|| planner_capacity_error("continuation case position overflows"))?;
-        let body = plan.semantic.child_origin(unit.continuation_origin(), body_position)?;
-        if occurrence_subtree_contains(plan, body, origin)? {
-            owners.push(ContinuationEmissionOwner::Specialization(unit.id()));
-        }
-    }
+    let holding = origins.continuations()?.holding(origin);
+    owners.extend(holding.into_iter().map(ContinuationEmissionOwner::Specialization));
     Ok(owners)
 }
 
@@ -1039,7 +1094,7 @@ impl StaticTransitionPlan<'_> {
         &self,
         origin: StaticOriginId,
     ) -> Result<Vec<ContinuationEmissionOwner>, CraneliftBackendError> {
-        emission_owners_containing(self, &UnitEmissionOrigins::of(self)?, origin)
+        emission_owners_containing(&UnitEmissionOrigins::of(self)?, origin)
     }
 }
 
@@ -1144,11 +1199,11 @@ impl StaticTransitionPlan<'_> {
 }
 
 fn inline_synthesized_seat_emission_owners(
-    plan: &StaticTransitionPlan<'_>,
-    origins: &UnitEmissionOrigins,
+    origins: &UnitEmissionOrigins<'_, '_>,
     seat: StaticOriginId,
 ) -> Result<Vec<ContinuationEmissionOwner>, CraneliftBackendError> {
-    let mut owners = emission_owners_containing(plan, origins, seat)?;
+    let plan = origins.plan;
+    let mut owners = emission_owners_containing(origins, seat)?;
     if plan.static_response_plan_installed {
         if !plan.bracket_settlements.regions.is_empty() && plan.bracket_rows.is_empty() {
             if let Some(infeasible) = plan.static_response_infeasible.as_ref() {
@@ -1240,7 +1295,7 @@ fn inline_synthesized_seat_emission_owners(
     // minting does not read this source: its frame owner is keyed by the
     // emission owner, and a context's pending-Vis frame is `Context(id)`.
     for context in &plan.continuation_contexts {
-        if origins.emits(plan, context.raw_owner(), context.worker_body_origin(), seat)? {
+        if origins.emits(context.raw_owner(), context.worker_body_origin(), seat)? {
             owners.push(ContinuationEmissionOwner::Specialization(
                 context.enclosing_specialization(),
             ));
@@ -1249,7 +1304,7 @@ fn inline_synthesized_seat_emission_owners(
     // (h) A K body lowered inside another unit's function, under that
     // function's owner, through the K body's own unit's emission traversal.
     for entry in &origins.foreign_k_bodies {
-        if origins.emits(plan, entry.function, entry.body, seat)? {
+        if origins.emits(entry.function, entry.body, seat)? {
             owners.push(entry.owner);
         }
     }
@@ -3718,6 +3773,40 @@ mod tests {
     pub(in crate::cranelift_backend) fn contspec_plan() -> StaticTransitionPlan<'static> {
         let expr = Box::leak(Box::new(contspec_nested_fixture()));
         plan_static_transition_graph(expr, &BTreeMap::new()).expect("contspec fixture plans")
+    }
+
+    /// Promise class: durable invariant. MEASURED: for each origin of a plan, the continuation
+    /// specializations whose selected body holds it, found upward from the origin and by a
+    /// search down each body. CLAIMED: both ways name the same ones in the same order, for an
+    /// origin deep in a body too. THE GAP: one plan, whose selected body is two deep.
+    #[test]
+    fn the_bodies_that_hold_an_origin_are_those_that_a_search_finds_it_in() {
+        let mut expr = contspec_nested_fixture();
+        let RuntimeExpr::LexicalClosure { body, .. } = &mut expr else { unreachable!() };
+        let RuntimeExpr::ComputationalMatch { cases, .. } = &mut **body else { unreachable!() };
+        let then = |value, body| RuntimeExpr::Let { value: Box::new(value), body: Box::new(body) };
+        cases[0].body = then(then(unit(), unit()), RuntimeExpr::Var(1));
+        let plan = plan_static_transition_graph(&expr, &BTreeMap::new()).expect("it plans");
+        let units = plan.continuation_units().expect("the units");
+        let bodies = ContinuationBodies::of(&plan).expect("the selected bodies");
+        let selected = units.iter().map(|unit| {
+            let position = 1 + unit.producer_alternative() as usize;
+            let body = plan.semantic.child_origin(unit.continuation_origin(), position);
+            (unit.id(), body.expect("a case body"))
+        });
+        let selected: Vec<_> = selected.collect();
+        let mut below = 0;
+        for node in &plan.nodes {
+            let origin = StaticOriginId(node.id.0);
+            let searched = selected
+                .iter()
+                .filter(|(_, body)| occurrence_subtree_contains(&plan, *body, origin).unwrap());
+            let searched: Vec<_> = searched.copied().collect();
+            let expected: Vec<_> = searched.iter().map(|(id, _)| *id).collect();
+            assert_eq!(bodies.holding(origin), expected, "{origin:?}");
+            below += searched.iter().filter(|(_, body)| *body != origin).count();
+        }
+        assert!(below > 0 && bodies.holding(plan.root_occurrence.unwrap()).is_empty());
     }
 
     pub(in crate::cranelift_backend) fn contspec_parameter_match(case_body: RuntimeExpr) -> RuntimeExpr {

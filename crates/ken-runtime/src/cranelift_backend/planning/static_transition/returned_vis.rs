@@ -484,7 +484,7 @@ impl StaticTransitionPlan<'_> {
             for relay in protocol.contexts.iter().flat_map(|context| &context.members)
                 .filter(|member| member.relay)
             {
-                for owner in super::emission_owners_containing(self, &origins, relay.origin)? {
+                for owner in super::emission_owners_containing(&origins, relay.origin)? {
                     graft_frames.insert(match owner {
                         super::ContinuationEmissionOwner::Predeclared(unit) =>
                             PendingVisFrameOwner::Unit(unit),

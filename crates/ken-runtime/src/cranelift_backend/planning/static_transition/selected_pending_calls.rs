@@ -254,14 +254,13 @@ impl<'src> StaticTransitionPlan<'src> {
 /// declaration that closure-argument specialization replaced. That unit never
 /// executes; `executable_units` drops it on this same axis.
 fn executing_admission_owners(
-    plan: &StaticTransitionPlan<'_>,
-    origins: &super::UnitEmissionOrigins,
+    origins: &super::UnitEmissionOrigins<'_, '_>,
     producer: StaticOriginId,
 ) -> Result<Vec<ContinuationEmissionOwner>, CraneliftBackendError> {
-    let mut owners = super::emission_owners_containing(plan, origins, producer)?;
+    let mut owners = super::emission_owners_containing(origins, producer)?;
     owners.retain(|owner| !matches!(owner,
         ContinuationEmissionOwner::Predeclared(function)
-            if plan.closure_arguments.static_declarations.contains(function)));
+            if origins.plan.closure_arguments.static_declarations.contains(function)));
     owners.sort();
     owners.dedup();
     Ok(owners)
@@ -300,7 +299,7 @@ fn plan_selected_pending_calls(
         let producer = plan.semantic.child_origin(eliminator_origin, 0)?;
         // One admission per emission owner that lowers this eliminator: each
         // closure-argument copy reads its own units, contexts and rows below.
-        for emission_owner in executing_admission_owners(plan, &origins, producer)? {
+        for emission_owner in executing_admission_owners(&origins, producer)? {
             let recursive_cases: Vec<_> = cases
                 .iter()
                 .filter(|case| !case.recursive_positions.is_empty())
