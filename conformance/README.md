@@ -362,10 +362,11 @@ claim with no conformance case is a claim no one can rely on
   SURF-1 purity checker. Unmarked fields remain unclassified for marker checks;
   declared type rows still release on named reads, and positional class reads
   release all field rows. It covers nested tuple and named record patterns,
-  refinement-coercion reads, and the per-field instance-row join. The marker
-  stays outside the AC4 Type/Omega sort discriminant. It also pins
-  `proc traverse` for CAT-2 D3 with zero kernel, Cargo.lock, and trusted-base
-  delta.
+  refinement-coercion reads, and per-field instance-row checks: the head row
+  does not cover an instance field, and one field's row does not spread to a
+  pure sibling. The marker stays outside the AC4 Type/Omega sort discriminant;
+  `proc traverse` remains pinned for CAT-2 D3 with zero kernel, Cargo.lock,
+  and trusted-base delta.
 - `surface/declarations/seed-named-proof-claims.md` — `prop` families,
   `theorem` declarations, attached `proof` canonicalization, explicit bare/grouped/
   canonical selector identity, and the bare-name-rejects/selector-resolves pair.
@@ -553,8 +554,9 @@ claim with no conformance case is a claim no one can rely on
   quote modes, agreement, and NUL.
 - `stdlib/host-model/seed-host-model.md` — Chapter 99's pure model and
   request/reply agreement contract: universal witness, mismatch controls,
-  sticky `AskOther`, bracket and wrapper laws, `repeat_turns`, and `cat`
-  observations. Contract expectations only; no Linux agreement claim.
+  sticky `AskOther`, visible openings that can change a file, bracket and
+  wrapper laws, `repeat_turns`, and `cat` observations. Contract
+  expectations only; no Linux agreement claim.
 - `stdlib/classes/seed-lawful-classes.md` — ES4 lawful structure classes
   (`Eq`/`DecEq`/`Ord`, `50-stdlib/51`): the **laws-PROVED** discipline — an
   instance's law fields are **real kernel proofs**, so "lawful ≡

@@ -1,0 +1,1249 @@
+import Capability.Process.Exit (host_bind, host_console)
+
+import Capability.System.HostModel
+  (AllGranted,
+    AskConsole,
+    Chance,
+    DeliversAll,
+    DeliversWell,
+    Delivery,
+    HostAgrees,
+    HostAnswers,
+    MkDelivery,
+    MkModelFile,
+    MkModelHost,
+    MkModelOutput,
+    ModelFile,
+    ModelHost,
+    ModelOutput,
+    Moves,
+    NeverRefuses,
+    OpenBuffer,
+    OpenFile,
+    Window,
+    Within,
+    World,
+    accepted,
+    after,
+    asked,
+    buffer_chances,
+    buffer_spent,
+    converting,
+    delivered,
+    delivers_all,
+    delivers_well,
+    delivery,
+    delivery_answer,
+    empty_window,
+    found_at,
+    open_buffers,
+    open_files,
+    read_chances,
+    release_chances,
+    room_of,
+    run_converted,
+    run_host,
+    run_host_console_write,
+    run_on,
+    says,
+    standard_error,
+    standard_output,
+    with_result,
+    with_world,
+    within_bound,
+    written_answer,
+    written_output)
+
+import Capability.System.IO (Again, Done, Turn, turns)
+
+import Capability.System.Operand
+  (Fed,
+    FedToEnd,
+    FedToFailure,
+    FedUntil,
+    NamedFile,
+    OperandAnswer,
+    OperandKind,
+    OperandRead,
+    OperandUnclosed,
+    OperandUnopened,
+    feedOperand,
+    operand_kind,
+    piece_length)
+
+import Capability.System.OperandModel
+  (AtTheEnd,
+    Feeding,
+    MkFeeding,
+    MkOutputs,
+    Outputs,
+    fed_file,
+    fed_input,
+    fed_onward,
+    fed_pieces,
+    feed_reads_the_file,
+    feed_takes_the_whole_input,
+    feeding_starts,
+    feeding_told,
+    file_world,
+    most_turns,
+    operand_is_read,
+    operand_left,
+    operand_told,
+    outputs_in,
+    outputs_of,
+    run_host_feed_operand,
+    same_reason,
+    told_of_kind,
+    whole_pieces)
+
+import Capability.Console.Text (write)
+
+import Data.Collections.StepThrough
+  (MkStepped, Stepped, pass_pieces, pieces_do_not_show, stepped_written, with_written)
+
+import Core.Logic.Conjunction (And)
+
+import Core.Logic.Transport (cong, sym, trans)
+
+import Data.Collections.Derived (list_append)
+
+import Data.Collections.List (list_concat, length as list_length)
+
+import Data.Numeric.Nat.Order (lt_nat)
+
+-- The program: it writes the file that it is given, and a run of the same octet once.
+-- It uses public names only.
+proc squeeze_file
+      (cap : Cap ReadOnly) (path : Bytes)
+    : HostIO ReadOnly ExitCode
+    visits [FS, Console] =
+  host_bind
+    ReadOnly
+    (OperandAnswer (Fed Last Unit))
+    ExitCode
+    (feedOperand ReadOnly Last Unit cap path write_squeezed (None UInt8))
+    (converting ReadOnly (OperandAnswer (Fed Last Unit)) ExitCode code_for)
+
+-- The last octet that was written.
+const Last : Type = Option UInt8
+
+proc write_squeezed
+      (last : Last) (piece : Bytes)
+    : HostIO ReadOnly (Turn Last Unit)
+    visits [Console] =
+  write_stepped (squeeze last (bytes_to_list piece))
+
+proc write_stepped
+      (stepped : Stepped Last UInt8)
+    : HostIO ReadOnly (Turn Last Unit)
+    visits [Console] =
+  match stepped {
+    MkStepped next written ↦
+      host_bind
+        ReadOnly
+        (Result IOError Unit)
+        (Turn Last Unit)
+        (host_console
+          ReadOnly
+          (Result IOError Unit)
+          (write ConsoleStream.Stdout (list_to_bytes written)))
+        (converting ReadOnly (Result IOError Unit) (Turn Last Unit) (turn_to next))
+  }
+
+fn turn_to (next : Last) (sent : Result IOError Unit) : Turn Last Unit =
+  match sent {
+    Ok _ ↦ Again Last Unit next;
+    Err _ ↦ Done Last Unit MkUnit
+  }
+
+fn code_for (answer : OperandAnswer (Fed Last Unit)) : ExitCode =
+  match answer {
+    OperandRead fed ↦
+      match fed {
+        FedToEnd _ ↦ ExitCode.Success;
+        FedUntil _ ↦ ExitCode.Failure 1;
+        FedToFailure _ _ ↦ ExitCode.Failure 1
+      };
+    OperandUnopened _ ↦ ExitCode.Failure 1;
+    OperandUnclosed _ _ ↦ ExitCode.Failure 1
+  }
+
+fn squeeze (last : Last) (text : List UInt8) : Stepped Last UInt8 =
+  match text {
+    Nil ↦ MkStepped Last UInt8 last (Nil UInt8);
+    Cons octet rest ↦ squeeze_on (squeeze_octet last octet) rest
+  }
+
+fn squeeze_on (stepped : Stepped Last UInt8) (rest : List UInt8) : Stepped Last UInt8 =
+  match stepped {
+    MkStepped last written ↦
+      match written {
+        Nil ↦ squeeze last rest;
+        Cons _ _ ↦ with_written Last UInt8 written (squeeze last rest)
+      }
+  }
+
+fn squeeze_octet (last : Last) (octet : UInt8) : Stepped Last UInt8 =
+  match repeats last octet {
+    True ↦ MkStepped Last UInt8 last (Nil UInt8);
+    False ↦ MkStepped Last UInt8 (Some UInt8 octet) (Cons UInt8 octet (Nil UInt8))
+  }
+
+fn repeats (last : Last) (octet : UInt8) : Bool =
+  match last {
+    None ↦ False;
+    Some before ↦ eq_int (uint8_to_int before) (uint8_to_int octet)
+  }
+
+-- What can be seen at the end: the exit code, standard output and standard error, and the
+-- handles that are still open.
+data Seen = MkSeen ExitCode (List UInt8) ModelOutput (List OpenFile) (List OpenBuffer)
+
+fn seen (ended : Prod ExitCode World) : Seen =
+  match ended {
+    MkProd code last ↦
+      MkSeen
+        code
+        (accepted (standard_output last))
+        (standard_error last)
+        (open_files last)
+        (open_buffers last)
+  }
+
+-- If the host refuses nothing, what can be seen is `squeeze` of the whole file, behind what
+-- stood on standard output before. However many octets each read and each write takes, it does
+-- not show.
+theorem the_whole_file_is_squeezed
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap ReadOnly → Nat)
+      (host : HostAnswers ReadOnly World)
+      (agrees : HostAgrees ReadOnly World number cap_number host says)
+      (cap : Cap ReadOnly)
+      (path : Bytes)
+      (world : World)
+      (content : List UInt8)
+      (metadata : Result ResourceError FileMetadata)
+      (named : Equal OperandKind (operand_kind path) NamedFile)
+      (found : Equal
+        (Result FileError ModelFile)
+        (found_at world (cap_number cap) path ResourceOpenMode.ResourceRead)
+        (Ok FileError ModelFile (MkModelFile content (None ResourceError) metadata)))
+      (short_enough : Equal Bool (lt_nat (list_length UInt8 content) most_turns) True)
+      (reads : NeverRefuses ResourceError (read_chances world))
+      (writes : WritesWell (standard_output world))
+      (allocates : AllGranted (buffer_chances world))
+      (releases : AllGranted (release_chances world))
+    : Equal Seen
+        (seen
+          (run_host
+            ReadOnly
+            World
+            ExitCode
+            number
+            cap_number
+            host
+            after
+            world
+            (squeeze_file cap path)))
+        (MkSeen
+          ExitCode.Success
+          (list_append
+            UInt8
+            (accepted (standard_output world))
+            (stepped_written Last UInt8 (squeeze (None UInt8) content)))
+          (standard_error world)
+          (open_files world)
+          (open_buffers world)) =
+  let
+    h : ModelHost ReadOnly World =
+      MkModelHost ReadOnly World number cap_number host after says agrees;
+    told : Prod (OperandAnswer (Fed Last Unit)) World =
+      operand_told
+        (Fed Last Unit)
+        World
+        after
+        says
+        (cap_number cap)
+        path
+        (fed_file Last Unit World after says squeezed_told (None UInt8))
+        world
+  in
+    trans
+      Seen
+      (seen (run_on ReadOnly World ExitCode h world (squeeze_file cap path)))
+      (seen (with_result (OperandAnswer (Fed Last Unit)) ExitCode World code_for told))
+      (MkSeen
+        ExitCode.Success
+        (list_append
+          UInt8
+          (accepted (standard_output world))
+          (stepped_written Last UInt8 (squeeze (None UInt8) content)))
+        (standard_error world)
+        (open_files world)
+        (open_buffers world))
+      (cong
+        (Prod ExitCode World)
+        Seen
+        (run_on ReadOnly World ExitCode h world (squeeze_file cap path))
+        (with_result (OperandAnswer (Fed Last Unit)) ExitCode World code_for told)
+        seen
+        (run_converted
+          ReadOnly
+          World
+          (OperandAnswer (Fed Last Unit))
+          ExitCode
+          h
+          world
+          (feedOperand ReadOnly Last Unit cap path write_squeezed (None UInt8))
+          code_for
+          told
+          (run_named number cap_number host agrees cap path world named)))
+      (file_is_squeezed
+        (cap_number cap)
+        path
+        world
+        content
+        metadata
+        found
+        (within_bound content most_turns short_enough)
+        reads
+        writes
+        allocates
+        releases)
+
+-- The step, by what a model says.
+fn squeezed_told (last : Last) (piece : Bytes) (at : World) : Prod (Turn Last Unit) World =
+  stepped_told (squeeze last (bytes_to_list piece)) at
+
+fn stepped_told (stepped : Stepped Last UInt8) (at : World) : Prod (Turn Last Unit) World =
+  match stepped {
+    MkStepped next written ↦
+      with_result
+        (Result IOError Unit)
+        (Turn Last Unit)
+        World
+        (turn_to next)
+        (asked
+          World
+          after
+          says
+          at
+          (AskConsole (ConsoleOp.Write ConsoleStream.Stdout (list_to_bytes written))))
+  }
+
+theorem run_stepped
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap ReadOnly → Nat)
+      (host : HostAnswers ReadOnly World)
+      (agrees : HostAgrees ReadOnly World number cap_number host says)
+      (at : World)
+      (stepped : Stepped Last UInt8)
+    : Equal
+        (Prod (Turn Last Unit) World)
+        (run_on
+          ReadOnly
+          World
+          (Turn Last Unit)
+          (MkModelHost ReadOnly World number cap_number host after says agrees)
+          at
+          (write_stepped stepped))
+        (stepped_told stepped at) =
+  match stepped {
+    MkStepped next written ↦
+      let h : ModelHost ReadOnly World =
+        MkModelHost ReadOnly World number cap_number host after says agrees
+      in
+        run_converted
+          ReadOnly
+          World
+          (Result IOError Unit)
+          (Turn Last Unit)
+          h
+          at
+          (host_console
+            ReadOnly
+            (Result IOError Unit)
+            (write ConsoleStream.Stdout (list_to_bytes written)))
+          (turn_to next)
+          (asked
+            World
+            after
+            says
+            at
+            (AskConsole (ConsoleOp.Write ConsoleStream.Stdout (list_to_bytes written))))
+          (run_host_console_write
+            ReadOnly
+            World
+            h
+            at
+            ConsoleStream.Stdout
+            (list_to_bytes written))
+  }
+
+theorem run_named
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap ReadOnly → Nat)
+      (host : HostAnswers ReadOnly World)
+      (agrees : HostAgrees ReadOnly World number cap_number host says)
+      (cap : Cap ReadOnly)
+      (path : Bytes)
+      (world : World)
+      (named : Equal OperandKind (operand_kind path) NamedFile)
+    : Equal
+        (Prod (OperandAnswer (Fed Last Unit)) World)
+        (run_on
+          ReadOnly
+          World
+          (OperandAnswer (Fed Last Unit))
+          (MkModelHost ReadOnly World number cap_number host after says agrees)
+          world
+          (feedOperand ReadOnly Last Unit cap path write_squeezed (None UInt8)))
+        (operand_told
+          (Fed Last Unit)
+          World
+          after
+          says
+          (cap_number cap)
+          path
+          (fed_file Last Unit World after says squeezed_told (None UInt8))
+          world) =
+  J
+    (λkind _.
+      Equal
+        (Prod (OperandAnswer (Fed Last Unit)) World)
+        (run_on
+          ReadOnly
+          World
+          (OperandAnswer (Fed Last Unit))
+          (MkModelHost ReadOnly World number cap_number host after says agrees)
+          world
+          (feedOperand ReadOnly Last Unit cap path write_squeezed (None UInt8)))
+        (told_of_kind
+          (Fed Last Unit)
+          World
+          after
+          says
+          (cap_number cap)
+          path
+          (fed_input Last Unit World after says squeezed_told (None UInt8))
+          (fed_file Last Unit World after says squeezed_told (None UInt8))
+          world
+          kind))
+    (run_host_feed_operand
+      ReadOnly
+      World
+      Last
+      Unit
+      (MkModelHost ReadOnly World number cap_number host after says agrees)
+      cap
+      path
+      write_squeezed
+      squeezed_told
+      (λlast piece at.
+        run_stepped number cap_number host agrees at (squeeze last (bytes_to_list piece)))
+      (None UInt8)
+      world)
+    named
+
+-- The same step on the output streams alone.
+fn squeezed_small
+      (last : Last) (piece : Bytes) (outputs : Outputs)
+    : Prod (Turn Last Unit) Outputs =
+  stepped_small (squeeze last (bytes_to_list piece)) outputs
+
+fn stepped_small
+      (stepped : Stepped Last UInt8) (outputs : Outputs)
+    : Prod (Turn Last Unit) Outputs =
+  match stepped {
+    MkStepped next written ↦
+      match outputs {
+        MkOutputs out err ↦
+          MkProd
+            (Turn Last Unit)
+            Outputs
+            (turn_to next (written_answer out (bytes_to_list (list_to_bytes written))))
+            (MkOutputs (written_output out (bytes_to_list (list_to_bytes written))) err)
+      }
+  }
+
+theorem small_is_told
+      (world : World)
+      (metadata : Result ResourceError FileMetadata)
+      (reads : List (Chance ResourceError))
+      (left : List UInt8)
+      (window : Window)
+      (stepped : Stepped Last UInt8)
+      (outputs : Outputs)
+    : Equal
+        (Prod (Turn Last Unit) World)
+        (stepped_told
+          stepped
+          (file_world
+            world
+            (None ResourceError)
+            metadata
+            (MkFeeding ResourceError reads left window outputs)))
+        (with_world
+          (Turn Last Unit)
+          Outputs
+          World
+          (outputs_in
+            ResourceError
+            (file_world world (None ResourceError) metadata)
+            reads
+            left
+            window)
+          (stepped_small stepped outputs)) =
+  match stepped {
+    MkStepped _ _ ↦
+      match outputs {
+        MkOutputs _ _ ↦ Refl
+      }
+  }
+
+theorem file_is_squeezed
+      (cap : Nat)
+      (path : Bytes)
+      (world : World)
+      (content : List UInt8)
+      (metadata : Result ResourceError FileMetadata)
+      (found : Equal
+        (Result FileError ModelFile)
+        (found_at world cap path ResourceOpenMode.ResourceRead)
+        (Ok FileError ModelFile (MkModelFile content (None ResourceError) metadata)))
+      (within : Within content most_turns)
+      (reads : NeverRefuses ResourceError (read_chances world))
+      (writes : WritesWell (standard_output world))
+      (allocates : AllGranted (buffer_chances world))
+      (releases : AllGranted (release_chances world))
+    : Equal Seen
+        (seen
+          (with_result
+            (OperandAnswer (Fed Last Unit))
+            ExitCode
+            World
+            code_for
+            (operand_told
+              (Fed Last Unit)
+              World
+              after
+              says
+              cap
+              path
+              (fed_file Last Unit World after says squeezed_told (None UInt8))
+              world)))
+        (MkSeen
+          ExitCode.Success
+          (list_append
+            UInt8
+            (accepted (standard_output world))
+            (stepped_written Last UInt8 (squeeze (None UInt8) content)))
+          (standard_error world)
+          (open_files world)
+          (open_buffers world)) =
+  let ended : Prod (Fed Last Unit) (Feeding ResourceError) =
+    feeding_told
+      Last
+      Unit
+      ResourceError
+      same_reason
+      (None ResourceError)
+      (room_of piece_length)
+      squeezed_small
+      most_turns
+      (None UInt8)
+      (feeding_starts world content)
+  in
+    trans
+      Seen
+      (seen
+        (with_result
+          (OperandAnswer (Fed Last Unit))
+          ExitCode
+          World
+          code_for
+          (operand_told
+            (Fed Last Unit)
+            World
+            after
+            says
+            cap
+            path
+            (fed_file Last Unit World after says squeezed_told (None UInt8))
+            world)))
+      (seen_left (buffer_spent world) ended)
+      (MkSeen
+        ExitCode.Success
+        (list_append
+          UInt8
+          (accepted (standard_output world))
+          (stepped_written Last UInt8 (squeeze (None UInt8) content)))
+        (standard_error world)
+        (open_files world)
+        (open_buffers world))
+      (cong
+        (Prod (OperandAnswer (Fed Last Unit)) World)
+        Seen
+        (operand_told
+          (Fed Last Unit)
+          World
+          after
+          says
+          cap
+          path
+          (fed_file Last Unit World after says squeezed_told (None UInt8))
+          world)
+        (operand_left (Fed Last Unit) (buffer_spent world) ended)
+        (λgiven.
+          seen (with_result (OperandAnswer (Fed Last Unit)) ExitCode World code_for given))
+        (operand_is_read
+          (Fed Last Unit)
+          world
+          cap
+          path
+          content
+          (None ResourceError)
+          metadata
+          (fed_file Last Unit World after says squeezed_told (None UInt8))
+          ended
+          found
+          allocates
+          releases
+          (feed_reads_the_file
+            Last
+            Unit
+            (buffer_spent world)
+            (None ResourceError)
+            metadata
+            squeezed_told
+            squeezed_small
+            (λlast piece chances left window outputs.
+              small_is_told
+                (buffer_spent world)
+                metadata
+                chances
+                left
+                window
+                (squeeze last (bytes_to_list piece))
+                outputs)
+            most_turns
+            (None UInt8)
+            (feeding_starts world content))))
+      (whole_is_squeezed
+        (buffer_spent world)
+        content
+        (standard_output world)
+        (standard_error world)
+        (read_chances world)
+        most_turns
+        within
+        reads
+        writes)
+
+fn seen_left (world : World) (ended : Prod (Fed Last Unit) (Feeding ResourceError)) : Seen =
+  seen
+    (with_result
+      (OperandAnswer (Fed Last Unit))
+      ExitCode
+      World
+      code_for
+      (operand_left (Fed Last Unit) world ended))
+
+-- `turns` stays a parameter here, so that no proof computes the real bound.
+theorem whole_is_squeezed
+      (world : World)
+      (content : List UInt8)
+      (out : ModelOutput)
+      (err : ModelOutput)
+      (chances : List (Chance ResourceError))
+      (turns : Nat)
+      (within : Within content turns)
+      (reads : NeverRefuses ResourceError chances)
+      (writes : WritesWell out)
+    : Equal Seen
+        (seen_left
+          world
+          (feeding_told
+            Last
+            Unit
+            ResourceError
+            same_reason
+            (None ResourceError)
+            (room_of piece_length)
+            squeezed_small
+            turns
+            (None UInt8)
+            (MkFeeding ResourceError chances content empty_window (MkOutputs out err))))
+        (MkSeen
+          ExitCode.Success
+          (list_append
+            UInt8
+            (accepted out)
+            (stepped_written Last UInt8 (squeeze (None UInt8) content)))
+          err
+          (open_files world)
+          (open_buffers world)) =
+  let
+    pieces : List (List UInt8) =
+      whole_pieces ResourceError (room_of piece_length) turns chances content;
+    ended : Prod (Fed Last Unit) (Feeding ResourceError) =
+      feeding_told
+        Last
+        Unit
+        ResourceError
+        same_reason
+        (None ResourceError)
+        (room_of piece_length)
+        squeezed_small
+        turns
+        (None UInt8)
+        (MkFeeding ResourceError chances content empty_window (MkOutputs out err));
+    fed : And
+      (Equal
+        (Prod (Fed Last Unit) Outputs)
+        (with_world
+          (Fed Last Unit)
+          (Feeding ResourceError)
+          Outputs
+          (outputs_of ResourceError)
+          ended)
+        (fed_squeezed pieces (None UInt8) (MkOutputs out err)))
+      (Equal (List UInt8) (list_concat UInt8 pieces) content) =
+      feed_takes_the_whole_input
+        Last
+        Unit
+        ResourceError
+        same_reason
+        (room_of piece_length)
+        squeezed_small
+        turns
+        (None UInt8)
+        chances
+        content
+        empty_window
+        (MkOutputs out err)
+        reads
+        within
+  in
+    trans
+      Seen
+      (seen_left world ended)
+      (MkSeen
+        ExitCode.Success
+        (list_append
+          UInt8
+          (accepted out)
+          (stepped_written
+            Last
+            UInt8
+            (pass_pieces Last UInt8 UInt8 squeeze (None UInt8) pieces)))
+        err
+        (open_files world)
+        (open_buffers world))
+      (MkSeen
+        ExitCode.Success
+        (list_append
+          UInt8
+          (accepted out)
+          (stepped_written Last UInt8 (squeeze (None UInt8) content)))
+        err
+        (open_files world)
+        (open_buffers world))
+      (seen_as_written
+        world
+        (list_append
+          UInt8
+          (accepted out)
+          (stepped_written
+            Last
+            UInt8
+            (pass_pieces Last UInt8 UInt8 squeeze (None UInt8) pieces)))
+        err
+        ended
+        (J
+          (λgiven _.
+            PiecesWritten
+              (list_append
+                UInt8
+                (accepted out)
+                (stepped_written
+                  Last
+                  UInt8
+                  (pass_pieces Last UInt8 UInt8 squeeze (None UInt8) pieces)))
+              err
+              given)
+          (pieces_are_written pieces out err (None UInt8) writes)
+          (sym
+            (Prod (Fed Last Unit) Outputs)
+            (with_world
+              (Fed Last Unit)
+              (Feeding ResourceError)
+              Outputs
+              (outputs_of ResourceError)
+              ended)
+            (fed_squeezed pieces (None UInt8) (MkOutputs out err))
+            (fed.1))))
+      (cong
+        (Stepped Last UInt8)
+        Seen
+        (pass_pieces Last UInt8 UInt8 squeeze (None UInt8) pieces)
+        (squeeze (None UInt8) content)
+        (λgiven.
+          MkSeen
+            ExitCode.Success
+            (list_append UInt8 (accepted out) (stepped_written Last UInt8 given))
+            err
+            (open_files world)
+            (open_buffers world))
+        (trans
+          (Stepped Last UInt8)
+          (pass_pieces Last UInt8 UInt8 squeeze (None UInt8) pieces)
+          (squeeze (None UInt8) (list_concat UInt8 pieces))
+          (squeeze (None UInt8) content)
+          (pieces_do_not_show
+            Last
+            UInt8
+            UInt8
+            squeeze
+            squeeze_octet
+            (λ_. Refl)
+            (λ_ _ _. Refl)
+            pieces
+            (None UInt8))
+          (cong
+            (List UInt8)
+            (Stepped Last UInt8)
+            (list_concat UInt8 pieces)
+            content
+            (squeeze (None UInt8))
+            (fed.2))))
+
+-- Standard output is open, and no write is refused.
+fn WritesWell (out : ModelOutput) : Prop =
+  match out {
+    MkModelOutput open _ chances ↦
+      match open {
+        False ↦ Bottom;
+        True ↦ NeverRefuses IOError chances
+      }
+  }
+
+-- The step over these pieces, and then the end of the input.
+fn fed_squeezed
+      (pieces : List (List UInt8)) (last : Last) (outputs : Outputs)
+    : Prod (Fed Last Unit) Outputs =
+  fed_pieces
+    Last
+    Unit
+    Outputs
+    ResourceError
+    same_reason
+    squeezed_small
+    (AtTheEnd ResourceError)
+    pieces
+    last
+    outputs
+
+-- The input was read to its end, and standard output holds just this.
+fn PiecesWritten
+      (written : List UInt8) (err : ModelOutput) (ended : Prod (Fed Last Unit) Outputs)
+    : Prop =
+  match ended {
+    MkProd fed outputs ↦
+      match fed {
+        FedUntil _ ↦ Bottom;
+        FedToFailure _ _ ↦ Bottom;
+        FedToEnd _ ↦
+          match outputs {
+            MkOutputs out other ↦
+              And (Equal (List UInt8) (accepted out) written) (Equal ModelOutput other err)
+          }
+      }
+  }
+
+theorem seen_as_written
+      (world : World)
+      (written : List UInt8)
+      (err : ModelOutput)
+      (ended : Prod (Fed Last Unit) (Feeding ResourceError))
+    : PiecesWritten written err
+        (with_world
+          (Fed Last Unit)
+          (Feeding ResourceError)
+          Outputs
+          (outputs_of ResourceError)
+          ended)
+      → Equal Seen
+        (seen_left world ended)
+        (MkSeen ExitCode.Success written err (open_files world) (open_buffers world)) =
+  match ended {
+    MkProd fed feeding ↦
+      match fed {
+        FedUntil _ ↦
+          match feeding {
+            MkFeeding _ _ _ _ ↦ λno. absurd no
+          };
+        FedToFailure _ _ ↦
+          match feeding {
+            MkFeeding _ _ _ _ ↦ λno. absurd no
+          };
+        FedToEnd _ ↦
+          match feeding {
+            MkFeeding _ _ _ outputs ↦
+              match outputs {
+                MkOutputs out other ↦
+                  λheld.
+                    trans
+                      Seen
+                      (MkSeen
+                        ExitCode.Success
+                        (accepted out)
+                        other
+                        (open_files world)
+                        (open_buffers world))
+                      (MkSeen
+                        ExitCode.Success
+                        written
+                        other
+                        (open_files world)
+                        (open_buffers world))
+                      (MkSeen
+                        ExitCode.Success
+                        written
+                        err
+                        (open_files world)
+                        (open_buffers world))
+                      (cong
+                        (List UInt8)
+                        Seen
+                        (accepted out)
+                        written
+                        (λnow.
+                          MkSeen
+                            ExitCode.Success
+                            now
+                            other
+                            (open_files world)
+                            (open_buffers world))
+                        (held.1))
+                      (cong
+                        ModelOutput
+                        Seen
+                        other
+                        err
+                        (λnow.
+                          MkSeen
+                            ExitCode.Success
+                            written
+                            now
+                            (open_files world)
+                            (open_buffers world))
+                        (held.2))
+              }
+          }
+      }
+  }
+
+theorem pieces_are_written
+      (pieces : List (List UInt8)) (out : ModelOutput) (err : ModelOutput) (last : Last)
+    : WritesWell out
+      → PiecesWritten
+        (list_append
+          UInt8
+          (accepted out)
+          (stepped_written Last UInt8 (pass_pieces Last UInt8 UInt8 squeeze last pieces)))
+        err
+        (fed_squeezed pieces last (MkOutputs out err)) =
+  match out {
+    MkModelOutput open before chances ↦
+      match open {
+        False ↦ λno. absurd no;
+        True ↦ open_pieces_are_written pieces err last before chances
+      }
+  }
+
+theorem open_pieces_are_written
+      (pieces : List (List UInt8)) (err : ModelOutput)
+    : (last : Last)
+      → (before : List UInt8)
+      → (chances : List (Chance IOError))
+      → NeverRefuses IOError chances
+      → PiecesWritten
+        (list_append
+          UInt8
+          before
+          (stepped_written Last UInt8 (pass_pieces Last UInt8 UInt8 squeeze last pieces)))
+        err
+        (fed_squeezed pieces last (MkOutputs (MkModelOutput True before chances) err)) =
+  match pieces {
+    Nil ↦
+      λlast before chances _.
+        (sym
+          (List UInt8)
+          (list_append UInt8 before (Nil UInt8))
+          before
+          ((proof right_unit for list_append) UInt8 before),
+          Refl);
+    Cons piece others ↦
+      λlast before chances well.
+        J
+          (λtext _.
+            PiecesWritten
+              (list_append
+                UInt8
+                before
+                (stepped_written
+                  Last
+                  UInt8
+                  (pass_pieces Last UInt8 UInt8 squeeze last (Cons (List UInt8) piece others))))
+              err
+              (fed_onward
+                Last
+                Unit
+                Outputs
+                ResourceError
+                same_reason
+                squeezed_small
+                (AtTheEnd ResourceError)
+                others
+                (stepped_small
+                  (squeeze last text)
+                  (MkOutputs (MkModelOutput True before chances) err))))
+          (stepped_is_written
+            others
+            err
+            (open_pieces_are_written others err)
+            (squeeze last piece)
+            before
+            chances
+            well)
+          (sym
+            (List UInt8)
+            (bytes_to_list (list_to_bytes piece))
+            piece
+            (list_bytes_roundtrip piece))
+  }
+
+-- What `pass_pieces` comes to after this first piece.
+fn pieces_after
+      (stepped : Stepped Last UInt8) (others : List (List UInt8))
+    : Stepped Last UInt8 =
+  match stepped {
+    MkStepped next written ↦
+      with_written Last UInt8 written (pass_pieces Last UInt8 UInt8 squeeze next others)
+  }
+
+theorem stepped_is_written
+      (others : List (List UInt8))
+      (err : ModelOutput)
+      (each : (last : Last)
+        → (before : List UInt8)
+        → (chances : List (Chance IOError))
+        → NeverRefuses
+        IOError
+        chances
+        → PiecesWritten
+        (list_append
+          UInt8
+          before
+          (stepped_written Last UInt8 (pass_pieces Last UInt8 UInt8 squeeze last others)))
+        err
+        (fed_squeezed others last (MkOutputs (MkModelOutput True before chances) err)))
+      (stepped : Stepped Last UInt8)
+      (before : List UInt8)
+      (chances : List (Chance IOError))
+      (well : NeverRefuses IOError chances)
+    : PiecesWritten
+        (list_append UInt8 before (stepped_written Last UInt8 (pieces_after stepped others)))
+        err
+        (fed_onward
+          Last
+          Unit
+          Outputs
+          ResourceError
+          same_reason
+          squeezed_small
+          (AtTheEnd ResourceError)
+          others
+          (stepped_small stepped (MkOutputs (MkModelOutput True before chances) err))) =
+  match stepped {
+    MkStepped next written ↦
+      J
+        (λtext _.
+          PiecesWritten
+            (list_append
+              UInt8
+              before
+              (stepped_written
+                Last
+                UInt8
+                (pieces_after (MkStepped Last UInt8 next written) others)))
+            err
+            (fed_onward
+              Last
+              Unit
+              Outputs
+              ResourceError
+              same_reason
+              squeezed_small
+              (AtTheEnd ResourceError)
+              others
+              (MkProd
+                (Turn Last Unit)
+                Outputs
+                (turn_to next (written_answer (MkModelOutput True before chances) text))
+                (MkOutputs (written_output (MkModelOutput True before chances) text) err))))
+        (delivered_is_written
+          others
+          err
+          each
+          next
+          written
+          before
+          (delivery chances written)
+          (delivers_well chances written well)
+          (delivers_all chances written))
+        (sym
+          (List UInt8)
+          (bytes_to_list (list_to_bytes written))
+          written
+          (list_bytes_roundtrip written))
+  }
+
+theorem delivered_is_written
+      (others : List (List UInt8))
+      (err : ModelOutput)
+      (each : (last : Last)
+        → (before : List UInt8)
+        → (chances : List (Chance IOError))
+        → NeverRefuses
+        IOError
+        chances
+        → PiecesWritten
+        (list_append
+          UInt8
+          before
+          (stepped_written Last UInt8 (pass_pieces Last UInt8 UInt8 squeeze last others)))
+        err
+        (fed_squeezed others last (MkOutputs (MkModelOutput True before chances) err)))
+      (next : Last)
+      (written : List UInt8)
+      (before : List UInt8)
+      (given : Delivery)
+    : DeliversWell given
+      → DeliversAll written given
+      → PiecesWritten
+        (list_append
+          UInt8
+          before
+          (stepped_written
+            Last
+            UInt8
+            (pieces_after (MkStepped Last UInt8 next written) others)))
+        err
+        (fed_onward
+          Last
+          Unit
+          Outputs
+          ResourceError
+          same_reason
+          squeezed_small
+          (AtTheEnd ResourceError)
+          others
+          (MkProd
+            (Turn Last Unit)
+            Outputs
+            (turn_to next (delivery_answer given))
+            (MkOutputs (delivered before given) err))) =
+  match given {
+    MkDelivery answer got chances ↦
+      match answer {
+        Err _ ↦ λno _. absurd no;
+        Ok _ ↦
+          λwell same.
+            let
+              later : Stepped Last UInt8 = pass_pieces Last UInt8 UInt8 squeeze next others;
+              rest : List UInt8 = stepped_written Last UInt8 later
+            in
+              J
+                (λall _.
+                  PiecesWritten
+                    all
+                    err
+                    (fed_squeezed
+                      others
+                      next
+                      (MkOutputs
+                        (MkModelOutput True (list_append UInt8 before got) chances)
+                        err)))
+                (each next (list_append UInt8 before got) chances well)
+                (trans
+                  (List UInt8)
+                  (list_append UInt8 (list_append UInt8 before got) rest)
+                  (list_append UInt8 before (list_append UInt8 got rest))
+                  (list_append
+                    UInt8
+                    before
+                    (stepped_written Last UInt8 (with_written Last UInt8 written later)))
+                  ((proof assoc for list_append) UInt8 before got rest)
+                  (cong
+                    (List UInt8)
+                    (List UInt8)
+                    (list_append UInt8 got rest)
+                    (stepped_written Last UInt8 (with_written Last UInt8 written later))
+                    (list_append UInt8 before)
+                    (trans
+                      (List UInt8)
+                      (list_append UInt8 got rest)
+                      (list_append UInt8 written rest)
+                      (stepped_written Last UInt8 (with_written Last UInt8 written later))
+                      (cong
+                        (List UInt8)
+                        (List UInt8)
+                        got
+                        written
+                        (λstart. list_append UInt8 start rest)
+                        same)
+                      (sym
+                        (List UInt8)
+                        (stepped_written Last UInt8 (with_written Last UInt8 written later))
+                        (list_append UInt8 written rest)
+                        (written_onward written later)))))
+      }
+  }
+
+theorem written_onward
+      (written : List UInt8) (later : Stepped Last UInt8)
+    : Equal
+        (List UInt8)
+        (stepped_written Last UInt8 (with_written Last UInt8 written later))
+        (list_append UInt8 written (stepped_written Last UInt8 later)) =
+  match later {
+    MkStepped _ _ ↦ Refl
+  }
+
+const first_letter : UInt8 = 97
+
+const second_letter : UInt8 = 98
+
+-- A file of three octets, and a chance that cuts the first read short: two pieces come.
+theorem the_cut_is_there
+    : Equal
+        (List (List UInt8))
+        (whole_pieces
+          ResourceError
+          (room_of piece_length)
+          (Suc (Suc Zero))
+          (Cons
+            (Chance ResourceError)
+            (Moves ResourceError (Suc Zero))
+            (Nil (Chance ResourceError)))
+          (Cons UInt8 first_letter
+          (Cons UInt8 first_letter
+          (Cons UInt8 second_letter
+          (Nil UInt8)))))
+        (Cons (List UInt8) (Cons UInt8 first_letter (Cons UInt8 first_letter (Nil UInt8)))
+        (Cons (List UInt8) (Cons UInt8 second_letter (Nil UInt8))
+        (Nil (List UInt8)))) =
+  Refl

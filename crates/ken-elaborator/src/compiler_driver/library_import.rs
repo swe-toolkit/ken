@@ -297,6 +297,11 @@ impl ImportedLibraries {
         Some((ty, given))
     }
 
+    /// How many parameters the export `id` takes.
+    pub(super) fn parameters_of(&self, id: GlobalId) -> Option<usize> {
+        self.functions.get(&id).map(|(_, ty)| ty.arguments.len())
+    }
+
     /// Whether `term` has a call of an export without all of its arguments.
     pub(super) fn lacks_arguments(&self, term: &Term) -> bool {
         if self.functions.is_empty() {

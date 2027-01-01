@@ -7,9 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use ken_elaborator::compiler_driver::{
-    complete_native_program_preparation, Companions, CompilerSource, LibraryImport, NativeSourceV1,
-};
+use ken_elaborator::compiler_driver::{Companions, CompilerSource, LibraryImport, NativeSourceV1};
 use ken_elaborator::modules::{
     check_with_saved_modules, discover_source_path, Program, SourcePathKind, Sources, Way,
 };
@@ -84,7 +82,7 @@ fn build(main: &Path, libraries: &[(PathBuf, String)], store: &mut Store, load: 
         Some((module.clone(), key.open(file).expect("its own file")))
     });
     let run = check_with_saved_modules(sources, files.collect(), |env| {
-        source.prepare_in("native-program", env, &companions, false)
+        source.build_in("native-program", env, &companions, false)
     });
     let run = run.expect("the prelude");
     let saved = run.elab.module_state.saved_modules.as_ref().unwrap();
@@ -94,9 +92,9 @@ fn build(main: &Path, libraries: &[(PathBuf, String)], store: &mut Store, load: 
             store.0.insert(key.hex(), key.seal(octets));
         }
     }
-    let built = run.results.and_then(|preparation| {
+    let built = run.results.and_then(|built| {
         let folder = tempfile::tempdir().unwrap();
-        complete_native_program_preparation(preparation, folder.path(), starter_smoke_profile())?;
+        built.complete(folder.path(), starter_smoke_profile())?;
         let entries = std::fs::read_dir(folder.path()).unwrap().map(|entry| {
             let entry = entry.unwrap();
             let name = entry.file_name().into_string().unwrap();

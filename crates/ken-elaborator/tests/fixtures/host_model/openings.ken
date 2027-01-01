@@ -1,0 +1,219 @@
+import Capability.Process.Exit (host_pure)
+
+import Capability.System.HostModel
+  (AskOpen,
+    HostAgrees,
+    HostAnswers,
+    MkModelHost,
+    World,
+    after,
+    asked,
+    bracket_told,
+    opening_changes,
+    opening_shows,
+    other_visited,
+    release_visits_no_other,
+    run_host,
+    run_in_file,
+    run_world,
+    says)
+
+import Capability.System.Resource
+  (ResourceBodyOk, ResourceBodyResult, ResourceBracketResult, withResource)
+
+import Core.Classes.LawfulClasses (bool_or)
+
+import Core.Logic.Transport (cong, trans)
+
+-- A program that opens a file and does nothing with it.
+def Done = ResourceBodyResult Unit Unit
+
+def Ends = Result FileError (ResourceBracketResult Unit Unit)
+
+def Opened = Prod (Result FileError Nat) World
+
+const done : Done = ResourceBodyOk Unit Unit MkUnit
+
+proc open_only
+      (cap : Cap FullAccess) (path : Bytes) (mode : ResourceOpenMode)
+    : HostIO FullAccess Ends
+    visits [FS] =
+  withResource FullAccess Unit Unit cap path mode (λ_. host_pure FullAccess Done done)
+
+fn nothing_done (_ : Nat) (world : World) : Prod Done World = MkProd Done World done world
+
+fn closed_after (opened : Opened) : Prod Ends World =
+  bracket_told FileError Unit Unit World after says ResourceKind.FsHandle nothing_done opened
+
+fn shown (ended : Prod Ends World) : Bool = other_visited (run_world Ends World ended)
+
+fn shown_when_open (opened : Opened) : Bool =
+  match opened {
+    MkProd _ world ↦ other_visited world
+  }
+
+-- The release that follows a successful opening changes nothing about the indicator.
+theorem closing_shows_nothing
+      (opened : Opened)
+    : Equal Bool (shown (closed_after opened)) (shown_when_open opened) =
+  match opened {
+    MkProd said world ↦
+      match said {
+        Err _ ↦ Refl;
+        Ok number ↦ release_visits_no_other world ResourceKind.FsHandle number
+      }
+  }
+
+-- For every host that agrees with the model, every world, path and mode, and whether the file
+-- is opened or refused: after the program the indicator is set if the mode can create or
+-- empty a file, and as it was before if not.
+theorem the_mode_decides
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap FullAccess → Nat)
+      (host : HostAnswers FullAccess World)
+      (agrees : HostAgrees FullAccess World number cap_number host says)
+      (cap : Cap FullAccess)
+      (path : Bytes)
+      (mode : ResourceOpenMode)
+      (world : World)
+    : Equal Bool
+        (shown
+          (run_host
+            FullAccess
+            World
+            Ends
+            number
+            cap_number
+            host
+            after
+            world
+            (open_only cap path mode)))
+        (bool_or (opening_changes mode) (other_visited world)) =
+  trans
+    Bool
+    (shown
+      (run_host
+        FullAccess
+        World
+        Ends
+        number
+        cap_number
+        host
+        after
+        world
+        (open_only cap path mode)))
+    (shown (closed_after (asked World after says world (AskOpen (cap_number cap) path mode))))
+    (bool_or (opening_changes mode) (other_visited world))
+    (cong
+      (Prod Ends World)
+      Bool
+      (run_host
+        FullAccess
+        World
+        Ends
+        number
+        cap_number
+        host
+        after
+        world
+        (open_only cap path mode))
+      (closed_after (asked World after says world (AskOpen (cap_number cap) path mode)))
+      shown
+      (run_in_file
+        FullAccess
+        World
+        Unit
+        Unit
+        (MkModelHost FullAccess World number cap_number host after says agrees)
+        cap
+        path
+        mode
+        (λ_. host_pure FullAccess Done done)
+        nothing_done
+        (λn handle same at. Refl)
+        world))
+    (trans
+      Bool
+      (shown (closed_after (asked World after says world (AskOpen (cap_number cap) path mode))))
+      (shown_when_open (asked World after says world (AskOpen (cap_number cap) path mode)))
+      (bool_or (opening_changes mode) (other_visited world))
+      (closing_shows_nothing
+        (asked World after says world (AskOpen (cap_number cap) path mode)))
+      (opening_shows world (cap_number cap) path mode))
+
+-- A program that empties a file and writes nothing.
+theorem emptying_a_file_shows
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap FullAccess → Nat)
+      (host : HostAnswers FullAccess World)
+      (agrees : HostAgrees FullAccess World number cap_number host says)
+      (cap : Cap FullAccess)
+      (path : Bytes)
+      (world : World)
+    : Equal Bool
+        (shown
+          (run_host
+            FullAccess
+            World
+            Ends
+            number
+            cap_number
+            host
+            after
+            world
+            (open_only
+              cap
+              path
+              (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrTruncate))))
+        True =
+  the_mode_decides
+    number
+    cap_number
+    host
+    agrees
+    cap
+    path
+    (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrTruncate)
+    world
+
+-- A program that only reads leaves the indicator as it was.
+theorem reading_a_file_shows_nothing
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap FullAccess → Nat)
+      (host : HostAnswers FullAccess World)
+      (agrees : HostAgrees FullAccess World number cap_number host says)
+      (cap : Cap FullAccess)
+      (path : Bytes)
+      (world : World)
+    : Equal Bool
+        (shown
+          (run_host
+            FullAccess
+            World
+            Ends
+            number
+            cap_number
+            host
+            after
+            world
+            (open_only cap path ResourceOpenMode.ResourceRead)))
+        (other_visited world) =
+  the_mode_decides number cap_number host agrees cap path ResourceOpenMode.ResourceRead world
+
+-- Each of the seven modes, on its side.
+theorem reading_is_described
+    : Equal Bool (opening_changes ResourceOpenMode.ResourceRead) False =
+  Proved
+
+theorem metadata_is_described
+    : Equal Bool (opening_changes ResourceOpenMode.ResourceMetadata) False =
+  Proved
+
+theorem writing_what_exists_is_described
+    : Equal Bool (opening_changes ResourceOpenMode.ResourceWriteExisting) False =
+  Proved
+
+theorem every_policy_changes
+      (policy : CreatePolicy)
+    : Equal Bool (opening_changes (ResourceOpenMode.ResourceWriteCreate policy)) True =
+  Proved

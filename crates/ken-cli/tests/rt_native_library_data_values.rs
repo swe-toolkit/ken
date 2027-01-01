@@ -952,3 +952,27 @@ fn two_libraries_of_one_module_path_are_refused() {
         assert!(!folder.path("out").exists());
     }
 }
+
+/// LANG-NATIVE-A-REFUSED-FORM-HAS-A-WAY-BACK. An export hands a choice between two
+/// functions on and calls it too. One of them chooses again between its arguments. Native
+/// code has no code for that choice as data, so the export gets its other form, as a
+/// program does.
+#[test]
+fn an_export_that_is_refused_in_one_form_is_tried_in_another() {
+    let library = "
+fn plus (a : Int) (b : Int) : Int = add_int a b
+fn other (a : Int) : Int → Int = match leq_int a (1 : Int) {
+  True ↦ λb. add_int b (5 : Int); False ↦ λb. mul_int b (2 : Int) }
+fn full (f : Int → Int → Int) (x : Int) (n : Nat) : Int = match n {
+  Zero ↦ f x (1 : Int); Suc m ↦ full f x m }
+pub fn picked (i : Int) : Int =
+  let g : Int → Int → Int = (match leq_int i (1 : Int) { True ↦ plus; False ↦ other }) in
+  add_int (full g i (Suc Zero)) (g i (2 : Int))
+";
+    let program = "import L (picked)\n\nfn answer (n : Int) : Int = picked n\n";
+    all_answer(
+        &[("L", library, &["picked"])],
+        program,
+        &[(&["0", "1", "5"], "3\n5\n6\n")],
+    );
+}

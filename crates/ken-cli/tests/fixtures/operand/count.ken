@@ -1,0 +1,149 @@
+program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
+
+import Capability.Console.Text (write)
+
+import Capability.Parsing.Numeric (decimal_text)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.ErrorText (resource_error_text)
+
+import Capability.System.IO (Again, Done, Turn, readStdinUpTo)
+
+import Capability.System.Operand
+  (Fed,
+    FedToEnd,
+    FedToFailure,
+    FedUntil,
+    OperandAnswer,
+    OperandRead,
+    OperandUnclosed,
+    OperandUnopened,
+    feed,
+    feedOperand,
+    piece_length)
+
+-- `hold`: keep the newest 200 pieces of standard input, and say how many there are at the end.
+-- Any other arguments: what comes of each as an operand, one line for each. A piece that
+-- starts with `!` stops the reading.
+proc main
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
+    visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      match input {
+        MkProcessInput arguments _ _ ↦
+          match arguments {
+            Nil ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 2);
+            Cons first _ ↦
+              match first {
+                b"hold" ↦ hold;
+                _ ↦ count_each cap arguments
+              }
+          }
+      }
+  }
+
+proc say (line : Bytes) : HostIO ReadOnly (Result IOError Unit) visits [Console] =
+  host_console
+    ReadOnly
+    (Result IOError Unit)
+    (write ConsoleStream.Stdout (bytes_concat line b"\n"))
+
+proc count_each
+      (cap : Cap ReadOnly) (names : List Bytes)
+    : HostIO ReadOnly ExitCode
+    visits [FS, Console] =
+  match names {
+    Nil ↦ host_pure ReadOnly ExitCode ExitCode.Success;
+    Cons name rest ↦
+      host_bind
+        ReadOnly
+        (OperandAnswer (Fed Int Unit))
+        ExitCode
+        (feedOperand ReadOnly Int Unit cap name count_piece 0)
+        (λanswer.
+          host_bind
+            ReadOnly
+            (Result IOError Unit)
+            ExitCode
+            (say (answer_text answer))
+            (λ_. count_each cap rest))
+  }
+
+fn count_piece (seen : Int) (piece : Bytes) : HostIO ReadOnly (Turn Int Unit) =
+  host_pure
+    ReadOnly
+    (Turn Int Unit)
+    (match bytes_to_list piece {
+      Nil ↦ Again Int Unit seen;
+      Cons first _ ↦
+        match first {
+          33 ↦ Done Int Unit MkUnit;
+          _ ↦ Again Int Unit (add_int seen (bytes_length piece))
+        }
+    })
+
+fn answer_text (answer : OperandAnswer (Fed Int Unit)) : Bytes =
+  match answer {
+    OperandUnopened why ↦ bytes_concat b"unopened: " (resource_error_text why);
+    OperandUnclosed _ why ↦ bytes_concat b"unclosed: " (resource_error_text why);
+    OperandRead fed ↦
+      match fed {
+        FedToEnd seen ↦ bytes_concat b"end " (decimal_text seen);
+        FedUntil _ ↦ b"stopped";
+        FedToFailure seen why ↦
+          bytes_concat
+            (bytes_concat b"failure after " (decimal_text seen))
+            (bytes_concat b": " (resource_error_text why))
+      }
+  }
+
+-- No part of a state from long ago may be kept: its pieces would not fit beside these.
+proc hold : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind
+    ReadOnly
+    (Fed (List Bytes) Unit)
+    ExitCode
+    (feed
+      ReadOnly
+      (List Bytes)
+      Unit
+      (λ_. readStdinUpTo ReadOnly piece_length)
+      hold_piece
+      (Nil Bytes))
+    (λfed.
+      host_bind
+        ReadOnly
+        (Result IOError Unit)
+        ExitCode
+        (say
+          (match fed {
+            FedToEnd pieces ↦ bytes_concat b"holds " (decimal_text (how_many 0 pieces));
+            FedUntil _ ↦ b"stopped";
+            FedToFailure _ why ↦ resource_error_text why
+          }))
+        (λ_. host_pure ReadOnly ExitCode ExitCode.Success))
+
+fn hold_piece (pieces : List Bytes) (piece : Bytes) : HostIO ReadOnly (Turn (List Bytes) Unit) =
+  host_pure
+    ReadOnly
+    (Turn (List Bytes) Unit)
+    (Again (List Bytes) Unit (newest 200 (Cons Bytes piece pieces)))
+
+fn newest (count : Int) (pieces : List Bytes) : List Bytes =
+  match pieces {
+    Nil ↦ Nil Bytes;
+    Cons first older ↦
+      match leq_int count 0 {
+        True ↦ Nil Bytes;
+        False ↦ Cons Bytes first (newest (sub_int count 1) older)
+      }
+  }
+
+fn how_many (counted : Int) (pieces : List Bytes) : Int =
+  match pieces {
+    Nil ↦ counted;
+    Cons _ rest ↦ how_many (add_int counted 1) rest
+  }

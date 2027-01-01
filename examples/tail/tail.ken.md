@@ -96,12 +96,19 @@ import Capability.System.IO
     InputOctets,
     Turn,
     loop_doublings,
+    pure_turn,
     readAt,
     readFileChunk,
     readNextChunk,
     readStdinChunk,
     repeat_turns,
-    spanBytes)
+    repeat_turns_pure,
+    spanBytes,
+    turns,
+    turns_on)
+
+import Capability.System.Operand
+  (Fed, FedToEnd, FedToFailure, FedUntil, feed, feed_blocks, feed_levels, repeat_growing)
 
 import Capability.System.Resource
   (ResourceBracketResult,
@@ -119,9 +126,23 @@ import Capability.System.Resource
 import Capability.Time.Monotonic (monotonic_now, sleep_until)
 
 import Core.Classes.LawfulClasses
-  (DecEq_instance_Bytes, DecEq_instance_UInt8, bool_and, bool_not, bool_or, bytes_deceq_eq)
+  (DecEq_instance_Bytes,
+    DecEq_instance_UInt8,
+    bool_and,
+    bool_not,
+    bool_or,
+    bytes_deceq_eq,
+    leq_nat)
 
 import Core.Logic.Transport (cong, sym, trans)
+
+import Data.Numeric.Binary (BinNat, BinOf, BinZero, PosOne, bin_add, bin_leq, nat_of_bin)
+
+import Data.Numeric.Nat.Arithmetic (add)
+
+import Data.Numeric.Nat.Order (leq_nat_add_mono)
+
+import Core.Logic.Conjunction (And)
 
 import Data.Binary.BytesJoin (bytes_join)
 
@@ -1428,6 +1449,205 @@ fn in_order (pieces : List Bytes) : List UInt8 =
   }
 ```
 
+What is held can be long, and a native program gives the memory of a look back
+over all of it free only at the end. So `last_parts` takes one piece in each
+turn of a loop. `last_parts_are_needed` says that it gives what `needed` gives,
+the oldest first.
+
+```ken
+-- What is wanted before the pieces that are left, those pieces, the newest first, and
+-- what was found behind them, the oldest first.
+data Choosing = MkChoosing Want (List Bytes) (List Bytes)
+
+fn last_parts (item : Item) (count : Int) (pieces : List Bytes) : HostIO ReadOnly (List Bytes) =
+  host_bind
+    ReadOnly
+    (Turn Choosing (List Bytes))
+    (List Bytes)
+    (repeat_turns
+      ReadOnly
+      Choosing
+      (List Bytes)
+      (pure_turn ReadOnly Choosing (List Bytes) (choose_piece item))
+      loop_doublings
+      (MkChoosing (AtTheEnd count) pieces (Nil Bytes)))
+    (λturn. host_pure ReadOnly (List Bytes) (chosen_at_last item turn))
+
+fn choose_piece (item : Item) (choosing : Choosing) : Turn Choosing (List Bytes) =
+  match choosing {
+    MkChoosing want pieces chosen ↦
+      match pieces {
+        Nil ↦ Done Choosing (List Bytes) chosen;
+        Cons piece older ↦
+          choose_after piece older chosen (take_back item (bytes_to_list piece) want)
+      }
+  }
+
+fn choose_after
+      (piece : Bytes) (older : List Bytes) (chosen : List Bytes) (taken : Taken)
+    : Turn Choosing (List Bytes) =
+  match taken {
+    MkTaken want octets ↦
+      match want {
+        AtTheEnd _ ↦
+          Again Choosing (List Bytes) (MkChoosing want older (Cons Bytes piece chosen));
+        Inside left ↦
+          match left {
+            ItemsLeft _ ↦
+              Again Choosing (List Bytes) (MkChoosing want older (Cons Bytes piece chosen));
+            AllFound ↦ Done Choosing (List Bytes) (Cons Bytes (list_to_bytes octets) chosen)
+          }
+      }
+  }
+
+fn chosen_at_last (item : Item) (turn : Turn Choosing (List Bytes)) : List Bytes =
+  match turn {
+    Done chosen ↦ chosen;
+    Again choosing ↦ chosen_in_all item choosing
+  }
+
+fn chosen_in_all (item : Item) (choosing : Choosing) : List Bytes =
+  match choosing {
+    MkChoosing want pieces chosen ↦ turned Bytes (needed item pieces want) chosen
+  }
+
+theorem last_parts_are_needed
+      (item : Item) (count : Int) (pieces : List Bytes)
+    : Equal
+        (HostIO ReadOnly (List Bytes))
+        (last_parts item count pieces)
+        (host_pure
+          ReadOnly
+          (List Bytes)
+          (turned Bytes (needed item pieces (AtTheEnd count)) (Nil Bytes))) =
+  let
+    first : Choosing = MkChoosing (AtTheEnd count) pieces (Nil Bytes);
+    reached : Turn Choosing (List Bytes) =
+      turns Choosing (List Bytes) (choose_piece item) loop_doublings first
+  in
+    trans
+      (HostIO ReadOnly (List Bytes))
+      (last_parts item count pieces)
+      (host_pure ReadOnly (List Bytes) (chosen_at_last item reached))
+      (host_pure ReadOnly (List Bytes) (chosen_in_all item first))
+      (cong
+        (HostIO ReadOnly (Turn Choosing (List Bytes)))
+        (HostIO ReadOnly (List Bytes))
+        (repeat_turns
+          ReadOnly
+          Choosing
+          (List Bytes)
+          (pure_turn ReadOnly Choosing (List Bytes) (choose_piece item))
+          loop_doublings
+          first)
+        (host_pure ReadOnly (Turn Choosing (List Bytes)) reached)
+        (λran.
+          host_bind
+            ReadOnly
+            (Turn Choosing (List Bytes))
+            (List Bytes)
+            ran
+            (λturn. host_pure ReadOnly (List Bytes) (chosen_at_last item turn)))
+        (repeat_turns_pure
+          ReadOnly
+          Choosing
+          (List Bytes)
+          (choose_piece item)
+          loop_doublings
+          first))
+      (cong
+        (List Bytes)
+        (HostIO ReadOnly (List Bytes))
+        (chosen_at_last item reached)
+        (chosen_in_all item first)
+        (host_pure ReadOnly (List Bytes))
+        (turns_choose_the_same item loop_doublings first))
+
+theorem turns_choose_the_same
+      (item : Item) (doublings : Nat)
+    : (choosing : Choosing)
+      → Equal
+        (List Bytes)
+        (chosen_at_last
+          item
+          (turns Choosing (List Bytes) (choose_piece item) doublings choosing))
+        (chosen_in_all item choosing) =
+  match doublings {
+    Zero ↦ one_turn_chooses_the_same item;
+    Suc half ↦
+      λchoosing.
+        trans
+          (List Bytes)
+          (chosen_at_last
+            item
+            (turns Choosing (List Bytes) (choose_piece item) (Suc half) choosing))
+          (chosen_at_last item (turns Choosing (List Bytes) (choose_piece item) half choosing))
+          (chosen_in_all item choosing)
+          (second_half_chooses_the_same
+            item
+            half
+            (turns_choose_the_same item half)
+            (turns Choosing (List Bytes) (choose_piece item) half choosing))
+          (turns_choose_the_same item half choosing)
+  }
+
+theorem second_half_chooses_the_same
+      (item : Item)
+      (half : Nat)
+      (same : (choosing : Choosing)
+        → Equal
+        (List Bytes)
+        (chosen_at_last item (turns Choosing (List Bytes) (choose_piece item) half choosing))
+        (chosen_in_all item choosing))
+      (turn : Turn Choosing (List Bytes))
+    : Equal
+        (List Bytes)
+        (chosen_at_last item (turns_on Choosing (List Bytes) (choose_piece item) half turn))
+        (chosen_at_last item turn) =
+  match turn {
+    Done _ ↦ Refl;
+    Again reached ↦ same reached
+  }
+
+theorem one_turn_chooses_the_same
+      (item : Item) (choosing : Choosing)
+    : Equal
+        (List Bytes)
+        (chosen_at_last item (choose_piece item choosing))
+        (chosen_in_all item choosing) =
+  match choosing {
+    MkChoosing want pieces chosen ↦
+      match pieces {
+        Nil ↦ Refl;
+        Cons piece older ↦
+          one_piece_chooses_the_same
+            item
+            piece
+            older
+            chosen
+            (take_back item (bytes_to_list piece) want)
+      }
+  }
+
+theorem one_piece_chooses_the_same
+      (item : Item) (piece : Bytes) (older : List Bytes) (chosen : List Bytes) (taken : Taken)
+    : Equal
+        (List Bytes)
+        (chosen_at_last item (choose_after piece older chosen taken))
+        (turned Bytes (needed_after item piece older taken) chosen) =
+  match taken {
+    MkTaken want octets ↦
+      match want {
+        AtTheEnd _ ↦ Refl;
+        Inside left ↦
+          match left {
+            ItemsLeft _ ↦ Refl;
+            AllFound ↦ Refl
+          }
+      }
+  }
+```
+
 ## Where the reads split does not show
 
 `last_items` of the whole input is what must be written. Two laws say that the tool
@@ -1436,11 +1656,12 @@ writes that, however the reads cut the input:
 - **From the end.** `needed_is_last`: what `needed` gives for the blocks of a file is
   the last items of the file. The blocks can have any lengths.
 - **From the start.** `reads_do_not_show`: the same, if the pieces were kept while
-  they arrived. The tool trims what it keeps with `needed` now and then, and the law
-  holds whenever it does so.
+  they arrived. The tool drops the older pieces now and then, and the law holds
+  whenever it does so.
 
-So both ways of reading write the same text. A count is only compared and lowered by
-1, and nothing about numbers is needed.
+So both ways of reading write the same text. The laws compare how often a count was
+lowered. Nothing else about numbers is needed, but for how many ends the held pieces
+have: that is a sum of binary numbers, which the catalog proves.
 
 The first step is to scan a text in two parts. The scan of the first part goes on
 from where that of the second part ended.
@@ -1788,10 +2009,1185 @@ theorem cut_piece
         (nothing_after_found item (in_order older))))
 ```
 
-What is dropped while the input still arrives must not be needed later. More
-text after a piece can only mean that fewer items are wanted from it.
-`ahead steps want` is the want after `steps` more items were found, and a scan
-keeps that lead, though it may change in number.
+What is dropped while the input still arrives must not be needed later. `tail`
+counts the octets that end an item, once in each piece that it holds. If so many
+of them stand behind a piece that all wanted items are found before it, nothing
+of the piece can be wanted, whatever comes later. How many are enough is found
+by counting as the scan counts, while the first pieces arrive.
+
+```ken
+-- A piece, and a number of octets in it that end an item. There are at least so many: a
+-- piece that was not counted has 0.
+data Piece = MkPiece Bytes BinNat
+
+-- How many ends are enough. Until that is known: what a scan would still want after as many
+-- ends as have come, and how many that were.
+data Tally = Counting Left BinNat | Enough BinNat
+
+-- The pieces that are held, the newest first.
+data Held = MkHeld (List Piece) Tally
+
+fn nothing_held (count : Int) : Held = MkHeld (Nil Piece) (Counting (ItemsLeft count) BinZero)
+
+fn hold_one (item : Item) (counts : Bool) (drops : Bool) (piece : Bytes) (held : Held) : Held =
+  match held {
+    MkHeld pieces tally ↦
+      held_with
+        drops
+        (Cons Piece (piece_held item counts piece) pieces)
+        (tally_piece item piece tally)
+  }
+
+fn piece_held (item : Item) (counts : Bool) (piece : Bytes) : Piece =
+  match counts {
+    False ↦ MkPiece piece BinZero;
+    True ↦ MkPiece piece (ends_counted item (bytes_to_list piece))
+  }
+
+fn tally_piece (item : Item) (piece : Bytes) (tally : Tally) : Tally =
+  match tally {
+    Enough _ ↦ tally;
+    Counting _ _ ↦ tallied item (bytes_to_list piece) tally
+  }
+
+fn held_with (drops : Bool) (pieces : List Piece) (tally : Tally) : Held =
+  match drops {
+    False ↦ MkHeld pieces tally;
+    True ↦
+      match tally {
+        Counting _ _ ↦ MkHeld pieces tally;
+        Enough ends ↦ MkHeld (newest_with ends BinZero pieces) tally
+      }
+  }
+
+-- The newest pieces, until they have so many ends.
+fn newest_with (enough : BinNat) (seen : BinNat) (pieces : List Piece) : List Piece =
+  match pieces {
+    Nil ↦ Nil Piece;
+    Cons first older ↦
+      match first {
+        MkPiece _ ends ↦
+          newest_onward
+            enough
+            (bin_add seen ends)
+            first
+            older
+            (bin_leq enough (bin_add seen ends))
+      }
+  }
+
+fn newest_onward
+      (enough : BinNat) (seen : BinNat) (first : Piece) (older : List Piece) (found : Bool)
+    : List Piece =
+  match found {
+    True ↦ Cons Piece first (Nil Piece);
+    False ↦ Cons Piece first (newest_with enough seen older)
+  }
+
+fn ends_counted (item : Item) (text : List UInt8) : BinNat =
+  match text {
+    Nil ↦ BinZero;
+    Cons octet rest ↦ one_more_if (ends_item item octet) (ends_counted item rest)
+  }
+
+fn one_more_if (ends : Bool) (count : BinNat) : BinNat =
+  match ends {
+    True ↦ bin_add count (BinOf PosOne);
+    False ↦ count
+  }
+
+fn tallied (item : Item) (text : List UInt8) (tally : Tally) : Tally =
+  match text {
+    Nil ↦ tally;
+    Cons octet rest ↦ tallied_onward item rest (tally_octet (ends_item item octet) tally)
+  }
+
+fn tallied_onward (item : Item) (rest : List UInt8) (tally : Tally) : Tally =
+  match tally {
+    Enough _ ↦ tally;
+    Counting _ _ ↦ tallied item rest tally
+  }
+
+fn tally_octet (ends : Bool) (tally : Tally) : Tally =
+  match ends {
+    False ↦ tally;
+    True ↦
+      match tally {
+        Enough _ ↦ tally;
+        Counting left seen ↦ tally_found (found_one left) (bin_add seen (BinOf PosOne))
+      }
+  }
+
+-- One end more, since the last octet of the input counts for none.
+fn tally_found (left : Left) (seen : BinNat) : Tally =
+  match left {
+    AllFound ↦ Enough (bin_add seen (BinOf PosOne));
+    ItemsLeft _ ↦ Counting left seen
+  }
+
+fn texts (pieces : List Piece) : List Bytes =
+  match pieces {
+    Nil ↦ Nil Bytes;
+    Cons first older ↦
+      match first {
+        MkPiece piece _ ↦ Cons Bytes piece (texts older)
+      }
+  }
+```
+
+`held` is what the tool keeps after some pieces have arrived, the newest first. Each
+comes with whether the tool counts it, and whether it drops older pieces then.
+
+```ken
+data Arrival = MkArrival Bytes Bool Bool
+
+fn held (item : Item) (count : Int) (arrivals : List Arrival) : Held =
+  match arrivals {
+    Nil ↦ nothing_held count;
+    Cons arrival earlier ↦
+      match arrival {
+        MkArrival piece counts drops ↦
+          hold_one item counts drops piece (held item count earlier)
+      }
+  }
+
+fn held_texts (held : Held) : List Bytes =
+  match held {
+    MkHeld pieces _ ↦ texts pieces
+  }
+
+fn arrived (arrivals : List Arrival) : List UInt8 =
+  match arrivals {
+    Nil ↦ Nil UInt8;
+    Cons arrival earlier ↦
+      match arrival {
+        MkArrival piece _ _ ↦ list_append UInt8 (arrived earlier) (bytes_to_list piece)
+      }
+  }
+
+theorem reads_do_not_show
+      (item : Item) (count : Int) (arrivals : List Arrival)
+    : Equal
+        (List UInt8)
+        (in_order (needed item (held_texts (held item count arrivals)) (AtTheEnd count)))
+        (last_items item count (arrived arrivals)) =
+  let kept : List Bytes =
+    held_texts (held item count arrivals)
+  in
+    trans
+      (List UInt8)
+      (in_order (needed item kept (AtTheEnd count)))
+      (last_items item count (in_order kept))
+      (last_items item count (arrived arrivals))
+      (needed_is_last item kept (AtTheEnd count))
+      (trans
+        (List UInt8)
+        (last_items item count (in_order kept))
+        (last_items item count (list_append UInt8 (in_order kept) (Nil UInt8)))
+        (last_items item count (arrived arrivals))
+        (nothing_joins item count (in_order kept))
+        (trans
+          (List UInt8)
+          (last_items item count (list_append UInt8 (in_order kept) (Nil UInt8)))
+          (last_items item count (list_append UInt8 (arrived arrivals) (Nil UInt8)))
+          (last_items item count (arrived arrivals))
+          (same_last_items
+            item
+            count
+            (arrived arrivals)
+            (held item count arrivals)
+            (held_is_enough item count arrivals)
+            (Nil UInt8))
+          (sym
+            (List UInt8)
+            (last_items item count (arrived arrivals))
+            (last_items item count (list_append UInt8 (arrived arrivals) (Nil UInt8)))
+            (nothing_joins item count (arrived arrivals)))))
+
+theorem nothing_joins
+      (item : Item) (count : Int) (text : List UInt8)
+    : Equal
+        (List UInt8)
+        (last_items item count text)
+        (last_items item count (list_append UInt8 text (Nil UInt8))) =
+  cong
+    (List UInt8)
+    (List UInt8)
+    text
+    (list_append UInt8 text (Nil UInt8))
+    (last_items item count)
+    (sym
+      (List UInt8)
+      (list_append UInt8 text (Nil UInt8))
+      text
+      ((proof right_unit for list_append) UInt8 text))
+```
+
+What holds after each arrival: every count is right, the tally is right, and the
+pieces that are held stand for all that have arrived, whatever comes later.
+
+```ken
+fn ends_in (item : Item) (text : List UInt8) : Nat =
+  match text {
+    Nil ↦ Zero;
+    Cons octet rest ↦ one_end_if (ends_item item octet) (ends_in item rest)
+  }
+
+fn one_end_if (ends : Bool) (count : Nat) : Nat =
+  match ends {
+    True ↦ Suc count;
+    False ↦ count
+  }
+
+fn CountsRight (item : Item) (pieces : List Piece) : Prop =
+  match pieces {
+    Nil ↦ Top;
+    Cons first older ↦
+      match first {
+        MkPiece piece ends ↦
+          And
+            (Equal Bool (leq_nat (nat_of_bin ends) (ends_in item (bytes_to_list piece))) True)
+            (CountsRight item older)
+      }
+  }
+
+fn TallyRight (count : Int) (tally : Tally) : Prop =
+  match tally {
+    Counting left seen ↦ Equal Left (counted_down (nat_of_bin seen) (ItemsLeft count)) left;
+    Enough ends ↦ EnoughEnds count (nat_of_bin ends)
+  }
+
+-- After one end less than these, a scan wants nothing more.
+fn EnoughEnds (count : Int) (ends : Nat) : Prop =
+  match ends {
+    Zero ↦ Bottom;
+    Suc fewer ↦ Equal Left (counted_down fewer (ItemsLeft count)) AllFound
+  }
+
+fn SameLastItems (item : Item) (count : Int) (a : List UInt8) (b : List UInt8) : Prop =
+  (later : List UInt8)
+    → Equal
+    (List UInt8)
+    (last_items item count (list_append UInt8 a later))
+    (last_items item count (list_append UInt8 b later))
+
+fn HeldIsEnough (item : Item) (count : Int) (all : List UInt8) (held : Held) : Prop =
+  match held {
+    MkHeld pieces tally ↦
+      And
+        (And (CountsRight item pieces) (TallyRight count tally))
+        (SameLastItems item count (in_order (texts pieces)) all)
+  }
+
+theorem same_last_items
+      (item : Item) (count : Int) (all : List UInt8) (held : Held)
+    : HeldIsEnough item count all held
+      → SameLastItems item count (in_order (held_texts held)) all =
+  match held {
+    MkHeld _ _ ↦ λenough. enough.2
+  }
+
+theorem held_is_enough
+      (item : Item) (count : Int) (arrivals : List Arrival)
+    : HeldIsEnough item count (arrived arrivals) (held item count arrivals) =
+  match arrivals {
+    Nil ↦ ((Proved, Refl), λ_.Refl);
+    Cons arrival earlier ↦
+      match arrival {
+        MkArrival piece counts drops ↦
+          one_more_is_enough
+            item
+            count
+            counts
+            drops
+            piece
+            (arrived earlier)
+            (held item count earlier)
+            (held_is_enough item count earlier)
+      }
+  }
+
+theorem one_more_is_enough
+      (item : Item)
+      (count : Int)
+      (counts : Bool)
+      (drops : Bool)
+      (piece : Bytes)
+      (before : List UInt8)
+      (held : Held)
+    : HeldIsEnough item count before held
+      → HeldIsEnough item count
+        (list_append UInt8 before (bytes_to_list piece))
+        (hold_one item counts drops piece held) =
+  match held {
+    MkHeld pieces tally ↦
+      λenough.
+        dropping_is_safe
+          item
+          count
+          drops
+          (Cons Piece (piece_held item counts piece) pieces)
+          (list_append UInt8 before (bytes_to_list piece))
+          (tally_piece item piece tally)
+          (piece_counted_right item counts piece pieces (enough.1.1))
+          (piece_tallied_right item count piece tally (enough.1.2))
+          (piece_still_joins
+            item
+            count
+            counts
+            piece
+            pieces
+            (list_append UInt8 before (bytes_to_list piece))
+            (piece_joins
+              item
+              count
+              (in_order (texts pieces))
+              before
+              (bytes_to_list piece)
+              (enough.2)))
+  }
+
+theorem piece_still_joins
+      (item : Item)
+      (count : Int)
+      (counts : Bool)
+      (piece : Bytes)
+      (pieces : List Piece)
+      (all : List UInt8)
+    : SameLastItems item count
+        (list_append UInt8 (in_order (texts pieces)) (bytes_to_list piece))
+        all
+      → SameLastItems item count
+        (in_order (texts (Cons Piece (piece_held item counts piece) pieces)))
+        all =
+  match counts {
+    True ↦ λsame. same;
+    False ↦ λsame. same
+  }
+
+theorem piece_counted_right
+      (item : Item) (counts : Bool) (piece : Bytes) (pieces : List Piece)
+    : CountsRight item pieces
+      → CountsRight item (Cons Piece (piece_held item counts piece) pieces) =
+  match counts {
+    False ↦ λothers. (Proved, others);
+    True ↦
+      λothers.
+        (J
+          (λends _.Equal Bool (leq_nat ends (ends_in item (bytes_to_list piece))) True)
+          ((proof refl for leq_nat) (ends_in item (bytes_to_list piece)))
+          (sym
+            Nat
+            (nat_of_bin (ends_counted item (bytes_to_list piece)))
+            (ends_in item (bytes_to_list piece))
+            (counted_right item (bytes_to_list piece))),
+          others)
+  }
+
+theorem piece_tallied_right
+      (item : Item) (count : Int) (piece : Bytes) (tally : Tally)
+    : TallyRight count tally → TallyRight count (tally_piece item piece tally) =
+  match tally {
+    Enough _ ↦ λright. right;
+    Counting left seen ↦ tally_stays_right item count (bytes_to_list piece) (Counting left seen)
+  }
+
+theorem dropping_is_safe
+      (item : Item)
+      (count : Int)
+      (drops : Bool)
+      (pieces : List Piece)
+      (all : List UInt8)
+      (tally : Tally)
+      (counts : CountsRight item pieces)
+      (right : TallyRight count tally)
+      (same : SameLastItems item count (in_order (texts pieces)) all)
+    : HeldIsEnough item count all (held_with drops pieces tally) =
+  match drops {
+    False ↦ ((counts, right), same);
+    True ↦ older_pieces_can_go item count pieces all counts same tally right
+  }
+
+theorem older_pieces_can_go
+      (item : Item)
+      (count : Int)
+      (pieces : List Piece)
+      (all : List UInt8)
+      (counts : CountsRight item pieces)
+      (same : SameLastItems item count (in_order (texts pieces)) all)
+      (tally : Tally)
+    : TallyRight count tally → HeldIsEnough item count all (held_with True pieces tally) =
+  match tally {
+    Counting _ _ ↦ λright. ((counts, right), same);
+    Enough ends ↦
+      λright.
+        ((newest_counts_right item ends pieces BinZero counts, right),
+          newest_stand_for_all item count ends right pieces all counts same)
+  }
+
+theorem newest_stand_for_all
+      (item : Item)
+      (count : Int)
+      (enough : BinNat)
+      (right : EnoughEnds count (nat_of_bin enough))
+      (pieces : List Piece)
+      (all : List UInt8)
+      (counts : CountsRight item pieces)
+      (same : SameLastItems item count (in_order (texts pieces)) all)
+    : SameLastItems item count (in_order (texts (newest_with enough BinZero pieces))) all =
+  let kept : List UInt8 =
+    in_order (texts (newest_with enough BinZero pieces))
+  in
+    λlater.
+      trans
+        (List UInt8)
+        (last_items item count (list_append UInt8 kept later))
+        (last_items item count (list_append UInt8 (in_order (texts pieces)) later))
+        (last_items item count (list_append UInt8 all later))
+        (newest_are_enough item count enough right pieces BinZero counts later Proved)
+        (same later)
+
+theorem piece_joins
+      (item : Item)
+      (count : Int)
+      (a : List UInt8)
+      (b : List UInt8)
+      (piece : List UInt8)
+      (same : (later : List UInt8)
+        → Equal
+        (List UInt8)
+        (last_items item count (list_append UInt8 a later))
+        (last_items item count (list_append UInt8 b later)))
+      (later : List UInt8)
+    : Equal
+        (List UInt8)
+        (last_items item count (list_append UInt8 (list_append UInt8 a piece) later))
+        (last_items item count (list_append UInt8 (list_append UInt8 b piece) later)) =
+  trans
+    (List UInt8)
+    (last_items item count (list_append UInt8 (list_append UInt8 a piece) later))
+    (last_items item count (list_append UInt8 a (list_append UInt8 piece later)))
+    (last_items item count (list_append UInt8 (list_append UInt8 b piece) later))
+    (cong
+      (List UInt8)
+      (List UInt8)
+      (list_append UInt8 (list_append UInt8 a piece) later)
+      (list_append UInt8 a (list_append UInt8 piece later))
+      (last_items item count)
+      ((proof assoc for list_append) UInt8 a piece later))
+    (trans
+      (List UInt8)
+      (last_items item count (list_append UInt8 a (list_append UInt8 piece later)))
+      (last_items item count (list_append UInt8 b (list_append UInt8 piece later)))
+      (last_items item count (list_append UInt8 (list_append UInt8 b piece) later))
+      (same (list_append UInt8 piece later))
+      (cong
+        (List UInt8)
+        (List UInt8)
+        (list_append UInt8 b (list_append UInt8 piece later))
+        (list_append UInt8 (list_append UInt8 b piece) later)
+        (last_items item count)
+        (sym
+          (List UInt8)
+          (list_append UInt8 (list_append UInt8 b piece) later)
+          (list_append UInt8 b (list_append UInt8 piece later))
+          ((proof assoc for list_append) UInt8 b piece later))))
+
+theorem newest_counts_right
+      (item : Item) (enough : BinNat) (pieces : List Piece)
+    : (seen : BinNat)
+      → CountsRight item pieces
+      → CountsRight item (newest_with enough seen pieces) =
+  match pieces {
+    Nil ↦ λ_ _. Proved;
+    Cons first older ↦
+      match first {
+        MkPiece piece ends ↦
+          λseen counts.
+            onward_counts_right
+              item
+              enough
+              (bin_add seen ends)
+              piece
+              ends
+              older
+              (counts.1)
+              (newest_counts_right item enough older (bin_add seen ends) (counts.2))
+              (bin_leq enough (bin_add seen ends))
+      }
+  }
+
+theorem onward_counts_right
+      (item : Item)
+      (enough : BinNat)
+      (seen : BinNat)
+      (piece : Bytes)
+      (ends : BinNat)
+      (older : List Piece)
+      (right : Equal Bool (leq_nat (nat_of_bin ends) (ends_in item (bytes_to_list piece))) True)
+      (others : CountsRight item (newest_with enough seen older))
+      (found : Bool)
+    : CountsRight item (newest_onward enough seen (MkPiece piece ends) older found) =
+  match found {
+    True ↦ (right, Proved);
+    False ↦ (right, others)
+  }
+
+-- `later` has all that is newer than these pieces, with as many ends as were seen.
+theorem newest_are_enough
+      (item : Item)
+      (count : Int)
+      (enough : BinNat)
+      (right : EnoughEnds count (nat_of_bin enough))
+      (pieces : List Piece)
+    : (seen : BinNat)
+      → CountsRight item pieces
+      → (later : List UInt8)
+      → Equal Bool (leq_nat (nat_of_bin seen) (ends_in item later)) True
+      → Equal
+        (List UInt8)
+        (last_items
+          item
+          count
+          (list_append UInt8 (in_order (texts (newest_with enough seen pieces))) later))
+        (last_items item count (list_append UInt8 (in_order (texts pieces)) later)) =
+  match pieces {
+    Nil ↦ λ_ _ _ _. Refl;
+    Cons first older ↦
+      match first {
+        MkPiece piece ends ↦
+          λseen counts later held.
+            onward_are_enough
+              item
+              count
+              enough
+              right
+              (bin_add seen ends)
+              piece
+              ends
+              older
+              later
+              (seen_with_piece item seen piece ends later (counts.1) held)
+              (newest_are_enough item count enough right older (bin_add seen ends) (counts.2))
+              (bin_leq enough (bin_add seen ends))
+              Refl
+      }
+  }
+
+theorem onward_are_enough
+      (item : Item)
+      (count : Int)
+      (enough : BinNat)
+      (right : EnoughEnds count (nat_of_bin enough))
+      (seen : BinNat)
+      (piece : Bytes)
+      (ends : BinNat)
+      (older : List Piece)
+      (later : List UInt8)
+      (held : Equal
+        Bool
+        (leq_nat
+          (nat_of_bin seen)
+          (ends_in item (list_append UInt8 (bytes_to_list piece) later)))
+        True)
+      (others : (text : List UInt8)
+        → Equal
+        Bool
+        (leq_nat (nat_of_bin seen) (ends_in item text))
+        True
+        → Equal
+        (List UInt8)
+        (last_items
+          item
+          count
+          (list_append UInt8 (in_order (texts (newest_with enough seen older))) text))
+        (last_items item count (list_append UInt8 (in_order (texts older)) text)))
+      (found : Bool)
+    : Equal Bool (bin_leq enough seen) found
+      → Equal
+        (List UInt8)
+        (last_items
+          item
+          count
+          (list_append
+            UInt8
+            (in_order (texts (newest_onward enough seen (MkPiece piece ends) older found)))
+            later))
+        (last_items
+          item
+          count
+          (list_append
+            UInt8
+            (list_append UInt8 (in_order (texts older)) (bytes_to_list piece))
+            later)) =
+  match found {
+    True ↦
+      λreached.
+        sym
+          (List UInt8)
+          (last_items
+            item
+            count
+            (list_append
+              UInt8
+              (list_append UInt8 (in_order (texts older)) (bytes_to_list piece))
+              later))
+          (last_items item count (list_append UInt8 (bytes_to_list piece) later))
+          (trans
+            (List UInt8)
+            (last_items
+              item
+              count
+              (list_append
+                UInt8
+                (list_append UInt8 (in_order (texts older)) (bytes_to_list piece))
+                later))
+            (last_items
+              item
+              count
+              (list_append
+                UInt8
+                (in_order (texts older))
+                (list_append UInt8 (bytes_to_list piece) later)))
+            (last_items item count (list_append UInt8 (bytes_to_list piece) later))
+            (cong
+              (List UInt8)
+              (List UInt8)
+              (list_append
+                UInt8
+                (list_append UInt8 (in_order (texts older)) (bytes_to_list piece))
+                later)
+              (list_append
+                UInt8
+                (in_order (texts older))
+                (list_append UInt8 (bytes_to_list piece) later))
+              (last_items item count)
+              ((proof assoc for list_append)
+                UInt8
+                (in_order (texts older))
+                (bytes_to_list piece)
+                later))
+            (nothing_before
+              item
+              count
+              (in_order (texts older))
+              (list_append UInt8 (bytes_to_list piece) later)
+              (nat_of_bin enough)
+              right
+              ((proof trans for leq_nat)
+                (nat_of_bin enough)
+                (nat_of_bin seen)
+                (ends_in item (list_append UInt8 (bytes_to_list piece) later))
+                (trans
+                  Bool
+                  (leq_nat (nat_of_bin enough) (nat_of_bin seen))
+                  (bin_leq enough seen)
+                  True
+                  (sym
+                    Bool
+                    (bin_leq enough seen)
+                    (leq_nat (nat_of_bin enough) (nat_of_bin seen))
+                    ((proof value for bin_leq) enough seen))
+                  reached)
+                held)));
+    False ↦
+      λ_.
+        trans
+          (List UInt8)
+          (last_items
+            item
+            count
+            (list_append
+              UInt8
+              (list_append
+                UInt8
+                (in_order (texts (newest_with enough seen older)))
+                (bytes_to_list piece))
+              later))
+          (last_items
+            item
+            count
+            (list_append
+              UInt8
+              (in_order (texts (newest_with enough seen older)))
+              (list_append UInt8 (bytes_to_list piece) later)))
+          (last_items
+            item
+            count
+            (list_append
+              UInt8
+              (list_append UInt8 (in_order (texts older)) (bytes_to_list piece))
+              later))
+          (cong
+            (List UInt8)
+            (List UInt8)
+            (list_append
+              UInt8
+              (list_append
+                UInt8
+                (in_order (texts (newest_with enough seen older)))
+                (bytes_to_list piece))
+              later)
+            (list_append
+              UInt8
+              (in_order (texts (newest_with enough seen older)))
+              (list_append UInt8 (bytes_to_list piece) later))
+            (last_items item count)
+            ((proof assoc for list_append)
+              UInt8
+              (in_order (texts (newest_with enough seen older)))
+              (bytes_to_list piece)
+              later))
+          (trans
+            (List UInt8)
+            (last_items
+              item
+              count
+              (list_append
+                UInt8
+                (in_order (texts (newest_with enough seen older)))
+                (list_append UInt8 (bytes_to_list piece) later)))
+            (last_items
+              item
+              count
+              (list_append
+                UInt8
+                (in_order (texts older))
+                (list_append UInt8 (bytes_to_list piece) later)))
+            (last_items
+              item
+              count
+              (list_append
+                UInt8
+                (list_append UInt8 (in_order (texts older)) (bytes_to_list piece))
+                later))
+            (others (list_append UInt8 (bytes_to_list piece) later) held)
+            (cong
+              (List UInt8)
+              (List UInt8)
+              (list_append
+                UInt8
+                (in_order (texts older))
+                (list_append UInt8 (bytes_to_list piece) later))
+              (list_append
+                UInt8
+                (list_append UInt8 (in_order (texts older)) (bytes_to_list piece))
+                later)
+              (last_items item count)
+              (sym
+                (List UInt8)
+                (list_append
+                  UInt8
+                  (list_append UInt8 (in_order (texts older)) (bytes_to_list piece))
+                  later)
+                (list_append
+                  UInt8
+                  (in_order (texts older))
+                  (list_append UInt8 (bytes_to_list piece) later))
+                ((proof assoc for list_append)
+                  UInt8
+                  (in_order (texts older))
+                  (bytes_to_list piece)
+                  later))))
+  }
+
+theorem seen_with_piece
+      (item : Item)
+      (seen : BinNat)
+      (piece : Bytes)
+      (ends : BinNat)
+      (later : List UInt8)
+      (right : Equal Bool (leq_nat (nat_of_bin ends) (ends_in item (bytes_to_list piece))) True)
+      (held : Equal Bool (leq_nat (nat_of_bin seen) (ends_in item later)) True)
+    : Equal Bool
+        (leq_nat
+          (nat_of_bin (bin_add seen ends))
+          (ends_in item (list_append UInt8 (bytes_to_list piece) later)))
+        True =
+  J
+    (λsum _.
+      Equal
+        Bool
+        (leq_nat sum (ends_in item (list_append UInt8 (bytes_to_list piece) later)))
+        True)
+    (J
+      (λall _. Equal Bool (leq_nat (add (nat_of_bin seen) (nat_of_bin ends)) all) True)
+      (leq_nat_add_mono
+        (nat_of_bin seen)
+        (ends_in item later)
+        (nat_of_bin ends)
+        (ends_in item (bytes_to_list piece))
+        held
+        right)
+      (sym
+        Nat
+        (ends_in item (list_append UInt8 (bytes_to_list piece) later))
+        (add (ends_in item later) (ends_in item (bytes_to_list piece)))
+        (ends_of_both item (bytes_to_list piece) later)))
+    (sym
+      Nat
+      (nat_of_bin (bin_add seen ends))
+      (add (nat_of_bin seen) (nat_of_bin ends))
+      ((proof value for bin_add) seen ends))
+
+theorem ends_of_both
+      (item : Item) (a : List UInt8) (b : List UInt8)
+    : Equal Nat (ends_in item (list_append UInt8 a b)) (add (ends_in item b) (ends_in item a)) =
+  match a {
+    Nil ↦ Refl;
+    Cons octet rest ↦
+      trans
+        Nat
+        (one_end_if (ends_item item octet) (ends_in item (list_append UInt8 rest b)))
+        (one_end_if (ends_item item octet) (add (ends_in item b) (ends_in item rest)))
+        (add (ends_in item b) (one_end_if (ends_item item octet) (ends_in item rest)))
+        (cong
+          Nat
+          Nat
+          (ends_in item (list_append UInt8 rest b))
+          (add (ends_in item b) (ends_in item rest))
+          (one_end_if (ends_item item octet))
+          (ends_of_both item rest b))
+        (one_end_added (ends_item item octet) (ends_in item b) (ends_in item rest))
+  }
+
+theorem one_end_added
+      (ends : Bool) (a : Nat) (b : Nat)
+    : Equal Nat (one_end_if ends (add a b)) (add a (one_end_if ends b)) =
+  match ends {
+    True ↦ Refl;
+    False ↦ Refl
+  }
+
+-- Nothing is wanted before a text with enough ends.
+theorem nothing_before
+      (item : Item)
+      (count : Int)
+      (older : List UInt8)
+      (text : List UInt8)
+      (enough : Nat)
+      (right : EnoughEnds count enough)
+      (held : Equal Bool (leq_nat enough (ends_in item text)) True)
+    : Equal
+        (List UInt8)
+        (last_items item count (list_append UInt8 older text))
+        (last_items item count text) =
+  trans
+    (List UInt8)
+    (last_items item count (list_append UInt8 older text))
+    (octets_of (go_back item older (take_back item text (AtTheEnd count))))
+    (last_items item count text)
+    (in_two item count older text)
+    (none_taken_before
+      item
+      older
+      (take_back item text (AtTheEnd count))
+      (trans
+        Want
+        (want_of (take_back item text (AtTheEnd count)))
+        (ahead (steps_over item text) (AtTheEnd count))
+        (Inside AllFound)
+        (want_is_ahead item text count)
+        (enough_ahead
+          count
+          enough
+          right
+          (steps_over item text)
+          ((proof trans for leq_nat)
+            enough
+            (ends_in item text)
+            (steps_over item text)
+            held
+            (ends_are_steps item text)))))
+
+theorem in_two
+      (item : Item) (count : Int) (a : List UInt8) (b : List UInt8)
+    : Equal
+        (List UInt8)
+        (last_items item count (list_append UInt8 a b))
+        (octets_of (go_back item a (take_back item b (AtTheEnd count)))) =
+  cong
+    Taken
+    (List UInt8)
+    (take_back item (list_append UInt8 a b) (AtTheEnd count))
+    (go_back item a (take_back item b (AtTheEnd count)))
+    octets_of
+    (back_in_two item a b (AtTheEnd count))
+
+theorem none_taken_before
+      (item : Item) (older : List UInt8) (taken : Taken)
+    : Equal Want (want_of taken) (Inside AllFound)
+      → Equal (List UInt8) (octets_of (go_back item older taken)) (octets_of taken) =
+  match taken {
+    MkTaken want octets ↦
+      λfound.
+        cong
+          Taken
+          (List UInt8)
+          (take_back item older want)
+          (MkTaken (Inside AllFound) (Nil UInt8))
+          (λbefore. octets_of (taken_onto before octets))
+          (trans
+            Taken
+            (take_back item older want)
+            (take_back item older (Inside AllFound))
+            (MkTaken (Inside AllFound) (Nil UInt8))
+            (cong Want Taken want (Inside AllFound) (take_back item older) found)
+            (nothing_after_found item older))
+  }
+
+theorem enough_ahead
+      (count : Int) (enough : Nat)
+    : EnoughEnds count enough
+      → (steps : Nat)
+      → Equal Bool (leq_nat enough steps) True
+      → Equal Want (ahead steps (AtTheEnd count)) (Inside AllFound) =
+  match enough {
+    Zero ↦ λno _ _. absurd no;
+    Suc fewer ↦ λright steps. more_ahead count fewer right steps
+  }
+
+theorem more_ahead
+      (count : Int)
+      (fewer : Nat)
+      (right : Equal Left (counted_down fewer (ItemsLeft count)) AllFound)
+      (steps : Nat)
+    : Equal Bool (leq_nat (Suc fewer) steps) True
+      → Equal Want (ahead steps (AtTheEnd count)) (Inside AllFound) =
+  match steps {
+    Zero ↦ λno. absurd no;
+    Suc before ↦
+      λheld.
+        cong
+          Left
+          Want
+          (counted_down before (ItemsLeft count))
+          AllFound
+          (λleft. Inside left)
+          (found_stays_found fewer before (ItemsLeft count) right held)
+  }
+
+theorem found_stays_found
+      (fewer : Nat)
+    : (steps : Nat)
+      → (left : Left)
+      → Equal Left (counted_down fewer left) AllFound
+      → Equal Bool (leq_nat fewer steps) True
+      → Equal Left (counted_down steps left) AllFound =
+  match fewer {
+    Zero ↦
+      λsteps left found _.
+        trans
+          Left
+          (counted_down steps left)
+          (counted_down steps AllFound)
+          AllFound
+          (cong Left Left left AllFound (counted_down steps) found)
+          (found_is_ahead steps);
+    Suc less ↦ found_later less (found_stays_found less)
+  }
+
+theorem found_later
+      (less : Nat)
+      (earlier : (steps : Nat)
+        → (left : Left)
+        → Equal
+        Left
+        (counted_down less left)
+        AllFound
+        → Equal
+        Bool
+        (leq_nat less steps)
+        True
+        → Equal
+        Left
+        (counted_down steps left)
+        AllFound)
+      (steps : Nat)
+    : (left : Left)
+      → Equal Left (counted_down (Suc less) left) AllFound
+      → Equal Bool (leq_nat (Suc less) steps) True
+      → Equal Left (counted_down steps left) AllFound =
+  match steps {
+    Zero ↦ λ_ _ no. absurd no;
+    Suc before ↦ λleft found held. earlier before (found_one left) found held
+  }
+
+theorem ends_are_steps
+      (item : Item) (text : List UInt8)
+    : Equal Bool (leq_nat (ends_in item text) (steps_over item text)) True =
+  match text {
+    Nil ↦ Proved;
+    Cons octet rest ↦
+      one_end_is_a_step
+        (ends_item item octet)
+        (ends_in item rest)
+        (steps_over item rest)
+        (ends_are_steps item rest)
+  }
+
+theorem one_end_is_a_step
+      (ends : Bool) (count : Nat) (steps : Nat)
+    : Equal Bool (leq_nat count steps) True
+      → Equal Bool (leq_nat (one_end_if ends count) (ends_passed ends steps)) True =
+  match ends {
+    True ↦ first_end_is_a_step count steps;
+    False ↦ no_end_is_a_step count steps
+  }
+
+theorem first_end_is_a_step
+      (count : Nat) (steps : Nat)
+    : Equal Bool (leq_nat count steps) True
+      → Equal Bool (leq_nat (Suc count) (ends_passed True steps)) True =
+  match steps {
+    Zero ↦ λheld. held;
+    Suc _ ↦ λheld. held
+  }
+
+theorem no_end_is_a_step
+      (count : Nat) (steps : Nat)
+    : Equal Bool (leq_nat count steps) True
+      → Equal Bool (leq_nat count (ends_passed False steps)) True =
+  match steps {
+    Zero ↦ λheld. (proof trans for leq_nat) count Zero (Suc Zero) held Proved;
+    Suc _ ↦ λheld. held
+  }
+
+theorem counted_right
+      (item : Item) (text : List UInt8)
+    : Equal Nat (nat_of_bin (ends_counted item text)) (ends_in item text) =
+  match text {
+    Nil ↦ Proved;
+    Cons octet rest ↦
+      one_more_right
+        (ends_item item octet)
+        (ends_counted item rest)
+        (ends_in item rest)
+        (counted_right item rest)
+  }
+
+theorem one_more_right
+      (ends : Bool) (bin : BinNat) (count : Nat) (right : Equal Nat (nat_of_bin bin) count)
+    : Equal Nat (nat_of_bin (one_more_if ends bin)) (one_end_if ends count) =
+  match ends {
+    False ↦ right;
+    True ↦
+      trans
+        Nat
+        (nat_of_bin (bin_add bin (BinOf PosOne)))
+        (Suc (nat_of_bin bin))
+        (Suc count)
+        ((proof value for bin_add) bin (BinOf PosOne))
+        (cong Nat Nat (nat_of_bin bin) count Suc right)
+  }
+
+theorem tally_stays_right
+      (item : Item) (count : Int) (text : List UInt8)
+    : (tally : Tally) → TallyRight count tally → TallyRight count (tallied item text tally) =
+  match text {
+    Nil ↦ λ_ right. right;
+    Cons octet rest ↦
+      λtally right.
+        onward_stays_right
+          item
+          count
+          rest
+          (tally_stays_right item count rest)
+          (tally_octet (ends_item item octet) tally)
+          (octet_stays_right count (ends_item item octet) tally right)
+  }
+
+theorem onward_stays_right
+      (item : Item)
+      (count : Int)
+      (rest : List UInt8)
+      (later : (tally : Tally)
+        → TallyRight
+        count
+        tally
+        → TallyRight
+        count
+        (tallied item rest tally))
+      (tally : Tally)
+    : TallyRight count tally → TallyRight count (tallied_onward item rest tally) =
+  match tally {
+    Enough _ ↦ λright. right;
+    Counting left seen ↦ later (Counting left seen)
+  }
+
+theorem octet_stays_right
+      (count : Int) (ends : Bool) (tally : Tally)
+    : TallyRight count tally → TallyRight count (tally_octet ends tally) =
+  match ends {
+    False ↦ λright. right;
+    True ↦
+      match tally {
+        Enough _ ↦ λright. right;
+        Counting left seen ↦
+          λright.
+            found_stays_right
+              count
+              (nat_of_bin seen)
+              (bin_add seen (BinOf PosOne))
+              (found_one left)
+              ((proof value for bin_add) seen (BinOf PosOne))
+              (trans
+                Left
+                (counted_down (Suc (nat_of_bin seen)) (ItemsLeft count))
+                (found_one (counted_down (nat_of_bin seen) (ItemsLeft count)))
+                (found_one left)
+                (sym
+                  Left
+                  (found_one (counted_down (nat_of_bin seen) (ItemsLeft count)))
+                  (counted_down (Suc (nat_of_bin seen)) (ItemsLeft count))
+                  (one_more_down (nat_of_bin seen) (ItemsLeft count)))
+                (cong
+                  Left
+                  Left
+                  (counted_down (nat_of_bin seen) (ItemsLeft count))
+                  left
+                  found_one
+                  right))
+      }
+  }
+
+theorem found_stays_right
+      (count : Int)
+      (before : Nat)
+      (seen : BinNat)
+      (left : Left)
+      (one_more : Equal Nat (nat_of_bin seen) (Suc before))
+    : Equal Left (counted_down (Suc before) (ItemsLeft count)) left
+      → TallyRight count (tally_found left seen) =
+  match left {
+    ItemsLeft number ↦
+      λright.
+        J
+          (λends _. Equal Left (counted_down ends (ItemsLeft count)) (ItemsLeft number))
+          right
+          (sym Nat (nat_of_bin seen) (Suc before) one_more);
+    AllFound ↦
+      λright.
+        J
+          (λends _. EnoughEnds count ends)
+          right
+          (sym
+            Nat
+            (nat_of_bin (bin_add seen (BinOf PosOne)))
+            (Suc (Suc before))
+            (trans
+              Nat
+              (nat_of_bin (bin_add seen (BinOf PosOne)))
+              (Suc (nat_of_bin seen))
+              (Suc (Suc before))
+              ((proof value for bin_add) seen (BinOf PosOne))
+              (cong Nat Nat (nat_of_bin seen) (Suc before) Suc one_more)))
+  }
+```
+
+`ahead steps want` is the want after `steps` more items were found. A scan that
+starts at the end is ahead by a step for its first octet and one for each end
+before that.
 
 ```ken
 fn counted_down (steps : Nat) (left : Left) : Left =
@@ -1810,20 +3206,6 @@ fn ahead (steps : Nat) (want : Want) : Want =
       }
   }
 
-fn ahead_after (ends : Bool) (steps : Nat) (want : Want) : Nat =
-  match want {
-    Inside _ ↦ steps;
-    AtTheEnd _ ↦
-      match steps {
-        Zero ↦ Zero;
-        Suc fewer ↦
-          match ends {
-            True ↦ Suc fewer;
-            False ↦ fewer
-          }
-      }
-  }
-
 theorem one_more_down
       (steps : Nat)
     : (left : Left)
@@ -1831,48 +3213,6 @@ theorem one_more_down
   match steps {
     Zero ↦ λleft. Refl;
     Suc fewer ↦ λleft. one_more_down fewer (found_one left)
-  }
-
-theorem down_then_down
-      (ends : Bool) (steps : Nat) (left : Left)
-    : Equal Left
-        (count_down ends (counted_down steps left))
-        (counted_down steps (count_down ends left)) =
-  match ends {
-    False ↦ Refl;
-    True ↦ one_more_down steps left
-  }
-
-theorem still_ahead
-      (ends : Bool) (steps : Nat) (want : Want)
-    : Equal Want
-        (before ends (ahead steps want))
-        (ahead (ahead_after ends steps want) (before ends want)) =
-  match want {
-    Inside left ↦
-      cong
-        Left
-        Want
-        (count_down ends (counted_down steps left))
-        (counted_down steps (count_down ends left))
-        (λat. Inside at)
-        (down_then_down ends steps left);
-    AtTheEnd count ↦
-      match steps {
-        Zero ↦ Refl;
-        Suc fewer ↦
-          match ends {
-            False ↦ Refl;
-            True ↦
-              cong
-                Left
-                Want
-                (found_one (counted_down fewer (ItemsLeft count)))
-                (counted_down fewer (found_one (ItemsLeft count)))
-                (λat. Inside at)
-                (one_more_down fewer (ItemsLeft count))
-          }
-      }
   }
 
 theorem found_is_ahead (steps : Nat) : Equal Left (counted_down steps AllFound) AllFound =
@@ -1900,85 +3240,6 @@ theorem want_kept
       }
   }
 
-fn ahead_over (item : Item) (text : List UInt8) (steps : Nat) (want : Want) : Nat =
-  match text {
-    Nil ↦ steps;
-    Cons octet rest ↦
-      ahead_after
-        (ends_item item octet)
-        (ahead_over item rest steps want)
-        (want_of (take_back item rest want))
-  }
-
-theorem ahead_over_text
-      (item : Item) (text : List UInt8) (steps : Nat) (want : Want)
-    : Equal Want
-        (want_of (take_back item text (ahead steps want)))
-        (ahead (ahead_over item text steps want) (want_of (take_back item text want))) =
-  match text {
-    Nil ↦ Refl;
-    Cons octet rest ↦
-      trans
-        Want
-        (want_of
-          (take_octet (ends_item item octet) octet (take_back item rest (ahead steps want))))
-        (before
-          (ends_item item octet)
-          (ahead (ahead_over item rest steps want) (want_of (take_back item rest want))))
-        (ahead
-          (ahead_over item (Cons UInt8 octet rest) steps want)
-          (want_of (take_octet (ends_item item octet) octet (take_back item rest want))))
-        (trans
-          Want
-          (want_of
-            (take_octet (ends_item item octet) octet (take_back item rest (ahead steps want))))
-          (before (ends_item item octet) (want_of (take_back item rest (ahead steps want))))
-          (before
-            (ends_item item octet)
-            (ahead (ahead_over item rest steps want) (want_of (take_back item rest want))))
-          (want_after_octet
-            (ends_item item octet)
-            octet
-            (take_back item rest (ahead steps want)))
-          (cong
-            Want
-            Want
-            (want_of (take_back item rest (ahead steps want)))
-            (ahead (ahead_over item rest steps want) (want_of (take_back item rest want)))
-            (before (ends_item item octet))
-            (ahead_over_text item rest steps want)))
-        (trans
-          Want
-          (before
-            (ends_item item octet)
-            (ahead (ahead_over item rest steps want) (want_of (take_back item rest want))))
-          (ahead
-            (ahead_over item (Cons UInt8 octet rest) steps want)
-            (before (ends_item item octet) (want_of (take_back item rest want))))
-          (ahead
-            (ahead_over item (Cons UInt8 octet rest) steps want)
-            (want_of (take_octet (ends_item item octet) octet (take_back item rest want))))
-          (still_ahead
-            (ends_item item octet)
-            (ahead_over item rest steps want)
-            (want_of (take_back item rest want)))
-          (cong
-            Want
-            Want
-            (before (ends_item item octet) (want_of (take_back item rest want)))
-            (want_of (take_octet (ends_item item octet) octet (take_back item rest want)))
-            (ahead (ahead_over item (Cons UInt8 octet rest) steps want))
-            (sym
-              Want
-              (want_of (take_octet (ends_item item octet) octet (take_back item rest want)))
-              (before (ends_item item octet) (want_of (take_back item rest want)))
-              (want_after_octet (ends_item item octet) octet (take_back item rest want)))))
-  }
-```
-
-A scan that starts after more text is ahead of one that starts at the end.
-
-```ken
 fn ends_passed (ends : Bool) (steps : Nat) : Nat =
   match steps {
     Zero ↦ Suc Zero;
@@ -2045,588 +3306,6 @@ theorem want_is_ahead
             (want_is_ahead item rest count))
           (one_further (ends_item item octet) (steps_over item rest) count))
   }
-```
-
-So a scan that is ahead takes the same from the last items of a text as from the
-whole text, and `last_of_last` follows: the last items can stand for the text,
-whatever comes after it.
-
-```ken
-theorem taken_is_enough
-      (item : Item) (text : List UInt8) (steps : Nat) (want : Want)
-    : Equal
-        (List UInt8)
-        (octets_of (take_back item (octets_of (take_back item text want)) (ahead steps want)))
-        (octets_of (take_back item text (ahead steps want))) =
-  match text {
-    Nil ↦ Proved;
-    Cons octet rest ↦
-      octet_is_enough
-        item
-        octet
-        rest
-        steps
-        want
-        (take_back item rest want)
-        (taken_whole item rest want)
-        (ahead_over_text item rest steps want)
-        (taken_is_enough item rest steps want)
-  }
-
--- `taken` stands for what the first scan took of `rest`.
-theorem octet_is_enough
-      (item : Item)
-      (octet : UInt8)
-      (rest : List UInt8)
-      (steps : Nat)
-      (want : Want)
-      (taken : Taken)
-    : whole_so_far rest taken
-      → Equal Want
-        (want_of (take_back item rest (ahead steps want)))
-        (ahead (ahead_over item rest steps want) (want_of taken))
-      → Equal
-        (List UInt8)
-        (octets_of (take_back item (octets_of taken) (ahead steps want)))
-        (octets_of (take_back item rest (ahead steps want)))
-      → Equal
-        (List UInt8)
-        (octets_of
-          (take_back
-            item
-            (octets_of (take_octet (ends_item item octet) octet taken))
-            (ahead steps want)))
-        (octets_of (take_back item (Cons UInt8 octet rest) (ahead steps want))) =
-  match taken {
-    MkTaken more octets ↦
-      match more {
-        AtTheEnd _ ↦ λsame. λ_. λ_. same_scan item octet octets rest (ahead steps want) same;
-        Inside left ↦
-          match left {
-            AllFound ↦
-              λ_.
-                λscan.
-                  λearlier.
-                    trans
-                      (List UInt8)
-                      (octets_of
-                        (take_back
-                          item
-                          (octets_of
-                            (with_octet
-                              (Inside (count_down (ends_item item octet) AllFound))
-                              octet
-                              octets))
-                          (ahead steps want)))
-                      (octets_of (take_back item octets (ahead steps want)))
-                      (octets_of (take_back item (Cons UInt8 octet rest) (ahead steps want)))
-                      (cong
-                        Left
-                        (List UInt8)
-                        (count_down (ends_item item octet) AllFound)
-                        AllFound
-                        (λat.
-                          octets_of
-                            (take_back
-                              item
-                              (octets_of (with_octet (Inside at) octet octets))
-                              (ahead steps want)))
-                        (none_after_all (ends_item item octet)))
-                      (found_is_enough
-                        item
-                        octet
-                        rest
-                        octets
-                        (ahead steps want)
-                        AllFound
-                        (ahead_over item rest steps want)
-                        scan
-                        (none_after_all (ends_item item octet))
-                        earlier);
-            ItemsLeft count ↦
-              λsame.
-                λscan.
-                  λearlier.
-                    left_is_enough
-                      item
-                      octet
-                      rest
-                      octets
-                      (ahead steps want)
-                      (ItemsLeft count)
-                      (ahead_over item rest steps want)
-                      same
-                      scan
-                      earlier
-                      (count_down (ends_item item octet) (ItemsLeft count))
-                      Refl
-          }
-      }
-  }
-
-theorem none_after_all (ends : Bool) : Equal Left (count_down ends AllFound) AllFound =
-  match ends {
-    False ↦ Proved;
-    True ↦ Proved
-  }
-
-theorem same_scan
-      (item : Item)
-      (octet : UInt8)
-      (octets : List UInt8)
-      (rest : List UInt8)
-      (want : Want)
-      (same : Equal (List UInt8) octets rest)
-    : Equal
-        (List UInt8)
-        (octets_of (take_back item (Cons UInt8 octet octets) want))
-        (octets_of (take_back item (Cons UInt8 octet rest) want)) =
-  cong
-    (List UInt8)
-    (List UInt8)
-    octets
-    rest
-    (λtext. octets_of (take_back item (Cons UInt8 octet text) want))
-    same
-
-theorem left_is_enough
-      (item : Item)
-      (octet : UInt8)
-      (rest : List UInt8)
-      (octets : List UInt8)
-      (want : Want)
-      (left : Left)
-      (steps : Nat)
-      (same : Equal (List UInt8) octets rest)
-      (scan : Equal Want (want_of (take_back item rest want)) (ahead steps (Inside left)))
-      (earlier : Equal
-        (List UInt8)
-        (octets_of (take_back item octets want))
-        (octets_of (take_back item rest want)))
-      (next : Left)
-    : Equal Left (count_down (ends_item item octet) left) next
-      → Equal
-        (List UInt8)
-        (octets_of (take_back item (octets_of (with_octet (Inside next) octet octets)) want))
-        (octets_of (take_back item (Cons UInt8 octet rest) want)) =
-  match next {
-    AllFound ↦
-      λfound. found_is_enough item octet rest octets want left steps scan found earlier;
-    ItemsLeft _ ↦ λ_. same_scan item octet octets rest want same
-  }
-
--- An octet that is not taken after an earlier start is not taken after a later one.
-theorem found_is_enough
-      (item : Item)
-      (octet : UInt8)
-      (rest : List UInt8)
-      (octets : List UInt8)
-      (want : Want)
-      (left : Left)
-      (steps : Nat)
-      (scan : Equal Want (want_of (take_back item rest want)) (ahead steps (Inside left)))
-      (found : Equal Left (count_down (ends_item item octet) left) AllFound)
-      (earlier : Equal
-        (List UInt8)
-        (octets_of (take_back item octets want))
-        (octets_of (take_back item rest want)))
-    : Equal
-        (List UInt8)
-        (octets_of (take_back item octets want))
-        (octets_of (take_back item (Cons UInt8 octet rest) want)) =
-  trans
-    (List UInt8)
-    (octets_of (take_back item octets want))
-    (octets_of (take_back item rest want))
-    (octets_of (take_back item (Cons UInt8 octet rest) want))
-    earlier
-    (sym
-      (List UInt8)
-      (octets_of (take_octet (ends_item item octet) octet (take_back item rest want)))
-      (octets_of (take_back item rest want))
-      (octet_not_taken
-        (ends_item item octet)
-        octet
-        (take_back item rest want)
-        (all_found
-          (ends_item item octet)
-          steps
-          left
-          (want_of (take_back item rest want))
-          scan
-          found)))
-
-theorem octet_not_taken
-      (ends : Bool) (octet : UInt8) (taken : Taken)
-    : Equal Want (before ends (want_of taken)) (Inside AllFound)
-      → Equal (List UInt8) (octets_of (take_octet ends octet taken)) (octets_of taken) =
-  match taken {
-    MkTaken want octets ↦
-      λfound.
-        cong
-          Want
-          (List UInt8)
-          (before ends want)
-          (Inside AllFound)
-          (λat. octets_of (with_octet at octet octets))
-          found
-  }
-
-theorem all_found
-      (ends : Bool)
-      (steps : Nat)
-      (left : Left)
-      (want : Want)
-      (scan : Equal Want want (ahead steps (Inside left)))
-      (found : Equal Left (count_down ends left) AllFound)
-    : Equal Want (before ends want) (Inside AllFound) =
-  trans
-    Want
-    (before ends want)
-    (Inside (count_down ends (counted_down steps left)))
-    (Inside AllFound)
-    (cong Want Want want (Inside (counted_down steps left)) (before ends) scan)
-    (cong
-      Left
-      Want
-      (count_down ends (counted_down steps left))
-      AllFound
-      (λat. Inside at)
-      (trans
-        Left
-        (count_down ends (counted_down steps left))
-        (counted_down steps (count_down ends left))
-        AllFound
-        (down_then_down ends steps left)
-        (trans
-          Left
-          (counted_down steps (count_down ends left))
-          (counted_down steps AllFound)
-          AllFound
-          (cong Left Left (count_down ends left) AllFound (counted_down steps) found)
-          (found_is_ahead steps))))
-
-theorem last_of_last
-      (item : Item) (count : Int) (text : List UInt8) (later : List UInt8)
-    : Equal
-        (List UInt8)
-        (last_items item count (list_append UInt8 (last_items item count text) later))
-        (last_items item count (list_append UInt8 text later)) =
-  trans
-    (List UInt8)
-    (last_items item count (list_append UInt8 (last_items item count text) later))
-    (octets_of
-      (go_back item (last_items item count text) (take_back item later (AtTheEnd count))))
-    (last_items item count (list_append UInt8 text later))
-    (in_two item count (last_items item count text) later)
-    (trans
-      (List UInt8)
-      (octets_of
-        (go_back item (last_items item count text) (take_back item later (AtTheEnd count))))
-      (octets_of (go_back item text (take_back item later (AtTheEnd count))))
-      (last_items item count (list_append UInt8 text later))
-      (enough_before
-        item
-        count
-        text
-        (steps_over item later)
-        (take_back item later (AtTheEnd count))
-        (want_is_ahead item later count))
-      (sym
-        (List UInt8)
-        (last_items item count (list_append UInt8 text later))
-        (octets_of (go_back item text (take_back item later (AtTheEnd count))))
-        (in_two item count text later)))
-
-theorem in_two
-      (item : Item) (count : Int) (a : List UInt8) (b : List UInt8)
-    : Equal
-        (List UInt8)
-        (last_items item count (list_append UInt8 a b))
-        (octets_of (go_back item a (take_back item b (AtTheEnd count)))) =
-  cong
-    Taken
-    (List UInt8)
-    (take_back item (list_append UInt8 a b) (AtTheEnd count))
-    (go_back item a (take_back item b (AtTheEnd count)))
-    octets_of
-    (back_in_two item a b (AtTheEnd count))
-
-theorem enough_before
-      (item : Item) (count : Int) (text : List UInt8) (steps : Nat) (taken : Taken)
-    : Equal Want (want_of taken) (ahead steps (AtTheEnd count))
-      → Equal
-        (List UInt8)
-        (octets_of (go_back item (last_items item count text) taken))
-        (octets_of (go_back item text taken)) =
-  match taken {
-    MkTaken want octets ↦
-      λreached.
-        trans
-          (List UInt8)
-          (octets_of (taken_onto (take_back item (last_items item count text) want) octets))
-          (list_append
-            UInt8
-            (octets_of (take_back item (last_items item count text) want))
-            octets)
-          (octets_of (taken_onto (take_back item text want) octets))
-          (sym
-            (List UInt8)
-            (list_append
-              UInt8
-              (octets_of (take_back item (last_items item count text) want))
-              octets)
-            (octets_of (taken_onto (take_back item (last_items item count text) want) octets))
-            (onto_octets (take_back item (last_items item count text) want) octets))
-          (trans
-            (List UInt8)
-            (list_append
-              UInt8
-              (octets_of (take_back item (last_items item count text) want))
-              octets)
-            (list_append UInt8 (octets_of (take_back item text want)) octets)
-            (octets_of (taken_onto (take_back item text want) octets))
-            (cong
-              (List UInt8)
-              (List UInt8)
-              (octets_of (take_back item (last_items item count text) want))
-              (octets_of (take_back item text want))
-              (λtext_before. list_append UInt8 text_before octets)
-              (J
-                (λat _.
-                  Equal
-                    (List UInt8)
-                    (octets_of (take_back item (last_items item count text) at))
-                    (octets_of (take_back item text at)))
-                (taken_is_enough item text steps (AtTheEnd count))
-                (sym Want want (ahead steps (AtTheEnd count)) reached)))
-            (onto_octets (take_back item text want) octets))
-  }
-```
-
-`held` is what the tool keeps after some pieces have arrived, the newest first. Each
-comes with whether the tool trims after it.
-
-```ken
-data Arrival = MkArrival Bytes Bool
-
-fn held (item : Item) (count : Int) (arrivals : List Arrival) : List Bytes =
-  match arrivals {
-    Nil ↦ Nil Bytes;
-    Cons arrival earlier ↦
-      match arrival {
-        MkArrival piece trimmed ↦
-          match trimmed {
-            False ↦ Cons Bytes piece (held item count earlier);
-            True ↦ needed item (Cons Bytes piece (held item count earlier)) (AtTheEnd count)
-          }
-      }
-  }
-
-fn arrived (arrivals : List Arrival) : List UInt8 =
-  match arrivals {
-    Nil ↦ Nil UInt8;
-    Cons arrival earlier ↦
-      match arrival {
-        MkArrival piece _ ↦ list_append UInt8 (arrived earlier) (bytes_to_list piece)
-      }
-  }
-
-theorem held_is_enough
-      (item : Item) (count : Int) (arrivals : List Arrival)
-    : (later : List UInt8)
-      → Equal
-        (List UInt8)
-        (last_items item count (list_append UInt8 (in_order (held item count arrivals)) later))
-        (last_items item count (list_append UInt8 (arrived arrivals) later)) =
-  match arrivals {
-    Nil ↦ λlater. Refl;
-    Cons arrival earlier ↦
-      match arrival {
-        MkArrival piece trimmed ↦
-          match trimmed {
-            False ↦
-              piece_joins
-                item
-                count
-                (in_order (held item count earlier))
-                (arrived earlier)
-                (bytes_to_list piece)
-                (held_is_enough item count earlier);
-            True ↦
-              λlater.
-                trans
-                  (List UInt8)
-                  (last_items
-                    item
-                    count
-                    (list_append
-                      UInt8
-                      (in_order
-                        (needed
-                          item
-                          (Cons Bytes piece (held item count earlier))
-                          (AtTheEnd count)))
-                      later))
-                  (last_items
-                    item
-                    count
-                    (list_append
-                      UInt8
-                      (list_append
-                        UInt8
-                        (in_order (held item count earlier))
-                        (bytes_to_list piece))
-                      later))
-                  (last_items
-                    item
-                    count
-                    (list_append
-                      UInt8
-                      (list_append UInt8 (arrived earlier) (bytes_to_list piece))
-                      later))
-                  (trimming_is_safe
-                    item
-                    count
-                    (Cons Bytes piece (held item count earlier))
-                    later)
-                  (piece_joins
-                    item
-                    count
-                    (in_order (held item count earlier))
-                    (arrived earlier)
-                    (bytes_to_list piece)
-                    (held_is_enough item count earlier)
-                    later)
-          }
-      }
-  }
-
-theorem piece_joins
-      (item : Item)
-      (count : Int)
-      (a : List UInt8)
-      (b : List UInt8)
-      (piece : List UInt8)
-      (same : (later : List UInt8)
-        → Equal
-        (List UInt8)
-        (last_items item count (list_append UInt8 a later))
-        (last_items item count (list_append UInt8 b later)))
-      (later : List UInt8)
-    : Equal
-        (List UInt8)
-        (last_items item count (list_append UInt8 (list_append UInt8 a piece) later))
-        (last_items item count (list_append UInt8 (list_append UInt8 b piece) later)) =
-  trans
-    (List UInt8)
-    (last_items item count (list_append UInt8 (list_append UInt8 a piece) later))
-    (last_items item count (list_append UInt8 a (list_append UInt8 piece later)))
-    (last_items item count (list_append UInt8 (list_append UInt8 b piece) later))
-    (cong
-      (List UInt8)
-      (List UInt8)
-      (list_append UInt8 (list_append UInt8 a piece) later)
-      (list_append UInt8 a (list_append UInt8 piece later))
-      (last_items item count)
-      ((proof assoc for list_append) UInt8 a piece later))
-    (trans
-      (List UInt8)
-      (last_items item count (list_append UInt8 a (list_append UInt8 piece later)))
-      (last_items item count (list_append UInt8 b (list_append UInt8 piece later)))
-      (last_items item count (list_append UInt8 (list_append UInt8 b piece) later))
-      (same (list_append UInt8 piece later))
-      (cong
-        (List UInt8)
-        (List UInt8)
-        (list_append UInt8 b (list_append UInt8 piece later))
-        (list_append UInt8 (list_append UInt8 b piece) later)
-        (last_items item count)
-        (sym
-          (List UInt8)
-          (list_append UInt8 (list_append UInt8 b piece) later)
-          (list_append UInt8 b (list_append UInt8 piece later))
-          ((proof assoc for list_append) UInt8 b piece later))))
-
-theorem trimming_is_safe
-      (item : Item) (count : Int) (pieces : List Bytes) (later : List UInt8)
-    : Equal
-        (List UInt8)
-        (last_items
-          item
-          count
-          (list_append UInt8 (in_order (needed item pieces (AtTheEnd count))) later))
-        (last_items item count (list_append UInt8 (in_order pieces) later)) =
-  trans
-    (List UInt8)
-    (last_items
-      item
-      count
-      (list_append UInt8 (in_order (needed item pieces (AtTheEnd count))) later))
-    (last_items item count (list_append UInt8 (last_items item count (in_order pieces)) later))
-    (last_items item count (list_append UInt8 (in_order pieces) later))
-    (cong
-      (List UInt8)
-      (List UInt8)
-      (in_order (needed item pieces (AtTheEnd count)))
-      (last_items item count (in_order pieces))
-      (λtext. last_items item count (list_append UInt8 text later))
-      (needed_is_last item pieces (AtTheEnd count)))
-    (last_of_last item count (in_order pieces) later)
-
-theorem reads_do_not_show
-      (item : Item) (count : Int) (arrivals : List Arrival)
-    : Equal
-        (List UInt8)
-        (in_order (needed item (held item count arrivals) (AtTheEnd count)))
-        (last_items item count (arrived arrivals)) =
-  trans
-    (List UInt8)
-    (in_order (needed item (held item count arrivals) (AtTheEnd count)))
-    (last_items item count (in_order (held item count arrivals)))
-    (last_items item count (arrived arrivals))
-    (needed_is_last item (held item count arrivals) (AtTheEnd count))
-    (trans
-      (List UInt8)
-      (last_items item count (in_order (held item count arrivals)))
-      (last_items
-        item
-        count
-        (list_append UInt8 (in_order (held item count arrivals)) (Nil UInt8)))
-      (last_items item count (arrived arrivals))
-      (nothing_joins item count (in_order (held item count arrivals)))
-      (trans
-        (List UInt8)
-        (last_items
-          item
-          count
-          (list_append UInt8 (in_order (held item count arrivals)) (Nil UInt8)))
-        (last_items item count (list_append UInt8 (arrived arrivals) (Nil UInt8)))
-        (last_items item count (arrived arrivals))
-        (held_is_enough item count arrivals (Nil UInt8))
-        (sym
-          (List UInt8)
-          (last_items item count (arrived arrivals))
-          (last_items item count (list_append UInt8 (arrived arrivals) (Nil UInt8)))
-          (nothing_joins item count (arrived arrivals)))))
-
-theorem nothing_joins
-      (item : Item) (count : Int) (text : List UInt8)
-    : Equal
-        (List UInt8)
-        (last_items item count text)
-        (last_items item count (list_append UInt8 text (Nil UInt8))) =
-  cong
-    (List UInt8)
-    (List UInt8)
-    text
-    (list_append UInt8 text (Nil UInt8))
-    (last_items item count)
-    (sym
-      (List UInt8)
-      (list_append UInt8 text (Nil UInt8))
-      text
-      ((proof right_unit for list_append) UInt8 text))
 ```
 
 ## From an item on
@@ -3161,10 +3840,12 @@ There are three ways to the text that is wanted:
   items of standard input and of a pipe are skipped as they are read. The tool
   holds one chunk.
 - **Hold.** The last items of standard input or of a pipe, or of a file of at
-  most 4096 octets. The tool keeps chunks and trims them with `needed` when at
-  least 16 have come since it last did, and at least as many as it then kept. So
-  it holds at most twice what may still be written and 64 KiB, and no octet is
-  scanned often.
+  most 4096 octets. The tool keeps the pieces as they were read, with the number of
+  items that end in each. When at least 4 pieces have come since it last did, and at
+  least a 64th of those that it then kept, it drops all older ones in which no wanted
+  item can lie. So it holds little more than what may still be written. If one piece
+  had all that was wanted, the next 15 are not counted, and dropped with the 16th. So
+  the end of a long pipe is found without a look at most of it.
 - **Look back.** The last lines of a larger file. Blocks of 4096 octets are read
   from the end until `take_back` finds the start. That part of its block is
   written, and the file is copied from the end of the block on. So the tool
@@ -3357,43 +4038,19 @@ proc go_way
   }
 ```
 
-Each way is a loop of `repeat_turns` from `Capability.System.IO`. That loop puts
-all its levels around every step, and each level makes a step slower. So
-`repeat_growing` makes one turn, then 2, then 4, and so on. A loop of a few
-turns then has a few levels, and after 2^54 - 1 turns it gives up.
+The first two ways are loops of `feed` from `Capability.System.Operand`. The third
+counts backwards, and so does a look at a followed file. They use `repeat_growing`
+of that package themselves: its loop puts few levels around its first steps, and each
+level makes a step slower.
 
 A `withResource` or `withBuffer` whose release fails keeps the body's error but
 not its value, so every body here returns its result with `resource_as_error`.
 
 ```ken
-fn repeat_growing
+fn repeat_long
       (s : Type) (r : Type) (step : s → HostIO ReadOnly (Turn s r)) (state : s)
     : HostIO ReadOnly (Turn s r) =
-  repeat_more s r step loop_doublings Zero state
-
--- `doublings` more times twice as many turns, from 2 to the power `made` on.
-fn repeat_more
-      (s : Type)
-      (r : Type)
-      (step : s → HostIO ReadOnly (Turn s r))
-      (doublings : Nat)
-      (made : Nat)
-      (state : s)
-    : HostIO ReadOnly (Turn s r) =
-  match doublings {
-    Zero ↦ host_pure ReadOnly (Turn s r) (Again s r state);
-    Suc fewer ↦
-      host_bind
-        ReadOnly
-        (Turn s r)
-        (Turn s r)
-        (repeat_turns ReadOnly s r step made state)
-        (λturn.
-          match turn {
-            Done value ↦ host_pure ReadOnly (Turn s r) turn;
-            Again reached ↦ repeat_more s r step fewer (Suc made) reached
-          })
-  }
+  repeat_growing ReadOnly s r step feed_levels feed_blocks Zero state
 
 -- What is still to skip, the offset of the next read, and the record of standard
 -- output.
@@ -3405,69 +4062,64 @@ proc copy
     visits [FS, Console] =
   host_bind
     ReadOnly
-    (Turn Copying Copied)
+    (Fed Copying Halt)
     Copied
-    (repeat_growing Copying Copied (copy_turn item source) (MkCopying skip offset output))
-    (λturn.
+    (feed
+      ReadOnly
+      Copying
+      Halt
+      (λcopying. source (copied_to copying))
+      (copy_piece item)
+      (MkCopying skip offset output))
+    (λfed.
       host_pure
         ReadOnly
         Copied
-        (match turn {
-          Done copied ↦ copied;
-          Again (MkCopying _ offset last) ↦ MkCopied last (Some Bytes too_long) offset
+        (match fed {
+          FedToEnd (MkCopying _ end last) ↦ MkCopied last (None Bytes) end;
+          FedToFailure (MkCopying _ end last) why ↦
+            MkCopied last (Some Bytes (resource_reason why)) end;
+          FedUntil halt ↦ CopyHalted halt
         }))
+
+fn copied_to (copying : Copying) : Int =
+  match copying {
+    MkCopying _ offset _ ↦ offset
+  }
 
 const too_long : Bytes = b"File too large"
 
-proc copy_turn
-      (item : Item) (source : Source) (copying : Copying)
-    : HostIO ReadOnly (Turn Copying Copied)
-    visits [FS, Console] =
+proc copy_piece
+      (item : Item) (copying : Copying) (piece : Bytes)
+    : HostIO ReadOnly (Turn Copying Halt)
+    visits [Console] =
   match copying {
     MkCopying skip offset output ↦
-      host_bind
-        ReadOnly
-        InputChunk
-        (Turn Copying Copied)
-        (source offset)
-        (λobserved.
-          match observed {
-            InputEnd ↦ copied (MkCopied output (None Bytes) offset);
-            InputFailed e ↦ copied (MkCopied output (Some Bytes (resource_reason e)) offset);
-            InputOctets chunk ↦
-              match skip_piece item skip chunk {
-                MkWritten text still ↦
-                  host_bind
-                    ReadOnly
-                    (Result Halt Output)
-                    (Turn Copying Copied)
-                    (put text output)
-                    (λsent.
-                      match sent {
-                        Err halt ↦ copied (CopyHalted halt);
-                        Ok last ↦
-                          host_pure
-                            ReadOnly
-                            (Turn Copying Copied)
-                            (Again
-                              Copying
-                              Copied
-                              (MkCopying still (add_int offset (bytes_length chunk)) last))
-                      })
-              }
-          })
+      match skip_piece item skip piece {
+        MkWritten text still ↦
+          host_bind
+            ReadOnly
+            (Result Halt Output)
+            (Turn Copying Halt)
+            (put text output)
+            (λsent.
+              host_pure
+                ReadOnly
+                (Turn Copying Halt)
+                (match sent {
+                  Err halt ↦ Done Copying Halt halt;
+                  Ok last ↦
+                    Again
+                      Copying
+                      Halt
+                      (MkCopying still (add_int offset (bytes_length piece)) last)
+                }))
+      }
   }
 
-fn copied (value : Copied) : HostIO ReadOnly (Turn Copying Copied) =
-  host_pure ReadOnly (Turn Copying Copied) (Done Copying Copied value)
-
--- The chunks that are held, the newest first, how many came since they were trimmed,
--- at how many to trim them again, and the offset of the next read.
-data Holding = MkHolding (List Bytes) Int Int Int
-
--- What is left to write, the oldest first, and the offset of its end. Or why a read
--- failed.
-data HeldParts = MkHeldParts (List Bytes) Int | HoldFailed Bytes
+-- What is held, whether each piece is counted, how many came since older ones were dropped,
+-- at how many to drop again, and the offset of the next read.
+data Holding = MkHolding Held Bool Int Int Int
 
 proc hold
       (item : Item) (count : Int) (source : Source) (output : Output)
@@ -3475,76 +4127,86 @@ proc hold
     visits [FS, Console] =
   host_bind
     ReadOnly
-    (Turn Holding HeldParts)
+    (Fed Holding Halt)
     Copied
-    (repeat_growing
+    (feed
+      ReadOnly
       Holding
-      HeldParts
-      (hold_turn item count source)
-      (MkHolding (Nil Bytes) 0 fewest_new 0))
-    (λturn.
-      match turn {
-        Again _ ↦ host_pure ReadOnly Copied (MkCopied output (Some Bytes too_long) 0);
-        Done (HoldFailed why) ↦ host_pure ReadOnly Copied (MkCopied output (Some Bytes why) 0);
-        Done (MkHeldParts parts offset) ↦ put_each parts offset output
+      Halt
+      (λholding. source (held_to holding))
+      (hold_piece item)
+      (MkHolding (nothing_held count) True 0 fewest_new 0))
+    (λfed.
+      match fed {
+        FedToEnd (MkHolding held _ _ _ offset) ↦
+          host_bind
+            ReadOnly
+            (List Bytes)
+            Copied
+            (last_parts item count (held_texts held))
+            (λparts. put_each parts offset output);
+        FedToFailure _ why ↦
+          host_pure ReadOnly Copied (MkCopied output (Some Bytes (resource_reason why)) 0);
+        FedUntil halt ↦ host_pure ReadOnly Copied (CopyHalted halt)
       })
 
-const fewest_new : Int = 16
-
-proc hold_turn
-      (item : Item) (count : Int) (source : Source) (holding : Holding)
-    : HostIO ReadOnly (Turn Holding HeldParts)
-    visits [FS, Console] =
+fn held_to (holding : Holding) : Int =
   match holding {
-    MkHolding pieces new limit offset ↦
-      host_bind
-        ReadOnly
-        InputChunk
-        (Turn Holding HeldParts)
-        (source offset)
-        (λobserved.
-          host_pure
-            ReadOnly
-            (Turn Holding HeldParts)
-            (match observed {
-              InputEnd ↦
-                Done
-                  Holding
-                  HeldParts
-                  (MkHeldParts
-                    (turned Bytes (needed item pieces (AtTheEnd count)) (Nil Bytes))
-                    offset);
-              InputFailed e ↦ Done Holding HeldParts (HoldFailed (resource_reason e));
-              InputOctets chunk ↦
-                Again
-                  Holding
-                  HeldParts
-                  (held_with
-                    item
-                    count
-                    (Cons Bytes chunk pieces)
-                    (add_int new 1)
-                    limit
-                    (add_int offset (bytes_length chunk)))
-            }))
+    MkHolding _ _ _ _ offset ↦ offset
   }
 
-fn held_with
-      (item : Item) (count : Int) (pieces : List Bytes) (new : Int) (limit : Int) (offset : Int)
+const fewest_new : Int = 4
+
+const most_uncounted : Int = 16
+
+fn hold_piece
+      (item : Item) (holding : Holding) (piece : Bytes)
+    : HostIO ReadOnly (Turn Holding Halt) =
+  match holding {
+    MkHolding held counts new limit offset ↦
+      let
+        drops : Bool = leq_int limit (add_int new 1);
+        end : Int = add_int offset (bytes_length piece)
+      in
+        host_pure
+          ReadOnly
+          (Turn Holding Halt)
+          (Again
+            Holding
+            Halt
+            (holding_on
+              drops
+              counts
+              (hold_one item (bool_or counts drops) drops piece held)
+              (add_int new 1)
+              limit
+              end))
+  }
+
+fn holding_on
+      (dropped : Bool) (counts : Bool) (held : Held) (new : Int) (limit : Int) (end : Int)
     : Holding =
-  match leq_int limit new {
-    False ↦ MkHolding pieces new limit offset;
-    True ↦ trimmed_to (needed item pieces (AtTheEnd count)) offset
+  match dropped {
+    False ↦ MkHolding held counts new limit end;
+    True ↦ holding_after held (how_many 0 (held_texts held)) end
   }
 
-fn trimmed_to (pieces : List Bytes) (offset : Int) : Holding =
-  MkHolding pieces 0 (at_least_new (how_many 0 pieces)) offset
-
-fn at_least_new (number : Int) : Int =
-  match leq_int number fewest_new {
-    True ↦ fewest_new;
-    False ↦ number
+-- If one piece has all that is wanted, the pieces that come next are likely to go uncounted.
+fn holding_after (held : Held) (pieces : Int) (end : Int) : Holding =
+  match leq_int pieces 1 {
+    True ↦ MkHolding held False 0 most_uncounted end;
+    False ↦ MkHolding held True 0 (next_limit pieces) end
   }
+
+-- So many pieces may come before older ones are dropped again.
+fn next_limit (pieces : Int) : Int =
+  let part : Int =
+    div_int pieces 64
+  in
+    match leq_int part fewest_new {
+      True ↦ fewest_new;
+      False ↦ part
+    }
 
 fn how_many (counted : Int) (pieces : List Bytes) : Int =
   match pieces {
@@ -3586,7 +4248,7 @@ proc look_back
     ReadOnly
     (Turn Looking Found)
     Found
-    (repeat_growing Looking Found (look_turn item source) (MkLooking (AtTheEnd count) size))
+    (repeat_long Looking Found (look_turn item source) (MkLooking (AtTheEnd count) size))
     (λturn.
       host_pure
         ReadOnly
@@ -3963,7 +4625,7 @@ proc follow_names
     ReadOnly
     (Turn Round ExitCode)
     ExitCode
-    (repeat_growing
+    (repeat_long
       Round
       ExitCode
       (from_outside
@@ -4642,7 +5304,7 @@ proc look_on
     ReadOnly
     (Turn Round Answer)
     Answer
-    (repeat_growing Round Answer (look_step follower has_room) round)
+    (repeat_long Round Answer (look_step follower has_room) round)
     (λturn.
       match turn {
         Done answer ↦ host_pure ReadOnly Answer answer;
@@ -5427,10 +6089,10 @@ options that follow. All have test rows, but for the last two and where it says 
 - **Standard input is read from where it stands to its end,** also when it is a
   file. GNU looks for the last lines from the end of that file. Both write the
   same and leave the file at its end.
-- **Sizes out of reach.** After `2^54` reads the tool prints `File too large`
+- **Sizes out of reach.** After almost `2^55` reads the tool prints `File too large`
   and exits 1. No file is that long, since a full read has 4096 octets and a
   file has fewer than 2^63. A pipe can give one octet at a time, and then a read
-  takes about 5 ms, so the end is about three million years away. A tool that
+  takes about 5 ms, so the end is more than five million years away. A tool that
   follows ends in the same way after as many steps, with one for each name and
   one more in every look. That is why this one has no row.
 
@@ -5450,14 +6112,17 @@ program. Every output equalled GNU's.
 | `-c 100000` | file, 256 KiB | 17 s | 89 MiB |
 | `-n +2` | file, 64 KiB | 16 s | 90 MiB |
 | `-n +2` | file, 256 KiB | 20 s | 89 MiB |
-| `-n 10` | pipe, 1 MiB | 26 s | 89 MiB |
-| `-n 99999999999` | pipe, 256 KiB | 134 s | 91 MiB |
-| `-c 100000` | pipe, 256 KiB | 79 s | 90 MiB |
+| `-n 10` | pipe, 1 MiB | 13 s | 103 MiB |
+| `-n 99999999999` | pipe, 256 KiB | 53 s | 103 MiB |
+| `-c 100000` | pipe, 256 KiB | 48 s | 103 MiB |
+
+The three runs from a pipe are newer than the others, and took the modules of the
+catalog from a folder of checked ones.
 
 A block that is scanned costs about 0.8 s, which is the interpreter's cost for a
 list cell and a few calls for each octet. `-n N` of a file scans the blocks that
-hold the last N lines, and `-c N` of a file scans none. From a pipe, the blocks
-that are held are scanned again each time they have doubled, and once at the
+hold the last N lines, and `-c N` of a file scans none. From a pipe,
+each piece is scanned once for its count, and those that are held once more at the
 end.
 
 While the tool follows, a look takes this much processor time, with the same
@@ -5469,8 +6134,7 @@ debug build:
 | 4 | 84 ms |
 | 16 | 380 ms |
 
-The memory does not grow with the looks, but for a few levels of the loop, at
-most 54.
+The memory does not grow with the looks, but for a few levels of the loop.
 
 ## Authoring findings
 
@@ -5483,10 +6147,10 @@ most 54.
   `Int` and none for `add_int` or `sub_int`. So the laws here compare how often
   a count was lowered and never the counts, and that `-c N` of a file starts at
   its size less N is not proved.
-- **`repeat_growing` is written here.** `repeat_turns` puts all its 54 levels
-  around every step. One look at one file took 51 ms with it and takes 24 ms
-  with this loop, 16 files took 857 ms and take 380 ms, and copying 4 MiB took
-  91 s and takes 86 s. A copy of 64 KiB takes the same with both.
+- **A sum that a law needs is a `BinNat`.** How many items end in a held piece is
+  counted as a binary number of `Data.Numeric.Binary`, whose addition and comparison are
+  proved. It takes at most 13 digits for a piece, where a `Nat` would take up to 4096
+  nodes.
 - **A file can be held only inside a function.** `withResource` closes files in
   the reverse order, so a file that is replaced cannot make room for its
   successor while others stay open. That is why the tool opens files inside
@@ -5505,9 +6169,9 @@ most 54.
   missing FILE, a directory and an N that is no number. With `-f` it writes what is
   added to a file. The rows of this tool's test run it under `ken run` only.
 - **The native program keeps a limited end of standard input.** What it keeps must
-  fit the resource profile that `ken native-build` was given. With 65,536 nodes in
-  each region that is about 16,000 octets: of `seq 5000` it writes the last 3,000
-  lines and not the last 4,000. Then it prints `ken native trap: capacity exhausted:
-  invocation nodes: limit 65536, requested 65537`, writes none of the lines and ends
-  by SIGABRT. It reads a FILE from its place, and wrote 2 MiB of one. The interpreter
-  has no such limit.
+  fit the resource profile that `ken native-build` was given. With 1 MiB of octets in
+  the persistent region it keeps about 1,030,000 octets: of `seq 200000` it writes the
+  last 155,000 lines and not the last 156,000. Then it prints `ken native trap:
+  capacity exhausted` with the resource and its limit, writes none of the lines and
+  ends by SIGABRT. It reads a FILE from its place, and the interpreter has no such
+  limit.

@@ -66,7 +66,7 @@ import Capability.System.Resource
     withBuffer,
     withResource)
 
-import Core.Classes.LawfulClasses (bool_and, leq_nat)
+import Core.Classes.LawfulClasses (bool_and, bool_or, leq_nat)
 
 import Core.Logic.Conjunction (And)
 
@@ -171,7 +171,7 @@ A `World` has ten parts, in this order:
 | standard input | `standard_input` |
 | standard output | `standard_output` |
 | standard error | `standard_error` |
-| whether an operation was visited that the model does not describe | `other_visited` |
+| whether something was visited that the model does not describe | `other_visited` |
 
 **Chances** are what a theorem about short reads and short writes ranges over. Each
 transfer uses up the next one: `Moves n` lets it take `n + 1` octets, or as many as
@@ -288,7 +288,8 @@ pub fn standard_error (world : World) : ModelOutput =
     MkWorld _ _ _ _ _ _ _ _ err _ ↦ err
   }
 
--- Whether an operation was visited that the model does not describe.
+-- Whether an operation was visited that the model does not describe, or a file was opened in a
+-- mode that can create or empty it.
 
 pub fn other_visited (world : World) : Bool =
   match world {
@@ -390,7 +391,7 @@ pub fn with_error (world : World) (err : ModelOutput) : World =
     err
     (other_visited world)
 
-fn with_other (world : World) : World =
+pub fn with_other (world : World) : World =
   MkWorld
     (names_of world)
     (open_files world)
@@ -402,6 +403,29 @@ fn with_other (world : World) : World =
     (standard_output world)
     (standard_error world)
     True
+
+-- Whether an opening in this mode can create or empty a file, before anything is written.
+-- `ResourceWriteExisting` does neither. What is written later is an operation of its own.
+
+pub fn opening_changes (mode : ResourceOpenMode) : Bool =
+  match mode {
+    ResourceOpenMode.ResourceRead ↦ False;
+    ResourceOpenMode.ResourceMetadata ↦ False;
+    ResourceOpenMode.ResourceWriteExisting ↦ False;
+    ResourceOpenMode.ResourceWriteCreate _ ↦ True
+  }
+
+-- The world in which an opening in this mode takes place. The files of the model do not change,
+-- so the world records that they may have changed on the host.
+
+pub fn opened_in (mode : ResourceOpenMode) (world : World) : World =
+  with_change (opening_changes mode) world
+
+fn with_change (changed : Bool) (world : World) : World =
+  match changed {
+    True ↦ with_other world;
+    False ↦ world
+  }
 
 pub fn first_chance (e : Type) (chances : List (Option e)) : Option e =
   match chances {
@@ -458,7 +482,7 @@ pub fn says (world : World) (q : HostRequest) : HostReply q =
 
 pub fn after (world : World) (q : HostRequest) : World =
   match q {
-    AskOpen cap path mode ↦ after_opening world (found_at world cap path mode);
+    AskOpen cap path mode ↦ after_opening (opened_in mode world) (found_at world cap path mode);
     AskBuffer capacity ↦
       after_allocating
         (buffer_spent world)
@@ -1285,6 +1309,57 @@ pub theorem run_then
       action
       next)
     ends
+
+-- The same for a claim: what holds after the first action is the premise of the second.
+
+pub theorem then_holds
+      (a : Auth)
+      (w : Type)
+      (x : Type)
+      (r : Type)
+      (h : ModelHost a w)
+      (world : w)
+      (action : HostIO a x)
+      (next : x → HostIO a r)
+      (between : Prod x w → Prop)
+      (holds : Prod r w → Prop)
+      (first : between (run_on a w x h world action))
+      (rest : (value : x)
+        → (at : w)
+        → between
+        (MkProd x w value at)
+        → holds
+        (run_on a w r h at (next value)))
+    : holds (run_on a w r h world (host_bind a x r action next)) =
+  J
+    (λended _. holds ended)
+    (next_holds a w x r h next between holds rest (run_on a w x h world action) first)
+    (sym
+      (Prod r w)
+      (run_on a w r h world (host_bind a x r action next))
+      (run_next a w x r h next (run_on a w x h world action))
+      (run_then a w x r h world action next (run_on a w x h world action) Refl))
+
+theorem next_holds
+      (a : Auth)
+      (w : Type)
+      (x : Type)
+      (r : Type)
+      (h : ModelHost a w)
+      (next : x → HostIO a r)
+      (between : Prod x w → Prop)
+      (holds : Prod r w → Prop)
+      (rest : (value : x)
+        → (at : w)
+        → between
+        (MkProd x w value at)
+        → holds
+        (run_on a w r h at (next value)))
+      (ended : Prod x w)
+    : between ended → holds (run_next a w x r h next ended) =
+  match ended {
+    MkProd value at ↦ λfirst. rest value at first
+  }
 
 -- A result that is only converted.
 
@@ -2754,22 +2829,54 @@ pub theorem open_asked
     : Equal
         (Prod (Result FileError Nat) World)
         (asked World after says world (AskOpen cap path mode))
-        (after_open world (found_at world cap path mode)) =
-  open_answered world (found_at world cap path mode)
+        (after_open (opened_in mode world) (found_at world cap path mode)) =
+  open_answered world (opening_changes mode) (found_at world cap path mode)
 
 theorem open_answered
-      (world : World) (found : Result FileError ModelFile)
+      (world : World) (changes : Bool) (found : Result FileError ModelFile)
     : Equal
         (Prod (Result FileError Nat) World)
         (MkProd
           (Result FileError Nat)
           World
           (opened (open_files world) found)
-          (after_opening world found))
-        (after_open world found) =
+          (after_opening (with_change changes world) found))
+        (after_open (with_change changes world) found) =
   match found {
     Err _ ↦ Refl;
-    Ok _ ↦ Refl
+    Ok _ ↦
+      match changes {
+        True ↦ Refl;
+        False ↦ Refl
+      }
+  }
+
+-- An opening that can create or empty a file shows in the world, whatever the host answers. Any
+-- other opening leaves `other_visited` as it was.
+
+pub theorem opening_shows
+      (world : World) (cap : Nat) (path : Bytes) (mode : ResourceOpenMode)
+    : Equal Bool
+        (other_visited (after world (AskOpen cap path mode)))
+        (bool_or (opening_changes mode) (other_visited world)) =
+  change_shows world (opening_changes mode) (found_at world cap path mode)
+
+theorem change_shows
+      (world : World) (changes : Bool) (found : Result FileError ModelFile)
+    : Equal Bool
+        (other_visited (after_opening (with_change changes world) found))
+        (bool_or changes (other_visited world)) =
+  match found {
+    Err _ ↦
+      match changes {
+        True ↦ Proved;
+        False ↦ Refl
+      };
+    Ok _ ↦
+      match changes {
+        True ↦ Proved;
+        False ↦ Refl
+      }
   }
 
 pub fn after_buffer
@@ -4324,8 +4431,17 @@ does. That Linux does is for the tests to show. In particular:
 - A file that was opened only for its metadata cannot be read: the host answers
   `RightNotHeld`. The model reads whatever `names_of` gives for that mode, so the
   world has to say so.
-- Other operations change nothing in the model except `other_visited`. A theorem
-  that uses the model shows that it stays as it was.
+- The host's console read takes at most 65,536 octets. In the model a read that no
+  chance shortens takes all that was asked for. So a theorem about a larger console
+  read has to allow a shorter answer.
+- No file of the model changes or comes into being. An opening with
+  `ResourceWriteCreate` can create or empty a file, so it sets `other_visited`,
+  with every `CreatePolicy` and whatever the host answers (`opening_shows`).
+  An opening with `ResourceRead`, `ResourceMetadata` or `ResourceWriteExisting`
+  changes no file and leaves `other_visited` as it was.
+- Other operations change nothing in the model except `other_visited`. That
+  includes each operation that writes to a file. A theorem that uses the model
+  shows that `other_visited` stays as it was.
 
 **Why chances and not a size.** A fixed size of each read would prove too little: a
 pipe gives what it has. A list ranges over every sequence of sizes and errors, and

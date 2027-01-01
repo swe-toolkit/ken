@@ -1,0 +1,3 @@
+crates/ken-cli/tests/rt_native_refused_form_has_a_way_back.rs	catalog/packages/	ken-cli::rt_native_refused_form_has_a_way_back
+crates/ken-cli/tests/rt_native_refused_form_has_a_way_back.rs	spec/40-runtime/42-evaluation.md	-
+crates/ken-cli/tests/support/native_library.rs	catalog/packages/	ken-cli::rt_native_refused_form_has_a_way_back

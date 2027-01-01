@@ -1,0 +1,31 @@
+import Data.Collections.List (list_concat)
+
+import Data.Collections.StepThrough
+  (MkStepped, Stepped, pass_pieces, pieces_do_not_show, with_written)
+
+-- A pass that keeps what it is given, and the law for it.
+fn keep (a : Type) (state : Unit) (xs : List a) : Stepped Unit a =
+  match xs {
+    Nil ↦ MkStepped Unit a state (Nil a);
+    Cons x rest ↦ keep_on a (keep_one a state x) rest
+  }
+
+fn keep_one (a : Type) (state : Unit) (x : a) : Stepped Unit a =
+  MkStepped Unit a state (Cons a x (Nil a))
+
+fn keep_on (a : Type) (stepped : Stepped Unit a) (rest : List a) : Stepped Unit a =
+  match stepped {
+    MkStepped state written ↦
+      match written {
+        Nil ↦ keep a state rest;
+        Cons _ _ ↦ with_written Unit a written (keep a state rest)
+      }
+  }
+
+theorem nothing_is_lost
+      (a : Type) (pieces : List (List a)) (state : Unit)
+    : Equal
+        (Stepped Unit a)
+        (pass_pieces Unit a a (keep a) state pieces)
+        (keep a state (list_concat a pieces)) =
+  pieces_do_not_show Unit a a (keep a) (keep_one a) (λ_. Refl) (λ_ _ _. Refl) pieces state

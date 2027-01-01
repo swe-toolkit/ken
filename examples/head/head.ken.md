@@ -56,8 +56,6 @@ import Capability.Process.Environment (environment_value)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-import Capability.System.Buffer (BufferHandle)
-
 import Capability.System.ErrorText
   (LostOutput,
     NoneLost,
@@ -68,38 +66,37 @@ import Capability.System.ErrorText
     resource_io_error,
     write_error_text)
 
-import Capability.System.IO
-  (Again,
-    Done,
-    InputChunk,
-    InputEnd,
-    InputFailed,
-    InputOctets,
-    Turn,
-    loop_doublings,
-    readNextUpTo,
-    readStdinUpTo,
-    repeat_turns)
+import Capability.System.IO (Again, Done, InputChunk, InputEnd, InputOctets, Turn)
 
-import Capability.System.Resource
-  (ResourceBracketResult,
-    ResourceNoValue,
-    ResourceReleased,
-    ResourceUnreleased,
-    resource_as_error,
-    resource_bracket_end,
-    withBuffer,
-    withResource)
+import Capability.System.Operand
+  (Fed,
+    FedToEnd,
+    FedToFailure,
+    FedUntil,
+    NamedFile,
+    NoFile,
+    OperandAnswer,
+    OperandRead,
+    OperandUnclosed,
+    OperandUnopened,
+    StandardInput,
+    feed,
+    operand_kind,
+    piece_length,
+    withOperand)
 
 import Core.Classes.LawfulClasses (bytes_deceq_eq)
 
-import Core.Logic.Transport (cong, sym, trans)
+import Core.Logic.Transport (cong)
 
 import Data.Binary.BytesJoin (bytes_join)
 
 import Data.Collections.Derived (filter, list_append, reverse)
 
-import Data.Collections.List (reverse_onto)
+import Data.Collections.List (list_concat, reverse_onto)
+
+import Data.Collections.StepThrough
+  (MkStepped, Stepped, pass_pieces, pieces_do_not_show, stepped_written)
 
 import Data.Sums.Combinators (is_some)
 
@@ -589,18 +586,18 @@ data Owed = Nothing | Everything | First Int | AllBut Int Queue (List UInt8)
 -- newest first.
 data Queue = MkQueue Int (List (List UInt8)) (List (List UInt8))
 
-data Passed = MkPassed (List UInt8) Owed
+const Passed : Type = Stepped Owed UInt8
 
 fn pass (item : Item) (owed : Owed) (text : List UInt8) : Passed =
   match text {
-    Nil ↦ MkPassed (Nil UInt8) owed;
+    Nil ↦ passed_to owed (Nil UInt8);
     Cons octet rest ↦ pass_on item (pass_octet item owed octet) rest
   }
 
 -- What follows the octets that are already passed.
 fn pass_on (item : Item) (passed : Passed) (rest : List UInt8) : Passed =
   match passed {
-    MkPassed written owed ↦
+    MkStepped owed written ↦
       match written {
         Nil ↦ pass item owed rest;
         Cons _ _ ↦ after written (pass item owed rest)
@@ -609,27 +606,30 @@ fn pass_on (item : Item) (passed : Passed) (rest : List UInt8) : Passed =
 
 fn after (written : List UInt8) (passed : Passed) : Passed =
   match passed {
-    MkPassed more owed ↦ MkPassed (list_append UInt8 written more) owed
+    MkStepped owed more ↦ passed_to owed (list_append UInt8 written more)
   }
+
+fn passed_to (owed : Owed) (written : List UInt8) : Passed = MkStepped Owed UInt8 owed written
 
 fn pass_octet (item : Item) (owed : Owed) (octet : UInt8) : Passed =
   match owed {
-    Nothing ↦ MkPassed (Nil UInt8) Nothing;
-    Everything ↦ MkPassed (Cons UInt8 octet (Nil UInt8)) Everything;
+    Nothing ↦ passed_to Nothing (Nil UInt8);
+    Everything ↦ passed_to Everything (Cons UInt8 octet (Nil UInt8));
     First count ↦
-      MkPassed
-        (Cons UInt8 octet (Nil UInt8))
+      passed_to
         (match ends_item item octet {
           True ↦ first_items (sub_int count 1);
           False ↦ owed
-        });
+        })
+        (Cons UInt8 octet (Nil UInt8));
     AllBut count queue current ↦
       match current {
-        Cons _ _ ↦ MkPassed (Nil UInt8) (hold (ends_item item octet) octet count queue current);
+        Cons _ _ ↦
+          passed_to (hold (ends_item item octet) octet count queue current) (Nil UInt8);
         Nil ↦
           match without_oldest count queue {
             MkFreed oldest others ↦
-              MkPassed oldest (hold (ends_item item octet) octet count others (Nil UInt8))
+              passed_to (hold (ends_item item octet) octet count others (Nil UInt8)) oldest
           }
       }
   }
@@ -706,188 +706,44 @@ fn without_oldest (count : Int) (queue : Queue) : Freed =
 
 ## Where the reads split does not show
 
-`reads_do_not_show` is about any number of reads. Writing chunk by chunk, with
-what is owed handed from one to the next, gives the octets that one pass over the
-whole input gives. So two ways to split the same input write the same. It holds
-for whatever is owed, so for each of the four forms: `first_items` and
+`reads_do_not_show` is about any number of reads. Writing piece by piece, with
+what is owed handed from one to the next, gives the octets that one pass over
+the whole input gives. So two ways to split the same input write the same. It
+holds for whatever is owed, so for each of the four forms: `first_items` and
 `all_but_items` of any N, for lines and for octets.
 
-The proof follows `pass` one octet at a time. It needs nothing about the numbers,
-because both sides compare and lower the same ones.
+The proof is one use of `pieces_do_not_show` from
+`Data.Collections.StepThrough`. It asks that `pass` leaves the owed part as it
+is at the end of a text, and that it goes on behind each octet as `pass_onward`
+says. Both hold by computation.
 
 ```ken
-fn written (passed : Passed) : List UInt8 =
-  match passed {
-    MkPassed octets _ ↦ octets
-  }
-
-fn left (passed : Passed) : Owed =
-  match passed {
-    MkPassed _ owed ↦ owed
-  }
-
--- What the chunks give in turn.
+-- What the pieces give in turn.
 fn written_by_chunks (item : Item) (owed : Owed) (chunks : List (List UInt8)) : List UInt8 =
-  match chunks {
-    Nil ↦ Nil UInt8;
-    Cons chunk later ↦
-      list_append
-        UInt8
-        (written (pass item owed chunk))
-        (written_by_chunks item (left (pass item owed chunk)) later)
-  }
-
-fn all_of (chunks : List (List UInt8)) : List UInt8 =
-  match chunks {
-    Nil ↦ Nil UInt8;
-    Cons chunk later ↦ list_append UInt8 chunk (all_of later)
-  }
+  stepped_written Owed UInt8 (pass_pieces Owed UInt8 UInt8 (pass item) owed chunks)
 
 theorem reads_do_not_show
-      (item : Item) (chunks : List (List UInt8))
-    : (owed : Owed)
-      → Equal
+      (item : Item) (chunks : List (List UInt8)) (owed : Owed)
+    : Equal
         (List UInt8)
         (written_by_chunks item owed chunks)
-        (written (pass item owed (all_of chunks))) =
-  match chunks {
-    Nil ↦ λowed. Proved;
-    Cons chunk later ↦
-      λowed.
-        trans
-          (List UInt8)
-          (list_append
-            UInt8
-            (written (pass item owed chunk))
-            (written_by_chunks item (left (pass item owed chunk)) later))
-          (list_append
-            UInt8
-            (written (pass item owed chunk))
-            (written (pass item (left (pass item owed chunk)) (all_of later))))
-          (written (pass item owed (list_append UInt8 chunk (all_of later))))
-          (cong
-            (List UInt8)
-            (List UInt8)
-            (written_by_chunks item (left (pass item owed chunk)) later)
-            (written (pass item (left (pass item owed chunk)) (all_of later)))
-            (list_append UInt8 (written (pass item owed chunk)))
-            (reads_do_not_show item later (left (pass item owed chunk))))
-          (two_passes item chunk (all_of later) owed)
-  }
-
-theorem two_passes
-      (item : Item) (a : List UInt8) (b : List UInt8)
-    : (owed : Owed)
-      → Equal
-        (List UInt8)
-        (list_append
-          UInt8
-          (written (pass item owed a))
-          (written (pass item (left (pass item owed a)) b)))
-        (written (pass item owed (list_append UInt8 a b))) =
-  match a {
-    Nil ↦ λowed. Refl;
-    Cons octet rest ↦
-      λowed. after_octet item rest b (two_passes item rest b) (pass_octet item owed octet)
-  }
-
-theorem after_octet
-      (item : Item)
-      (rest : List UInt8)
-      (b : List UInt8)
-      (later : (owed : Owed)
-        → Equal
-        (List UInt8)
-        (list_append
-          UInt8
-          (written (pass item owed rest))
-          (written (pass item (left (pass item owed rest)) b)))
-        (written (pass item owed (list_append UInt8 rest b))))
-      (passed : Passed)
-    : Equal
-        (List UInt8)
-        (list_append
-          UInt8
-          (written (pass_on item passed rest))
-          (written (pass item (left (pass_on item passed rest)) b)))
-        (written (pass_on item passed (list_append UInt8 rest b))) =
-  match passed {
-    MkPassed octets owed ↦
-      match octets {
-        Nil ↦ later owed;
-        Cons first others ↦
-          after_octets
-            item
-            b
-            (Cons UInt8 first others)
-            (pass item owed rest)
-            (pass item owed (list_append UInt8 rest b))
-            (later owed)
-      }
-  }
-
-theorem after_octets
-      (item : Item) (b : List UInt8) (octets : List UInt8) (one : Passed) (both : Passed)
-    : Equal
-        (List UInt8)
-        (list_append UInt8 (written one) (written (pass item (left one) b)))
-        (written both)
-      → Equal
-        (List UInt8)
-        (list_append
-          UInt8
-          (written (after octets one))
-          (written (pass item (left (after octets one)) b)))
-        (written (after octets both)) =
-  match one {
-    MkPassed more owed ↦
-      match both {
-        MkPassed all _ ↦
-          λsame.
-            trans
-              (List UInt8)
-              (list_append UInt8 (list_append UInt8 octets more) (written (pass item owed b)))
-              (list_append UInt8 octets (list_append UInt8 more (written (pass item owed b))))
-              (list_append UInt8 octets all)
-              ((proof assoc for list_append) UInt8 octets more (written (pass item owed b)))
-              (cong
-                (List UInt8)
-                (List UInt8)
-                (list_append UInt8 more (written (pass item owed b)))
-                all
-                (list_append UInt8 octets)
-                same)
-      }
-  }
-```
-
-Two more facts let the tool do less. Once nothing is owed, no input brings
-anything, so the reading can stop. And if everything is owed, `pass` returns its
-text, so a chunk is written as it was read.
-
-```ken
-theorem nothing_more
-      (item : Item) (text : List UInt8)
-    : Equal Passed (pass item Nothing text) (MkPassed (Nil UInt8) Nothing) =
-  match text {
-    Nil ↦ Refl;
-    Cons _ rest ↦ nothing_more item rest
-  }
-
-theorem everything_passes
-      (item : Item) (text : List UInt8)
-    : Equal Passed (pass item Everything text) (MkPassed text Everything) =
-  match text {
-    Nil ↦ Refl;
-    Cons octet rest ↦
-      cong
-        Passed
-        Passed
-        (pass item Everything rest)
-        (MkPassed rest Everything)
-        (after (Cons UInt8 octet (Nil UInt8)))
-        (everything_passes item rest)
-  }
+        (stepped_written Owed UInt8 (pass item owed (list_concat UInt8 chunks))) =
+  cong
+    Passed
+    (List UInt8)
+    (pass_pieces Owed UInt8 UInt8 (pass item) owed chunks)
+    (pass item owed (list_concat UInt8 chunks))
+    (stepped_written Owed UInt8)
+    (pieces_do_not_show
+      Owed
+      UInt8
+      UInt8
+      (pass item)
+      (pass_octet item)
+      (λ_. Refl)
+      (λ_ _ _. Refl)
+      chunks
+      owed)
 
 -- What to write of a chunk, and what is owed after it.
 data Selected = MkSelected Bytes Owed
@@ -902,7 +758,7 @@ fn select (item : Item) (owed : Owed) (chunk : Bytes) : Selected =
 
 fn selected (passed : Passed) : Selected =
   match passed {
-    MkPassed octets owed ↦ MkSelected (list_to_bytes octets) owed
+    MkStepped owed octets ↦ MkSelected (list_to_bytes octets) owed
   }
 ```
 
@@ -936,7 +792,7 @@ proc head_settled
           Cons _ _ ↦ reverse Bytes operands
         })
       in
-        head_buffered
+        head_each
           cap
           (MkPlan
             (match counted {
@@ -952,6 +808,7 @@ proc head_settled
               Always ↦ True;
               IfSeveral ↦ is_several names
             }))
+          (MkProgress False True nothing_written b"")
           names
   }
 
@@ -965,42 +822,8 @@ fn is_several (names : List Bytes) : Bool =
       }
   }
 
--- One buffer serves every file.
-proc head_buffered
-      (cap : Cap ReadOnly) (plan : Plan) (names : List Bytes)
-    : HostIO ReadOnly ExitCode
-    visits [FS, Console] =
-  host_bind
-    ReadOnly
-    (Result ResourceError (ResourceBracketResult ExitCode ExitCode))
-    ExitCode
-    (withBuffer
-      ReadOnly
-      ExitCode
-      ExitCode
-      chunk_capacity
-      (λbuffer.
-        resource_as_error
-          ReadOnly
-          ExitCode
-          (head_each cap plan buffer (MkProgress False True nothing_written b"") names)))
-    (λdone.
-      match done {
-        Err e ↦ complain (resource_reason e);
-        Ok bracket ↦
-          match resource_bracket_end ExitCode bracket {
-            ResourceReleased code ↦ host_pure ReadOnly ExitCode code;
-            ResourceUnreleased _ e ↦ complain (resource_reason e);
-            ResourceNoValue e ↦ complain (resource_reason e)
-          }
-      })
-
 proc head_each
-      (cap : Cap ReadOnly)
-      (plan : Plan)
-      (buffer : BufferHandle)
-      (progress : Progress)
-      (names : List Bytes)
+      (cap : Cap ReadOnly) (plan : Plan) (progress : Progress) (names : List Bytes)
     : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match names {
@@ -1013,139 +836,125 @@ proc head_each
         ReadOnly
         Went
         ExitCode
-        (head_operand cap plan buffer progress name)
+        (head_operand cap plan progress name)
         (λwent.
           match went {
             Halted halt ↦ give_up halt;
-            GoneOn next ↦ head_each cap plan buffer next rest
+            GoneOn next ↦ head_each cap plan next rest
           })
   }
 
 data Went = GoneOn Progress | Halted Halt
 
 proc head_operand
-      (cap : Cap ReadOnly)
-      (plan : Plan)
-      (buffer : BufferHandle)
-      (progress : Progress)
-      (name : Bytes)
+      (cap : Cap ReadOnly) (plan : Plan) (progress : Progress) (name : Bytes)
     : HostIO ReadOnly Went
     visits [FS, Console] =
-  match name {
-    b"-" ↦
-      match progress {
-        MkProgress headed fine output unused ↦
-          head_source
-            plan
-            (λmost. readStdinUpTo ReadOnly most)
-            b"standard input"
-            unused
-            (MkProgress headed fine output b"")
-      };
-    b"" ↦ failed (cannot_open name IOError.NotFound) progress;
-    _ ↦
-      host_bind
-        ReadOnly
-        (Result FileError (ResourceBracketResult Went Went))
-        Went
-        (withResource
-          ReadOnly
-          Went
-          Went
-          cap
-          name
-          ResourceOpenMode.ResourceRead
-          (λfile.
-            resource_as_error
-              ReadOnly
-              Went
-              (head_file plan name progress (λmost. readNextUpTo ReadOnly file buffer most))))
-        (λdone.
-          match done {
-            Err (MkFileError _ _ cause) ↦ failed (cannot_open name cause) progress;
-            Ok bracket ↦
-              match resource_bracket_end Went bracket {
-                ResourceReleased went ↦ host_pure ReadOnly Went went;
-                ResourceUnreleased went e ↦ not_closed name e went;
-                ResourceNoValue e ↦ not_closed name e (GoneOn progress)
-              }
-          })
-  }
-
--- A file's part of standard input that was not used is kept as it was.
-proc head_file
-      (plan : Plan) (name : Bytes) (progress : Progress) (source : Source)
-    : HostIO ReadOnly Went
-    visits [FS, Console] =
-  match progress {
-    MkProgress headed fine output unused ↦
-      host_bind
-        ReadOnly
-        Went
-        Went
-        (head_source plan source name b"" progress)
-        (λwent.
-          host_pure
+  host_bind
+    ReadOnly
+    (OperandAnswer (Fed Copying Halt))
+    Went
+    (withOperand ReadOnly (Fed Copying Halt) cap name (head_source plan name progress))
+    (λanswer.
+      match answer {
+        OperandUnopened why ↦ failed (cannot_open name why) progress;
+        OperandRead fed ↦ head_ended plan name progress fed;
+        OperandUnclosed fed why ↦
+          host_bind
             ReadOnly
             Went
-            (match went {
-              Halted halt ↦ Halted halt;
-              GoneOn (MkProgress headed1 fine1 output1 _) ↦
-                GoneOn (MkProgress headed1 fine1 output1 unused)
-            }))
-  }
+            Went
+            (head_ended plan name progress fed)
+            (λwent.
+              match went {
+                Halted halt ↦ host_pure ReadOnly Went (Halted halt);
+                GoneOn next ↦ failed (cannot_read name why) next
+              })
+      })
 
--- Failing to close a file is reported as failing to read it.
-proc not_closed
-      (name : Bytes) (e : ResourceError) (went : Went)
-    : HostIO ReadOnly Went
-    visits [Console] =
-  match went {
-    Halted halt ↦ host_pure ReadOnly Went (Halted halt);
-    GoneOn progress ↦ failed (cannot_read name (resource_reason e)) progress
-  }
-
--- Writes the header and then what is owed of one source. `held` was read before
--- and comes first.
+-- Writes the header and then what is owed of one source.
 proc head_source
-      (plan : Plan) (source : Source) (name : Bytes) (held : Bytes) (progress : Progress)
-    : HostIO ReadOnly Went
+      (plan : Plan) (name : Bytes) (progress : Progress) (source : Source)
+    : HostIO ReadOnly (Fed Copying Halt)
     visits [FS, Console] =
   match plan {
     MkPlan item owed headers ↦
       match progress {
-        MkProgress headed fine output _ ↦
+        MkProgress headed _ output unused ↦
           host_bind
             ReadOnly
             (Result Halt Output)
-            Went
+            (Fed Copying Halt)
             (match headers {
               False ↦ host_pure ReadOnly (Result Halt Output) (Ok Halt Output output);
-              True ↦ put (header headed name) output
+              True ↦ put (header headed (shown_name name)) output
             })
             (λput_header.
               match put_header {
-                Err halt ↦ host_pure ReadOnly Went (Halted halt);
+                Err halt ↦ host_pure ReadOnly (Fed Copying Halt) (FedUntil Copying Halt halt);
                 Ok ready ↦
-                  host_bind
+                  feed
                     ReadOnly
-                    Copied
-                    Went
-                    (copy item source (MkCopying owed held ready))
-                    (λcopied.
-                      match copied {
-                        CopyHalted halt ↦ host_pure ReadOnly Went (Halted halt);
-                        MkCopied last unused problem ↦
-                          let next : Progress =
-                            MkProgress (either headed headers) fine last unused
-                          in
-                            match problem {
-                              None ↦ host_pure ReadOnly Went (GoneOn next);
-                              Some why ↦ failed (cannot_read name why) next
-                            }
+                    Copying
+                    Halt
+                    (next_piece item source)
+                    (head_piece item)
+                    (MkCopying
+                      owed
+                      (match is_standard_input name {
+                        True ↦ unused;
+                        False ↦ b""
                       })
+                      ready)
               })
       }
+  }
+
+proc head_ended
+      (plan : Plan) (name : Bytes) (progress : Progress) (fed : Fed Copying Halt)
+    : HostIO ReadOnly Went
+    visits [Console] =
+  match fed {
+    FedUntil halt ↦ host_pure ReadOnly Went (Halted halt);
+    FedToEnd reached ↦
+      host_pure ReadOnly Went (GoneOn (after_source plan name progress reached));
+    FedToFailure reached why ↦
+      failed (cannot_read (shown_name name) why) (after_source plan name progress reached)
+  }
+
+-- A file leaves the unused part of standard input as it was.
+fn after_source
+      (plan : Plan) (name : Bytes) (progress : Progress) (reached : Copying)
+    : Progress =
+  match plan {
+    MkPlan _ _ headers ↦
+      match progress {
+        MkProgress headed fine _ unused ↦
+          match reached {
+            MkCopying _ rest output ↦
+              MkProgress
+                (either headed headers)
+                fine
+                output
+                (match is_standard_input name {
+                  True ↦ rest;
+                  False ↦ unused
+                })
+          }
+      }
+  }
+
+fn is_standard_input (name : Bytes) : Bool =
+  match operand_kind name {
+    StandardInput ↦ True;
+    NoFile ↦ False;
+    NamedFile ↦ False
+  }
+
+fn shown_name (name : Bytes) : Bytes =
+  match is_standard_input name {
+    True ↦ b"standard input";
+    False ↦ name
   }
 
 fn header (headed : Bool) (name : Bytes) : Bytes =
@@ -1171,32 +980,33 @@ proc failed (problem : Bytes) (progress : Progress) : HostIO ReadOnly Went visit
             (GoneOn (MkProgress headed False (with_message output) unused)))
   }
 
-fn cannot_open (name : Bytes) (cause : IOError) : Bytes =
+fn cannot_open (name : Bytes) (why : ResourceError) : Bytes =
   bytes_concat
     (around b"cannot open " (shell_escape_always_bytes name) b" for reading: ")
-    (io_error_text cause)
+    (resource_reason why)
 
-fn cannot_read (name : Bytes) (why : Bytes) : Bytes =
-  bytes_concat (around b"error reading " (shell_escape_always_bytes name) b": ") why
+fn cannot_read (name : Bytes) (why : ResourceError) : Bytes =
+  bytes_concat
+    (around b"error reading " (shell_escape_always_bytes name) b": ")
+    (resource_reason why)
 ```
 
 ## Reading
 
-A chunk is at most 4096 octets. What `select` gives of it is written before the
+A piece is at most 4096 octets. What `select` gives of it is written before the
 next is read, and no read follows the last octet that is owed. So `head -n 1` of
 an input that never ends does end. With `-c N` no more is asked for
 than is still owed, so that the next reader of a pipe goes on just after it.
 
-If the last octet that is owed is not the last of its chunk, the rest of the chunk
+If the last octet that is owed is not the last of its piece, the rest of the piece
 is kept, and a second `-` starts with it, as GNU does for a regular file.
 
-`copy` is `repeat_turns` from `Capability.System.IO`, with its bound of 2^54 reads.
-A `withResource` or `withBuffer` whose release fails keeps the body's error but not
-its value, so every body here returns its result with `resource_as_error`.
+`withOperand` of `Capability.System.Operand` opens the operand and closes it,
+and `feed` is the loop. `next_piece` says what to read next: nothing if nothing
+is owed, then the octets that were kept, and else no more than is wanted.
+`head_piece` is all that is done with a piece.
 
 ```ken
-const chunk_capacity : Int = 4096
-
 -- Reads the next chunk, of so many octets at most.
 const Source : Type = Int → HostIO ReadOnly InputChunk
 
@@ -1204,104 +1014,73 @@ const Source : Type = Int → HostIO ReadOnly InputChunk
 -- output.
 data Copying = MkCopying Owed Bytes Output
 
--- The record of standard output, the octets that were read and not used, and why
--- a read failed. Or standard output ended the run.
-data Copied = MkCopied Output Bytes (Option Bytes) | CopyHalted Halt
-
-proc copy
+-- Nothing is read if nothing is owed.
+proc next_piece
       (item : Item) (source : Source) (copying : Copying)
-    : HostIO ReadOnly Copied
-    visits [FS, Console] =
-  host_bind
-    ReadOnly
-    (Turn Copying Copied)
-    Copied
-    (repeat_turns ReadOnly Copying Copied (copy_turn item source) loop_doublings copying)
-    (λturn.
-      host_pure
-        ReadOnly
-        Copied
-        (match turn {
-          Done copied ↦ copied;
-          Again reached ↦ too_long reached
-        }))
-
-proc copy_turn
-      (item : Item) (source : Source) (copying : Copying)
-    : HostIO ReadOnly (Turn Copying Copied)
+    : HostIO ReadOnly InputChunk
     visits [FS, Console] =
   match copying {
-    MkCopying owed held output ↦
-      match owed {
-        Nothing ↦ copied (MkCopied output held (None Bytes));
-        Everything ↦ copy_chunk item source copying;
-        First _ ↦ copy_chunk item source copying;
-        AllBut _ _ _ ↦ copy_chunk item source copying
+    MkCopying owed held _ ↦
+      match is_owed owed {
+        False ↦ host_pure ReadOnly InputChunk InputEnd;
+        True ↦
+          match held {
+            b"" ↦ source (most_wanted item owed);
+            _ ↦ host_pure ReadOnly InputChunk (InputOctets held)
+          }
       }
   }
 
-fn copied (value : Copied) : HostIO ReadOnly (Turn Copying Copied) =
-  host_pure ReadOnly (Turn Copying Copied) (Done Copying Copied value)
+fn is_owed (owed : Owed) : Bool =
+  match owed {
+    Nothing ↦ False;
+    Everything ↦ True;
+    First _ ↦ True;
+    AllBut _ _ _ ↦ True
+  }
 
-proc copy_chunk
-      (item : Item) (source : Source) (copying : Copying)
-    : HostIO ReadOnly (Turn Copying Copied)
-    visits [FS, Console] =
+proc head_piece
+      (item : Item) (copying : Copying) (piece : Bytes)
+    : HostIO ReadOnly (Turn Copying Halt)
+    visits [Console] =
   match copying {
-    MkCopying owed held output ↦
-      host_bind
-        ReadOnly
-        InputChunk
-        (Turn Copying Copied)
-        (match held {
-          b"" ↦ source (most_wanted item owed);
-          _ ↦ host_pure ReadOnly InputChunk (InputOctets held)
-        })
-        (λobserved.
-          match observed {
-            InputEnd ↦ copied (MkCopied output b"" (None Bytes));
-            InputFailed e ↦ copied (MkCopied output b"" (Some Bytes (resource_reason e)));
-            InputOctets chunk ↦
-              match select item owed chunk {
-                MkSelected text still ↦
-                  host_bind
-                    ReadOnly
-                    (Result Halt Output)
-                    (Turn Copying Copied)
-                    (put text output)
-                    (λsent.
-                      match sent {
-                        Err halt ↦ copied (CopyHalted halt);
-                        Ok last ↦
-                          host_pure
-                            ReadOnly
-                            (Turn Copying Copied)
-                            (Again
-                              Copying
-                              Copied
-                              (MkCopying
-                                still
-                                (unused_part still chunk (bytes_length text))
-                                last))
-                      })
-              }
-          })
+    MkCopying owed _ output ↦
+      match select item owed piece {
+        MkSelected text still ↦
+          host_bind
+            ReadOnly
+            (Result Halt Output)
+            (Turn Copying Halt)
+            (put text output)
+            (λsent.
+              host_pure
+                ReadOnly
+                (Turn Copying Halt)
+                (match sent {
+                  Err halt ↦ Done Copying Halt halt;
+                  Ok last ↦
+                    Again
+                      Copying
+                      Halt
+                      (MkCopying still (unused_part still piece (bytes_length text)) last)
+                }))
+      }
   }
 
 -- The octets to ask for. Only if so many octets are owed is it known how many are wanted.
 fn most_wanted (item : Item) (owed : Owed) : Int =
   match item {
-    Through _ ↦ chunk_capacity;
+    Through _ ↦ piece_length;
     EachOctet ↦
       match owed {
         First count ↦
-          match leq_int count chunk_capacity {
+          match leq_int count piece_length {
             True ↦ count;
-            False ↦ chunk_capacity
+            False ↦ piece_length
           };
-        Nothing ↦ chunk_capacity;
-        Everything ↦ chunk_capacity;
-        AllBut _ _ _ ↦ chunk_capacity
+        Nothing ↦ piece_length;
+        Everything ↦ piece_length;
+        AllBut _ _ _ ↦ piece_length
       }
   }
 
@@ -1316,11 +1095,6 @@ fn unused_part (still : Owed) (chunk : Bytes) (used : Int) : Bytes =
     Everything ↦ b"";
     First _ ↦ b"";
     AllBut _ _ _ ↦ b""
-  }
-
-fn too_long (reached : Copying) : Copied =
-  match reached {
-    MkCopying _ held output ↦ MkCopied output held (Some Bytes b"File too large")
   }
 ```
 
@@ -1498,10 +1272,10 @@ Measured against coreutils 9.7 with `LC_ALL=C`. All but the last have test rows:
 - **Closed standard streams.** A closed standard input is empty and a closed
   standard output takes everything, with exit 0. GNU prints
   `Bad file descriptor` and exits 1.
-- **Sizes out of reach.** After `2^54` reads the tool prints `File too large` and
-  exits 1. No file is that long, since a full read has 4096 octets. A pipe can
+- **Sizes out of reach.** After almost `2^55` reads the tool prints `File too large`
+  and exits 1. No file is that long, since a full read has 4096 octets. A pipe can
   give one octet at a time, and then a read takes 0.09 s, so the end is more than
-  50 million years away. That is why this one has no row.
+  100 million years away. That is why this one has no row.
 
 ## Time and memory
 

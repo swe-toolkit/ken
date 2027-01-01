@@ -271,6 +271,48 @@ fn output (words : List Bytes) : Bytes =
 
 // --- the command --------------------------------------------------------------
 
+/// A fold that hands a function on to its next turn, over a tree whose first leaf is `leaf`.
+fn handing_on(leaf: &str, read: &str) -> String {
+    format!(
+        "pub data T = Leaf Int | Node (List T) (List T)
+export Leaf, Node
+pub fn row (n : Nat) : List T = match n {{ Zero ↦ Nil T; Suc m ↦ Cons T (Leaf 5) (row m) }}
+pub fn sum (f : Int → Int) (t : T) : Int = match t {{ Leaf k ↦ {leaf}; Node c d ↦ match c {{
+  Nil ↦ 1; Cons p _ ↦ match d {{ Nil ↦ (recursive result for p);
+    Cons q r ↦ f (recursive result for {read}) }} }} }}
+pub fn spare (x : Int) : Int = x
+"
+    )
+}
+
+/// LANG-NATIVE-A-REFUSED-FORM-HAS-A-WAY-BACK. A program that lowering refuses in its first
+/// form is built in another one, and one that it refuses in every form stays refused, for
+/// the same reason. Each is elaborated once: that a form is refused is no reason to repeat
+/// the run.
+#[test]
+fn another_form_is_tried_without_another_elaboration() {
+    let program = |chosen: &str| {
+        format!(
+            "import Some.Trees (Leaf, Node, T, row, sum)
+
+fn count (words : List Bytes) : Nat = match words {{ Nil ↦ Zero; Cons _ r ↦ Suc (count r) }}
+fn chosen (n : Nat) : Int → Int = match n {{ Zero ↦ λx. add_int x 1; Suc _ ↦ λx. {chosen} }}
+fn answer_of (n : Nat) : Int = sum (chosen n) (Node (Cons T (Leaf 2) (Nil T)) (row n))
+fn output (words : List Bytes) : Bytes = match leq_int (answer_of (count words)) 9 {{
+  True ↦ b\"a\"; False ↦ b\"b\" }}
+"
+        )
+    };
+    let folder = Folder::new(&[("Some/Trees", &handing_on("k", "r"))]);
+    let once = [Way::Needed];
+    files(both_ways(&folder, &program("mul_int x 2"), &[], &once));
+    let folder = Folder::new(&[("Some/Trees", &handing_on("f k", "q"))]);
+    refused(
+        both_ways(&folder, &program("div_int 60 x"), &[], &once),
+        &["a closure cannot cross the boundary"],
+    );
+}
+
 const SAYS: &str = "pub const said : String = \"good day\"\n";
 const SAYING: &str = "import Some.Saying (said)
 

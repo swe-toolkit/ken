@@ -42,11 +42,12 @@ keywords) and `§5.2` (field-row release); `36-effects.md §§1.1, 1.4, 1.6`;
 `39-elaboration.md §§6.0, 6.1`; `32-grammar.md §4` and
 `34-data-match.md §§3, 3.1`; and `50-stdlib/56-effectful-classes.md
 §5.1`/`§5.2` (`proc traverse` is row-polymorphic). Exact Spec tip:
-`a145116f25a271ee291c6b9d9e99ede211090dc0`.
+`759c11b19824a2bd639f4f8579c065b6c31c232b`.
+Architect ruling: `evt_3agrmpg2frsz9`.
 
-**Clean-room record for the added case.** It was derived only from the exact
-Ken Spec and first-party rulings. No external references, `local/refs`, or
-copyleft material were consulted; no originality scan was applicable or run.
+**Clean-room record.** This correction is derived only from the exact Ken
+Spec and the first-party Architect ruling. No external references, `local/refs`,
+or copyleft material were consulted; no originality scan was applicable or run.
 
 ---
 
@@ -316,41 +317,79 @@ copyleft material were consulted; no originality scan was applicable or run.
 - why: Using a class value as its first field is a positional read. Both a
   direct call and a first-field coercion release the field's `FS` row.
 
-### surface/classes/instance-field-row-joins-head-row-per-field
+### surface/classes/instance-field-row-does-not-come-from-head
 
 - promise class: durable invariant.
 - spec: `33 §5.2`, `36 §§1.1, 1.4`, `39 §6.0`.
-- given: an unmarked field whose type is the instance head, plus a pure
-  sibling field:
+- given: both separate programs declare this unmarked class field whose
+  type is the instance head:
 
   ```ken
   class Runs a {
     act : a
+  }
+  ```
+
+  The first program installs an effectful implementation; the control
+  program installs a pure implementation for the same effectful-arrow head:
+
+  ```ken
+  proc file_action (n : Int) : Int visits [FS] = n
+  instance Runs (Int →[FS] Int) { act = file_action }
+  ```
+
+  ```ken
+  fn calm_action (n : Int) : Int = n
+  instance Runs (Int →[FS] Int) { act = calm_action }
+  ```
+
+- expect: the instance using `file_action` rejects with `E0038`; its `FS`
+  row is not covered by a row released by a read of `Runs.act`. The row on
+  the instance head does not count. The control with `calm_action` accepts.
+- controls: both programs use the same class and head; only the instance
+  field's inferred row differs.
+- why: `33 §5.2` checks each instance field against the row released by a
+  read of that field, not against a row carried by the instance head.
+
+### surface/classes/instance-field-row-stays-with-its-class-field
+
+- promise class: durable invariant.
+- spec: `33 §5.2`, `36 §§1.1, 1.4`, `39 §6.0`.
+- given: use the class and instance below in four separate programs. One
+  checks the instance alone; each other program adds exactly one reader:
+
+  ```ken
+  class Runs a {
+    act : Int →[FS] a
     size : Int
   }
 
   proc file_action (n : Int) : Int visits [FS] = n
-  instance Runs (Int →[FS] Int) {
-    act = file_action
-    size = 7
-  }
-
-  fn call_act_fn (dictionary : Runs (Int →[FS] Int))
-      (n : Int) : Int = dictionary.act n
-  proc call_act_proc (dictionary : Runs (Int →[FS] Int))
-      (n : Int) : Int visits [FS] = dictionary.act n
-  fn read_size (dictionary : Runs (Int →[FS] Int)) : Int = dictionary.size
+  instance Runs Int { act = file_action ; size = 7 }
   ```
 
-- expect: The instance accepts: the `FS` row carried by its head is joined
-  with the row released by this field for its instance check. `call_act_fn`
-  rejects with `E0038`; `call_act_proc` and `read_size` accept.
-- controls: The same instance includes both the effectful `act` field and
-  pure `size` field. The accepted pure read checks that the `act` field's
-  row does not become a row for every field.
-- why: Instance checking joins the head row with the read row of each
-  individual field. A field's effect cannot be rejected because the join
-  omitted the head, or spread to a pure sibling field.
+  In separate programs, add one reader:
+
+  ```ken
+  fn call_act_fn (dictionary : Runs Int) (n : Int) : Int =
+    dictionary.act n
+  ```
+
+  ```ken
+  proc call_act_proc (dictionary : Runs Int) (n : Int) : Int visits [FS] =
+    dictionary.act n
+  ```
+
+  ```ken
+  fn read_size (dictionary : Runs Int) : Int = dictionary.size
+  ```
+
+- expect: the instance accepts; `call_act_fn` rejects with `E0038`, while
+  `call_act_proc` and `read_size` accept.
+- controls: the class writes `[FS]` only for `act`; the same effect is
+  admitted for that field, while reading the pure `size` sibling stays pure.
+- why: the instance field's `[FS]` row is covered by the row declared for
+  `act`; that row does not spread to `size`.
 
 ---
 

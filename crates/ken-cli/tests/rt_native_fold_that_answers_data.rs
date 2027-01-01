@@ -8,7 +8,6 @@
 //! **Promise classes.** That both lanes end alike, that the object grows with the tree, and
 //! that the type of an answer does not double it, are durable invariants. Each status is a
 //! normative compatibility vector: a leaf divides 60 by its number, a zero there is a fault.
-//! The refusal of a part that nobody reads is a transition sentinel.
 //!
 //! **MEASURED:** the exit status of both lanes, the size of the object, and that a build and
 //! a run end within a limit of processor time. **CLAIMED:** a result of any data that a
@@ -16,8 +15,9 @@
 //! of a place that reads it twice. A type or a proof reads nothing. **THE GAP:** an answer
 //! that holds a function, or whose type an earlier field decides, is still written at each
 //! read, and so is one that is computed with a match on a type that another match computes.
-//! A part that no run reads is now compiled with the rest, so a construct in it that native
-//! code has no form for refuses the program.
+//! A part that no run reads is now compiled with the rest. If native code has no form for a
+//! construct in it, every result is written at each read after all, as long as the program
+//! does not grow too large with that.
 #![cfg(target_os = "linux")]
 
 use std::os::unix::process::CommandExt;
@@ -565,23 +565,16 @@ fn an_unread_part_that_reads_an_octet_builds() {
     program.ends("bytes_at", &[Some(131), Some(107)]);
 }
 
-/// Transition sentinel. It retires with LANG-NATIVE-RECURSIVE-FUNCTION-ANSWERS-A-FUNCTION:
-/// native code then compiles the part that nobody reads, and the program builds.
+/// Native code has no form for a recursive function that answers a function. So the result
+/// that holds it is no function of its own in the end, but written at each read, where the
+/// part that nobody reads goes away (LANG-NATIVE-A-REFUSED-FORM-HAS-A-WAY-BACK).
 #[test]
-fn an_unread_part_that_native_code_has_no_form_for_refuses_the_program() {
+fn an_unread_part_that_native_code_has_no_form_for_still_builds() {
     let adds =
         "fn nat (xs : List Bytes) : Nat = match xs { Nil ↦ Suc Zero; Cons _ r ↦ Suc (nat r) }
 fn adds (n : Nat) : Int → Int = match n { Zero ↦ λq. q; Suc m ↦ λq. (adds m) (add_int q 1) }";
-    let (program, output) = native_build(&with_unread(adds, "adds (nat xs) k"));
-    let refusal = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "{refusal}");
-    assert!(
-        refusal.contains("error[N0003]")
-            && refusal.contains("closure expects 1 args but call provides 2"),
-        "{refusal}"
-    );
-    let run = limited(program.interpreted());
-    assert_eq!(run.status.code(), Some(131), "{run:?}");
+    let program = Program::built(&with_unread(adds, "adds (nat xs) k"));
+    program.ends("adds", &[Some(131), Some(107)]);
 }
 
 /// A run that reads the first part of a result computes the second one too.

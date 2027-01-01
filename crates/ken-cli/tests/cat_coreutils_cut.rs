@@ -73,7 +73,7 @@ const LONG_ROW: Duration = Duration::from_secs(300);
 // the command runs on, not on the harness's default.
 const STACK: usize = 256 * 1024 * 1024;
 
-// What the tool asks for in one read, `chunk_capacity` in its text.
+// What the tool asks for in one read, `piece_length` of `Capability.System.Operand`.
 const CHUNK: usize = 4096;
 
 const FIXTURE: &str = include_str!("fixtures/coreutils_cut/gnu.txt");

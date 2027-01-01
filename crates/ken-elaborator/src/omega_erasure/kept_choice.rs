@@ -622,15 +622,22 @@ impl StrictHead<'_> {
 
     /// Whether nothing of `part` is left to compute before it gets its next argument. The
     /// ends of a choice are like that (`gather`), but the body of a `λ` need not be: it can
-    /// divide first, and answer a function then.
+    /// divide first, and answer a function then. What only computes may be left where
+    /// [`KeptWork::set_opens_what_computes`] says so.
     fn is_finished(&self, ctx: &Scope, part: &Part) -> bool {
         // The variables that only this end has stand between the decision and what is built.
         let depth = ctx.len() + part.reads;
-        !computed(self.env, &part.term)
-            && !self
-                .work
-                .faults
-                .evaluation_reaches(self.env, depth, &part.term)
+        let faults = &self.work.faults;
+        if faults.evaluation_reaches(self.env, depth, &part.term) {
+            return false;
+        }
+        if !computed(self.env, &part.term) {
+            return true;
+        }
+        if !self.work.opens_what_computes {
+            self.work.left_closed.set(true);
+        }
+        self.work.opens_what_computes
     }
 
     fn build_pair(

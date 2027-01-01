@@ -31,7 +31,7 @@ const BUILD_SECONDS: libc::rlim_t = 600;
 
 const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
 
-// The tool's buffer capacity, `chunk_capacity` in cat.ken.md.
+// The octets of one read, `piece_length` of `Capability.System.Operand`.
 const CHUNK: usize = 4096;
 
 fn tool() -> PathBuf {
@@ -578,7 +578,7 @@ fn standard_input_matches_gnu() {
 #[test]
 fn unreadable_operands_are_named_and_the_rest_written() {
     let long = "n".repeat(256);
-    let args = ["-n", "a", "missing", "d", "a b", &long, "b"];
+    let args = ["-n", "a", "missing", "d", "", "a b", &long, "b"];
     let ran = run(Case {
         files: &[("a", b"1\n\n2"), ("b", b"3\n4\n")],
         dirs: &["d"],
@@ -588,6 +588,7 @@ fn unreadable_operands_are_named_and_the_rest_written() {
     let stderr = format!(
         "cat: missing: No such file or directory\n\
          cat: d: Is a directory\n\
+         cat: '': No such file or directory\n\
          cat: 'a b': No such file or directory\n\
          cat: {long}: File name too long\n"
     );
@@ -759,6 +760,26 @@ fn a_reader_that_has_gone_ends_the_run_in_silence() {
     assert_ran(&ran, &args, 1, b"", "");
 }
 
+/// Where nothing is to be written, no write can fail: an empty file goes to a full device and to a
+/// pipe whose reader has gone, and the exit is 0, as with GNU.
+#[test]
+fn an_empty_output_goes_anywhere() {
+    for ran in empty_outputs(run) {
+        assert_ran(&ran, &["none"], 0, b"", "");
+    }
+}
+
+fn empty_outputs(run: impl Fn(Case) -> Ran) -> [Ran; 2] {
+    [Out::Full, Out::NoReader].map(|out| {
+        run(Case {
+            files: &[("none", b"")],
+            args: &["none"],
+            out,
+            ..Case::default()
+        })
+    })
+}
+
 /// Scripts that run the tool as `"$@"` in a folder with the files `f` and `large`,
 /// and what GNU `cat` leaves on standard output there.
 const FROM_ELSEWHERE: &[(&str, &str)] = &[
@@ -915,6 +936,9 @@ fn the_native_program_equals_the_interpreter() {
     }
 
     let (tool, native) = (tool(), artifact.join("ken-starter"));
+    for ran in empty_outputs(|case| run_program(Command::new(&native), case)) {
+        assert_ran(&ran, &["none"], 0, b"", "");
+    }
     let ken = env!("CARGO_BIN_EXE_ken");
     reads_from_elsewhere(
         &[ken.as_ref(), "run".as_ref(), tool.as_ref(), "--".as_ref()],
@@ -923,63 +947,129 @@ fn the_native_program_equals_the_interpreter() {
     reads_from_elsewhere(&[native.as_ref()], &large);
 }
 
-/// APP-COREUTILS-CAT-IS-PROVED. Promise class: durable invariant. MEASURED: `ken check` on the page
-/// as it is, and with one fault in the program: a number for blank lines under `-b`, numbers that go
-/// up by two, blank lines that are forgotten, a cursor that is lost at the end of a chunk, and a
-/// number that ends with NUL. CLAIMED: the theorems of the page are about the program that runs, and
-/// a fault in what it prints breaks one of them. THE GAP: a fault in `label` that keeps its octets
-/// visible, which only the rows above see, and all that is not in `printed`.
-#[test]
-fn a_fault_in_the_program_breaks_a_theorem() {
-    let page = std::fs::read_to_string(tool()).unwrap();
+/// The program, and the proofs that are the rest of its source.
+fn page_and_proofs() -> (String, String) {
+    let blocks = |path: PathBuf| -> String {
+        let text = std::fs::read_to_string(path).unwrap();
+        let after_marks = text.split("\n```ken\n").skip(1);
+        let blocks = after_marks.map(|rest| rest.split_once("\n```\n").unwrap().0);
+        blocks.collect::<Vec<_>>().join("\n\n") + "\n"
+    };
+    (
+        blocks(tool()),
+        blocks(tool().with_file_name("cat_proof.ken.md")),
+    )
+}
+
+/// Checks the program with one piece of text replaced, and the proofs as they are. The answer is
+/// what `ken` says against it.
+fn refusal_of(changes: &[(&str, &str)]) -> Vec<Option<String>> {
+    let (page, proofs) = page_and_proofs();
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let catalog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog");
     std::os::unix::fs::symlink(catalog.canonicalize().unwrap(), dir.path().join("catalog"))
         .unwrap();
-    let changes = [
-        ("", "", true),
-        (
-            "    NonblankLines ↦ False\n",
-            "    NonblankLines ↦ True\n",
-            false,
-        ),
+    let check = |(right, wrong): &(&str, &str)| {
+        if !right.is_empty() {
+            assert_eq!(page.matches(right).count(), 1, "the page has {right:?}");
+        }
+        let joined = dir.path().join("joined.ken");
+        let changed = page.replacen(right, wrong, 1);
+        std::fs::write(&joined, format!("{changed}\n{proofs}")).unwrap();
+        let checked = Command::new(env!("CARGO_BIN_EXE_ken"))
+            .arg("check")
+            .arg(&joined)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&checked.stderr).into_owned();
+        (!checked.status.success()).then_some(said)
+    };
+    changes.iter().map(check).collect()
+}
+
+fn each_breaks_a_proof(faults: &[(&str, &str)]) {
+    for (said, (_, fault)) in refusal_of(faults).iter().zip(faults) {
+        let said = said.as_deref().unwrap_or("accepted");
+        let is_mismatch = ["error[K0004]", "error[E0038]"]
+            .iter()
+            .any(|code| said.starts_with(code));
+        assert!(is_mismatch, "{fault:?}: {said}");
+    }
+}
+
+/// APP-COREUTILS-CAT-IS-PROVED. Promise class: durable invariant. MEASURED: `ken check` on the page
+/// joined with its proofs. CLAIMED: the program of the page does what the nine theorems say, in the
+/// host model and for every input. THE GAP: that Linux answers as the model does, which the rows
+/// above sample.
+#[test]
+fn the_theorems_are_proved() {
+    assert_eq!(refusal_of(&[("", "")]), [None]);
+}
+
+/// APP-COREUTILS-CAT-IS-PROVED. Promise class: durable invariant. MEASURED: the same with one fault
+/// in the numbers: one for blank lines under `-b`, and numbers that go up by two. CLAIMED: the
+/// theorems are about the program that runs. THE GAP: as for the next test.
+#[test]
+fn a_fault_in_the_numbers_breaks_a_proof() {
+    each_breaks_a_proof(&[
+        ("    NonblankLines ↦ False\n", "    NonblankLines ↦ True\n"),
         (
             "(add_int number (1 : Int)) MidLine held x",
             "(add_int number (2 : Int)) MidLine held x",
-            false,
         ),
+    ]);
+}
+
+/// APP-COREUTILS-CAT-IS-PROVED. Promise class: durable invariant. MEASURED: the same with one fault
+/// in what is printed: blank lines that are forgotten, a cursor that is lost at the end of a piece,
+/// and a number that ends with NUL. CLAIMED: the theorems are about the program that runs. THE GAP:
+/// a fault in `label` that keeps its octets visible, which only the rows above see.
+#[test]
+fn a_fault_in_what_is_printed_breaks_a_proof() {
+    each_breaks_a_proof(&[
         (
             "False ↦ shown mode number (LineStart True) held x",
             "False ↦ shown mode number (LineStart False) held x",
-            false,
         ),
         (
             "MkRendered (list_to_bytes emitted) next\n          };",
             "MkRendered (list_to_bytes emitted) cursor\n          };",
-            false,
         ),
-        ("const tab : UInt8 = 9", "const tab : UInt8 = 0", false),
-    ];
-    for (right, wrong, holds) in changes {
-        if !holds {
-            assert_eq!(
-                page.matches(right).count(),
-                1,
-                "the page has {right:?} once"
-            );
-        }
-        let changed = dir.path().join("cat.ken.md");
-        std::fs::write(&changed, page.replacen(right, wrong, 1)).unwrap();
-        let checked = Command::new(env!("CARGO_BIN_EXE_ken"))
-            .arg("check")
-            .arg(&changed)
-            .output()
-            .unwrap();
-        let said = String::from_utf8_lossy(&checked.stderr);
-        assert_eq!(checked.status.success(), holds, "{wrong:?}: {said}");
-        let refusal = ["error[K0004]", "error[E0038]"]
-            .iter()
-            .any(|code| said.contains(code));
-        assert_eq!(refusal, !holds, "{wrong:?}: {said}");
-    }
+        ("const tab : UInt8 = 9", "const tab : UInt8 = 0"),
+    ]);
+}
+
+/// APP-COREUTILS-CAT-IS-PROVED. Promise class: durable invariant. MEASURED: the same with one fault
+/// in the run over the operands: it stops at a failed operand, it forgets the failure in the exit
+/// code, and numbers begin again at each operand. CLAIMED: the theorems are about `main`, and not
+/// only about what it prints. THE GAP: as for the next test.
+#[test]
+fn a_fault_in_the_run_breaks_a_proof() {
+    let after_failure = "(λ_. cat_each cap options next (ExitCode.Failure 1) rest)";
+    each_breaks_a_proof(&[
+        (after_failure, "(λ_. cat_end next (ExitCode.Failure 1))"),
+        (after_failure, "(λ_. cat_each cap options next code rest)"),
+        (
+            "None ↦ cat_each cap options next code rest;",
+            "None ↦ cat_each cap options beginning code rest;",
+        ),
+    ]);
+}
+
+/// APP-COREUTILS-CAT-IS-PROVED. Promise class: durable invariant. MEASURED: the same with one fault
+/// in a write: a failed one goes unnoticed, and messages go to standard output. CLAIMED: the
+/// theorems are about `main`, and not only about what it prints. THE GAP: how a message reads, which
+/// stands on both sides.
+#[test]
+fn a_fault_in_a_write_breaks_a_proof() {
+    each_breaks_a_proof(&[
+        (
+            "Err cause ↦ Done Cursor IOError cause;",
+            "Err _ ↦ Again Cursor IOError next;",
+        ),
+        (
+            "(write ConsoleStream.Stderr (message_line message))",
+            "(write ConsoleStream.Stdout (message_line message))",
+        ),
+    ]);
 }
