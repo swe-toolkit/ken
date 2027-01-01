@@ -10766,6 +10766,9 @@ pub(in crate::cranelift_backend) enum CandidateDisposition {
     /// The producer Construct lies in a subtree lowering statically excluded
     /// in its emission owner; the call is never emitted and is not an obligation.
     StaticallyUnselected,
+    /// The call of the rest of a stored step that is built without it
+    /// (`StaticTransitionPlan::rest_is_unbuilt`). Nothing exists that could be called.
+    RestNotBuilt,
 }
 
 /// One `ContextTransfer` disposition inserted by the candidate ledger.
@@ -10984,6 +10987,38 @@ impl ContinuationCandidateLedger {
         Ok(())
     }
 
+    /// A call was settled as one of a rest that is not built if and only if the plan
+    /// builds the step without its rest. A dead subtree and an unused transport settle
+    /// their calls before any seat sees the step.
+    fn validate_unbuilt_rests(
+        &self,
+        plan: &StaticTransitionPlan<'_>,
+    ) -> Result<(), CraneliftBackendError> {
+        for (identity, disposition) in &self.settled {
+            let unbuilt = plan.rest_is_unbuilt(identity.producer_construct_origin());
+            let agrees = match disposition {
+                CandidateDisposition::RestNotBuilt => unbuilt,
+                CandidateDisposition::StaticallyUnselected
+                | CandidateDisposition::TransportDormant => true,
+                CandidateDisposition::DirectCall
+                | CandidateDisposition::ComposedCall
+                | CandidateDisposition::ContextTransfer
+                | CandidateDisposition::InlineNoCall => !unbuilt,
+            };
+            if !agrees {
+                return Err(backend_module(
+                    LoweringCause::PlannerInvariant,
+                    format!(
+                        "the call of a step's rest was settled as {disposition:?}, but the plan \
+                         says that the rest is {}",
+                        if unbuilt { "not built" } else { "built" },
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// **`RT-CONTINUATION-EDGE-DISPOSITION` `D2` — totality first, then the
     /// derived call-obligation subset. The ORDER is the mechanism.**
     ///
@@ -11032,7 +11067,8 @@ impl ContinuationCandidateLedger {
                 | CandidateDisposition::ContextTransfer => true,
                 CandidateDisposition::InlineNoCall
                 | CandidateDisposition::TransportDormant
-                | CandidateDisposition::StaticallyUnselected => false,
+                | CandidateDisposition::StaticallyUnselected
+                | CandidateDisposition::RestNotBuilt => false,
             })
             .map(|(identity, _)| identity)
             .collect())
@@ -12362,6 +12398,7 @@ pub(super) fn close_continuation_claim_ledger(
     // `D2` — the order, and it is the mechanism rather than a style choice.
     // Totality and disjointness FIRST, then the derived subset, then the
     // unchanged equality over it.
+    candidates.validate_unbuilt_rests(&compiler.static_transition_plan)?;
     let call_obligations = candidates.close()?;
     // `RT-LEXICAL-R3-FUSION-EMITTER` `D3` — the fusion-local sibling closes
     // BEFORE the ordinary ledger is consumed, because its disjointness clause

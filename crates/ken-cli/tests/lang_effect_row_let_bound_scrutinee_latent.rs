@@ -111,7 +111,7 @@ fn q01_unannotated_constructor_application_releases_callback() {
 #[test]
 fn q02_pure_callback_same_application_stays_pure() {
     let src = format!(
-        "{HEADER}  let b = MkPBox quiet in\n  match b {{ MkPBox f ↦ let ignored = f MkUnit in\n    host_program ReadOnly (print_line \"b\") }}\n"
+        "{HEADER}  let b = MkPBox quiet in\n  match b {{ MkPBox f ↦ let held = f MkUnit in\n    host_bind ReadOnly Unit ExitCode held (λ_. host_program ReadOnly (print_line \"b\")) }}\n"
     );
     assert_run("q02-pure", &src, b"b\n");
 }
@@ -175,7 +175,7 @@ fn q11_sequenced_tree_result_is_not_performed_twice() {
     assert_run(
         "q11-sequenced-tree",
         &format!(
-            "{HEADER}  let t = mk_tree MkUnit in\n  let s = t in\n  host_program ReadOnly (print_line \"b\")\n"
+            "{HEADER}  let t = mk_tree MkUnit in\n  let s = t in\n  let held = (s, MkUnit) in\n  host_program ReadOnly (print_line \"b\")\n"
         ),
         b"b\n",
     );

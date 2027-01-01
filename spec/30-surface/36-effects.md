@@ -63,6 +63,14 @@ Function types carry a **latent row**: the arrow is written
 A → B   ≡   A →[∅] B     -- a pure arrow performs nothing on application
 ```
 
+A plain arrow in the type of a parameter, `f : A → B`, does not limit which
+function may be handed over for `f`. If that function's own arrow has a row
+`ρ`, then `ρ` is charged at the call that names it as the argument (§1.3),
+and not where the body applies `f`. The plain arrow says what the body may
+assume: applying `f` yields a value. If the value is an action, the body
+holds an action that is not yet performed. A body whose `let` is to perform
+it writes the row on the arrow, `f : A →[ρ] B`.
+
 `ρ` is the effect a call to the function may perform — exactly what `visits ρ`
 pins at a boundary. The latent row sits on the **arrow**, not merely on the
 definition, because higher-order code demands it: `map`'s effects depend on its
@@ -683,6 +691,14 @@ next continuation, and the body is last. It is definitionally the repeated
 application of the one-binding equation, hence identical to the explicitly
 nested spelling. Grouping never hoists an RHS across another binding, a lambda,
 a match branch, or a handler; branch-local effects remain branch-local.
+
+Whether a `let` performs its right side is decided by the right side's row
+(§1.2), not by its type. A `let` can therefore name an action that is not
+performed. Such a name must occur in a later binding of the group or in the
+body; otherwise the definition is refused, because the action would be written
+and never performed. A `let` whose body is a proof, a proposition or a type is
+exempt: nothing is performed there. An action passed as an argument or kept in a
+data value is an ordinary value, and this rule does not ask whether it is read.
 
 ### 2.5 Capability-passing (the authority layer)
 

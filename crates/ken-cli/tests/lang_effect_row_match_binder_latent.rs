@@ -82,8 +82,8 @@ data Box = MkBox (Unit ->[Console] HostIO ReadOnly Unit)
 data PBox = MkPBox (Unit -> HostIO ReadOnly Unit)
 proc run_with (b : PBox)
   : HostIO ReadOnly ExitCode visits [Console] =
-  match b { MkPBox f ↦ let ignored = f MkUnit in
-    host_program ReadOnly (print_line "b") }
+  match b { MkPBox f ↦ let held = f MkUnit in
+    host_bind ReadOnly Unit ExitCode held (λ_. host_program ReadOnly (print_line "b")) }
 proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
   : HostIO ReadOnly ExitCode visits [Console] =
   run_with (MkPBox quiet)
@@ -210,7 +210,7 @@ proc action (x : Unit) : HostIO ReadOnly Unit visits [Console] =
 fn quiet (x : Unit) : HostIO ReadOnly Unit = host_pure ReadOnly Unit MkUnit
 data Box = MkBox (Unit ->[Console] HostIO ReadOnly Unit)
 proc count (b : Box) : Int visits [Console] =
-  match b { MkBox f ↦ let k : (Unit -> HostIO ReadOnly Unit) -> Int = \h. let u = h MkUnit in 1 in k quiet }
+  match b { MkBox f ↦ let k : (Unit -> HostIO ReadOnly Unit) -> Int = \h. let u = h MkUnit in (u, 1).2 in k quiet }
 proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
   : HostIO ReadOnly ExitCode visits [Console] =
   host_program ReadOnly (print_line "b")
@@ -249,7 +249,7 @@ proc run_with (b : Box)
   : HostIO ReadOnly ExitCode visits [Console] =
   let r = match b { MkBox f ↦ let ignored = f MkUnit in
     host_pure ReadOnly Unit MkUnit } in
-  host_program ReadOnly (print_line "b")
+  host_bind ReadOnly Unit ExitCode r (λ_. host_program ReadOnly (print_line "b"))
 proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
   : HostIO ReadOnly ExitCode visits [Console] =
   run_with (MkBox action)

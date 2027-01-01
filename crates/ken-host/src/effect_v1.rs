@@ -6755,10 +6755,18 @@ pub struct RuntimeTrapProvenanceV1 {
 /// typed terminal record, and must reject that record with any other status.
 pub const CAPACITY_EXHAUSTED_STATUS_V1: i64 = -7;
 
+/// Reserved generated-root status for `div_int` or `mod_int` by zero.
+///
+/// It is a status of the root. Helpers of the runtime number their own answers
+/// with the same values (`BOUNDARY_ERR_CAPACITY` is -6 too), so a helper's
+/// status must never be returned from generated code unchanged.
+pub const DIVISION_BY_ZERO_STATUS_V1: i64 = -6;
+
 /// The native dispatch status base for an operation the host refuses as
 /// unavailable: the status is `-(base + op)`. The band lies below every
-/// starter status (-1 to -4), the -7/-8 activation statuses, and, since no
-/// operation code ends in 0xff, every planned trap token.
+/// starter status (-1 to -4), the -6 of a division by zero, the -7/-8
+/// activation statuses, and, since no operation code ends in 0xff, every
+/// planned trap token.
 pub const OPERATION_UNAVAILABLE_STATUS_BASE_V1: i64 = 0x1_0000;
 
 /// The native dispatch status for `operation` refused as unavailable.

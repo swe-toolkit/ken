@@ -43,9 +43,11 @@ import Capability.Diagnostics.Core
 
 import Core.Logic.Transport (cong, trans)
 
-import Core.Classes.LawfulClasses (IsTrue, bool_and, bool_or, charToInt)
+import Core.Classes.LawfulClasses (IsTrue, bool_and, charToInt)
 
 import Data.Numeric.Nat.Arithmetic (mul)
+
+import Data.Text.Digits (all_digits, is_digit, starts_with_digit)
 
 pub const numeric_empty_input_code : DiagnosticCode =
   MkDiagnosticCode "text.numeric.empty-input"
@@ -630,14 +632,16 @@ theorem format_digits_roundtrip
 from zero up. The depth that bounds it leaves room for 2^64 digits, more than
 any memory holds. A negative value gives `0`.
 
-`signed_decimal` is for every number: one below zero gets a minus sign and the
-digits of its opposite. `decimal_text` is the same as octets, for a tool that
-prints it.
+A tool prints octets. `decimal_octets` gives the same digits as octets, and
+`signed_octets` is for every number: one below zero gets a minus sign and the
+digits of its opposite. `decimal_text` is that as `Bytes`.
 
-The laws establish that `render_decimal` gives decimal digits only, what
-`signed_decimal` puts before them, and that nothing else is in its text. That the
-digits have the value of the number is not proved: it needs laws about `div_int`
-and `mod_int`, and the catalog has none.
+The laws establish that `render_decimal` and `decimal_octets` give the same
+text, which has at least one digit and nothing else, and what `signed_octets`
+puts before it. That the digits have the value of the number is not proved: it
+needs laws about `div_int` and `mod_int`, and the catalog has none.
+[`Data.Text.CountText`](../../Data/Text/CountText.ken.md) reads such a text
+again.
 
 ```ken
 pub fn is_decimal (c : Char) : Bool =
@@ -655,86 +659,79 @@ pub fn render_decimal (value : Int) : List Char =
 pub theorem render_decimal_digits (value : Int) : IsTrue (all_decimal (render_decimal value)) =
   digits_text_decimal (decimal_digits sixteen value (Nil Digit))
 
-pub fn decimal_text (value : Int) : Bytes =
-  bytes_encode (list_char_to_string (signed_decimal value))
+pub fn decimal_text (value : Int) : Bytes = list_to_bytes (signed_octets value)
 
-pub fn signed_decimal (value : Int) : List Char =
+pub fn signed_octets (value : Int) : List UInt8 =
   signed_from (leq_int numeric_zero_accumulator value) value
 
-fn signed_from (natural : Bool) (value : Int) : List Char =
+fn signed_from (natural : Bool) (value : Int) : List UInt8 =
   match natural {
-    True ↦ render_decimal value;
-    False ↦ Cons Char minus_sign (render_decimal (sub_int numeric_zero_accumulator value))
+    True ↦ decimal_octets value;
+    False ↦ Cons UInt8 minus_octet (decimal_octets (sub_int numeric_zero_accumulator value))
   }
 
--- Digits, with at most one minus sign before them.
+pub const minus_octet : UInt8 = 45
 
-pub fn is_signed_decimal (cs : List Char) : Bool =
-  match cs {
-    Nil ↦ True;
-    Cons c rest ↦ bool_and (bool_or (is_minus c) (is_decimal c)) (all_decimal rest)
-  }
-
-pub const minus_sign : Char = 45
-
-fn is_minus (c : Char) : Bool = eq_int (charToInt c) 45
-
-pub proof from_zero_up for signed_decimal
+pub proof from_zero_up for signed_octets
       (value : Int) (natural : Equal Bool (leq_int numeric_zero_accumulator value) True)
-    : Equal (List Char) (signed_decimal value) (render_decimal value) =
+    : Equal (List UInt8) (signed_octets value) (decimal_octets value) =
   cong
     Bool
-    (List Char)
+    (List UInt8)
     (leq_int numeric_zero_accumulator value)
     True
     (λfound. signed_from found value)
     natural
 
-pub proof below_zero for signed_decimal
+pub proof below_zero for signed_octets
       (value : Int) (negative : Equal Bool (leq_int numeric_zero_accumulator value) False)
     : Equal
-        (List Char)
-        (signed_decimal value)
-        (Cons Char minus_sign (render_decimal (sub_int numeric_zero_accumulator value))) =
+        (List UInt8)
+        (signed_octets value)
+        (Cons UInt8 minus_octet (decimal_octets (sub_int numeric_zero_accumulator value))) =
   cong
     Bool
-    (List Char)
+    (List UInt8)
     (leq_int numeric_zero_accumulator value)
     False
     (λfound. signed_from found value)
     negative
 
-pub proof only_digits_and_a_sign for signed_decimal
+pub fn decimal_octets (value : Int) : List UInt8 =
+  digits_octets (decimal_digits sixteen value (Nil Digit))
+
+pub proof only_digits for decimal_octets
       (value : Int)
-    : IsTrue (is_signed_decimal (signed_decimal value)) =
-  signed_from_digits (leq_int numeric_zero_accumulator value) value
+    : IsTrue (all_digits (decimal_octets value)) =
+  octets_are_digits (decimal_digits sixteen value (Nil Digit))
 
-theorem signed_from_digits
-      (natural : Bool) (value : Int)
-    : IsTrue (is_signed_decimal (signed_from natural value)) =
-  match natural {
-    True ↦ digits_are_signed (render_decimal value) (render_decimal_digits value);
-    False ↦ render_decimal_digits (sub_int numeric_zero_accumulator value)
-  }
+pub proof some_digit for decimal_octets
+      (value : Int)
+    : IsTrue (starts_with_digit (decimal_octets value)) =
+  first_is_digit
+    (decimal_digits sixteen value (Nil Digit))
+    (some_digits sixteen value (Nil Digit))
 
-theorem digits_are_signed
-      (cs : List Char)
-    : IsTrue (all_decimal cs) → IsTrue (is_signed_decimal cs) =
-  match cs {
-    Nil ↦ λ_. Proved;
-    Cons c rest ↦ or_before (is_minus c) (is_decimal c) (all_decimal rest)
-  }
+pub proof same_text for decimal_octets
+      (value : Int)
+    : IsTrue (is_same_text (decimal_octets value) (render_decimal value)) =
+  same_digits (decimal_digits sixteen value (Nil Digit))
 
-theorem or_before
-      (minus : Bool) (digit : Bool) (digits : Bool)
-    : IsTrue (bool_and digit digits) → IsTrue (bool_and (bool_or minus digit) digits) =
-  match digit {
-    True ↦
-      match minus {
-        True ↦ λh. h;
-        False ↦ λh. h
+-- Whether octets and characters have the same codes, one by one.
+
+pub fn is_same_text (octets : List UInt8) (chars : List Char) : Bool =
+  match octets {
+    Nil ↦
+      match chars {
+        Nil ↦ True;
+        Cons _ _ ↦ False
       };
-    False ↦ λh. absurd h
+    Cons octet more ↦
+      match chars {
+        Nil ↦ False;
+        Cons c rest ↦
+          bool_and (eq_int (uint8_to_int octet) (charToInt c)) (is_same_text more rest)
+      }
   }
 
 data Digit : Type where {
@@ -880,6 +877,202 @@ theorem digits_text_decimal (ds : List Digit) : Equal Bool (all_decimal (digits_
         D9 ↦ digits_text_decimal rest
       }
   }
+
+fn digits_octets (ds : List Digit) : List UInt8 =
+  match ds {
+    Nil ↦ Nil UInt8;
+    Cons d rest ↦ Cons UInt8 (digit_octet d) (digits_octets rest)
+  }
+
+fn digit_octet (d : Digit) : UInt8 =
+  match d {
+    D0 ↦ 48;
+    D1 ↦ 49;
+    D2 ↦ 50;
+    D3 ↦ 51;
+    D4 ↦ 52;
+    D5 ↦ 53;
+    D6 ↦ 54;
+    D7 ↦ 55;
+    D8 ↦ 56;
+    D9 ↦ 57
+  }
+
+theorem octets_are_digits (ds : List Digit) : IsTrue (all_digits (digits_octets ds)) =
+  match ds {
+    Nil ↦ Proved;
+    Cons d rest ↦
+      (proof intro for bool_and)
+        (is_digit (digit_octet d))
+        (all_digits (digits_octets rest))
+        (octet_is_digit d)
+        (octets_are_digits rest)
+  }
+
+theorem octet_is_digit (d : Digit) : IsTrue (is_digit (digit_octet d)) =
+  match d {
+    D0 ↦ Proved;
+    D1 ↦ Proved;
+    D2 ↦ Proved;
+    D3 ↦ Proved;
+    D4 ↦ Proved;
+    D5 ↦ Proved;
+    D6 ↦ Proved;
+    D7 ↦ Proved;
+    D8 ↦ Proved;
+    D9 ↦ Proved
+  }
+
+theorem same_digits
+      (ds : List Digit)
+    : IsTrue (is_same_text (digits_octets ds) (digits_text ds)) =
+  match ds {
+    Nil ↦ Proved;
+    Cons d rest ↦
+      match d {
+        D0 ↦ same_digits rest;
+        D1 ↦ same_digits rest;
+        D2 ↦ same_digits rest;
+        D3 ↦ same_digits rest;
+        D4 ↦ same_digits rest;
+        D5 ↦ same_digits rest;
+        D6 ↦ same_digits rest;
+        D7 ↦ same_digits rest;
+        D8 ↦ same_digits rest;
+        D9 ↦ same_digits rest
+      }
+  }
+```
+
+There is a digit in every text: one step of `decimal_digits` and of
+`leading_digits` puts one in front of those that are there.
+
+```ken
+fn has_digit (ds : List Digit) : Bool =
+  match ds {
+    Nil ↦ False;
+    Cons _ _ ↦ True
+  }
+
+theorem first_is_digit
+      (ds : List Digit)
+    : IsTrue (has_digit ds) → IsTrue (starts_with_digit (digits_octets ds)) =
+  match ds {
+    Nil ↦ λnone. absurd none;
+    Cons d _ ↦ λ_. octet_is_digit d
+  }
+
+theorem some_digits
+      (fuel : Nat)
+    : (value : Int) → (acc : List Digit) → IsTrue (has_digit (decimal_digits fuel value acc)) =
+  match fuel {
+    Zero ↦
+      λvalue.
+        λacc.
+          printed_digits
+            (leading_digits sixty_four value acc)
+            (some_printed sixty_four value acc);
+    Suc less ↦
+      λvalue. λacc. after_step less (leq_int value (9 : Int)) value acc (some_digits less)
+  }
+
+fn step_digits (less : Nat) (last : Bool) (value : Int) (acc : List Digit) : List Digit =
+  match last {
+    True ↦ Cons Digit (digit_of value) acc;
+    False ↦
+      decimal_digits
+        less
+        (div_int value (10 : Int))
+        (Cons Digit (digit_of (mod_int value (10 : Int))) acc)
+  }
+
+theorem after_step
+      (less : Nat)
+      (last : Bool)
+      (value : Int)
+      (acc : List Digit)
+      (below : (rest : Int)
+        → (digits : List Digit)
+        → IsTrue
+        (has_digit (decimal_digits less rest digits)))
+    : IsTrue (has_digit (step_digits less last value acc)) =
+  match last {
+    True ↦ Proved;
+    False ↦
+      below (div_int value (10 : Int)) (Cons Digit (digit_of (mod_int value (10 : Int))) acc)
+  }
+
+fn has_printed (left : Unprinted) : Bool =
+  match left {
+    MkUnprinted _ digits ↦ has_digit digits
+  }
+
+fn printed (left : Unprinted) : List Digit =
+  match left {
+    MkUnprinted _ digits ↦ digits
+  }
+
+theorem printed_digits
+      (left : Unprinted)
+    : IsTrue (has_printed left) → IsTrue (has_digit (printed left)) =
+  match left {
+    MkUnprinted _ _ ↦ λsome. some
+  }
+
+theorem some_printed
+      (depth : Nat)
+    : (value : Int)
+      → (acc : List Digit)
+      → IsTrue (has_printed (leading_digits depth value acc)) =
+  match depth {
+    Zero ↦ λvalue. λacc. Proved;
+    Suc less ↦
+      λvalue.
+        λacc.
+          second_half
+            less
+            (leading_digits less value acc)
+            (some_printed less)
+            (some_printed less value acc)
+  }
+
+fn again (less : Nat) (left : Unprinted) : Unprinted =
+  match left {
+    MkUnprinted rest digits ↦ again_if less (leq_int rest (0 : Int)) rest digits
+  }
+
+fn again_if (less : Nat) (done : Bool) (rest : Int) (digits : List Digit) : Unprinted =
+  match done {
+    True ↦ MkUnprinted rest digits;
+    False ↦ leading_digits less rest digits
+  }
+
+theorem second_half
+      (less : Nat)
+      (left : Unprinted)
+      (below : (value : Int)
+        → (acc : List Digit)
+        → IsTrue
+        (has_printed (leading_digits less value acc)))
+    : IsTrue (has_printed left) → IsTrue (has_printed (again less left)) =
+  match left {
+    MkUnprinted rest digits ↦ second_step less (leq_int rest (0 : Int)) rest digits below
+  }
+
+theorem second_step
+      (less : Nat)
+      (done : Bool)
+      (rest : Int)
+      (digits : List Digit)
+      (below : (value : Int)
+        → (acc : List Digit)
+        → IsTrue
+        (has_printed (leading_digits less value acc)))
+    : IsTrue (has_digit digits) → IsTrue (has_printed (again_if less done rest digits)) =
+  match done {
+    True ↦ λsome. some;
+    False ↦ λ_. below rest digits
+  }
 ```
 
 ## 5. Checked examples
@@ -915,9 +1108,10 @@ const parsed_negative_result : Result Diagnostic Int = parse_int example_numeric
 attached laws are `parse_digits_at::{accepted_digit, empty, invalid_digit}`,
 `parse_int_chars::{bare_sign, empty, signed, unsigned}`, and
 `parse_nat_chars::{empty, nonempty}`. The text of a number has `render_decimal`,
-`signed_decimal`, `decimal_text`, `minus_sign`, `is_decimal`, `all_decimal` and
-`is_signed_decimal`, with the laws `render_decimal_digits` and
-`signed_decimal::{below_zero, from_zero_up, only_digits_and_a_sign}`.
+`is_decimal`, `all_decimal`, `decimal_octets`, `is_same_text`, `signed_octets`,
+`minus_octet` and `decimal_text`, with the laws `render_decimal_digits`,
+`decimal_octets::{only_digits, same_text, some_digit}` and
+`signed_octets::{below_zero, from_zero_up}`.
 
 **Derivation.** Parsing uses structural recursion on `List Char`, positions use
 structural `Nat`, and values use the landed `charToInt`, `leq_int`, `eq_int`,

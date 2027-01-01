@@ -798,8 +798,9 @@ fn a_comparison_of_two_slots_reads_the_integers_in_them() {
 ///
 /// MEASURED: for each pair `(a, b)` with `b` nonzero, `q` and `r` from the
 /// emitted helper satisfy `q * b + r = a`, `|r| < |b|`, and `r` is zero or has
-/// the sign of `a`. For `b = 0` both operations return the failure status and
-/// leave the output words untouched.
+/// the sign of `a`. For `b = 0` both operations return the status of a division
+/// by zero, an unknown operation returns -1, and each leaves the output words
+/// untouched.
 /// CLAIMED: the helper computes division truncated toward zero on every
 /// magnitude; those three facts determine `q` and `r` uniquely.
 /// THE GAP: the law is checked on a fixed boundary set and a fixed
@@ -824,7 +825,7 @@ fn emitted_division_satisfies_the_truncated_division_law() {
     let binop: Binop = unsafe { mem::transmute(module.get_finalized_function(helpers.binop)) };
     let export: Export = unsafe { mem::transmute(module.get_finalized_function(helpers.export)) };
 
-    let divide = |a: &RuntimeIntV1, b: &RuntimeIntV1, op: i64| -> Option<RuntimeIntV1> {
+    let divide = |a: &RuntimeIntV1, b: &RuntimeIntV1, op: i64| -> Result<RuntimeIntV1, i64> {
         let mut arena = crate::NativeIntArenaV1::default();
         let mut word = |value: &RuntimeIntV1| {
             let (sign, limbs) = value.canonical_sign_and_limbs();
@@ -838,10 +839,12 @@ fn emitted_division_satisfies_the_truncated_division_law() {
         let status = binop(&mut arena, op as u64, a[0], a[1], b[0], b[1], &mut output);
         if status != 0 {
             assert_eq!(output, [u64::MAX; 2], "a refusal writes no value");
-            return None;
+            return Err(status);
         }
         assert_eq!(export(&mut arena, output[0], output[1]), 0);
-        Some(arena.decode_final_export().expect("the result is canonical"))
+        Ok(arena
+            .decode_final_export()
+            .expect("the result is canonical"))
     };
 
     let int = |negative: bool, limbs: Vec<u64>| {
@@ -885,10 +888,17 @@ fn emitted_division_satisfies_the_truncated_division_law() {
             let quotient = divide(a, b, crate::native_int_clif::BINOP_DIV);
             let remainder = divide(a, b, crate::native_int_clif::BINOP_MOD);
             if b.exact_cmp(&zero) == Ordering::Equal {
-                assert_eq!((quotient, remainder), (None, None), "{a} by zero");
+                let refused = Err(ken_host::DIVISION_BY_ZERO_STATUS_V1);
+                assert_eq!(
+                    (quotient, remainder),
+                    (refused.clone(), refused),
+                    "{a} by zero"
+                );
+                let unknown = crate::native_int_clif::BINOP_MOD + 1;
+                assert_eq!(divide(a, b, unknown), Err(-1), "an unknown operation");
                 continue;
             }
-            let (Some(q), Some(r)) = (quotient, remainder) else {
+            let (Ok(q), Ok(r)) = (quotient, remainder) else {
                 panic!("{a} divided by {b} was refused");
             };
             assert_eq!(&q.mul(b).add(&r), a, "{a} = {q} * {b} + {r}");
@@ -909,7 +919,7 @@ fn emitted_division_satisfies_the_truncated_division_law() {
             &RuntimeIntV1::Small(-1),
             crate::native_int_clif::BINOP_DIV,
         ),
-        Some(int(false, vec![1 << 63])),
+        Ok(int(false, vec![1 << 63])),
         "the one Small quotient outside i64 is promoted, not refused"
     );
 }

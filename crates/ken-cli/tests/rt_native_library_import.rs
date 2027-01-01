@@ -28,6 +28,8 @@ use native_library::*;
 use object::read::archive::ArchiveFile;
 use sha2::{Digest, Sha256};
 
+const BY_ZERO: &str = "ken native trap: division by zero\n";
+
 const SUCCESSOR: &str = "pub fn f (x : Int) : Int = add_int x (1 : Int)\n";
 
 /// AC-1. `f` stands only in the archive, and its answer is what the program returns.
@@ -331,11 +333,20 @@ fn answer (n : Int) : Int = {answer}
             let [separate, single] = [&separate, &single].map(|folder| folder.run(&arguments));
             assert_eq!(separate.status, single.status, "{answer}, {arguments:?}");
             assert_eq!(separate.stdout, single.stdout, "{answer}, {arguments:?}");
+            let stops = faults && arguments == ["0"];
             assert_eq!(
                 single.status.success(),
-                !faults || arguments != ["0"],
+                !stops,
                 "{answer}, {arguments:?}: {single:?}"
             );
+            // The cause is named though the library divides.
+            for run in [separate, single] {
+                assert_eq!(
+                    String::from_utf8_lossy(&run.stderr),
+                    if stops { BY_ZERO } else { "" },
+                    "{answer}, {arguments:?}"
+                );
+            }
         }
     }
 }
@@ -432,20 +443,19 @@ fn answer (n : Int) : Int = {chosen}
                 .output()
                 .unwrap();
             let runs = [
-                separate.run(&[&argument]),
-                single.run(&[&argument]),
-                interpreted,
+                (separate.run(&[&argument]), BY_ZERO),
+                (single.run(&[&argument]), BY_ZERO),
+                (interpreted, "div_int has zero divisor"),
             ];
-            for run in runs {
+            for (run, fault) in runs {
                 let stderr = String::from_utf8_lossy(&run.stderr);
-                let fault = ["ken native trap: ", "div_int has zero divisor"];
                 match &expected {
                     Some(answer) => {
                         assert!(run.status.success(), "{text}, {n}: {run:?}");
                         assert_eq!(&run.stdout, answer.as_bytes(), "{text}, {n}");
                     }
                     None => assert!(
-                        !run.status.success() && fault.iter().any(|text| stderr.contains(text)),
+                        !run.status.success() && stderr.contains(fault),
                         "{text}, {n}: {run:?}"
                     ),
                 }

@@ -50,6 +50,8 @@ import Data.Numeric.Binary
     bin_leq,
     bin_sub)
 
+import Data.Text.Digits (is_digit)
+
 import Data.Text.Translate (byte_member)
 
 pub data PrintfAmount = PrintfFixed (List UInt8) | PrintfArgument (Option (List UInt8))
@@ -457,12 +459,6 @@ const float_octets : List UInt8 = bytes_to_list b"aAeEfFgG"
 const modifier_octets : List UInt8 = bytes_to_list b"hlLjtz"
 
 const flag_octets : List UInt8 = bytes_to_list b"-+ 0#'I"
-
-fn is_digit (c : UInt8) : Bool =
-  let code : Int =
-    uint8_to_int c
-  in
-    bool_and (leq_int (48 : Int) code) (leq_int code (57 : Int))
 
 fn starts_with (byte : UInt8) (xs : List UInt8) : Bool =
   match xs {

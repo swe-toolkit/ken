@@ -104,6 +104,9 @@ pub(in crate::cranelift_backend) use selected_pending_calls::{
     force_owner_join_ordinary, record_selected_pending_match_emission,
 };
 mod semantic_ir;
+mod unbuilt_rests;
+#[cfg(test)]
+pub(in crate::cranelift_backend) use unbuilt_rests::tests as unbuilt_rest_tests;
 mod units;
 
 // `RT-CAPTURE-PROJECTION-GROW` `D1` — the deferral ledger's cross-crate surface,
@@ -781,6 +784,9 @@ pub(in crate::cranelift_backend) struct StaticTransitionPlan<'src> {
     /// decision about a performed step reads them: `refuse_stored_step_at_wrapped_slot`
     /// alone asks whether there is one.
     plain_stored_steps: BTreeSet<StaticOriginId>,
+    /// The stored steps that are built without their rest, because nothing in the program
+    /// reads it. See `unbuilt_rests`. Installed with phase A.
+    unbuilt_rests: BTreeSet<StaticOriginId>,
     /// Complete closed return settlement for every installed response owner.
     /// Built once after phase B, validated by exact re-derivation at closure.
     pub(in crate::cranelift_backend) pending_vis_settlements: PendingVisSettlements,

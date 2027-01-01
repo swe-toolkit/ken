@@ -140,6 +140,18 @@ import Data.Numeric.Nat.Arithmetic (mul)
 
 import Data.Sums.Combinators (is_some)
 
+import Data.Text.CountText
+  (MkCounted,
+    MkSigned,
+    leading_digits,
+    signed_count,
+    size_units,
+    whole_count,
+    whole_size,
+    without_blanks)
+
+import Data.Text.Digits (all_digits, is_digit, starts_with_digit)
+
 import Data.Text.OperandQuote (quote_operand_bytes)
 
 import Data.Text.ShellEscape (shell_escape_always_bytes, shell_escape_operand_bytes)
@@ -188,42 +200,11 @@ fn rules_of (env : List (Prod Bytes Bytes)) : Rules =
 
 -- A version may have a `-`, which makes it an early one.
 fn version_of (text : Bytes) : Option Int =
-  match whole_number text {
-    Some version ↦ Some Int version;
-    None ↦
-      match without_blanks (bytes_to_list text) {
-        Nil ↦ None Int;
-        Cons first rest ↦
-          match first {
-            45 ↦
-              match read_digits False 0 rest {
-                MkDigits started number after ↦
-                  match after {
-                    Nil ↦
-                      match started {
-                        True ↦ Some Int (sub_int 0 number);
-                        False ↦ None Int
-                      };
-                    Cons _ _ ↦ None Int
-                  }
-              };
-            _ ↦ None Int
-          }
-      }
-  }
-
-fn without_blanks (text : List UInt8) : List UInt8 =
-  match text {
-    Nil ↦ text;
-    Cons first rest ↦
-      match first {
-        9 ↦ without_blanks rest;
-        10 ↦ without_blanks rest;
-        11 ↦ without_blanks rest;
-        12 ↦ without_blanks rest;
-        13 ↦ without_blanks rest;
-        32 ↦ without_blanks rest;
-        _ ↦ text
+  match signed_count text {
+    None ↦ None Int;
+    Some found ↦
+      match found {
+        MkSigned _ version ↦ Some Int version
       }
   }
 ```
@@ -409,7 +390,7 @@ fn with_value (valued : Valued) (seen : Settings) (value : Bytes) : Result Endin
         None ↦ invalid b"number of seconds" value b""
       };
     PidOf ↦
-      match whole_number value {
+      match whole_count value {
         None ↦ invalid b"PID" value b"";
         Some pid ↦
           match leq_int pid largest_pid {
@@ -418,7 +399,7 @@ fn with_value (valued : Valued) (seen : Settings) (value : Bytes) : Result Endin
           }
       };
     StatsOf ↦
-      match whole_number value {
+      match whole_count value {
         None ↦ invalid b"maximum number of unchanged stats between opens" value b"";
         Some _ ↦ Ok Ending Settings seen
       }
@@ -639,30 +620,33 @@ fn unless_bare (argument : Bytes) (text : List UInt8) : OldRead =
   }
 
 fn from_start (argument : Bytes) (text : List UInt8) : OldRead =
-  old_unit argument (λnumber. FromStart number) (read_digits False 0 text)
+  old_unit argument (λnumber. FromStart number) text
 
 fn from_end (argument : Bytes) (text : List UInt8) : OldRead =
-  old_unit argument (λnumber. FromEnd number) (read_digits False 0 text)
+  old_unit argument (λnumber. FromEnd number) text
 
-fn old_unit (argument : Bytes) (make : Int → Amount) (digits : Digits) : OldRead =
-  match digits {
-    MkDigits started number letters ↦
-      let count : Int =
-        (match started {
-          True ↦ number;
-          False ↦ 10
-        })
-      in
-        match letters {
-          Nil ↦ old_end argument make Lines count 1 letters;
-          Cons letter more ↦
-            match letter {
-              98 ↦ old_end argument make Octets count 512 more;
-              99 ↦ old_end argument make Octets count 1 more;
-              108 ↦ old_end argument make Lines count 1 more;
-              _ ↦ old_end argument make Lines count 1 letters
-            }
-        }
+-- Without a number it is 10.
+fn old_unit (argument : Bytes) (make : Int → Amount) (text : List UInt8) : OldRead =
+  match leading_digits text {
+    None ↦ old_letter argument make 10 text;
+    Some found ↦
+      match found {
+        MkCounted number letters ↦ old_letter argument make number letters
+      }
+  }
+
+fn old_letter
+      (argument : Bytes) (make : Int → Amount) (count : Int) (letters : List UInt8)
+    : OldRead =
+  match letters {
+    Nil ↦ old_end argument make Lines count 1 letters;
+    Cons letter more ↦
+      match letter {
+        98 ↦ old_end argument make Octets count 512 more;
+        99 ↦ old_end argument make Octets count 1 more;
+        108 ↦ old_end argument make Lines count 1 more;
+        _ ↦ old_end argument make Lines count 1 letters
+      }
   }
 
 fn old_end
@@ -890,7 +874,8 @@ and without the `+` a unit with nothing before it means one of it: `b` is 512, a
 letter is a power of 1024, also written with `iB`, and a letter with `B` or `D`
 is a power of 1000. `K` and `M` may be small.
 
-Numbers are `Int`, which has no largest value.
+[`Data.Text.CountText`](../../catalog/packages/Data/Text/CountText.ken.md)
+reads the number and its unit. Numbers are `Int`, which has no largest value.
 
 ```ken
 -- A number, or what the message for a bad one shows: the text without its `-`.
@@ -908,123 +893,10 @@ fn parse_amount (text : Bytes) : ParsedAmount =
   }
 
 fn amount_of (make : Int → Amount) (text : Bytes) : ParsedAmount =
-  match parse_size text {
+  match whole_size size_units text {
     None ↦ NoAmount text;
     Some number ↦ GoodAmount (make number)
   }
-
--- Whether there was a digit, the number, and what follows it.
-data Digits = MkDigits Bool Int (List UInt8)
-
-fn read_digits (started : Bool) (number : Int) (text : List UInt8) : Digits =
-  match text {
-    Nil ↦ MkDigits started number text;
-    Cons octet rest ↦
-      match is_digit octet {
-        False ↦ MkDigits started number text;
-        True ↦
-          read_digits True (add_int (mul_int number 10) (sub_int (uint8_to_int octet) 48)) rest
-      }
-  }
-
-fn is_digit (octet : UInt8) : Bool =
-  match leq_int 48 (uint8_to_int octet) {
-    False ↦ False;
-    True ↦ leq_int (uint8_to_int octet) 57
-  }
-
-fn read_number (text : List UInt8) : Digits =
-  match text {
-    Nil ↦ MkDigits False 0 text;
-    Cons first rest ↦
-      match first {
-        9 ↦ read_number rest;
-        10 ↦ read_number rest;
-        11 ↦ read_number rest;
-        12 ↦ read_number rest;
-        13 ↦ read_number rest;
-        32 ↦ read_number rest;
-        43 ↦ read_digits False 0 rest;
-        _ ↦ read_digits False 0 text
-      }
-  }
-
--- Digits alone, as for --pid.
-fn whole_number (text : Bytes) : Option Int =
-  match read_number (bytes_to_list text) {
-    MkDigits started number rest ↦
-      match started {
-        False ↦ None Int;
-        True ↦
-          match rest {
-            Nil ↦ Some Int number;
-            Cons _ _ ↦ None Int
-          }
-      }
-  }
-
-fn parse_size (text : Bytes) : Option Int =
-  match read_number (bytes_to_list text) {
-    MkDigits started number rest ↦
-      match started {
-        True ↦
-          match rest {
-            Nil ↦ Some Int number;
-            Cons letter more ↦ in_units number letter (list_to_bytes more)
-          };
-        False ↦
-          match bytes_to_list text {
-            Nil ↦ None Int;
-            Cons letter more ↦ in_units 1 letter (list_to_bytes more)
-          }
-      }
-  }
-
-fn in_units (number : Int) (letter : UInt8) (ending : Bytes) : Option Int =
-  match letter {
-    98 ↦
-      match ending {
-        b"" ↦ Some Int (mul_int number 512);
-        _ ↦ None Int
-      };
-    _ ↦
-      match ending {
-        b"" ↦ scaled number 1024 letter unit_letters;
-        b"iB" ↦ scaled number 1024 letter unit_letters;
-        b"B" ↦ scaled number 1000 letter unit_letters;
-        b"D" ↦ scaled number 1000 letter unit_letters;
-        _ ↦ None Int
-      }
-  }
-
--- The number times the base, once for each unit up to and with the letter's.
-fn scaled (number : Int) (base : Int) (letter : UInt8) (units : List Bytes) : Option Int =
-  match units {
-    Nil ↦ None Int;
-    Cons unit larger ↦
-      let product : Int =
-        mul_int number base
-      in
-        match contains UInt8 DecEq_instance_UInt8 letter (bytes_to_list unit) {
-          True ↦ Some Int product;
-          False ↦ scaled product base letter larger
-        }
-  }
-
-fn is_same (a : UInt8) (b : UInt8) : Bool = eq_int (uint8_to_int a) (uint8_to_int b)
-
-const unit_letters : List Bytes =
-  Cons Bytes b"Kk"
-  (Cons Bytes b"Mm"
-  (Cons Bytes b"G"
-  (Cons Bytes b"T"
-  (Cons Bytes b"P"
-  (Cons Bytes b"E"
-  (Cons Bytes b"Z"
-  (Cons Bytes b"Y"
-  (Cons Bytes b"R"
-  (Cons Bytes b"Q"
-  (Nil Bytes))))))))))
 ```
 
 The N of `-s` is a time in seconds, as C writes a floating-point number: `.5`,
@@ -1033,19 +905,14 @@ that is what `nanoseconds` gives, rounded up. An endless or very long time is
 `endless`, which is past the last moment that the clock knows.
 
 ```ken
-fn nanoseconds (text : Bytes) : Option Int = signed_seconds (bytes_to_list text)
+fn nanoseconds (text : Bytes) : Option Int =
+  signed_seconds (without_blanks (bytes_to_list text))
 
 fn signed_seconds (text : List UInt8) : Option Int =
   match text {
     Nil ↦ None Int;
     Cons first rest ↦
       match first {
-        9 ↦ signed_seconds rest;
-        10 ↦ signed_seconds rest;
-        11 ↦ signed_seconds rest;
-        12 ↦ signed_seconds rest;
-        13 ↦ signed_seconds rest;
-        32 ↦ signed_seconds rest;
         43 ↦ seconds_from False rest;
         45 ↦ seconds_from True rest;
         _ ↦ seconds_from False text
@@ -1086,6 +953,8 @@ fn spells (word : List UInt8) (text : List UInt8) : Bool =
         Cons octet rest ↦ bool_and (is_letter letter octet) (spells later rest)
       }
   }
+
+fn is_same (a : UInt8) (b : UInt8) : Bool = eq_int (uint8_to_int a) (uint8_to_int b)
 
 fn is_letter (letter : UInt8) (octet : UInt8) : Bool =
   bool_or
@@ -1268,17 +1137,13 @@ fn is_exponent (text : List UInt8) : Bool =
     Nil ↦ False;
     Cons first rest ↦
       match first {
-        43 ↦ all_digits False rest;
-        45 ↦ all_digits False rest;
-        _ ↦ all_digits False text
+        43 ↦ is_digits rest;
+        45 ↦ is_digits rest;
+        _ ↦ is_digits text
       }
   }
 
-fn all_digits (started : Bool) (text : List UInt8) : Bool =
-  match text {
-    Nil ↦ started;
-    Cons octet rest ↦ bool_and (is_digit octet) (all_digits True rest)
-  }
+fn is_digits (text : List UInt8) : Bool = bool_and (starts_with_digit text) (all_digits text)
 ```
 
 ## Before the first file
@@ -5631,7 +5496,7 @@ most 54.
   `expected Eq, found LParen`, which does not say so.
 - **No number literal in a type.** A law that needs the offset 0 names a
   constant for it, here `file_start`.
-- **Copied code.** The option loop, the numbers and the messages follow
+- **Copied code.** The option loop and the messages follow
   `examples/head`, and the environment `examples/uniq`. No catalog package holds
   an option parser.
 - **The tool builds natively.** `ken native-build` took 172 s of processor time. The

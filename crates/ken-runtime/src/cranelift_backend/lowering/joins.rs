@@ -43,12 +43,16 @@ pub(super) enum UnselectedRootSeat {
     /// A carried source Match case the planner's closed producer set
     /// eliminated. Unmeasured for call settlement, like LetAfterTrap.
     CarriedCaseEliminated,
+    /// The rest of a stored step, which nothing in the program reads
+    /// (`StaticTransitionPlan::rest_is_unbuilt`).
+    UnbuiltRest,
 }
 
 // LetAfterTrap is unmeasured and must not authorize call settlement.
 const WITNESSED_UNSELECTED_SEATS: &[UnselectedRootSeat] = &[
     UnselectedRootSeat::MatchCloseout,
     UnselectedRootSeat::KnownBoolIf,
+    UnselectedRootSeat::UnbuiltRest,
 ];
 
 /// Evidence from every generated body, independent of a call's nominal owner.

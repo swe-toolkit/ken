@@ -183,7 +183,8 @@ impl Lowering<'_> {
         arguments.push(builder.ins().stack_addr(pointer, output, 0));
         let status = builder.ins().call(call.helper, &arguments);
         let status = builder.inst_results(status)[0];
-        Self::require_i64(builder, status, 0);
+        // A division by zero inside the library function keeps its cause.
+        Self::require_ok_or_pass(builder, status, &[ken_host::DIVISION_BY_ZERO_STATUS_V1]);
         let word0 = builder.ins().stack_load(types::I64, output, 0);
         let word1 = builder.ins().stack_load(types::I64, output, CARRIER_WORD1);
         self.function_local.scratch.end(output);

@@ -5737,6 +5737,13 @@ impl StaticTransitionPlan<'_> {
                 "one terminal checked-IH crossing has more than one authorized transport; one result cannot substitute two environments",
             ));
         }
+        // A rest that is not built takes no environment.
+        if self.field_is_unbuilt(
+            destination_construct_origin,
+            transport.recursive_position() as usize,
+        ) {
+            return Ok(None);
+        }
         Ok(Some(transport))
     }
 
@@ -13684,6 +13691,10 @@ impl<'src> StaticTransitionPlan<'src> {
         if self.source_aggregate_occurrence(origin, PlannedAggregateShape::Constructor)? != occurrence
             || self.constructor_symbol_identity(origin)? != constructor {
             return Err(planner_error("a source constructor slot store changed its planned identity"));
+        }
+        // A rest that is not built is no child, so there is nothing to store in its slot.
+        if self.field_is_unbuilt(origin, position as usize) {
+            return Ok(None);
         }
         let Some(owner) = owner else { return Ok(None); };
         let units = self.continuation_units()?;

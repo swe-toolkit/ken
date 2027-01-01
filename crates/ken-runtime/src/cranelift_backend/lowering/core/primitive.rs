@@ -659,7 +659,12 @@ impl<'a> Lowering<'a> {
             &[arena, operation, lhs_tag, lhs, rhs_tag, rhs, output_pointer],
         );
         let status = builder.inst_results(call)[0];
-        Self::require_i64(builder, status, 0);
+        match NativePrimitive::from_symbol(symbol) {
+            Some(NativePrimitive::DivInt | NativePrimitive::ModInt) => {
+                Self::require_ok_or_pass(builder, status, &[ken_host::DIVISION_BY_ZERO_STATUS_V1])
+            }
+            _ => Self::require_i64(builder, status, 0),
+        }
         let tag = builder.ins().stack_load(types::I64, output, 0);
         let value = builder.ins().stack_load(types::I64, output, 8);
         self.function_local.scratch.end(output);

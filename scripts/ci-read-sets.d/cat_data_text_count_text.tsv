@@ -1,0 +1,2 @@
+crates/ken-cli/tests/cat_data_text_count_text.rs	catalog/	ken-cli::cat_data_text_count_text
+crates/ken-elaborator/tests/cat_data_text_count_text.rs	catalog/packages/	ken-elaborator::cat_data_text_count_text

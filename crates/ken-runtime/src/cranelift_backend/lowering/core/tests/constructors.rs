@@ -1006,14 +1006,22 @@ fn assert_mixed_exit_join(mut fixture: RuntimeExpr, symbol: &str) {
 }
 
 fn persistent_non_exit_constructor_root_status(fields: Vec<RuntimeExpr>, shape: &str) -> i64 {
+    process_root_status(
+        RuntimeExpr::Construct {
+            constructor: "ctor:fixture::NotExitCode::Other".to_string(),
+            args: fields,
+        },
+        shape,
+    )
+}
+
+/// The status of a process whose root calls a function that answers with `body`.
+fn process_root_status(body: RuntimeExpr, shape: &str) -> i64 {
     let source = RuntimeExpr::Call {
         callee: Box::new(RuntimeExpr::LexicalClosure {
             captures: Vec::new(),
             params: Vec::new(),
-            body: Box::new(RuntimeExpr::Construct {
-                constructor: "ctor:fixture::NotExitCode::Other".to_string(),
-                args: fields,
-            }),
+            body: Box::new(body),
         }),
         args: Vec::new(),
     };
@@ -1076,6 +1084,22 @@ fn persistent_non_exit_constructor_at_process_root_traps() {
         let status = persistent_non_exit_constructor_root_status(fields, shape);
         assert_eq!(status, -1, "non-exit ground constructor must trap");
     }
+}
+
+// Promise class: durable invariant (Architect `evt_77x267n8m127p`). MEASURED: a process
+// whose answer is the rest of a stored step gives the status -4 if the rest is not built.
+// CLAIMED: the word in the place of a rest never ends a process well. The starter prints
+// "explicit entry trap" for -4 (`object_linker_packaging`). THE GAP: the plan builds every
+// rest that is read, so the row takes this one away by hand.
+#[test]
+fn a_rest_that_is_not_built_ends_the_process_in_a_trap() {
+    use crate::cranelift_backend::planning::unbuilt_rest_tests::{
+        rest_of_a_step, NO_REST_IS_BUILT,
+    };
+    NO_REST_IS_BUILT.set(true);
+    let status = process_root_status(rest_of_a_step(), "unbuilt_rest");
+    NO_REST_IS_BUILT.set(false);
+    assert_eq!(status, -4);
 }
 
 #[test]

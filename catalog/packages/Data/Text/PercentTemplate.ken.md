@@ -31,6 +31,8 @@ import Data.Collections.List (length)
 
 import Data.Numeric.Nat.Arithmetic (add)
 
+import Data.Text.Digits (is_digit)
+
 import Data.Text.Translate (byte_member)
 
 pub data ModifierRule = MkModifierRule (List UInt8) Bool (Option (List UInt8))
@@ -213,9 +215,6 @@ fn empty (xs : List UInt8) : Bool =
   }
 
 fn is_percent (c : UInt8) : Bool = uint8_deceq_eq c percent_byte
-
-fn is_digit (c : UInt8) : Bool =
-  bool_and (leq_int (48 : Int) (uint8_to_int c)) (leq_int (uint8_to_int c) (57 : Int))
 
 -- The checker reads a claimed run and the byte after it. It does not
 -- find the run by applying span to the original input.
