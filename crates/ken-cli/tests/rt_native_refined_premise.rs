@@ -238,6 +238,22 @@ fn s (n : Nat) (k : Nat) (p : Holds (small (Suc k))) (w : Tag (small k) p) : Nat
     );
 }
 
+/// Promise class: durable invariant (`spec/10-kernel/16-observational.md` section 8.2: a
+/// proof is nothing at run time). MEASURED: a match whose arms take a proof, called with one
+/// behind it, builds and prints what the interpreter prints. CLAIMED: the proof goes into
+/// the arms, so none of them answers a function. THE GAP: one program, whose proof has a
+/// type that does not depend on what is matched on.
+#[test]
+fn a_proof_behind_a_match_goes_into_its_arms() {
+    assert_two_ticks(
+        "proof behind a match",
+        "theorem yes (b : Bool) : Equal Bool b b = Refl
+fn s (n : Nat) (p : Holds True) : Nat =
+  (match n { Zero ↦ λq. Suc Zero; Suc m ↦ λq. Suc (s m q) } : Holds True → Nat) p\n",
+        "s (Suc Zero) (yes True)",
+    );
+}
+
 /// `s` over two `Fin n`, with its four arms.
 fn nested(head: &str, arms: [&str; 4]) -> String {
     let [zero_zero, zero_suc, suc_zero, suc_suc] = arms;

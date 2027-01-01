@@ -4410,7 +4410,8 @@ fn under_lambdas(domains: Vec<Term>, body: Term) -> Term {
 
 /// Whether erasure gives the arms their argument itself: it does for one that it
 /// can copy, where each arm takes just that one (`apply_runtime_callee`). That
-/// form is left alone, because a proof about it still fits.
+/// form is left alone, because a proof about it still fits. A proof is dropped
+/// before erasure could give it to an arm.
 fn erasure_applies(
     env: &GlobalEnv,
     checked: &GlobalEnv,
@@ -4423,7 +4424,12 @@ fn erasure_applies(
     let [a] = args else {
         return false;
     };
+    let is_proof = || {
+        let ty = infer_node(checked, ctx, a);
+        ty.and_then(|ty| is_omega_classified(checked, ctx, &ty))
+    };
     copyable(env, checked, ctx, a)
+        && !is_proof().unwrap_or(false)
         && methods.iter().zip(binders).all(|(method, binders)| {
             let mut body = method;
             for _ in 0..*binders {
