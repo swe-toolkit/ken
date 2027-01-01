@@ -111,6 +111,10 @@ claim with no conformance case is a claim no one can rely on
   ambiguity-is-an-error), retired Bool primitive-name refusals, and matching
   derived-operation values; the `data`/`match`/refinement cases are homed in
   `data-match/` (below).
+- `surface/effects/seed-effects.md` — `36` effect-row inference, higher-order
+  parameter-row handoff, interaction-tree denotation, capability gating,
+  state/handlers, and action-valued `let` cases with runtime and erased-context
+  controls.
 - `surface/seed-parser-nesting-limit.md` — parser-stage acceptance at level
   65536 and the E0001 message/span at level 65537; red until the parser nesting
   limit lands, with no later-processing guarantee.

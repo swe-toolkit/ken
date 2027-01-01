@@ -670,6 +670,178 @@ and space doors **agree on the fold's shape**.
 
 ---
 
+## EFF7 — higher-order rows and action-valued `let`
+
+The §1.1 parameter-arrow rule and the §2.4 action-value rule are separate.
+The first charges an actual function's latent row at the call that hands the
+function over. The second distinguishes an action-valued `let` RHS with an
+empty row from an effectful RHS that is performed when evaluated.
+
+### surface/effects/eff-parameter-row-charged-at-handoff (oracle)
+- spec: `36 §1.1`, `§1.3`
+- given: an effectful function `actual` with latent row `[Console]`, plus two
+  pure higher-order functions whose formal parameter arrows are plain:
+
+  ```ken
+  import Capability.Console.Text (write)
+  import Capability.Process.Exit (host_console)
+
+  proc actual (n : Int) : HostIO ReadOnly (Result IOError Unit) visits [Console] =
+    host_console ReadOnly (Result IOError Unit)
+      (write ConsoleStream.Stdout (bytes_encode "x"))
+
+  fn runs (f : Int → HostIO ReadOnly (Result IOError Unit))
+      : HostIO ReadOnly (Result IOError Unit) = f 1
+
+  fn ignores (f : Int → HostIO ReadOnly (Result IOError Unit)) : Unit = MkUnit
+
+  fn run_missing : HostIO ReadOnly (Result IOError Unit) = runs actual
+  proc run_allowed : HostIO ReadOnly (Result IOError Unit) visits [Console] =
+    runs actual
+  fn ignore_missing : Unit = ignores actual
+  proc ignore_allowed : Unit visits [Console] = ignores actual
+  ```
+
+- expect: `runs` and `ignores` accept as pure definitions. The two callers
+  without a row reject with an escaping `Console` effect; their `[Console]`
+  twins accept. In particular, `ignore_missing` rejects although `ignores`
+  never applies `f`. The actual function's row is charged at each call that
+  passes `actual` as an argument, not at `f 1` inside `runs`.
+- why: the `ignores` pair is the discriminator for handoff versus application.
+  Charging only when the callee applies its parameter would accept
+  `ignore_missing`; charging at the argument call gives the specified
+  accept/reject pair.
+
+### surface/effects/eff-performed-let-rhs-does-not-need-name-read (oracle)
+- spec: `36 §1.2`, `§2.4`
+- given: a Console `write` call whose result name is not used, followed by a
+  second write:
+
+  ```ken
+  import Capability.Console.Text (IO, write)
+
+  proc two_writes : IO (Result IOError Unit) visits [Console] =
+    let ignored = write ConsoleStream.Stdout (bytes_encode "a") in
+    write ConsoleStream.Stdout (bytes_encode "b")
+  ```
+
+- expect: accepts and denotes to this two-`Vis` tree in source order:
+
+  ```text
+  Vis (Write ConsoleStream.Stdout (bytes_encode "a"))
+      (λ_. Vis (Write ConsoleStream.Stdout (bytes_encode "b"))
+        (λr. Ret r))
+  ```
+
+  The first RHS has row `[Console]`, so it is performed even though `ignored`
+  does not occur later.
+- why: this is the performed-RHS control for the pure action-value refusal
+  below. A name-use check based only on the RHS type would conflate the two.
+
+### surface/effects/eff-unread-action-valued-let-refused (oracle)
+- spec: `36 §2.4`; `99 §3`/`§4` (`run_host_pure`)
+- given: the same pure action-valued RHS in two bodies:
+
+  ```ken
+  import Capability.Process.Exit (host_pure)
+
+  fn dropped_action : HostIO ReadOnly Bool =
+    let action = host_pure ReadOnly Bool True in
+    host_pure ReadOnly Bool False
+
+  fn returned_action : HostIO ReadOnly Bool =
+    let action = host_pure ReadOnly Bool True in
+    action
+  ```
+
+- expect: `dropped_action` is refused because its runtime-term `let` binds a
+  `HostIO` action value and never names it again. `returned_action` accepts;
+  running its returned action yields `True` and leaves the world unchanged.
+- why: `host_pure` constructs an action with an empty RHS row. The positive
+  twin proves the refusal is about the unused binding, not the action type or
+  the presence of a `let`; the returned action is the performed control.
+
+### surface/effects/eff-action-valued-let-passed-as-argument (oracle)
+- spec: `36 §2.4`
+- given: a pure function that ignores an action argument, and a `let` that
+  passes its action value to that function:
+
+  ```ken
+  import Capability.Process.Exit (host_pure)
+
+  fn ignores_action (action : HostIO ReadOnly Bool) : Bool = False
+
+  fn passed_action : Bool =
+    let action = host_pure ReadOnly Bool True in ignores_action action
+  ```
+
+- expect: accepts. The action is an ordinary argument value; this rule does
+  not inspect whether `ignores_action` reads its parameter.
+- why: pins the boundary at the direct body occurrence. It rejects
+  interprocedural "was the action eventually read?" tracking.
+
+### surface/effects/eff-action-valued-let-kept-in-data (oracle)
+- spec: `36 §2.4`
+- given: a pure action value stored in a product, with no later projection:
+
+  ```ken
+  import Capability.Process.Exit (host_pure)
+
+  fn stored_action : Prod (HostIO ReadOnly Bool) Bool =
+    let action = host_pure ReadOnly Bool True in
+    MkProd (HostIO ReadOnly Bool) Bool action False
+  ```
+
+- expect: accepts and returns the product containing the action value and
+  `False`. The rule does not require a later read from the product.
+- why: the action is kept as an ordinary data value. A recursive liveness
+  requirement on aggregate fields would exceed §2.4.
+
+### surface/effects/eff-action-valued-let-proof-body-exempt (oracle)
+- spec: `36 §2.4`
+- given: an unread action-valued binding in a theorem proof body:
+
+  ```ken
+  import Capability.Process.Exit (host_pure)
+
+  theorem action_let_in_proof : Equal Bool True True =
+    let action = host_pure ReadOnly Bool False in Refl
+  ```
+
+- expect: accepts; the `let` body is a proof and does not perform the action.
+- why: pins the proof exemption independently of runtime-term name use.
+
+### surface/effects/eff-action-valued-let-proposition-body-exempt (oracle)
+- spec: `36 §2.4`
+- given: an unread action-valued binding in a `requires` proposition:
+
+  ```ken
+  import Capability.Process.Exit (host_pure)
+
+  fn proposition_action (b : Bool) : Bool
+      requires let action = host_pure ReadOnly Bool False in Equal Bool b b = b
+  ```
+
+- expect: accepts; the `let` body is a proposition and does not perform the
+  action.
+- why: pins the proposition exemption at the `requires` boundary.
+
+### surface/effects/eff-action-valued-let-type-body-exempt (oracle)
+- spec: `36 §2.4`
+- given: an unread action-valued binding whose body is a type:
+
+  ```ken
+  import Capability.Process.Exit (host_pure)
+
+  fn type_action (b : let action = host_pure ReadOnly Bool False in Bool)
+      : Bool = b
+  ```
+
+- expect: accepts; the `let` body is the type `Bool`, not a runtime term.
+- why: pins the type exemption separately from proof and proposition contexts.
+
+---
+
 ## Regression — L5 is additive over surface/V0
 
 ### surface/effects/existing-surface-invariants-still-green (property)
