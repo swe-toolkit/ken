@@ -38,8 +38,6 @@ import Capability.System.HostModel
     after_buffer,
     after_of,
     after_open,
-    append_assoc,
-    append_nil,
     asked,
     bracket_answer,
     bracket_told,
@@ -125,7 +123,9 @@ import Core.Logic.Conjunction (And)
 
 import Core.Logic.Transport (cong, sym, trans)
 
-import Data.Collections.List (length as list_length, list_append)
+import Data.Collections.Derived (list_append)
+
+import Data.Collections.List (length as list_length)
 
 import Data.Numeric.Nat.Arithmetic (add, two_to)
 
@@ -880,7 +880,11 @@ theorem found_copies
         (ended.2,
           J
             (λrest _.Equal (List UInt8) before (list_append UInt8 before rest))
-            (sym (List UInt8) (list_append UInt8 before (Nil UInt8)) before (append_nil before))
+            (sym
+              (List UInt8)
+              (list_append UInt8 before (Nil UInt8))
+              before
+              ((proof right_unit for list_append) UInt8 before))
             (sym (List UInt8) left (Nil UInt8) (ended.1)));
     Finds x taken rest ↦
       λkept.
@@ -940,7 +944,7 @@ theorem delivery_copies
                   (List UInt8)
                   (list_append UInt8 (list_append UInt8 before got) rest)
                   (list_append UInt8 before (list_append UInt8 part rest)))
-              (append_assoc before got rest)
+              ((proof assoc for list_append) UInt8 before got rest)
               same
       }
   }

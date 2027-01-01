@@ -1,6 +1,6 @@
-//! LANG-HOST-ANSWERS-DESCRIBED and CAT-HOST-MODEL: `Capability.System.HostModel` as a program sees it. That a host can
-//! agree with every model is shown where the private names still stand, in the unit tests
-//! `prelude::host_model`.
+//! LANG-HOST-ANSWERS-DESCRIBED and CAT-HOST-MODEL: `Capability.System.HostModel` as a program
+//! sees it. That a host can agree with every model is shown where the private names still
+//! stand, in the unit tests `prelude::host_model`.
 
 #[path = "support/catalog_or.rs"]
 mod catalog_or;
@@ -17,7 +17,7 @@ const BRACKETS: &str = include_str!("fixtures/host_model/brackets.ken");
 const WORLDS: &str = include_str!("fixtures/host_model/worlds.ken");
 
 /// What the package imports. Their own axioms are trusted wherever they are loaded.
-const IMPORTS: [&str; 11] = [
+const IMPORTS: [&str; 13] = [
     "Capability.Console.Text",
     "Capability.Process.Exit",
     "Capability.System.Buffer",
@@ -28,7 +28,9 @@ const IMPORTS: [&str; 11] = [
     "Core.Logic.Transport",
     "Data.Collections.List",
     "Data.Numeric.Binary",
+    "Data.Numeric.Nat.Arithmetic",
     "Data.Numeric.Nat.Order",
+    "Data.Sums.Combinators",
 ];
 
 fn check(source: &str) -> Result<ElabEnv, ElabError> {

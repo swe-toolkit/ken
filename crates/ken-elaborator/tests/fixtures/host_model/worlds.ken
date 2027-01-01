@@ -32,6 +32,7 @@ import Capability.System.HostModel
     says,
     standard_input,
     with_chances,
+    with_input,
     written_answer,
     written_output)
 
@@ -380,6 +381,26 @@ theorem output_cannot_be_read
         (says (world no_reads steps) (AskConsole (ConsoleOp.Read ConsoleStream.Stdout two)))
         (Err IOError ReadResult IOError.Unsupported) =
   Proved
+
+theorem output_of_less_is_refused_too
+    : Equal
+        (Result IOError ReadResult)
+        (says
+          (world no_reads steps)
+          (AskConsole (ConsoleOp.Read ConsoleStream.Stdout below_none)))
+        (Err IOError ReadResult IOError.InvalidInput) =
+  Proved
+
+-- 2^64, one more than the largest number of 64 bits.
+const very_many : Int = 18446744073709551616
+
+-- Standard input with three octets, where no chance shortens a read.
+const whole_input : World =
+  with_input (world no_reads steps) (MkModelInput cde (None IOError) (Nil (Chance IOError)))
+
+theorem no_size_is_too_large
+    : Equal (Result IOError ReadResult) (says whole_input (read_in very_many)) (chunk cde) =
+  Refl
 
 -- Refusals, and what the model does not describe.
 fn refusing

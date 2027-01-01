@@ -80,6 +80,8 @@ import Data.Numeric.Nat.Arithmetic (add, mul, two_to)
 
 import Data.Numeric.Nat.Order
   (leq_nat_add_left_bound, leq_nat_add_right_bound, leq_nat_weaken_right, lt_nat, min, sub)
+
+import Data.Sums.Combinators (is_some)
 ```
 
 ```ken
@@ -435,6 +437,44 @@ pub fn release_spent (world : World) : World =
     (later (Option ResourceError) (release_chances world))
 ```
 
+### The model
+
+```ken
+pub fn says (world : World) (q : HostRequest) : HostReply q =
+  match q {
+    AskOpen cap path mode ↦ opened (open_files world) (found_at world cap path mode);
+    AskBuffer _ ↦
+      allocated (open_buffers world) (first_chance ResourceError (buffer_chances world));
+    AskReadNext file buffer start length ↦
+      read_answer buffer start length (read_by world file buffer length);
+    AskFreeze buffer start length origin ↦
+      frozen (buffer_at (open_buffers world) buffer) buffer start length origin;
+    AskMetadata file ↦ metadata_answer (file_at (open_files world) file);
+    AskClose kind number ↦
+      released (is_live world kind number) (first_chance ResourceError (release_chances world));
+    AskConsole op ↦ console_says world op;
+    AskOther ↦ MkUnit
+  }
+
+pub fn after (world : World) (q : HostRequest) : World =
+  match q {
+    AskOpen cap path mode ↦ after_opening world (found_at world cap path mode);
+    AskBuffer capacity ↦
+      after_allocating
+        (buffer_spent world)
+        capacity
+        (first_chance ResourceError (buffer_chances world));
+    AskReadNext file buffer start length ↦
+      after_reading (read_spent world) file buffer start (read_by world file buffer length);
+    AskFreeze _ _ _ _ ↦ world;
+    AskMetadata _ ↦ world;
+    AskClose kind number ↦
+      after_release (is_live world kind number) (without world kind number);
+    AskConsole op ↦ after_console world op;
+    AskOther ↦ with_other world
+  }
+```
+
 ### Handles
 
 A new handle gets a number that no live handle of its kind has. `open_file` and
@@ -644,13 +684,22 @@ fn reading_split (e : Type) (x : UInt8) (split : Split) : Reading e =
     MkSplit taken left ↦ Finds e x taken left
   }
 
--- One less than a length, which no request makes longer than 2^63.
+-- One less than a length. No length is refused for being too large, so one above 2^63 counts as
+-- 2^63 octets.
 
 pub fn room_of (length : Int) : Nat =
-  match nat_of_bin (int_to_bin length_bits length) {
+  match nat_of_bin (int_to_bin length_bits (at_most_longest length)) {
     Zero ↦ Zero;
     Suc more ↦ more
   }
+
+fn at_most_longest (length : Int) : Int =
+  match leq_int length longest {
+    True ↦ length;
+    False ↦ longest
+  }
+
+const longest : Int = 9223372036854775808
 
 const length_bits : Nat =
   let eight : Nat = Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero))))))) in mul eight eight
@@ -889,12 +938,6 @@ fn by_kind (a : Type) (kind : ResourceKind) (file : a) (buffer : a) (neither : a
     ResourceKind.SignalClaim ↦ neither
   }
 
-fn is_some (a : Type) (value : Option a) : Bool =
-  match value {
-    None ↦ False;
-    Some _ ↦ True
-  }
-
 fn is_live (world : World) (kind : ResourceKind) (number : Nat) : Bool =
   by_kind
     Bool
@@ -982,7 +1025,16 @@ pub fn input_left (step : InputStep) : ModelInput =
     MkInputStep _ left ↦ left
   }
 
+-- A negative size is refused before the stream is looked at.
 fn read_says
+      (world : World) (stream : ConsoleStream) (limit : Int)
+    : Result IOError ReadResult =
+  match leq_int 0 limit {
+    False ↦ Err IOError ReadResult IOError.InvalidInput;
+    True ↦ read_by_stream world stream limit
+  }
+
+fn read_by_stream
       (world : World) (stream : ConsoleStream) (limit : Int)
     : Result IOError ReadResult =
   match stream {
@@ -1031,44 +1083,6 @@ fn after_console (world : World) (op : ConsoleOp) : World =
     ConsoleOp.Write stream octets ↦ after_write world stream (bytes_to_list octets);
     ConsoleOp.Flush _ ↦ world;
     ConsoleOp.IsTerminal _ ↦ world
-  }
-```
-
-### The model
-
-```ken
-pub fn says (world : World) (q : HostRequest) : HostReply q =
-  match q {
-    AskOpen cap path mode ↦ opened (open_files world) (found_at world cap path mode);
-    AskBuffer _ ↦
-      allocated (open_buffers world) (first_chance ResourceError (buffer_chances world));
-    AskReadNext file buffer start length ↦
-      read_answer buffer start length (read_by world file buffer length);
-    AskFreeze buffer start length origin ↦
-      frozen (buffer_at (open_buffers world) buffer) buffer start length origin;
-    AskMetadata file ↦ metadata_answer (file_at (open_files world) file);
-    AskClose kind number ↦
-      released (is_live world kind number) (first_chance ResourceError (release_chances world));
-    AskConsole op ↦ console_says world op;
-    AskOther ↦ MkUnit
-  }
-
-pub fn after (world : World) (q : HostRequest) : World =
-  match q {
-    AskOpen cap path mode ↦ after_opening world (found_at world cap path mode);
-    AskBuffer capacity ↦
-      after_allocating
-        (buffer_spent world)
-        capacity
-        (first_chance ResourceError (buffer_chances world));
-    AskReadNext file buffer start length ↦
-      after_reading (read_spent world) file buffer start (read_by world file buffer length);
-    AskFreeze _ _ _ _ ↦ world;
-    AskMetadata _ ↦ world;
-    AskClose kind number ↦
-      after_release (is_live world kind number) (without world kind number);
-    AskConsole op ↦ after_console world op;
-    AskOther ↦ with_other world
   }
 ```
 
@@ -2801,51 +2815,6 @@ theorem buffer_answered
 ### Numbers of handles
 
 ```ken
-theorem same_number_itself (n : Nat) : Equal Bool (same_number n n) True =
-  match n {
-    Zero ↦ Proved;
-    Suc m ↦ same_number_itself m
-  }
-
-theorem same_given
-      (a : Type) (n : Nat) (yes : a) (no : a)
-    : Equal a (when a (same_number n n) yes no) yes =
-  cong Bool a (same_number n n) True (λsame. when a same yes no) (same_number_itself n)
-
-theorem smaller_differs
-      (m : Nat) (n : Nat)
-    : Equal Bool (leq_nat (Suc m) n) True → Equal Bool (same_number m n) False =
-  match m {
-    Zero ↦
-      match n {
-        Zero ↦ λno. absurd no;
-        Suc _ ↦ λ_. Proved
-      };
-    Suc m2 ↦
-      match n {
-        Zero ↦ λno. absurd no;
-        Suc n2 ↦ smaller_differs m2 n2
-      }
-  }
-
-theorem smaller_sum
-      (m : Nat) (k : Nat) (n : Nat) (least : Equal Bool (leq_nat k n) True)
-    : Equal Bool (leq_nat k (Suc (add m n))) True =
-  leq_nat_weaken_right
-    k
-    (add m n)
-    ((proof trans for leq_nat) k n (add m n) least (leq_nat_add_right_bound m n))
-
-theorem not_at
-      (a : Type)
-      (m : Nat)
-      (n : Nat)
-      (yes : a)
-      (no : a)
-      (less : Equal Bool (leq_nat (Suc m) n) True)
-    : Equal a (when a (same_number m n) yes no) no =
-  cong Bool a (same_number m n) False (λsame. when a same yes no) (smaller_differs m n less)
-
 -- The next number is free: no live handle of the kind has it, nor any larger one.
 
 pub theorem next_file_is_free
@@ -2933,20 +2902,56 @@ pub theorem next_buffer_is_free
                   least))
       }
   }
+
+theorem same_number_itself (n : Nat) : Equal Bool (same_number n n) True =
+  match n {
+    Zero ↦ Proved;
+    Suc m ↦ same_number_itself m
+  }
+
+theorem same_given
+      (a : Type) (n : Nat) (yes : a) (no : a)
+    : Equal a (when a (same_number n n) yes no) yes =
+  cong Bool a (same_number n n) True (λsame. when a same yes no) (same_number_itself n)
+
+theorem smaller_differs
+      (m : Nat) (n : Nat)
+    : Equal Bool (leq_nat (Suc m) n) True → Equal Bool (same_number m n) False =
+  match m {
+    Zero ↦
+      match n {
+        Zero ↦ λno. absurd no;
+        Suc _ ↦ λ_. Proved
+      };
+    Suc m2 ↦
+      match n {
+        Zero ↦ λno. absurd no;
+        Suc n2 ↦ smaller_differs m2 n2
+      }
+  }
+
+theorem smaller_sum
+      (m : Nat) (k : Nat) (n : Nat) (least : Equal Bool (leq_nat k n) True)
+    : Equal Bool (leq_nat k (Suc (add m n))) True =
+  leq_nat_weaken_right
+    k
+    (add m n)
+    ((proof trans for leq_nat) k n (add m n) least (leq_nat_add_right_bound m n))
+
+theorem not_at
+      (a : Type)
+      (m : Nat)
+      (n : Nat)
+      (yes : a)
+      (no : a)
+      (less : Equal Bool (leq_nat (Suc m) n) True)
+    : Equal a (when a (same_number m n) yes no) no =
+  cong Bool a (same_number m n) False (λsame. when a same yes no) (smaller_differs m n less)
 ```
 
 ### Releasing
 
 ```ken
-fn release_at
-      (live : Bool) (chances : List (Option ResourceError)) (world : World)
-    : Prod (Result ResourceError Unit) World =
-  MkProd
-    (Result ResourceError Unit)
-    World
-    (released live (first_chance ResourceError chances))
-    (after_release live world)
-
 -- The handle that was acquired last, closed.
 
 pub theorem last_file_closes
@@ -3090,6 +3095,15 @@ pub theorem last_buffer_closes
         (next_buffer (open_buffers world))
         (Some Window window)
         (buffer_at (open_buffers world) (next_buffer (open_buffers world)))))
+
+fn release_at
+      (live : Bool) (chances : List (Option ResourceError)) (world : World)
+    : Prod (Result ResourceError Unit) World =
+  MkProd
+    (Result ResourceError Unit)
+    World
+    (released live (first_chance ResourceError chances))
+    (after_release live world)
 
 -- A release changes neither the streams nor whether anything else was visited.
 
@@ -3787,41 +3801,28 @@ list of chances. If no chance refuses, a read finds octets or the end, and a wri
 says `Ok` (`reads_well`, `delivers_well`).
 
 ```ken
-pub theorem append_nil
-      (xs : List UInt8)
-    : Equal (List UInt8) (list_append UInt8 xs (Nil UInt8)) xs =
-  match xs {
-    Nil ↦ Proved;
-    Cons x rest ↦
-      cong
-        (List UInt8)
-        (List UInt8)
-        (list_append UInt8 rest (Nil UInt8))
-        rest
-        (λmore. Cons UInt8 x more)
-        (append_nil rest)
+-- What a read finds is a first piece of the octets; it finds the end only when nothing is
+-- left and no error stands there.
+
+pub fn ReadsPiece (e : Type) (octets : List UInt8) (end : Option e) (found : Reading e) : Prop =
+  match found {
+    FindsError _ ↦ Top;
+    FindsEnd ↦ And (Equal (List UInt8) octets (Nil UInt8)) (Equal (Option e) end (None e));
+    Finds x taken left ↦ Equal (List UInt8) (Cons UInt8 x (list_append UInt8 taken left)) octets
   }
 
-pub theorem append_assoc
-      (xs : List UInt8) (ys : List UInt8) (zs : List UInt8)
-    : Equal
-        (List UInt8)
-        (list_append UInt8 (list_append UInt8 xs ys) zs)
-        (list_append UInt8 xs (list_append UInt8 ys zs)) =
-  match xs {
-    Nil ↦ Refl;
-    Cons x rest ↦
-      cong
-        (List UInt8)
-        (List UInt8)
-        (list_append UInt8 (list_append UInt8 rest ys) zs)
-        (list_append UInt8 rest (list_append UInt8 ys zs))
-        (λmore. Cons UInt8 x more)
-        (append_assoc rest ys zs)
+pub theorem reads_piece
+      (e : Type) (octets : List UInt8) (end : Option e) (room : Nat) (chances : List (Chance e))
+    : ReadsPiece e octets end (reading e octets end room chances) =
+  match chances {
+    Nil ↦ reads_at_most e octets end room;
+    Cons chance _ ↦
+      match chance {
+        Refuses _ ↦ Proved;
+        Moves count ↦ reads_at_most e octets end (min count room)
+      }
   }
-```
 
-```ken
 fn split_whole (split : Split) : List UInt8 =
   match split {
     MkSplit taken left ↦ (list_append UInt8 taken left)
@@ -3853,30 +3854,6 @@ theorem split_keeps_onto
           rest
           (λmore. Cons UInt8 x more)
           kept
-  }
-```
-
-```ken
--- What a read finds is a first piece of the octets; it finds the end only when nothing is
--- left and no error stands there.
-
-pub fn ReadsPiece (e : Type) (octets : List UInt8) (end : Option e) (found : Reading e) : Prop =
-  match found {
-    FindsError _ ↦ Top;
-    FindsEnd ↦ And (Equal (List UInt8) octets (Nil UInt8)) (Equal (Option e) end (None e));
-    Finds x taken left ↦ Equal (List UInt8) (Cons UInt8 x (list_append UInt8 taken left)) octets
-  }
-
-pub theorem reads_piece
-      (e : Type) (octets : List UInt8) (end : Option e) (room : Nat) (chances : List (Chance e))
-    : ReadsPiece e octets end (reading e octets end room chances) =
-  match chances {
-    Nil ↦ reads_at_most e octets end room;
-    Cons chance _ ↦
-      match chance {
-        Refuses _ ↦ Proved;
-        Moves count ↦ reads_at_most e octets end (min count room)
-      }
   }
 
 theorem reads_at_most
@@ -4342,6 +4319,11 @@ does. That Linux does is for the tests to show. In particular:
 - A stream that is closed or not open for writing takes every write with `Ok` and
   drops it, as the host does. So a theorem about output needs the premise that the
   stream is open.
+- A read through a closed handle empties the buffer in the model. The host refuses it
+  before it touches the buffer, so a span that was read earlier can still be frozen.
+- A file that was opened only for its metadata cannot be read: the host answers
+  `RightNotHeld`. The model reads whatever `names_of` gives for that mode, so the
+  world has to say so.
 - Other operations change nothing in the model except `other_visited`. A theorem
   that uses the model shows that it stays as it was.
 
