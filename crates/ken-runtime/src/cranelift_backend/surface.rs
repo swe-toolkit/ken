@@ -277,7 +277,7 @@ impl CraneliftBackendError {
     /// lowering does not take. Another plan of the same program may avoid that. Every
     /// other error says that the compiler or its target failed. No other plan may hide
     /// it.
-    pub(super) fn refuses_the_program(&self) -> bool {
+    pub fn refuses_the_program(&self) -> bool {
         match self {
             Self::Unsupported(_) | Self::ResidualRepresentationRequired { .. } => true,
             Self::Backend(failure) => match failure.cause() {

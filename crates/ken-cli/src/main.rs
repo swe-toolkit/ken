@@ -481,27 +481,26 @@ fn native_build_file(
     let folder = module_folder(&mut report.as_mut());
     let output = (|| {
         use ken_elaborator::compiler_driver::{
-            complete_native_program_preparation, Companions, CompilerDriverError,
-            NativeProgramBuildError,
+            Companions, CompilerDriverError, NativeProgramBuildError,
         };
         let companions = Companions::read(imports)?;
         let program = native_source(&discovered, "src/main", &source);
         // Everything that asks the environment something, so that the run is repeated if
         // a declaration was left out that it asks about.
-        let prepare = |env: &mut ken_elaborator::ElabEnv| {
-            program.prepare_in("native-program", env, &companions, report.is_some())
+        let build = |env: &mut ken_elaborator::ElabEnv| {
+            program.build_in("native-program", env, &companions, report.is_some())
         };
-        let prepared = elaborate_with_folder(folder, &discovered, &source, &companions, &prepare);
-        let (env, preparation) = prepared
+        let built = elaborate_with_folder(folder, &discovered, &source, &companions, &build);
+        let (env, built) = built
             .map_err(CompilerDriverError::Elaboration)
             .map_err(NativeProgramBuildError::Driver)?;
-        // The object needs a lot of memory too.
+        // The object needs a lot of memory too, where it is still to be made.
         drop(env);
-        let preparation = preparation?;
+        let built = built?;
         if let Some(report) = &mut report {
-            report.write(preparation.resolution_report().expect("report requested"));
+            report.write(built.resolution_report().expect("report requested"));
         }
-        complete_native_program_preparation(preparation, PathBuf::from(output_dir), profile)
+        built.complete(PathBuf::from(output_dir), profile)
     })();
     match output {
         Ok(output) => {

@@ -18,7 +18,7 @@ use crate::cranelift_backend::{
 };
 use crate::platform_runtime_support::validate_entrypoint_metadata_payload;
 use crate::{
-    CraneliftObjectArtifact, EXECUTABLE_ENTRYPOINT_PACKAGE_KIND,
+    CraneliftBackendError, CraneliftObjectArtifact, EXECUTABLE_ENTRYPOINT_PACKAGE_KIND,
     EXECUTABLE_ENTRYPOINT_PACKAGE_VERSION, NativeDifferentialStage,
     NativeRuntimeIrComparisonVerdict, NativeSeedEnvironment, PLATFORM_RUNTIME_SUPPORT_KIND,
     PLATFORM_RUNTIME_SUPPORT_VERSION, PlatformRuntimeEvidenceFact, PlatformRuntimeEvidenceLane,
@@ -102,6 +102,14 @@ pub fn resolve_table_plan_binding_v1(plan_hash: u64, spec: Option<&ken_host::FsR
         bytes.extend_from_slice(spec.bytes());
     }
     fnv1a_64(&bytes)
+}
+
+/// The object of a process, in memory ([`emit_bound_process_object`]).
+#[derive(Clone, Debug)]
+pub struct BoundProcessObject {
+    runtime_artifact: RuntimeArtifactIdentity,
+    object_bytes: Vec<u8>,
+    trap_catalog: BoundPlannerTrapCatalog,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -777,6 +785,9 @@ pub struct ObjectLinkerPackagingError {
     /// Preserves a native comparison or object-emission backend cause across
     /// packaging; other stages use their typed stage or fault fields.
     pub source_cause: Option<LoweringCause>,
+    /// What [`CraneliftBackendError::refuses_the_program`] says of the error of an object
+    /// that was not made. Any other failure is none.
+    pub refuses_the_program: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1239,19 +1250,14 @@ fn build_px8tr_nested_post_effect_artifact(
     Ok((executable, route.provenance))
 }
 
-/// Build a process artifact only from an identity-bound `RuntimeProgram` and
+/// Make the object of a process only from an identity-bound `RuntimeProgram` and
 /// checked entrypoint metadata. The production surface cannot accept naked IR.
 ///
-/// `libraries` holds the archives that define the program's library functions. The
-/// caller has checked them (`49-library-artifact-contract.md` section 6), and these
-/// octets are what is linked.
-pub fn build_bound_process_starter_executable_artifact(
+/// This writes no file, so a program that is refused leaves none.
+pub fn emit_bound_process_object(
     program: &RuntimeProgram,
     entrypoint: &BoundProcessEntrypoint,
-    libraries: &[Vec<u8>],
-    output_dir: impl AsRef<Path>,
-    profile: impl Into<ProgramResourcesV1>,
-) -> Result<BoundProcessExecutableArtifact, ObjectLinkerPackagingError> {
+) -> Result<BoundProcessObject, ObjectLinkerPackagingError> {
     if !entrypoint.root_execution_binding_is_valid() {
         return Err(packaging_error(
             ObjectLinkerPackagingStage::EntrypointPackage,
@@ -1302,6 +1308,43 @@ pub fn build_bound_process_starter_executable_artifact(
     // an effect-free root is not a residual ITree requiring a second match.
     let adapter = tree;
 
+    let object = crate::cranelift_backend::emit_bound_process_program_object_with_cranelift(
+        program,
+        &adapter,
+        &entrypoint.process_symbols,
+        STARTER_ENTRY_SYMBOL,
+    )
+    .map_err(|err| emission_error("checked_process_object", &err))?;
+    let runtime_artifact = RuntimeArtifactIdentity::from_program(program);
+    let trap_catalog = BoundPlannerTrapCatalog {
+        runtime_artifact: runtime_artifact.clone(),
+        traps: object.trap_catalog,
+    };
+    Ok(BoundProcessObject {
+        runtime_artifact,
+        object_bytes: object.object_bytes,
+        trap_catalog,
+    })
+}
+
+/// Write `object`, which was made for this `entrypoint`, and link it to a program that
+/// runs, in the folder `output_dir`.
+///
+/// `libraries` holds the archives that define the program's library functions. The
+/// caller has checked them (`49-library-artifact-contract.md` section 6), and these
+/// octets are what is linked.
+pub fn link_bound_process_starter_executable_artifact(
+    object: BoundProcessObject,
+    entrypoint: &BoundProcessEntrypoint,
+    libraries: &[Vec<u8>],
+    output_dir: impl AsRef<Path>,
+    profile: impl Into<ProgramResourcesV1>,
+) -> Result<BoundProcessExecutableArtifact, ObjectLinkerPackagingError> {
+    let BoundProcessObject {
+        runtime_artifact,
+        object_bytes,
+        trap_catalog,
+    } = object;
     let options = ObjectLinkerPackagingOptions::starter_host_with_profile(profile);
     let output_dir = output_dir.as_ref();
     fs::create_dir_all(output_dir).map_err(|err| {
@@ -1311,27 +1354,8 @@ pub fn build_bound_process_starter_executable_artifact(
             format!("could not create checked process output directory: {err}"),
         )
     })?;
-    let object = crate::cranelift_backend::emit_bound_process_program_object_with_cranelift(
-        program,
-        &adapter,
-        &entrypoint.process_symbols,
-        STARTER_ENTRY_SYMBOL,
-    )
-    .map_err(|err| {
-        packaging_error_with_cause(
-            ObjectLinkerPackagingStage::ObjectEmission,
-            err.cause(),
-            "checked_process_object",
-            err.to_string(),
-        )
-    })?;
-    let runtime_artifact = RuntimeArtifactIdentity::from_program(program);
-    let trap_catalog = BoundPlannerTrapCatalog {
-        runtime_artifact: runtime_artifact.clone(),
-        traps: object.trap_catalog.clone(),
-    };
     let object_path = output_dir.join(&options.object_relative_path);
-    fs::write(&object_path, object.object_bytes).map_err(|err| {
+    fs::write(&object_path, object_bytes).map_err(|err| {
         packaging_error(
             ObjectLinkerPackagingStage::ObjectEmission,
             "object_path",
@@ -1854,6 +1878,7 @@ fn smoke_executable(
                             capacity_failure: Some(fault),
                             selected_call_integrity: None,
                             source_cause: None,
+                            refuses_the_program: false,
                         });
                     }
                     Some(ken_host::TerminalErrorV1::SelectedCallIntegrity(fault))
@@ -1866,6 +1891,7 @@ fn smoke_executable(
                             capacity_failure: None,
                             selected_call_integrity: Some(fault),
                             source_cause: None,
+                            refuses_the_program: false,
                         });
                     }
                     _ => {}
@@ -3081,6 +3107,7 @@ pub(crate) fn packaging_error(
         capacity_failure: None,
         selected_call_integrity: None,
         source_cause: None,
+        refuses_the_program: false,
     }
 }
 
@@ -3093,6 +3120,17 @@ pub(crate) fn packaging_error_with_cause(
     let mut error = packaging_error(stage, field, reason);
     error.source_cause = Some(cause);
     error
+}
+
+/// The failure to make an object.
+pub(crate) fn emission_error(
+    field: &'static str,
+    error: &CraneliftBackendError,
+) -> ObjectLinkerPackagingError {
+    let stage = ObjectLinkerPackagingStage::ObjectEmission;
+    let mut packaging = packaging_error_with_cause(stage, error.cause(), field, error.to_string());
+    packaging.refuses_the_program = error.refuses_the_program();
+    packaging
 }
 
 #[cfg(test)]

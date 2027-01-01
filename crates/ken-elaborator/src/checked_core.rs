@@ -834,6 +834,47 @@ pub enum CheckedCoreBodyViewError {
 }
 
 impl CheckedCoreBodyViewError {
+    /// Whether the body has a form that is not supported. Every other error says that the
+    /// package does not hold what it has to.
+    pub(crate) fn refuses_the_form(&self) -> bool {
+        match self {
+            Self::UnsupportedDeclarationKind { .. }
+            | Self::UnsupportedTermShape { .. }
+            | Self::UnsupportedDependentMotive { .. }
+            | Self::UnsupportedProofOnlyMatch { .. }
+            | Self::UnreadableMatchMotiveSort { .. }
+            | Self::UnsupportedEliminatorShape { .. }
+            | Self::UnsupportedDependentFieldShape { .. }
+            | Self::NonExecutableErasedFieldProjection { .. }
+            | Self::UnsupportedRecordProjectionShape { .. }
+            | Self::UnsupportedPrimitiveName { .. }
+            | Self::HostDependentPrimitiveAttempt { .. }
+            | Self::UnjustifiedPrimitivePartiality { .. }
+            | Self::UnsupportedRecursiveShape { .. }
+            | Self::NonExecutableDictionaryFieldUse { .. }
+            | Self::UnjustifiedImpossibleBranch { .. } => true,
+            Self::InvalidPackage(_)
+            | Self::MismatchedPackageIdentity { .. }
+            | Self::MismatchedCoreSemanticHash { .. }
+            | Self::MismatchedArtifactHash { .. }
+            | Self::TargetOutsideSelectedClosure { .. }
+            | Self::RequestedBodyOutsideSelectedClosure { .. }
+            | Self::MissingDeclarationBody { .. }
+            | Self::MismatchedDeclarationSymbol { .. }
+            | Self::StaleConstructorIdentity { .. }
+            | Self::MissingMatchBranchData { .. }
+            | Self::StaleFieldIdentityOrder { .. }
+            | Self::StalePrimitiveMetadata { .. }
+            | Self::MissingDependencyIdentity { .. }
+            | Self::StaleDependencyIdentity { .. }
+            | Self::StaleDictionaryFieldSelection { .. }
+            | Self::BodyReferenceOutsideSelectedClosure { .. }
+            | Self::BodyReferenceWithoutDeclaration { .. }
+            | Self::MalformedCanonicalBytes { .. }
+            | Self::TrailingCanonicalBytes { .. } => false,
+        }
+    }
+
     pub fn lane(&self) -> &'static str {
         match self {
             CheckedCoreBodyViewError::InvalidPackage(_) => "invalid_checked_core_package",

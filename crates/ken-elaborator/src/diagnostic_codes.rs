@@ -181,6 +181,7 @@ mod tests {
             capacity_failure: None,
             selected_call_integrity: None,
             source_cause: None,
+            refuses_the_program: false,
         };
         assert_eq!(packaging.code().as_str(), "N0006");
         assert_eq!(

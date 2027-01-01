@@ -444,23 +444,12 @@ pub fn build_native_library(
                 continue;
             }
         };
-        let closure = normalize_native_closure(
-            &manifest,
-            &env,
-            &package,
-            &symbols,
-            &symbol_table,
-            NativeRoot {
-                id,
-                symbol: symbol.clone(),
-                kind: CompilerTargetKind::Library,
-                body: Some(body),
-            },
-            &libraries,
-        )?;
-        let mut program = erase_library_export(&manifest, &name, &symbol, &shape, closure)?;
-        program.erased_core.metadata.constructor_digests = Some(constructor_digests.clone());
-        program.erased_core.metadata.library_functions = libraries.runtime_functions();
+        let root = NativeRoot {
+            id,
+            symbol: symbol.clone(),
+            kind: CompilerTargetKind::Library,
+            body: Some(body),
+        };
         let native_name = native_name(
             &provider.header.package_identity,
             provider.core_semantic_hash,
@@ -468,13 +457,24 @@ pub fn build_native_library(
             &shape,
             &records_digest,
         );
-        let object = ken_runtime::emit_library_export_object(
-            &program,
-            &symbol.to_string(),
-            &native_name,
-            &shape,
-        )
-        .map_err(NativeProgramBuildError::Packaging)?;
+        let object = with_way_back(|one| {
+            let closure = normalize_native_closure(
+                &manifest,
+                &env,
+                &package,
+                &symbols,
+                &symbol_table,
+                &root,
+                &libraries,
+                one,
+            )?;
+            let mut program = erase_library_export(&manifest, &name, &symbol, &shape, closure)?;
+            program.erased_core.metadata.constructor_digests = Some(constructor_digests.clone());
+            program.erased_core.metadata.library_functions = libraries.runtime_functions();
+            let target = symbol.to_string();
+            ken_runtime::emit_library_export_object(&program, &target, &native_name, &shape)
+                .map_err(NativeProgramBuildError::Packaging)
+        })?;
         objects.push((native_name.clone(), object));
         listed.push(NativeLibraryExport {
             symbol,

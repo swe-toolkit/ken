@@ -52,8 +52,10 @@ mod fold_slot_tests;
 mod native_library;
 #[cfg(test)]
 mod px10_plan_census_tests;
+mod way_back;
 use bracket_regions::collect_normalized_bracket_regions;
 use library_import::{import_libraries, ImportingProgram};
+use way_back::{with_way_back, Choices, FormTry, Forms};
 use constructor_digests::constructor_digests;
 pub use bracket_regions::NormalizedBracketRegion;
 pub use library_classes::{DeclaredClass, DeclaredField, DeclaredInstance, InstanceHead};
@@ -2983,7 +2985,7 @@ fn embed_oriented_plan(
 /// [`compile_native_program_sources`] — selected-main admission, closure
 /// normalization, compiler-derived IH seeds, plan-bearing erasure, total-seed
 /// validation, exact marker binding, and the planned Runtime program — stopping
-/// immediately before `build_bound_process_starter_executable_artifact`.
+/// immediately before [`ken_runtime::emit_bound_process_object`].
 /// `compile_native_program_sources` now **consumes this same transaction**, so
 /// there is one producer rather than a test path running beside production.
 ///
@@ -3155,17 +3157,16 @@ impl NativeSourceV1 {
         Ok(elaborated.within(env))
     }
 
-    /// Elaborate the program in `env` and prepare its native build. Nothing after this
-    /// asks the environment anything.
-    pub fn prepare_in(
+    /// Elaborate the program in `env` and build it as far as the environment is asked.
+    pub fn build_in(
         &self,
         package_name: &str,
         env: &mut ElabEnv,
         companions: &Companions,
         report: bool,
-    ) -> Result<NativeProgramPreparationV1, NativeProgramBuildError> {
+    ) -> Result<BuiltNativeProgramV1, NativeProgramBuildError> {
         let elaborated = self.elaborate_in(env, companions)?;
-        prepare_native_program_from_elaborated(package_name, elaborated.within(&*env), report)
+        build_native_program(package_name, elaborated.within(&*env), report)
     }
 }
 
@@ -3281,8 +3282,36 @@ fn prepare_native_program_from_elaborated<E: std::borrow::Borrow<ElabEnv>>(
     elaborated: ElaboratedNativeProgramV1<E>,
     report: bool,
 ) -> Result<NativeProgramPreparationV1, NativeProgramBuildError> {
+    let admitted = admit_native_program(package_name, elaborated, report)?;
+    prepare_admitted_program(&admitted, &FormTry::first())
+}
+
+/// A checked program with everything of its native build that does not depend on the form
+/// of its definitions, so that more than one can be tried.
+struct AdmittedNativeProgram<E> {
+    env: E,
+    package_name: String,
+    manifest: CompilerManifest,
+    checked: Box<CheckedMainDescriptor>,
+    package: Box<CheckedCorePackage>,
+    symbols: BTreeMap<GlobalId, StableSymbol>,
+    symbol_table: StableSymbolTable,
+    constructor_digests: ken_runtime::ConstructorDigests,
+    plan: Box<NativeEntrypointPlanV1>,
+    plan_bytes: Vec<u8>,
+    host_spine: Box<crate::erasure::CheckedHostSpineV1>,
+    open_obligation_reports: Vec<String>,
+    resolution_report: Option<String>,
+    libraries: std::sync::Arc<ImportedLibraries>,
+}
+
+fn admit_native_program<E: std::borrow::Borrow<ElabEnv>>(
+    package_name: &str,
+    elaborated: ElaboratedNativeProgramV1<E>,
+    report: bool,
+) -> Result<AdmittedNativeProgram<E>, NativeProgramBuildError> {
     let ElaboratedNativeProgramV1 {
-        env,
+        env: holder,
         sources,
         declarations,
         examples,
@@ -3290,7 +3319,7 @@ fn prepare_native_program_from_elaborated<E: std::borrow::Borrow<ElabEnv>>(
         selection,
         libraries,
     } = elaborated;
-    let env: &ElabEnv = env.borrow();
+    let env: &ElabEnv = holder.borrow();
     let manifest = CompilerManifest::new(package_name, Vec::new());
     require_native_package_name(package_name)?;
     let mut admitted_ids = declarations
@@ -3339,7 +3368,6 @@ fn prepare_native_program_from_elaborated<E: std::borrow::Borrow<ElabEnv>>(
     // Gate 4a: retained on the preparation so a control can compare the EMBEDDED
     // plan bytes against a full native build's, rather than recomputing them.
     let plan_bytes_retained = plan_bytes.clone();
-    let plan_transport_hash = fingerprint(&plan_bytes);
     let host_spine = checked_host_spine_v1(&env.prelude_env, &symbols)
         .map_err(NativeProgramBuildError::Driver)?;
     let host_spine_bytes = canonical_checked_host_spine_v1_bytes(&host_spine);
@@ -3380,6 +3408,48 @@ fn prepare_native_program_from_elaborated<E: std::borrow::Borrow<ElabEnv>>(
             .map_err(CompilerDriverError::from)
             .map_err(NativeProgramBuildError::Driver)?;
     }
+    Ok(AdmittedNativeProgram {
+        env: holder,
+        package_name: package_name.to_string(),
+        manifest,
+        checked: Box::new(checked),
+        package: Box::new(package),
+        symbols,
+        symbol_table,
+        constructor_digests,
+        plan: Box::new(plan),
+        plan_bytes: plan_bytes_retained,
+        host_spine: Box::new(host_spine),
+        open_obligation_reports,
+        resolution_report,
+        libraries: std::sync::Arc::new(libraries),
+    })
+}
+
+/// The native build of `admitted` up to its object, with the forms of `one`.
+#[inline(always)]
+fn prepare_admitted_program<E: std::borrow::Borrow<ElabEnv>>(
+    admitted: &AdmittedNativeProgram<E>,
+    one: &FormTry,
+) -> Result<NativeProgramPreparationV1, NativeProgramBuildError> {
+    let AdmittedNativeProgram {
+        env,
+        package_name,
+        manifest,
+        checked,
+        package,
+        symbols,
+        symbol_table,
+        constructor_digests,
+        plan,
+        plan_bytes,
+        host_spine,
+        open_obligation_reports,
+        resolution_report,
+        libraries,
+    } = admitted;
+    let env: &ElabEnv = env.borrow();
+    let main_has_host_effect = true;
     let NormalizedNativeClosure {
         package: normalized_host_package,
         closure,
@@ -3391,18 +3461,19 @@ fn prepare_native_program_from_elaborated<E: std::borrow::Borrow<ElabEnv>>(
         #[cfg(test)]
         body_views: normalized_body_view_selection,
     } = normalize_native_closure(
-        &manifest,
+        manifest,
         env,
-        &package,
-        &symbols,
-        &symbol_table,
-        NativeRoot {
+        package,
+        symbols,
+        symbol_table,
+        &NativeRoot {
             id: checked.main,
             symbol: plan.main.clone(),
             kind: CompilerTargetKind::Executable,
             body: None,
         },
-        &libraries,
+        libraries,
+        one,
     )?;
     let join_answer_symbols = crate::erasure::CheckedJoinAnswerSymbols {
         int: symbols
@@ -3438,7 +3509,7 @@ fn prepare_native_program_from_elaborated<E: std::borrow::Borrow<ElabEnv>>(
             &normalized_host_package,
             closure.reachable_declarations.iter(),
             &plan.main,
-            &host_spine,
+            host_spine,
             join_answer_symbols,
             recursive_invocation_templates,
             computational_ih_slot_templates,
@@ -3453,13 +3524,9 @@ fn prepare_native_program_from_elaborated<E: std::borrow::Borrow<ElabEnv>>(
         SymbolNamespace::Metadata,
         vec![package_name.to_string(), "NativeJoinPlanV1".to_string()],
     );
-    package
-        .artifact
-        .semantic
-        .symbols
-        .insert(join_plan_symbol.clone());
-    package
-        .artifact
+    let mut artifact = package.artifact.clone();
+    artifact.semantic.symbols.insert(join_plan_symbol.clone());
+    artifact
         .semantic
         .metadata
         .insert(join_plan_symbol.clone(), join_plan_bytes.clone());
@@ -3470,16 +3537,15 @@ fn prepare_native_program_from_elaborated<E: std::borrow::Borrow<ElabEnv>>(
             "OrientedSubcontinuationPlanV1".to_string(),
         ],
     );
-    package
-        .artifact
+    artifact
         .semantic
         .symbols
         .insert(oriented_subcontinuation_plan_symbol.clone());
-    package.artifact.semantic.metadata.insert(
+    artifact.semantic.metadata.insert(
         oriented_subcontinuation_plan_symbol.clone(),
         oriented_subcontinuation_plan_bytes.clone(),
     );
-    package = emit_checked_core_package(package.header.clone(), package.artifact.clone())
+    let package = emit_checked_core_package(package.header.clone(), artifact)
         .map_err(CompilerDriverError::from)
         .map_err(NativeProgramBuildError::Driver)?;
     planned
@@ -3554,7 +3620,7 @@ fn prepare_native_program_from_elaborated<E: std::borrow::Borrow<ElabEnv>>(
     };
     retain_trust_of_declarations(&mut runtime_program);
     runtime_program.erased_core.metadata.library_functions = libraries.runtime_functions();
-    runtime_program.erased_core.metadata.constructor_digests = Some(constructor_digests);
+    runtime_program.erased_core.metadata.constructor_digests = Some(constructor_digests.clone());
     #[cfg(test)]
     let normalized_host_view = (Box::new(normalized_host_package), normalized_body_view_selection);
     Ok(NativeProgramPreparationV1 {
@@ -3563,19 +3629,19 @@ fn prepare_native_program_from_elaborated<E: std::borrow::Borrow<ElabEnv>>(
         #[cfg(test)]
         fold_slot_seeds,
         package: Box::new(package),
-        plan: Box::new(plan),
-        plan_bytes: plan_bytes_retained,
-        plan_transport_hash,
-        host_spine: Box::new(host_spine),
+        plan: plan.clone(),
+        plan_bytes: plan_bytes.clone(),
+        plan_transport_hash: fingerprint(plan_bytes),
+        host_spine: host_spine.clone(),
         closure: Box::new(closure),
         executable_closure,
         executable_entrypoint: Box::new(executable_entrypoint),
         runtime_program: Box::new(runtime_program),
         selected,
-        open_obligation_reports,
+        open_obligation_reports: open_obligation_reports.clone(),
         bracket_regions,
-        resolution_report,
-        libraries,
+        resolution_report: resolution_report.clone(),
+        libraries: libraries.clone(),
     })
 }
 
@@ -3643,8 +3709,9 @@ fn normalize_native_closure(
     package: &CheckedCorePackage,
     symbols: &BTreeMap<GlobalId, StableSymbol>,
     symbol_table: &StableSymbolTable,
-    root: NativeRoot,
+    root: &NativeRoot,
     libraries: &ImportedLibraries,
+    one: &FormTry,
 ) -> Result<NormalizedNativeClosure, NativeProgramBuildError> {
     let selector = TargetSelector::StableSymbol {
         package_identity: package.header.package_identity.clone(),
@@ -3902,11 +3969,16 @@ fn normalize_native_closure(
             taken_apart.insert(*id, second);
         }
     }
+    work.set_opens_what_computes(one.forms != Forms::First);
+    work.set_most_steps(one.most_steps);
     let mut passed_functions = crate::omega_erasure::PassedFunctions::of(root.id);
     // The first round takes the functions that are passed for a parameter to wait for all of
-    // their arguments, and most programs need no other. Nothing in `work` lasts longer than
-    // one body. In `checked` stay the definitions of a round before, which nothing names.
+    // their arguments, and most programs need no other. In `work` only the steps are counted
+    // over all rounds. In `checked` stay the definitions of a round before, which nothing
+    // names.
     let (finished, made_groups) = loop {
+        let mut choices = Choices::default();
+        work.take_left_closed();
         // Recursive barriers give this normalization its own immutable environment.
         let mut normalized_omega_memo = crate::omega_erasure::ClassifyMemo::new();
         // Every body is normalized before the first definition is made of one: the memo
@@ -3957,15 +4029,38 @@ fn normalize_native_closure(
             // result bound in front of the match; and functions that are used more than once as
             // definitions, or written at each use.
             let mut has_folds = true;
-            let mut way = [(false, true), (true, true), (true, false)].into_iter();
+            let ways = [(false, true), (true, true), (true, false)];
+            // Another try begins with a later way, if that one moves no fault.
+            let mut may_move = one.forms == Forms::First;
+            let mut way = ways.iter().skip(match one.forms {
+                Forms::First => 0,
+                Forms::InPlace => 1,
+                Forms::WrittenOut => 2,
+            });
             let done = loop {
-                let (binds_in_front, defines) = way.next().expect("the last way makes nothing");
+                let &(binds_in_front, defines) = way.next().expect("the last way makes nothing");
                 if binds_in_front && defines && !has_folds {
                     continue;
                 }
                 work.set_binds_in_front(binds_in_front);
                 work.set_defines(defines);
-                let bound = normalize(&work)?;
+                work.take_moved_fault();
+                let bound = normalize(&work);
+                // Before anything asks what is unfinished for its form.
+                if work.is_out_of_steps() {
+                    one.normalized(choices, work.steps());
+                    return Err(NativeProgramBuildError::Driver(
+                        CompilerDriverError::Elaboration(ElabError::Internal(format!(
+                            "another form of {symbol} takes too many steps"
+                        ))),
+                    ));
+                }
+                let bound = bound?;
+                if !may_move && work.take_moved_fault() {
+                    may_move = true;
+                    way = ways.iter().skip(0);
+                    continue;
+                }
                 if !defines {
                     break crate::omega_erasure::Finished::as_it_is(bound);
                 }
@@ -3986,6 +4081,11 @@ fn normalize_native_closure(
                     ),
                 }
             };
+            // Where another form would move a fault, the definition has only this one.
+            if one.forms == Forms::First || !may_move {
+                choices.folds |= !done.groups.is_empty();
+                choices.functions |= !done.functions.is_empty();
+            }
             // No name in a source holds a space.
             let made = |what: &str, at: usize| {
                 let mut components = symbol.components.clone();
@@ -4011,6 +4111,8 @@ fn normalize_native_closure(
                 made_groups.push(members);
             }
         }
+        choices.closed = work.take_left_closed();
+        one.normalized(choices, work.steps());
         // Every body is a normal form now, so an argument shows whether it is a pair.
         if !taken_apart.is_empty() {
             for (_, _, body) in &mut finished {
@@ -4211,7 +4313,7 @@ pub struct NativeProgramPreparationV1 {
     open_obligation_reports: Vec<String>,
     bracket_regions: Vec<NormalizedBracketRegion>,
     resolution_report: Option<String>,
-    libraries: ImportedLibraries,
+    libraries: std::sync::Arc<ImportedLibraries>,
 }
 
 impl NativeProgramPreparationV1 {
@@ -4303,8 +4405,83 @@ pub fn compile_native_program_sources(
     output_dir: impl AsRef<Path>,
     profile: impl Into<ken_runtime::ProgramResourcesV1>,
 ) -> Result<NativeProgramBuildOutput, NativeProgramBuildError> {
-    let preparation = prepare_native_program_sources(package_name, sources)?;
-    complete_native_program_preparation(preparation, output_dir, profile)
+    require_native_package_name(package_name)?;
+    let elaborated = elaborate_native_program_sources(sources)?;
+    build_native_program(package_name, elaborated, false)?.complete(output_dir, profile)
+}
+
+/// A program whose native build asks the environment nothing more.
+#[derive(Debug)]
+pub struct BuiltNativeProgramV1 {
+    resolution_report: Option<String>,
+    outcome: BuildOutcome,
+}
+
+#[derive(Debug)]
+enum BuildOutcome {
+    /// No definition had a choice, so the object can be made when the environment is gone.
+    Prepared(NativeProgramPreparationV1),
+    Object(NativeProgramPreparationV1, Box<ken_runtime::BoundProcessObject>),
+    /// Lowering has no code for it in any form, or failed.
+    Refused(ken_runtime::ObjectLinkerPackagingError),
+}
+
+impl BuiltNativeProgramV1 {
+    /// The route-local checked-identity observation, when requested at entry.
+    pub fn resolution_report(&self) -> Option<&str> {
+        self.resolution_report.as_deref()
+    }
+
+    /// Write the program to the folder `output_dir`. Nothing is written for one that is
+    /// refused.
+    pub fn complete(
+        self,
+        output_dir: impl AsRef<Path>,
+        profile: impl Into<ken_runtime::ProgramResourcesV1>,
+    ) -> Result<NativeProgramBuildOutput, NativeProgramBuildError> {
+        match self.outcome {
+            BuildOutcome::Prepared(preparation) => {
+                emit_native_program_preparation(preparation, output_dir, profile)
+            }
+            BuildOutcome::Object(preparation, object) => {
+                link_native_program(preparation, *object, output_dir, profile)
+            }
+            BuildOutcome::Refused(error) => Err(NativeProgramBuildError::Packaging(error)),
+        }
+    }
+}
+
+/// Prepare the native build of `elaborated`, with the best forms of its definitions that
+/// native code has code for ([`way_back`]). Where there is a choice, only the object shows
+/// that, so it is made here.
+///
+/// What lowering says is part of the answer and no error: an error makes
+/// [`check_with_saved_modules`](crate::modules::check_with_saved_modules) elaborate again.
+fn build_native_program<E: std::borrow::Borrow<ElabEnv>>(
+    package_name: &str,
+    elaborated: ElaboratedNativeProgramV1<E>,
+    report: bool,
+) -> Result<BuiltNativeProgramV1, NativeProgramBuildError> {
+    let mut admitted = admit_native_program(package_name, elaborated, report)?;
+    let resolution_report = admitted.resolution_report.take();
+    let outcome = with_way_back(|one| {
+        let preparation = prepare_admitted_program(&admitted, one)?;
+        // A run that asked for what was left out is repeated whatever it answers.
+        let env: &ElabEnv = admitted.env.borrow();
+        if one.is_the_only_one() || env.env.asked_for_left_out() {
+            return Ok(BuildOutcome::Prepared(preparation));
+        }
+        let object = emit_native_program_object(&preparation)?;
+        Ok(BuildOutcome::Object(preparation, Box::new(object)))
+    });
+    let outcome = match outcome {
+        Err(NativeProgramBuildError::Packaging(error)) => BuildOutcome::Refused(error),
+        outcome => outcome?,
+    };
+    Ok(BuiltNativeProgramV1 {
+        resolution_report,
+        outcome,
+    })
 }
 
 /// Consume the compiler-owned preparation by value and finish object emission.
@@ -4328,16 +4505,27 @@ fn emit_native_program_preparation(
     output_dir: impl AsRef<Path>,
     profile: impl Into<ken_runtime::ProgramResourcesV1>,
 ) -> Result<NativeProgramBuildOutput, NativeProgramBuildError> {
-    let output_dir = output_dir.as_ref();
+    let object = emit_native_program_object(&preparation)?;
+    link_native_program(preparation, object, output_dir, profile)
+}
+
+/// The object of a prepared program, in memory.
+fn emit_native_program_object(
+    preparation: &NativeProgramPreparationV1,
+) -> Result<ken_runtime::BoundProcessObject, NativeProgramBuildError> {
+    let entrypoint = bound_process_entrypoint(preparation);
+    ken_runtime::emit_bound_process_object(&preparation.runtime_program, &entrypoint)
+        .map_err(NativeProgramBuildError::Packaging)
+}
+
+fn bound_process_entrypoint(
+    preparation: &NativeProgramPreparationV1,
+) -> Box<ken_runtime::BoundProcessEntrypoint> {
     let plan = preparation.plan.as_ref();
     let host_spine = preparation.host_spine.as_ref();
-    let NativeProgramPreparationV1 {
-        plan_transport_hash,
-        ..
-    } = &preparation;
-    let artifact = ken_runtime::build_bound_process_starter_executable_artifact(
-        &preparation.runtime_program,
-        &ken_runtime::BoundProcessEntrypoint {
+    let plan_transport_hash = &preparation.plan_transport_hash;
+    Box::new(
+        ken_runtime::BoundProcessEntrypoint {
             target_symbol: plan.main.to_string(),
             program_caps_constructor: plan.program_caps_constructor.to_string(),
             authority: match plan.authority_name.as_str() {
@@ -4472,6 +4660,20 @@ fn emit_native_program_preparation(
                 bool_true: host_spine.bool_true.to_string(),
             },
         },
+    )
+}
+
+/// Write the object of `preparation`, and link the program that it is.
+fn link_native_program(
+    preparation: NativeProgramPreparationV1,
+    object: ken_runtime::BoundProcessObject,
+    output_dir: impl AsRef<Path>,
+    profile: impl Into<ken_runtime::ProgramResourcesV1>,
+) -> Result<NativeProgramBuildOutput, NativeProgramBuildError> {
+    let output_dir = output_dir.as_ref();
+    let artifact = ken_runtime::link_bound_process_starter_executable_artifact(
+        object,
+        &bound_process_entrypoint(&preparation),
         preparation.libraries.archives(),
         output_dir,
         // Deployment policy enters as a required argument above; this emitter

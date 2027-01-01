@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use object::read::archive::ArchiveFile;
 use object::{Object, ObjectSection, ObjectSymbol, SectionFlags, SymbolKind};
 
-use crate::object_linker_packaging::{packaging_error, packaging_error_with_cause};
+use crate::object_linker_packaging::{emission_error, packaging_error};
 use crate::{
     LibraryExportShape, ObjectLinkerPackagingError, ObjectLinkerPackagingStage, RuntimeProgram,
 };
@@ -46,14 +46,7 @@ pub fn emit_library_export_object(
         native_name,
         shape,
     )
-    .map_err(|error| {
-        packaging_error_with_cause(
-            ObjectLinkerPackagingStage::ObjectEmission,
-            error.cause(),
-            "library_export_object",
-            error.to_string(),
-        )
-    })
+    .map_err(|error| emission_error("library_export_object", &error))
 }
 
 /// The archive that holds `(native name, object)` for each export, in the order

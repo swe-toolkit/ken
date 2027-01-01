@@ -1029,6 +1029,18 @@ pub(crate) struct KeptWork {
     /// Whether a recursive result that can fault was written where it is read. If no run
     /// reads it, its fault is gone, though the program as written has it.
     placed: std::cell::Cell<bool>,
+    /// Whether a choice between functions is opened under the `λ` of its arms although one
+    /// of them computes there before it gets its next argument. What can fault is not moved.
+    opens_what_computes: bool,
+    /// Whether a choice was left closed for that reason alone.
+    left_closed: std::cell::Cell<bool>,
+    /// Whether a recursive result that can fault was bound in front of a match although not
+    /// every run reads it there.
+    moved_fault: std::cell::Cell<bool>,
+    /// How many terms were normalized, and the most that may be. Without one left, the rest
+    /// stays as it is, and what comes out is no normal form.
+    steps: std::cell::Cell<usize>,
+    most_steps: Option<usize>,
 }
 
 impl KeptWork {
@@ -1088,6 +1100,44 @@ impl KeptWork {
     /// is bound in front of that.
     pub(crate) fn set_binds_in_front(&mut self, binds: bool) {
         self.binds_in_front = binds;
+    }
+
+    /// Whether a choice is opened although one of its arms computes under the `λ`.
+    pub(crate) fn set_opens_what_computes(&mut self, opens: bool) {
+        self.opens_what_computes = opens;
+    }
+
+    /// Whether [`Self::set_opens_what_computes`] would have opened a choice that was left
+    /// closed since this was last asked.
+    pub(crate) fn take_left_closed(&self) -> bool {
+        self.left_closed.take()
+    }
+
+    /// Whether a fault was moved in front of a match since this was last asked.
+    pub(crate) fn take_moved_fault(&self) -> bool {
+        self.moved_fault.take()
+    }
+
+    /// Normalize no more than this many terms, in all bodies together.
+    pub(crate) fn set_most_steps(&mut self, most: Option<usize>) {
+        self.most_steps = most;
+    }
+
+    pub(crate) fn steps(&self) -> usize {
+        self.steps.get()
+    }
+
+    /// Whether what was normalized last is unfinished for want of steps.
+    pub(crate) fn is_out_of_steps(&self) -> bool {
+        self.most_steps.is_some_and(|most| self.steps.get() > most)
+    }
+
+    /// Takes one step. Answers `false` if none is left.
+    fn step(&self) -> bool {
+        if !self.is_out_of_steps() {
+            self.steps.set(self.steps.get() + 1);
+        }
+        !self.is_out_of_steps()
     }
 
     /// Prepare to normalize the body of `id`: its cycle is every definition
@@ -4006,7 +4056,7 @@ fn normalize_in(
     work: &KeptWork,
     memo: &mut ClassifyMemo,
 ) -> Term {
-    if work.copies.get() == Some(0) || !memo.step() {
+    if work.copies.get() == Some(0) || !work.step() || !memo.step() {
         return t.clone();
     }
     let ty = infer_node(checked, ctx, t);
@@ -4626,6 +4676,7 @@ fn bind_where_read(
                 }
             }
             if is_left && !is_function(head.checked, ctx, t) {
+                head.work.moved_fault.set(true);
                 return Some(bind_result(t, i, ty.clone()));
             }
             any.then(|| args.into_iter().fold(function, Term::app))
@@ -4644,11 +4695,13 @@ fn bind_where_read(
                 bound.unwrap_or_else(|| part.clone())
             });
             if is_left && !is_function(head.checked, ctx, t) {
+                head.work.moved_fault.set(true);
                 return Some(bind_result(t, i, ty.clone()));
             }
             any.then_some(bound)
         }
         t if is_enclosed && !is_function(head.checked, ctx, t) => {
+            head.work.moved_fault.set(true);
             Some(bind_result(t, i, ty.clone()))
         }
         _ => None,
@@ -5085,7 +5138,12 @@ fn normalize_components(
                     choices: true,
                     in_front: work.binds_in_front,
                 };
+                let moved = work.moved_fault.get();
                 share_results(&head, ctx, *fam, &mut methods, &results);
+                // What is only asked about goes into no program.
+                if memo.asking {
+                    work.moved_fault.set(moved);
+                }
             }
             Term::Elim {
                 fam: *fam,
