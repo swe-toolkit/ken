@@ -72,45 +72,34 @@ import Capability.Process.Report
     finish,
     finish_early,
     no_report,
-    put_piece,
-    stop)
+    put_piece)
 
-import Capability.System.Buffer (BufferHandle)
+import Capability.System.ErrorText (resource_error_text)
 
-import Capability.System.ErrorText (io_error_text, resource_error_text)
+import Capability.System.IO (Again, Done, Turn)
 
-import Capability.System.IO
-  (Again,
-    Done,
-    InputChunk,
-    InputEnd,
-    InputFailed,
-    InputOctets,
-    Turn,
-    loop_doublings,
-    readNextChunk,
-    readStdinChunk,
-    repeat_turns)
-
-import Capability.System.Resource
-  (ResourceBracketResult,
-    ResourceNoValue,
-    ResourceReleased,
-    ResourceUnreleased,
-    resource_as_error,
-    resource_bracket_end,
-    withBuffer,
-    withResource)
+import Capability.System.Operand
+  (Fed,
+    FedToEnd,
+    FedToFailure,
+    FedUntil,
+    OperandAnswer,
+    OperandRead,
+    OperandUnclosed,
+    OperandUnopened,
+    feedOperand)
 
 import Core.Classes.LawfulClasses (IsTrue, bool_and, bool_not, bool_or, bytes_deceq_eq)
 
-import Core.Logic.Transport (cong, sym, trans)
+import Core.Logic.Transport (cong, trans)
 
 import Data.Binary.BytesJoin (around, bytes_join, one_octet)
 
 import Data.Collections.Derived (filter, list_append, reverse)
 
-import Data.Collections.List (reverse_onto)
+import Data.Collections.List (list_concat, reverse_onto)
+
+import Data.Collections.StepThrough (MkStepped, Stepped, pass_pieces, pieces_do_not_show)
 
 import Data.Sums.Combinators (is_some)
 
@@ -128,7 +117,7 @@ proc main
         MkProcessInput argv env _ ↦
           match read_command (is_some Bytes (environment_value b"POSIXLY_CORRECT" env)) argv {
             Err ending ↦ finish_early ReadOnly b"cut" ending;
-            Ok job ↦ cut_buffered cap job
+            Ok (MkJob plan names) ↦ cut_each cap plan no_report names
           }
       }
   }
@@ -903,7 +892,7 @@ data Place =
   | Between Int Bool
   | InField Int Bool Bool
 
-data Passed = MkPassed (List UInt8) Place
+const Passed : Type = Stepped Place UInt8
 
 fn pass
       (chosen : Int → Bool)
@@ -913,7 +902,7 @@ fn pass
       (text : List UInt8)
     : Passed =
   match text {
-    Nil ↦ MkPassed (Nil UInt8) place;
+    Nil ↦ passed_to place (Nil UInt8);
     Cons octet rest ↦
       pass_on chosen starts rule (pass_octet chosen starts rule place octet) rest
   }
@@ -927,7 +916,7 @@ fn pass_on
       (rest : List UInt8)
     : Passed =
   match passed {
-    MkPassed written place ↦
+    MkStepped place written ↦
       match written {
         Nil ↦ pass chosen starts rule place rest;
         Cons _ _ ↦ after written (pass chosen starts rule place rest)
@@ -936,7 +925,7 @@ fn pass_on
 
 fn after (written : List UInt8) (passed : Passed) : Passed =
   match passed {
-    MkPassed more place ↦ MkPassed (list_append UInt8 written more) place
+    MkStepped place more ↦ passed_to place (list_append UInt8 written more)
   }
 
 fn pass_octet
@@ -947,21 +936,21 @@ fn pass_octet
       match place {
         AtOctet count written ↦
           match is_same octet end {
-            True ↦ MkPassed (Cons UInt8 end (Nil UInt8)) (AtOctet 0 False);
+            True ↦ passed_to (AtOctet 0 False) (Cons UInt8 end (Nil UInt8));
             False ↦
               let next : Int =
                 add_int count 1
               in
                 match chosen next {
-                  False ↦ MkPassed (Nil UInt8) (AtOctet next written);
+                  False ↦ passed_to (AtOctet next written) (Nil UInt8);
                   True ↦
                     match starts next {
-                      False ↦ MkPassed (Cons UInt8 octet (Nil UInt8)) (AtOctet next True);
+                      False ↦ passed_to (AtOctet next True) (Cons UInt8 octet (Nil UInt8));
                       True ↦
                         joined
                           written
                           joiner
-                          (MkPassed (Cons UInt8 octet (Nil UInt8)) (AtOctet next True))
+                          (passed_to (AtOctet next True) (Cons UInt8 octet (Nil UInt8)))
                     }
                 }
           };
@@ -970,8 +959,8 @@ fn pass_octet
             True ↦ first_ended held (chosen 1);
             False ↦
               match is_same octet end {
-                True ↦ MkPassed (undelimited how end held) (FirstField (Nil UInt8));
-                False ↦ MkPassed (Nil UInt8) (FirstField (Cons UInt8 octet held))
+                True ↦ passed_to (FirstField (Nil UInt8)) (undelimited how end held);
+                False ↦ passed_to (FirstField (Cons UInt8 octet held)) (Nil UInt8)
               }
           };
         Between number written ↦
@@ -992,27 +981,30 @@ fn joined (yes : Bool) (joiner : List UInt8) (passed : Passed) : Passed =
     False ↦ passed
   }
 
+fn passed_to (place : Place) (written : List UInt8) : Passed =
+  MkStepped Place UInt8 place written
+
 fn first_ended (held : List UInt8) (shown : Bool) : Passed =
   match shown {
-    True ↦ MkPassed (reverse UInt8 held) (Between 1 True);
-    False ↦ MkPassed (Nil UInt8) (Between 1 False)
+    True ↦ passed_to (Between 1 True) (reverse UInt8 held);
+    False ↦ passed_to (Between 1 False) (Nil UInt8)
   }
 
 fn field_octet
       (how : How) (end : UInt8) (number : Int) (shown : Bool) (written : Bool) (octet : UInt8)
     : Passed =
   match is_delimiter how octet {
-    True ↦ MkPassed (Nil UInt8) (Between number written);
+    True ↦ passed_to (Between number written) (Nil UInt8);
     False ↦
       match is_same octet end {
-        True ↦ MkPassed (Cons UInt8 end (Nil UInt8)) (FirstField (Nil UInt8));
+        True ↦ passed_to (FirstField (Nil UInt8)) (Cons UInt8 end (Nil UInt8));
         False ↦
-          MkPassed
+          passed_to
+            (InField number shown written)
             (match shown {
               True ↦ Cons UInt8 octet (Nil UInt8);
               False ↦ Nil UInt8
             })
-            (InField number shown written)
       }
   }
 
@@ -1108,24 +1100,20 @@ fn closing (chosen : Int → Bool) (rule : Rule) (place : Place) : List UInt8 =
 
 ## Where the reads split does not show
 
-`reads_do_not_show` is about any number of reads. The tool cuts chunk by chunk,
-hands the place from one chunk to the next, and closes the last line at the end.
+`reads_do_not_show` is about any number of reads. The tool cuts piece by piece,
+hands the place from one piece to the next, and closes the last line at the end.
 That writes the octets that one pass over the whole input and its closing give.
-So two ways to split the same input write the same. It holds for every option and
-from every place, because nothing is asked of `chosen`, `starts` and the rule.
+So two ways to split the same input write the same. It holds for every option
+and from every place, because nothing is asked of `chosen`, `starts` and the
+rule.
+
+The proof is one use of `pieces_do_not_show` from
+`Data.Collections.StepThrough`. It asks that `pass` leaves the place as it is at
+the end of a text, and that it goes on behind each octet as `pass_onward` says.
+Both hold by computation.
 
 ```ken
-fn written (passed : Passed) : List UInt8 =
-  match passed {
-    MkPassed octets _ ↦ octets
-  }
-
-fn left (passed : Passed) : Place =
-  match passed {
-    MkPassed _ place ↦ place
-  }
-
--- What the chunks and the end of the input give in turn.
+-- What the pieces and the end of the input give in turn.
 fn written_by_chunks
       (chosen : Int → Bool)
       (starts : Int → Bool)
@@ -1133,251 +1121,42 @@ fn written_by_chunks
       (place : Place)
       (chunks : List (List UInt8))
     : List UInt8 =
-  match chunks {
-    Nil ↦ closing chosen rule place;
-    Cons chunk later ↦
-      list_append
-        UInt8
-        (written (pass chosen starts rule place chunk))
-        (written_by_chunks
-          chosen
-          starts
-          rule
-          (left (pass chosen starts rule place chunk))
-          later)
-  }
-
-fn all_of (chunks : List (List UInt8)) : List UInt8 =
-  match chunks {
-    Nil ↦ Nil UInt8;
-    Cons chunk later ↦ list_append UInt8 chunk (all_of later)
-  }
+  with_closing
+    chosen
+    rule
+    (pass_pieces Place UInt8 UInt8 (pass chosen starts rule) place chunks)
 
 fn with_closing (chosen : Int → Bool) (rule : Rule) (passed : Passed) : List UInt8 =
   match passed {
-    MkPassed octets place ↦ list_append UInt8 octets (closing chosen rule place)
-  }
-
--- What a second text adds.
-fn then_pass
-      (chosen : Int → Bool)
-      (starts : Int → Bool)
-      (rule : Rule)
-      (passed : Passed)
-      (text : List UInt8)
-    : Passed =
-  match passed {
-    MkPassed octets place ↦ after octets (pass chosen starts rule place text)
+    MkStepped place octets ↦ list_append UInt8 octets (closing chosen rule place)
   }
 
 theorem reads_do_not_show
-      (chosen : Int → Bool) (starts : Int → Bool) (rule : Rule) (chunks : List (List UInt8))
-    : (place : Place)
-      → Equal
+      (chosen : Int → Bool)
+      (starts : Int → Bool)
+      (rule : Rule)
+      (chunks : List (List UInt8))
+      (place : Place)
+    : Equal
         (List UInt8)
         (written_by_chunks chosen starts rule place chunks)
-        (with_closing chosen rule (pass chosen starts rule place (all_of chunks))) =
-  match chunks {
-    Nil ↦ λplace. Refl;
-    Cons chunk later ↦
-      λplace.
-        trans
-          (List UInt8)
-          (list_append
-            UInt8
-            (written (pass chosen starts rule place chunk))
-            (written_by_chunks
-              chosen
-              starts
-              rule
-              (left (pass chosen starts rule place chunk))
-              later))
-          (with_closing
-            chosen
-            rule
-            (then_pass chosen starts rule (pass chosen starts rule place chunk) (all_of later)))
-          (with_closing
-            chosen
-            rule
-            (pass chosen starts rule place (list_append UInt8 chunk (all_of later))))
-          (chunk_then_rest
-            chosen
-            starts
-            rule
-            later
-            (reads_do_not_show chosen starts rule later)
-            (pass chosen starts rule place chunk))
-          (cong
-            Passed
-            (List UInt8)
-            (then_pass chosen starts rule (pass chosen starts rule place chunk) (all_of later))
-            (pass chosen starts rule place (list_append UInt8 chunk (all_of later)))
-            (with_closing chosen rule)
-            (two_passes chosen starts rule chunk (all_of later) place))
-  }
-
-theorem chunk_then_rest
-      (chosen : Int → Bool)
-      (starts : Int → Bool)
-      (rule : Rule)
-      (later : List (List UInt8))
-      (rest : (place : Place)
-        → Equal
-        (List UInt8)
-        (written_by_chunks chosen starts rule place later)
-        (with_closing chosen rule (pass chosen starts rule place (all_of later))))
-      (passed : Passed)
-    : Equal
-        (List UInt8)
-        (list_append
-          UInt8
-          (written passed)
-          (written_by_chunks chosen starts rule (left passed) later))
-        (with_closing chosen rule (then_pass chosen starts rule passed (all_of later))) =
-  match passed {
-    MkPassed octets place ↦
-      trans
-        (List UInt8)
-        (list_append UInt8 octets (written_by_chunks chosen starts rule place later))
-        (list_append
-          UInt8
-          octets
-          (with_closing chosen rule (pass chosen starts rule place (all_of later))))
-        (with_closing chosen rule (after octets (pass chosen starts rule place (all_of later))))
-        (cong
-          (List UInt8)
-          (List UInt8)
-          (written_by_chunks chosen starts rule place later)
-          (with_closing chosen rule (pass chosen starts rule place (all_of later)))
-          (list_append UInt8 octets)
-          (rest place))
-        (closing_after chosen rule octets (pass chosen starts rule place (all_of later)))
-  }
-
-theorem closing_after
-      (chosen : Int → Bool) (rule : Rule) (octets : List UInt8) (passed : Passed)
-    : Equal
-        (List UInt8)
-        (list_append UInt8 octets (with_closing chosen rule passed))
-        (with_closing chosen rule (after octets passed)) =
-  match passed {
-    MkPassed more place ↦
-      sym
-        (List UInt8)
-        (list_append UInt8 (list_append UInt8 octets more) (closing chosen rule place))
-        (list_append UInt8 octets (list_append UInt8 more (closing chosen rule place)))
-        ((proof assoc for list_append) UInt8 octets more (closing chosen rule place))
-  }
-
-theorem two_passes
-      (chosen : Int → Bool)
-      (starts : Int → Bool)
-      (rule : Rule)
-      (a : List UInt8)
-      (b : List UInt8)
-    : (place : Place)
-      → Equal Passed
-        (then_pass chosen starts rule (pass chosen starts rule place a) b)
-        (pass chosen starts rule place (list_append UInt8 a b)) =
-  match a {
-    Nil ↦ λplace. after_nothing (pass chosen starts rule place b);
-    Cons octet rest ↦
-      λplace.
-        after_octet
-          chosen
-          starts
-          rule
-          rest
-          b
-          (two_passes chosen starts rule rest b)
-          (pass_octet chosen starts rule place octet)
-  }
-
-theorem after_nothing (passed : Passed) : Equal Passed (after (Nil UInt8) passed) passed =
-  match passed {
-    MkPassed _ _ ↦ Refl
-  }
-
-theorem after_octet
-      (chosen : Int → Bool)
-      (starts : Int → Bool)
-      (rule : Rule)
-      (rest : List UInt8)
-      (b : List UInt8)
-      (later : (place : Place)
-        → Equal
-        Passed
-        (then_pass chosen starts rule (pass chosen starts rule place rest) b)
-        (pass chosen starts rule place (list_append UInt8 rest b)))
-      (passed : Passed)
-    : Equal Passed
-        (then_pass chosen starts rule (pass_on chosen starts rule passed rest) b)
-        (pass_on chosen starts rule passed (list_append UInt8 rest b)) =
-  match passed {
-    MkPassed octets place ↦
-      match octets {
-        Nil ↦ later place;
-        Cons first others ↦
-          trans
-            Passed
-            (then_pass
-              chosen
-              starts
-              rule
-              (after (Cons UInt8 first others) (pass chosen starts rule place rest))
-              b)
-            (after
-              (Cons UInt8 first others)
-              (then_pass chosen starts rule (pass chosen starts rule place rest) b))
-            (after
-              (Cons UInt8 first others)
-              (pass chosen starts rule place (list_append UInt8 rest b)))
-            (pass_after
-              chosen
-              starts
-              rule
-              b
-              (Cons UInt8 first others)
-              (pass chosen starts rule place rest))
-            (cong
-              Passed
-              Passed
-              (then_pass chosen starts rule (pass chosen starts rule place rest) b)
-              (pass chosen starts rule place (list_append UInt8 rest b))
-              (after (Cons UInt8 first others))
-              (later place))
-      }
-  }
-
-theorem pass_after
-      (chosen : Int → Bool)
-      (starts : Int → Bool)
-      (rule : Rule)
-      (b : List UInt8)
-      (octets : List UInt8)
-      (passed : Passed)
-    : Equal Passed
-        (then_pass chosen starts rule (after octets passed) b)
-        (after octets (then_pass chosen starts rule passed b)) =
-  match passed {
-    MkPassed more place ↦ after_twice octets more (pass chosen starts rule place b)
-  }
-
-theorem after_twice
-      (octets : List UInt8) (more : List UInt8) (passed : Passed)
-    : Equal Passed
-        (after (list_append UInt8 octets more) passed)
-        (after octets (after more passed)) =
-  match passed {
-    MkPassed last place ↦
-      cong
-        (List UInt8)
-        Passed
-        (list_append UInt8 (list_append UInt8 octets more) last)
-        (list_append UInt8 octets (list_append UInt8 more last))
-        (λall. MkPassed all place)
-        ((proof assoc for list_append) UInt8 octets more last)
-  }
+        (with_closing chosen rule (pass chosen starts rule place (list_concat UInt8 chunks))) =
+  cong
+    Passed
+    (List UInt8)
+    (pass_pieces Place UInt8 UInt8 (pass chosen starts rule) place chunks)
+    (pass chosen starts rule place (list_concat UInt8 chunks))
+    (with_closing chosen rule)
+    (pieces_do_not_show
+      Place
+      UInt8
+      UInt8
+      (pass chosen starts rule)
+      (pass_octet chosen starts rule)
+      (λ_. Refl)
+      (λ_ _ _. Refl)
+      chunks
+      place)
 ```
 
 ## Only the named positions count
@@ -1653,43 +1432,12 @@ next. If a read fails later, the line that was begun is ended first, and the
 message comes after it. Each FILE starts a new line, and with it a new input for
 `-d $'\n'`.
 
-```ken
--- One buffer serves every file.
-proc cut_buffered
-      (cap : Cap ReadOnly) (job : Job)
-    : HostIO ReadOnly ExitCode
-    visits [FS, Console] =
-  match job {
-    MkJob plan names ↦
-      host_bind
-        ReadOnly
-        (Result ResourceError (ResourceBracketResult ExitCode ExitCode))
-        ExitCode
-        (withBuffer
-          ReadOnly
-          ExitCode
-          ExitCode
-          chunk_capacity
-          (λbuffer.
-            resource_as_error ReadOnly ExitCode (cut_each cap plan buffer no_report names)))
-        (λdone.
-          match done {
-            Err e ↦ stop ReadOnly b"cut" (resource_error_text e);
-            Ok bracket ↦
-              match resource_bracket_end ExitCode bracket {
-                ResourceReleased code ↦ host_pure ReadOnly ExitCode code;
-                ResourceUnreleased _ e ↦ stop ReadOnly b"cut" (resource_error_text e);
-                ResourceNoValue e ↦ stop ReadOnly b"cut" (resource_error_text e)
-              }
-          })
-  }
+`left_over` says what is still to write of an operand, and which failures to
+report after it. `finish_operand` does both, so this code is there once.
 
+```ken
 proc cut_each
-      (cap : Cap ReadOnly)
-      (plan : Plan)
-      (buffer : BufferHandle)
-      (report : Report)
-      (names : List Bytes)
+      (cap : Cap ReadOnly) (plan : Plan) (report : Report) (names : List Bytes)
     : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match names {
@@ -1699,120 +1447,108 @@ proc cut_each
         ReadOnly
         Sent
         ExitCode
-        (cut_operand cap plan buffer report name)
+        (cut_operand cap plan report name)
         (λwent.
           match went {
             RunEnds last ↦ finish ReadOnly b"cut" last;
-            StillOpen next ↦ cut_each cap plan buffer next rest
+            StillOpen next ↦ cut_each cap plan next rest
           })
   }
 
 proc cut_operand
-      (cap : Cap ReadOnly)
-      (plan : Plan)
-      (buffer : BufferHandle)
-      (report : Report)
-      (name : Bytes)
+      (cap : Cap ReadOnly) (plan : Plan) (report : Report) (name : Bytes)
     : HostIO ReadOnly Sent
     visits [FS, Console] =
-  match name {
-    b"-" ↦ cut_source plan (readStdinChunk ReadOnly) name report;
-    b"" ↦ failed name (io_error_text IOError.NotFound) report;
-    _ ↦
+  host_bind
+    ReadOnly
+    (OperandAnswer (Fed Copying Report))
+    Sent
+    (feedOperand
+      ReadOnly
+      Copying
+      Report
+      cap
+      name
+      (cut_piece plan)
+      (MkCopying (first_place plan) report))
+    (λanswer. finish_operand name (left_over plan report answer))
+
+-- What is still to write of an operand, and the failures to report after it. Or standard
+-- output ended the run.
+data LeftOver = MkLeftOver Bytes Report (List ResourceError) | RunEnded Report
+
+fn left_over
+      (plan : Plan) (report : Report) (answer : OperandAnswer (Fed Copying Report))
+    : LeftOver =
+  match answer {
+    OperandUnopened why ↦ MkLeftOver b"" report (Cons ResourceError why (Nil ResourceError));
+    OperandRead fed ↦ after_reading plan fed (Nil ResourceError);
+    OperandUnclosed fed why ↦
+      after_reading plan fed (Cons ResourceError why (Nil ResourceError))
+  }
+
+fn after_reading
+      (plan : Plan) (fed : Fed Copying Report) (later : List ResourceError)
+    : LeftOver =
+  match fed {
+    FedToEnd (MkCopying place report) ↦ MkLeftOver (cut_end plan place) report later;
+    FedToFailure (MkCopying place report) why ↦
+      MkLeftOver (cut_end plan place) report (Cons ResourceError why later);
+    FedUntil report ↦ RunEnded report
+  }
+
+proc finish_operand (name : Bytes) (left : LeftOver) : HostIO ReadOnly Sent visits [Console] =
+  match left {
+    RunEnded report ↦ host_pure ReadOnly Sent (RunEnds report);
+    MkLeftOver text report failures ↦
       host_bind
         ReadOnly
-        (Result FileError (ResourceBracketResult Sent Sent))
         Sent
-        (withResource
-          ReadOnly
-          Sent
-          Sent
-          cap
-          name
-          ResourceOpenMode.ResourceRead
-          (λfile.
-            resource_as_error
-              ReadOnly
-              Sent
-              (cut_source plan (readNextChunk ReadOnly file buffer) name report)))
-        (λdone.
-          match done {
-            Err (MkFileError _ _ cause) ↦ failed name (io_error_text cause) report;
-            Ok bracket ↦
-              match resource_bracket_end Sent bracket {
-                ResourceReleased went ↦ host_pure ReadOnly Sent went;
-                ResourceUnreleased went e ↦ not_closed name e went;
-                ResourceNoValue e ↦ not_closed name e (StillOpen report)
-              }
+        Sent
+        (put text report)
+        (λsent.
+          match sent {
+            RunEnds last ↦ host_pure ReadOnly Sent (RunEnds last);
+            StillOpen last ↦ complain_each name failures last
           })
   }
 
--- Failing to close a file is reported as failing to read it.
-proc not_closed
-      (name : Bytes) (e : ResourceError) (went : Sent)
+proc complain_each
+      (name : Bytes) (failures : List ResourceError) (report : Report)
     : HostIO ReadOnly Sent
     visits [Console] =
-  match went {
-    RunEnds _ ↦ host_pure ReadOnly Sent went;
-    StillOpen report ↦ failed name (resource_error_text e) report
+  match failures {
+    Nil ↦ host_pure ReadOnly Sent (StillOpen report);
+    Cons why rest ↦
+      host_bind
+        ReadOnly
+        Report
+        Sent
+        (complain
+          ReadOnly
+          b"cut"
+          (around (shell_escape_bytes name) b": " (resource_error_text why))
+          report)
+        (complain_each name rest)
   }
-
-proc cut_source
-      (plan : Plan) (source : Source) (name : Bytes) (report : Report)
-    : HostIO ReadOnly Sent
-    visits [FS, Console] =
-  host_bind
-    ReadOnly
-    Copied
-    Sent
-    (copy plan source (MkCopying (first_place plan) report))
-    (λcopied.
-      match copied {
-        CopyEnded last ↦ host_pure ReadOnly Sent (RunEnds last);
-        MkCopied last problem ↦
-          match problem {
-            None ↦ host_pure ReadOnly Sent (StillOpen last);
-            Some why ↦ failed name why last
-          }
-      })
-
-proc failed
-      (name : Bytes) (why : Bytes) (report : Report)
-    : HostIO ReadOnly Sent
-    visits [Console] =
-  host_bind
-    ReadOnly
-    Report
-    Sent
-    (complain ReadOnly b"cut" (around (shell_escape_bytes name) b": " why) report)
-    (λlater. host_pure ReadOnly Sent (StillOpen later))
 ```
 
 ## Reading
 
-A chunk is at most 4096 octets. What it gives is written before the next is read.
-`copy` is `repeat_turns` from `Capability.System.IO`, with its bound of 2^54 reads.
-A `withResource` or `withBuffer` whose release fails keeps the body's error but not
-its value, so every body here returns its result with `resource_as_error`.
+`feedOperand` of `Capability.System.Operand` opens an operand, reads it in
+pieces of at most 4096 octets, and closes it. `cut_piece` is all that the tool
+does with a piece, and what it gives is written before the next one is read.
 
 ```ken
-const chunk_capacity : Int = 4096
-
--- Reads the next chunk.
-const Source : Type = HostIO ReadOnly InputChunk
-
--- Where the last chunk ended, and what has failed so far.
+-- Where the last piece ended, and what has failed so far.
 data Copying = MkCopying Place Report
-
--- What has failed so far, and why a read failed. Or standard output ended the run.
-data Copied = MkCopied Report (Option Bytes) | CopyEnded Report
 
 fn first_place (plan : Plan) : Place =
   match plan {
     MkPlan _ _ rule ↦ at_start rule
   }
 
--- What to write of a chunk, and where it ends.
+-- What to write of a piece, and where it ends.
 data Selected = MkSelected Bytes Place
 
 fn cut_chunk (plan : Plan) (place : Place) (chunk : Bytes) : Selected =
@@ -1825,7 +1561,7 @@ fn cut_chunk (plan : Plan) (place : Place) (chunk : Bytes) : Selected =
             (starts_part how complement ranges)
             rule place
             (bytes_to_list chunk) {
-            MkPassed octets next ↦ MkSelected (list_to_bytes octets) next
+            MkStepped next octets ↦ MkSelected (list_to_bytes octets) next
           }
       }
   }
@@ -1836,84 +1572,28 @@ fn cut_end (plan : Plan) (place : Place) : Bytes =
       list_to_bytes (closing (is_chosen complement ranges) rule place)
   }
 
-proc copy
-      (plan : Plan) (source : Source) (copying : Copying)
-    : HostIO ReadOnly Copied
-    visits [FS, Console] =
-  host_bind
-    ReadOnly
-    (Turn Copying Copied)
-    Copied
-    (repeat_turns ReadOnly Copying Copied (copy_turn plan source) loop_doublings copying)
-    (λturn.
-      host_pure
-        ReadOnly
-        Copied
-        (match turn {
-          Done copied ↦ copied;
-          Again reached ↦ too_long reached
-        }))
-
-proc copy_turn
-      (plan : Plan) (source : Source) (copying : Copying)
-    : HostIO ReadOnly (Turn Copying Copied)
-    visits [FS, Console] =
+proc cut_piece
+      (plan : Plan) (copying : Copying) (chunk : Bytes)
+    : HostIO ReadOnly (Turn Copying Report)
+    visits [Console] =
   match copying {
     MkCopying place report ↦
-      host_bind
-        ReadOnly
-        InputChunk
-        (Turn Copying Copied)
-        source
-        (λobserved.
-          match observed {
-            InputEnd ↦ copy_end (cut_end plan place) report (None Bytes);
-            InputFailed e ↦
-              copy_end (cut_end plan place) report (Some Bytes (resource_error_text e));
-            InputOctets chunk ↦
-              match cut_chunk plan place chunk {
-                MkSelected text next ↦
-                  host_bind
-                    ReadOnly
-                    Sent
-                    (Turn Copying Copied)
-                    (put text report)
-                    (λsent.
-                      host_pure
-                        ReadOnly
-                        (Turn Copying Copied)
-                        (match sent {
-                          RunEnds last ↦ Done Copying Copied (CopyEnded last);
-                          StillOpen last ↦ Again Copying Copied (MkCopying next last)
-                        }))
-              }
-          })
-  }
-
-proc copy_end
-      (text : Bytes) (report : Report) (problem : Option Bytes)
-    : HostIO ReadOnly (Turn Copying Copied)
-    visits [Console] =
-  host_bind
-    ReadOnly
-    Sent
-    (Turn Copying Copied)
-    (put text report)
-    (λsent.
-      host_pure
-        ReadOnly
-        (Turn Copying Copied)
-        (Done
-          Copying
-          Copied
-          (match sent {
-            RunEnds last ↦ CopyEnded last;
-            StillOpen last ↦ MkCopied last problem
-          })))
-
-fn too_long (reached : Copying) : Copied =
-  match reached {
-    MkCopying _ report ↦ MkCopied report (Some Bytes b"File too large")
+      match cut_chunk plan place chunk {
+        MkSelected text next ↦
+          host_bind
+            ReadOnly
+            Sent
+            (Turn Copying Report)
+            (put text report)
+            (λsent.
+              host_pure
+                ReadOnly
+                (Turn Copying Report)
+                (match sent {
+                  RunEnds last ↦ Done Copying Report last;
+                  StillOpen last ↦ Again Copying Report (MkCopying next last)
+                }))
+      }
   }
 ```
 
@@ -1983,9 +1663,7 @@ holds, and under `-f` it does so once for each field.
 
 The peak is that of the checking. After its first read, a run with `-b1` holds at
 most 5.0 MiB more on 64 KiB and 5.1 MiB more on 256 KiB. So 192 KiB more input takes
-0.1 MiB more memory. That is the reading loop's: `repeat_turns` keeps one old state
-for each doubling that is not finished, so the growth is with the logarithm of the
-number of reads.
+0.1 MiB more memory. That is the reading loop's, which keeps a few old states.
 
 The test compares 24 KiB with 80 KiB, because a run on 256 KiB comes too near the
 time that a test may take. Its limit is the 56 KiB of input that are added. There
@@ -2015,5 +1693,5 @@ nothing is printed. The tool holds no more than here, so that is the runtime's.
 - **The tool builds natively,** in 7 minutes with a debug build of `ken` on a busy
   machine. That program equals GNU in all 662 recorded rows and in 1232 random
   command lines on random input. The test's rows run it under `ken run` only.
-- **Copied code.** The option loop and the proof about the reads follow
-  `examples/head`. `Capability.Process.Options` could read the options.
+- **Copied code.** The option loop follows `examples/head`.
+  `Capability.Process.Options` could read the options.

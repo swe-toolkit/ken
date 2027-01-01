@@ -84,21 +84,13 @@ import Capability.System.ErrorText
     resource_io_error,
     write_error_text)
 
-import Capability.System.IO
-  (Again,
-    Done,
-    InputChunk,
-    InputEnd,
-    InputFailed,
-    InputOctets,
-    Turn,
-    loop_doublings,
-    readStdinChunk,
-    repeat_turns)
+import Capability.System.IO (Again, Done, Turn, readStdinChunk)
+
+import Capability.System.Operand (Fed, FedToEnd, FedToFailure, FedUntil, feed)
 
 import Core.Classes.LawfulClasses (bool_and, bool_not, bool_or, bytes_deceq_eq, uint8_deceq_eq)
 
-import Core.Logic.Transport (cong, sym, trans)
+import Core.Logic.Transport (cong, trans)
 
 import Data.Binary.BytesJoin (bytes_join)
 
@@ -106,7 +98,16 @@ import Data.Binary.OctetTable (OctetTable, octet_table, octet_value)
 
 import Data.Collections.Derived (filter, list_append, map)
 
-import Data.Collections.List (length)
+import Data.Collections.List (length, list_concat)
+
+import Data.Collections.StepThrough
+  (MkStepped,
+    Stepped,
+    pass_onward,
+    pass_pieces,
+    pieces_do_not_show,
+    stepped_written,
+    with_written)
 
 import Data.Text.OperandQuote (quote_operand_byte, quote_operand_bytes)
 
@@ -1972,196 +1973,141 @@ theorem the_table_does_it
 
 ## Where the reads split does not show
 
-`reads_do_not_show` is about any number of reads. The tool passes over chunk
-after chunk and hands the last octet written from one to the next. That writes
+`reads_do_not_show` is about any number of reads. The tool passes over piece
+after piece and hands the last octet written from one to the next. That writes
 what one pass over the whole input gives, for any fates and from any state.
 
+The proof is one use of `pieces_do_not_show` from
+`Data.Collections.StepThrough`. `pass` decides by the fate of an octet and by a
+test, so that it goes on behind each octet as `pass_onward` says is shown by
+cases.
+
 ```ken
--- What the chunks give in turn.
+-- The same as a pass of `Data.Collections.StepThrough`.
+fn stepped (fates : UInt8 → Fate) (last : SqueezeState) (xs : List UInt8) : Passed =
+  as_stepped (pass fates last xs)
+
+const Passed : Type = Stepped SqueezeState UInt8
+
+fn as_stepped (step : SqueezeStep) : Passed =
+  match step {
+    MkSqueezeStep octets last ↦ MkStepped SqueezeState UInt8 last octets
+  }
+
+fn pass_octet (fates : UInt8 → Fate) (last : SqueezeState) (octet : UInt8) : Passed =
+  octet_fate last (fates octet)
+
+fn octet_fate (last : SqueezeState) (f : Fate) : Passed =
+  match f {
+    Dropped ↦ MkStepped SqueezeState UInt8 last (Nil UInt8);
+    Written y once ↦ octet_repeats last y (repeats last y once)
+  }
+
+fn octet_repeats (last : SqueezeState) (y : UInt8) (again : Bool) : Passed =
+  match again {
+    True ↦ MkStepped SqueezeState UInt8 last (Nil UInt8);
+    False ↦
+      MkStepped SqueezeState UInt8 (MkSqueezeState (Some UInt8 y)) (Cons UInt8 y (Nil UInt8))
+  }
+
+-- What the pieces give in turn.
 fn written_by_chunks
       (fates : UInt8 → Fate) (last : SqueezeState) (chunks : List (List UInt8))
     : List UInt8 =
-  match chunks {
-    Nil ↦ Nil UInt8;
-    Cons chunk later ↦
-      list_append
-        UInt8
-        (octets_of (pass fates last chunk))
-        (written_by_chunks fates (last_of (pass fates last chunk)) later)
-  }
-
-fn all_of (chunks : List (List UInt8)) : List UInt8 =
-  match chunks {
-    Nil ↦ Nil UInt8;
-    Cons chunk later ↦ list_append UInt8 chunk (all_of later)
-  }
+  stepped_written
+    SqueezeState
+    UInt8
+    (pass_pieces SqueezeState UInt8 UInt8 (stepped fates) last chunks)
 
 theorem reads_do_not_show
       (fates : UInt8 → Fate) (last : SqueezeState) (chunks : List (List UInt8))
     : Equal
         (List UInt8)
         (written_by_chunks fates last chunks)
-        (octets_of (pass fates last (all_of chunks))) =
-  match chunks {
-    Nil ↦ Proved;
-    Cons chunk later ↦
-      trans
-        (List UInt8)
-        (list_append
-          UInt8
-          (octets_of (pass fates last chunk))
-          (written_by_chunks fates (last_of (pass fates last chunk)) later))
-        (list_append
-          UInt8
-          (octets_of (pass fates last chunk))
-          (octets_of (pass fates (last_of (pass fates last chunk)) (all_of later))))
-        (octets_of (pass fates last (list_append UInt8 chunk (all_of later))))
-        (cong
-          (List UInt8)
-          (List UInt8)
-          (written_by_chunks fates (last_of (pass fates last chunk)) later)
-          (octets_of (pass fates (last_of (pass fates last chunk)) (all_of later)))
-          (list_append UInt8 (octets_of (pass fates last chunk)))
-          (reads_do_not_show fates (last_of (pass fates last chunk)) later))
-        (two_passes fates chunk (all_of later) last)
-  }
+        (octets_of (pass fates last (list_concat UInt8 chunks))) =
+  trans
+    (List UInt8)
+    (written_by_chunks fates last chunks)
+    (stepped_written SqueezeState UInt8 (stepped fates last (list_concat UInt8 chunks)))
+    (octets_of (pass fates last (list_concat UInt8 chunks)))
+    (cong
+      Passed
+      (List UInt8)
+      (pass_pieces SqueezeState UInt8 UInt8 (stepped fates) last chunks)
+      (stepped fates last (list_concat UInt8 chunks))
+      (stepped_written SqueezeState UInt8)
+      (pieces_do_not_show
+        SqueezeState
+        UInt8
+        UInt8
+        (stepped fates)
+        (pass_octet fates)
+        (λ_. Refl)
+        (λstate octet rest. stepped_fate fates state rest (fates octet))
+        chunks
+        last))
+    (same_octets (pass fates last (list_concat UInt8 chunks)))
 
--- What one pass and a second one behind it write.
-fn both_written (fates : UInt8 → Fate) (first : SqueezeStep) (text : List UInt8) : List UInt8 =
-  list_append UInt8 (octets_of first) (octets_of (pass fates (last_of first) text))
-
-theorem two_passes
-      (fates : UInt8 → Fate) (a : List UInt8) (b : List UInt8) (last : SqueezeState)
+theorem same_octets
+      (step : SqueezeStep)
     : Equal
         (List UInt8)
-        (both_written fates (pass fates last a) b)
-        (octets_of (pass fates last (list_append UInt8 a b))) =
-  match a {
-    Nil ↦ Refl;
-    Cons octet rest ↦
-      after_any_fate fates last rest b (λnext. two_passes fates rest b next) (fates octet)
-  }
-
-theorem after_any_fate
-      (fates : UInt8 → Fate)
-      (last : SqueezeState)
-      (rest : List UInt8)
-      (b : List UInt8)
-      (later : (next : SqueezeState)
-        → Equal
-        (List UInt8)
-        (both_written fates (pass fates next rest) b)
-        (octets_of (pass fates next (list_append UInt8 rest b))))
-      (fate : Fate)
-    : Equal
-        (List UInt8)
-        (both_written fates (after_fate fates last rest fate) b)
-        (octets_of (after_fate fates last (list_append UInt8 rest b) fate)) =
-  match fate {
-    Dropped ↦ later last;
-    Written octet once ↦ after_any_test fates last rest b later octet (repeats last octet once)
-  }
-
-theorem after_any_test
-      (fates : UInt8 → Fate)
-      (last : SqueezeState)
-      (rest : List UInt8)
-      (b : List UInt8)
-      (later : (next : SqueezeState)
-        → Equal
-        (List UInt8)
-        (both_written fates (pass fates next rest) b)
-        (octets_of (pass fates next (list_append UInt8 rest b))))
-      (octet : UInt8)
-      (again : Bool)
-    : Equal
-        (List UInt8)
-        (both_written fates (after_test fates last rest octet again) b)
-        (octets_of (after_test fates last (list_append UInt8 rest b) octet again)) =
-  match again {
-    True ↦ later last;
-    False ↦
-      trans
-        (List UInt8)
-        (both_written
-          fates
-          (with_octet octet (pass fates (MkSqueezeState (Some UInt8 octet)) rest))
-          b)
-        (Cons
-          UInt8
-          octet
-          (octets_of
-            (pass fates (MkSqueezeState (Some UInt8 octet)) (list_append UInt8 rest b))))
-        (octets_of
-          (with_octet
-            octet
-            (pass fates (MkSqueezeState (Some UInt8 octet)) (list_append UInt8 rest b))))
-        (trans
-          (List UInt8)
-          (both_written
-            fates
-            (with_octet octet (pass fates (MkSqueezeState (Some UInt8 octet)) rest))
-            b)
-          (Cons
-            UInt8
-            octet
-            (both_written fates (pass fates (MkSqueezeState (Some UInt8 octet)) rest) b))
-          (Cons
-            UInt8
-            octet
-            (octets_of
-              (pass fates (MkSqueezeState (Some UInt8 octet)) (list_append UInt8 rest b))))
-          (octet_before_both
-            fates
-            octet
-            (pass fates (MkSqueezeState (Some UInt8 octet)) rest)
-            b)
-          (cong
-            (List UInt8)
-            (List UInt8)
-            (both_written fates (pass fates (MkSqueezeState (Some UInt8 octet)) rest) b)
-            (octets_of
-              (pass fates (MkSqueezeState (Some UInt8 octet)) (list_append UInt8 rest b)))
-            (Cons UInt8 octet)
-            (later (MkSqueezeState (Some UInt8 octet)))))
-        (octet_before
-          octet
-          (pass fates (MkSqueezeState (Some UInt8 octet)) (list_append UInt8 rest b)))
-  }
-
-theorem octet_before
-      (octet : UInt8) (step : SqueezeStep)
-    : Equal
-        (List UInt8)
-        (Cons UInt8 octet (octets_of step))
-        (octets_of (with_octet octet step)) =
+        (stepped_written SqueezeState UInt8 (as_stepped step))
+        (octets_of step) =
   match step {
     MkSqueezeStep _ _ ↦ Refl
   }
 
-theorem octet_before_both
-      (fates : UInt8 → Fate) (octet : UInt8) (step : SqueezeStep) (b : List UInt8)
-    : Equal
-        (List UInt8)
-        (both_written fates (with_octet octet step) b)
-        (Cons UInt8 octet (both_written fates step b)) =
-  match step {
+theorem stepped_fate
+      (fates : UInt8 → Fate) (last : SqueezeState) (rest : List UInt8) (f : Fate)
+    : Equal Passed
+        (as_stepped (after_fate fates last rest f))
+        (pass_onward SqueezeState UInt8 UInt8 (stepped fates) (octet_fate last f) rest) =
+  match f {
+    Dropped ↦ Refl;
+    Written y once ↦ stepped_test fates last rest y (repeats last y once)
+  }
+
+theorem stepped_test
+      (fates : UInt8 → Fate)
+      (last : SqueezeState)
+      (rest : List UInt8)
+      (y : UInt8)
+      (again : Bool)
+    : Equal Passed
+        (as_stepped (after_test fates last rest y again))
+        (pass_onward
+          SqueezeState
+          UInt8
+          UInt8
+          (stepped fates)
+          (octet_repeats last y again)
+          rest) =
+  match again {
+    True ↦ Refl;
+    False ↦ octet_first y (pass fates (MkSqueezeState (Some UInt8 y)) rest)
+  }
+
+theorem octet_first
+      (y : UInt8) (later : SqueezeStep)
+    : Equal Passed
+        (as_stepped (with_octet y later))
+        (with_written SqueezeState UInt8 (Cons UInt8 y (Nil UInt8)) (as_stepped later)) =
+  match later {
     MkSqueezeStep _ _ ↦ Refl
   }
 ```
 
 ## Reading
 
-A chunk is at most 4096 octets. What it gives is written before the next is
-read, so `tr` answers while its input is still open. `copy_turn` is one round,
-and `repeat_turns` of `Capability.System.IO` repeats it up to 2^54 times.
+`feed` of `Capability.System.Operand` reads standard input in pieces of at most
+4096 octets. What a piece gives is written before the next is read, so `tr`
+answers while its input is still open. `rewrite_piece` is all that is done with
+a piece.
 
 ```ken
 -- The last octet written, and the record of standard output.
 data Copying = MkCopying SqueezeState Output
-
--- How the copying ended: with the input, with a read that failed, or with standard output.
-data Copied = AllCopied Output | ReadFailed Bytes | CopyHalted Halt
 
 proc rewrite_input (job : Job) : HostIO NoAccess ExitCode visits [FS, Console] =
   match job {
@@ -2179,72 +2125,53 @@ proc copy_all
     visits [FS, Console] =
   host_bind
     NoAccess
-    (Turn Copying Copied)
+    (Fed Copying Halt)
     ExitCode
-    (repeat_turns
+    (feed
       NoAccess
       Copying
-      Copied
-      (copy_turn gone from to once table)
-      loop_doublings
+      Halt
+      (λ_. readStdinChunk NoAccess)
+      (rewrite_piece gone from to once table)
       (MkCopying squeeze_start nothing_written))
-    (λturn.
-      match turn {
-        Again _ ↦ complain b"read error: File too large";
-        Done copied ↦
-          match copied {
-            AllCopied output ↦ finish output;
-            ReadFailed reason ↦ complain (bytes_concat b"read error: " reason);
-            CopyHalted halt ↦ give_up halt
-          }
+    (λfed.
+      match fed {
+        FedToEnd (MkCopying _ output) ↦ finish output;
+        FedToFailure _ why ↦ complain (bytes_concat b"read error: " (resource_reason why));
+        FedUntil halt ↦ give_up halt
       })
 
-proc copy_turn
+proc rewrite_piece
       (gone : List UInt8)
       (from : List UInt8)
       (to : List UInt8)
       (once : List UInt8)
       (table : OctetTable Fate)
       (copying : Copying)
-    : HostIO NoAccess (Turn Copying Copied)
-    visits [FS, Console] =
+      (piece : Bytes)
+    : HostIO NoAccess (Turn Copying Halt)
+    visits [Console] =
   match copying {
     MkCopying state output ↦
-      host_bind
-        NoAccess
-        InputChunk
-        (Turn Copying Copied)
-        (readStdinChunk NoAccess)
-        (λobserved.
-          match observed {
-            InputEnd ↦
-              host_pure NoAccess (Turn Copying Copied) (Done Copying Copied (AllCopied output));
-            InputFailed e ↦
+      match pass
+        (octet_value Fate (fate_of gone from to once) table)
+        state
+        (bytes_to_list piece) {
+        MkSqueezeStep octets next ↦
+          host_bind
+            NoAccess
+            (Result Halt Output)
+            (Turn Copying Halt)
+            (put (list_to_bytes octets) output)
+            (λsent.
               host_pure
                 NoAccess
-                (Turn Copying Copied)
-                (Done Copying Copied (ReadFailed (resource_reason e)));
-            InputOctets chunk ↦
-              match pass
-                (octet_value Fate (fate_of gone from to once) table)
-                state
-                (bytes_to_list chunk) {
-                MkSqueezeStep octets next ↦
-                  host_bind
-                    NoAccess
-                    (Result Halt Output)
-                    (Turn Copying Copied)
-                    (put (list_to_bytes octets) output)
-                    (λsent.
-                      host_pure
-                        NoAccess
-                        (Turn Copying Copied)
-                        (match sent {
-                          Err halt ↦ Done Copying Copied (CopyHalted halt);
-                          Ok last ↦ Again Copying Copied (MkCopying next last)
-                        }))
-              }
-          })
+                (Turn Copying Halt)
+                (match sent {
+                  Err halt ↦ Done Copying Halt halt;
+                  Ok last ↦ Again Copying Halt (MkCopying next last)
+                }))
+      }
   }
 
 -- A host error has the C library's text. Every other failure is the tool's own.
@@ -2415,8 +2342,7 @@ seen for three octets, takes about 1 s for `a-z A-Z` and 11 s for `-c a-z X`,
 where SET1 has 230 octets.
 
 The tool holds one chunk and the table. A run on 80 KiB takes 41 KB more memory
-than one on 24 KiB, as the test measures it: the reading loop keeps an old state
-for each doubling of the number of reads that is not finished.
+than one on 24 KiB, as the test measures it: the reading loop keeps a few old states.
 
 The native program that the debug build makes takes 3.6 s for `a-z A-Z` on 1 MB.
 

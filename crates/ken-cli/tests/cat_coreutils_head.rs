@@ -78,7 +78,7 @@ const STACK: usize = 256 * 1024 * 1024;
 
 const TRY: &str = "Try 'head --help' for more information.\n";
 
-// What the tool asks for in one read, `chunk_capacity` in its text.
+// What the tool asks for in one read, `piece_length` of `Capability.System.Operand`.
 const CHUNK: usize = 4096;
 
 fn tool() -> PathBuf {
