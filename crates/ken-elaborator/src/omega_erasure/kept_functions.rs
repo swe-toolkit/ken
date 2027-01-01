@@ -449,6 +449,28 @@ impl Needs {
 
 /// The [`Needs`] of a function whose normal form is `body`.
 pub(super) fn needs_of_function(env: &GlobalEnv, kept: &KeptFunctions, body: &Term) -> Needs {
+    needs_of_body(env, kept, body, false)
+}
+
+/// Whether a function that computes a child's result, with the normal form `body`, has a
+/// match or a transport that native code refuses while its argument is not known. Such a
+/// result is written at each read, where a part that holds it can go unread. There is no
+/// constant to wait for, so no lesser [`Need`] counts.
+///
+/// Native code refuses more than this asks about, and says so only when it writes the
+/// object: a call of a recursive function that answers a function, and `bytes_at` at a
+/// computed index. A program with one of these in a part that no run reads is refused
+/// because of that part.
+pub(super) fn needs_constant_for_result(
+    env: &GlobalEnv,
+    kept: &KeptFunctions,
+    body: &Term,
+) -> bool {
+    let needs = needs_of_body(env, kept, body, true);
+    needs.of.iter().chain([&needs.always]).max() == Some(&Need::Constant)
+}
+
+fn needs_of_body(env: &GlobalEnv, kept: &KeptFunctions, body: &Term, is_result: bool) -> Needs {
     let parameters = leading_lambdas(body);
     let mut ctx = Context::new();
     let mut body = body;
@@ -456,14 +478,10 @@ pub(super) fn needs_of_function(env: &GlobalEnv, kept: &KeptFunctions, body: &Te
         ctx.push((**domain).clone());
         body = inner;
     }
-    needs(
-        env,
-        kept,
-        &mut ctx,
-        (0..parameters).collect(),
-        parameters,
-        body,
-    )
+    let mut walk = NeedsWalk::new(env, kept, (0..parameters).collect(), parameters);
+    walk.is_result = is_result;
+    walk.term(&mut ctx, body);
+    walk.found
 }
 
 /// The [`Needs`] of anything that runs in `t`, a normal form. `origin` names the
@@ -478,15 +496,7 @@ pub(super) fn needs(
     parameters: usize,
     t: &Term,
 ) -> Needs {
-    let mut walk = NeedsWalk {
-        env,
-        kept,
-        made_from: origin
-            .into_iter()
-            .map(|parameter| [parameter].into())
-            .collect(),
-        found: Needs::none(parameters),
-    };
+    let mut walk = NeedsWalk::new(env, kept, origin, parameters);
     walk.term(ctx, t);
     walk.found
 }
@@ -496,10 +506,29 @@ struct NeedsWalk<'a> {
     kept: &'a KeptFunctions,
     /// The parameters that each variable in scope is made from, by level.
     made_from: Vec<BTreeSet<usize>>,
+    /// Whether the function computes a child's result: see [`needs_constant_for_result`].
+    /// Native code takes a pair that a match in it answers.
+    is_result: bool,
     found: Needs,
 }
 
-impl NeedsWalk<'_> {
+impl<'a> NeedsWalk<'a> {
+    fn new(
+        env: &'a GlobalEnv,
+        kept: &'a KeptFunctions,
+        origin: Vec<usize>,
+        parameters: usize,
+    ) -> Self {
+        let made_from = origin.into_iter().map(|parameter| [parameter].into());
+        Self {
+            env,
+            kept,
+            made_from: made_from.collect(),
+            is_result: false,
+            found: Needs::none(parameters),
+        }
+    }
+
     /// The parameters that `t` is made from.
     fn parameters(&self, t: &Term) -> BTreeSet<usize> {
         let mut variables = BTreeSet::new();
@@ -561,8 +590,13 @@ impl NeedsWalk<'_> {
                     } => {
                         let depth = ctx.len();
                         let binders = indices.len() + 1;
+                        let asked = match self.is_result {
+                            true => Asked::Inside,
+                            false => Asked::Answer,
+                        };
+                        let applied = args.len();
                         let answer =
-                            match_answer(env, ctx, motive, binders, args.len(), &kept.absent);
+                            match_answer(env, ctx, motive, binders, applied, &kept.absent, asked);
                         ctx.truncate(depth);
                         let need = match answer {
                             MatchAnswer::NotRun => return,
@@ -638,7 +672,8 @@ enum MatchAnswer {
 }
 
 /// What a match with `motive`, of `binders` binders, answers once it has
-/// `applied` arguments. Leaves `ctx` extended.
+/// `applied` arguments. The answer is `asked` about as an answer, or as something that a
+/// value can hold. Leaves `ctx` extended.
 fn match_answer(
     env: &GlobalEnv,
     ctx: &mut Context,
@@ -646,6 +681,7 @@ fn match_answer(
     mut binders: usize,
     applied: usize,
     absent: &[GlobalId],
+    asked: Asked,
 ) -> MatchAnswer {
     while binders > 0 {
         match motive {
@@ -675,8 +711,7 @@ fn match_answer(
     if matches!(answer, Term::Type(_) | Term::Omega(_)) || is_proof(ctx, &answer) {
         MatchAnswer::NotRun
     } else {
-        let ask =
-            |around: &mut Around| need_of_type(env, ctx, &answer, around, absent, Asked::Answer);
+        let ask = |around: &mut Around| need_of_type(env, ctx, &answer, around, absent, asked);
         let mut need = ask(&mut Around::default());
         if need == Need::Constant {
             need = ask(&mut Around::with_arguments());
@@ -813,6 +848,16 @@ pub(super) fn plain(env: &GlobalEnv, ctx: &Context, ty: &Term, absent: &[GlobalI
 /// if what stands there is not known.
 pub(super) fn storable(env: &GlobalEnv, ctx: &Context, ty: &Term, absent: &[GlobalId]) -> bool {
     need_of_type(env, ctx, ty, &mut Around::default(), absent, Asked::Inside) != Need::Constant
+}
+
+/// Whether a function that native code compiles once can take or answer a value of `ty` for
+/// a child's result: `ty` is closed and a binding can hold the value.
+pub(super) fn holds_result(env: &GlobalEnv, ty: &Term, absent: &[GlobalId]) -> bool {
+    let ask = |mut around: Around| {
+        let ctx = Context::new();
+        need_of_type(env, &ctx, ty, &mut around, absent, Asked::Inside) != Need::Constant
+    };
+    !has_free_var(ty, 0) && (ask(Around::default()) || ask(Around::with_arguments()))
 }
 
 /// Those arguments of `family` that are types. Another can be a number, and asking about

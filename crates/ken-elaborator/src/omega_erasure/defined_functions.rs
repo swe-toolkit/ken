@@ -8,9 +8,14 @@
 //! λn. let g = λy. add y n in mul (g 1) (g 2)
 //! ```
 //! becomes `λn. mul (g' n 1) (g' n 2)`, where `g' = λn. λy. add y n`.
+//!
+//! A child's result that a fold reads in several places becomes such a function of a unit,
+//! and then a definition, whatever data it is. Each part of it is compiled, also one that no
+//! run reads: [`needs_constant_for_result`] says what that can cost.
 
 use super::kept_functions::{
-    needs_of_function, nodes_written_out, plain, plain_arrows, KEPT_FUNCTION_NODES,
+    holds_result, needs_constant_for_result, needs_of_function, nodes_written_out, plain,
+    plain_arrows, KEPT_FUNCTION_NODES,
 };
 use super::*;
 
@@ -84,29 +89,36 @@ fn closed_over(val: &Term, depth: usize, captures: &[usize], types: &[Term]) -> 
 
 impl StrictHead<'_> {
     /// Whether the function `val : ty`, which is used more than once, becomes a definition.
+    /// A child's result may be any data that a binding can hold, and read such data.
     pub(super) fn defines(&self, ctx: &Scope, val: &Term, ty: &Term) -> bool {
         let (work, kept) = (self.work, &self.work.kept);
         let count = leading_lambdas(val);
-        if !self.once
-            || !work.defines
-            || count == 0
-            || plain_arrows(self.checked, ty, &kept.answers, &kept.absent) != Some(count)
-        {
+        let is_result = self.computes_result(val);
+        let answers = || match ty {
+            Term::Pi(_, answer) if is_result => {
+                count == 1 && holds_result(self.checked, answer, &kept.absent)
+            }
+            _ => plain_arrows(self.checked, ty, &kept.answers, &kept.absent) == Some(count),
+        };
+        if !self.once || !work.defines || count == 0 || !answers() {
             return false;
         }
         let read = captures(val);
         let is_plain = |i: &usize| {
             work.defined.borrow().contains_key(&(ctx.len() - 1 - i))
-                || ctx.lookup(*i).is_some_and(|ty| {
-                    !has_free_var(ty, 0) && plain(self.checked, &Context::new(), ty, &kept.absent)
+                || ctx.lookup(*i).is_some_and(|ty| match is_result {
+                    true => holds_result(self.checked, ty, &kept.absent),
+                    false => {
+                        !has_free_var(ty, 0)
+                            && plain(self.checked, &Context::new(), ty, &kept.absent)
+                    }
                 })
         };
         let mut named = BTreeSet::new();
         named_constants(val, &mut named);
         if !read.iter().all(is_plain)
             || !named.is_disjoint(&work.calls.definitions)
-            || (work.faults.call_reaches(self.env, ctx.len(), val, count)
-                && !self.computes_result(val))
+            || (work.faults.call_reaches(self.env, ctx.len(), val, count) && !is_result)
         {
             return false;
         }
@@ -126,7 +138,10 @@ impl StrictHead<'_> {
         let types: Option<Vec<_>> = read.iter().map(|i| ctx.lookup(*i).cloned()).collect();
         types.is_some_and(|types| {
             let closed = closed_over(&normal, ctx.len(), &read, &types);
-            needs_of_function(checked, kept, &closed).total() == 0
+            match is_result {
+                true => !needs_constant_for_result(checked, kept, &closed),
+                false => needs_of_function(checked, kept, &closed).total() == 0,
+            }
         })
     }
 
