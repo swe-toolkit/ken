@@ -9,7 +9,7 @@
 //! the object does not grow with each result, are durable invariants. Each status is a
 //! normative compatibility vector: what the fold answers for the tree in the source.
 //!
-//! **MEASURED:** the exit status and the output of both lanes for 0, 1 and 3 operands; the
+//! **MEASURED:** the exit status and the output of both lanes for 0 to 3 operands; the
 //! size of two objects; that a run ends within a limit of processor time that work which
 //! doubles at each of 64 levels exceeds. **CLAIMED:** a child's result is read inside another
 //! match as anywhere else: a run that does not read it does not see its fault, and one place
@@ -49,11 +49,11 @@ proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullA
 
 const FAULT: Option<i32> = None;
 
-/// How a program ends with 0, 1 and 3 operands.
-type Ends = [Option<i32>; 3];
+/// How a program ends with 0, 1, 2 and 3 operands.
+type Ends = [Option<i32>; 4];
 
-const fn all(statuses: [i32; 3]) -> Ends {
-    [Some(statuses[0]), Some(statuses[1]), Some(statuses[2])]
+fn all(statuses: [i32; 4]) -> Ends {
+    statuses.map(Some)
 }
 
 struct Program {
@@ -105,7 +105,7 @@ impl Program {
 
     #[track_caller]
     fn ends(&self, name: &str, ends: Ends) {
-        for (operands, expected) in [0, 1, 3].into_iter().zip(ends) {
+        for (operands, expected) in ends.into_iter().enumerate() {
             let lanes = [self.interpreted(operands), self.native(operands)];
             let said = lanes
                 .each_ref()
@@ -200,56 +200,56 @@ fn sum (t : T) : Int = match t {{ Leaf k ↦ {leaf}; Node c ↦ match c {{ Nil �
 fn a_sum_over_two_optional_children_builds() {
     let one_node = "sum (Node (Some T (Leaf 20)) (small (count ws) 3))";
     for (name, both, ends) in [
-        ("both", "add_int $p $q", all([20, 23, 23])),
-        ("the other", "$q", all([20, 3, 3])),
-        ("the same", "add_int 30 $p", all([20, 50, 50])),
+        ("both", "add_int $p $q", all([20, 23, 23, 23])),
+        ("the other", "$q", all([20, 3, 3, 3])),
+        ("the same", "add_int 30 $p", all([20, 50, 50, 50])),
     ] {
         Program::built(&two("k", "$p", both), one_node).ends(name, ends);
     }
     let deep = "sum (full (Suc (Suc (Suc (Suc (Suc (count ws)))))) 1)";
     let both = "mod_int (add_int $p $q) 89";
-    Program::built(&two("k", "$p", both), deep).ends("five levels and more", all([23, 78, 34]));
+    Program::built(&two("k", "$p", both), deep).ends("five levels and more", all([23, 78, 42, 34]));
 }
 
 #[test]
 fn a_fold_that_looks_at_the_second_cell_of_a_list_builds() {
     let tree = "sum (Node (Cons T (Node (row (count ws) 5)) (row (count ws) 5)))";
     for (name, arm, ends) in [
-        ("one of them", "match more { Nil ↦ $p; Cons b _ ↦ $b }", all([5, 3, 3])),
+        ("one of them", "match more { Nil ↦ $p; Cons b _ ↦ $b }", all([5, 3, 3, 3])),
         (
             "both in one arm",
             "match more { Nil ↦ $p; Cons b _ ↦ add_int $p $b }",
-            all([10, 11, 9]),
+            all([10, 11, 9, 9]),
         ),
         (
             "the first in each arm",
             "match more { Nil ↦ add_int 40 $p; Cons b _ ↦ add_int $p $b }",
-            all([50, 11, 9]),
+            all([50, 11, 9, 9]),
         ),
         (
             "both in the last arm",
             "match more { Nil ↦ 7; Cons b _ ↦ add_int $p $b }",
-            all([12, 11, 9]),
+            all([12, 11, 9, 9]),
         ),
         (
             "named in front",
             "let x : Int = $p in match more { Nil ↦ x; Cons b _ ↦ $b }",
-            all([5, 3, 3]),
+            all([5, 3, 3, 3]),
         ),
         (
             "three children",
             "match more { Nil ↦ $p; Cons b rest ↦ match rest { Nil ↦ add_int $p $b; Cons d _ ↦ $d } }",
-            all([10, 5, 3]),
+            all([10, 5, 3, 3]),
         ),
         (
             "read twice",
             "match more { Nil ↦ add_int $p $p; Cons b _ ↦ $b }",
-            all([5, 3, 3]),
+            all([5, 3, 3, 3]),
         ),
         (
             "beside the rest",
             "match more { Nil ↦ $p; Cons _ _ ↦ add_int $p (add_int 10 $more) }",
-            all([20, 46, 98]),
+            all([20, 46, 72, 98]),
         ),
     ] {
         Program::built(&listed("k", arm), tree).ends(name, ends);
@@ -269,7 +269,7 @@ fn sum (t : T) : Int = match t { Leaf k ↦ k; Beside c d ↦ match c { Nil ↦ 
         &with_results(family),
         "mod_int (sum (Beside (Cons T (Leaf 7) (row (count ws))) (row (count ws)))) 97",
     );
-    program.ends("two lists", all([7, 45, 44]));
+    program.ends("two lists", all([7, 45, 31, 44]));
 }
 
 /// A fold inside the function that goes over what the function answers, and one that reads
@@ -296,13 +296,13 @@ fn f (t : T) : T = match t {{ Leaf k ↦ Leaf (div_int 12 k); Node c ↦ match c
         &kept,
         "add_int 40 (total (f (Node (Cons T (Leaf 4) (Cons T (Leaf 0) (leaves (count ws) 0))))))",
     )
-    .ends("the outer result is in a function", all([41, 41, 41]));
+    .ends("the outer result is in a function", all([41, 41, 41, 41]));
     let twice = family("Leaf (add_int (total $a) (mul_int 2 (total $b)))");
     Program::built(
         &twice,
         "total (f (Node (Cons T (Leaf 4) (Cons T (Leaf 3) (leaves (count ws) 0)))))",
     )
-    .ends("two folds in one arm", all([11, 11, 11]));
+    .ends("two folds in one arm", all([11, 11, 11, 11]));
 }
 
 /// The leaf divides 60 by its number. A child with a zero is read by some runs only.
@@ -310,7 +310,7 @@ fn f (t : T) : T = match t {{ Leaf k ↦ Leaf (div_int 12 k); Node c ↦ match c
 fn a_fault_in_an_outer_result_is_seen_by_the_runs_that_read_it() {
     let both = |arm: &str| two("div_int 60 k", "$p", arm);
     let made = "sum (Node (Some T (Leaf (number ws))) (small (count ws) 3))";
-    // The first leaf holds 0, 0 and 6.
+    // The first leaf holds 0, 0, 2 and 6.
     let known = "sum (Node (Some T (Leaf (mul_int (number ws) (sub_int (number ws) 1))))
       (Some T (Leaf 3)))";
     // The other child is there for one operand or more, and its result is 20.
@@ -319,21 +319,21 @@ fn a_fault_in_an_outer_result_is_seen_by_the_runs_that_read_it() {
             "read without a brother",
             "$q",
             made,
-            [FAULT, Some(20), Some(20)],
+            [FAULT, Some(20), Some(20), Some(20)],
         ),
         (
             "read beside a brother",
             "add_int $p $q",
             known,
-            [FAULT, FAULT, Some(30)],
+            [FAULT, FAULT, Some(50), Some(30)],
         ),
-        ("not read", "$q", known, all([20, 20, 20])),
+        ("not read", "$q", known, all([20, 20, 20, 20])),
     ] {
         Program::built(&both(arm), tree).ends(name, ends);
     }
     let below = "sum (Node (Some T (Node (Some T (Leaf 0)) (small (Suc (count ws)) 3)))
       (small (Suc (count ws)) 4))";
-    Program::built(&both("$q"), below).ends("not read at two levels", all([15, 15, 15]));
+    Program::built(&both("$q"), below).ends("not read at two levels", all([15, 15, 15, 15]));
 }
 
 /// The first child of the only list is read twice, or in each turn over a second list. A
@@ -346,10 +346,10 @@ fn a_repeated_read_is_computed_once_and_only_where_it_is_reached() {
     );
     let tree = "sum (Node (match ws { Nil ↦ Cons T (Leaf 0) (row Zero 4);
       Cons _ _ ↦ Cons T (Leaf (sub_int (number ws) 1)) (Nil T) }))";
-    Program::built(&twice, tree).ends("twice in one arm", [Some(15), FAULT, Some(60)]);
+    Program::built(&twice, tree).ends("twice in one arm", [Some(15), FAULT, Some(120), Some(60)]);
 
     let few = "sum (Beside (Cons T (Leaf (number ws)) (Nil T)) (row (count ws)))";
-    Program::built(&with_results(TURNS), few).ends("in each turn", all([4, 76, 3]));
+    Program::built(&with_results(TURNS), few).ends("in each turn", all([4, 76, 88, 3]));
 }
 
 /// The first child of the first list is read in each turn over the second one.
@@ -399,7 +399,7 @@ fn chain (n : Nat) : T = match n { Zero ↦ Leaf 3; Suc m ↦ Node (Cons T (chai
             &format!("{family}{levels}"),
             &format!("add_int 1 (sum ({tree}))"),
         );
-        program.ends(name, all([answer + 1; 3]));
+        program.ends(name, all([answer + 1; 4]));
     }
 }
 
@@ -424,12 +424,12 @@ fn tree (a : Int) (c : List T) : T = Two a (Cons T (Two (add_int a 1)
         (
             "both written out",
             "(Cons T (Leaf 3) (Nil T))",
-            all([60, 60, 60]),
+            all([60, 60, 80, 60]),
         ),
         (
             "one made at run time",
             "(some_of (number ws) (Cons Int 3 (Nil Int)))",
-            all([60, 55, 50]),
+            all([60, 55, 64, 50]),
         ),
     ] {
         let answer = format!("add_int 40 (cost (tree (number ws) {list}))");
@@ -451,8 +451,8 @@ fn row (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf 5) 
 ",
     );
     for (name, leaf, ends) in [
-        ("a leaf that faults", "0", [Some(4), Some(16), FAULT]),
-        ("a leaf that does not", "60", all([4, 16, 43])),
+        ("a leaf that faults", "0", [Some(4), Some(16), FAULT, FAULT]),
+        ("a leaf that does not", "60", all([4, 16, 30, 43])),
     ] {
         let answer = format!("sum (number ws) (Beside (Some T (Leaf {leaf})) (row (count ws)))");
         Program::built(&family, &answer).ends(name, ends);
@@ -489,8 +489,8 @@ fn turns (n : Nat) : C T = match n {{ Zero ↦ E T;
 #[test]
 fn the_object_does_not_grow_with_a_copy_for_each_outer_result() {
     let [three, five] = [3, 5].map(outer_results);
-    three.ends("three results", all([20, 43, 93]));
-    five.ends("five results", all([20, 70, 77]));
+    three.ends("three results", all([20, 43, 68, 93]));
+    five.ends("five results", all([20, 70, 25, 77]));
     let [small, large] = [&three, &five].map(Program::object_size);
     assert!(large < 2 * small, "{small}, {large}");
 }
@@ -507,14 +507,14 @@ fn a_fold_in_a_function_that_calls_itself_builds() {
             "add_int (div_int 60 k) (go m (Leaf 2))",
             "7",
             TWICE_AND_ONCE,
-            all([61, 7, 3]),
+            all([61, 7, 8, 3]),
         ),
         (
             "at a node",
             "div_int 60 k",
             "go m (Leaf 3)",
             "mod_int (add_int (add_int $p $p) (add_int $q (go m t))) 97",
-            all([60, 20, 76]),
+            all([60, 20, 76, 76]),
         ),
     ] {
         let family = with_results(&format!(
@@ -537,7 +537,7 @@ fn a_fold_takes_functions_and_pairs_from_around_it() {
             "Int → Int",
             "g (div_int 60 k)",
             "chosen (count ws)",
-            all([61, 7, 14]),
+            all([61, 7, 74, 14]),
         ),
         (
             "a pair",
@@ -546,7 +546,7 @@ fn a_fold_takes_functions_and_pairs_from_around_it() {
             "(_ : Int) × Int",
             "add_int g.1 (div_int 60 k)",
             "chosen (count ws) 2",
-            all([62, 7, 36]),
+            all([62, 7, 48, 36]),
         ),
         (
             "data with a function",
@@ -556,7 +556,7 @@ fn chosen (n : Nat) : Box = match n { Zero ↦ MkBox 1 (λx. add_int x 1);
             "Box",
             "match g { MkBox i h ↦ add_int i (h (div_int 60 k)) }",
             "chosen (count ws)",
-            all([62, 7, 20]),
+            all([62, 7, 76, 20]),
         ),
     ] {
         let family = with_results(&format!(
@@ -578,7 +578,7 @@ fn with_law (n : Int) (e : Equal Int n n) (m : Int) : Int = add_int n m
 ";
     let both = "mod_int (with_law $q (same $q) (with_law $p (same $p) $p)) 97";
     let family = format!("{laws}{}", two("div_int 60 k", "7", both));
-    Program::built(&family, "sum (grow (count ws) 1)").ends("a proof", all([60, 7, 21]));
+    Program::built(&family, "sum (grow (count ws) 1)").ends("a proof", all([60, 7, 44, 21]));
 }
 
 /// The answer is used by each turn of a loop that writes, and decides whether to write.
@@ -598,7 +598,7 @@ proc walk (n : Nat) (k : Int) : HostIO FullAccess ExitCode visits [FS, Console] 
 {main} walk (Suc (count ws)) 3 }}
 "
     );
-    Program::of(&in_a_loop).ends("in a loop", all([10, 54, 57]));
+    Program::of(&in_a_loop).ends("in a loop", all([10, 54, 75, 57]));
     let decides = format!(
         "{family}
 {main} match leq_int (sum (grow (count ws) 1)) 40 {{
@@ -606,7 +606,7 @@ proc walk (n : Nat) (k : Int) : HostIO FullAccess ExitCode visits [FS, Console] 
   False ↦ host_pure FullAccess ExitCode (ExitCode.Failure 22) }} }}
 "
     );
-    Program::of(&decides).ends("in a condition", all([22, 21, 21]));
+    Program::of(&decides).ends("in a condition", all([22, 21, 22, 21]));
 }
 
 #[test]
@@ -638,5 +638,5 @@ fn sum (t : T) : Int = match t { Leaf k ↦ div_int 60 k; Node c d ↦ match c {
 ",
     );
     let tree = "sum (Node (Some ((x : T) × T) (Leaf 4, Leaf 3)) (row (count ws)))";
-    Program::built(&family, tree).ends("a pair", all([15, 47, 111]));
+    Program::built(&family, tree).ends("a pair", all([15, 47, 79, 111]));
 }
