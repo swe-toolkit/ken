@@ -300,21 +300,50 @@ impl Folds<'_> {
         if !needs && !self.is_inner(t) {
             return self.parts(scope, t);
         }
+        let Term::Elim { scrut, .. } = t else {
+            unreachable!("only a fold becomes a function");
+        };
+        // Once, whatever becomes of `t`: else the work doubles with each fold that another
+        // one is over.
+        let scrut = self.walk(scope, scrut)?;
         let before = (self.open.len(), self.started, self.made.len());
         match self.define(scope, t) {
             Err(NoDefinitions::FoldStays) => {}
-            made => return made,
+            call => return Ok(Term::app(call?, scrut)),
         }
         self.open.truncate(before.0);
         self.started = before.1;
         self.made.truncate(before.2);
         if self.is_inside {
-            return self.define_around(scope, t);
+            return Ok(Term::app(self.define_around(scope, t)?, scrut));
         }
-        // A call of a function from around the fold passes here for one that can fault. So
-        // at worst a result is bound that did not have to be.
         let bound = bound_in_front(&self.head, scope, t, None);
-        self.parts(scope, &bound)
+        self.staying(scope, &bound, scrut)
+    }
+
+    /// The fold or match `t`, which stays, over the walked `scrut`.
+    fn staying(&mut self, scope: &mut Scope, t: &Term, scrut: Term) -> Result<Term, NoDefinitions> {
+        let Term::Elim {
+            fam,
+            level_args,
+            params,
+            motive,
+            methods,
+            indices,
+            ..
+        } = t
+        else {
+            unreachable!("only a match has arms");
+        };
+        Ok(Term::Elim {
+            fam: *fam,
+            level_args: level_args.clone(),
+            params: params.clone(),
+            motive: motive.clone(),
+            methods: self.arms(scope, *fam, methods)?,
+            indices: indices.clone(),
+            scrut: Box::new(scrut),
+        })
     }
 
     /// [`Self::walk`] for the parts of `t`, which itself stays.
@@ -343,23 +372,10 @@ impl Folds<'_> {
                 }
             }
             Term::Pi(..) | Term::Sigma(..) => t.clone(),
-            Term::Elim {
-                fam,
-                level_args,
-                params,
-                motive,
-                methods,
-                indices,
-                scrut,
-            } => Term::Elim {
-                fam: *fam,
-                level_args: level_args.clone(),
-                params: params.clone(),
-                motive: motive.clone(),
-                methods: self.arms(scope, *fam, methods)?,
-                indices: indices.clone(),
-                scrut: Box::new(self.walk(scope, scrut)?),
-            },
+            Term::Elim { scrut, .. } => {
+                let scrut = self.walk(scope, scrut)?;
+                self.staying(scope, t, scrut)?
+            }
             // No other form binds a variable.
             t => {
                 let mut error = None;
@@ -468,13 +484,13 @@ impl Folds<'_> {
         }
     }
 
-    /// Makes a function that calls itself of the fold `t` of `scope` and answers its call.
+    /// Makes a function that calls itself of the fold `t` of `scope` and answers its call,
+    /// which still takes what `t` is a fold of.
     fn define(&mut self, scope: &mut Scope, t: &Term) -> Result<Term, NoDefinitions> {
-        let Term::Elim { fam, scrut, .. } = t else {
+        let Term::Elim { fam, .. } = t else {
             unreachable!("only a fold becomes a function");
         };
         let depth = scope.len();
-        let scrut = self.walk(scope, scrut)?;
         let read = self.captures(scope, t)?;
         let itself = placeholder(self.started);
         self.started += 1;
@@ -510,12 +526,13 @@ impl Folds<'_> {
         if !was_inside {
             self.made.push((std::mem::take(&mut self.open), true));
         }
-        Ok(called(itself, &read, depth, scrut))
+        Ok(called(itself, &read, depth))
     }
 
     /// Makes a function that does not call itself around the fold `t` of `scope`, which
-    /// stands in the body of one that is being made, and answers its call. So that body holds
-    /// no fold ([`Self::is_inner`]), and the kernel has no call to follow.
+    /// stands in the body of one that is being made, and answers its call as
+    /// [`Self::define`] does. So that body holds no fold ([`Self::is_inner`]), and the kernel
+    /// has no call to follow.
     ///
     /// The fold around `t` stays if an arm of `t` calls a function that is being made: that
     /// one then recurs through this function, which the kernel would have to follow after
@@ -529,7 +546,7 @@ impl Folds<'_> {
             motive,
             methods,
             indices,
-            scrut,
+            ..
         } = t
         else {
             unreachable!("only a fold becomes a function");
@@ -539,7 +556,6 @@ impl Folds<'_> {
             return Err(NoDefinitions::FoldStays);
         }
         let depth = scope.len();
-        let scrut = self.walk(scope, scrut)?;
         let read = self.captures(scope, t)?;
         let mut domains: Vec<_> = read
             .iter()
@@ -585,7 +601,7 @@ impl Folds<'_> {
             body: under_lambdas(domains, body?),
         };
         self.made.push((vec![function], false));
-        Ok(called(itself, &read, depth, scrut))
+        Ok(called(itself, &read, depth))
     }
 
     /// What `walk` answers for a body of its own, with nothing around it.
@@ -622,11 +638,10 @@ fn in_scope_of(levels: &[usize], depth: usize, t: &Term) -> Term {
     subst_outer(t, depth, &to, 0)
 }
 
-/// The call of the function `itself`, which takes what its fold `read` and `scrut`.
-fn called(itself: GlobalId, read: &[usize], depth: usize, scrut: Term) -> Term {
+/// The call of the function `itself` with what its fold `read`.
+fn called(itself: GlobalId, read: &[usize], depth: usize) -> Term {
     let given = read.iter().map(|level| Term::var(depth - 1 - level));
-    let call = given.fold(Term::const_(itself, Vec::new()), Term::app);
-    Term::app(call, scrut)
+    given.fold(Term::const_(itself, Vec::new()), Term::app)
 }
 
 fn under_arrows(domains: &[Term], ty: Term) -> Term {
@@ -681,7 +696,14 @@ fn bound_in_front(
             let around = evidence.unwrap_or(&none);
             let has_results = evidence.is_none_or(|levels| is_among(scrut, depth, levels));
             let faults = &head.work.faults;
-            let marks = faults.arm_results_at(head.env, depth, *fam, motive, methods, scrut);
+            let taken = {
+                let results = &faults.results.borrow();
+                evidence_of(head.env, super::Place { depth, results }, *fam, scrut)
+            };
+            // Native code cannot read a result inside that match, whether it can fault or
+            // not. So each counts.
+            let own = uses_induction(head.env, *fam, methods).then_some(0);
+            let marks = arm_results(head.env, *fam, methods.len(), taken, own);
             let arms = results_of_arms(head.env, *fam);
             let mut bound: Vec<_> = methods
                 .iter()

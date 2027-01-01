@@ -3,7 +3,8 @@
 //! form, and one of these took the form from every other fold of the same definition: a run
 //! then saw the fault of a result that it does not read. Now each fold is decided for itself.
 //!
-//! **Source.** `spec/40-runtime/42-evaluation.md` §3.3; Architect evt_2gcv37p374vqa.
+//! **Source.** `spec/40-runtime/42-evaluation.md` §3.3; Architect evt_2gcv37p374vqa and
+//! evt_4pkrh1s28g25k.
 //!
 //! **Promise classes.** That both lanes end alike, and that deep nesting builds within a limit,
 //! are durable invariants. Each status is a normative compatibility vector: what the folds
@@ -22,8 +23,8 @@
 //! - A fold that gives one without a form a function that reads its own result: both stay
 //!   ([`a_fold_that_is_called_from_a_turn_of_such_a_fold_stays`]).
 //!
-//! Where no leaf of `total` can fault, native code refuses it with E0079, alone and beside
-//! another fold. That has no row: it is no part of this package.
+//! Where no leaf of `total` can fault, native code refuses it with E0079 if it stands alone.
+//! That has no row: it is no part of this package.
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
 #[path = "support/native_library.rs"]
@@ -382,6 +383,81 @@ fn a_fold_that_stays_reads_a_half_only_in_the_arm_that_does() {
     ends("a half", &[SUM, TOTAL], &answer, statuses);
 }
 
+/// `fold`, which takes the function `g` and applies it to each leaf.
+fn taking(fold: &str) -> String {
+    let fold = fold.replace("(t : ", "(g : Int → Int) (t : ");
+    fold.replace("div_int 60 k", "g k")
+}
+
+/// `total`, whose leaves add `reads`, the result of a fold around it. That result is bound in
+/// front before `total` is, and to read it there cannot fault.
+fn total_that_reads(reads: &str) -> String {
+    let halves = "(Some ((x : P) × P) (Dot 1, Dot 2))";
+    format!("total (λk. add_int k {reads}) (Pairs {halves} (dots m))")
+}
+
+/// The fold that stays reads the result of a fold around it. Nothing else in it can fault.
+#[test]
+fn a_fold_that_stays_reads_the_result_of_one_around_it() {
+    let total = taking(TOTAL);
+    let over_list = format!(
+        "
+data R = RL Int | RN (List R)
+fn one (n : Nat) : R = match n {{ Zero ↦ RL 6; Suc _ ↦ RN (Cons R (RL 10) (Nil R)) }}
+fn outer (g : Int → Int) (t : R) (m : Nat) : Int = match t {{ RL j ↦ g j;
+  RN c ↦ match c {{ Nil ↦ 1; Cons p _ ↦ {} }} }}
+",
+        total_that_reads("$p")
+    );
+    let sum = sum_of(4);
+    ends(
+        "over a list",
+        &[SUM, &total, &over_list],
+        &format!("add_int {sum} (outer (λk. div_int 60 k) (one (count ws)) (count ws))"),
+        all([25, 38, 57, 76]),
+    );
+
+    // The fold around it has no form either.
+    let over_pair = format!(
+        "
+data Q = QL Int | QN (Option ((x : Q) × Q)) (List Q)
+fn qs (n : Nat) : List Q = match n {{ Zero ↦ Nil Q; Suc m ↦ Cons Q (QL 5) (qs m) }}
+fn big (h : Int → Int) (m : Nat) (t : Q) : Int = match t {{ QL k ↦ h k;
+  QN c d ↦ match c {{ None ↦ 1; Some p ↦ match d {{ Nil ↦ $p.1; Cons q _ ↦ {} }} }} }}
+",
+        total_that_reads("$q")
+    );
+    let pair = "(QN (Some ((x : Q) × Q) (QL 4, QL 3)) (qs (count ws)))";
+    ends(
+        "over a pair",
+        &[SUM, &total, &over_pair],
+        &format!("add_int {sum} (big (λk. div_int 60 k) (count ws) {pair})"),
+        all([30, 56, 87, 118]),
+    );
+
+    // Both stand in a turn of one that has.
+    let around = "
+data V = VL Int | VN Q (List V) (List V)
+fn vs (n : Nat) : List V = match n { Zero ↦ Nil V; Suc m ↦ Cons V (VL 5) (vs m) }
+fn vsum (m : Nat) (t : V) : Int = match t { VL k ↦ div_int 60 k; VN x c d ↦ match c { Nil ↦ 1;
+  Cons p _ ↦ match d { Nil ↦ $p; Cons q _ ↦ add_int (big (λk. div_int 60 k) m x) $q } } }
+";
+    ends(
+        "in a turn",
+        &[&total, &over_pair, around],
+        &format!("vsum (count ws) (VN {pair} (Cons V (VL 4) (Nil V)) (vs (count ws)))"),
+        all([15, 56, 87, 118]),
+    );
+}
+
+/// No result of the fold that stays can fault.
+#[test]
+fn a_fold_that_stays_and_cannot_fault_builds_beside_another() {
+    let total = TOTAL.replace("div_int 60 k", "add_int 2 k");
+    let answer = format!("add_int {} {}", sum_of(4), total_of("4", "3"));
+    ends("harmless", &[SUM, &total], &answer, all([21, 30, 42, 54]));
+}
+
 /// Promise class: transition sentinel. Native code faults in a result that the run does not
 /// read, as it did before. It is red when such a fold gets a form of its own.
 #[track_caller]
@@ -421,10 +497,6 @@ fn a_half_that_no_run_reads_still_faults() {
 /// would call that made of `sum`, which the kernel would have to follow.
 #[test]
 fn a_fold_that_is_called_from_a_turn_of_such_a_fold_stays() {
-    let taking = |fold: &str| {
-        let fold = fold.replace("(t : ", "(g : Int → Int) (t : ");
-        fold.replace("div_int 60 k", "g k")
-    };
     let total = taking(TOTAL);
     let sum = taking(SUM)
         .replace("Node (List T)", "Node P (List T)")
@@ -497,6 +569,21 @@ fn dots$i (n : Nat) : List P$i = match n {{ Zero ↦ Nil P$i; Suc m ↦ Cons P$i
         "total{i} (Pairs{i} (Some ((x : P{i}) × P{i}) (dot{i} 4, dot{i} 3)) (dots{i} (count ws)))"
     );
     ends("nested", &[&folds], &answer, all([15, 47, 79, 111]));
+}
+
+/// Each fold without a form is over a tree that the answer of the next one chooses. None can
+/// fault: else its answer is bound in front, and it stands in no other.
+#[test]
+fn folds_without_a_form_over_each_other_build_in_time() {
+    let total = TOTAL.replace("div_int 60 k", "add_int 2 k");
+    let pick = "
+fn pick (k : Int) (x : P) : P = match leq_int k 30 { True ↦ x;
+  False ↦ Pairs (None ((a : P) × P)) (Nil P) }
+";
+    let over = |inner, _| format!("(total (pick {inner} (some (count ws))))");
+    let nested = (0..20).fold("4".to_owned(), over);
+    let answer = format!("add_int {} {nested}", sum_of(4));
+    ends("over", &[SUM, &total, pick], &answer, all([21, 18, 31, 13]));
 }
 
 /// The same with a fold that has a form around each, whose result it reads. Before, each fold
