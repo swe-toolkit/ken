@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-BYTES-AT-COMPUTED-INDEX
 title: "Ordinary code is refused natively: one octet of a Bytes value at a place that the program computes. bytes_at builds only with an index known at compile time"
-status: ready
+status: active
 owner: verify
 size: S
 tier: T1

@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-NESTED-FOLD-INSIDE-TWO-BRACKETS]
-blocks: [LANG-AUTHORITY-LEVELS-SAY-WHAT-THEY-ALLOW]
+blocks: [LANG-AUTHORITY-LEVELS-SAY-WHAT-THEY-ALLOW, RT-NATIVE-STORED-CHOICE-BESIDE-TWO-RESOURCES]
 github: null
 origin: "Adversary 2026-12-31, evt_5eqrbp5t27sxy, evt_2zqdraqcgrf4w and evt_xqhya7wrrvxx, on UNION-74. Steward-reproduced and framed the same day. L1b."
 ---

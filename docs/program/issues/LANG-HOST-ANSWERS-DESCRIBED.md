@@ -1,7 +1,7 @@
 ---
 id: LANG-HOST-ANSWERS-DESCRIBED
 title: "The prelude describes what a program asks the host and what it is answered in public words, so that a theorem can speak about reading a file, and no program can make a handle"
-status: ready
+status: active
 owner: foundation
 size: M
 tier: T1
