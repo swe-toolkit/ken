@@ -1007,18 +1007,26 @@ fn the_theorems_are_proved() {
 }
 
 /// APP-COREUTILS-CAT-IS-PROVED. Promise class: durable invariant. MEASURED: the same with one fault
-/// in what is printed: a number for blank lines under `-b`, numbers that go up by two, blank lines
-/// that are forgotten, a cursor that is lost at the end of a piece, and a number that ends with NUL.
-/// CLAIMED: the theorems are about the program that runs. THE GAP: a fault in `label` that keeps its
-/// octets visible, which only the rows above see.
+/// in the numbers: one for blank lines under `-b`, and numbers that go up by two. CLAIMED: the
+/// theorems are about the program that runs. THE GAP: as for the next test.
 #[test]
-fn a_fault_in_what_is_printed_breaks_a_proof() {
+fn a_fault_in_the_numbers_breaks_a_proof() {
     each_breaks_a_proof(&[
         ("    NonblankLines ↦ False\n", "    NonblankLines ↦ True\n"),
         (
             "(add_int number (1 : Int)) MidLine held x",
             "(add_int number (2 : Int)) MidLine held x",
         ),
+    ]);
+}
+
+/// APP-COREUTILS-CAT-IS-PROVED. Promise class: durable invariant. MEASURED: the same with one fault
+/// in what is printed: blank lines that are forgotten, a cursor that is lost at the end of a piece,
+/// and a number that ends with NUL. CLAIMED: the theorems are about the program that runs. THE GAP:
+/// a fault in `label` that keeps its octets visible, which only the rows above see.
+#[test]
+fn a_fault_in_what_is_printed_breaks_a_proof() {
+    each_breaks_a_proof(&[
         (
             "False ↦ shown mode number (LineStart True) held x",
             "False ↦ shown mode number (LineStart False) held x",
@@ -1032,10 +1040,9 @@ fn a_fault_in_what_is_printed_breaks_a_proof() {
 }
 
 /// APP-COREUTILS-CAT-IS-PROVED. Promise class: durable invariant. MEASURED: the same with one fault
-/// in the run: it stops at a failed operand, it forgets the failure in the exit code, numbers begin
-/// again at each operand, a failed write goes unnoticed, and messages go to standard output.
-/// CLAIMED: the theorems are about `main`, and not only about what it prints. THE GAP: how a message
-/// reads, which stands on both sides.
+/// in the run over the operands: it stops at a failed operand, it forgets the failure in the exit
+/// code, and numbers begin again at each operand. CLAIMED: the theorems are about `main`, and not
+/// only about what it prints. THE GAP: as for the next test.
 #[test]
 fn a_fault_in_the_run_breaks_a_proof() {
     let after_failure = "(λ_. cat_each cap options next (ExitCode.Failure 1) rest)";
@@ -1046,6 +1053,16 @@ fn a_fault_in_the_run_breaks_a_proof() {
             "None ↦ cat_each cap options next code rest;",
             "None ↦ cat_each cap options beginning code rest;",
         ),
+    ]);
+}
+
+/// APP-COREUTILS-CAT-IS-PROVED. Promise class: durable invariant. MEASURED: the same with one fault
+/// in a write: a failed one goes unnoticed, and messages go to standard output. CLAIMED: the
+/// theorems are about `main`, and not only about what it prints. THE GAP: how a message reads, which
+/// stands on both sides.
+#[test]
+fn a_fault_in_a_write_breaks_a_proof() {
+    each_breaks_a_proof(&[
         (
             "Err cause ↦ Done Cursor IOError cause;",
             "Err _ ↦ Again Cursor IOError next;",
