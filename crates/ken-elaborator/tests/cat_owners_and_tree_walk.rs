@@ -73,7 +73,8 @@ fn a_client_gets_the_laws() {
          import Capability.Process.Options\n\
            (Ending, Given, MkReading, Reading, Takes, ValuedName, read_up_to_ending,\n\
              read_valued_arguments)\n\
-         import Capability.Process.Report (Report, failure, report_code, report_failure)\n\
+         import Capability.Process.Report \n\
+           (Report, report_code_with, report_failure)\n\
          import Capability.System.IO (DirectoryListed, DirectoryListing)\n\
          import Capability.System.OwnerWords\n\
            (MkOwnerWords, NewOwner, OwnerWords, find_owner, nobody_new, owner_words)\n\
@@ -113,9 +114,9 @@ fn a_client_gets_the_laws() {
              : Equal (Reading s) (read_up_to_ending a s t ns k p f z args)\n\
                  (MkReading s r (None Ending)) =\n\
            read_up_to_ending::reads_the_same a s t ns k p f z args r ok\n\
-         theorem silent (r : Report)\n\
-             : Equal ExitCode (report_code (report_failure r)) failure =\n\
-           report_code::silent_failure_fails r",
+         theorem silent (c : UInt8) (o : ExitCode) (r : Report)\n\
+             : Equal ExitCode (report_code_with c o (report_failure r)) (ExitCode.Failure c) =\n\
+           report_code_with::silent_failure_fails c o r",
     )
     .expect("a client gets the laws");
 }

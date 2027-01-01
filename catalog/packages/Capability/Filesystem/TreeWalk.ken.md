@@ -40,7 +40,7 @@ import Capability.Filesystem.Authority
 
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
 
-import Capability.System.ErrorText (io_error_errno, resource_io_error)
+import Capability.System.ErrorText (has_errno, resource_io_error)
 
 import Capability.System.IO
   (Again,
@@ -777,16 +777,10 @@ fn sight_through (link : FileMetadata) (led : Result IOError FileMetadata) : Sig
   match led {
     Ok target ↦ Seen True target;
     Err cause ↦
-      match is_missing cause {
+      match has_errno 2 cause {
         True ↦ Nowhere link;
         False ↦ Unseen cause
       }
-  }
-
-fn is_missing (cause : IOError) : Bool =
-  match io_error_errno cause {
-    None ↦ False;
-    Some number ↦ eq_int number 2
   }
 
 -- The bound is out of reach. If it is reached all the same, the folder is too large.

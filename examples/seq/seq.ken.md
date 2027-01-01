@@ -560,8 +560,8 @@ fn t (text : String) : Bytes = bytes_encode text
   leading or trailing blanks included.
 - **Exit codes.** GNU exits 1 for every invalid invocation, and the tool exits
   2.
-- **A pipe whose reader has gone** gives `seq: write error: Broken pipe` and
-  exit 1. GNU is ended by SIGPIPE and says nothing.
+- **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
+  signal, so the tool exits with 1. Neither prints anything.
 - **Messages.** The usage line replaces GNU's error and `Try 'seq --help'`
   lines. The zero-increment message is GNU's first line only.
 - **Exact where GNU rounds.** GNU keeps values exact past 2^64 only on its

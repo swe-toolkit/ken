@@ -85,6 +85,8 @@ fn groups_with_a_failing_database_are_as_stated() {
 #[test]
 fn each_divergence_of_whoami_is_as_stated() {
     let row = |line| Row::new("", line);
+    let mut gone = row("whoami").into(Out::Gone);
+    gone.exit = 1;
     let rows = [
         row("whoami --version").prints("whoami (Ken examples)"),
         row("whoami x --ver -x").prints("whoami (Ken examples)"),
@@ -92,9 +94,7 @@ fn each_divergence_of_whoami_is_as_stated() {
         row("broken=l whoami")
             .fails("cannot get the users and groups of this process: Input/output error"),
         // GNU is ended by SIGPIPE.
-        row("whoami")
-            .into(Out::Gone)
-            .fails("write error: Broken pipe"),
+        gone,
         // GNU reports `Bad file descriptor` and exits 1.
         row("whoami").into(Out::Closed),
     ];
@@ -109,6 +109,8 @@ fn each_divergence_of_groups_is_as_stated() {
     let mut merged = row("groups bob").into(Out::WithErrors);
     merged.output = b"groups: cannot find name for group ID 5555\nbob : users 5555 sudo\n".into();
     merged.exit = 1;
+    let mut gone = row("groups ann").into(Out::Gone);
+    gone.exit = 1;
     let rows = [
         row("groups --version").prints("groups (Ken examples)"),
         row("groups ann --ver -x").prints("groups (Ken examples)"),
@@ -117,9 +119,7 @@ fn each_divergence_of_groups_is_as_stated() {
         // GNU writes `bob : users `, then the message, then `5555 sudo`.
         merged,
         // GNU is ended by SIGPIPE.
-        row("groups ann")
-            .into(Out::Gone)
-            .fails("write error: Broken pipe"),
+        gone,
         // GNU reports `Bad file descriptor` and exits 1.
         row("groups ann").into(Out::Closed),
     ];

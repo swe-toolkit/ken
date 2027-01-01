@@ -439,8 +439,8 @@ failed release. Those bullets say so.
   accepts only decimal digits, exits 2 with its usage line for the others,
   and saturates a large COLS, so `-w 9223372036854775808` prints one line
   ended by LF.
-- **A pipe whose reader has gone** gives `base64: write error: Broken pipe` and
-  exit 1. GNU is ended by SIGPIPE and says nothing.
+- **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
+  signal, so the tool exits with 1. Neither prints anything.
 - **Reasons without an errno.** A resource failure with no errno prints
   `Unrecognized error`; that path needs a host failure and was not measured
   against GNU.

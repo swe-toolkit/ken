@@ -149,6 +149,8 @@ fn each_divergence_is_as_stated() {
     let mut merged = row("id -Gn bob").into(Out::WithErrors);
     merged.output = b"id: cannot find name for group ID 5555\nusers 5555 sudo\n".to_vec();
     merged.exit = 1;
+    let mut gone = row("id").into(Out::Gone);
+    gone.exit = 1;
     let rows = [
         row("id --version").prints("id (Ken examples)"),
         row("id ann --ver -x").prints("id (Ken examples)"),
@@ -162,7 +164,7 @@ fn each_divergence_is_as_stated() {
         // GNU writes `users `, then the message, then `5555 sudo`.
         merged,
         // GNU is ended by SIGPIPE.
-        row("id").into(Out::Gone).fails("write error: Broken pipe"),
+        gone,
         // GNU reports `Bad file descriptor` and exits 1.
         row("id").into(Out::Closed),
     ];

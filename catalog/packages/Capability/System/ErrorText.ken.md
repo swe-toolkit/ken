@@ -49,6 +49,24 @@ pub fn resource_io_error (e : ResourceError) : Option IOError =
     ResourceError.MappingLimit ↦ None IOError
   }
 
+-- One reason for every failure of a resource. A failure that is not the host's has no errno.
+
+pub fn resource_error_text (e : ResourceError) : Bytes =
+  match resource_io_error e {
+    Some cause ↦ io_error_text cause;
+    None ↦ b"Unrecognized error"
+  }
+
+pub fn has_errno (number : Int) (e : IOError) : Bool =
+  match io_error_errno e {
+    Some found ↦ eq_int found number;
+    None ↦ False
+  }
+
+-- The reader of a pipe has gone.
+
+pub fn is_broken_pipe (e : IOError) : Bool = has_errno 32 e
+
 pub fn io_error_text (e : IOError) : Bytes = list_to_bytes (io_error_octets e)
 
 pub fn errno_text (n : Int) : Bytes = list_to_bytes (errno_octets n)
@@ -360,9 +378,14 @@ has a bare errno. For example, `io_error_text (IOError.Other 28)` gives
 Neither function performs I/O. Use `Capability.Filesystem.Errors` to
 print a constructor name instead of a reason.
 
-Given a `ResourceError`, call `resource_io_error` to find its host cause.
-Pass the payload of `Some` to `io_error_text` for a reason, or choose the
-program's own words on `None`.
+Given a `ResourceError`, call `resource_error_text` for a reason. A failure that
+is not the host's, such as a handle that is closed already, has no errno, and its
+reason is `Unrecognized error`. A program that wants other words for it calls
+`resource_io_error`, which gives the host cause or `None`.
+
+`has_errno 2 cause` asks for one errno, however the cause is spelled:
+`IOError.NotFound` and `IOError.Other 2` are the same to it. `is_broken_pipe` asks
+whether the reader of a pipe has gone.
 
 A tool that goes on after a failed write starts with `NoneLost`. It passes the
 record through `after_write` for each write to standard output, and through

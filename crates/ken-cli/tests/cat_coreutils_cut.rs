@@ -770,6 +770,10 @@ fn each_divergence_is_as_stated() {
     let mut gone = row("-b1 f nofile");
     gone.stdout_is = Stdout::Gone;
     gone.exit = 1;
+    // `yes | cut | head -1` would never end if the tool went on. This input has no end either.
+    let mut endless = row("-z -b1 /dev/zero");
+    endless.stdout_is = Stdout::Gone;
+    endless.exit = 1;
     let rows = vec![
         // GNU prints its own texts.
         row("--version").prints("cut (Ken examples)\n"),
@@ -777,6 +781,7 @@ fn each_divergence_is_as_stated() {
         row("-f a --he").prints(HELP),
         // GNU is ended by SIGPIPE.
         gone,
+        endless,
     ];
     check_rows("each_divergence_is_as_stated", rows);
 }

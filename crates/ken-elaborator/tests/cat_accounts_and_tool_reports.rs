@@ -57,10 +57,11 @@ fn the_shared_packages_add_no_trust() {
 /// MEASURED: a client that states the laws for all their arguments, with public names only.
 /// CLAIMED: no group is lost or added on the way from the system to the pieces of a line; a
 /// user is missing only if the system said so; `--` makes operands of all that follows; and
-/// a report that is passed on gives exit code 1 after a message or a lost line, whatever is
-/// written later. THE GAP: a tool that goes on with `no_report` instead of the report it got
-/// loses the failure, and no law prevents that. That `--` has the shape `TwoDashes`, and that
-/// the tools use these functions, is shown by their rows.
+/// a report that is passed on gives the tool's failure code after a message or lost output,
+/// whatever is written later; and the end of the run says nothing about a reader that has gone.
+/// THE GAP: a tool that goes on with `no_report` instead of the report it got loses the failure,
+/// and no law prevents that. That `--` has the shape `TwoDashes`, and that the tools use these
+/// functions, is shown by their rows.
 #[test]
 fn a_client_gets_the_laws() {
     let mut env = ElabEnv::new().expect("prelude");
@@ -71,7 +72,8 @@ fn a_client_gets_the_laws() {
         "import Core.Logic.Transport (cong, trans)\n\
          import Capability.Process.Options (Ending, Shape, TwoDashes, read_operands, shape_of)\n\
          import Capability.Process.Report\n\
-           (Report, failure, report_code, report_message, report_write)\n\
+           (PieceRule, Report, failure, report_code_with, report_message,\n\
+             report_piece, report_problem, report_write)\n\
          import Capability.System.Accounts\n\
            (Piece, Style, numbers_of, separated, user_or_problem)\n\
          import Capability.System.Groups (own_groups_first, process_groups)\n\
@@ -103,14 +105,41 @@ fn a_client_gets_the_laws() {
              : Equal (Result Ending (List Bytes)) (read_operands t h v p (Cons Bytes d rest))\n\
                  (Ok Ending (List Bytes) rest) =\n\
            read_operands::after_two_dashes t h v p d rest dashes\n\
-         theorem failed_stays (r : Report) (w : Result IOError Unit)\n\
-             : Equal ExitCode (report_code (report_write w (report_message r))) failure =\n\
-           report_code::write_keeps_failure w (report_message r) (report_code::message_fails r)\n\
-         theorem lost_stays (r : Report) (c : IOError) (w : Result IOError Unit)\n\
+         theorem failed_stays (n : UInt8) (o : ExitCode) (r : Report) (w : Result IOError Unit)\n\
+             : Equal ExitCode (report_code_with n o (report_write w (report_message r)))\n\
+                 (ExitCode.Failure n) =\n\
+           report_code_with::write_keeps_failure n o w (report_message r)\n\
+             (report_code_with::message_fails n o r)\n\
+         theorem lost_stays (n : UInt8) (o : ExitCode) (r : Report) (c : IOError)\n\
+             (w : Result IOError Unit)\n\
              : Equal ExitCode\n\
-                 (report_code (report_write w (report_write (Err IOError Unit c) r))) failure =\n\
-           report_code::write_keeps_failure w (report_write (Err IOError Unit c) r)\n\
-             (report_code::lost_line_fails c r)",
+                 (report_code_with n o (report_write w (report_write (Err IOError Unit c) r)))\n\
+                 (ExitCode.Failure n) =\n\
+           report_code_with::write_keeps_failure n o w (report_write (Err IOError Unit c) r)\n\
+             (report_code_with::lost_line_fails n o c r)\n\
+         theorem lost_piece_stays (n : UInt8) (o : ExitCode) (r : Report) (c : IOError)\n\
+             (p : PieceRule) (before : Int) (after : Int) (w : Result IOError Unit)\n\
+             : Equal ExitCode\n\
+                 (report_code_with n o\n\
+                   (report_piece p after w (report_piece p before (Err IOError Unit c) r)))\n\
+                 (ExitCode.Failure n) =\n\
+           report_code_with::piece_keeps_failure n o p after w\n\
+             (report_piece p before (Err IOError Unit c) r)\n\
+             (report_code_with::lost_piece_fails n o p before c r)\n\
+         fn plain_code (r : Report) : ExitCode = report_code_with 1 ExitCode.Success r\n\
+         theorem one_is_the_plain_failure (r : Report)\n\
+             : Equal ExitCode (plain_code (report_message r)) failure =\n\
+           report_code_with::message_fails 1 ExitCode.Success r\n\
+         theorem nothing_about_a_gone_reader (r : Report)\n\
+             : Equal (Option Bytes)\n\
+                 (report_problem (report_write (Err IOError Unit IOError.BrokenPipe) r))\n\
+                 (None Bytes) =\n\
+           report_problem::gone_reader_is_not_reported IOError.BrokenPipe r Proved\n\
+         theorem nor_about_one_of_a_piece (r : Report) (p : PieceRule) (n : Int)\n\
+             : Equal (Option Bytes)\n\
+                 (report_problem (report_piece p n (Err IOError Unit IOError.BrokenPipe) r))\n\
+                 (None Bytes) =\n\
+           report_problem::gone_reader_of_a_piece_is_not_reported p n IOError.BrokenPipe r Proved",
     )
     .expect("a client gets the laws");
 }

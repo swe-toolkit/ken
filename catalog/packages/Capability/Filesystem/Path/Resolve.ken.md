@@ -65,7 +65,7 @@ import Capability.Filesystem.Path.Posix
 
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
 
-import Capability.System.ErrorText (io_error_errno)
+import Capability.System.ErrorText (has_errno, io_error_errno)
 
 import Core.Classes.LawfulClasses
   (DecEq_instance_List,
@@ -1163,12 +1163,6 @@ fn refused_or_absent (reason : IOError) : Found =
 fn cause (problem : FileError) : IOError =
   match problem {
     MkFileError _ _ reason ↦ reason
-  }
-
-fn has_errno (number : Int) (reason : IOError) : Bool =
-  match io_error_errno reason {
-    None ↦ False;
-    Some errno ↦ eq_int errno number
   }
 
 -- `place` has its innermost name first.

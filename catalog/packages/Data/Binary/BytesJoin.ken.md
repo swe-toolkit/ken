@@ -1,7 +1,8 @@
 # `Data.Binary.BytesJoin` — join byte strings
 
 `bytes_join` joins a list of byte strings into one, in order. Its law `octets`
-states that the octets of the result are the octets of the parts.
+states that the octets of the result are the octets of the parts. `around` is for a
+text between two others, and `one_octet` for a byte string of one octet.
 
 ## Contents
 
@@ -40,6 +41,13 @@ pub fn bytes_join (parts : List Bytes) : Bytes =
     Cons first more ↦ join_rounds round_limit first more
   }
 
+-- `text` with a byte string before it and one after it.
+
+pub fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
+  bytes_concat before (bytes_concat text after)
+
+pub fn one_octet (octet : UInt8) : Bytes = list_to_bytes (Cons UInt8 octet (Nil UInt8))
+
 -- 32 rounds, enough for 2^32 parts.
 const round_limit : Nat =
   let four : Nat = Suc (Suc (Suc (Suc Zero))) in mul four (mul (Suc (Suc Zero)) four)
@@ -72,15 +80,50 @@ fn join_pairs (parts : List Bytes) : List Bytes =
 ```ken example
 const greeting : Bytes =
   bytes_join (Cons Bytes b"hello" (Cons Bytes b", " (Cons Bytes b"world" (Nil Bytes))))
+
+fn refused_letter (letter : UInt8) : Bytes =
+  around b"invalid option -- '" (one_octet letter) b"'"
 ```
 
 ## 4. Laws & proofs
 
-`octets_of` is the right-hand side of the law. Each lemma follows the recursion of
+Three laws say which octets each function gives. `octets_of` is the right-hand side
+of the one for `bytes_join`. Each lemma follows the recursion of
 the function it is about. `join_rounds_octets` holds for any number of rounds, so
 the law needs no count of them.
 
 ```ken
+pub proof octets for one_octet
+      (octet : UInt8)
+    : Equal (List UInt8) (bytes_to_list (one_octet octet)) (Cons UInt8 octet (Nil UInt8)) =
+  list_bytes_roundtrip (Cons UInt8 octet (Nil UInt8))
+
+pub proof octets for around
+      (before : Bytes) (text : Bytes) (after : Bytes)
+    : Equal
+        (List UInt8)
+        (bytes_to_list (around before text after))
+        (list_append
+          UInt8
+          (bytes_to_list before)
+          (list_append UInt8 (bytes_to_list text) (bytes_to_list after))) =
+  trans
+    (List UInt8)
+    (bytes_to_list (around before text after))
+    (list_append UInt8 (bytes_to_list before) (bytes_to_list (bytes_concat text after)))
+    (list_append
+      UInt8
+      (bytes_to_list before)
+      (list_append UInt8 (bytes_to_list text) (bytes_to_list after)))
+    (bytes_concat_list_view before (bytes_concat text after))
+    (cong
+      (List UInt8)
+      (List UInt8)
+      (bytes_to_list (bytes_concat text after))
+      (list_append UInt8 (bytes_to_list text) (bytes_to_list after))
+      (λoctets. list_append UInt8 (bytes_to_list before) octets)
+      (bytes_concat_list_view text after))
+
 pub proof octets for bytes_join
       (parts : List Bytes)
     : Equal
@@ -219,7 +262,7 @@ None. The function and its law follow from the primitives' contracts.
 
 ## 7. Trust & derivation
 
-The module declares no axiom and no primitive. The law uses two facts that were
+The module declares no axiom and no primitive. The laws use two facts that were
 already assumed: `bytes_concat_list_view` from
 [`Data.Binary.BytesPrimitiveContracts`](BytesPrimitiveContracts.ken.md), and the
-prelude's `list_bytes_roundtrip` for the list with no parts.
+prelude's `list_bytes_roundtrip`.

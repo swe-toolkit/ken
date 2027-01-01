@@ -706,9 +706,8 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 - **`--help` and `--version`** print this tool's own text.
 - **SELinux.** `-Z` is refused on every system. This is what GNU does without
   SELinux.
-- **A pipe whose reader has gone.** GNU is ended by SIGPIPE, without a word.
-  `ken` ignores that signal, so the tool reports `write error: Broken pipe` and
-  exits with 1.
+- **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
+  signal, so the tool exits with 1. Neither prints anything.
 - **A closed standard output** takes the lines, with exit 0. GNU prints `write
   error: Bad file descriptor` and exits with 1.
 

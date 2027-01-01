@@ -30,7 +30,7 @@ in it. A format with a problem still has a text, but it is not the one that GNU
 gives. So ask for the problems first.
 
 ```ken
-import Capability.Parsing.Numeric (render_decimal)
+import Capability.Parsing.Numeric (decimal_text)
 
 import Core.Classes.LawfulClasses (IsTrue, bool_and, bool_or)
 
@@ -397,7 +397,7 @@ fn number_field
       (suffix : Bytes)
     : Bytes =
   let
-    digits : Bytes = bytes_concat (decimal value) suffix;
+    digits : Bytes = bytes_concat (decimal_text value) suffix;
     missing : Int =
       sub_int (width_or style own_width) (add_int (bytes_length sign) (bytes_length digits))
   in
@@ -415,9 +415,6 @@ fn fill_or (fill : Fill) (own : Fill) : Fill =
     Spaces ↦ Spaces;
     Zeros ↦ Zeros
   }
-
--- `value` is never negative here.
-fn decimal (value : Int) : Bytes = bytes_encode (list_char_to_string (render_decimal value))
 
 -- `count` copies of `text`, or none if `count` is not positive. Each level
 -- doubles the text, so 21 levels cover every accepted width.
@@ -630,7 +627,7 @@ fn date_and_time (at : Moment) : Bytes =
     (Cons Bytes b" "
     (Cons Bytes (time_text at)
     (Cons Bytes b" "
-    (Cons Bytes (decimal (year at))
+    (Cons Bytes (decimal_text (year at))
     (Nil Bytes))))))))))
 
 fn time_text (at : Moment) : Bytes =

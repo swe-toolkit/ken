@@ -104,8 +104,8 @@ it. It uses the interpreter and makes no native parity claim.
   operand, so `numfmt 1000 --to=si` takes `--to=si` for a number.
 - **Abbreviated scales.** GNU accepts `--to=s` and `--to=iec-`, and calls
   `--to=ie` ambiguous. The tool refuses each as an invalid argument.
-- **A pipe whose reader has gone** gives `numfmt: write error: Broken pipe` and
-  exit 1. GNU is ended by SIGPIPE and says nothing.
+- **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
+  signal, so the tool exits with 1. Neither prints anything.
 
 **Throughput (GAP).** The scaling computes in binary naturals built from Ken
 data, so each number costs far more than in GNU. Measured locally with the

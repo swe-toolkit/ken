@@ -289,7 +289,7 @@ fn a_lost_line_is_as_stated() {
     for (stdout, redirection, code, why) in [
         (full.into(), "", 1, "No space left on device"),
         // GNU is ended by a signal, without a word.
-        (unread.into(), "", 1, "Broken pipe"),
+        (unread.into(), "", 1, ""),
         // GNU says `Bad file descriptor` and exits with 1.
         (Stdio::null(), ">&-", 0, ""),
     ] {

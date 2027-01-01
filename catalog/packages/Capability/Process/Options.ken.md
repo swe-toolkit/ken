@@ -46,7 +46,7 @@ import Core.Classes.LawfulClasses (DecEq_instance_UInt8, bytes_deceq_eq, charToI
 
 import Core.Logic.Transport (cong, trans)
 
-import Data.Binary.BytesJoin (bytes_join)
+import Data.Binary.BytesJoin (around, bytes_join, one_octet)
 
 import Data.Collections.Derived
   (concat_map, contains, filter, list_append, list_concat, map, reverse, reverse_onto)
@@ -899,9 +899,6 @@ fn with_value (a : Type) (entry : ValuedName a) (value : Option Bytes) : Found a
           }
       }
   }
-
-fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
-  bytes_concat before (bytes_concat text after)
 ```
 
 ### Refusals
@@ -914,8 +911,6 @@ pub fn misuse (tool : Bytes) (problem : Bytes) : Ending =
 
 pub fn invalid_letter (letter : UInt8) : Bytes =
   around b"invalid option -- '" (one_octet letter) b"'"
-
-fn one_octet (octet : UInt8) : Bytes = list_to_bytes (Cons UInt8 octet (Nil UInt8))
 ```
 
 ### Tools with operands only

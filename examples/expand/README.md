@@ -86,8 +86,8 @@ failure with no errno, and a file that does not end. Those bullets say so.
   than 4096 octets. So if FILE cannot be closed either, or cannot be read to its
   end, GNU prints `expand: NAME: REASON` and then `expand: write error`, and the
   tool prints only `expand: write error: REASON`. Both exit 1.
-- **A pipe whose reader has gone** gives `expand: write error: Broken pipe` and
-  exit 1. GNU is ended by SIGPIPE and says nothing.
+- **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
+  signal, so the tool exits with 1. Neither prints anything.
 - An empty FILE names the working directory to the host, so the tool prints
   `expand: '': Is a directory`, where GNU prints `No such file or directory`.
 - A resource failure with no errno prints `Unrecognized error`, and was not
