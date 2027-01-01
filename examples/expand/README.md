@@ -72,8 +72,8 @@ run it.
 - **`--help` and `--version`** print this tool's own text.
 - **Large sizes.** The size is a unary `Nat`, built once for the whole input, so a
   size below 2^63 that is too large to build does not finish, on any input.
-- **A stop that is too large, with a `/` or `+` at once after it,** makes GNU repeat
-  its messages, for some texts without end. The tool gives each once.
+- **A stop that is too large, with a `/` or `+` in it or at once after it,** makes GNU
+  repeat its messages, for some texts without end. The tool gives each once.
 - **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
   signal, so the tool exits with 1. Neither prints anything.
 - **Closed standard streams.** A closed standard input reads as empty, and a closed

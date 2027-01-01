@@ -559,8 +559,8 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
 - **`--help` and `--version`** print this tool's own text.
 - **Large sizes.** A size below 2^63 that is too large to build as a `Nat`
   does not finish. GNU stops with `memory exhausted`.
-- **A stop that is too large, with a `/` or `+` at once after it,** makes GNU repeat
-  its messages, for some texts without end. The tool gives each once.
+- **A stop that is too large, with a `/` or `+` in it or at once after it,** makes GNU
+  repeat its messages, for some texts without end. The tool gives each once.
 - **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
   signal, so the tool exits with 1. Neither prints anything.
 - **Closed standard streams.** A closed standard input reads as empty, and a closed
@@ -572,9 +572,6 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
 
 ## Authoring findings
 
-- **A failed release drops the body's value.** `withResource` returns the
-  body's error beside the release error, but not the body's value. A client
-  that needs the value has to return it as an error, as `convert_file` does.
 - **The tab size is unary.** `unexpand_step` takes it as a `Nat`, so a large
   size cannot be built. A binary size in the package would let any size GNU
   accepts work.
@@ -585,10 +582,6 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   of 1000 was stopped after 75 s, on a busy machine where a short line took
   34 s. The test of the read boundary keeps its columns small with BS. The
   repair belongs to the package.
-- **Copied code.** The options loop is copied from `examples/sort`, and `after`
-  and `equals` from `examples/numfmt`. No catalog function matches a literal
-  against an argument. The digits are read by `Data.Numeric.Binary` instead of
-  the arithmetic in `examples/expand`.
 - **The tool builds natively, and its memory is limited.** The resource profile that
   `ken native-build` is given fixes the memory of the program, and the program gives
   most of it back from one piece of 4,096 octets to the next. With 65,536 nodes in

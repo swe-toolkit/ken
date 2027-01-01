@@ -230,7 +230,8 @@ fn problems_of (reading : Reading) : List Bytes =
     MkReading _ _ problems _ ↦ problems
   }
 
--- A number that is too large is named once. A 0 stands for it from then on.
+-- A number that is too large is named once. A 1 stands for it from then on, so that its mark
+-- has its number.
 fn size_checked (reading : Reading) : Reading =
   match reading {
     MkReading digits _ _ _ ↦ checked_as (leq_int (number_of digits) largest_stop) reading
@@ -243,7 +244,7 @@ fn checked_as (fits : Bool) (reading : Reading) : Reading =
       match reading {
         MkReading digits mark problems stops ↦
           MkReading
-            (Cons UInt8 48 (Nil UInt8))
+            (Cons UInt8 49 (Nil UInt8))
             mark
             (Cons
               Bytes
@@ -708,8 +709,10 @@ them with GNU: each mistake, several in one text, lists, and the marks.
 stand, so leading zeros do not count.
 
 **Where GNU does not end.** If a number that is too large is followed at once by
-`/` or `+`, GNU 9.7 repeats its messages, for some texts without end. Here each
-mistake is told once.
+`/` or `+`, GNU 9.7 repeats its messages, for some texts without end. It does so too
+if the mark stands inside a number that is too large, as in `5/99999999999999999999`.
+Here each mistake is told once, and the digits on both sides of such a mark are quoted
+as one number.
 
 **Lists are read and not applied.** `TabStops` holds all that a list says, but
 [`Data.Text.Expand`](Expand.ken.md) and [`Data.Text.Unexpand`](Unexpand.ken.md)
@@ -717,7 +720,7 @@ take one distance for all stops. So both tools refuse `SeveralTabStops`. A clien
 with a function for a list finds the stops in `MkTabStops`.
 
 **The digits are kept, not the value.** The message for a stop that is too large
-quotes them as they were given.
+quotes them with their leading zeros.
 
 ## References
 

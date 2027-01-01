@@ -342,6 +342,18 @@ fn tab_sizes_match_gnu() {
             "tab stop is too large '99999999999999999999'",
             "tab size contains invalid character(s): 'x'",
         ]),
+        row(&["-t", "+9223372036854775808,12,", "f"], "").reports(&[
+            "tab stop is too large '9223372036854775808'",
+            "'+' specifier only allowed with the last value",
+        ]),
+        row(&["-t", "/9223372036854775808 1 ", "f"], "").reports(&[
+            "tab stop is too large '9223372036854775808'",
+            "'/' specifier only allowed with the last value",
+        ]),
+        row(&["-t", "/9223372036854775808,0,5,", "f"], "").reports(&[
+            "tab stop is too large '9223372036854775808'",
+            "'/' specifier only allowed with the last value",
+        ]),
         row(&["-t", "+2,+3", "f"], "").reports(&["'+' specifier only allowed with the last value"]),
         of("-t 4, -t, f", "a   b   c\n"),
         of("-t +4 -t /4 f", "").reports(&["'/' specifier is mutually exclusive with '+'"]),
