@@ -1,13 +1,13 @@
 ---
 id: LANG-ACTION-BEHIND-A-PLAIN-ARROW-IS-LOST
 title: "A procedure handed to a parameter whose type writes no effect loses its action in a let: the program goes on without it and without an error"
-status: active
+status: merged
 owner: language
 size: S
 tier: T1
 gate: architect
 depends_on: [LANG-EFFECT-ROW-A-CLASS-HIDES-ITS-EFFECT]
-blocks: []
+blocks: [LANG-EFFECT-ROW-AN-INSTANCE-HEAD-HIDES-ITS-EFFECT]
 github: null
 origin: "language-implementer 2027-01-01, evt_7qr193k8sqvz1, beside LANG-EFFECT-ROW-A-CLASS-HIDES-ITS-EFFECT. Reproduced by the Steward in six more forms, natively too, and framed the same day. L1b."
 ---

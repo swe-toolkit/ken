@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-ONE-OPTION-READER
 title: "46 coreutils read their options with code of their own. They move to the catalog's reader, in batches, and answer as before"
-status: ready
+status: active
 owner: ergo
 size: L
 tier: T2
@@ -70,9 +70,14 @@ with `--help` and `--version` alone or few options (`yes`, `sleep`, `uname`,
 `dirname`, `basename`, `printenv`). The nine others that use `Options` today
 take the description when their page is touched.
 
+`cut`, `head`, `tail` and `tr` come in a batch after
+`CAT-SYSTEM-IO-OPERAND-SOURCE`, which opens the same pages.
+
 ## Acceptance
 
-- **AC-1.** Every recorded row of each tool in the batch stays as it is.
+- **AC-1.** Every recorded row of each tool in the batch stays as it is, but for
+  one kind: a row that pins a difference from GNU which the reader removes takes
+  the answer measured with GNU coreutils 9.7. The handoff lists each of them.
 - **AC-1b.** Each of the thirteen has a row with `/dev/full`: exit 1 and GNU's
   message.
 - **AC-2.** A tool that builds natively today still does. One that is refused is

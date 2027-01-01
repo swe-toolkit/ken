@@ -1,7 +1,7 @@
 ---
 id: CAT-DATA-TEXT-COUNT-TEXT
 title: "Reading a number with a unit from an argument stands on 13 pages, three times with the same 80 lines. It becomes a package with its law"
-status: active
+status: merged
 owner: ergo
 size: M
 tier: T1

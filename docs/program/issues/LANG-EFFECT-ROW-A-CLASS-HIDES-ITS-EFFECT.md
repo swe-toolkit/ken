@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: []
-blocks: []
+blocks: [LANG-EFFECT-ROW-AN-INSTANCE-HEAD-HIDES-ITS-EFFECT, LANG-CLASS-READ-COPIES-THE-ENVIRONMENT, LANG-EFFECT-ROW-A-LET-IGNORES-ITS-WRITTEN-TYPE]
 github: null
 origin: "Architect evt_6mvvykqrwgdj4, found beside the review of records in libraries; repeated by the Steward on the compiler of UNION-46, 2026-12-29. L1b."
 ---

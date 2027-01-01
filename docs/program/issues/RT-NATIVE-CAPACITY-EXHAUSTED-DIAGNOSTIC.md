@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CAPACITY-EXHAUSTED-DIAGNOSTIC
 title: "A native program that runs out of a declared resource exits 1 and prints nothing, exactly like one that chose ExitCode.Failure 1. Name the resource, its limit and the request on stderr"
-status: ready
+status: active
 owner: verify
 size: S
 tier: T1
