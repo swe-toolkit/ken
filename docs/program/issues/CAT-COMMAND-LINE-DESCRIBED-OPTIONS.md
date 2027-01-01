@@ -1,7 +1,7 @@
 ---
 id: CAT-COMMAND-LINE-DESCRIBED-OPTIONS
 title: "One library for command lines: a tool describes its options as data and gets the reading and the help text from it. cat is the first tool on it, and ArgParse goes or stands on it"
-status: ready
+status: active
 owner: ergo
 size: M
 tier: T1

@@ -1,7 +1,7 @@
 ---
 id: LANG-AUTHORITY-LEVELS-SAY-WHAT-THEY-ALLOW
 title: "The levels of file authority are called ANone, APartial and AFull, which does not tell a reader that the second one means read only. They become NoAccess, ReadOnly and FullAccess"
-status: active
+status: merged
 owner: ergo
 size: M
 tier: T2

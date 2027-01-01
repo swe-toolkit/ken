@@ -47,6 +47,13 @@ a number with a unit. Each tool describes its options and keeps its answers.
   `chmod` (`-w` as a mode), `head`, `tail` and `split` (`-5`), `sort` (`+1`),
   `uniq` (`-1`, `+1`).
 - **Each tool has recorded GNU rows,** and they are the control.
+- **Before `date` and `dircolors`:** GNU takes a short start that fits several
+  long names when all of them are one option. The reader refuses it today
+  (`evt_57kf6ffx4p5bh`). It learns this in the batch that opens the first of the
+  two.
+- **Two pages say something untrue about native builds:** `split` builds, and
+  its page says that it does not; the page of `ls` quotes a refusal that is no
+  longer the one that comes. Each is corrected when its page is opened.
 
 ## Deliverable
 

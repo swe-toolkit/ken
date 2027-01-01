@@ -28,6 +28,13 @@ origin: "Measured by the language implementer during LANG-PARSER-ALL-FORMS-HEAP-
   (`check_comments_retained`, "formatter output does not parse"). This is
   unconfirmed. Record the message and name the site first.
 
+- A second program is refused the same way on 2026-12-31 (`evt_6c3qbd0ykqvrp`):
+  `fn f (n : Nat) (m : Nat) : Nat = match (match n { Zero ↦ m; Suc k ↦ k })
+  { Zero ↦ Zero; Suc j ↦ j }`. The message says that the parser expected a
+  closing bracket and found the end. Until the repair no catalog page can hold
+  such a function, because CI asks for the layout of `ken fmt`.
+  It becomes a fixture too.
+
 Treat anchors as perishable. If an input is false on the landed base, stop
 and report.
 
