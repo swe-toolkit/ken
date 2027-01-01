@@ -1553,16 +1553,13 @@ struct LiftBinding {
     support: Option<GlobalId>,
 }
 
+/// A name of one matrix row that stands for a matched value and has no core
+/// binder of its own. `slot` is its occurrence slot, or its virtual slot when
+/// it names a split column.
 #[derive(Clone)]
-struct MatrixAliasType {
-    name: String,
-    ty: Term,
-    install_depth: usize,
-}
-
-#[derive(Clone)]
-struct MatrixVirtualAlias {
+struct MatrixRowAlias {
     slot: usize,
+    virtual_slot: bool,
     name: String,
     occurrence: Term,
     ty: Term,
@@ -1585,21 +1582,17 @@ fn or_binder_type_error(mismatch: OrBinderTypeMismatch) -> ElabError {
     }
 }
 
+/// What the alternatives of one match's or-patterns have to agree on. Names,
+/// their types and hidden positions belong to a row, not to this frame.
 #[derive(Clone)]
 struct PatternAliasTypeFrame {
-    aliases: HashMap<(usize, usize), MatrixAliasType>,
-    /// Only slots originating inside `RPatKind::Or` require cross-alternative
-    /// common-context type equality. Other aliases may be revisited after a
-    /// wildcard row expands and retain their existing last-visit behavior.
-    or_slots: HashSet<(usize, usize)>,
+    /// The type of each or-pattern name at the first alternative that reached
+    /// it since the or-pattern was last expanded, with its context depth.
+    or_binder_types: HashMap<(usize, usize), (Term, usize)>,
     /// The context depth at the matrix column where each or-slot's residual
     /// row was duplicated. This is the exact common pre-branch context.
     or_common_depths: HashMap<(usize, usize), usize>,
     type_mismatch: Option<OrBinderTypeMismatch>,
-    /// Occurrence-backed variables and anonymous wildcards are lexical aliases,
-    /// not core binders. Their per-leaf core positions must be hidden while the
-    /// shared arm body is elaborated.
-    hidden_slots: HashSet<(usize, usize)>,
 }
 
 #[derive(Clone)]
@@ -25705,13 +25698,10 @@ fn infer_virtual_pattern_alias(
         .flat_map(|region| region.iter().rev())
         .find(|alias| alias.virtual_slot == Some(slot) && alias.name == name)
         .cloned()
-        .ok_or_else(|| ElabError::TypeMismatch {
-            span: span.clone(),
-            reason: format!(
-                "split-column binder '{name}' is bound by a variable row while another field \
-                 of the same constructor is also split; bind it by its constructor pattern \
-                 in each arm or split it in a separate match"
-            ),
+        .ok_or_else(|| {
+            ElabError::Internal(format!(
+                "'{name}' at {span:?} names a split match column that its own row did not name"
+            ))
         })?;
     materialize_pattern_alias(cx, alias, name).map(Some)
 }
@@ -25896,12 +25886,15 @@ struct RowState {
     /// Source slots for split columns missing from `cx.ctx`, per arm. A
     /// constructor pattern does not create one; a wildcard/variable does.
     virtual_surface_positions: Vec<usize>,
-    /// Split-column variables have a whole-value matrix occurrence, not a
-    /// context binder. These entries align with the virtual slot above.
-    virtual_aliases: Vec<MatrixVirtualAlias>,
-    /// Emitted flat columns visible to another row but not bound by this
-    /// row's source pattern. Installed only while elaborating this leaf.
+    /// Names of this row that stand for a whole matched value: split-column
+    /// variables and names in occurrence slots. Alternatives of an or-pattern
+    /// are rows of one arm, and each has its own.
+    aliases: Vec<MatrixRowAlias>,
+    /// Emitted visible columns for which the resolver counted no binder in
+    /// this row. Installed only while elaborating this leaf.
     row_hidden_surface_positions: Vec<usize>,
+    /// Slots of the or-patterns that this row is an alternative of.
+    open_or_slots: HashSet<usize>,
     arm_idx: usize,
 }
 
@@ -25923,7 +25916,7 @@ impl RowState {
         for occurrence in self.binding_occurrences.iter_mut().flatten() {
             *occurrence = weaken(occurrence, 1);
         }
-        for alias in &mut self.virtual_aliases {
+        for alias in &mut self.aliases {
             alias.occurrence = weaken(&alias.occurrence, 1);
         }
         self
@@ -25942,16 +25935,39 @@ impl RowState {
         self.under_core_binder().mark_current_real()
     }
 
+    /// Whether the resolver counted a source binder for this row's current
+    /// column: the source wrote a `_`, a name or a literal there, and it does
+    /// not live in an occurrence slot. Ask before aliases are exposed.
+    fn current_takes_source_slot(&self) -> bool {
+        let current = &self.real_occurrences[0];
+        current.source_binding
+            && current.surface_binder
+            && matches!(
+                pattern_without_aliases(&self.real_pats[0]).kind,
+                RPatKind::Wild | RPatKind::Var(_, None) | RPatKind::Literal(_, None)
+            )
+    }
+
+    /// The current column gets the visible core binder at `position`. Hide it
+    /// from this row unless the source counted it.
+    fn reserve_visible_column(mut self, position: usize) -> Self {
+        if self.real_occurrences[0].surface_binder && !self.current_takes_source_slot() {
+            self.row_hidden_surface_positions.push(position);
+        }
+        self
+    }
+
     /// Supply the current value to a source binding position. Generated
     /// wildcard columns introduced while expanding a catch-all are not new
-    /// source binders and therefore never enter this list.
+    /// source binders and therefore never enter this list. Columns of a
+    /// record come in declaration order and have occurrence slots instead.
     fn bind_current_occurrence(mut self) -> Self {
         let current = self
             .real_occurrences
             .first()
             .expect("a bound matrix column has an aligned occurrence");
         debug_assert!(current.live);
-        if current.source_binding {
+        if current.source_binding && current.surface_binder {
             self.binding_occurrences.push(Some(current.term.clone()));
         }
         self
@@ -25968,6 +25984,35 @@ impl RowState {
         }
         debug_assert!(self.binding_occurrences[slot].is_none());
         self.binding_occurrences[slot] = Some(current.term.clone());
+        self
+    }
+
+    /// The current column is split into parts, so its core binder is hidden.
+    /// If the source counted a binder for it, give this row a virtual slot,
+    /// and an alias for the name.
+    ///
+    /// Call this after the column's value is live and before its aliases are
+    /// exposed. `column_type` is valid at `split_depth`, the depth in front of
+    /// the column's own binder.
+    fn reserve_split_column(mut self, split_depth: usize, column_type: &Term) -> Self {
+        debug_assert!(self.real_occurrences[0].live);
+        if !self.current_takes_source_slot() {
+            return self;
+        }
+        let slot = self.virtual_surface_positions.len();
+        self.virtual_surface_positions.push(split_depth);
+        let name = match &pattern_without_aliases(&self.real_pats[0]).kind {
+            RPatKind::Var(name, None) if name != "_" => name.clone(),
+            _ => return self,
+        };
+        self.aliases.push(MatrixRowAlias {
+            slot,
+            virtual_slot: true,
+            name,
+            occurrence: self.real_occurrences[0].term.clone(),
+            ty: column_type.clone(),
+            install_depth: split_depth,
+        });
         self
     }
 
@@ -26028,11 +26073,9 @@ impl RowState {
         self
     }
 
-    /// The occurrence vector supplied at the leaf, in resolver binding order.
-    /// The as-pattern consumer will extend this vector with alias positions;
-    /// keeping the accessor on the production leaf boundary prevents a second
-    /// pattern walk from becoming a competing occurrence derivation.
-    fn leaf_binding_occurrences(&self) -> &[Option<Term>] {
+    /// A row that reaches a leaf has consumed every column. The white-box tests
+    /// read its occurrence vector, which is in resolver binding order, here.
+    fn check_leaf_occurrences(&self) {
         self.assert_occurrence_alignment();
         debug_assert!(self.real_pats.is_empty());
         #[cfg(test)]
@@ -26041,7 +26084,54 @@ impl RowState {
                 trace.leaves.push(self.binding_occurrences.clone());
             }
         });
-        &self.binding_occurrences
+    }
+}
+
+/// Alternatives of an or-pattern share the arm's body, so a name must have one
+/// type in all of them, read in the context where the or-pattern was expanded.
+fn compare_or_binder_type(
+    cx: &mut ElabCtx,
+    arm_idx: usize,
+    slot: usize,
+    name: &str,
+    ty: &Term,
+    span: &Span,
+) {
+    let depth = cx.ctx.len();
+    let frame = cx
+        .pattern_alias_type_frames
+        .last_mut()
+        .expect("infer_match installs an alias-type frame before matrix compilation");
+    let Some((prior_ty, prior_depth)) = frame.or_binder_types.get(&(arm_idx, slot)).cloned() else {
+        frame.or_binder_types.insert((arm_idx, slot), (ty.clone(), depth));
+        return;
+    };
+    let common_depth = *frame
+        .or_common_depths
+        .get(&(arm_idx, slot))
+        .expect("an or-pattern slot is registered when its residual row expands");
+    let lower = |ty: &Term, depth: usize| {
+        lower_pattern_type_to_common(ty, depth.checked_sub(common_depth)?)
+    };
+    let equal = match (lower(&prior_ty, prior_depth), lower(ty, depth)) {
+        (Some(prior_ty), Some(ty)) => {
+            let mut common_ctx = cx.ctx.clone();
+            common_ctx.truncate(common_depth);
+            let prior_ty = cx.metas.zonk_term(&prior_ty);
+            let ty = cx.metas.zonk_term(&ty);
+            convert_type(cx.env, &common_ctx, &prior_ty, &ty)
+        }
+        _ => false,
+    };
+    if !equal {
+        cx.pattern_alias_type_frames
+            .last_mut()
+            .expect("alias-type frame remains installed")
+            .type_mismatch
+            .get_or_insert(OrBinderTypeMismatch {
+                name: name.to_string(),
+                span: span.clone(),
+            });
     }
 }
 
@@ -26049,75 +26139,6 @@ impl RowState {
 /// Surface `as` keeps its inner matcher; record-contained variables become a
 /// wildcard after recording their projected value because record columns are
 /// declaration-ordered rather than lexical kernel binders.
-fn install_matrix_alias_type(
-    cx: &mut ElabCtx,
-    arm_idx: usize,
-    slot: usize,
-    alias: MatrixAliasType,
-    span: &Span,
-) {
-    let frame = cx
-        .pattern_alias_type_frames
-        .last()
-        .expect("infer_match installs an alias-type frame before matrix compilation");
-    let prior = frame.aliases.get(&(arm_idx, slot)).cloned();
-    if let Some(prior) = prior {
-        let is_or_slot = cx
-            .pattern_alias_type_frames
-            .last()
-            .expect("alias-type frame remains installed")
-            .or_slots
-            .contains(&(arm_idx, slot));
-        if !is_or_slot {
-            cx.pattern_alias_type_frames
-                .last_mut()
-                .expect("alias-type frame remains installed")
-                .aliases
-                .insert((arm_idx, slot), alias);
-            return;
-        }
-        let common_depth = *cx
-            .pattern_alias_type_frames
-            .last()
-            .expect("alias-type frame remains installed")
-            .or_common_depths
-            .get(&(arm_idx, slot))
-            .expect("an or-pattern slot is registered when its residual row expands");
-        let prior_drop = prior.install_depth.checked_sub(common_depth);
-        let alias_drop = alias.install_depth.checked_sub(common_depth);
-        let prior_common =
-            prior_drop.and_then(|drop| lower_pattern_type_to_common(&prior.ty, drop));
-        let alias_common =
-            alias_drop.and_then(|drop| lower_pattern_type_to_common(&alias.ty, drop));
-        let equal = match (prior_common, alias_common) {
-            (Some(prior_ty), Some(alias_ty)) => {
-                let mut common_ctx = cx.ctx.clone();
-                common_ctx.truncate(common_depth);
-                let prior_ty = cx.metas.zonk_term(&prior_ty);
-                let alias_ty = cx.metas.zonk_term(&alias_ty);
-                convert_type(cx.env, &common_ctx, &prior_ty, &alias_ty)
-            }
-            _ => false,
-        };
-        if !equal {
-            let frame = cx
-                .pattern_alias_type_frames
-                .last_mut()
-                .expect("alias-type frame remains installed");
-            frame.type_mismatch.get_or_insert(OrBinderTypeMismatch {
-                name: alias.name,
-                span: span.clone(),
-            });
-        }
-        return;
-    }
-    cx.pattern_alias_type_frames
-        .last_mut()
-        .expect("alias-type frame remains installed")
-        .aliases
-        .insert((arm_idx, slot), alias);
-}
-
 #[inline(never)]
 fn expose_current_pattern_aliases(
     cx: &mut ElabCtx,
@@ -26145,25 +26166,18 @@ fn expose_current_pattern_aliases(
                 .is_none_or(Option::is_none),
             "each resolver slot must receive exactly one matrix occurrence"
         );
-        if occurrence_var {
-            cx.pattern_alias_type_frames
-                .last_mut()
-                .expect("infer_match installs an alias-type frame before matrix compilation")
-                .hidden_slots
-                .insert((row.arm_idx, slot));
-        }
         if name != "_" {
-            install_matrix_alias_type(
-                cx,
-                row.arm_idx,
+            if row.open_or_slots.contains(&slot) {
+                compare_or_binder_type(cx, row.arm_idx, slot, &name, current_ty, &span);
+            }
+            row.aliases.push(MatrixRowAlias {
                 slot,
-                MatrixAliasType {
-                    name,
-                    ty: current_ty.clone(),
-                    install_depth: cx.ctx.len(),
-                },
-                &span,
-            );
+                virtual_slot: false,
+                name,
+                occurrence: row.real_occurrences[0].term.clone(),
+                ty: current_ty.clone(),
+                install_depth: cx.ctx.len(),
+            });
         }
         row = row.bind_current_occurrence_at(slot);
         if occurrence_var {
@@ -26213,18 +26227,10 @@ fn build_alias_rows(
     scrut_core: &Term,
     scrut_ty: &Term,
 ) -> Vec<RowState> {
-    let mut or_slots = HashSet::new();
-    for (arm_idx, arm) in arms.iter().enumerate() {
-        let mut slots = HashSet::new();
-        collect_or_pattern_slots(&arm.pat, false, &mut slots);
-        or_slots.extend(slots.into_iter().map(|slot| (arm_idx, slot)));
-    }
     cx.pattern_alias_type_frames.push(PatternAliasTypeFrame {
-        aliases: HashMap::new(),
-        or_slots,
+        or_binder_types: HashMap::new(),
         or_common_depths: HashMap::new(),
         type_mismatch: None,
-        hidden_slots: HashSet::new(),
     });
     let mut rows = Vec::with_capacity(arms.len());
     for (i, arm) in arms.iter().enumerate() {
@@ -26233,8 +26239,9 @@ fn build_alias_rows(
             real_occurrences: vec![MatrixOccurrence::live(scrut_core.clone())],
             binding_occurrences: Vec::new(),
             virtual_surface_positions: Vec::new(),
-            virtual_aliases: Vec::new(),
+            aliases: Vec::new(),
             row_hidden_surface_positions: Vec::new(),
+            open_or_slots: HashSet::new(),
             arm_idx: i,
         };
         rows.push(expose_current_pattern_aliases(cx, row, scrut_ty));
@@ -26248,61 +26255,10 @@ struct PatternAliasLeafScope {
 }
 
 #[inline(never)]
-fn enter_pattern_alias_leaf(
-    cx: &mut ElabCtx,
-    arm_idx: usize,
-    binding_occurrences: &[Option<Term>],
-    _real_depth: usize,
-    virtual_surface_positions: &[usize],
-    virtual_aliases: &[MatrixVirtualAlias],
-    row_hidden_surface_positions: &[usize],
-) -> PatternAliasLeafScope {
-    let frame = cx
-        .pattern_alias_type_frames
-        .last()
-        .expect("infer_match alias-type frame must span matrix compilation");
-    let alias_types = frame
-        .aliases
-        .iter()
-        .filter(|((candidate, _), _)| *candidate == arm_idx)
-        .map(|((_, slot), alias)| (*slot, alias.clone()))
-        .collect::<Vec<_>>();
-    let hidden_slots = frame
-        .hidden_slots
-        .iter()
-        .filter(|(candidate, _)| *candidate == arm_idx)
-        .map(|(_, slot)| *slot)
-        .collect::<Vec<_>>();
-    let mut active_aliases = Vec::with_capacity(alias_types.len() + virtual_aliases.len());
-    for (slot, alias) in alias_types {
-        let occurrence = binding_occurrences
-            .get(slot)
-            .and_then(Clone::clone)
-            .unwrap_or_else(|| {
-                panic!("pattern slot {slot} is absent from its matrix-leaf occurrence vector")
-            });
-        active_aliases.push(ActivePatternAlias {
-            slot,
-            virtual_slot: None,
-            name: alias.name,
-            occurrence,
-            occurrence_depth: cx.ctx.len(),
-            ty: alias.ty,
-            install_depth: alias.install_depth,
-        });
-    }
+fn enter_pattern_alias_leaf(cx: &mut ElabCtx, row: &RowState) -> PatternAliasLeafScope {
+    row.check_leaf_occurrences();
     let hidden_base = cx.hidden_positions.len();
-    for slot in hidden_slots {
-        let Some(Term::Var(index)) = binding_occurrences.get(slot).and_then(Option::as_ref) else {
-            continue;
-        };
-        if let Some(position) = cx.ctx.len().checked_sub(index + 1) {
-            if !cx.hidden_positions.contains(&position) {
-                cx.hidden_positions.push(position);
-            }
-        }
-    }
-    for &position in row_hidden_surface_positions {
+    for &position in &row.row_hidden_surface_positions {
         debug_assert!(position < cx.ctx.len());
         if !cx.hidden_positions.contains(&position) {
             cx.hidden_positions.push(position);
@@ -26310,19 +26266,23 @@ fn enter_pattern_alias_leaf(
     }
     let virtual_base = cx.matrix_virtual_surface_positions.len();
     cx.matrix_virtual_surface_positions
-        .extend_from_slice(virtual_surface_positions);
-    for alias in virtual_aliases {
-        debug_assert!(alias.slot < virtual_surface_positions.len());
-        active_aliases.push(ActivePatternAlias {
-            slot: alias.slot,
-            virtual_slot: Some(virtual_base + alias.slot),
-            name: alias.name.clone(),
-            occurrence: alias.occurrence.clone(),
-            occurrence_depth: cx.ctx.len(),
-            ty: alias.ty.clone(),
-            install_depth: alias.install_depth,
-        });
-    }
+        .extend_from_slice(&row.virtual_surface_positions);
+    let active_aliases = row
+        .aliases
+        .iter()
+        .map(|alias| {
+            debug_assert!(!alias.virtual_slot || alias.slot < row.virtual_surface_positions.len());
+            ActivePatternAlias {
+                slot: alias.slot,
+                virtual_slot: alias.virtual_slot.then_some(virtual_base + alias.slot),
+                name: alias.name.clone(),
+                occurrence: alias.occurrence.clone(),
+                occurrence_depth: cx.ctx.len(),
+                ty: alias.ty.clone(),
+                install_depth: alias.install_depth,
+            }
+        })
+        .collect();
     cx.active_pattern_aliases.push(active_aliases);
     PatternAliasLeafScope { hidden_base, virtual_base }
 }
@@ -26337,17 +26297,9 @@ fn leave_pattern_alias_leaf(cx: &mut ElabCtx, scope: PatternAliasLeafScope) {
 fn infer_arm_at_matrix_leaf(
     cx: &mut ElabCtx,
     arm: &RMatchArm,
-    arm_idx: usize,
-    binding_occurrences: &[Option<Term>],
-    real_depth: usize,
-    virtual_surface_positions: &[usize],
-    virtual_aliases: &[MatrixVirtualAlias],
-    row_hidden_surface_positions: &[usize],
+    row: &RowState,
 ) -> Result<(Option<Term>, Term, Term), ElabError> {
-    let scope = enter_pattern_alias_leaf(
-        cx, arm_idx, binding_occurrences, real_depth, virtual_surface_positions,
-        virtual_aliases, row_hidden_surface_positions,
-    );
+    let scope = enter_pattern_alias_leaf(cx, row);
     let result = (|| {
         let guard_result = arm
             .guard
@@ -26367,18 +26319,10 @@ fn infer_arm_at_matrix_leaf(
 fn check_arm_at_matrix_leaf(
     cx: &mut ElabCtx,
     arm: &RMatchArm,
-    arm_idx: usize,
-    binding_occurrences: &[Option<Term>],
-    real_depth: usize,
-    virtual_surface_positions: &[usize],
-    virtual_aliases: &[MatrixVirtualAlias],
-    row_hidden_surface_positions: &[usize],
+    row: &RowState,
     expected: &Term,
 ) -> Result<(Option<Term>, Term), ElabError> {
-    let scope = enter_pattern_alias_leaf(
-        cx, arm_idx, binding_occurrences, real_depth, virtual_surface_positions,
-        virtual_aliases, row_hidden_surface_positions,
-    );
+    let scope = enter_pattern_alias_leaf(cx, row);
     let result = (|| {
         let guard_result = arm
             .guard
@@ -27131,15 +27075,10 @@ impl LiteralComparatorPlan {
     }
 }
 
-fn expose_current_literal_occurrence(cx: &mut ElabCtx<'_>, mut row: RowState) -> RowState {
+fn expose_current_literal_occurrence(mut row: RowState) -> RowState {
     let RPatKind::Literal(literal, Some(slot)) = row.real_pats[0].kind.clone() else {
         return row;
     };
-    cx.pattern_alias_type_frames
-        .last_mut()
-        .expect("literal matrix compilation occurs inside an alias frame")
-        .hidden_slots
-        .insert((row.arm_idx, slot));
     row = row.bind_current_occurrence_at(slot);
     row.real_occurrences[0].source_binding = false;
     row.real_pats[0].kind = RPatKind::Literal(literal, None);
@@ -27278,9 +27217,11 @@ fn compile_literal_column_once(
     let current_ty = weaken(&col_types[0], 1);
     let mut entered_rows = Vec::with_capacity(rows.len());
     for row in rows {
-        let row = row.enter_current_real_binder();
+        let row = row
+            .reserve_visible_column(cx.ctx.len())
+            .enter_current_real_binder();
         let row = expose_current_pattern_aliases(cx, row, &current_ty);
-        entered_rows.push(expose_current_literal_occurrence(cx, row));
+        entered_rows.push(expose_current_literal_occurrence(row));
     }
     let rows = entered_rows;
 
@@ -27471,21 +27412,26 @@ fn compile_tuple_column(
     debug_assert!(rows
         .iter()
         .all(|row| row.real_occurrences[0].live == current_is_live));
+    let split_depth = cx.ctx.len();
     if !current_is_live {
         cx.push_match_binder(col_types[0].clone(), MatchBinderOrigin::UserLocal);
         cx.hidden_positions.push(cx.ctx.len() - 1);
         rows = rows
             .into_iter()
             .map(RowState::enter_current_real_binder)
-            .map(|row| expose_current_pattern_aliases(cx, row, &col_types[0]))
             .collect();
     }
+    let rows: Vec<RowState> = rows
+        .into_iter()
+        .map(|row| row.reserve_split_column(split_depth, &col_types[0]))
+        .collect();
+    let current_ty = weaken(&col_types[0], (cx.ctx.len() - split_depth) as i64);
     let result = (|| {
     let pair_occurrence = rows[0].real_occurrences[0].term.clone();
 
     let mut component_rows = Vec::with_capacity(rows.len());
     for row in rows {
-        let row = expose_current_pattern_aliases(cx, row, &col_types[0]);
+        let row = expose_current_pattern_aliases(cx, row, &current_ty);
         match row.real_pats[0].kind.clone() {
             RPatKind::Tuple(components) if components.len() >= 2 => {
                 let first = components[0].clone();
@@ -27711,21 +27657,26 @@ fn compile_record_column(
     debug_assert!(rows
         .iter()
         .all(|row| row.real_occurrences[0].live == current_is_live));
+    let split_depth = cx.ctx.len();
     if !current_is_live {
         cx.push_match_binder(col_types[0].clone(), MatchBinderOrigin::UserLocal);
         cx.hidden_positions.push(cx.ctx.len() - 1);
         rows = rows
             .into_iter()
             .map(RowState::enter_current_real_binder)
-            .map(|row| expose_current_pattern_aliases(cx, row, &col_types[0]))
             .collect();
     }
+    let rows: Vec<RowState> = rows
+        .into_iter()
+        .map(|row| row.reserve_split_column(split_depth, &col_types[0]))
+        .collect();
+    let current_ty = weaken(&col_types[0], (cx.ctx.len() - split_depth) as i64);
     let result = (|| {
     let record_occurrence = rows[0].real_occurrences[0].term.clone();
 
     let mut field_rows = Vec::with_capacity(rows.len());
     for row in rows {
-        let row = expose_current_pattern_aliases(cx, row, &col_types[0]);
+        let row = expose_current_pattern_aliases(cx, row, &current_ty);
         match row.real_pats[0].kind.clone() {
             RPatKind::Record(fields) => {
                 let (patterns, source_bindings) =
@@ -27849,7 +27800,10 @@ fn expanding_or_slots(pattern: &RPattern) -> Option<HashSet<usize>> {
 #[inline(never)]
 fn expand_current_or_rows(cx: &mut ElabCtx, rows: Vec<RowState>) -> Vec<RowState> {
     let mut expanded = Vec::new();
-    for row in rows {
+    for mut row in rows {
+        // A match reaches one or-pattern once for each bucket of an earlier
+        // column. Each time its alternatives are compared anew. An or-pattern
+        // inside an alternative belongs to the comparison that is open.
         if let Some(slots) = expanding_or_slots(&row.real_pats[0]) {
             let common_depth = cx.ctx.len();
             let frame = cx
@@ -27857,10 +27811,10 @@ fn expand_current_or_rows(cx: &mut ElabCtx, rows: Vec<RowState>) -> Vec<RowState
                 .last_mut()
                 .expect("or-pattern expansion occurs inside an alias-type frame");
             for slot in slots {
-                frame
-                    .or_common_depths
-                    .entry((row.arm_idx, slot))
-                    .or_insert(common_depth);
+                if row.open_or_slots.insert(slot) {
+                    frame.or_common_depths.insert((row.arm_idx, slot), common_depth);
+                    frame.or_binder_types.remove(&(row.arm_idx, slot));
+                }
             }
         }
         let alternatives = expand_top_or_pattern(row.real_pats[0].clone());
@@ -27947,8 +27901,6 @@ fn check_matrix_first_result_leaf(
     cx: &mut ElabCtx,
     first_arm: &RMatchArm,
     first_row: &RowState,
-    first_occurrences: &[Option<Term>],
-    real_depth_so_far: usize,
     owner: usize,
     ret_ty_slot: &Option<Term>,
 ) -> Result<(Option<Term>, Term, Term), ElabError> {
@@ -27957,11 +27909,7 @@ fn check_matrix_first_result_leaf(
     ))?;
     let depth = matrix_telescope_depth(cx, cx.matrix_entries[owner].outer_ctx_len)?;
     let body_ty_ctx = weaken(seed, depth as i64);
-    let (guard, body) = check_arm_at_matrix_leaf(
-        cx, first_arm, first_row.arm_idx, first_occurrences, real_depth_so_far,
-        &first_row.virtual_surface_positions, &first_row.virtual_aliases,
-        &first_row.row_hidden_surface_positions, &body_ty_ctx,
-    )?;
+    let (guard, body) = check_arm_at_matrix_leaf(cx, first_arm, first_row, &body_ty_ctx)?;
     Ok((guard, body, body_ty_ctx))
 }
 
@@ -27973,7 +27921,6 @@ fn compile_match_leaf(
     cx: &mut ElabCtx,
     arms: &[RMatchArm],
     rows: &[RowState],
-    real_depth_so_far: usize,
     top_span: &Span,
     root_frame_depth: usize,
     ret_ty_slot: &mut Option<Term>,
@@ -28024,37 +27971,19 @@ fn compile_match_leaf(
         }
         return reuse_matrix_first_leaf(cx, owner, first_row.arm_idx);
     }
-    let first_occurrences = first_row.leaf_binding_occurrences().to_vec();
     let first_arm = &arms[first_row.arm_idx];
     // A known result belongs to the source match, even at its first leaf.
     // Inferring that leaf instead silently replaces a named refinement result
     // with its carrier before any leaf is checked against the predicate.
     let (first_guard, first_body, body_ty_ctx) = if ret_ty_slot.is_some() {
-        check_matrix_first_result_leaf(
-            cx, first_arm, first_row, &first_occurrences, real_depth_so_far,
-            owner, ret_ty_slot,
-        )?
+        check_matrix_first_result_leaf(cx, first_arm, first_row, owner, ret_ty_slot)?
     } else {
-        infer_arm_at_matrix_leaf(
-            cx, first_arm, first_row.arm_idx, &first_occurrences, real_depth_so_far,
-            &first_row.virtual_surface_positions, &first_row.virtual_aliases,
-            &first_row.row_hidden_surface_positions,
-        )?
+        infer_arm_at_matrix_leaf(cx, first_arm, first_row)?
     };
     let mut branches = vec![(first_row.arm_idx, first_guard, first_body)];
     for row in &candidates[1..=fallback] {
-        let occurrences = row.leaf_binding_occurrences().to_vec();
-        let (guard, body) = check_arm_at_matrix_leaf(
-            cx,
-            &arms[row.arm_idx],
-            row.arm_idx,
-            &occurrences,
-            real_depth_so_far,
-            &row.virtual_surface_positions,
-            &row.virtual_aliases,
-            &row.row_hidden_surface_positions,
-            &body_ty_ctx,
-        )?;
+        let (guard, body) =
+            check_arm_at_matrix_leaf(cx, &arms[row.arm_idx], row, &body_ty_ctx)?;
         branches.push((row.arm_idx, guard, body));
     }
     let (_, fallback_guard, mut body_core) = branches
@@ -28080,7 +28009,7 @@ fn compile_match_leaf(
                 arm_span: arms[first_row.arm_idx].span.clone(),
                 escaping_binder: recover_escaping_pattern_binder(
                     &arms[first_row.arm_idx].pat,
-                    &first_occurrences,
+                    &first_row.binding_occurrences,
                     index,
                     derived_depth,
                 ),
@@ -28203,7 +28132,6 @@ fn compile_match_matrix(
             cx,
             arms,
             &rows,
-            real_depth_so_far,
             top_span,
             root_frame_depth,
             ret_ty_slot,
@@ -28408,11 +28336,9 @@ fn compile_match_matrix(
                 let visible_position = cx.ctx.len() - 1;
                 let new_rows: Vec<RowState> = rows
                     .into_iter()
-                    .map(|mut row| {
-                        if surface_binder && !row.real_occurrences[0].source_binding {
-                            row.row_hidden_surface_positions.push(visible_position);
-                        }
-                        row.enter_current_real_binder()
+                    .map(|row| {
+                        row.reserve_visible_column(visible_position)
+                            .enter_current_real_binder()
                     })
                     .map(|row| expose_current_pattern_aliases(cx, row, &current_ty))
                     .map(|row| row.bind_current_occurrence().drop_current_column())
@@ -28464,34 +28390,8 @@ fn compile_match_matrix(
             let split_depth = cx.ctx.len();
             let rows: Vec<RowState> = rows
                 .into_iter()
-                .map(|mut row| {
-                    let pattern = pattern_without_aliases(&row.real_pats[0]);
-                    let split_name = match &pattern.kind {
-                        RPatKind::Var(name, None) if name != "_" => Some(name.clone()),
-                        _ => None,
-                    };
-                    let virtual_slot = if row.real_occurrences[0].surface_binder && matches!(
-                        pattern.kind,
-                        RPatKind::Wild | RPatKind::Var(_, _)
-                    ) {
-                        let slot = row.virtual_surface_positions.len();
-                        row.virtual_surface_positions.push(split_depth);
-                        Some(slot)
-                    } else {
-                        None
-                    };
-                    row = row.enter_current_real_binder();
-                    if let (Some(slot), Some(name)) = (virtual_slot, split_name) {
-                        row.virtual_aliases.push(MatrixVirtualAlias {
-                            slot,
-                            name,
-                            occurrence: row.real_occurrences[0].term.clone(),
-                            ty: col_types[0].clone(),
-                            install_depth: split_depth,
-                        });
-                    }
-                    row
-                })
+                .map(RowState::enter_current_real_binder)
+                .map(|row| row.reserve_split_column(split_depth, &col_types[0]))
                 .map(|row| expose_current_pattern_aliases(cx, row, &col_types[0]))
                 .collect();
             #[cfg(test)]
@@ -32511,6 +32411,7 @@ mod match_matrix_occurrence_tests {
         ElabEnv,
     };
     use ken_kernel::Term;
+    use std::collections::HashSet;
 
     fn pat(kind: RPatKind) -> RPattern {
         RPattern {
@@ -32525,8 +32426,9 @@ mod match_matrix_occurrence_tests {
             real_occurrences: vec![MatrixOccurrence::live(occurrence)],
             binding_occurrences: Vec::new(),
             virtual_surface_positions: Vec::new(),
-            virtual_aliases: Vec::new(),
+            aliases: Vec::new(),
             row_hidden_surface_positions: Vec::new(),
+            open_or_slots: HashSet::new(),
             arm_idx: 0,
         }
     }
@@ -32592,7 +32494,7 @@ mod match_matrix_occurrence_tests {
 
         assert!(state.real_pats.is_empty());
         assert_eq!(
-            state.leaf_binding_occurrences(),
+            state.binding_occurrences,
             &[
                 Some(Term::var(4)),
                 Some(Term::var(3)),
@@ -32680,8 +32582,9 @@ mod match_matrix_occurrence_tests {
             ],
             binding_occurrences: vec![Some(Term::var(1))],
             virtual_surface_positions: Vec::new(),
-            virtual_aliases: Vec::new(),
+            aliases: Vec::new(),
             row_hidden_surface_positions: Vec::new(),
+            open_or_slots: HashSet::new(),
             arm_idx: 0,
         }
         .under_core_binder();

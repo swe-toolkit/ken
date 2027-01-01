@@ -1,0 +1,203 @@
+program capabilities FS ReadOnly
+
+import Capability.Console.Text (print_line)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+-- Every arm that covers the rest stands beside an arm with a deeper pattern.
+-- The names it can read are of one type, so a wrong one is no type error; the
+-- functions whose names have several types say so.
+data Shape = Num Int | Dot | Both Nat Int
+
+record Span {
+  low : Nat, high : Nat
+}
+
+data Mark = Bare | Spanned Span | Counted Span Nat
+
+data Row = MkRow String String Nat
+
+fn size (n : Nat) : Int =
+  match n {
+    Zero ↦ 0;
+    Suc m ↦ 1 + size m
+  }
+
+fn digit (n : Nat) : String =
+  match n {
+    Zero ↦ "0";
+    Suc Zero ↦ "1";
+    Suc (Suc Zero) ↦ "2";
+    Suc (Suc (Suc _)) ↦ "3+"
+  }
+
+fn constructor (s0 : String) (s1 : String) (s2 : String) (a : Option Nat) : String =
+  match a {
+    None ↦ s2;
+    Some (Suc Zero) ↦ s0;
+    Some _ ↦ s1
+  }
+
+fn deeper (s0 : String) (s1 : String) (s2 : String) (a : Option Nat) : String =
+  match a {
+    None ↦ s2;
+    Some (Suc (Suc Zero)) ↦ s0;
+    Some (Suc _) ↦ s1;
+    Some _ ↦ s2
+  }
+
+-- Here the next name is a number.
+fn other_type (s0 : String) (n : Nat) (s1 : String) (a : Result Nat Nat) : String =
+  match a {
+    Ok m ↦ digit m;
+    Err (Suc Zero) ↦ s0;
+    Err _ ↦ s1
+  }
+
+fn own_name (s0 : String) (n : Nat) (s1 : String) (a : Option Nat) : String =
+  match a {
+    None ↦ s1;
+    Some (Suc Zero) ↦ s0;
+    Some x ↦ digit x
+  }
+
+fn local_name (s0 : String) (s1 : String) (a : Option Nat) : String =
+  let v : String =
+    "v"
+  in
+    match a {
+      None ↦ s0;
+      Some (Suc Zero) ↦ s1;
+      Some _ ↦ v
+    }
+
+fn field_beside (s0 : String) (s1 : String) (a : Row) : String =
+  match a {
+    MkRow s r (Suc Zero) ↦ s0;
+    MkRow s r _ ↦ s
+  }
+
+fn literal (s0 : String) (s1 : String) (s2 : String) (a : Option Shape) : String =
+  match a {
+    None ↦ s2;
+    Some (Num 1) ↦ s0;
+    Some _ ↦ s1
+  }
+
+fn two_literals (s0 : String) (s1 : String) (s2 : String) (a : Option Shape) : String =
+  match a {
+    None ↦ s0;
+    Some (Both Zero 1) ↦ s0;
+    Some (Both _ 2) ↦ s1;
+    Some _ ↦ s2
+  }
+
+fn in_record (s0 : String) (s1 : String) (s2 : String) (a : Mark) : String =
+  match a {
+    Bare ↦ s2;
+    Spanned {low = Zero} ↦ s0;
+    Spanned _ ↦ s1;
+    Counted {low = Zero} n ↦ s0;
+    Counted _ n ↦ s1
+  }
+
+fn in_pair (s0 : String) (s1 : String) (s2 : String) (a : Option ((x : Nat) × Nat)) : String =
+  match a {
+    None ↦ s2;
+    Some (y, Zero) ↦ s0;
+    Some (y, Suc Zero) ↦ s0;
+    Some _ ↦ s1
+  }
+
+fn whole_pair
+      (s0 : String) (s1 : String) (s2 : String) (a : Option ((x : Nat) × Nat))
+    : String =
+  match a {
+    None ↦ s2;
+    Some (Zero, y) ↦ s0;
+    Some p ↦ digit p.1
+  }
+
+fn either (s0 : String) (s1 : String) (s2 : String) (a : Option Nat) : String =
+  match a {
+    None ↦ s2;
+    Some (Suc (Suc Zero)) ↦ s0;
+    Some (Zero | Suc _) ↦ s1
+  }
+
+fn either_name (s0 : String) (s1 : String) (s2 : String) (a : Result Nat Nat) : String =
+  match a {
+    Ok (Suc (Suc Zero)) ↦ s0;
+    Err Zero ↦ s2;
+    (Ok x | Err x) ↦ s1
+  }
+
+fn with_as (s0 : String) (s1 : String) (s2 : String) (a : Option Nat) : String =
+  match a {
+    None ↦ s2;
+    Some (Suc Zero) ↦ s0;
+    Some (_ as z) ↦ s1
+  }
+
+fn at_most_two (n : Nat) : Bool =
+  match n {
+    Zero ↦ True;
+    Suc Zero ↦ True;
+    Suc (Suc Zero) ↦ True;
+    Suc (Suc (Suc _)) ↦ False
+  }
+
+fn with_guard (s0 : String) (s1 : String) (s2 : String) (a : Option Nat) : String =
+  match a {
+    None ↦ s2;
+    Some (Suc Zero) ↦ s0;
+    Some x if at_most_two x ↦ s1;
+    Some _ ↦ s2
+  }
+
+fn count (arguments : List Bytes) : Nat =
+  match arguments {
+    Nil ↦ Zero;
+    Cons _ rest ↦ Suc (count rest)
+  }
+
+fn answers (n : Nat) : List String =
+  Cons String (constructor "s0" "s1" "s2" (Some Nat n))
+  (Cons String (deeper "s0" "s1" "s2" (Some Nat n))
+  (Cons String (other_type "s0" n "s1" (Err Nat Nat n))
+  (Cons String (own_name "s0" n "s1" (Some Nat n))
+  (Cons String (local_name "s0" "s1" (Some Nat n))
+  (Cons String (field_beside "s0" "s1" (MkRow "s" "r" n))
+  (Cons String (literal "s0" "s1" "s2" (Some Shape (Num (size n))))
+  (Cons String (two_literals "s0" "s1" "s2" (Some Shape (Both n (size n))))
+  (Cons String (in_record "s0" "s1" "s2" (Spanned {low = n, high = Zero}))
+  (Cons String (in_record "s0" "s1" "s2" (Counted {low = n, high = Zero} Zero))
+  (Cons String (in_pair "s0" "s1" "s2" (Some ((x : Nat) × Nat) (Zero, n)))
+  (Cons String (whole_pair "s0" "s1" "s2" (Some ((x : Nat) × Nat) (n, Zero)))
+  (Cons String (either "s0" "s1" "s2" (Some Nat n))
+  (Cons String (either_name "s0" "s1" "s2" (Ok Nat Nat n))
+  (Cons String (either_name "s0" "s1" "s2" (Err Nat Nat n))
+  (Cons String (with_as "s0" "s1" "s2" (Some Nat n))
+  (Cons String (with_guard "s0" "s1" "s2" (Some Nat n))
+  (Nil String)))))))))))))))))
+
+proc say (lines : List String) : HostIO ReadOnly Unit visits [Console] =
+  match lines {
+    Nil ↦ host_pure ReadOnly Unit MkUnit;
+    Cons line rest ↦
+      host_bind ReadOnly Unit Unit (host_console ReadOnly Unit (print_line line)) (λ_. say rest)
+  }
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
+    visits [Console] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      host_bind
+        ReadOnly
+        Unit
+        ExitCode
+        (say (answers (count arguments)))
+        (λ_. host_pure ReadOnly ExitCode ExitCode.Success)
+  }
