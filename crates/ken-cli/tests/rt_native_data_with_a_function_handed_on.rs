@@ -264,6 +264,83 @@ fn answer (n : Int) : Int = run (MkOut (MkBox {function} n) (λx. add_int x n)) 
     .answers("a constructor", [23, 31, 39, 47]);
 }
 
+/// LANG-NATIVE-DATA-THAT-HOLDS-ITS-OWN-TYPE-AND-A-FUNCTION, AC-1. A command with its
+/// subcommands and what it does. The list of subcommands is handed on whole, beside the
+/// function. Two such values in one argument are both taken apart.
+#[test]
+fn a_type_that_stands_in_its_own_fields() {
+    let run = "fn run (b : Chain) (s : Int) (w : List Int) : Int = match w {
+  Nil ↦ s; Cons x r ↦ match b { MkChain _ f ↦ run b (add_int x (f s)) r } }";
+    let one = "MkChain (Nil Chain) (λx. mul_int x (add_int n 2))";
+    let other = "MkChain (Nil Chain) (λx. sub_int x n)";
+    for (name, declarations, answer, codes) in [
+        ("handed on", run, format!("run ({one}) 1 two"), [14, 23, 34, 47]),
+        (
+            "both fields are read",
+            "fn many (cs : List Chain) : Int = match cs { Nil ↦ 0; Cons _ r ↦ add_int 1 (many r) }
+fn run (b : Chain) (s : Int) (w : List Int) : Int = match w {
+  Nil ↦ s; Cons x r ↦ match b { MkChain cs f ↦ run b (add_int (many cs) (f s)) r } }",
+            format!("run ({one}) 1 two"),
+            [4, 9, 16, 25],
+        ),
+        (
+            "a subcommand that is known before the run",
+            &format!(
+                "{run}
+fn first (b : Chain) : Chain = match b {{ MkChain cs _ ↦ match cs {{ Nil ↦ b; Cons c _ ↦ c }} }}"
+            ),
+            format!("run (first (MkChain (Cons Chain ({one}) (Nil Chain)) (λx. x))) 1 two"),
+            [14, 23, 34, 47],
+        ),
+        (
+            "two arguments",
+            "fn run (b : Chain) (c : Chain) (s : Int) (w : List Int) : Int = match w {
+  Nil ↦ s;
+  Cons x r ↦ match b { MkChain _ f ↦ match c { MkChain _ g ↦ run b c (add_int (g x) (f s)) r } } }",
+            format!("run ({one}) ({other}) 1 two"),
+            [14, 19, 24, 29],
+        ),
+        (
+            "two in one argument",
+            "record Both { left : Chain, right : Chain }
+fn run (b : Both) (s : Int) (w : List Int) : Int = match w {
+  Nil ↦ s;
+  Cons x r ↦ match b.left { MkChain _ f ↦ match b.right { MkChain _ g ↦ run b (add_int (g x) (f s)) r } } }",
+            format!("run {{ left = {one}, right = {other} }} 1 two"),
+            [14, 19, 24, 29],
+        ),
+    ] {
+        Program::new(&format!(
+            "data Chain = MkChain (List Chain) (Int → Int)
+{declarations}
+fn answer (n : Int) : Int = {answer}"
+        ))
+        .answers(name, codes);
+    }
+    Program::new(
+        "data Link a = MkLink (List (Link a)) a
+fn run (b : Link (Int → Int)) (s : Int) (w : List Int) : Int = match w {
+  Nil ↦ s; Cons x r ↦ match b { MkLink _ f ↦ run b (add_int x (f s)) r } }
+fn answer (n : Int) : Int =
+  run (MkLink (Int → Int) (Nil (Link (Int → Int))) (λx. mul_int x (add_int n 2))) 1 two",
+    )
+    .answers("a function for its parameter", [14, 23, 34, 47]);
+}
+
+/// The same work order, AC-3. A type that is given to itself comes back among the parts of its
+/// values too, but it does not stand in its own fields. Both are taken apart.
+#[test]
+fn a_type_that_is_given_to_itself() {
+    Program::new(
+        "data Held a = MkHeld a Int
+fn run (b : Held (Held (Int → Int))) (s : Int) (w : List Int) : Int = match w {
+  Nil ↦ s; Cons x r ↦ match b { MkHeld c _ ↦ match c { MkHeld f _ ↦ run b (add_int x (f s)) r } } }
+fn answer (n : Int) : Int =
+  run (MkHeld (Held (Int → Int)) (MkHeld (Int → Int) (λx. mul_int x (add_int n 2)) 1) 2) 1 two",
+    )
+    .answers("one in the other", [14, 23, 34, 47]);
+}
+
 /// AC-1. The constructor stands behind a name, in a function that makes it, in an arm that
 /// is known before the run, or in an `Option`; or the loop is handed on with it.
 #[test]
@@ -518,7 +595,8 @@ fn answer (n : Int) : Int = add_int 100 (deep (twice (twice (twice five))) n)"
 }
 
 /// No value of these types can be written, but a function over one can. The compiler has to
-/// come to an end when it asks for the parts of such a type.
+/// come to an end when it lists the parts of such a type. It does if the type stays whole
+/// where it comes back among them.
 #[test]
 fn a_type_without_a_last_part() {
     for (name, field) in [("in itself", "Loop"), ("in another one", "(Held Loop)")] {
@@ -584,12 +662,10 @@ fn pick (n : Int) : Box = match leq_int n 0 {{
     }
 
     /// Boundary: the parts of a type are those of its one constructor. For a type with an
-    /// index that constructor may have another type than the argument. A type that stands in its
-    /// own fields is left whole wherever it stands there, though only some of them have no
-    /// last part (`a_type_without_a_last_part`). Retired when `made` in `taken_apart.rs`
-    /// takes such a type.
+    /// index that constructor may have another type than the argument. Retired when `made` in
+    /// `taken_apart.rs` takes such a type.
     #[test]
-    fn a_type_with_an_index_or_in_its_own_fields() {
+    fn a_type_with_an_index() {
         refused(
             "an index",
             "data Tag : Nat → Type where { MkTag : (Int → Int) → Tag Zero }
@@ -598,12 +674,59 @@ fn run (b : Tag Zero) (s : Int) (w : List Int) : Int =
             "add_int n (run (MkTag (λx. x)) 1 two)",
             [7, 8],
         );
+    }
+
+    /// Boundary: a list is handed on whole, and native code has no value for a function in it.
+    /// That holds for a list of functions as for a command with subcommands, also if nobody
+    /// reads the list. Retired by LANG-NATIVE-FUNCTIONS-IN-A-LIST-MADE-AT-RUN-TIME.
+    #[test]
+    fn a_function_in_a_list() {
         refused(
-            "its own field",
-            "data Chain = MkChain (List Chain) (Int → Int)
-fn run (b : Chain) (s : Int) (w : List Int) : Int = match w {
-  Nil ↦ s; Cons x r ↦ match b { MkChain _ f ↦ run b (add_int x (f s)) r } }",
-            "run (MkChain (Nil Chain) (λx. mul_int x (add_int n 2))) 1 two",
+            "a list of functions",
+            "fn run (fs : List (Int → Int)) (s : Int) (w : List Int) : Int =
+  match w { Nil ↦ s; Cons x r ↦ run fs (add_int s x) r }",
+            "run (Cons (Int → Int) (λx. mul_int x n) (Nil (Int → Int))) n two",
+            [6, 7],
+        );
+        let chain = "data Chain = MkChain (List Chain) (Int → Int)
+const none : List Chain = Nil Chain";
+        refused(
+            "a command with a subcommand",
+            &format!(
+                "{chain}
+fn run (b : Chain) (s : Int) (w : List Int) : Int = match w {{
+  Nil ↦ s; Cons x r ↦ match b {{ MkChain _ f ↦ run b (add_int x (f s)) r }} }}"
+            ),
+            "run (MkChain (Cons Chain (MkChain none (λx. x)) none) (λx. mul_int x (add_int n 2))) 1 two",
+            [14, 23],
+        );
+        refused(
+            "a subcommand by its place",
+            &format!(
+                "{chain}
+fn at (k : Int) (cs : List Chain) (other : Chain) : Chain = match cs {{
+  Nil ↦ other; Cons c r ↦ match leq_int k 0 {{ True ↦ c; False ↦ at (sub_int k 1) r other }} }}
+fn sub (b : Chain) (k : Int) (s : Int) : Int =
+  match b {{ MkChain cs _ ↦ match at k cs b {{ MkChain _ g ↦ g s }} }}"
+            ),
+            "sub (MkChain (Cons Chain (MkChain none (λx. add_int x 10))
+  (Cons Chain (MkChain none (λx. mul_int x 7)) none)) (λx. x)) n 3",
+            [13, 21],
+        );
+    }
+
+    /// Boundary: a type that stands in its own fields is taken apart once, and stays whole
+    /// among its own parts, so that the compiler comes to an end. Here it is also its own
+    /// parameter. Retired when the type is remembered with its parameters.
+    #[test]
+    fn a_type_in_its_own_fields_that_is_given_to_itself() {
+        refused(
+            "one in the other",
+            "data Link a = MkLink (List (Link a)) a
+fn run (b : Link (Link (Int → Int))) (s : Int) (w : List Int) : Int = match w {
+  Nil ↦ s; Cons x r ↦ match b { MkLink _ c ↦ match c { MkLink _ f ↦ run b (add_int x (f s)) r } } }",
+            "run (MkLink (Link (Int → Int)) (Nil (Link (Link (Int → Int))))
+  (MkLink (Int → Int) (Nil (Link (Int → Int))) (λx. mul_int x (add_int n 2)))) 1 two",
             [14, 23],
         );
     }
