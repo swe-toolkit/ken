@@ -103,6 +103,7 @@ pub use selected_pending_calls::{
 pub(in crate::cranelift_backend) use selected_pending_calls::{
     force_owner_join_ordinary, record_selected_pending_match_emission,
 };
+mod call_view;
 mod semantic_ir;
 mod unbuilt_rests;
 #[cfg(test)]
@@ -225,6 +226,7 @@ pub use brackets::{
 pub(in crate::cranelift_backend) use units::{
     EmittableCallKind, PredeclaredFunctionId,
 };
+pub(in crate::cranelift_backend) use call_view::CallView;
 pub(in crate::cranelift_backend) use owner_roles::{DefiningUnit, PhysicalOwner, SourceBodyOwner};
 
 #[allow(unused_imports)]
@@ -937,9 +939,12 @@ pub(super) struct UnitEmissionOrigins {
 impl UnitEmissionOrigins {
     pub(super) fn of(plan: &StaticTransitionPlan<'_>) -> Result<Self, CraneliftBackendError> {
         let mut units = BTreeMap::new();
-        for unit in plan.emittable_units()? {
-            let key = (unit.function(), unit.body_occurrence());
-            units.insert(key, plan.emission_source_origins(key.0, key.1)?);
+        let planned = plan.emittable_units()?;
+        let by_function = units::UnitsByFunction::of(&planned);
+        let workers = plan.source_emission_workers(&planned);
+        for unit in &planned {
+            let origins = plan.source_origins_of_unit(by_function.only(unit.function())?, &workers)?;
+            units.insert((unit.function(), unit.body_occurrence()), origins);
         }
         Ok(Self { units, foreign_k_bodies: plan.foreign_k_bodies()? })
     }

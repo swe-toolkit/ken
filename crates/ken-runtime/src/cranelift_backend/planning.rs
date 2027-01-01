@@ -15,7 +15,7 @@ use crate::{RuntimeDeclaration, RuntimeDeclarationKind, RuntimeExpr, RuntimeProg
 mod static_transition;
 #[cfg(any(test, feature = "px8-ds-test-support"))]
 pub use static_transition::{with_planning_work, PlanningWork};
-pub(in crate::cranelift_backend) use static_transition::direct_children;
+pub(in crate::cranelift_backend) use static_transition::{direct_children, CallView};
 pub(in crate::cranelift_backend) use static_transition::{peel_checked_bracket_operation, ClosureArgumentOwnerFamily, ClosureArgumentScope, ClosureArgumentSpecializationId, ClosureArgumentTemplateOverrides, PlannedClosureArgumentSpecialization};
 pub(in crate::cranelift_backend) use static_transition::{ClosureArgumentFlowApplication, ClosureArgumentFlowRole};
 #[cfg(test)]

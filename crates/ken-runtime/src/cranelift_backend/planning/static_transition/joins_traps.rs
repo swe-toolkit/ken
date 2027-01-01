@@ -24,6 +24,7 @@ use super::{
     StaticOriginId, StaticTransitionPlan,
 };
 use super::construction::Planner;
+use super::units::EmittableUnit;
 use super::foreseen_joins::{foreseen_refusals, makes_data};
 use crate::{RuntimeExpr, RuntimePartiality, RuntimeTrap, RuntimeTrapCode, RuntimeValue};
 
@@ -1319,7 +1320,32 @@ impl<'src> StaticTransitionPlan<'src> {
                 "source-emission body disagrees with its planner-issued unit identity",
             ));
         }
+        self.source_origins_of_unit(unit, &self.source_emission_workers(&units))
+    }
 
+    /// Those of `units` that are retained closure bodies and own no source occurrence.
+    pub(super) fn source_emission_workers<'plan>(
+        &self,
+        units: &[EmittableUnit<'plan>],
+    ) -> Vec<EmittableUnit<'plan>> {
+        units
+            .iter()
+            .filter(|candidate| {
+                matches!(candidate.definition(), AbiUnitDefinition::ClosureBody { .. })
+                    && !self.semantic.plans_function(candidate.function())
+            })
+            .copied()
+            .collect()
+    }
+
+    /// [`Self::emission_source_origins`] of `unit`, the only one with its function, where
+    /// `workers` are the [`Self::source_emission_workers`] of all units.
+    pub(super) fn source_origins_of_unit(
+        &self,
+        unit: &EmittableUnit<'_>,
+        workers: &[EmittableUnit<'_>],
+    ) -> Result<BTreeSet<StaticOriginId>, CraneliftBackendError> {
+        let (function, body_occurrence) = (unit.function(), unit.body_occurrence());
         // A specialization owns a distinct emission of the same source
         // population. Read the source partition by the source owner, never
         // substitute that owner for the emission's function identity.
@@ -1330,14 +1356,6 @@ impl<'src> StaticTransitionPlan<'src> {
             _ => function,
         };
         let base = self.semantic.plans_function(source_owner);
-        let workers = units
-            .iter()
-            .filter(|candidate| {
-                matches!(candidate.definition(), AbiUnitDefinition::ClosureBody { .. })
-                    && !self.semantic.plans_function(candidate.function())
-            })
-            .copied()
-            .collect::<Vec<_>>();
 
         let mut owned = if base {
             self.occurrence_index.origins_owned_by(source_owner)

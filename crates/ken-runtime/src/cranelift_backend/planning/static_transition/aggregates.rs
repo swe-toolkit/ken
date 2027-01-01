@@ -29,6 +29,7 @@ use super::continuations::{
     probe_nearest_exact_alias, walk_continuation_value_environment,
     ContinuationValueSourceAuthority, ExactAliasProbe,
 };
+use super::call_view::CallView;
 use super::{
     UnitEmissionOrigins, inline_synthesized_seat_emission_owners, occurrence_authority,
     occurrence_subtree_contains,
@@ -5134,6 +5135,17 @@ impl StaticTransitionPlan<'_> {
         }))
     }
 
+    /// [`CallView::boundary_closure_crossing_environment`] for one question alone.
+    pub(in crate::cranelift_backend) fn boundary_closure_crossing_environment(
+        &self,
+        owner: ContinuationEmissionOwner,
+        seat: StaticOriginId,
+    ) -> Result<Option<BoundaryClosureEnvironment>, CraneliftBackendError> {
+        CallView::for_one_question(self).boundary_closure_crossing_environment(owner, seat)
+    }
+}
+
+impl CallView<'_, '_> {
     /// Resolve an environment descriptor only under one of M4's exact crossing
     /// proofs.
     ///
@@ -5144,13 +5156,14 @@ impl StaticTransitionPlan<'_> {
     /// result constructor, recursive field, closure occurrence, body, and
     /// capture run all agree with this descriptor. Everything else remains on
     /// the ordinary closure refusal route.
-    pub(in crate::cranelift_backend) fn boundary_closure_crossing_environment(
+    fn boundary_closure_crossing_environment(
         &self,
         owner: ContinuationEmissionOwner,
         seat: StaticOriginId,
     ) -> Result<Option<BoundaryClosureEnvironment>, CraneliftBackendError> {
+        let plan = self.plan();
         let RuntimeExpr::LexicalClosure { captures, .. } =
-            self.planned_occurrence_expr(seat)?
+            plan.planned_occurrence_expr(seat)?
         else {
             return Ok(None);
         };
@@ -5168,9 +5181,9 @@ impl StaticTransitionPlan<'_> {
         // runs. It is applied after the result-proof arm, which raises the
         // continuation side's own refusal for a proof the replaced owner still
         // emits; every other read of a replaced owner refuses here.
-        let replaced_owner = match self.continuation_emission_root(owner)? {
+        let replaced_owner = match plan.continuation_emission_root(owner)? {
             ContinuationEmissionOwner::Predeclared(id) => {
-                let refusal = self.excluded_closure_argument_owner(id)?;
+                let refusal = plan.excluded_closure_argument_owner(id)?;
                 #[cfg(feature = "px8-ds-test-support")]
                 if refusal.is_some() {
                     super::closure_arguments::record_boundary_environment_owner_refusal(owner, id, seat);
@@ -5182,14 +5195,14 @@ impl StaticTransitionPlan<'_> {
                 return Err(planner_error("a continuation emission root is a generated context"));
             }
         };
-        let environment = self.boundary_closure_environment(owner, seat)?;
+        let environment = plan.boundary_closure_environment(owner, seat)?;
         // Independent result-edge and bind-response arms. A result proof which
         // names this exact environment is fail-closed: disagreement in any
         // joined relation is an error, never permission to try the weaker arms.
         let environment = match (replaced_owner, environment) {
             (Some(refusal), environment) => {
                 let proof = match environment.as_ref() {
-                    Some(environment) => boundary_continuation_result_proof_for_environment(self, environment)?,
+                    Some(environment) => boundary_continuation_result_proof_for_environment(plan, environment)?,
                     None => None,
                 };
                 if let (Some(environment), Some(proof)) = (environment.as_ref(), proof.as_ref()) {
@@ -5205,7 +5218,7 @@ impl StaticTransitionPlan<'_> {
         };
         if let Some(environment) = environment.as_ref() {
             let result_proof =
-                boundary_continuation_result_proof_for_environment(self, environment)?;
+                boundary_continuation_result_proof_for_environment(plan, environment)?;
             #[cfg(feature = "px8-ds-test-support")]
             let suppress_result_authorization =
                 RETAINED_RESULT_CLOSURE_PROOF_MUTATION.with(Cell::get)
@@ -5239,12 +5252,14 @@ impl StaticTransitionPlan<'_> {
         }
         // Original result-value-containment arm, preserved as its own complete
         // authorization proof.
-        if boundary_closure_owner_returns_seat(self, owner, seat)? {
+        if boundary_closure_owner_returns_seat(plan, owner, seat)? {
             return Ok(environment);
         }
         Ok(None)
     }
+}
 
+impl StaticTransitionPlan<'_> {
     /// Resolve the descriptor behind one planner-issued positional environment
     /// identity. The record itself supplies owner and seat; no body lookup or
     /// same-shaped search is accepted from lowering.
@@ -5298,7 +5313,7 @@ impl StaticTransitionPlan<'_> {
         record: AggregateOccurrenceId,
     ) -> Result<Option<BoundaryClosureEnvironment>, CraneliftBackendError> {
         let environment = self.boundary_closure_environment_by_record(record)?;
-        if boundary_bind_continuation_is_authorized(self, &environment)? {
+        if boundary_bind_continuation_is_authorized(&CallView::for_one_question(self), &environment)? {
             Ok(Some(environment))
         } else {
             Ok(None)
@@ -11878,10 +11893,11 @@ fn boundary_continuation_result_proof_for_environment(
 /// Once such a proof exists, every remaining join is part of that proof and
 /// disagrees by refusal rather than falling through to a weaker M4 arm.
 fn boundary_continuation_result_authorization(
-    plan: &StaticTransitionPlan<'_>,
+    view: &CallView<'_, '_>,
     environment: &BoundaryClosureEnvironment,
     proof: Option<&BoundaryContinuationResultProof>,
 ) -> Result<BoundaryContinuationResultAuthorization, CraneliftBackendError> {
+    let plan = view.plan();
     let Some(proof) = proof else {
         return Ok(BoundaryContinuationResultAuthorization::NotApplicable);
     };
@@ -11999,9 +12015,9 @@ fn boundary_continuation_result_authorization(
     // environment independently retains exactly one lexical static-body unit
     // and one raw-owner call edge, so neither endpoint can be recovered from the
     // other or from the closure refusal.
-    let target_units = plan
-        .emittable_units()?
-        .into_iter()
+    let target_units = view
+        .units()?
+        .iter()
         .filter(|unit| {
             matches!(
                 unit.definition(),
@@ -12022,20 +12038,22 @@ fn boundary_continuation_result_authorization(
             "a retained result-closure proof disagrees with its lexical static-body target",
         ));
     }
-    let mut call_edges = plan.emittable_call_edges()?;
+    let call_edges = view.edges()?;
+    #[cfg(feature = "px8-ds-test-support")]
+    let mut reduced = None;
     #[cfg(feature = "px8-ds-test-support")]
     if RETAINED_RESULT_CLOSURE_PROOF_MUTATION.with(Cell::get)
         == RetainedResultClosureProofMutation::DropExactStaticBodyCallEdge
     {
-        let before = call_edges.len();
-        call_edges.retain(|edge| {
+        let left = reduced.insert(call_edges.to_vec());
+        left.retain(|edge| {
             !(edge.kind() == EmittableCallKind::StaticBody
                 && edge.caller() == proof.source_owner
                 && edge.callee() == target_unit.function()
                 && edge.callee_origin() == target_unit.entry_origin()
                 && edge.call_site_origin() == proof.body_origin)
         });
-        let applied = before - call_edges.len();
+        let applied = call_edges.len() - left.len();
         RETAINED_RESULT_CLOSURE_PROOF_MUTATION_APPLIED.with(|count| count.set(applied));
         if applied == 0 {
             return Err(planner_error(
@@ -12043,6 +12061,8 @@ fn boundary_continuation_result_authorization(
             ));
         }
     }
+    #[cfg(feature = "px8-ds-test-support")]
+    let call_edges = reduced.as_deref().unwrap_or(call_edges);
     let (caller, callee) = match closure_argument_edge {
         Some((caller, worker)) => (caller, worker.unwrap_or(target_unit.function())),
         None => (proof.source_owner, target_unit.function()),
@@ -12376,9 +12396,10 @@ fn boundary_bind_targets_are_exact(
 /// Together those facts state both `Targets(resume) = {body}` and that every
 /// dynamic construction places its own environment word in the response field.
 fn boundary_bind_continuation_is_authorized(
-    plan: &StaticTransitionPlan<'_>,
+    view: &CallView<'_, '_>,
     environment: &BoundaryClosureEnvironment,
 ) -> Result<bool, CraneliftBackendError> {
+    let plan = view.plan();
     let seat = environment.seat();
     let mut parents = Vec::new();
     for occurrence in plan.source_occurrences.iter().flatten() {
@@ -12468,7 +12489,7 @@ fn boundary_bind_continuation_is_authorized(
     // Targets come from the ABI's independently issued closure-body units for
     // the defining occurrence. The environment descriptor supplies only the
     // expected body used to validate that set; it does not populate the set.
-    let emitted_units = plan.emittable_units()?;
+    let emitted_units = view.units()?;
     let target_units = emitted_units
         .iter()
         .copied()
@@ -12501,7 +12522,7 @@ fn boundary_bind_continuation_is_authorized(
     {
         return Ok(false);
     }
-    let call_edges = plan.emittable_call_edges()?;
+    let call_edges = view.edges()?;
     if call_edges
         .iter()
         .filter(|edge| {
@@ -13213,6 +13234,7 @@ impl<'src> StaticTransitionPlan<'src> {
         &self,
     ) -> Result<Vec<RecursiveCarrierSlot>, CraneliftBackendError> {
         let units = self.continuation_units()?;
+        let view = CallView::of(self);
         let contexts = self.continuation_contexts()?;
         let mut slots: Vec<RecursiveCarrierSlot> = Vec::new();
         for unit in &units {
@@ -13315,7 +13337,7 @@ impl<'src> StaticTransitionPlan<'src> {
                         "boxed recursive carrier has no governed Record allocation",
                     ))?;
                     let child = self.child_static_origin(store.parent, store.position as usize)?;
-                    let environment = self.boundary_closure_crossing_environment(store.owner, child)?
+                    let environment = view.boundary_closure_crossing_environment(store.owner, child)?
                         .ok_or_else(|| planner_error("boxed recursive carrier Child has no governed lexical environment"))?;
                     let child_record = self.aggregate_record_view(environment.record())?;
                     if child_record.shape() != PlannedAggregateShape::Constructor {
@@ -13370,7 +13392,7 @@ impl<'src> StaticTransitionPlan<'src> {
             let origin = self.child_static_origin(disposition.parent, disposition.position as usize)?;
             let (kind, child) = match disposition.child {
                 RecursiveResidualChildKind::LexicalClosure => {
-                    let environment = self.boundary_closure_crossing_environment(
+                    let environment = view.boundary_closure_crossing_environment(
                         disposition.owner, origin,
                     )?.ok_or_else(|| planner_error(
                         "a construct carrier Child has no governed lexical environment",
