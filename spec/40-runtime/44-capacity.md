@@ -52,6 +52,11 @@ drop a value, alias two unequal values, corrupt live state, or substitute a
 sentinel. The failure reports the declared profile and limit sufficiently to
 diagnose the refusal; its exact record layout is an implementation/API choice.
 
+A compiled program that ends because of such a failure writes a line to standard
+error that names the resource, its limit and the amount requested. It ends by a
+signal and not with an exit code, because every exit code can be the program's
+own answer. On Linux the signal is SIGABRT.
+
 The same program may consume different amounts of private storage on conforming
 runtimes. In particular, repeated equal values may or may not be physically
 deduplicated. A capacity test therefore drives the declared resource to its
