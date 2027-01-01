@@ -91,17 +91,21 @@ import Capability.System.Resource
     withBuffer,
     withResource)
 
-import Core.Classes.LawfulClasses (DecEq_instance_UInt8, bytes_deceq_eq)
+import Core.Classes.LawfulClasses (bytes_deceq_eq)
 
 import Core.Logic.Transport (cong, sym, trans)
 
 import Data.Binary.BytesJoin (bytes_join)
 
-import Data.Collections.Derived (contains, filter, list_append, reverse)
+import Data.Collections.Derived (filter, list_append, reverse)
 
 import Data.Collections.List (reverse_onto)
 
 import Data.Sums.Combinators (is_some)
+
+import Data.Text.CountText (MkCounted, leading_digits, size_units, whole_size)
+
+import Data.Text.Digits (is_digit)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
@@ -322,11 +326,11 @@ fn read_arguments (posix : Bool) (argv : List Bytes) : Result Ending Settings =
   match argv {
     Nil ↦ Ok Ending Settings no_settings;
     Cons first rest ↦
-      match old_number first {
+      match leading_digits (after_dash first) {
         None ↦ read_options posix no_settings argv;
         Some found ↦
           match found {
-            MkDigits _ number letters ↦
+            MkCounted number letters ↦
               match old_letters number 1 no_settings letters {
                 Err ending ↦ Err Ending Settings ending;
                 Ok settings ↦ read_options posix settings rest
@@ -335,21 +339,14 @@ fn read_arguments (posix : Bool) (argv : List Bytes) : Result Ending Settings =
       }
   }
 
-fn old_number (argument : Bytes) : Option Digits =
+-- Nothing if the argument does not begin with a `-`.
+fn after_dash (argument : Bytes) : List UInt8 =
   match bytes_to_list argument {
-    Nil ↦ None Digits;
+    Nil ↦ Nil UInt8;
     Cons dash rest ↦
       match dash {
-        45 ↦
-          match rest {
-            Nil ↦ None Digits;
-            Cons first _ ↦
-              match is_digit first {
-                False ↦ None Digits;
-                True ↦ Some Digits (read_digits False 0 rest)
-              }
-          };
-        _ ↦ None Digits
+        45 ↦ rest;
+        _ ↦ Nil UInt8
       }
   }
 
@@ -532,7 +529,8 @@ before it means one of it: `b` is 512, a letter is a power of 1024, also written
 with `iB`, and a letter with `B` or `D` is a power of 1000. `K` and `M` may be
 small.
 
-Numbers are `Int`, which has no largest value.
+[`Data.Text.CountText`](../../catalog/packages/Data/Text/CountText.ken.md)
+reads the number and its unit. Numbers are `Int`, which has no largest value.
 
 ```ken
 -- A number, or what the message for a bad one shows: the text without its `-`.
@@ -549,109 +547,10 @@ fn parse_amount (text : Bytes) : ParsedAmount =
   }
 
 fn amount_of (make : Int → Amount) (text : Bytes) : ParsedAmount =
-  match parse_size text {
+  match whole_size size_units text {
     None ↦ NoAmount text;
     Some number ↦ GoodAmount (make number)
   }
-
--- Whether there was a digit, the number, and what follows it.
-data Digits = MkDigits Bool Int (List UInt8)
-
-fn read_digits (started : Bool) (number : Int) (text : List UInt8) : Digits =
-  match text {
-    Nil ↦ MkDigits started number text;
-    Cons octet rest ↦
-      match is_digit octet {
-        False ↦ MkDigits started number text;
-        True ↦
-          read_digits True (add_int (mul_int number 10) (sub_int (uint8_to_int octet) 48)) rest
-      }
-  }
-
-fn is_digit (octet : UInt8) : Bool =
-  match leq_int 48 (uint8_to_int octet) {
-    False ↦ False;
-    True ↦ leq_int (uint8_to_int octet) 57
-  }
-
-fn read_number (text : List UInt8) : Digits =
-  match text {
-    Nil ↦ MkDigits False 0 text;
-    Cons first rest ↦
-      match first {
-        9 ↦ read_number rest;
-        10 ↦ read_number rest;
-        11 ↦ read_number rest;
-        12 ↦ read_number rest;
-        13 ↦ read_number rest;
-        32 ↦ read_number rest;
-        43 ↦ read_digits False 0 rest;
-        _ ↦ read_digits False 0 text
-      }
-  }
-
-fn parse_size (text : Bytes) : Option Int =
-  match read_number (bytes_to_list text) {
-    MkDigits started number rest ↦
-      match started {
-        True ↦
-          match rest {
-            Nil ↦ Some Int number;
-            Cons letter more ↦ in_units number letter (list_to_bytes more)
-          };
-        False ↦
-          match bytes_to_list text {
-            Nil ↦ None Int;
-            Cons letter more ↦ in_units 1 letter (list_to_bytes more)
-          }
-      }
-  }
-
-fn in_units (number : Int) (letter : UInt8) (ending : Bytes) : Option Int =
-  match letter {
-    98 ↦
-      match ending {
-        b"" ↦ Some Int (mul_int number 512);
-        _ ↦ None Int
-      };
-    _ ↦
-      match ending {
-        b"" ↦ scaled number 1024 letter unit_letters;
-        b"iB" ↦ scaled number 1024 letter unit_letters;
-        b"B" ↦ scaled number 1000 letter unit_letters;
-        b"D" ↦ scaled number 1000 letter unit_letters;
-        _ ↦ None Int
-      }
-  }
-
--- The number times the base, once for each unit up to and with the letter's.
-fn scaled (number : Int) (base : Int) (letter : UInt8) (units : List Bytes) : Option Int =
-  match units {
-    Nil ↦ None Int;
-    Cons unit larger ↦
-      let product : Int =
-        mul_int number base
-      in
-        match contains UInt8 DecEq_instance_UInt8 letter (bytes_to_list unit) {
-          True ↦ Some Int product;
-          False ↦ scaled product base letter larger
-        }
-  }
-
-fn is_same (a : UInt8) (b : UInt8) : Bool = eq_int (uint8_to_int a) (uint8_to_int b)
-
-const unit_letters : List Bytes =
-  Cons Bytes b"Kk"
-  (Cons Bytes b"Mm"
-  (Cons Bytes b"G"
-  (Cons Bytes b"T"
-  (Cons Bytes b"P"
-  (Cons Bytes b"E"
-  (Cons Bytes b"Z"
-  (Cons Bytes b"Y"
-  (Cons Bytes b"R"
-  (Cons Bytes b"Q"
-  (Nil Bytes))))))))))
 ```
 
 ## What to write
@@ -738,7 +637,7 @@ fn pass_octet (item : Item) (owed : Owed) (octet : UInt8) : Passed =
 fn ends_item (item : Item) (octet : UInt8) : Bool =
   match item {
     EachOctet ↦ True;
-    Through end ↦ is_same octet end
+    Through end ↦ eq_int (uint8_to_int octet) (uint8_to_int end)
   }
 
 fn first_items (count : Int) : Owed =
@@ -1647,5 +1546,5 @@ cost for a list cell and a few calls.
 - **A name of the host's.** A pure function of this file that was called `release`
   was refused with `false purity or effect escape`: the effect check took it for
   the host's operation of that name. Nothing said that the name was in use.
-- **Copied code.** The option loop follows `examples/wc` and the numbers
-  `examples/split`. No catalog package holds an option parser.
+- **Copied code.** The option loop follows `examples/wc`. No catalog package holds
+  an option parser.

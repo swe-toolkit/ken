@@ -34,6 +34,8 @@ import Core.Classes.LawfulClasses
 
 import Data.Collections.Derived (list_append)
 
+import Data.Text.Digits (is_digit)
+
 pub fn version_leq (x : Bytes) (y : Bytes) : Bool =
   version_key_leq (version_key x) (version_key y)
 
@@ -146,8 +148,6 @@ fn count_from (seen : Int) (digits : List Int) : Int =
     Nil ↦ seen;
     Cons _ rest ↦ count_from (add_int seen 1) rest
   }
-
-fn is_digit (octet : UInt8) : Bool = is_within 48 57 octet
 
 fn is_letter (octet : UInt8) : Bool = bool_or (is_within 65 90 octet) (is_within 97 122 octet)
 

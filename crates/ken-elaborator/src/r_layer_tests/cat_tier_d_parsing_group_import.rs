@@ -26,6 +26,8 @@ const TRANSPORT: &str = "Core.Logic.Transport";
 
 const ARITHMETIC: &str = "Data.Numeric.Nat.Arithmetic";
 
+const DIGITS: &str = "Data.Text.Digits";
+
 static NUMERIC_SOURCE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../catalog/packages/Capability/Parsing/Numeric.ken.md"))
         .expect("catalog test fixture must be present")
@@ -125,6 +127,7 @@ struct DirectNumeric {
     transport: BTreeSet<GlobalId>,
     arithmetic: BTreeSet<GlobalId>,
     diagnostics: BTreeSet<GlobalId>,
+    digits: BTreeSet<GlobalId>,
     numeric: BTreeSet<GlobalId>,
 }
 
@@ -137,6 +140,8 @@ fn direct_numeric() -> DirectNumeric {
     load(&mut env, ARITHMETIC);
     let arithmetic = module_ids(&env, ARITHMETIC);
     let before_trust = env.env.trusted_base();
+    load(&mut env, DIGITS);
+    let digits = module_ids(&env, DIGITS);
     let before_classes = env.class_env.class_entries().count();
     let before_instances = env.class_env.instances.len();
     let numeric = load(&mut env, NUMERIC);
@@ -148,6 +153,7 @@ fn direct_numeric() -> DirectNumeric {
         transport,
         arithmetic,
         diagnostics,
+        digits,
         numeric,
     }
 }
@@ -324,10 +330,14 @@ fn parsing_numeric_loader_visible_inventory_is_exact() {
     let expected = names(&[
         "all_decimal",
         "char_to_digit",
+        "decimal_octets",
+        "decimal_octets::only_digits",
+        "decimal_octets::same_text",
+        "decimal_octets::some_digit",
         "decimal_text",
         "is_decimal",
-        "is_signed_decimal",
-        "minus_sign",
+        "is_same_text",
+        "minus_octet",
         "negate_parsed",
         "numeric_argument_origin",
         "numeric_decimal_base",
@@ -352,10 +362,9 @@ fn parsing_numeric_loader_visible_inventory_is_exact() {
         "parse_nat_chars::nonempty",
         "render_decimal",
         "render_decimal_digits",
-        "signed_decimal",
-        "signed_decimal::below_zero",
-        "signed_decimal::from_zero_up",
-        "signed_decimal::only_digits_and_a_sign",
+        "signed_octets",
+        "signed_octets::below_zero",
+        "signed_octets::from_zero_up",
     ]);
     assert_eq!(
         catalog_publication::published_module_surfaces(&*NUMERIC_SOURCE, NUMERIC, "parsing_numeric"),
@@ -377,12 +386,13 @@ fn parsing_numeric_loader_visible_inventory_is_exact() {
 /// Promise class: durable invariant.
 ///
 /// MEASURED: Numeric's checked references intersect its normalized provider
-/// closure at twelve Diagnostics.Core identities, two of Transport and one of
-/// Nat.Arithmetic, while remaining disjoint from Cursor, Decoder, and both group siblings; loading
-/// adds no trust, class, or instance. The ten direct Diagnostics.Core imports
-/// induce two additional checked identities, `byte_range_start` and
-/// `byte_range_end`, through the transparent `origin_range_start` and
-/// `origin_range_end` bodies. CLAIMED: Numeric's complete catalog-value closure
+/// closure at twelve Diagnostics.Core identities, two of Transport, one of
+/// Nat.Arithmetic and the three functions of Data.Text.Digits, while remaining
+/// disjoint from Cursor, Decoder, and both group siblings; loading adds no
+/// trust, class, or instance. The ten direct Diagnostics.Core imports induce
+/// two additional checked identities, `byte_range_start` and `byte_range_end`,
+/// through the transparent `origin_range_start` and `origin_range_end` bodies.
+/// CLAIMED: Numeric's complete catalog-value closure
 /// is explicit, already published, and independent of the other group members.
 /// THE GAP: per-item necessity is supplied by the production-side removal
 /// campaign.
@@ -426,6 +436,14 @@ fn parsing_numeric_provider_closure_is_exact_and_sibling_disjoint() {
     assert_eq!(
         module_surface_names(&direct.env, ARITHMETIC, &actual_arithmetic),
         names(&["mul"])
+    );
+    let actual_digits = refs
+        .intersection(&direct.digits)
+        .copied()
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        module_surface_names(&direct.env, DIGITS, &actual_digits),
+        names(&["all_digits", "is_digit", "starts_with_digit"])
     );
     let loaded = loaded_numeric();
     let refs = owned_refs(&loaded.env, &loaded.numeric);

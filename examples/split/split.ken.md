@@ -122,6 +122,8 @@ import Data.Numeric.FixedWidth (intToUInt8)
 
 import Data.Numeric.Nat.Arithmetic (mul)
 
+import Data.Text.CountText (size_units, whole_count, whole_size)
+
 import Data.Text.OperandQuote (quote_operand_bytes)
 
 import Data.Text.ShellEscape (shell_escape_always_bytes, shell_escape_bytes)
@@ -266,10 +268,10 @@ fn with_value (option : Valued) (seen : Settings) (value : Bytes) : Result Bytes
   match seen {
     MkSettings measure width digits extra command operands ↦
       match option {
-        LinesOption ↦ measured b"lines" LinesLeft (parse_count value) seen value;
-        BytesOption ↦ measured b"bytes" OctetsLeft (parse_size value) seen value;
+        LinesOption ↦ measured b"lines" LinesLeft (whole_count value) seen value;
+        BytesOption ↦ measured b"bytes" OctetsLeft (whole_size size_units value) seen value;
         LengthOption ↦
-          match parse_count value {
+          match whole_count value {
             None ↦ Err Bytes Settings (invalid b"invalid suffix length: " value b"");
             Some length ↦
               match leq_int length length_limit {
@@ -523,121 +525,14 @@ A SIZE may end in a unit, and a unit with nothing before it means one of it: `b`
 is 512, a letter is a power of 1024, also written with `iB`, and a letter with
 `B` or `D` is a power of 1000. `K` and `M` may be small.
 
-Numbers are `Int`, which has no largest value, so a large count or size needs no
-limit. Only the suffix length becomes a list. It is compared with
+[`Data.Text.CountText`](../../catalog/packages/Data/Text/CountText.ken.md)
+reads both. Numbers are `Int`, which has no largest value, so a large count or
+size needs no limit. Only the suffix length becomes a list. It is compared with
 `length_limit` before that. The limit is the length of the longest file name
 that Linux takes.
 
 ```ken
 const length_limit : Int = 255
-
--- Whether there was a digit, the number, and what follows it.
-data Digits = MkDigits Bool Int (List UInt8)
-
-fn read_digits (started : Bool) (number : Int) (text : List UInt8) : Digits =
-  match text {
-    Nil ↦ MkDigits started number text;
-    Cons octet rest ↦
-      let digit : Int =
-        sub_int (uint8_to_int octet) 48
-      in
-        match leq_int 0 digit {
-          False ↦ MkDigits started number text;
-          True ↦
-            match leq_int digit 9 {
-              False ↦ MkDigits started number text;
-              True ↦ read_digits True (add_int (mul_int number 10) digit) rest
-            }
-        }
-  }
-
-fn read_number (text : List UInt8) : Digits =
-  match text {
-    Nil ↦ MkDigits False 0 text;
-    Cons first rest ↦
-      match byte_member (bytes_to_list b" \t\n\x0b\x0c\r") first {
-        True ↦ read_number rest;
-        False ↦
-          match first {
-            43 ↦ read_digits False 0 rest;
-            _ ↦ read_digits False 0 text
-          }
-      }
-  }
-
-fn parse_count (text : Bytes) : Option Int =
-  match read_number (bytes_to_list text) {
-    MkDigits started number rest ↦
-      match started {
-        False ↦ None Int;
-        True ↦
-          match rest {
-            Nil ↦ Some Int number;
-            Cons _ _ ↦ None Int
-          }
-      }
-  }
-
-fn parse_size (text : Bytes) : Option Int =
-  match read_number (bytes_to_list text) {
-    MkDigits started number rest ↦
-      match started {
-        True ↦
-          match rest {
-            Nil ↦ Some Int number;
-            Cons letter more ↦ in_units number letter (list_to_bytes more)
-          };
-        False ↦
-          match bytes_to_list text {
-            Nil ↦ None Int;
-            Cons letter more ↦ in_units 1 letter (list_to_bytes more)
-          }
-      }
-  }
-
-fn in_units (number : Int) (letter : UInt8) (ending : Bytes) : Option Int =
-  match letter {
-    98 ↦
-      match ending {
-        b"" ↦ Some Int (mul_int number 512);
-        _ ↦ None Int
-      };
-    _ ↦
-      match ending {
-        b"" ↦ scaled number 1024 letter unit_letters;
-        b"iB" ↦ scaled number 1024 letter unit_letters;
-        b"B" ↦ scaled number 1000 letter unit_letters;
-        b"D" ↦ scaled number 1000 letter unit_letters;
-        _ ↦ None Int
-      }
-  }
-
--- The number times the base, once for each unit up to and with the letter's.
-fn scaled (number : Int) (base : Int) (letter : UInt8) (units : List Bytes) : Option Int =
-  match units {
-    Nil ↦ None Int;
-    Cons unit larger ↦
-      let product : Int =
-        mul_int number base
-      in
-        match byte_member (bytes_to_list unit) letter {
-          True ↦ Some Int product;
-          False ↦ scaled product base letter larger
-        }
-  }
-
-const unit_letters : List Bytes =
-  Cons Bytes b"Kk"
-  (Cons Bytes b"Mm"
-  (Cons Bytes b"G"
-  (Cons Bytes b"T"
-  (Cons Bytes b"P"
-  (Cons Bytes b"E"
-  (Cons Bytes b"Z"
-  (Cons Bytes b"Y"
-  (Cons Bytes b"R"
-  (Cons Bytes b"Q"
-  (Nil Bytes))))))))))
 ```
 
 ## Names
@@ -1826,14 +1721,10 @@ pipe and the negative suffix length have test rows:
   entries took about 9 s, and a normal environment did not finish. The same
   function with one pattern in each `match` takes no time that could be measured.
   The two mean the same.
-- **There is no native program.** `ken native-build` checks the tool, and after
-  331 s of processor time it refuses `main`:
-
-  ```text
-  the call at checked path [...] performs a HostIO computation where it is
-  built; native code cannot keep the computation as data
-  ```
-
+- **The tool builds natively.** The program equals `ken run` in exit status, output
+  and pieces for 18 command lines: `-l`, `-b` and `-a` with good and bad numbers,
+  standard input, a missing FILE, and `--filter` with a command that works and one
+  that fails. The rows of this tool's test run it under `ken run` only.
 - **What it costs in `ken run`.** With a debug build, on a busy machine, an
   octet took about 0.08 ms with `-b` and about 0.2 ms with `-l`, which looks at
   each one, and a piece in a file about 0.17 s. The peak resident size was 79 MB

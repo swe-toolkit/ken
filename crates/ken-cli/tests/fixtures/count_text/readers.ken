@@ -1,0 +1,122 @@
+program capabilities FS NoAccess
+
+import Capability.Console.Text (write)
+
+import Capability.Parsing.Numeric (decimal_text)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Data.Binary.BytesJoin (bytes_join)
+
+import Data.Text.CountText
+  (Counted,
+    MkCounted,
+    MkSigned,
+    NamedUnit,
+    PowerUnit,
+    Signed,
+    SizeUnit,
+    leading_count,
+    leading_digits,
+    signed_count,
+    size_units,
+    whole_count,
+    whole_size)
+
+-- A name after a power with its letter, a power without a letter, and the same name twice.
+const mixed_units : List SizeUnit =
+  Cons
+    SizeUnit
+    (PowerUnit b"K")
+    (Cons SizeUnit (NamedUnit b"Kx" 7)
+    (Cons SizeUnit (PowerUnit b"")
+    (Cons SizeUnit (PowerUnit b"GK")
+    (Cons SizeUnit (NamedUnit b"Kx" 8)
+    (Nil SizeUnit)))))
+
+-- The first argument names the reader of the others. Each answer is one line, and `-` is none.
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps NoAccess)
+    : HostIO NoAccess ExitCode
+    visits [Console] =
+  match input {
+    MkProcessInput argv _ _ ↦
+      match argv {
+        Nil ↦ host_pure NoAccess ExitCode (ExitCode.Failure 2);
+        Cons reader texts ↦ answers reader texts
+      }
+  }
+
+proc answers (reader : Bytes) (texts : List Bytes) : HostIO NoAccess ExitCode visits [Console] =
+  match texts {
+    Nil ↦ host_pure NoAccess ExitCode ExitCode.Success;
+    Cons text rest ↦
+      host_bind
+        NoAccess
+        (Result IOError Unit)
+        ExitCode
+        (host_console
+          NoAccess
+          (Result IOError Unit)
+          (write ConsoleStream.Stdout (bytes_concat (answer reader text) b"\n")))
+        (λ_. answers reader rest)
+  }
+
+fn answer (reader : Bytes) (text : Bytes) : Bytes =
+  match reader {
+    b"digits" ↦ counted (leading_digits (bytes_to_list text));
+    b"count" ↦ counted (leading_count (bytes_to_list text));
+    b"whole" ↦ number (whole_count text);
+    b"signed" ↦ signed (signed_count text);
+    b"size" ↦ number (whole_size size_units text);
+    b"mixed" ↦ number (whole_size mixed_units text);
+    b"printed" ↦ printed (signed_count text);
+    _ ↦ b"no such reader"
+  }
+
+fn number (read : Option Int) : Bytes =
+  match read {
+    None ↦ b"-";
+    Some value ↦ decimal_text value
+  }
+
+-- The number, and after a `|` the octets that are left.
+fn counted (read : Option Counted) : Bytes =
+  match read {
+    None ↦ b"-";
+    Some found ↦
+      match found {
+        MkCounted value rest ↦
+          bytes_join
+            (Cons Bytes (decimal_text value)
+            (Cons Bytes b"|"
+            (Cons Bytes (list_to_bytes rest)
+            (Nil Bytes))))
+      }
+  }
+
+-- An `m` if there was a minus sign, and the number.
+fn signed (read : Option Signed) : Bytes =
+  match read {
+    None ↦ b"-";
+    Some found ↦
+      match found {
+        MkSigned minus value ↦
+          bytes_concat
+            (match minus {
+              True ↦ b"m";
+              False ↦ b""
+            })
+            (decimal_text value)
+      }
+  }
+
+-- Printed, and read again.
+fn printed (read : Option Signed) : Bytes =
+  match read {
+    None ↦ b"-";
+    Some found ↦
+      match found {
+        MkSigned _ value ↦ signed (signed_count (decimal_text value))
+      }
+  }

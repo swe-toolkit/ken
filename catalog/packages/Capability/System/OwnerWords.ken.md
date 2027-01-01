@@ -53,9 +53,11 @@ import Capability.System.Accounts (AccountKind, OfGroup, OfUser, name_of)
 import Capability.System.Host
   (group_by_name, group_number, user_by_name, user_group, user_number)
 
-import Core.Classes.LawfulClasses (DecEq_instance_UInt8, bool_and)
+import Core.Classes.LawfulClasses (DecEq_instance_UInt8)
 
 import Data.Collections.Derived (contains, reverse)
+
+import Data.Text.CountText (whole_count)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
@@ -406,58 +408,16 @@ fn some_text (octets : List UInt8) : Option Bytes =
 -- The number that a word stands for.
 
 pub fn account_number (word : Bytes) : Option Int =
-  match without_plus (without_blanks (bytes_to_list word)) {
-    Nil ↦ None Int;
-    Cons first rest ↦ digits_from 0 (Cons UInt8 first rest)
+  match whole_count word {
+    None ↦ None Int;
+    Some number ↦
+      match leq_int number largest_number {
+        False ↦ None Int;
+        True ↦ Some Int number
+      }
   }
 
 const largest_number : Int = 4294967294
-
-fn digits_from (so_far : Int) (octets : List UInt8) : Option Int =
-  match octets {
-    Nil ↦ Some Int so_far;
-    Cons octet rest ↦
-      let digit : Int =
-        sub_int (uint8_to_int octet) 48
-      in
-        match bool_and (leq_int 0 digit) (leq_int digit 9) {
-          False ↦ None Int;
-          True ↦
-            let number : Int =
-              add_int (mul_int so_far 10) digit
-            in
-              match leq_int number largest_number {
-                False ↦ None Int;
-                True ↦ digits_from number rest
-              }
-        }
-  }
-
-fn without_plus (octets : List UInt8) : List UInt8 =
-  match octets {
-    Nil ↦ octets;
-    Cons first rest ↦
-      match first {
-        43 ↦ rest;
-        _ ↦ octets
-      }
-  }
-
-fn without_blanks (octets : List UInt8) : List UInt8 =
-  match octets {
-    Nil ↦ octets;
-    Cons first rest ↦
-      match is_blank (uint8_to_int first) {
-        True ↦ without_blanks rest;
-        False ↦ octets
-      }
-  }
-
-fn is_blank (octet : Int) : Bool =
-  match eq_int octet 32 {
-    True ↦ True;
-    False ↦ bool_and (leq_int 9 octet) (leq_int octet 13)
-  }
 ```
 
 ### Showing who has a file
