@@ -610,8 +610,11 @@ postulate or `trusted_base()` identity (§38 §1.9, §1.11):
 `HostIO` action asks and is answered (`50-stdlib/99-host-model §3`):
 the request and reply types with all their constructors, the run of an
 action and its laws. It adds no floor member, primitive, postulate or
-`trusted_base()` identity. The private operations it describes, and the
-functions that describe them, stay without a source name.
+`trusted_base()` identity. The private operations, the types of their
+answers, and the functions that take such an operation and describe it
+stay without a source name. The helpers that describe a value which a
+program can hold are names of the package: `answer_told`, `span_told`,
+`told_length`, `buffer_told` and `read_told`.
 
 `ChildExit` and `MappingProt` remain scoped floor families, not
 package-home rows. `withMapping` remains in
