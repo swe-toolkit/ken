@@ -413,6 +413,14 @@ fn lifecycle_surface() -> ElabEnv {
 }
 
 #[cfg(feature = "catalog-unit-tests")]
+fn host_model_surface() -> ElabEnv {
+    let mut env = ElabEnv::new().expect("HostModel dependency environment");
+    env.elaborate_module_from_roots(&[catalog_packages_dir()], "Capability.System.HostModel")
+        .expect("HostModel must load with its known dependency environment");
+    env
+}
+
+#[cfg(feature = "catalog-unit-tests")]
 const ENUMERATED_CARRIER_ENVIRONMENTS: &[EnumeratedCarrierEnvironment] = &[
     EnumeratedCarrierEnvironment {
         roots: &["Application/Configuration/Decoder.ken.md"],
@@ -423,6 +431,11 @@ const ENUMERATED_CARRIER_ENVIRONMENTS: &[EnumeratedCarrierEnvironment] = &[
         roots: &["Application/Service/Lifecycle.ken.md"],
         load: lifecycle_surface,
         loaded_witnesses: &["Application.Service.Lifecycle.serve"],
+    },
+    EnumeratedCarrierEnvironment {
+        roots: &["Capability/System/HostModel.ken.md"],
+        load: host_model_surface,
+        loaded_witnesses: &["Capability.System.HostModel.run_host_span_bytes"],
     },
     EnumeratedCarrierEnvironment {
         roots: &[
