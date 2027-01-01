@@ -1,4 +1,4 @@
-//! LANG-HOST-ANSWERS-DESCRIBED: `Capability.System.HostModel` as a program sees it. That a host can
+//! LANG-HOST-ANSWERS-DESCRIBED and CAT-HOST-MODEL: `Capability.System.HostModel` as a program sees it. That a host can
 //! agree with every model is shown where the private names still stand, in the unit tests
 //! `prelude::host_model`.
 
@@ -14,6 +14,22 @@ use ken_kernel::KernelError;
 const MODULE: &str = "Capability.System.HostModel";
 const REQUESTS: &str = include_str!("fixtures/host_model/requests.ken");
 const BRACKETS: &str = include_str!("fixtures/host_model/brackets.ken");
+const WORLDS: &str = include_str!("fixtures/host_model/worlds.ken");
+
+/// What the package imports. Their own axioms are trusted wherever they are loaded.
+const IMPORTS: [&str; 11] = [
+    "Capability.Console.Text",
+    "Capability.Process.Exit",
+    "Capability.System.Buffer",
+    "Capability.System.IO",
+    "Capability.System.Resource",
+    "Core.Classes.LawfulClasses",
+    "Core.Logic.Conjunction",
+    "Core.Logic.Transport",
+    "Data.Collections.List",
+    "Data.Numeric.Binary",
+    "Data.Numeric.Nat.Order",
+];
 
 fn check(source: &str) -> Result<ElabEnv, ElabError> {
     let mut env = ElabEnv::new().expect("prelude");
@@ -152,10 +168,24 @@ fn the_private_names_stay_private() {
     assert!(imported.is_err(), "the package does not export it");
 }
 
+/// CAT-HOST-MODEL, AC-1. Promise class: durable invariant.
+///
+/// MEASURED: what the model answers in small worlds, each answer written down by hand from the
+/// contract and the host's rules: short reads and writes, the end, errors, handles that are
+/// reopened, closed or refused, closed streams, standard input, and an operation that is
+/// not described. CLAIMED: the world keeps files, buffers and streams apart, and its
+/// choices stay in the allowed range. THE GAP: the kernel computes no operation on `Bytes`, so a
+/// freeze of a part of what was read has no row here.
+#[test]
+fn small_worlds_answer_as_written_down() {
+    check(WORLDS).unwrap_or_else(|error| panic!("{error:?}"));
+}
+
 /// AC-4. Promise class: durable invariant.
 ///
 /// MEASURED: no name of the package is on the floor, each is exported by it with its identity from
-/// the prelude, none is in `trusted_base()`, and loading the package changes nothing there.
+/// the prelude, none is in `trusted_base()`, and loading the package after what it imports
+/// changes nothing there.
 /// CLAIMED: the package adds no trust and no name that a program gets without an import. THE
 /// GAP: that the prelude itself trusts no more than before is measured where it is built.
 #[test]
@@ -176,11 +206,16 @@ fn the_package_adds_no_trust_and_no_floor_name() {
         );
         assert!(!before.contains(id), "{name} is not trusted");
     }
+    for module in IMPORTS {
+        env.elaborate_module_from_roots(&[catalog_or::catalog_root()], module)
+            .unwrap_or_else(|error| panic!("{module} loads: {error:?}"));
+    }
+    let imported = trusted(&env);
     env.elaborate_module_from_roots(&[catalog_or::catalog_root()], MODULE)
         .unwrap_or_else(|error| panic!("{MODULE} loads: {error:?}"));
     env.execute_loaded_entry_checked_fences(MODULE)
         .unwrap_or_else(|error| panic!("the fences of {MODULE} check: {error:?}"));
-    assert_eq!(trusted(&env), before);
+    assert_eq!(trusted(&env), imported);
     let names: Vec<_> = homed.iter().map(|(name, _)| *name).collect();
     let client = check(&format!("import {MODULE} ({})\n", names.join(", ")))
         .unwrap_or_else(|error| panic!("every name is exported: {error:?}"));

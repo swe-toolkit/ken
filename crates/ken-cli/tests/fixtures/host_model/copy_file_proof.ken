@@ -1,0 +1,2617 @@
+import Capability.System.HostModel
+  (AllGranted,
+    AskBuffer,
+    AskClose,
+    AskConsole,
+    AskOpen,
+    Chance,
+    DeliversAll,
+    DeliversWell,
+    Delivery,
+    Finds,
+    FindsEnd,
+    FindsError,
+    HostAgrees,
+    HostAnswers,
+    HostReply,
+    HostRequest,
+    MkDelivery,
+    MkModelFile,
+    MkModelHost,
+    MkModelOutput,
+    MkWindow,
+    ModelFile,
+    ModelHost,
+    ModelOutput,
+    NeverRefuses,
+    OpenBuffer,
+    OpenFile,
+    Reading,
+    ReadsPiece,
+    ReadsWell,
+    TurnHolds,
+    Window,
+    Within,
+    World,
+    accepted,
+    after,
+    after_buffer,
+    after_of,
+    after_open,
+    append_assoc,
+    append_nil,
+    asked,
+    bracket_answer,
+    bracket_told,
+    buffer_asked,
+    buffer_capacity,
+    buffer_chances,
+    buffer_number,
+    buffer_spent,
+    buffer_told,
+    cap_number_of,
+    chunk_from,
+    delivered,
+    delivers_all,
+    delivers_well,
+    delivery,
+    delivery_answer,
+    empty_window,
+    first_chance,
+    first_granted,
+    found_at,
+    is_open,
+    last_buffer_closes,
+    last_file_closes,
+    later,
+    later_granted,
+    later_never_refuses,
+    next_buffer,
+    next_chunk_read,
+    next_chunk_told,
+    next_file,
+    number_of,
+    open_asked,
+    open_buffer,
+    open_buffers,
+    open_file,
+    open_files,
+    other_visited,
+    read_chances,
+    read_leaves_within,
+    read_spent,
+    read_window,
+    reading,
+    reads_piece,
+    reads_well,
+    release_answer,
+    release_chances,
+    release_keeps_error,
+    release_keeps_output,
+    release_spent,
+    release_visits_no_other,
+    room_of,
+    run_converted,
+    run_host,
+    run_host_console_write,
+    run_host_read_next_chunk,
+    run_host_repeat_turns,
+    run_in_buffer,
+    run_in_file,
+    run_next,
+    run_on,
+    run_then,
+    says,
+    says_of,
+    settled,
+    settled_by,
+    settles_by,
+    standard_error,
+    standard_output,
+    turns_end,
+    turns_hold,
+    turns_in_part,
+    turns_told,
+    whole_buffer,
+    with_chances,
+    with_output,
+    with_result,
+    with_world,
+    within_bound,
+    written_answer,
+    written_output)
+
+import Core.Logic.Conjunction (And)
+
+import Core.Logic.Transport (cong, sym, trans)
+
+import Data.Collections.List (length as list_length, list_append)
+
+import Data.Numeric.Nat.Arithmetic (add, two_to)
+
+import Data.Numeric.Nat.Order (lt_nat)
+
+-- I. The run of the program is a plain function of the world, for every model.
+-- What the program comes to, as plain functions of what a model says.
+fn write_told
+      (w : Type)
+      (after : w → HostRequest → w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (ended : Prod InputChunk w)
+    : Prod (Turn Unit Bool) w =
+  match ended {
+    MkProd chunk world ↦
+      match chunk {
+        InputEnd ↦ MkProd (Turn Unit Bool) w (Done Unit Bool True) world;
+        InputFailed _ ↦ MkProd (Turn Unit Bool) w (Done Unit Bool False) world;
+        InputOctets octets ↦
+          with_result
+            (Result IOError Unit)
+            (Turn Unit Bool)
+            w
+            written_turn
+            (asked
+              w
+              after
+              says
+              world
+              (AskConsole (ConsoleOp.Write ConsoleStream.Stdout octets)))
+      }
+  }
+
+fn piece_told
+      (w : Type)
+      (after : w → HostRequest → w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (b : Nat)
+      (f : Nat)
+      (_ : Unit)
+      (world : w)
+    : Prod (Turn Unit Bool) w =
+  write_told
+    w
+    after
+    says
+    (next_chunk_told
+      w
+      after
+      says
+      f
+      b
+      world
+      (Ok ResourceError (Option Int) (Some Int piece_size)))
+
+fn pieces_told
+      (w : Type)
+      (after : w → HostRequest → w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (b : Nat)
+      (f : Nat)
+      (world : w)
+    : Prod (ResourceBodyResult Unit Bool) w =
+  with_result
+    (Turn Unit Bool)
+    (ResourceBodyResult Unit Bool)
+    w
+    copied
+    (turns_told Unit Bool w (piece_told w after says b f) loop_doublings MkUnit world)
+
+fn body_of
+      (ends : Result FileError (ResourceBracketResult Unit Bool))
+    : ResourceBodyResult Unit Bool =
+  ResourceBodyOk Unit Bool (all_well FileError ends)
+
+fn opened_told
+      (w : Type)
+      (after : w → HostRequest → w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (cap : Nat)
+      (path : Bytes)
+      (b : Nat)
+      (world : w)
+    : Prod (ResourceBodyResult Unit Bool) w =
+  with_result
+    (Result FileError (ResourceBracketResult Unit Bool))
+    (ResourceBodyResult Unit Bool)
+    w
+    body_of
+    (bracket_told
+      FileError
+      Unit
+      Bool
+      w
+      after
+      says
+      ResourceKind.FsHandle
+      (pieces_told w after says b)
+      (asked w after says world (AskOpen cap path ResourceOpenMode.ResourceRead)))
+
+fn file_told
+      (w : Type)
+      (after : w → HostRequest → w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (cap : Nat)
+      (path : Bytes)
+      (world : w)
+    : Prod ExitCode w =
+  with_result
+    (Result ResourceError (ResourceBracketResult Unit Bool))
+    ExitCode
+    w
+    exit_of
+    (bracket_told
+      ResourceError
+      Unit
+      Bool
+      w
+      after
+      says
+      ResourceKind.Buffer
+      (opened_told w after says cap path)
+      (asked w after says world (AskBuffer piece_size)))
+
+theorem run_write_piece
+      (w : Type) (h : ModelHost ReadOnly w) (ended : Prod InputChunk w)
+    : Equal
+        (Prod (Turn Unit Bool) w)
+        (run_next ReadOnly w InputChunk (Turn Unit Bool) h write_piece ended)
+        (write_told w (after_of ReadOnly w h) (says_of ReadOnly w h) ended) =
+  match ended {
+    MkProd chunk world ↦
+      match chunk {
+        InputEnd ↦ Refl;
+        InputFailed _ ↦ Refl;
+        InputOctets octets ↦
+          run_converted
+            ReadOnly
+            w
+            (Result IOError Unit)
+            (Turn Unit Bool)
+            h
+            world
+            (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout octets))
+            written_turn
+            (asked
+              w
+              (after_of ReadOnly w h)
+              (says_of ReadOnly w h)
+              world
+              (AskConsole (ConsoleOp.Write ConsoleStream.Stdout octets)))
+            (run_host_console_write ReadOnly w h world ConsoleStream.Stdout octets)
+      }
+  }
+
+fn capacity_of (told : Prod Nat Int) : Int =
+  match told {
+    MkProd _ capacity ↦ capacity
+  }
+
+fn number_in (told : Prod Nat Int) : Nat =
+  match told {
+    MkProd number _ ↦ number
+  }
+
+theorem run_copy_piece
+      (w : Type)
+      (h : ModelHost ReadOnly w)
+      (buffer : BufferHandle)
+      (b : Nat)
+      (is_buffer : Equal
+        (Prod Nat Int)
+        (buffer_told (number_of ReadOnly w h) buffer)
+        (MkProd Nat Int b piece_size))
+      (f : Nat)
+      (file : Resource ResourceKind.FsHandle)
+      (is_file : Equal Nat (number_of ReadOnly w h ResourceKind.FsHandle file) f)
+      (state : Unit)
+      (world : w)
+    : Equal
+        (Prod (Turn Unit Bool) w)
+        (run_on ReadOnly w (Turn Unit Bool) h world (copy_piece file buffer state))
+        (piece_told w (after_of ReadOnly w h) (says_of ReadOnly w h) b f state world) =
+  J
+    (λnumber _.
+      Equal
+        (Prod (Turn Unit Bool) w)
+        (run_on ReadOnly w (Turn Unit Bool) h world (copy_piece file buffer state))
+        (piece_told w (after_of ReadOnly w h) (says_of ReadOnly w h) b number state world))
+    (J
+      (λtold _.
+        Equal
+          (Prod (Turn Unit Bool) w)
+          (run_on ReadOnly w (Turn Unit Bool) h world (copy_piece file buffer state))
+          (write_told
+            w
+            (after_of ReadOnly w h)
+            (says_of ReadOnly w h)
+            (next_chunk_told
+              w
+              (after_of ReadOnly w h)
+              (says_of ReadOnly w h)
+              (number_of ReadOnly w h ResourceKind.FsHandle file)
+              (number_in told)
+              world
+              (read_window zero whole_buffer (capacity_of told)))))
+      (J
+        (λended _.
+          Equal
+            (Prod (Turn Unit Bool) w)
+            (run_on ReadOnly w (Turn Unit Bool) h world (copy_piece file buffer state))
+            ended)
+        (run_then
+          ReadOnly
+          w
+          InputChunk
+          (Turn Unit Bool)
+          h
+          world
+          (readNextChunk ReadOnly file buffer)
+          write_piece
+          (chunk_told_here w h file buffer world)
+          (run_host_read_next_chunk ReadOnly w h file buffer world))
+        (run_write_piece w h (chunk_told_here w h file buffer world)))
+      is_buffer)
+    is_file
+
+fn chunk_told_here
+      (w : Type)
+      (h : ModelHost ReadOnly w)
+      (file : Resource ResourceKind.FsHandle)
+      (buffer : BufferHandle)
+      (world : w)
+    : Prod InputChunk w =
+  next_chunk_told
+    w
+    (after_of ReadOnly w h)
+    (says_of ReadOnly w h)
+    (number_of ReadOnly w h ResourceKind.FsHandle file)
+    (buffer_number ReadOnly w h buffer)
+    world
+    (read_window zero whole_buffer (buffer_capacity ReadOnly w h buffer))
+
+const zero : Int = 0
+
+theorem run_copy_pieces
+      (w : Type)
+      (h : ModelHost ReadOnly w)
+      (b : Nat)
+      (buffer : BufferHandle)
+      (is_buffer : Equal
+        (Prod Nat Int)
+        (buffer_told (number_of ReadOnly w h) buffer)
+        (MkProd Nat Int b piece_size))
+      (f : Nat)
+      (file : Resource ResourceKind.FsHandle)
+      (is_file : Equal Nat (number_of ReadOnly w h ResourceKind.FsHandle file) f)
+      (world : w)
+    : Equal
+        (Prod (ResourceBodyResult Unit Bool) w)
+        (run_on ReadOnly w (ResourceBodyResult Unit Bool) h world (copy_pieces buffer file))
+        (pieces_told w (after_of ReadOnly w h) (says_of ReadOnly w h) b f world) =
+  run_converted
+    ReadOnly
+    w
+    (Turn Unit Bool)
+    (ResourceBodyResult Unit Bool)
+    h
+    world
+    (repeat_turns ReadOnly Unit Bool (copy_piece file buffer) loop_doublings MkUnit)
+    copied
+    (turns_told
+      Unit
+      Bool
+      w
+      (piece_told w (after_of ReadOnly w h) (says_of ReadOnly w h) b f)
+      loop_doublings
+      MkUnit
+      world)
+    (run_host_repeat_turns
+      ReadOnly
+      w
+      Unit
+      Bool
+      h
+      (copy_piece file buffer)
+      (piece_told w (after_of ReadOnly w h) (says_of ReadOnly w h) b f)
+      (run_copy_piece w h buffer b is_buffer f file is_file)
+      loop_doublings
+      MkUnit
+      world)
+
+theorem run_copy_opened
+      (w : Type)
+      (h : ModelHost ReadOnly w)
+      (cap : Cap ReadOnly)
+      (path : Bytes)
+      (b : Nat)
+      (buffer : BufferHandle)
+      (is_buffer : Equal
+        (Prod Nat Int)
+        (buffer_told (number_of ReadOnly w h) buffer)
+        (MkProd Nat Int b piece_size))
+      (world : w)
+    : Equal
+        (Prod (ResourceBodyResult Unit Bool) w)
+        (run_on ReadOnly w (ResourceBodyResult Unit Bool) h world (copy_opened cap path buffer))
+        (opened_told
+          w
+          (after_of ReadOnly w h)
+          (says_of ReadOnly w h)
+          (cap_number_of ReadOnly w h cap)
+          path
+          b
+          world) =
+  run_converted
+    ReadOnly
+    w
+    (Result FileError (ResourceBracketResult Unit Bool))
+    (ResourceBodyResult Unit Bool)
+    h
+    world
+    (withResource
+      ReadOnly
+      Unit
+      Bool
+      cap
+      path
+      ResourceOpenMode.ResourceRead
+      (copy_pieces buffer))
+    body_of
+    (bracket_told
+      FileError
+      Unit
+      Bool
+      w
+      (after_of ReadOnly w h)
+      (says_of ReadOnly w h)
+      ResourceKind.FsHandle
+      (pieces_told w (after_of ReadOnly w h) (says_of ReadOnly w h) b)
+      (asked
+        w
+        (after_of ReadOnly w h)
+        (says_of ReadOnly w h)
+        world
+        (AskOpen (cap_number_of ReadOnly w h cap) path ResourceOpenMode.ResourceRead)))
+    (run_in_file
+      ReadOnly
+      w
+      Unit
+      Bool
+      h
+      cap
+      path
+      ResourceOpenMode.ResourceRead
+      (copy_pieces buffer)
+      (pieces_told w (after_of ReadOnly w h) (says_of ReadOnly w h) b)
+      (run_copy_pieces w h b buffer is_buffer)
+      world)
+
+theorem run_copy_file
+      (w : Type) (h : ModelHost ReadOnly w) (cap : Cap ReadOnly) (path : Bytes) (world : w)
+    : Equal
+        (Prod ExitCode w)
+        (run_on ReadOnly w ExitCode h world (copy_file cap path))
+        (file_told
+          w
+          (after_of ReadOnly w h)
+          (says_of ReadOnly w h)
+          (cap_number_of ReadOnly w h cap)
+          path
+          world) =
+  run_converted
+    ReadOnly
+    w
+    (Result ResourceError (ResourceBracketResult Unit Bool))
+    ExitCode
+    h
+    world
+    (withBuffer ReadOnly Unit Bool piece_size (copy_opened cap path))
+    exit_of
+    (bracket_told
+      ResourceError
+      Unit
+      Bool
+      w
+      (after_of ReadOnly w h)
+      (says_of ReadOnly w h)
+      ResourceKind.Buffer
+      (opened_told
+        w
+        (after_of ReadOnly w h)
+        (says_of ReadOnly w h)
+        (cap_number_of ReadOnly w h cap)
+        path)
+      (asked w (after_of ReadOnly w h) (says_of ReadOnly w h) world (AskBuffer piece_size)))
+    (run_in_buffer
+      ReadOnly
+      w
+      Unit
+      Bool
+      h
+      piece_size
+      (copy_opened cap path)
+      (opened_told
+        w
+        (after_of ReadOnly w h)
+        (says_of ReadOnly w h)
+        (cap_number_of ReadOnly w h cap)
+        path)
+      (run_copy_opened w h cap path)
+      world)
+
+-- II. The loop, on the parts of the world that it changes.
+-- The parts of the world that change while the file is copied: the octets that are left, the
+-- buffer, the chances of the reads, and standard output.
+data Work = MkWork (List UInt8) Window (List (Chance ResourceError)) ModelOutput
+
+-- The whole world meanwhile. `world` is the one in which the buffer was allocated.
+fn works
+      (world : World)
+      (end : Option ResourceError)
+      (metadata : Result ResourceError FileMetadata)
+      (work : Work)
+    : World =
+  match work {
+    MkWork left window reads out ↦
+      open_file
+        (open_buffer
+          (with_output
+            (with_chances world reads (buffer_chances world) (release_chances world))
+            out)
+          piece_size
+          window)
+        (MkModelFile left end metadata)
+  }
+
+fn work_step
+      (end : Option ResourceError) (_ : Unit) (work : Work)
+    : Prod (Turn Unit Bool) Work =
+  match work {
+    MkWork left _ reads out ↦
+      work_found
+        left
+        (later (Chance ResourceError) reads)
+        out
+        (reading ResourceError left end (room_of piece_size) reads)
+  }
+
+fn work_found
+      (left : List UInt8)
+      (reads : List (Chance ResourceError))
+      (out : ModelOutput)
+      (found : Reading ResourceError)
+    : Prod (Turn Unit Bool) Work =
+  match found {
+    FindsError _ ↦
+      MkProd (Turn Unit Bool) Work (Done Unit Bool False) (MkWork left empty_window reads out);
+    FindsEnd ↦
+      MkProd (Turn Unit Bool) Work (Done Unit Bool True) (MkWork left empty_window reads out);
+    Finds x taken rest ↦
+      MkProd
+        (Turn Unit Bool)
+        Work
+        (written_turn (written_answer out (Cons UInt8 x taken)))
+        (MkWork
+          rest
+          (MkWindow zero (Cons UInt8 x taken))
+          reads
+          (written_output out (Cons UInt8 x taken)))
+  }
+
+theorem piece_works
+      (world : World)
+      (end : Option ResourceError)
+      (metadata : Result ResourceError FileMetadata)
+      (state : Unit)
+      (work : Work)
+    : Equal
+        (Prod (Turn Unit Bool) World)
+        (piece_told
+          World
+          after
+          says
+          (next_buffer (open_buffers world))
+          (next_file (open_files world))
+          state
+          (works world end metadata work))
+        (with_world
+          (Turn Unit Bool)
+          Work
+          World
+          (works world end metadata)
+          (work_step end state work)) =
+  match work {
+    MkWork left window reads out ↦
+      J
+        (λended _.
+          Equal
+            (Prod (Turn Unit Bool) World)
+            (write_told World after says ended)
+            (with_world
+              (Turn Unit Bool)
+              Work
+              World
+              (works world end metadata)
+              (work_found
+                left
+                (later (Chance ResourceError) reads)
+                out
+                (reading ResourceError left end (room_of piece_size) reads))))
+        (found_works
+          world
+          end
+          metadata
+          left
+          (later (Chance ResourceError) reads)
+          out
+          (reading ResourceError left end (room_of piece_size) reads))
+        (sym
+          (Prod InputChunk World)
+          (next_chunk_told
+            World
+            after
+            says
+            (next_file (open_files world))
+            (next_buffer (open_buffers world))
+            (works world end metadata (MkWork left window reads out))
+            (Ok ResourceError (Option Int) (Some Int piece_size)))
+          (chunk_from
+            (read_spent (work_base world reads out))
+            piece_size
+            left
+            end
+            metadata
+            (reading ResourceError left end (room_of piece_size) reads))
+          (next_chunk_read
+            (work_base world reads out)
+            piece_size
+            window
+            left
+            end
+            metadata
+            piece_size))
+  }
+
+fn work_base (world : World) (reads : List (Chance ResourceError)) (out : ModelOutput) : World =
+  with_output (with_chances world reads (buffer_chances world) (release_chances world)) out
+
+theorem found_works
+      (world : World)
+      (end : Option ResourceError)
+      (metadata : Result ResourceError FileMetadata)
+      (left : List UInt8)
+      (reads : List (Chance ResourceError))
+      (out : ModelOutput)
+      (found : Reading ResourceError)
+    : Equal
+        (Prod (Turn Unit Bool) World)
+        (write_told
+          World
+          after
+          says
+          (chunk_from (work_base world reads out) piece_size left end metadata found))
+        (with_world
+          (Turn Unit Bool)
+          Work
+          World
+          (works world end metadata)
+          (work_found left reads out found)) =
+  match found {
+    FindsError _ ↦ Refl;
+    FindsEnd ↦ Refl;
+    Finds x taken rest ↦
+      cong
+        (List UInt8)
+        (Prod (Turn Unit Bool) World)
+        (bytes_to_list (list_to_bytes (Cons UInt8 x taken)))
+        (Cons UInt8 x taken)
+        (λoctets.
+          MkProd
+            (Turn Unit Bool)
+            World
+            (written_turn (written_answer out octets))
+            (works
+              world
+              end
+              metadata
+              (MkWork
+                rest
+                (MkWindow zero (Cons UInt8 x taken))
+                reads
+                (written_output out octets))))
+        (list_bytes_roundtrip (Cons UInt8 x taken))
+  }
+
+theorem pieces_work
+      (world : World)
+      (end : Option ResourceError)
+      (metadata : Result ResourceError FileMetadata)
+      (work : Work)
+    : Equal
+        (Prod (ResourceBodyResult Unit Bool) World)
+        (pieces_told
+          World
+          after
+          says
+          (next_buffer (open_buffers world))
+          (next_file (open_files world))
+          (works world end metadata work))
+        (with_result
+          (Turn Unit Bool)
+          (ResourceBodyResult Unit Bool)
+          World
+          copied
+          (with_world
+            (Turn Unit Bool)
+            Work
+            World
+            (works world end metadata)
+            (turns_told Unit Bool Work (work_step end) loop_doublings MkUnit work))) =
+  cong
+    (Prod (Turn Unit Bool) World)
+    (Prod (ResourceBodyResult Unit Bool) World)
+    (turns_told
+      Unit
+      Bool
+      World
+      (piece_told
+        World
+        after
+        says
+        (next_buffer (open_buffers world))
+        (next_file (open_files world)))
+      loop_doublings
+      MkUnit
+      (works world end metadata work))
+    (with_world
+      (Turn Unit Bool)
+      Work
+      World
+      (works world end metadata)
+      (turns_told Unit Bool Work (work_step end) loop_doublings MkUnit work))
+    (with_result (Turn Unit Bool) (ResourceBodyResult Unit Bool) World copied)
+    (turns_in_part
+      Unit
+      Bool
+      Work
+      World
+      (works world end metadata)
+      (work_step end)
+      (piece_told
+        World
+        after
+        says
+        (next_buffer (open_buffers world))
+        (next_file (open_files world)))
+      (piece_works world end metadata)
+      loop_doublings
+      MkUnit
+      work)
+
+-- III. What the loop keeps.
+-- Nothing is lost and nothing comes twice: the octets that were accepted, with those that are
+-- left behind them, stay the same from turn to turn.
+fn Copying (whole : List UInt8) (_ : Nat) (_ : Unit) (work : Work) : Prop =
+  match work {
+    MkWork left _ _ out ↦
+      match out {
+        MkModelOutput open before _ ↦
+          match open {
+            False ↦ Bottom;
+            True ↦ Equal (List UInt8) (list_append UInt8 before left) whole
+          }
+      }
+  }
+
+fn Copied (whole : List UInt8) (end : Option ResourceError) (all : Bool) (work : Work) : Prop =
+  match all {
+    False ↦ Top;
+    True ↦
+      match work {
+        MkWork _ _ _ out ↦
+          And
+            (Equal (Option ResourceError) end (None ResourceError))
+            (Equal (List UInt8) (accepted out) whole)
+      }
+  }
+
+theorem piece_copies
+      (whole : List UInt8) (end : Option ResourceError) (n : Nat) (state : Unit) (work : Work)
+    : Copying whole (Suc n) state work
+      → TurnHolds Unit Bool Work
+        (Copying whole)
+        (Copied whole end)
+        n
+        (work_step end state work) =
+  match work {
+    MkWork left _ reads out ↦
+      match out {
+        MkModelOutput open before chances ↦
+          match open {
+            False ↦ λno. absurd no;
+            True ↦
+              λkept.
+                J
+                  (λtotal _.
+                    TurnHolds
+                      Unit
+                      Bool
+                      Work
+                      (Copying total)
+                      (Copied total end)
+                      n
+                      (work_found
+                        left
+                        (later (Chance ResourceError) reads)
+                        (MkModelOutput True before chances)
+                        (reading ResourceError left end (room_of piece_size) reads)))
+                  (found_copies
+                    end
+                    n
+                    left
+                    (later (Chance ResourceError) reads)
+                    before
+                    chances
+                    (reading ResourceError left end (room_of piece_size) reads)
+                    (reads_piece ResourceError left end (room_of piece_size) reads))
+                  kept
+          }
+      }
+  }
+
+theorem found_copies
+      (end : Option ResourceError)
+      (n : Nat)
+      (left : List UInt8)
+      (reads : List (Chance ResourceError))
+      (before : List UInt8)
+      (chances : List (Chance IOError))
+      (found : Reading ResourceError)
+    : ReadsPiece ResourceError left end found
+      → TurnHolds Unit Bool Work
+        (Copying (list_append UInt8 before left))
+        (Copied (list_append UInt8 before left) end)
+        n
+        (work_found left reads (MkModelOutput True before chances) found) =
+  match found {
+    FindsError _ ↦ λ_. Proved;
+    FindsEnd ↦
+      λended.
+        (ended.2,
+          J
+            (λrest _.Equal (List UInt8) before (list_append UInt8 before rest))
+            (sym (List UInt8) (list_append UInt8 before (Nil UInt8)) before (append_nil before))
+            (sym (List UInt8) left (Nil UInt8) (ended.1)));
+    Finds x taken rest ↦
+      λkept.
+        J
+          (λall _.
+            TurnHolds
+              Unit
+              Bool
+              Work
+              (Copying (list_append UInt8 before all))
+              (Copied (list_append UInt8 before all) end)
+              n
+              (work_found
+                left
+                reads
+                (MkModelOutput True before chances)
+                (Finds ResourceError x taken rest)))
+          (delivery_copies
+            end
+            n
+            before
+            (Cons UInt8 x taken)
+            rest
+            reads
+            (delivery chances (Cons UInt8 x taken))
+            (delivers_all chances (Cons UInt8 x taken)))
+          kept
+  }
+
+theorem delivery_copies
+      (end : Option ResourceError)
+      (n : Nat)
+      (before : List UInt8)
+      (chunk : List UInt8)
+      (rest : List UInt8)
+      (reads : List (Chance ResourceError))
+      (given : Delivery)
+    : DeliversAll chunk given
+      → TurnHolds Unit Bool Work
+        (Copying (list_append UInt8 before (list_append UInt8 chunk rest)))
+        (Copied (list_append UInt8 before (list_append UInt8 chunk rest)) end)
+        n
+        (MkProd
+          (Turn Unit Bool)
+          Work
+          (written_turn (delivery_answer given))
+          (MkWork rest (MkWindow zero chunk) reads (delivered before given))) =
+  match given {
+    MkDelivery answer got _ ↦
+      match answer {
+        Err _ ↦ λ_. Proved;
+        Ok _ ↦
+          λsame.
+            J
+              (λpart _.
+                Equal
+                  (List UInt8)
+                  (list_append UInt8 (list_append UInt8 before got) rest)
+                  (list_append UInt8 before (list_append UInt8 part rest)))
+              (append_assoc before got rest)
+              same
+      }
+  }
+
+-- IV. That the loop ends.
+-- If nothing refuses, each turn leaves fewer octets, so the loop ends within its bound.
+fn Going (n : Nat) (_ : Unit) (work : Work) : Prop =
+  match work {
+    MkWork left _ reads out ↦
+      match out {
+        MkModelOutput open _ chances ↦
+          match open {
+            False ↦ Bottom;
+            True ↦
+              And (Within left n)
+              (And (NeverRefuses ResourceError reads)
+              (NeverRefuses IOError chances))
+          }
+      }
+  }
+
+fn Arrived (all : Bool) (_ : Work) : Prop =
+  match all {
+    False ↦ Bottom;
+    True ↦ Top
+  }
+
+theorem piece_goes_on
+      (n : Nat) (state : Unit) (work : Work)
+    : Going (Suc n) state work
+      → TurnHolds Unit Bool Work Going Arrived n (work_step (None ResourceError) state work) =
+  match work {
+    MkWork left _ reads out ↦
+      match out {
+        MkModelOutput open before chances ↦
+          match open {
+            False ↦ λno. absurd no;
+            True ↦
+              λgoing.
+                found_goes_on
+                  n
+                  left
+                  (later (Chance ResourceError) reads)
+                  before
+                  chances
+                  (later_never_refuses ResourceError reads (going.2.1))
+                  (going.2.2)
+                  (going.1)
+                  (reading ResourceError left (None ResourceError) (room_of piece_size) reads)
+                  (reads_well ResourceError left (room_of piece_size) reads (going.2.1))
+                  (reads_piece
+                    ResourceError
+                    left
+                    (None ResourceError)
+                    (room_of piece_size)
+                    reads)
+          }
+      }
+  }
+
+theorem found_goes_on
+      (n : Nat)
+      (left : List UInt8)
+      (reads : List (Chance ResourceError))
+      (before : List UInt8)
+      (chances : List (Chance IOError))
+      (reads_on : NeverRefuses ResourceError reads)
+      (writes_on : NeverRefuses IOError chances)
+      (within : Within left (Suc n))
+      (found : Reading ResourceError)
+    : ReadsWell ResourceError found
+      → ReadsPiece ResourceError left (None ResourceError) found
+      → TurnHolds Unit Bool Work Going Arrived n
+        (work_found left reads (MkModelOutput True before chances) found) =
+  match found {
+    FindsError _ ↦ λno. absurd no;
+    FindsEnd ↦ λ_ _. Proved;
+    Finds x taken rest ↦
+      λ_ piece.
+        delivery_goes_on
+          n
+          (Cons UInt8 x taken)
+          rest
+          reads
+          before
+          reads_on
+          (read_leaves_within left n x taken rest piece within)
+          (delivery chances (Cons UInt8 x taken))
+          (delivers_well chances (Cons UInt8 x taken) writes_on)
+  }
+
+theorem delivery_goes_on
+      (n : Nat)
+      (chunk : List UInt8)
+      (rest : List UInt8)
+      (reads : List (Chance ResourceError))
+      (before : List UInt8)
+      (reads_on : NeverRefuses ResourceError reads)
+      (within : Within rest n)
+      (given : Delivery)
+    : DeliversWell given
+      → TurnHolds Unit Bool Work Going Arrived n
+        (MkProd
+          (Turn Unit Bool)
+          Work
+          (written_turn (delivery_answer given))
+          (MkWork rest (MkWindow zero chunk) reads (delivered before given))) =
+  match given {
+    MkDelivery answer _ _ ↦
+      match answer {
+        Err _ ↦ λno. absurd no;
+        Ok _ ↦ λwell. (within, (reads_on, well))
+      }
+  }
+
+-- The bound stays a parameter here, so that no proof computes the real one.
+theorem loop_arrives
+      (doublings : Nat)
+      (content : List UInt8)
+      (window : Window)
+      (reads : List (Chance ResourceError))
+      (out : ModelOutput)
+      (going : Going (two_to doublings) MkUnit (MkWork content window reads out))
+    : TurnHolds Unit Bool Work Going Arrived Zero
+        (turns_told
+          Unit
+          Bool
+          Work
+          (work_step (None ResourceError))
+          doublings
+          MkUnit
+          (MkWork content window reads out)) =
+  turns_end
+    Unit
+    Bool
+    Work
+    Going
+    Arrived
+    (work_step (None ResourceError))
+    piece_goes_on
+    doublings
+    MkUnit
+    (MkWork content window reads out)
+    going
+
+-- V. The two releases.
+-- What holds at the end of a part of the program: standard error is as it was, nothing was asked
+-- that the model does not describe, and if all went well, `claim` holds of the octets on
+-- standard output.
+fn EndsWith
+      (claim : List UInt8 → Prop) (err : ModelOutput) (other : Bool) (all : Bool) (last : World)
+    : Prop =
+  And (Equal ModelOutput (standard_error last) err)
+  (And (Equal Bool (other_visited last) other)
+  (IfAll all (claim (accepted (standard_output last)))))
+
+fn IfAll (all : Bool) (claim : Prop) : Prop =
+  match all {
+    True ↦ claim;
+    False ↦ Top
+  }
+
+fn BodyEnds
+      (claim : List UInt8 → Prop)
+      (err : ModelOutput)
+      (other : Bool)
+      (ended : Prod (ResourceBodyResult Unit Bool) World)
+    : Prop =
+  match ended {
+    MkProd body last ↦
+      match body {
+        ResourceBodyErr _ ↦ Bottom;
+        ResourceBodyOk all ↦ EndsWith claim err other all last
+      }
+  }
+
+fn ProgramEnds
+      (claim : List UInt8 → Prop)
+      (err : ModelOutput)
+      (other : Bool)
+      (ended : Prod ExitCode World)
+    : Prop =
+  match ended {
+    MkProd code last ↦ EndsWith claim err other (is_success code) last
+  }
+
+fn is_success (code : ExitCode) : Bool =
+  match code {
+    ExitCode.Success ↦ True;
+    ExitCode.Failure _ ↦ False
+  }
+
+-- A release, whatever its answer is, makes no success out of a failure.
+theorem release_keeps
+      (o : Type) (claim : Prop) (all : Bool) (said : Result ResourceError Unit)
+    : IfAll all claim
+      → IfAll
+        (all_well o (bracket_answer o Unit Bool (ResourceBodyOk Unit Bool all) said))
+        claim =
+  match said {
+    Ok _ ↦ λheld. held;
+    Err error ↦
+      match error {
+        ResourceError.ResourceHostIO _ ↦ λ_. Proved;
+        ResourceError.Closed ↦ λheld. held;
+        ResourceError.MalformedResource ↦ λ_. Proved;
+        ResourceError.RightNotHeld _ _ ↦ λ_. Proved;
+        ResourceError.ReleaseFailed _ _ _ ↦ λ_. Proved;
+        ResourceError.ResourceKindMismatch _ _ ↦ λ_. Proved;
+        ResourceError.BufferLimit ↦ λ_. Proved;
+        ResourceError.AllocationFailed ↦ λ_. Proved;
+        ResourceError.InvalidOffset ↦ λ_. Proved;
+        ResourceError.InvalidBounds ↦ λ_. Proved;
+        ResourceError.NoProgress ↦ λ_. Proved;
+        ResourceError.MappingLimit ↦ λ_. Proved
+      }
+  }
+
+fn finish_file
+      (f : Nat) (ended : Prod (ResourceBodyResult Unit Bool) World)
+    : Prod (ResourceBodyResult Unit Bool) World =
+  with_result
+    (Result FileError (ResourceBracketResult Unit Bool))
+    (ResourceBodyResult Unit Bool)
+    World
+    body_of
+    (settled FileError Unit Bool World says after ResourceKind.FsHandle f ended)
+
+fn finish_buffer
+      (b : Nat) (ended : Prod (ResourceBodyResult Unit Bool) World)
+    : Prod ExitCode World =
+  with_result
+    (Result ResourceError (ResourceBracketResult Unit Bool))
+    ExitCode
+    World
+    exit_of
+    (settled ResourceError Unit Bool World says after ResourceKind.Buffer b ended)
+
+theorem released_ends
+      (o : Type)
+      (kind : ResourceKind)
+      (n : Nat)
+      (claim : List UInt8 → Prop)
+      (err : ModelOutput)
+      (other : Bool)
+      (all : Bool)
+      (last : World)
+      (held : EndsWith claim err other all last)
+    : EndsWith claim err other
+        (all_well
+          o
+          (bracket_answer
+            o
+            Unit
+            Bool
+            (ResourceBodyOk Unit Bool all)
+            (says last (AskClose kind n))))
+        (after last (AskClose kind n)) =
+  J
+    (λout _.
+      And (Equal ModelOutput (standard_error (after last (AskClose kind n))) err)
+      (And (Equal Bool (other_visited (after last (AskClose kind n))) other)
+      (IfAll
+        (all_well
+          o
+          (bracket_answer
+            o
+            Unit
+            Bool
+            (ResourceBodyOk Unit Bool all)
+            (says last (AskClose kind n))))
+        (claim (accepted out)))))
+    (trans
+      ModelOutput
+      (standard_error (after last (AskClose kind n)))
+      (standard_error last)
+      err
+      (release_keeps_error last kind n)
+      (held.1),
+      (trans
+        Bool
+        (other_visited (after last (AskClose kind n)))
+        (other_visited last)
+        other
+        (release_visits_no_other last kind n)
+        (held.2.1),
+        release_keeps
+          o
+          (claim (accepted (standard_output last)))
+          all
+          (says last (AskClose kind n))
+          (held.2.2)))
+    (sym
+      ModelOutput
+      (standard_output (after last (AskClose kind n)))
+      (standard_output last)
+      (release_keeps_output last kind n))
+
+theorem file_finishes
+      (claim : List UInt8 → Prop)
+      (err : ModelOutput)
+      (other : Bool)
+      (f : Nat)
+      (ended : Prod (ResourceBodyResult Unit Bool) World)
+    : BodyEnds claim err other ended → BodyEnds claim err other (finish_file f ended) =
+  match ended {
+    MkProd body last ↦
+      match body {
+        ResourceBodyErr _ ↦ λno. absurd no;
+        ResourceBodyOk all ↦
+          λheld. released_ends FileError ResourceKind.FsHandle f claim err other all last held
+      }
+  }
+
+theorem buffer_finishes
+      (claim : List UInt8 → Prop)
+      (err : ModelOutput)
+      (other : Bool)
+      (b : Nat)
+      (ended : Prod (ResourceBodyResult Unit Bool) World)
+    : BodyEnds claim err other ended → ProgramEnds claim err other (finish_buffer b ended) =
+  match ended {
+    MkProd body last ↦
+      match body {
+        ResourceBodyErr _ ↦ λno. absurd no;
+        ResourceBodyOk all ↦
+          λheld.
+            code_says
+              claim
+              err
+              other
+              (after last (AskClose ResourceKind.Buffer b))
+              (all_well
+                ResourceError
+                (bracket_answer
+                  ResourceError
+                  Unit
+                  Bool
+                  (ResourceBodyOk Unit Bool all)
+                  (says last (AskClose ResourceKind.Buffer b))))
+              (released_ends ResourceError ResourceKind.Buffer b claim err other all last held)
+      }
+  }
+
+theorem code_says
+      (claim : List UInt8 → Prop) (err : ModelOutput) (other : Bool) (last : World) (all : Bool)
+    : EndsWith claim err other all last
+      → ProgramEnds claim err other (MkProd ExitCode World (code_for all) last) =
+  match all {
+    True ↦ λheld. held;
+    False ↦ λheld. held
+  }
+
+-- VI. In any world.
+-- What a success has to have written, by what stands under the name.
+fn WholeFile
+      (found : Result FileError ModelFile) (before : List UInt8) (octets : List UInt8)
+    : Prop =
+  match found {
+    Err _ ↦ Bottom;
+    Ok file ↦
+      match file {
+        MkModelFile content end _ ↦
+          And
+            (Equal (Option ResourceError) end (None ResourceError))
+            (Equal (List UInt8) octets (list_append UInt8 before content))
+      }
+  }
+
+theorem loop_ends
+      (world : World)
+      (end : Option ResourceError)
+      (metadata : Result ResourceError FileMetadata)
+      (before : List UInt8)
+      (content : List UInt8)
+      (ended : Prod (Turn Unit Bool) Work)
+    : TurnHolds Unit Bool Work
+        (Copying (list_append UInt8 before content))
+        (Copied (list_append UInt8 before content) end)
+        Zero ended
+      → BodyEnds
+        (WholeFile (Ok FileError ModelFile (MkModelFile content end metadata)) before)
+        (standard_error world)
+        (other_visited world)
+        (with_result
+          (Turn Unit Bool)
+          (ResourceBodyResult Unit Bool)
+          World
+          copied
+          (with_world (Turn Unit Bool) Work World (works world end metadata) ended)) =
+  match ended {
+    MkProd turn work ↦
+      match work {
+        MkWork _ _ _ _ ↦
+          match turn {
+            Again _ ↦ λ_. (Refl, (Refl, Proved));
+            Done all ↦
+              match all {
+                False ↦ λ_. (Refl, (Refl, Proved));
+                True ↦ λheld. (Refl, (Refl, held))
+              }
+          }
+      }
+  }
+
+theorem copying_starts
+      (before : List UInt8)
+      (content : List UInt8)
+      (chances : List (Chance IOError))
+      (reads : List (Chance ResourceError))
+      (turns : Nat)
+    : Copying
+        (list_append UInt8 before content)
+        turns MkUnit
+        (MkWork content empty_window reads (MkModelOutput True before chances)) =
+  Refl
+
+theorem opened_ends
+      (world : World)
+      (before : List UInt8)
+      (chances : List (Chance IOError))
+      (output : Equal ModelOutput (standard_output world) (MkModelOutput True before chances))
+      (found : Result FileError ModelFile)
+    : BodyEnds
+        (WholeFile found before)
+        (standard_error world)
+        (other_visited world)
+        (with_result
+          (Result FileError (ResourceBracketResult Unit Bool))
+          (ResourceBodyResult Unit Bool)
+          World
+          body_of
+          (bracket_told
+            FileError
+            Unit
+            Bool
+            World
+            after
+            says
+            ResourceKind.FsHandle
+            (pieces_told World after says (next_buffer (open_buffers world)))
+            (after_open (open_buffer world piece_size empty_window) found))) =
+  match found {
+    Err _ ↦ (Refl, (Refl, Proved));
+    Ok file ↦
+      match file {
+        MkModelFile content end metadata ↦
+          file_finishes
+            (WholeFile (Ok FileError ModelFile (MkModelFile content end metadata)) before)
+            (standard_error world)
+            (other_visited world)
+            (next_file (open_files world))
+            (pieces_told
+              World
+              after
+              says
+              (next_buffer (open_buffers world))
+              (next_file (open_files world))
+              (works
+                world
+                end
+                metadata
+                (MkWork content empty_window (read_chances world) (standard_output world))))
+            (J
+              (λended _.
+                BodyEnds
+                  (WholeFile (Ok FileError ModelFile (MkModelFile content end metadata)) before)
+                  (standard_error world)
+                  (other_visited world)
+                  ended)
+              (loop_ends
+                world
+                end
+                metadata
+                before
+                content
+                (turns_told
+                  Unit
+                  Bool
+                  Work
+                  (work_step end)
+                  loop_doublings
+                  MkUnit
+                  (MkWork content empty_window (read_chances world) (standard_output world)))
+                (turns_hold
+                  Unit
+                  Bool
+                  Work
+                  (Copying (list_append UInt8 before content))
+                  (Copied (list_append UInt8 before content) end)
+                  (work_step end)
+                  (piece_copies (list_append UInt8 before content) end)
+                  loop_doublings
+                  Zero
+                  MkUnit
+                  (MkWork content empty_window (read_chances world) (standard_output world))
+                  (J
+                    (λout _.
+                      Copying
+                        (list_append UInt8 before content)
+                        (add Zero (two_to loop_doublings))
+                        MkUnit
+                        (MkWork content empty_window (read_chances world) out))
+                    (copying_starts
+                      before
+                      content
+                      chances
+                      (read_chances world)
+                      (add Zero (two_to loop_doublings)))
+                    (sym
+                      ModelOutput
+                      (standard_output world)
+                      (MkModelOutput True before chances)
+                      output))))
+              (sym
+                (Prod (ResourceBodyResult Unit Bool) World)
+                (pieces_told
+                  World
+                  after
+                  says
+                  (next_buffer (open_buffers world))
+                  (next_file (open_files world))
+                  (works
+                    world
+                    end
+                    metadata
+                    (MkWork content empty_window (read_chances world) (standard_output world))))
+                (with_result
+                  (Turn Unit Bool)
+                  (ResourceBodyResult Unit Bool)
+                  World
+                  copied
+                  (with_world
+                    (Turn Unit Bool)
+                    Work
+                    World
+                    (works world end metadata)
+                    (turns_told
+                      Unit
+                      Bool
+                      Work
+                      (work_step end)
+                      loop_doublings
+                      MkUnit
+                      (MkWork
+                        content
+                        empty_window
+                        (read_chances world)
+                        (standard_output world)))))
+                (pieces_work
+                  world
+                  end
+                  metadata
+                  (MkWork content empty_window (read_chances world) (standard_output world)))))
+      }
+  }
+
+theorem file_opened_ends
+      (world : World)
+      (cap : Nat)
+      (path : Bytes)
+      (before : List UInt8)
+      (chances : List (Chance IOError))
+      (output : Equal ModelOutput (standard_output world) (MkModelOutput True before chances))
+    : BodyEnds
+        (WholeFile (found_at world cap path ResourceOpenMode.ResourceRead) before)
+        (standard_error world)
+        (other_visited world)
+        (opened_told
+          World
+          after
+          says
+          cap
+          path
+          (next_buffer (open_buffers world))
+          (open_buffer world piece_size empty_window)) =
+  J
+    (λacquired _.
+      BodyEnds
+        (WholeFile (found_at world cap path ResourceOpenMode.ResourceRead) before)
+        (standard_error world)
+        (other_visited world)
+        (with_result
+          (Result FileError (ResourceBracketResult Unit Bool))
+          (ResourceBodyResult Unit Bool)
+          World
+          body_of
+          (bracket_told
+            FileError
+            Unit
+            Bool
+            World
+            after
+            says
+            ResourceKind.FsHandle
+            (pieces_told World after says (next_buffer (open_buffers world)))
+            acquired)))
+    (opened_ends
+      world
+      before
+      chances
+      output
+      (found_at world cap path ResourceOpenMode.ResourceRead))
+    (sym
+      (Prod (Result FileError Nat) World)
+      (asked
+        World
+        after
+        says
+        (open_buffer world piece_size empty_window)
+        (AskOpen cap path ResourceOpenMode.ResourceRead))
+      (after_open
+        (open_buffer world piece_size empty_window)
+        (found_at world cap path ResourceOpenMode.ResourceRead))
+      (open_asked
+        (open_buffer world piece_size empty_window)
+        cap
+        path
+        ResourceOpenMode.ResourceRead))
+
+theorem buffer_given_ends
+      (world : World)
+      (cap : Nat)
+      (path : Bytes)
+      (before : List UInt8)
+      (chances : List (Chance IOError))
+      (output : Equal ModelOutput (standard_output world) (MkModelOutput True before chances))
+      (refused : Option ResourceError)
+    : ProgramEnds
+        (WholeFile (found_at world cap path ResourceOpenMode.ResourceRead) before)
+        (standard_error world)
+        (other_visited world)
+        (with_result
+          (Result ResourceError (ResourceBracketResult Unit Bool))
+          ExitCode
+          World
+          exit_of
+          (bracket_told
+            ResourceError
+            Unit
+            Bool
+            World
+            after
+            says
+            ResourceKind.Buffer
+            (opened_told World after says cap path)
+            (after_buffer world piece_size refused))) =
+  match refused {
+    Some _ ↦ (Refl, (Refl, Proved));
+    None ↦
+      buffer_finishes
+        (WholeFile (found_at world cap path ResourceOpenMode.ResourceRead) before)
+        (standard_error world)
+        (other_visited world)
+        (next_buffer (open_buffers world))
+        (opened_told
+          World
+          after
+          says
+          cap
+          path
+          (next_buffer (open_buffers world))
+          (open_buffer world piece_size empty_window))
+        (file_opened_ends world cap path before chances output)
+  }
+
+theorem copy_ends
+      (cap : Nat)
+      (path : Bytes)
+      (world : World)
+      (before : List UInt8)
+      (chances : List (Chance IOError))
+      (output : Equal ModelOutput (standard_output world) (MkModelOutput True before chances))
+    : ProgramEnds
+        (WholeFile (found_at world cap path ResourceOpenMode.ResourceRead) before)
+        (standard_error world)
+        (other_visited world)
+        (file_told World after says cap path world) =
+  J
+    (λacquired _.
+      ProgramEnds
+        (WholeFile (found_at world cap path ResourceOpenMode.ResourceRead) before)
+        (standard_error world)
+        (other_visited world)
+        (with_result
+          (Result ResourceError (ResourceBracketResult Unit Bool))
+          ExitCode
+          World
+          exit_of
+          (bracket_told
+            ResourceError
+            Unit
+            Bool
+            World
+            after
+            says
+            ResourceKind.Buffer
+            (opened_told World after says cap path)
+            acquired)))
+    (buffer_given_ends
+      (buffer_spent world)
+      cap
+      path
+      before
+      chances
+      output
+      (first_chance ResourceError (buffer_chances world)))
+    (sym
+      (Prod (Result ResourceError Nat) World)
+      (asked World after says world (AskBuffer piece_size))
+      (after_buffer
+        (buffer_spent world)
+        piece_size
+        (first_chance ResourceError (buffer_chances world)))
+      (buffer_asked world piece_size))
+
+-- VII. In a world in which nothing is refused.
+-- The program has succeeded, and all that it acquired is released.
+fn AllDone
+      (files : List OpenFile) (buffers : List OpenBuffer) (ended : Prod ExitCode World)
+    : Prop =
+  match ended {
+    MkProd code last ↦
+      And (Equal ExitCode code ExitCode.Success)
+      (And (Equal (List OpenFile) (open_files last) files)
+      (Equal (List OpenBuffer) (open_buffers last) buffers))
+  }
+
+-- The host refuses nothing and standard output is open.
+fn NothingRefused (world : World) : Prop =
+  And (NeverRefuses ResourceError (read_chances world))
+  (And (AllGranted (buffer_chances world))
+  (And (AllGranted (release_chances world))
+  (WritesWell (standard_output world))))
+
+fn WritesWell (out : ModelOutput) : Prop =
+  match out {
+    MkModelOutput open _ chances ↦
+      match open {
+        False ↦ Bottom;
+        True ↦ NeverRefuses IOError chances
+      }
+  }
+
+theorem file_released_well
+      (world : World) (file : ModelFile) (granted : AllGranted (release_chances world))
+    : Equal
+        (Prod (ResourceBodyResult Unit Bool) World)
+        (finish_file
+          (next_file (open_files world))
+          (MkProd
+            (ResourceBodyResult Unit Bool)
+            World
+            (ResourceBodyOk Unit Bool True)
+            (open_file world file)))
+        (MkProd
+          (ResourceBodyResult Unit Bool)
+          World
+          (ResourceBodyOk Unit Bool True)
+          (release_spent world)) =
+  J
+    (λended _.
+      Equal
+        (Prod (ResourceBodyResult Unit Bool) World)
+        (with_result
+          (Result FileError (ResourceBracketResult Unit Bool))
+          (ResourceBodyResult Unit Bool)
+          World
+          body_of
+          ended)
+        (MkProd
+          (ResourceBodyResult Unit Bool)
+          World
+          (ResourceBodyOk Unit Bool True)
+          (release_spent world)))
+    (cong
+      (Option ResourceError)
+      (Prod (ResourceBodyResult Unit Bool) World)
+      (first_chance ResourceError (release_chances world))
+      (None ResourceError)
+      (λrefused.
+        (with_result
+          (Result FileError (ResourceBracketResult Unit Bool))
+          (ResourceBodyResult Unit Bool)
+          World
+          body_of
+          (settled_by
+            FileError
+            Unit
+            Bool
+            World
+            (ResourceBodyOk Unit Bool True)
+            (MkProd
+              (Result ResourceError Unit)
+              World
+              (release_answer refused)
+              (release_spent world)))))
+      (first_granted (release_chances world) granted))
+    (sym
+      (Prod (Result FileError (ResourceBracketResult Unit Bool)) World)
+      (settled
+        FileError
+        Unit
+        Bool
+        World
+        says
+        after
+        ResourceKind.FsHandle
+        (next_file (open_files world))
+        (MkProd
+          (ResourceBodyResult Unit Bool)
+          World
+          (ResourceBodyOk Unit Bool True)
+          (open_file world file)))
+      (settled_by
+        FileError
+        Unit
+        Bool
+        World
+        (ResourceBodyOk Unit Bool True)
+        (MkProd
+          (Result ResourceError Unit)
+          World
+          (release_answer (first_chance ResourceError (release_chances world)))
+          (release_spent world)))
+      (settles_by
+        FileError
+        Unit
+        Bool
+        World
+        after
+        says
+        ResourceKind.FsHandle
+        (next_file (open_files world))
+        (ResourceBodyOk Unit Bool True)
+        (open_file world file)
+        (MkProd
+          (Result ResourceError Unit)
+          World
+          (release_answer (first_chance ResourceError (release_chances world)))
+          (release_spent world))
+        (last_file_closes world file)))
+
+theorem buffer_released_well
+      (world : World) (window : Window) (granted : AllGranted (release_chances world))
+    : Equal
+        (Prod ExitCode World)
+        (finish_buffer
+          (next_buffer (open_buffers world))
+          (MkProd
+            (ResourceBodyResult Unit Bool)
+            World
+            (ResourceBodyOk Unit Bool True)
+            (open_buffer world piece_size window)))
+        (MkProd ExitCode World ExitCode.Success (release_spent world)) =
+  J
+    (λended _.
+      Equal
+        (Prod ExitCode World)
+        (with_result
+          (Result ResourceError (ResourceBracketResult Unit Bool))
+          ExitCode
+          World
+          exit_of
+          ended)
+        (MkProd ExitCode World ExitCode.Success (release_spent world)))
+    (cong
+      (Option ResourceError)
+      (Prod ExitCode World)
+      (first_chance ResourceError (release_chances world))
+      (None ResourceError)
+      (λrefused.
+        (with_result
+          (Result ResourceError (ResourceBracketResult Unit Bool))
+          ExitCode
+          World
+          exit_of
+          (settled_by
+            ResourceError
+            Unit
+            Bool
+            World
+            (ResourceBodyOk Unit Bool True)
+            (MkProd
+              (Result ResourceError Unit)
+              World
+              (release_answer refused)
+              (release_spent world)))))
+      (first_granted (release_chances world) granted))
+    (sym
+      (Prod (Result ResourceError (ResourceBracketResult Unit Bool)) World)
+      (settled
+        ResourceError
+        Unit
+        Bool
+        World
+        says
+        after
+        ResourceKind.Buffer
+        (next_buffer (open_buffers world))
+        (MkProd
+          (ResourceBodyResult Unit Bool)
+          World
+          (ResourceBodyOk Unit Bool True)
+          (open_buffer world piece_size window)))
+      (settled_by
+        ResourceError
+        Unit
+        Bool
+        World
+        (ResourceBodyOk Unit Bool True)
+        (MkProd
+          (Result ResourceError Unit)
+          World
+          (release_answer (first_chance ResourceError (release_chances world)))
+          (release_spent world)))
+      (settles_by
+        ResourceError
+        Unit
+        Bool
+        World
+        after
+        says
+        ResourceKind.Buffer
+        (next_buffer (open_buffers world))
+        (ResourceBodyOk Unit Bool True)
+        (open_buffer world piece_size window)
+        (MkProd
+          (Result ResourceError Unit)
+          World
+          (release_answer (first_chance ResourceError (release_chances world)))
+          (release_spent world))
+        (last_buffer_closes world piece_size window)))
+
+theorem released_well
+      (world : World)
+      (window : Window)
+      (file : ModelFile)
+      (granted : AllGranted (release_chances world))
+    : AllDone
+        (open_files world)
+        (open_buffers world)
+        (finish_buffer
+          (next_buffer (open_buffers world))
+          (finish_file
+            (next_file (open_files world))
+            (MkProd
+              (ResourceBodyResult Unit Bool)
+              World
+              (ResourceBodyOk Unit Bool True)
+              (open_file (open_buffer world piece_size window) file)))) =
+  J
+    (λended _.
+      AllDone
+        (open_files world)
+        (open_buffers world)
+        (finish_buffer (next_buffer (open_buffers world)) ended))
+    (J
+      (λended _. AllDone (open_files world) (open_buffers world) ended)
+      (Proved, (Refl, Refl))
+      (sym
+        (Prod ExitCode World)
+        (finish_buffer
+          (next_buffer (open_buffers world))
+          (MkProd
+            (ResourceBodyResult Unit Bool)
+            World
+            (ResourceBodyOk Unit Bool True)
+            (open_buffer (release_spent world) piece_size window)))
+        (MkProd ExitCode World ExitCode.Success (release_spent (release_spent world)))
+        (buffer_released_well
+          (release_spent world)
+          window
+          (later_granted (release_chances world) granted))))
+    (sym
+      (Prod (ResourceBodyResult Unit Bool) World)
+      (finish_file
+        (next_file (open_files world))
+        (MkProd
+          (ResourceBodyResult Unit Bool)
+          World
+          (ResourceBodyOk Unit Bool True)
+          (open_file (open_buffer world piece_size window) file)))
+      (MkProd
+        (ResourceBodyResult Unit Bool)
+        World
+        (ResourceBodyOk Unit Bool True)
+        (release_spent (open_buffer world piece_size window)))
+      (file_released_well (open_buffer world piece_size window) file granted))
+
+theorem loop_succeeds
+      (world : World)
+      (end : Option ResourceError)
+      (metadata : Result ResourceError FileMetadata)
+      (granted : AllGranted (release_chances world))
+      (ended : Prod (Turn Unit Bool) Work)
+    : TurnHolds Unit Bool Work Going Arrived Zero ended
+      → AllDone
+        (open_files world)
+        (open_buffers world)
+        (finish_buffer
+          (next_buffer (open_buffers world))
+          (finish_file
+            (next_file (open_files world))
+            (with_result
+              (Turn Unit Bool)
+              (ResourceBodyResult Unit Bool)
+              World
+              copied
+              (with_world (Turn Unit Bool) Work World (works world end metadata) ended)))) =
+  match ended {
+    MkProd turn work ↦
+      match work {
+        MkWork left window reads out ↦
+          match turn {
+            Again _ ↦
+              match out {
+                MkModelOutput open _ _ ↦
+                  match open {
+                    False ↦ λno. absurd no;
+                    True ↦ λgoing. absurd (going.1)
+                  }
+              };
+            Done all ↦
+              match all {
+                False ↦ λno. absurd no;
+                True ↦
+                  λ_.
+                    released_well
+                      (work_base world reads out)
+                      window
+                      (MkModelFile left end metadata)
+                      granted
+              }
+          }
+      }
+  }
+
+theorem copying_goes
+      (content : List UInt8)
+      (reads : List (Chance ResourceError))
+      (out : ModelOutput)
+      (turns : Nat)
+      (within : Within content turns)
+      (reads_on : NeverRefuses ResourceError reads)
+    : WritesWell out → Going turns MkUnit (MkWork content empty_window reads out) =
+  match out {
+    MkModelOutput open _ _ ↦
+      match open {
+        False ↦ λno. absurd no;
+        True ↦ λwell. (within, (reads_on, well))
+      }
+  }
+
+theorem opened_succeeds
+      (world : World)
+      (content : List UInt8)
+      (metadata : Result ResourceError FileMetadata)
+      (within : Within content (two_to loop_doublings))
+      (reads_on : NeverRefuses ResourceError (read_chances world))
+      (granted : AllGranted (release_chances world))
+      (writes_on : WritesWell (standard_output world))
+    : AllDone
+        (open_files world)
+        (open_buffers world)
+        (finish_buffer
+          (next_buffer (open_buffers world))
+          (with_result
+            (Result FileError (ResourceBracketResult Unit Bool))
+            (ResourceBodyResult Unit Bool)
+            World
+            body_of
+            (bracket_told
+              FileError
+              Unit
+              Bool
+              World
+              after
+              says
+              ResourceKind.FsHandle
+              (pieces_told World after says (next_buffer (open_buffers world)))
+              (after_open
+                (open_buffer world piece_size empty_window)
+                (Ok
+                  FileError
+                  ModelFile
+                  (MkModelFile content (None ResourceError) metadata)))))) =
+  J
+    (λended _.
+      AllDone
+        (open_files world)
+        (open_buffers world)
+        (finish_buffer
+          (next_buffer (open_buffers world))
+          (finish_file (next_file (open_files world)) ended)))
+    (loop_succeeds
+      world
+      (None ResourceError)
+      metadata
+      granted
+      (turns_told
+        Unit
+        Bool
+        Work
+        (work_step (None ResourceError))
+        loop_doublings
+        MkUnit
+        (MkWork content empty_window (read_chances world) (standard_output world)))
+      (loop_arrives
+        loop_doublings
+        content
+        empty_window
+        (read_chances world)
+        (standard_output world)
+        (copying_goes
+          content
+          (read_chances world)
+          (standard_output world)
+          (two_to loop_doublings)
+          within
+          reads_on
+          writes_on)))
+    (sym
+      (Prod (ResourceBodyResult Unit Bool) World)
+      (pieces_told
+        World
+        after
+        says
+        (next_buffer (open_buffers world))
+        (next_file (open_files world))
+        (works
+          world
+          (None ResourceError)
+          metadata
+          (MkWork content empty_window (read_chances world) (standard_output world))))
+      (with_result
+        (Turn Unit Bool)
+        (ResourceBodyResult Unit Bool)
+        World
+        copied
+        (with_world
+          (Turn Unit Bool)
+          Work
+          World
+          (works world (None ResourceError) metadata)
+          (turns_told
+            Unit
+            Bool
+            Work
+            (work_step (None ResourceError))
+            loop_doublings
+            MkUnit
+            (MkWork content empty_window (read_chances world) (standard_output world)))))
+      (pieces_work
+        world
+        (None ResourceError)
+        metadata
+        (MkWork content empty_window (read_chances world) (standard_output world))))
+
+theorem file_opened_succeeds
+      (world : World)
+      (cap : Nat)
+      (path : Bytes)
+      (content : List UInt8)
+      (metadata : Result ResourceError FileMetadata)
+      (found : Equal
+        (Result FileError ModelFile)
+        (found_at world cap path ResourceOpenMode.ResourceRead)
+        (Ok FileError ModelFile (MkModelFile content (None ResourceError) metadata)))
+      (within : Within content (two_to loop_doublings))
+      (reads_on : NeverRefuses ResourceError (read_chances world))
+      (granted : AllGranted (release_chances world))
+      (writes_on : WritesWell (standard_output world))
+    : AllDone
+        (open_files world)
+        (open_buffers world)
+        (finish_buffer
+          (next_buffer (open_buffers world))
+          (opened_told
+            World
+            after
+            says
+            cap
+            path
+            (next_buffer (open_buffers world))
+            (open_buffer world piece_size empty_window))) =
+  J
+    (λacquired _.
+      AllDone
+        (open_files world)
+        (open_buffers world)
+        (finish_buffer
+          (next_buffer (open_buffers world))
+          (with_result
+            (Result FileError (ResourceBracketResult Unit Bool))
+            (ResourceBodyResult Unit Bool)
+            World
+            body_of
+            (bracket_told
+              FileError
+              Unit
+              Bool
+              World
+              after
+              says
+              ResourceKind.FsHandle
+              (pieces_told World after says (next_buffer (open_buffers world)))
+              acquired))))
+    (opened_succeeds world content metadata within reads_on granted writes_on)
+    (sym
+      (Prod (Result FileError Nat) World)
+      (asked
+        World
+        after
+        says
+        (open_buffer world piece_size empty_window)
+        (AskOpen cap path ResourceOpenMode.ResourceRead))
+      (after_open
+        (open_buffer world piece_size empty_window)
+        (Ok FileError ModelFile (MkModelFile content (None ResourceError) metadata)))
+      (trans
+        (Prod (Result FileError Nat) World)
+        (asked
+          World
+          after
+          says
+          (open_buffer world piece_size empty_window)
+          (AskOpen cap path ResourceOpenMode.ResourceRead))
+        (after_open
+          (open_buffer world piece_size empty_window)
+          (found_at world cap path ResourceOpenMode.ResourceRead))
+        (after_open
+          (open_buffer world piece_size empty_window)
+          (Ok FileError ModelFile (MkModelFile content (None ResourceError) metadata)))
+        (open_asked
+          (open_buffer world piece_size empty_window)
+          cap
+          path
+          ResourceOpenMode.ResourceRead)
+        (cong
+          (Result FileError ModelFile)
+          (Prod (Result FileError Nat) World)
+          (found_at world cap path ResourceOpenMode.ResourceRead)
+          (Ok FileError ModelFile (MkModelFile content (None ResourceError) metadata))
+          (after_open (open_buffer world piece_size empty_window))
+          found)))
+
+theorem copy_succeeds
+      (cap : Nat)
+      (path : Bytes)
+      (world : World)
+      (content : List UInt8)
+      (metadata : Result ResourceError FileMetadata)
+      (found : Equal
+        (Result FileError ModelFile)
+        (found_at world cap path ResourceOpenMode.ResourceRead)
+        (Ok FileError ModelFile (MkModelFile content (None ResourceError) metadata)))
+      (within : Within content (two_to loop_doublings))
+      (calm : NothingRefused world)
+    : AllDone
+        (open_files world)
+        (open_buffers world)
+        (file_told World after says cap path world) =
+  J
+    (λacquired _.
+      AllDone
+        (open_files world)
+        (open_buffers world)
+        (with_result
+          (Result ResourceError (ResourceBracketResult Unit Bool))
+          ExitCode
+          World
+          exit_of
+          (bracket_told
+            ResourceError
+            Unit
+            Bool
+            World
+            after
+            says
+            ResourceKind.Buffer
+            (opened_told World after says cap path)
+            acquired)))
+    (J
+      (λrefused _.
+        AllDone
+          (open_files world)
+          (open_buffers world)
+          (with_result
+            (Result ResourceError (ResourceBracketResult Unit Bool))
+            ExitCode
+            World
+            exit_of
+            (bracket_told
+              ResourceError
+              Unit
+              Bool
+              World
+              after
+              says
+              ResourceKind.Buffer
+              (opened_told World after says cap path)
+              (after_buffer (buffer_spent world) piece_size refused))))
+      (file_opened_succeeds
+        (buffer_spent world)
+        cap
+        path
+        content
+        metadata
+        found
+        within
+        (calm.1)
+        (calm.2.2.1)
+        (calm.2.2.2))
+      (sym
+        (Option ResourceError)
+        (first_chance ResourceError (buffer_chances world))
+        (None ResourceError)
+        (first_granted (buffer_chances world) (calm.2.1))))
+    (sym
+      (Prod (Result ResourceError Nat) World)
+      (asked World after says world (AskBuffer piece_size))
+      (after_buffer
+        (buffer_spent world)
+        piece_size
+        (first_chance ResourceError (buffer_chances world)))
+      (buffer_asked world piece_size))
+
+-- VIII. The theorems.
+-- 1. In every world with an open standard output: if the program ends with success, it has
+-- written the whole file and nothing else. Whatever it ends with, standard error is as it
+-- was, and nothing was asked that the model does not describe.
+theorem a_success_is_the_whole_file
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap ReadOnly → Nat)
+      (host : HostAnswers ReadOnly World)
+      (agrees : HostAgrees ReadOnly World number cap_number host says)
+      (cap : Cap ReadOnly)
+      (path : Bytes)
+      (more : List Bytes)
+      (environment : List (Prod Bytes Bytes))
+      (directory : Bytes)
+      (world : World)
+      (open : Equal Bool (is_open (standard_output world)) True)
+    : ProgramEnds
+        (WholeFile
+          (found_at world (cap_number cap) path ResourceOpenMode.ResourceRead)
+          (accepted (standard_output world)))
+        (standard_error world)
+        (other_visited world)
+        (run_host
+          ReadOnly
+          World
+          ExitCode
+          number
+          cap_number
+          host
+          after
+          world
+          (main
+            (MkProcessInput (Cons Bytes path more) environment directory)
+            (ProgramCaps.MkProgramCaps ReadOnly cap))) =
+  J
+    (λended _.
+      ProgramEnds
+        (WholeFile
+          (found_at world (cap_number cap) path ResourceOpenMode.ResourceRead)
+          (accepted (standard_output world)))
+        (standard_error world)
+        (other_visited world)
+        ended)
+    (copy_ends_open (cap_number cap) path world (standard_output world) Refl open)
+    (sym
+      (Prod ExitCode World)
+      (run_host
+        ReadOnly
+        World
+        ExitCode
+        number
+        cap_number
+        host
+        after
+        world
+        (main
+          (MkProcessInput (Cons Bytes path more) environment directory)
+          (ProgramCaps.MkProgramCaps ReadOnly cap)))
+      (file_told World after says (cap_number cap) path world)
+      (run_copy_file
+        World
+        (MkModelHost ReadOnly World number cap_number host after says agrees)
+        cap
+        path
+        world))
+
+theorem copy_ends_open
+      (cap : Nat) (path : Bytes) (world : World) (out : ModelOutput)
+    : Equal ModelOutput (standard_output world) out
+      → Equal Bool (is_open out) True
+      → ProgramEnds
+        (WholeFile (found_at world cap path ResourceOpenMode.ResourceRead) (accepted out))
+        (standard_error world)
+        (other_visited world)
+        (file_told World after says cap path world) =
+  match out {
+    MkModelOutput open before chances ↦
+      match open {
+        False ↦ λ_ no. absurd no;
+        True ↦ λoutput _. copy_ends cap path world before chances output
+      }
+  }
+
+-- 2. If the host refuses nothing, the program ends with success, for every content and
+-- however many octets each read and each write takes. What can be seen then is the content behind
+-- what stood on standard output before, and no handle is left.
+theorem the_file_is_written
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap ReadOnly → Nat)
+      (host : HostAnswers ReadOnly World)
+      (agrees : HostAgrees ReadOnly World number cap_number host says)
+      (cap : Cap ReadOnly)
+      (path : Bytes)
+      (more : List Bytes)
+      (environment : List (Prod Bytes Bytes))
+      (directory : Bytes)
+      (world : World)
+      (content : List UInt8)
+      (metadata : Result ResourceError FileMetadata)
+      (found : Equal
+        (Result FileError ModelFile)
+        (found_at world (cap_number cap) path ResourceOpenMode.ResourceRead)
+        (Ok FileError ModelFile (MkModelFile content (None ResourceError) metadata)))
+      (short_enough : Equal
+        Bool
+        (lt_nat (list_length UInt8 content) (two_to loop_doublings))
+        True)
+      (calm : NothingRefused world)
+    : Equal Seen
+        (seen
+          (run_host
+            ReadOnly
+            World
+            ExitCode
+            number
+            cap_number
+            host
+            after
+            world
+            (main
+              (MkProcessInput (Cons Bytes path more) environment directory)
+              (ProgramCaps.MkProgramCaps ReadOnly cap))))
+        (MkSeen
+          ExitCode.Success
+          (list_append UInt8 (accepted (standard_output world)) content)
+          (standard_error world)
+          (open_files world)
+          (open_buffers world)
+          (other_visited world)) =
+  seen_so
+    content
+    metadata
+    (accepted (standard_output world))
+    (standard_error world)
+    (open_files world)
+    (open_buffers world)
+    (other_visited world)
+    (run_host
+      ReadOnly
+      World
+      ExitCode
+      number
+      cap_number
+      host
+      after
+      world
+      (main
+        (MkProcessInput (Cons Bytes path more) environment directory)
+        (ProgramCaps.MkProgramCaps ReadOnly cap)))
+    (J
+      (λended _. AllDone (open_files world) (open_buffers world) ended)
+      (copy_succeeds
+        (cap_number cap)
+        path
+        world
+        content
+        metadata
+        found
+        (within_bound content (two_to loop_doublings) short_enough)
+        calm)
+      (sym
+        (Prod ExitCode World)
+        (run_host
+          ReadOnly
+          World
+          ExitCode
+          number
+          cap_number
+          host
+          after
+          world
+          (main
+            (MkProcessInput (Cons Bytes path more) environment directory)
+            (ProgramCaps.MkProgramCaps ReadOnly cap)))
+        (file_told World after says (cap_number cap) path world)
+        (run_copy_file
+          World
+          (MkModelHost ReadOnly World number cap_number host after says agrees)
+          cap
+          path
+          world)))
+    (J
+      (λfile _.
+        ProgramEnds
+          (WholeFile file (accepted (standard_output world)))
+          (standard_error world)
+          (other_visited world)
+          (run_host
+            ReadOnly
+            World
+            ExitCode
+            number
+            cap_number
+            host
+            after
+            world
+            (main
+              (MkProcessInput (Cons Bytes path more) environment directory)
+              (ProgramCaps.MkProgramCaps ReadOnly cap))))
+      (a_success_is_the_whole_file
+        number
+        cap_number
+        host
+        agrees
+        cap
+        path
+        more
+        environment
+        directory
+        world
+        (writes_well_open (standard_output world) (calm.2.2.2)))
+      found)
+
+theorem writes_well_open (out : ModelOutput) : WritesWell out → Equal Bool (is_open out) True =
+  match out {
+    MkModelOutput open _ _ ↦
+      match open {
+        False ↦ λno. absurd no;
+        True ↦ λ_. Proved
+      }
+  }
+
+-- What can be seen at the end: the exit code, standard output and standard error, the handles that
+-- are still open, and whether anything was asked that the model does not describe.
+data Seen = MkSeen ExitCode (List UInt8) ModelOutput (List OpenFile) (List OpenBuffer) Bool
+
+fn seen (ended : Prod ExitCode World) : Seen =
+  match ended {
+    MkProd code last ↦
+      MkSeen
+        code
+        (accepted (standard_output last))
+        (standard_error last)
+        (open_files last)
+        (open_buffers last)
+        (other_visited last)
+  }
+
+theorem seen_so
+      (content : List UInt8)
+      (metadata : Result ResourceError FileMetadata)
+      (before : List UInt8)
+      (err : ModelOutput)
+      (files : List OpenFile)
+      (buffers : List OpenBuffer)
+      (other : Bool)
+      (ended : Prod ExitCode World)
+    : AllDone files buffers ended
+      → ProgramEnds
+        (WholeFile
+          (Ok FileError ModelFile (MkModelFile content (None ResourceError) metadata))
+          before)
+        err other ended
+      → Equal Seen
+        (seen ended)
+        (MkSeen ExitCode.Success (list_append UInt8 before content) err files buffers other) =
+  match ended {
+    MkProd code last ↦
+      match code {
+        ExitCode.Failure _ ↦ λdone _. absurd (done.1);
+        ExitCode.Success ↦
+          λdone held.
+            J
+              (λnow _.
+                Equal
+                  Seen
+                  (MkSeen
+                    ExitCode.Success
+                    (accepted (standard_output last))
+                    (standard_error last)
+                    (open_files last)
+                    (open_buffers last)
+                    (other_visited last))
+                  (MkSeen ExitCode.Success now err files buffers other))
+              (J
+                (λnow _.
+                  Equal
+                    Seen
+                    (MkSeen
+                      ExitCode.Success
+                      (accepted (standard_output last))
+                      (standard_error last)
+                      (open_files last)
+                      (open_buffers last)
+                      (other_visited last))
+                    (MkSeen
+                      ExitCode.Success
+                      (accepted (standard_output last))
+                      now
+                      files
+                      buffers
+                      other))
+                (J
+                  (λnow _.
+                    Equal
+                      Seen
+                      (MkSeen
+                        ExitCode.Success
+                        (accepted (standard_output last))
+                        (standard_error last)
+                        (open_files last)
+                        (open_buffers last)
+                        (other_visited last))
+                      (MkSeen
+                        ExitCode.Success
+                        (accepted (standard_output last))
+                        (standard_error last)
+                        now
+                        buffers
+                        other))
+                  (J
+                    (λnow _.
+                      Equal
+                        Seen
+                        (MkSeen
+                          ExitCode.Success
+                          (accepted (standard_output last))
+                          (standard_error last)
+                          (open_files last)
+                          (open_buffers last)
+                          (other_visited last))
+                        (MkSeen
+                          ExitCode.Success
+                          (accepted (standard_output last))
+                          (standard_error last)
+                          (open_files last)
+                          now
+                          other))
+                    (cong
+                      Bool
+                      Seen
+                      (other_visited last)
+                      other
+                      (MkSeen
+                        ExitCode.Success
+                        (accepted (standard_output last))
+                        (standard_error last)
+                        (open_files last)
+                        (open_buffers last))
+                      (held.2.1))
+                    (done.2.2))
+                  (done.2.1))
+                (held.1))
+              (held.2.2.2)
+      }
+  }
