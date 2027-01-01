@@ -9,11 +9,21 @@ use std::sync::mpsc;
 use super::{declare_over_file_operations, elaborate};
 use crate::error::ElabError;
 use crate::ElabEnv;
+use ken_kernel::GlobalId;
 
 type Claim = Box<dyn FnOnce(&mut ElabEnv)>;
 
 thread_local! {
     static CLAIM: RefCell<Option<Claim>> = const { RefCell::new(None) };
+    static TRUSTED_BEFORE: RefCell<Vec<GlobalId>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Keep `trusted_base()` as it is before the first declaration of the model, for a
+/// claim that waits.
+pub(super) fn note_trust_before_the_model(elab: &ElabEnv) {
+    if CLAIM.with(|claim| claim.borrow().is_some()) {
+        TRUSTED_BEFORE.set(elab.env.trusted_base());
+    }
 }
 
 pub(super) fn run_in_private_scope(elab: &mut ElabEnv) {
@@ -160,20 +170,12 @@ fn the_law_of_a_bracket_needs_its_release() {
     assert!(is_mismatch(&error), "{error:?}");
 }
 
-/// MEASURED: no declaration of the model is in `trusted_base()`, and none
-/// is a postulate or a primitive. CLAIMED: the model adds no trust. THE GAP:
-/// none; what the declarations mention was there before them.
+/// MEASURED: `trusted_base()` is the same before the first declaration of the model and
+/// after the last. CLAIMED: the model adds no trust. THE GAP: none; what the
+/// declarations mention was there before them.
 #[test]
 fn the_model_adds_no_trust() {
-    let (before, after) = in_private_scope(|elab| {
-        let first = elab.globals["private_run_tree"];
-        let trusted = elab.env.trusted_base();
-        let old: Vec<_> = trusted
-            .iter()
-            .copied()
-            .filter(|id| id.0 < first.0)
-            .collect();
-        (old, trusted)
-    });
+    let (before, after) = in_private_scope(|elab| (TRUSTED_BEFORE.take(), elab.env.trusted_base()));
+    assert!(!before.is_empty(), "the trust before the model is noted");
     assert_eq!(before, after);
 }

@@ -19,6 +19,8 @@ mod tests;
 /// Declare the model after the operations and their wrappers, and answer the
 /// names that the caller hides from source.
 pub(super) fn register(elab: &mut ElabEnv) -> Result<Vec<String>, ElabError> {
+    #[cfg(test)]
+    tests::note_trust_before_the_model(elab);
     let before: std::collections::HashSet<String> = elab.globals.keys().cloned().collect();
     declare_tree_run(elab)?;
     elaborate(elab, "tree", include_str!("host_model/tree.ken"))?;
