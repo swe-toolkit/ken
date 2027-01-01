@@ -1017,7 +1017,8 @@ pub(crate) struct KeptWork {
     defined: Defined,
     /// Whether a recursive result that is read inside another match with results of its own
     /// is bound in front of that, where it can fault. Otherwise such a read stays where it
-    /// is, and [`with_definitions`] makes a call of it.
+    /// is for [`with_definitions`]: it makes a call of it, or binds it in front after all if
+    /// the fold cannot become a function that calls itself.
     binds_in_front: bool,
     /// How many times a body was reduced again because a function in front of it is used
     /// once at most.
@@ -1892,6 +1893,9 @@ struct StrictHead<'a> {
     once: bool,
     /// Whether a choice between functions is kept as data.
     choices: bool,
+    /// Whether a recursive result that is read inside another match with results of its own
+    /// is bound in front of that.
+    in_front: bool,
 }
 
 /// A kept binding: its type and value, each scoped under the ones before it.
@@ -4039,6 +4043,7 @@ fn normalize_in(
         work,
         once,
         choices,
+        in_front: work.binds_in_front,
     };
     let head = |ctx: &mut Scope, once: bool| {
         let depth = ctx.len();
@@ -4305,28 +4310,20 @@ fn normalize_arm(
 /// only by a run that reads it (`42 §3.3`), so it is bound where every run does. `marks`
 /// says for each arm which results those are.
 fn share_results(
-    env: &GlobalEnv,
-    checked: &GlobalEnv,
+    head: &StrictHead<'_>,
     ctx: &mut Scope,
-    work: &KeptWork,
     fam: GlobalId,
     methods: &mut [Term],
     marks: &[Results],
 ) {
-    let head = StrictHead {
-        env,
-        checked,
-        work,
-        once: true,
-        choices: true,
-    };
     let depth = ctx.len();
-    let constructors = checked
+    let constructors = head
+        .checked
         .inductive(fam)
         .map_or(&[][..], |family| &family.constructors);
     let arms = constructors
         .iter()
-        .zip(results_of_arms(env, fam))
+        .zip(results_of_arms(head.env, fam))
         .zip(marks);
     for (method, ((c, results), marks)) in methods.iter_mut().zip(arms) {
         let mut body = &*method;
@@ -4338,7 +4335,7 @@ fn share_results(
             body = inner;
         }
         if ctx.len() == depth + results.binders {
-            if let Some(shared) = share_in_arm(&head, ctx, body, c, &results, marks) {
+            if let Some(shared) = share_in_arm(head, ctx, body, c, &results, marks) {
                 *method = (0..results.binders).fold(shared, |body, i| {
                     let domain = ctx.lookup(i).expect("a binder of the arm");
                     Term::lam(domain.clone(), body)
@@ -4533,7 +4530,7 @@ fn bind_where_read(
     written_out: &Levels,
     known: &Known,
 ) -> Option<Term> {
-    let in_front = head.work.binds_in_front;
+    let in_front = head.in_front;
     let is_enclosed = in_front && read_beside_own_results(head.env, t, i, ctx.len(), written_out);
     let is_repeated = runtime_uses(t, i) > 1 || reads_again(head, t, i);
     if !is_enclosed && !is_repeated {
@@ -5080,7 +5077,15 @@ fn normalize_components(
                 .map(|m| arm(ctx, m))
                 .collect();
             if work.once && !memo.in_type {
-                share_results(env, checked, ctx, work, *fam, &mut methods, &results);
+                let head = StrictHead {
+                    env,
+                    checked,
+                    work,
+                    once: true,
+                    choices: true,
+                    in_front: work.binds_in_front,
+                };
+                share_results(&head, ctx, *fam, &mut methods, &results);
             }
             Term::Elim {
                 fam: *fam,

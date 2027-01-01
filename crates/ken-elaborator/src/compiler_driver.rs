@@ -3963,6 +3963,7 @@ fn normalize_native_closure(
             }
             let (done, found_folds) = crate::omega_erasure::with_definitions(
                 &mut checked,
+                (&normalization_env, &work),
                 env.prelude_env.itree_id,
                 bound,
                 !binds_in_front,

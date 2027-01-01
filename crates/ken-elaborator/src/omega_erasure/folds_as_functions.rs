@@ -15,6 +15,13 @@
 //! What the fold reads from around it is passed on as arguments. The kernel checks `f`, and
 //! that it ends. A run computes a child's result where it reads it, as `42 §3.3` asks, and
 //! not at all if it does not.
+//!
+//! Each fold is decided for itself. Some have no such form, among them one over a child in a
+//! pair: the kernel sees a function end only if it calls itself with a field of what it
+//! matched, and a half of a pair is none. Such a fold stays a fold, with the results bound in
+//! front of the match inside which it reads them, and a run that does not read one there sees
+//! its fault all the same. In the body of a function that is being made no fold may stand, so
+//! there it becomes the whole body of a function that does not call itself.
 
 use super::defined_functions::{binds_functions, define_functions, free_variables};
 use super::defined_functions::{Definition, NoDefinitions};
@@ -44,9 +51,10 @@ impl Finished {
 /// each function that it binds. `host` is the family of actions: a fold that performs stays.
 ///
 /// The second answer is whether there was such a fold. After an error `env` holds nothing
-/// that was made here.
+/// that was made here. `normalized` is what the normal form was made in and with.
 pub(crate) fn with_definitions(
     env: &mut Cow<'_, GlobalEnv>,
+    normalized: (&GlobalEnv, &KeptWork),
     host: GlobalId,
     body: Term,
     with_folds: bool,
@@ -57,7 +65,7 @@ pub(crate) fn with_definitions(
     }
     let env = env.to_mut();
     let before = ken_kernel::env_mark(env);
-    let finished = defined(env, host, body, has_folds).or_else(|error| {
+    let finished = defined(env, normalized, host, body, has_folds).or_else(|error| {
         ken_kernel::rollback_to_mark(env, before)?;
         Err(error)
     });
@@ -66,13 +74,14 @@ pub(crate) fn with_definitions(
 
 fn defined(
     env: &mut GlobalEnv,
+    normalized: (&GlobalEnv, &KeptWork),
     host: GlobalId,
     body: Term,
     has_folds: bool,
 ) -> Result<Finished, NoDefinitions> {
-    let (body, mut groups) = match has_folds {
-        true => define_folds(env, host, &body)?,
-        false => (body, Vec::new()),
+    let (body, mut groups, mut around_folds) = match has_folds {
+        true => define_folds(env, normalized, host, &body)?,
+        false => (body, Vec::new(), Vec::new()),
     };
     let mut functions = Vec::new();
     let mut without_functions = |body: &Term| {
@@ -81,9 +90,10 @@ fn defined(
         Ok::<_, NoDefinitions>(body)
     };
     let body = without_functions(&body)?;
-    for function in groups.iter_mut().flatten() {
+    for function in groups.iter_mut().flatten().chain(&mut around_folds) {
         function.body = without_functions(&function.body)?;
     }
+    functions.extend(around_folds);
     Ok(Finished {
         body,
         functions,
@@ -202,24 +212,46 @@ fn parts_read_enclosed(env: &GlobalEnv, t: &Term, depth: usize, results: &Levels
     }
 }
 
-/// `body` with a call of a function that calls itself for each fold that
-/// [`has_enclosed_results`] finds. The kernel checks every function when `env` takes it.
+/// `body` with a call of a function for each fold that [`has_enclosed_results`] finds and
+/// that can become one. Then the groups of functions that call themselves, and the functions
+/// that do not. The kernel checks each when `env` takes it.
 fn define_folds(
     env: &mut GlobalEnv,
+    (normal_env, work): (&GlobalEnv, &KeptWork),
     host: GlobalId,
     body: &Term,
-) -> Result<(Term, Vec<Vec<Definition>>), NoDefinitions> {
+) -> Result<(Term, Vec<Vec<Definition>>, Vec<Definition>), NoDefinitions> {
     let mut folds = Folds {
-        env,
         host,
+        head: StrictHead {
+            env: normal_env,
+            checked: env,
+            work,
+            once: true,
+            choices: true,
+            in_front: true,
+        },
         open: Vec::new(),
         started: 0,
         is_inside: false,
         around: Around::default(),
         made: Vec::new(),
     };
-    let body = folds.walk(&mut Vec::new(), body)?;
-    Ok((body, folds.made))
+    let body = folds.walk(&mut Scope::of(&Context::new()), body)?;
+    let made = folds.made;
+    if made.is_empty() {
+        return Err(NoDefinitions::FoldStays);
+    }
+    let mut names = BTreeMap::new();
+    let (mut groups, mut around_folds) = (Vec::new(), Vec::new());
+    for (functions, recur) in made {
+        let defined = define_group(env, functions, &mut names)?;
+        match recur {
+            true => groups.push(defined),
+            false => around_folds.extend(defined),
+        }
+    }
+    Ok((renamed(&body, &names), groups, around_folds))
 }
 
 /// A function that is not yet defined. Its number stands for it.
@@ -240,39 +272,76 @@ struct Around {
 }
 
 struct Folds<'a> {
-    env: &'a mut GlobalEnv,
     host: GlobalId,
+    /// What binds the results of a fold that stays in front.
+    head: StrictHead<'a>,
     /// The functions of the group that is being made.
     open: Vec<Open>,
-    /// How many functions of the group are begun.
+    /// How many functions are begun, in all groups.
     started: u32,
     /// Whether the walk is in the body of a function of the group.
     is_inside: bool,
     /// What the folds around the walk have, in the body that it is in.
     around: Around,
-    /// The finished groups. In each the function of the outermost fold stands last.
-    made: Vec<Vec<Definition>>,
+    /// What is finished, each after what it calls, and whether it calls itself. In a group
+    /// the function of the outermost fold stands last.
+    made: Vec<(Vec<Open>, bool)>,
 }
 
-/// What stands for function number `at` of a group until the kernel gives it a name.
+/// What stands for function number `at` until the kernel gives it a name.
 fn placeholder(at: u32) -> GlobalId {
     GlobalId(u32::MAX - at)
 }
 
 impl Folds<'_> {
-    fn walk(&mut self, scope: &mut Vec<Term>, t: &Term) -> Result<Term, NoDefinitions> {
-        if needs_function(self.env, self.host, t, scope.len()) || self.is_inner(t) {
-            return self.define(scope, t);
+    /// `t` with a call for each fold in it that becomes a function.
+    fn walk(&mut self, scope: &mut Scope, t: &Term) -> Result<Term, NoDefinitions> {
+        let needs = needs_function(self.head.checked, self.host, t, scope.len());
+        if !needs && !self.is_inner(t) {
+            return self.parts(scope, t);
         }
+        let before = (self.open.len(), self.started, self.made.len());
+        match self.define(scope, t) {
+            Err(NoDefinitions::FoldStays) => {}
+            made => return made,
+        }
+        self.open.truncate(before.0);
+        self.started = before.1;
+        self.made.truncate(before.2);
+        if self.is_inside {
+            return self.define_around(scope, t);
+        }
+        // A call of a function from around the fold passes here for one that can fault. So
+        // at worst a result is bound that did not have to be.
+        let bound = bound_in_front(&self.head, scope, t, None);
+        self.parts(scope, &bound)
+    }
+
+    /// [`Self::walk`] for the parts of `t`, which itself stays.
+    fn parts(&mut self, scope: &mut Scope, t: &Term) -> Result<Term, NoDefinitions> {
         Ok(match t {
             Term::Lam(domain, body) => {
-                Term::lam((**domain).clone(), self.under(scope, domain, body)?)
+                scope.push((**domain).clone());
+                let body = self.walk(scope, body);
+                scope.pop();
+                Term::lam((**domain).clone(), body?)
             }
-            Term::Let { ty, val, body } => Term::Let {
-                ty: ty.clone(),
-                val: Box::new(self.walk(scope, val)?),
-                body: Box::new(self.under(scope, ty, body)?),
-            },
+            Term::Let { ty, val, body } => {
+                let walked = self.walk(scope, val)?;
+                // The kernel does not know a function that is not yet defined, and in the
+                // body of one nothing is bound.
+                match self.is_inside {
+                    true => scope.push((**ty).clone()),
+                    false => scope.bind(self.head.checked, ty, val),
+                }
+                let body = self.walk(scope, body);
+                scope.pop();
+                Term::Let {
+                    ty: ty.clone(),
+                    val: Box::new(walked),
+                    body: Box::new(body?),
+                }
+            }
             Term::Pi(..) | Term::Sigma(..) => t.clone(),
             Term::Elim {
                 fam,
@@ -309,14 +378,14 @@ impl Folds<'_> {
         })
     }
 
-    /// The arms of a match on `fam`, each walked with its recursive results marked.
+    /// The arms of a match, each walked with its recursive results marked.
     fn arms(
         &mut self,
-        scope: &mut Vec<Term>,
+        scope: &mut Scope,
         fam: GlobalId,
         methods: &[Term],
     ) -> Result<Vec<Term>, NoDefinitions> {
-        let arms = results_of_arms(self.env, fam);
+        let arms = results_of_arms(self.head.checked, fam);
         if arms.len() != methods.len() {
             return Err(NoDefinitions::FoldStays);
         }
@@ -340,18 +409,6 @@ impl Folds<'_> {
         Ok(walked)
     }
 
-    fn under(
-        &mut self,
-        scope: &mut Vec<Term>,
-        domain: &Term,
-        body: &Term,
-    ) -> Result<Term, NoDefinitions> {
-        scope.push(domain.clone());
-        let body = self.walk(scope, body);
-        scope.pop();
-        body
-    }
-
     /// Whether `t` is a fold in the body of a function of the group. Native code can go on
     /// after a call of such a function in one fold at most, and not in one over what the
     /// call answers. So each of them is a function too, and none is left in the bodies.
@@ -366,26 +423,25 @@ impl Folds<'_> {
             return false;
         };
         self.is_inside
-            && can_be_function(self.env, self.host, *fam, motive)
-            && uses_induction(self.env, *fam, methods)
+            && can_be_function(self.head.checked, self.host, *fam, motive)
+            && uses_induction(self.head.checked, *fam, methods)
     }
 
-    /// Makes a function of the fold `t` of `scope` and answers its call.
-    fn define(&mut self, scope: &mut Vec<Term>, t: &Term) -> Result<Term, NoDefinitions> {
+    /// The levels of what the fold `t` reads, without what it is a fold of, and of what the
+    /// types of that read. [`NoDefinitions::FoldStays`] if it reads a recursive result: as an
+    /// argument that is computed at the call, whether the function reads it or not.
+    fn captures(&self, scope: &Scope, t: &Term) -> Result<Vec<usize>, NoDefinitions> {
         let Term::Elim {
-            fam,
-            scrut,
             params,
             motive,
             methods,
+            indices,
             ..
         } = t
         else {
             unreachable!("only a fold becomes a function");
         };
         let depth = scope.len();
-        let scrut = self.walk(scope, scrut)?;
-        // What the function reads, and what the types of that read, by level.
         let mut read = BTreeSet::new();
         let mut open = Vec::new();
         let add = |t: &Term, depth: usize, open: &mut Vec<usize>| {
@@ -393,32 +449,47 @@ impl Folds<'_> {
             free_variables(t, 0, &mut found);
             open.extend(found.into_iter().map(|i| depth - 1 - i));
         };
-        for part in params.iter().chain(methods).chain([&**motive]) {
+        let parts = params
+            .iter()
+            .chain(methods)
+            .chain([&**motive])
+            .chain(indices);
+        for part in parts {
             add(part, depth, &mut open);
         }
         while let Some(level) = open.pop() {
             if read.insert(level) {
-                add(&scope[level], level, &mut open);
+                add(type_at(scope, level), level, &mut open);
             }
         }
-        // As an argument a recursive result is computed at the call, whether the function
-        // reads it or not.
-        if self.around.has_unknown || !read.is_disjoint(&self.around.results) {
-            return Err(NoDefinitions::FoldStays);
+        match self.around.has_unknown || !read.is_disjoint(&self.around.results) {
+            true => Err(NoDefinitions::FoldStays),
+            false => Ok(read.into_iter().collect()),
         }
+    }
+
+    /// Makes a function that calls itself of the fold `t` of `scope` and answers its call.
+    fn define(&mut self, scope: &mut Scope, t: &Term) -> Result<Term, NoDefinitions> {
+        let Term::Elim { fam, scrut, .. } = t else {
+            unreachable!("only a fold becomes a function");
+        };
+        let depth = scope.len();
+        let scrut = self.walk(scope, scrut)?;
+        let read = self.captures(scope, t)?;
         let itself = placeholder(self.started);
         self.started += 1;
         let mut making = Making {
-            env: self.env,
+            env: self.head.checked,
             itself,
             fold: *fam,
             captures: read.len(),
             scope: Vec::new(),
             places: Vec::new(),
         };
-        for (level, ty) in scope.iter().enumerate() {
+        for level in 0..depth {
             if read.contains(&level) {
-                let ty = making.convert(ty).ok_or(NoDefinitions::FoldStays)?;
+                let ty = making.convert(type_at(scope, level));
+                let ty = ty.ok_or(NoDefinitions::FoldStays)?;
                 making.bind(ty, Place::Is(making.scope.len()));
             } else {
                 making.places.push(Place::Lost);
@@ -426,61 +497,254 @@ impl Folds<'_> {
         }
         let (ty, value) = making.function(t).ok_or(NoDefinitions::FoldStays)?;
         let domains = making.scope;
-        let ty = domains
-            .iter()
-            .rev()
-            .fold(ty, |ty, domain| Term::pi(domain.clone(), ty));
+        let ty = under_arrows(&domains, ty);
         let value = under_lambdas(domains, value);
         let was_inside = std::mem::replace(&mut self.is_inside, true);
-        let around = std::mem::take(&mut self.around);
-        let body = self.walk(&mut Vec::new(), &value);
-        self.around = around;
+        let body = self.apart(|folds, scope| folds.walk(scope, &value));
         self.is_inside = was_inside;
         self.open.push(Open {
             itself,
             ty,
             body: body?,
         });
-        let head = match was_inside {
-            true => itself,
-            false => self.close()?,
-        };
-        let given = read.into_iter().map(|level| Term::var(depth - 1 - level));
-        let call = given.fold(Term::const_(head, Vec::new()), Term::app);
-        Ok(Term::app(call, scrut))
+        if !was_inside {
+            self.made.push((std::mem::take(&mut self.open), true));
+        }
+        Ok(called(itself, &read, depth, scrut))
     }
 
-    /// Defines the functions of the group and answers the name of the first one begun.
-    fn close(&mut self) -> Result<GlobalId, NoDefinitions> {
+    /// Makes a function that does not call itself around the fold `t` of `scope`, which
+    /// stands in the body of one that is being made, and answers its call. So that body holds
+    /// no fold ([`Self::is_inner`]), and the kernel has no call to follow.
+    ///
+    /// The fold around `t` stays if an arm of `t` calls a function that is being made: that
+    /// one then recurs through this function, which the kernel would have to follow after
+    /// all, and native code would go on in `t` after the call. It stays too if `t` has
+    /// indices, which its function would have to take.
+    fn define_around(&mut self, scope: &mut Scope, t: &Term) -> Result<Term, NoDefinitions> {
+        let Term::Elim {
+            fam,
+            level_args,
+            params,
+            motive,
+            methods,
+            indices,
+            scrut,
+        } = t
+        else {
+            unreachable!("only a fold becomes a function");
+        };
+        let parts = params.iter().chain(methods).chain([&**motive]);
+        if !indices.is_empty() || parts.into_iter().any(|part| self.calls_open(part)) {
+            return Err(NoDefinitions::FoldStays);
+        }
+        let depth = scope.len();
+        let scrut = self.walk(scope, scrut)?;
+        let read = self.captures(scope, t)?;
+        let mut domains: Vec<_> = read
+            .iter()
+            .map(|level| in_scope_of(&read, *level, type_at(scope, *level)))
+            .collect();
+        let taken = params
+            .iter()
+            .cloned()
+            .fold(Term::indformer(*fam, level_args.clone()), Term::app);
+        // The argument takes the level after all that the fold can read.
+        let all: Vec<_> = read.iter().copied().chain([depth]).collect();
+        let under = |t: &Term| in_scope_of(&all, depth + 1, &weaken(t, 1));
+        let answer = applied(&weaken(motive, 1), Term::var(0));
+        let answer = in_scope_of(&all, depth + 1, &answer);
+        let value = Term::Elim {
+            fam: *fam,
+            level_args: level_args.clone(),
+            params: params.iter().map(under).collect(),
+            motive: Box::new(under(motive)),
+            methods: methods.iter().map(under).collect(),
+            indices: Vec::new(),
+            scrut: Box::new(Term::var(0)),
+        };
+        domains.push(in_scope_of(&read, depth, &taken));
+        let ty = under_arrows(&domains, answer);
+        // A body of its own: the fold stays in it, and another fold in that can become a
+        // group of functions.
         let open = std::mem::take(&mut self.open);
-        self.started = 0;
-        let specs = open.iter().map(|function| {
-            (
-                "a fold of the native build".to_string(),
-                Vec::new(),
-                function.ty.clone(),
-            )
+        let was_inside = std::mem::replace(&mut self.is_inside, false);
+        let inner = domains.clone();
+        let body = self.apart(|folds, scope| {
+            inner.into_iter().for_each(|domain| scope.push(domain));
+            let bound = bound_in_front(&folds.head, scope, &value, None);
+            folds.parts(scope, &bound)
         });
-        let staged = ken_kernel::stage_placeholders(self.env, specs.collect())?;
-        let names: BTreeMap<_, _> = open
+        self.is_inside = was_inside;
+        self.open = open;
+        let itself = placeholder(self.started);
+        self.started += 1;
+        let function = Open {
+            itself,
+            ty,
+            body: under_lambdas(domains, body?),
+        };
+        self.made.push((vec![function], false));
+        Ok(called(itself, &read, depth, scrut))
+    }
+
+    /// What `walk` answers for a body of its own, with nothing around it.
+    fn apart<T>(&mut self, walk: impl FnOnce(&mut Self, &mut Scope) -> T) -> T {
+        let around = std::mem::take(&mut self.around);
+        let answer = walk(self, &mut Scope::of(&Context::new()));
+        self.around = around;
+        answer
+    }
+
+    /// Whether `t`, a part of a body being walked, calls a function that is being made. No
+    /// call of a finished one stands in it yet.
+    fn calls_open(&self, t: &Term) -> bool {
+        matches!(t, Term::Const { id, .. } if (0..self.started).any(|at| placeholder(at) == *id))
+            || t.children().into_iter().any(|x| self.calls_open(x))
+    }
+}
+
+/// The type of the variable of this level, in the scope of those before it.
+fn type_at(scope: &Scope, level: usize) -> &Term {
+    let variable = scope.len() - 1 - level;
+    scope.lookup(variable).expect("a variable in scope")
+}
+
+/// `t`, which stands under `depth` binders and reads only those at the `levels`, in a scope
+/// that has only these.
+fn in_scope_of(levels: &[usize], depth: usize, t: &Term) -> Term {
+    let count = levels.iter().filter(|level| **level < depth).count();
+    let to: Vec<_> = (0..depth)
+        .map(|level| levels.iter().position(|read| *read == level))
+        // Any variable will do for one that is not read.
+        .map(|at| Term::var(at.map_or(0, |at| count - 1 - at)))
+        .collect();
+    subst_outer(t, depth, &to, 0)
+}
+
+/// The call of the function `itself`, which takes what its fold `read` and `scrut`.
+fn called(itself: GlobalId, read: &[usize], depth: usize, scrut: Term) -> Term {
+    let given = read.iter().map(|level| Term::var(depth - 1 - level));
+    let call = given.fold(Term::const_(itself, Vec::new()), Term::app);
+    Term::app(call, scrut)
+}
+
+fn under_arrows(domains: &[Term], ty: Term) -> Term {
+    let domains = domains.iter().rev();
+    domains.fold(ty, |ty, domain| Term::pi(domain.clone(), ty))
+}
+
+/// The fold `t`, a normal form, with each result that it reads inside another match with
+/// results of its own bound in front of that match. So native code can carry it as a fold.
+/// With `evidence` the same for the matches in `t` on that, which has results of a fold
+/// around `t`.
+fn bound_in_front(
+    head: &StrictHead<'_>,
+    ctx: &mut Scope,
+    t: &Term,
+    evidence: Option<&Levels>,
+) -> Term {
+    let depth = ctx.len();
+    match t {
+        Term::Lam(domain, body) => {
+            ctx.push((**domain).clone());
+            let body = bound_in_front(head, ctx, body, evidence);
+            ctx.truncate(depth);
+            Term::lam((**domain).clone(), body)
+        }
+        Term::Let { ty, val, body } => {
+            let bound = bound_in_front(head, ctx, val, evidence);
+            ctx.bind(head.checked, ty, val);
+            let body = bound_in_front(head, ctx, body, evidence);
+            ctx.truncate(depth);
+            Term::Let {
+                ty: ty.clone(),
+                val: Box::new(bound),
+                body: Box::new(body),
+            }
+        }
+        Term::Pi(..) | Term::Sigma(..) => t.clone(),
+        Term::Ascript(x, ty) => {
+            let x = bound_in_front(head, ctx, x, evidence);
+            Term::Ascript(Box::new(x), ty.clone())
+        }
+        Term::Elim {
+            fam,
+            level_args,
+            params,
+            motive,
+            methods,
+            indices,
+            scrut,
+        } => {
+            let none = Levels::new();
+            let around = evidence.unwrap_or(&none);
+            let has_results = evidence.is_none_or(|levels| is_among(scrut, depth, levels));
+            let faults = &head.work.faults;
+            let marks = faults.arm_results_at(head.env, depth, *fam, motive, methods, scrut);
+            let arms = results_of_arms(head.env, *fam);
+            let mut bound: Vec<_> = methods
+                .iter()
+                .enumerate()
+                .map(|(at, method)| {
+                    let mut levels = around.clone();
+                    if let Some(arm) = arms.get(at).filter(|_| has_results) {
+                        levels.extend(arm.results.iter().map(|(result, _)| depth + result));
+                    }
+                    let _marked = marks.get(at).map(|marks| faults.mark(depth, marks));
+                    bound_in_front(head, ctx, method, Some(&levels))
+                })
+                .collect();
+            if has_results {
+                share_results(head, ctx, *fam, &mut bound, &marks);
+            }
+            Term::Elim {
+                fam: *fam,
+                level_args: level_args.clone(),
+                params: params.clone(),
+                motive: motive.clone(),
+                methods: bound,
+                indices: indices.clone(),
+                scrut: Box::new(bound_in_front(head, ctx, scrut, Some(around))),
+            }
+        }
+        // No other form binds a variable.
+        t => map_children(t, &mut |x| bound_in_front(head, ctx, x, evidence)),
+    }
+}
+
+/// Defines the functions of a group and adds their names to `names`.
+fn define_group(
+    env: &mut GlobalEnv,
+    group: Vec<Open>,
+    names: &mut BTreeMap<GlobalId, GlobalId>,
+) -> Result<Vec<Definition>, NoDefinitions> {
+    let specs = group.iter().map(|function| {
+        (
+            "a fold of the native build".to_string(),
+            Vec::new(),
+            function.ty.clone(),
+        )
+    });
+    let staged = ken_kernel::stage_placeholders(env, specs.collect())?;
+    names.extend(
+        group
             .iter()
             .map(|f| f.itself)
-            .zip(staged.ids().iter().copied())
-            .collect();
-        let bodies: Vec<_> = open.iter().map(|f| renamed(&f.body, &names)).collect();
-        let hinted: Result<Vec<_>, _> = bodies
-            .iter()
-            .map(|body| reascribe_motives(self.env, &mut Context::new(), body))
-            .collect();
-        ken_kernel::admit_pending(self.env, staged, hinted?).map_err(|(error, _)| error)?;
-        let group = open.into_iter().zip(bodies).map(|(f, body)| Definition {
-            id: names[&f.itself],
-            ty: f.ty,
-            body,
-        });
-        self.made.push(group.collect());
-        Ok(names[&placeholder(0)])
-    }
+            .zip(staged.ids().iter().copied()),
+    );
+    let bodies: Vec<_> = group.iter().map(|f| renamed(&f.body, names)).collect();
+    let hinted: Result<Vec<_>, _> = bodies
+        .iter()
+        .map(|body| reascribe_motives(env, &mut Context::new(), body))
+        .collect();
+    ken_kernel::admit_pending(env, staged, hinted?).map_err(|(error, _)| error)?;
+    let defined = group.into_iter().zip(bodies).map(|(f, body)| Definition {
+        id: names[&f.itself],
+        ty: f.ty,
+        body,
+    });
+    Ok(defined.collect())
 }
 
 /// `t` with the constants of `names` under their new ones.
@@ -779,16 +1043,16 @@ const tree : T = Node (Cons T (Leaf 5) (Cons T (Leaf 1) (Nil T)))
   (Cons T (Node (Cons T (Leaf 7) (Nil T)) (Nil T)) (Cons T (Leaf 2) (Nil T)))
 ";
 
-    /// `TREES` and `source`, and the normal form of its function `name`.
-    fn normal_form(source: &str, name: &str) -> (ElabEnv, Term) {
-        let mut elaborated = ElabEnv::new().expect("checked prelude");
-        elaborated
-            .elaborate_file(&format!("{TREES}{source}"))
-            .unwrap_or_else(|error| panic!("{error:?}: {source}"));
+    /// What `run` answers for the normalizer's environment, and its work for the function
+    /// `name`.
+    fn with_work<T>(
+        elaborated: &ElabEnv,
+        name: &str,
+        run: impl FnOnce(&GlobalEnv, &KeptWork) -> T,
+    ) -> T {
         let env = &elaborated.env;
         let id = elaborated.globals[name];
         let (_, body) = env.transparent_body(id).expect("a body");
-        let folds = BTreeSet::new();
         // As in a native build, no function that calls itself is unfolded.
         let recursive: Vec<_> = recursive_transparent_ids(env).into_iter().collect();
         let barrier = env.with_recursion_barriers(&recursive).expect("barriers");
@@ -796,24 +1060,44 @@ const tree : T = Node (Cons T (Leaf 5) (Cons T (Leaf 1) (Nil T)))
             env,
             &barrier,
             &[(id, &body)],
-            &folds,
+            &BTreeSet::new(),
             elaborated.prelude_env.itree_id,
             KeptFunctions::default(),
             ChoiceFamilies::of(&elaborated.prelude_env),
         );
         work.enter_definition(id);
-        let mut memo = ClassifyMemo::new();
-        let body = &body;
-        let mut ctx = Context::new();
-        let normal =
-            normalize_runtime_body(&barrier, env, &mut ctx, body, &folds, &work, &mut memo);
+        run(&barrier, &work)
+    }
+
+    /// `TREES` and `source`, and the normal form of its function `name`.
+    fn normal_form(source: &str, name: &str) -> (ElabEnv, Term) {
+        let mut elaborated = ElabEnv::new().expect("checked prelude");
+        elaborated
+            .elaborate_file(&format!("{TREES}{source}"))
+            .unwrap_or_else(|error| panic!("{error:?}: {source}"));
+        let env = &elaborated.env;
+        let (_, body) = env
+            .transparent_body(elaborated.globals[name])
+            .expect("a body");
+        let normal = with_work(&elaborated, name, |barrier, work| {
+            let (mut ctx, mut memo) = (Context::new(), ClassifyMemo::new());
+            let folds = BTreeSet::new();
+            normalize_runtime_body(barrier, env, &mut ctx, &body, &folds, work, &mut memo)
+        });
         (elaborated, normal)
     }
 
-    fn finished(elaborated: &ElabEnv, body: Term) -> (GlobalEnv, Result<Finished, NoDefinitions>) {
+    /// [`with_definitions`] for `body`, which came from the function `name`.
+    fn finished(
+        elaborated: &ElabEnv,
+        name: &str,
+        body: Term,
+    ) -> (GlobalEnv, Result<Finished, NoDefinitions>) {
         let mut env = Cow::Owned(elaborated.env.clone());
         let host = elaborated.prelude_env.itree_id;
-        let (finished, has_folds) = with_definitions(&mut env, host, body, true);
+        let (finished, has_folds) = with_work(elaborated, name, |barrier, work| {
+            with_definitions(&mut env, (barrier, work), host, body, true)
+        });
         assert!(has_folds);
         (env.into_owned(), finished)
     }
@@ -839,7 +1123,7 @@ const tree : T = Node (Cons T (Leaf 5) (Cons T (Leaf 1) (Nil T)))
             ),
         ] {
             let (elaborated, normal) = normal_form(&sum(&arm), "sum");
-            let (env, finished) = finished(&elaborated, normal.clone());
+            let (env, finished) = finished(&elaborated, "sum", normal.clone());
             let finished = finished.expect("functions");
             let tree = elaborated.env.transparent_body(elaborated.globals["tree"]);
             let (_, tree) = tree.expect("a tree");
@@ -903,13 +1187,17 @@ fn sum (g : Int → Int) (t : T) : Int = match t { Leaf k ↦ g k; Node c d ↦ 
             under_lambdas(vec![family("T"), family("N")], fold)
         };
         let before = elaborated.env.declarations().len();
-        let (env, refused) = finished(&elaborated, answer(Term::var(1)));
+        let (env, refused) = finished(&elaborated, "sum", answer(Term::var(1)));
         let refused = refused.err().expect("no function");
         assert!(matches!(refused, NoDefinitions::FoldStays), "{refused:?}");
         assert_eq!(env.declarations().len(), before);
 
         // With a function that is no such result it becomes one.
-        let (_, made) = finished(&elaborated, answer(Term::lam(int.clone(), Term::var(0))));
+        let (_, made) = finished(
+            &elaborated,
+            "sum",
+            answer(Term::lam(int.clone(), Term::var(0))),
+        );
         assert_eq!(made.expect("a function").groups.len(), 1);
     }
 }
