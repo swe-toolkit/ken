@@ -18,6 +18,10 @@ A program holding several sockets can register each under a tag and wait for
 ready members until a monotonic deadline. The result distinguishes readiness,
 member release and deadline expiry from an I/O error.
 
+The wait also ends when the program is stopped and goes on, as after Ctrl-Z
+and `fg`. Nothing has become ready by that. A program that takes this end for a
+failure stops working at the first Ctrl-Z, so `await_readiness` waits on.
+
 ## Definition
 
 ```ken
@@ -59,14 +63,91 @@ export ReadinessInterest,
   signal_claim_take
 ```
 
+`await_readiness` waits as `readiness_wait` does, and it waits again when the
+wait was interrupted. The deadline is a point in time and stays the same, so the
+time that a program is stopped counts.
+
+```ken
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.IO (Again, Done, Turn, loop_doublings, repeat_turns)
+
+pub proc await_readiness
+      (a : Auth) (set : Resource ResourceKind.ReadinessSet) (deadline : Deadline)
+    : HostIO a (Result ResourceError ReadinessOutcome)
+    visits [FS] =
+  host_bind
+    a
+    (Turn Unit (Result ResourceError ReadinessOutcome))
+    (Result ResourceError ReadinessOutcome)
+    (repeat_turns
+      a
+      Unit
+      (Result ResourceError ReadinessOutcome)
+      (wait_once a set deadline)
+      loop_doublings
+      MkUnit)
+    (λturn.
+      host_pure
+        a
+        (Result ResourceError ReadinessOutcome)
+        (match turn {
+          Done answer ↦ answer;
+          Again _ ↦
+            Err
+              ResourceError
+              ReadinessOutcome
+              (ResourceError.ResourceHostIO IOError.Interrupted)
+        }))
+
+proc wait_once
+      (a : Auth) (set : Resource ResourceKind.ReadinessSet) (deadline : Deadline) (start : Unit)
+    : HostIO a (Turn Unit (Result ResourceError ReadinessOutcome))
+    visits [FS] =
+  host_bind
+    a
+    (Result ResourceError ReadinessOutcome)
+    (Turn Unit (Result ResourceError ReadinessOutcome))
+    (readiness_wait a set deadline)
+    (λanswer.
+      host_pure a (Turn Unit (Result ResourceError ReadinessOutcome)) (after_wait answer))
+
+fn after_wait
+      (answer : Result ResourceError ReadinessOutcome)
+    : Turn Unit (Result ResourceError ReadinessOutcome) =
+  turn_after (interrupted answer) answer
+
+fn turn_after
+      (again : Bool) (answer : Result ResourceError ReadinessOutcome)
+    : Turn Unit (Result ResourceError ReadinessOutcome) =
+  match again {
+    True ↦ Again Unit (Result ResourceError ReadinessOutcome) MkUnit;
+    False ↦ Done Unit (Result ResourceError ReadinessOutcome) answer
+  }
+
+fn interrupted (answer : Result ResourceError ReadinessOutcome) : Bool =
+  match answer {
+    Err (ResourceError.ResourceHostIO IOError.Interrupted) ↦ True;
+    Err _ ↦ False;
+    Ok _ ↦ False
+  }
+```
+
 ## Using it
 
 Inside `with_readiness_set`, register a held resource with
 `readiness_register`, passing its resource kind, a fitting interest,
 a fitting mode and a unique `UInt16` tag. Pass a `Deadline` from the
-process's monotonic clock to `readiness_wait`. Match `ReadinessExpired` or
+process's monotonic clock to `await_readiness`. Match `ReadinessExpired` or
 inspect the head and tail of `ReadinessReady` in ascending tag order. Use
 `readiness_deregister` to remove a tag without releasing its member.
+
+Linux interrupts a wait when the program is stopped and goes on. The host does
+not wait again by itself: `readiness_wait` then answers
+`Err (ResourceError.ResourceHostIO IOError.Interrupted)`. Call it only if the
+program has something to do at an interruption. Such a program goes round its
+loop once more and hands on the same `Deadline`. A loop that counts its rounds
+pays one for each stop; `await_readiness` costs it none.
 
 Use `EdgeTriggered` on a socket or event counter to report arrivals. Drain
 with the corresponding nonblocking operation after each report. `OneShot`
@@ -98,8 +179,46 @@ cancellation, register the claim and wait on the set instead of sleeping.
 
 ## Laws & proofs
 
-No new lemmas. The head-and-tail type rules out an empty ready outcome; the
-host's readiness and clock observations are not Ken theorems.
+Two laws say when `await_readiness` waits again: always after an interruption,
+and after no other answer, which it hands on as it is.
+
+```ken
+proof interruption_waits_again for after_wait
+    : Equal
+        (Turn Unit (Result ResourceError ReadinessOutcome))
+        (after_wait
+          (Err
+            ResourceError
+            ReadinessOutcome
+            (ResourceError.ResourceHostIO IOError.Interrupted)))
+        (Again Unit (Result ResourceError ReadinessOutcome) MkUnit) =
+  Proved
+
+proof other_answers_are_kept for after_wait
+      (answer : Result ResourceError ReadinessOutcome)
+    : Equal Bool (interrupted answer) False
+      → Equal
+        (Turn Unit (Result ResourceError ReadinessOutcome))
+        (after_wait answer)
+        (Done Unit (Result ResourceError ReadinessOutcome) answer) =
+  kept_for answer (interrupted answer)
+
+theorem kept_for
+      (answer : Result ResourceError ReadinessOutcome) (again : Bool)
+    : Equal Bool again False
+      → Equal
+        (Turn Unit (Result ResourceError ReadinessOutcome))
+        (turn_after again answer)
+        (Done Unit (Result ResourceError ReadinessOutcome) answer) =
+  match again {
+    True ↦ λnot_false. not_false;
+    False ↦ λ_. Refl
+  }
+```
+
+The head-and-tail type rules out an empty ready outcome. The host's readiness
+and clock observations are not Ken theorems, so no law says that the host
+answers an interruption only after a stop.
 
 ## Design notes
 
@@ -143,7 +262,7 @@ exit status.
 
 ## Trust & derivation
 
-The package exports checked prelude identities and adds no axioms or kernel
-primitives. The operations visit the existing `FS` row. The interpreter
-observes the Linux readiness set through the host executor; native builds
-refuse these operations by typed cause.
+The package exports checked prelude identities, and `await_readiness` is defined
+from them. It adds no axioms or kernel primitives. The operations visit the
+existing `FS` row. The interpreter and native programs both observe the Linux
+readiness set through the host executor.
