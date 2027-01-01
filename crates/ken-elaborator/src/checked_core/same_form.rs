@@ -47,6 +47,9 @@ struct Comparison<'a> {
 
 pub(super) const MOST_NAMES: usize = 64;
 
+/// A type may double each time a name in it is replaced. Past this size no name is replaced.
+const MOST_BYTES: usize = 1 << 16;
+
 /// Whether the type `answer`, under `binders` binders, has the same form whatever values
 /// those have. `outer` has the types of the binders around them, the innermost first.
 pub(super) fn has_one_form(
@@ -153,7 +156,7 @@ pub(super) fn type_choice(
 }
 
 /// `ty` with the definition of the name at its head in place of that, applied to the
-/// arguments there, if `names_left` allows one more.
+/// arguments there, if `names_left` allows one more and it stays small.
 pub(super) fn without_a_name(
     semantic: &CheckedCoreSemanticInputs,
     ty: &[u8],
@@ -179,6 +182,9 @@ pub(super) fn without_a_name(
         skip_term(&mut cursor)?;
         let body = capture_canonical_term(&mut cursor)?;
         ty = rewrite_canonical_term(&body, CanonicalTypeEdit::Substitute(argument))?;
+        if ty.len() > MOST_BYTES {
+            return Ok(None);
+        }
     }
     Ok(Some(ty))
 }
@@ -492,6 +498,8 @@ fn small (n : Nat) : Bool = match n { Zero ↦ True; Suc m ↦ small m }
 fn Ans (n : Nat) : Type = match n { Zero ↦ Int; Suc _ ↦ Bool }
 fn Same (n : Nat) : Type = match n { Zero ↦ Int; Suc _ ↦ Int }
 fn Down (n : Nat) : Type = match n { Zero ↦ Int; Suc m ↦ Down m }
+fn plus (a : Nat) (b : Nat) : Nat = match a { Zero ↦ b; Suc c ↦ Suc (plus c b) }
+fn Grow (n : Nat) (k : Nat) : Type = match n { Zero ↦ Fin k; Suc m ↦ Grow m (plus k k) }
 data Hold (n : Nat) : Type where { MkHold : Ans n → Hold n }
 data Bound (n : Nat) : Type where { MkBound : Int → Holds (small n) → Bound n }
 data Of (f : Type → Type) : Type where { MkOf : f Int → Of f }
@@ -585,6 +593,8 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
             // Each name leads to the next one, and no end is in sight.
             ("(n : Nat)", "Down n"),
             ("(n : Nat)", "List (Down n)"),
+            // The same, and the type doubles with each name.
+            ("(n : Nat) (k : Nat)", "Grow n k"),
             // A proof in one branch, a number in the other.
             (
                 "(n : Nat)",

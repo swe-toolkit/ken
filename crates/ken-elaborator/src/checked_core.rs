@@ -1931,13 +1931,7 @@ fn selected_declaration_body_view(
             },
         );
     }
-    decode_declaration_body_view(
-        semantic,
-        selection,
-        symbol,
-        type_arguments,
-        match_arguments,
-    )
+    decode_declaration_body_view(semantic, selection, symbol, type_arguments, match_arguments)
 }
 
 /// Decide whether a checked runtime match actually consumes a computational
@@ -3925,15 +3919,13 @@ fn decode_supported_body_term_after_tag(
                 plan,
             );
         }
-        "cast" => {
-            BodyChildren::Identity(Some(decode_body_cast_prefix(
-                tag,
-                cursor,
-                semantic,
-                owner,
-                type_context,
-            )?))
-        }
+        "cast" => BodyChildren::Identity(Some(decode_body_cast_prefix(
+            tag,
+            cursor,
+            semantic,
+            owner,
+            type_context,
+        )?)),
         "lam" => BodyChildren::Lambda(decode_body_lambda_header(
             cursor,
             semantic,

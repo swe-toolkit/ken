@@ -492,9 +492,9 @@ fn assert_unsupported(name: &str, source: &str, with_one: i32) {
 /// first five, whose values differ at run time: a number or a truth value, as an argument,
 /// in a list, as a field of a family chosen by a number and as the index of a family, and a
 /// function of a proof or of a number. The last two are transition sentinels: they retire
-/// when a match can take an argument that computes. MEASURED: `ken run` runs each with one operand, and the native
-/// build refuses it as E0075. CLAIMED: native code never reads a value in the form of
-/// another type. THE GAP: seven programs.
+/// when a match can take an argument that computes. MEASURED: `ken run` runs each with one
+/// operand, and the native build refuses it as E0075. CLAIMED: native code never reads a
+/// value in the form of another type. THE GAP: seven programs.
 #[test]
 fn an_answer_whose_type_differs_at_run_time_is_refused() {
     let ans = "fn Ans (n : Nat) : Type = match n { Zero ↦ Int; Suc _ ↦ Bool }\n\
