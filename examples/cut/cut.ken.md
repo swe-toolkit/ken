@@ -30,19 +30,18 @@ do not show](#where-the-reads-split-does-not-show), is proved here.
 
 1. [The entry point](#the-entry-point)
 2. [Options and operands](#options-and-operands)
-3. [Long options](#long-options)
-4. [Lists](#lists)
-5. [What a list names](#what-a-list-names)
-6. [One octet at a time](#one-octet-at-a-time)
-7. [Where the reads split does not show](#where-the-reads-split-does-not-show)
-8. [Only the named positions count](#only-the-named-positions-count)
-9. [The operands in turn](#the-operands-in-turn)
-10. [Reading](#reading)
-11. [Output and messages](#output-and-messages)
-12. [Exit codes](#exit-codes)
-13. [Divergences from GNU](#divergences-from-gnu)
-14. [Time and memory](#time-and-memory)
-15. [Authoring findings](#authoring-findings)
+3. [Lists](#lists)
+4. [What a list names](#what-a-list-names)
+5. [One octet at a time](#one-octet-at-a-time)
+6. [Where the reads split does not show](#where-the-reads-split-does-not-show)
+7. [Only the named positions count](#only-the-named-positions-count)
+8. [The operands in turn](#the-operands-in-turn)
+9. [Reading](#reading)
+10. [Output and messages](#output-and-messages)
+11. [Exit codes](#exit-codes)
+12. [Divergences from GNU](#divergences-from-gnu)
+13. [Time and memory](#time-and-memory)
+14. [Authoring findings](#authoring-findings)
 
 ## The entry point
 
@@ -55,11 +54,24 @@ options.
 ```ken
 program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
-import Capability.Process.Environment (environment_value)
-
 import Capability.Process.Exit (host_bind, host_pure)
 
-import Capability.Process.Options (Ending, OwnText, Refusal)
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    OwnText,
+    ValueMustFollow,
+    Valueless,
+    first_operand_ends,
+    letter_and_name,
+    misuse,
+    only_letter,
+    only_name,
+    options_help,
+    read_described)
 
 import Capability.Process.Report
   (MkPieceRule,
@@ -89,19 +101,17 @@ import Capability.System.Operand
     OperandUnopened,
     feedOperand)
 
-import Core.Classes.LawfulClasses (IsTrue, bool_and, bool_not, bool_or, bytes_deceq_eq)
+import Core.Classes.LawfulClasses (IsTrue, bool_and, bool_not, bool_or)
 
 import Core.Logic.Transport (cong, trans)
 
-import Data.Binary.BytesJoin (around, bytes_join, one_octet)
+import Data.Binary.BytesJoin (around, bytes_join)
 
-import Data.Collections.Derived (filter, list_append, reverse)
+import Data.Collections.Derived (list_append, reverse)
 
 import Data.Collections.List (list_concat, reverse_onto)
 
 import Data.Collections.StepThrough (MkStepped, Stepped, pass_pieces, pieces_do_not_show)
-
-import Data.Sums.Combinators (is_some)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
@@ -115,7 +125,7 @@ proc main
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput argv env _ ↦
-          match read_command (is_some Bytes (environment_value b"POSIXLY_CORRECT" env)) argv {
+          match read_command (first_operand_ends env) argv {
             Err ending ↦ finish_early ReadOnly b"cut" ending;
             Ok (MkJob plan names) ↦ cut_each cap plan no_report names
           }
@@ -128,8 +138,13 @@ proc main
 Options may come before, between or after the operands, until `--`. A lone `-`
 and an empty argument are operands. Letters may share a cluster. `-b`, `-c`,
 `-d` and `-f` take the rest of theirs as the value, or else the next argument, so
-`-sf1` is `-s -f 1`. The arguments are read in order. The first `--help`,
+`-sf1` is `-s -f 1`. A long name may be shortened, so `--only` is
+`--only-delimited`. The arguments are read in order. The first `--help`,
 `--version` or refused option ends the reading.
+
+`Capability.Process.Options` does this, and makes the text of `--help` from
+`options`, which stand in the order in which GNU lists the names if a start fits
+several.
 
 Only one of `-b`, `-c` and `-f` may be given, and only once. Of the other options
 the last counts. An empty `-d` is the octet NUL, and so is an empty
@@ -146,6 +161,106 @@ data Flag = Complement | OnlyDelimited | NulEnds | Ignored
 
 -- An option with a value.
 data Valued = Listing Counted | Delimiter | Joiner
+
+-- The tool's own name for each option.
+data Meaning = Takes Valued | Sets Flag | PrintsHelp | PrintsVersion
+
+const options : List (Described Meaning) =
+  Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'b'
+      Proved
+      b"--bytes"
+      (ValueMustFollow b"LIST")
+      b"write only these bytes"
+      (Takes (Listing Octets)))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'c'
+      Proved
+      b"--characters"
+      (ValueMustFollow b"LIST")
+      b"the same; a character is a byte"
+      (Takes (Listing Octets)))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'f'
+      Proved
+      b"--fields"
+      (ValueMustFollow b"LIST")
+      b"write only these fields"
+      (Takes (Listing Fields)))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'd'
+      Proved
+      b"--delimiter"
+      (ValueMustFollow b"C")
+      b"fields end at C, not at a tab"
+      (Takes Delimiter))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      's'
+      Proved
+      b"--only-delimited"
+      Valueless
+      b"write no line that has no delimiter"
+      (Sets OnlyDelimited))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--output-delimiter"
+      (ValueMustFollow b"STR")
+      b"write STR between the parts"
+      (Takes Joiner))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--complement"
+      Valueless
+      b"write what LIST does not name"
+      (Sets Complement))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'z'
+      Proved
+      b"--zero-terminated"
+      Valueless
+      b"lines end in NUL, not in a newline"
+      (Sets NulEnds))
+  (Cons (Described Meaning) (only_letter Meaning 'n' Proved Valueless b"ignored" (Sets Ignored))
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning))))))))))))
+
+const help_text : Bytes =
+  bytes_join
+    (Cons Bytes b"usage: cut OPTION... [FILE]...\n"
+    (Cons Bytes b"Write the parts of each line that LIST names, from each FILE or from\n"
+    (Cons Bytes b"standard input for - or no FILE. Give one of -b, -c and -f.\n"
+    (Cons Bytes b"\n"
+    (Cons Bytes (options_help Meaning options)
+    (Cons Bytes b"\n"
+    (Cons Bytes b"LIST is numbers from 1 and ranges N-M, N- and -M, with commas between them.\n"
+    (Nil Bytes))))))))
 
 -- The LIST, the delimiter and the text between the parts, if they were given, then
 -- --complement, -s and -z, and the operands, newest first.
@@ -167,115 +282,30 @@ const nothing_seen : Seen =
     False
     (Nil Bytes)
 
--- What one argument leaves: options to go on with, an option that still needs its
--- value with the message for a missing one, or the end of the run.
-data Step = Continue Seen | WantsValue Valued Seen Bytes | Stop Ending
-
 -- How to cut, and the operands in order.
 data Job = MkJob Plan (List Bytes)
 
 fn read_command (posix : Bool) (argv : List Bytes) : Result Ending Job =
-  match read_options posix nothing_seen argv {
+  match read_described Meaning Seen b"cut" options posix after_argument nothing_seen argv {
     Err ending ↦ Err Ending Job ending;
     Ok seen ↦ job_of seen
   }
 
-fn read_options (posix : Bool) (seen : Seen) (argv : List Bytes) : Result Ending Seen =
-  match argv {
-    Nil ↦ Ok Ending Seen seen;
-    Cons first rest ↦
-      match argument_kind first {
-        Operand ↦
-          match posix {
-            True ↦ Ok Ending Seen (with_operands seen argv);
-            False ↦ read_options posix (with_operand seen first) rest
+fn after_argument (seen : Seen) (chosen : Chosen Meaning) : Result Ending Seen =
+  match chosen {
+    ChosenOperand operand ↦ Ok Ending Seen (with_operand seen operand);
+    ChosenOption meaning value ↦
+      match meaning {
+        Takes option ↦
+          match value {
+            Some text ↦ with_value option seen text;
+            -- Not reached: these options come with a value, by their rule.
+            None ↦ Ok Ending Seen seen
           };
-        EndOfOptions ↦ Ok Ending Seen (with_operands seen rest);
-        ShortOptions letters ↦
-          match read_letters seen letters {
-            Stop ending ↦ Err Ending Seen ending;
-            Continue next ↦ read_options posix next rest;
-            WantsValue option next missing ↦
-              match rest {
-                Nil ↦ Err Ending Seen (Refusal missing);
-                Cons value more ↦
-                  match with_value option next value {
-                    Err ending ↦ Err Ending Seen ending;
-                    Ok changed ↦ read_options posix changed more
-                  }
-              }
-          };
-        LongOption name ↦
-          match read_long seen first (split_value name) {
-            Stop ending ↦ Err Ending Seen ending;
-            Continue next ↦ read_options posix next rest;
-            WantsValue option next missing ↦
-              match rest {
-                Nil ↦ Err Ending Seen (Refusal missing);
-                Cons value more ↦
-                  match with_value option next value {
-                    Err ending ↦ Err Ending Seen ending;
-                    Ok changed ↦ read_options posix changed more
-                  }
-              }
-          }
+        Sets flag ↦ Ok Ending Seen (with_flag flag seen);
+        PrintsHelp ↦ Err Ending Seen (OwnText help_text);
+        PrintsVersion ↦ Err Ending Seen (OwnText b"cut (Ken examples)\n")
       }
-  }
-
-data Argument = Operand | EndOfOptions | LongOption (List UInt8) | ShortOptions (List UInt8)
-
-fn argument_kind (argument : Bytes) : Argument =
-  match bytes_to_list argument {
-    Nil ↦ Operand;
-    Cons first rest ↦
-      match first {
-        45 ↦
-          match rest {
-            Nil ↦ Operand;
-            Cons second name ↦
-              match second {
-                45 ↦
-                  match name {
-                    Nil ↦ EndOfOptions;
-                    Cons _ _ ↦ LongOption name
-                  };
-                _ ↦ ShortOptions rest
-              }
-          };
-        _ ↦ Operand
-      }
-  }
-
-fn read_letters (seen : Seen) (letters : List UInt8) : Step =
-  match letters {
-    Nil ↦ Continue seen;
-    Cons letter more ↦
-      match letter {
-        98 ↦ letter_value (Listing Octets) seen letter more;
-        99 ↦ letter_value (Listing Octets) seen letter more;
-        100 ↦ letter_value Delimiter seen letter more;
-        102 ↦ letter_value (Listing Fields) seen letter more;
-        110 ↦ read_letters (with_flag Ignored seen) more;
-        115 ↦ read_letters (with_flag OnlyDelimited seen) more;
-        122 ↦ read_letters (with_flag NulEnds seen) more;
-        _ ↦ Stop (misuse (around b"invalid option -- '" (one_octet letter) b"'"))
-      }
-  }
-
-fn letter_value (option : Valued) (seen : Seen) (letter : UInt8) (value : List UInt8) : Step =
-  match value {
-    Nil ↦
-      WantsValue
-        option
-        seen
-        (with_hint (around b"option requires an argument -- '" (one_octet letter) b"'"));
-    Cons _ _ ↦ after_value (with_value option seen (list_to_bytes value))
-  }
-
-fn after_value (read : Result Ending Seen) : Step =
-  match read {
-    Err ending ↦ Stop ending;
-    Ok seen ↦ Continue seen
   }
 
 fn with_value (option : Valued) (seen : Seen) (value : Bytes) : Result Ending Seen =
@@ -284,7 +314,7 @@ fn with_value (option : Valued) (seen : Seen) (value : Bytes) : Result Ending Se
       match option {
         Listing counted ↦
           match list {
-            Some _ ↦ Err Ending Seen (misuse b"only one list may be specified");
+            Some _ ↦ Err Ending Seen (misuse b"cut" b"only one list may be specified");
             None ↦
               Ok
                 Ending
@@ -300,7 +330,7 @@ fn with_value (option : Valued) (seen : Seen) (value : Bytes) : Result Ending Se
           };
         Delimiter ↦
           match single_octet (bytes_to_list value) {
-            None ↦ Err Ending Seen (misuse b"the delimiter must be a single character");
+            None ↦ Err Ending Seen (misuse b"cut" b"the delimiter must be a single character");
             Some octet ↦
               Ok
                 Ending
@@ -355,18 +385,15 @@ fn with_operand (seen : Seen) (operand : Bytes) : Seen =
       MkSeen list delimiter joiner complement only nul (Cons Bytes operand operands)
   }
 
-fn with_operands (seen : Seen) (more : List Bytes) : Seen =
-  match more {
-    Nil ↦ seen;
-    Cons operand rest ↦ with_operands (with_operand seen operand) rest
-  }
-
 fn job_of (seen : Seen) : Result Ending Job =
   match seen {
     MkSeen list delimiter joiner complement only nul operands ↦
       match list {
         None ↦
-          Err Ending Job (misuse b"you must specify a list of bytes, characters, or fields");
+          Err
+            Ending
+            Job
+            (misuse b"cut" b"you must specify a list of bytes, characters, or fields");
         Some given ↦
           match given {
             MkProd counted text ↦
@@ -374,7 +401,7 @@ fn job_of (seen : Seen) : Result Ending Job =
                 Err ending ↦ Err Ending Job ending;
                 Ok (MkProd how between) ↦
                   match read_list counted NoPart (bytes_to_list text) {
-                    Err problem ↦ Err Ending Job (misuse problem);
+                    Err problem ↦ Err Ending Job (misuse b"cut" problem);
                     Ok ranges ↦
                       Ok
                         Ending
@@ -433,7 +460,9 @@ fn manner
           Err
             Ending
             (Prod How (List UInt8))
-            (misuse b"an input delimiter may be specified only when operating on fields");
+            (misuse
+              b"cut"
+              b"an input delimiter may be specified only when operating on fields");
         None ↦
           match only {
             True ↦
@@ -441,6 +470,7 @@ fn manner
                 Ending
                 (Prod How (List UInt8))
                 (misuse
+                  b"cut"
                   b"suppressing non-delimited lines makes sense\n\tonly when operating on fields");
             False ↦
               Ok
@@ -453,140 +483,6 @@ fn manner
           }
       }
   }
-
-fn misuse (problem : Bytes) : Ending = Refusal (with_hint problem)
-
-fn with_hint (problem : Bytes) : Bytes =
-  bytes_concat problem b"\nTry 'cut --help' for more information."
-```
-
-## Long options
-
-A long option may be shortened to any prefix that fits one name only, so
-`--only` is `--only-delimited`. The table is in the order in which GNU lists the
-names when a prefix is ambiguous.
-
-```ken
-data LongKind = LongValue Valued | LongFlag Flag | LongText Bytes
-
-data LongName = MkLongName Bytes LongKind
-
-const long_names : List LongName =
-  Cons
-    LongName
-    (MkLongName b"--bytes" (LongValue (Listing Octets)))
-    (Cons LongName (MkLongName b"--characters" (LongValue (Listing Octets)))
-    (Cons LongName (MkLongName b"--fields" (LongValue (Listing Fields)))
-    (Cons LongName (MkLongName b"--delimiter" (LongValue Delimiter))
-    (Cons LongName (MkLongName b"--only-delimited" (LongFlag OnlyDelimited))
-    (Cons LongName (MkLongName b"--output-delimiter" (LongValue Joiner))
-    (Cons LongName (MkLongName b"--complement" (LongFlag Complement))
-    (Cons LongName (MkLongName b"--zero-terminated" (LongFlag NulEnds))
-    (Cons LongName (MkLongName b"--help" (LongText help_text))
-    (Cons LongName (MkLongName b"--version" (LongText b"cut (Ken examples)\n"))
-    (Nil LongName))))))))))
-
--- A long option's name without its dashes, and what follows the first `=`.
-data Long = MkLong (List UInt8) (Option Bytes)
-
-fn split_value (octets : List UInt8) : Long =
-  match octets {
-    Nil ↦ MkLong (Nil UInt8) (None Bytes);
-    Cons first rest ↦
-      match first {
-        61 ↦ MkLong (Nil UInt8) (Some Bytes (list_to_bytes rest));
-        _ ↦
-          match split_value rest {
-            MkLong name value ↦ MkLong (Cons UInt8 first name) value
-          }
-      }
-  }
-
--- No name starts with another, so a full name is a prefix of itself only.
-fn read_long (seen : Seen) (argument : Bytes) (long : Long) : Step =
-  match long {
-    MkLong octets value ↦
-      match filter LongName
-        (long_starts_with (bytes_concat b"--" (list_to_bytes octets)))
-        long_names {
-        Nil ↦ Stop (misuse (around b"unrecognized option '" argument b"'"));
-        Cons only more ↦
-          match more {
-            Nil ↦ chosen_option seen only value;
-            Cons _ _ ↦
-              Stop
-                (misuse
-                  (bytes_concat
-                    (around b"option '" argument b"' is ambiguous; possibilities:")
-                    (possibilities (Cons LongName only more))))
-          }
-      }
-  }
-
-fn long_starts_with (start : Bytes) (entry : LongName) : Bool =
-  match entry {
-    MkLongName name _ ↦ is_start_of start name
-  }
-
-fn is_start_of (start : Bytes) (text : Bytes) : Bool =
-  match bytes_slice text 0 (bytes_length start) {
-    None ↦ False;
-    Some found ↦ bytes_deceq_eq found start
-  }
-
-fn possibilities (names : List LongName) : Bytes =
-  match names {
-    Nil ↦ b"";
-    Cons entry more ↦
-      match entry {
-        MkLongName name _ ↦ bytes_concat (around b" '" name b"'") (possibilities more)
-      }
-  }
-
-fn chosen_option (seen : Seen) (found : LongName) (value : Option Bytes) : Step =
-  match found {
-    MkLongName name kind ↦
-      match kind {
-        LongValue option ↦
-          match value {
-            None ↦
-              WantsValue
-                option
-                seen
-                (with_hint (around b"option '" name b"' requires an argument"));
-            Some given ↦ after_value (with_value option seen given)
-          };
-        LongFlag flag ↦ without_value name value (Continue (with_flag flag seen));
-        LongText text ↦ without_value name value (Stop (OwnText text))
-      }
-  }
-
-fn without_value (name : Bytes) (value : Option Bytes) (step : Step) : Step =
-  match value {
-    None ↦ step;
-    Some _ ↦ Stop (misuse (around b"option '" name b"' doesn't allow an argument"))
-  }
-
-const help_text : Bytes =
-  bytes_join
-    (Cons Bytes b"usage: cut OPTION... [FILE]...\n"
-    (Cons Bytes b"Write the parts of each line that LIST names, from each FILE or from\n"
-    (Cons Bytes b"standard input for - or no FILE. Give one of -b, -c and -f.\n"
-    (Cons Bytes b"\n"
-    (Cons Bytes b"  -b, --bytes=LIST             write only these bytes\n"
-    (Cons Bytes b"  -c, --characters=LIST        the same; a character is a byte\n"
-    (Cons Bytes b"  -f, --fields=LIST            write only these fields\n"
-    (Cons Bytes b"  -d, --delimiter=C            fields end at C, not at a tab\n"
-    (Cons Bytes b"  -s, --only-delimited         write no line that has no delimiter\n"
-    (Cons Bytes b"      --output-delimiter=TEXT  write TEXT between the parts\n"
-    (Cons Bytes b"      --complement             write what LIST does not name\n"
-    (Cons Bytes b"  -z, --zero-terminated        lines end in NUL, not in a newline\n"
-    (Cons Bytes b"  -n                           ignored\n"
-    (Cons Bytes b"      --help                   print this text\n"
-    (Cons Bytes b"      --version                print the tool's name\n"
-    (Cons Bytes b"\n"
-    (Cons Bytes b"LIST is numbers from 1 and ranges N-M, N- and -M, with commas between them.\n"
-    (Nil Bytes))))))))))))))))))
 ```
 
 ## Lists
@@ -1693,5 +1589,3 @@ nothing is printed. The tool holds no more than here, so that is the runtime's.
 - **The tool builds natively,** in 7 minutes with a debug build of `ken` on a busy
   machine. That program equals GNU in all 662 recorded rows and in 1232 random
   command lines on random input. The test's rows run it under `ken run` only.
-- **Copied code.** The option loop follows `examples/head`.
-  `Capability.Process.Options` could read the options.

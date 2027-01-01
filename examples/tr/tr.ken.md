@@ -43,22 +43,21 @@ the reads split the input does not show](#where-the-reads-split-does-not-show).
 
 1. [The program](#the-program)
 2. [Options and operands](#options-and-operands)
-3. [Long options](#long-options)
-4. [Escapes](#escapes)
-5. [Forms](#forms)
-6. [Classes](#classes)
-7. [What the sets ask for](#what-the-sets-ask-for)
-8. [Which octet becomes which](#which-octet-becomes-which)
-9. [What a pair of sets may not hold](#what-a-pair-of-sets-may-not-hold)
-10. [One octet at a time](#one-octet-at-a-time)
-11. [The same as three steps](#the-same-as-three-steps)
-12. [Where the reads split does not show](#where-the-reads-split-does-not-show)
-13. [Reading](#reading)
-14. [Output and messages](#output-and-messages)
-15. [Exit codes](#exit-codes)
-16. [Divergences from GNU](#divergences-from-gnu)
-17. [Time and memory](#time-and-memory)
-18. [Authoring findings](#authoring-findings)
+3. [Escapes](#escapes)
+4. [Forms](#forms)
+5. [Classes](#classes)
+6. [What the sets ask for](#what-the-sets-ask-for)
+7. [Which octet becomes which](#which-octet-becomes-which)
+8. [What a pair of sets may not hold](#what-a-pair-of-sets-may-not-hold)
+9. [One octet at a time](#one-octet-at-a-time)
+10. [The same as three steps](#the-same-as-three-steps)
+11. [Where the reads split does not show](#where-the-reads-split-does-not-show)
+12. [Reading](#reading)
+13. [Output and messages](#output-and-messages)
+14. [Exit codes](#exit-codes)
+15. [Divergences from GNU](#divergences-from-gnu)
+16. [Time and memory](#time-and-memory)
+17. [Authoring findings](#authoring-findings)
 
 ## The program
 
@@ -71,18 +70,40 @@ dangerous as root, and `RootExecution Allow` lets root run it.
 ```ken
 program capabilities FS NoAccess, RootExecution Allow
 
-import Capability.Console.Text (write)
+import Capability.Process.Exit (host_bind, host_pure)
 
-import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    MkDescribed,
+    OwnText,
+    Valueless,
+    letter,
+    letter_and_name,
+    misuse,
+    only_name,
+    options_help,
+    read_described)
 
-import Capability.System.ErrorText
-  (LostOutput,
-    NoneLost,
-    after_write,
-    io_error_errno,
-    io_error_text,
-    resource_io_error,
-    write_error_text)
+import Capability.Process.Report
+  (MkPieceRule,
+    PieceRule,
+    Report,
+    RunEnds,
+    Sent,
+    StillOpen,
+    complain,
+    finish,
+    finish_early,
+    no_report,
+    put_piece,
+    stop,
+    warn)
+
+import Capability.System.ErrorText (resource_error_text)
 
 import Capability.System.IO (Again, Done, Turn, readStdinChunk)
 
@@ -92,11 +113,11 @@ import Core.Classes.LawfulClasses (bool_and, bool_not, bool_or, bytes_deceq_eq, 
 
 import Core.Logic.Transport (cong, trans)
 
-import Data.Binary.BytesJoin (bytes_join)
+import Data.Binary.BytesJoin (around, bytes_join)
 
 import Data.Binary.OctetTable (OctetTable, octet_table, octet_value)
 
-import Data.Collections.Derived (filter, list_append, map)
+import Data.Collections.Derived (list_append, map, reverse)
 
 import Data.Collections.List (length, list_concat)
 
@@ -129,20 +150,20 @@ proc main
     visits [FS, Console] =
   match input {
     MkProcessInput argv _ _ ↦
-      match read_options no_options argv {
-        Err ending ↦ finish_early ending;
+      match read_command argv {
+        Err ending ↦ finish_early NoAccess b"tr" ending;
         Ok command ↦
           match job_of command {
             MkWarned warnings read ↦
               host_bind
                 NoAccess
-                Unit
+                Report
                 ExitCode
-                (warn_each warnings)
-                (λ_.
+                (warn_each warnings no_report)
+                (λreport.
                   match read {
-                    Err problem ↦ complain problem;
-                    Ok job ↦ rewrite_input job
+                    Err problem ↦ stop NoAccess b"tr" problem;
+                    Ok job ↦ rewrite_input job report
                   })
           }
       }
@@ -155,6 +176,10 @@ The first argument that is no option ends the options, whether or not
 `POSIXLY_CORRECT` is set, and so does `--`. So `-d` in `tr a -d` is SET2. A lone
 `-` is no option. Letters may share an argument. The arguments are read in
 order, and the first `--help`, `--version` or refused option ends the run.
+
+`Capability.Process.Options` does this, and makes the text of `--help` from
+`options`, which stand in the order in which GNU lists the names if a start fits
+several.
 
 Translating and `-ds` need both sets. `-d` alone takes only the first.
 
@@ -177,81 +202,107 @@ fn with_flag (flag : Flag) (seen : Options) : Options =
       }
   }
 
+-- The tool's own name for each option.
+data Meaning = Sets Flag | PrintsHelp | PrintsVersion
+
+const options : List (Described Meaning) =
+  Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Cons UInt8 (letter 'c' Proved) (Cons UInt8 (letter 'C' Proved) (Nil UInt8)))
+      (Cons Bytes b"--complement" (Nil Bytes))
+      Valueless
+      (Cons Bytes b"take the bytes that are not in SET1" (Nil Bytes))
+      (Sets Complement))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'd'
+      Proved
+      b"--delete"
+      Valueless
+      b"delete the bytes of SET1"
+      (Sets Delete))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      's'
+      Proved
+      b"--squeeze-repeats"
+      Valueless
+      b"write a run of one byte of the last set once"
+      (Sets Squeeze))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      't'
+      Proved
+      b"--truncate-set1"
+      Valueless
+      b"cut SET1 to the length of SET2"
+      (Sets Truncate))
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning)))))))
+
+const help_text : Bytes =
+  bytes_join
+    (Cons Bytes b"usage: tr [OPTION]... SET1 [SET2]\n"
+    (Cons Bytes b"Copy standard input to standard output, with each byte of SET1 replaced by\n"
+    (Cons Bytes b"the byte at the same place in SET2, deleted or squeezed.\n"
+    (Cons Bytes b"\n"
+    (Cons Bytes (options_help Meaning options)
+    (Cons Bytes b"\n"
+    (Cons Bytes b"A set is bytes, with these forms:\n"
+    (Cons Bytes b"  \\NNN \\\\ \\a \\b \\f \\n \\r \\t \\v  one byte\n"
+    (Cons Bytes b"  A-Z                             the bytes from A through Z\n"
+    (Cons Bytes b"  [A*N], [A*]                     in SET2, A N times, or as often as needed\n"
+    (Cons Bytes b"  [:alnum:] and the like          the bytes of a class\n"
+    (Cons Bytes b"  [=A=]                           A\n"
+    (Nil Bytes)))))))))))))
+
 -- The options, SET1 and SET2.
 data Command = MkCommand Options Bytes (Option Bytes)
 
--- Why the options ended the run: a refusal for stderr or a text for stdout.
-data Ending = Refusal Bytes | OwnText Bytes
+-- The options, and the operands, the last one first.
+data Asked = MkAsked Options (List Bytes)
 
-fn read_options (seen : Options) (argv : List Bytes) : Result Ending Command =
-  match argv {
-    Nil ↦ command_of seen argv;
-    Cons first rest ↦
-      match argument_kind first {
-        Operand ↦ command_of seen argv;
-        EndOfOptions ↦ command_of seen rest;
-        ShortOptions letters ↦
-          match read_letters seen letters {
-            Err ending ↦ Err Ending Command ending;
-            Ok next ↦ read_options next rest
-          };
-        LongOption name ↦
-          match read_long seen first (split_value name) {
-            Err ending ↦ Err Ending Command ending;
-            Ok next ↦ read_options next rest
+fn read_command (argv : List Bytes) : Result Ending Command =
+  match read_described Meaning Asked b"tr" options True after_argument
+    (MkAsked no_options (Nil Bytes))
+    argv {
+    Err ending ↦ Err Ending Command ending;
+    Ok asked ↦
+      match asked {
+        MkAsked seen operands ↦ command_of seen (reverse Bytes operands)
+      }
+  }
+
+fn after_argument (asked : Asked) (chosen : Chosen Meaning) : Result Ending Asked =
+  match asked {
+    MkAsked seen operands ↦
+      match chosen {
+        ChosenOperand operand ↦ Ok Ending Asked (MkAsked seen (Cons Bytes operand operands));
+        ChosenOption meaning _ ↦
+          match meaning {
+            Sets flag ↦ Ok Ending Asked (MkAsked (with_flag flag seen) operands);
+            PrintsHelp ↦ Err Ending Asked (OwnText help_text);
+            PrintsVersion ↦ Err Ending Asked (OwnText b"tr (Ken examples)\n")
           }
-      }
-  }
-
-data Argument = Operand | EndOfOptions | LongOption (List UInt8) | ShortOptions (List UInt8)
-
-fn argument_kind (argument : Bytes) : Argument =
-  match bytes_to_list argument {
-    Nil ↦ Operand;
-    Cons first rest ↦
-      match first {
-        45 ↦
-          match rest {
-            Nil ↦ Operand;
-            Cons second name ↦
-              match second {
-                45 ↦
-                  match name {
-                    Nil ↦ EndOfOptions;
-                    Cons _ _ ↦ LongOption name
-                  };
-                _ ↦ ShortOptions rest
-              }
-          };
-        _ ↦ Operand
-      }
-  }
-
-fn read_letters (seen : Options) (letters : List UInt8) : Result Ending Options =
-  match letters {
-    Nil ↦ Ok Ending Options seen;
-    Cons letter more ↦
-      match letter {
-        67 ↦ read_letters (with_flag Complement seen) more;
-        99 ↦ read_letters (with_flag Complement seen) more;
-        100 ↦ read_letters (with_flag Delete seen) more;
-        115 ↦ read_letters (with_flag Squeeze seen) more;
-        116 ↦ read_letters (with_flag Truncate seen) more;
-        _ ↦
-          Err
-            Ending
-            Options
-            (misuse
-              (around
-                b"invalid option -- '"
-                (list_to_bytes (Cons UInt8 letter (Nil UInt8)))
-                b"'"))
       }
   }
 
 fn command_of (options : Options) (operands : List Bytes) : Result Ending Command =
   match operands {
-    Nil ↦ Err Ending Command (misuse b"missing operand");
+    Nil ↦ Err Ending Command (misuse b"tr" b"missing operand");
     Cons first more ↦
       match more {
         Nil ↦
@@ -262,6 +313,7 @@ fn command_of (options : Options) (operands : List Bytes) : Result Ending Comman
                 Ending
                 Command
                 (misuse
+                  b"tr"
                   (bytes_concat
                     (bytes_concat b"missing operand after " (quote_operand_bytes first))
                     reason))
@@ -289,7 +341,9 @@ fn command_of (options : Options) (operands : List Bytes) : Result Ending Comman
   }
 
 fn extra_operand (operand : Bytes) (reason : Bytes) : Ending =
-  misuse (bytes_concat (bytes_concat b"extra operand " (quote_operand_bytes operand)) reason)
+  misuse
+    b"tr"
+    (bytes_concat (bytes_concat b"extra operand " (quote_operand_bytes operand)) reason)
 
 fn deletes_only (options : Options) : Bool =
   match options {
@@ -316,126 +370,6 @@ fn second_wanted (options : Options) : Option Bytes =
           }
       }
   }
-
-fn misuse (problem : Bytes) : Ending =
-  Refusal (bytes_concat problem b"\nTry 'tr --help' for more information.")
-
-fn around (before : Bytes) (text : Bytes) (after_it : Bytes) : Bytes =
-  bytes_concat before (bytes_concat text after_it)
-```
-
-## Long options
-
-A long option may be shortened to any start that fits one name only. The table
-is in the order in which GNU lists the names if a start fits several.
-
-```ken
-data LongKind = LongFlag Flag | LongText Bytes
-
-data LongName = MkLongName Bytes LongKind
-
-const long_names : List LongName =
-  Cons
-    LongName
-    (MkLongName b"--complement" (LongFlag Complement))
-    (Cons LongName (MkLongName b"--delete" (LongFlag Delete))
-    (Cons LongName (MkLongName b"--squeeze-repeats" (LongFlag Squeeze))
-    (Cons LongName (MkLongName b"--truncate-set1" (LongFlag Truncate))
-    (Cons LongName (MkLongName b"--help" (LongText help_text))
-    (Cons LongName (MkLongName b"--version" (LongText b"tr (Ken examples)\n"))
-    (Nil LongName))))))
-
--- A long option's name without its dashes, and whether a `=` follows.
-data Long = MkLong (List UInt8) Bool
-
-fn split_value (octets : List UInt8) : Long =
-  match octets {
-    Nil ↦ MkLong (Nil UInt8) False;
-    Cons first rest ↦
-      match first {
-        61 ↦ MkLong (Nil UInt8) True;
-        _ ↦
-          match split_value rest {
-            MkLong name value ↦ MkLong (Cons UInt8 first name) value
-          }
-      }
-  }
-
--- No name starts with another, so a full name fits itself only.
-fn read_long (seen : Options) (argument : Bytes) (long : Long) : Result Ending Options =
-  match long {
-    MkLong octets value ↦
-      match filter LongName
-        (long_starts_with (bytes_concat b"--" (list_to_bytes octets)))
-        long_names {
-        Nil ↦ Err Ending Options (misuse (around b"unrecognized option '" argument b"'"));
-        Cons only more ↦
-          match more {
-            Nil ↦ chosen seen only value;
-            Cons _ _ ↦
-              Err
-                Ending
-                Options
-                (misuse
-                  (bytes_concat
-                    (around b"option '" argument b"' is ambiguous; possibilities:")
-                    (possibilities (Cons LongName only more))))
-          }
-      }
-  }
-
-fn long_starts_with (start : Bytes) (entry : LongName) : Bool =
-  match entry {
-    MkLongName name _ ↦
-      match bytes_slice name 0 (bytes_length start) {
-        None ↦ False;
-        Some found ↦ bytes_deceq_eq found start
-      }
-  }
-
-fn possibilities (names : List LongName) : Bytes =
-  match names {
-    Nil ↦ b"";
-    Cons entry more ↦
-      match entry {
-        MkLongName name _ ↦ bytes_concat (around b" '" name b"'") (possibilities more)
-      }
-  }
-
-fn chosen (seen : Options) (found : LongName) (value : Bool) : Result Ending Options =
-  match found {
-    MkLongName name kind ↦
-      match value {
-        True ↦
-          Err Ending Options (misuse (around b"option '" name b"' doesn't allow an argument"));
-        False ↦
-          match kind {
-            LongFlag flag ↦ Ok Ending Options (with_flag flag seen);
-            LongText text ↦ Err Ending Options (OwnText text)
-          }
-      }
-  }
-
-const help_text : Bytes =
-  bytes_join
-    (Cons Bytes b"usage: tr [OPTION]... SET1 [SET2]\n"
-    (Cons Bytes b"Copy standard input to standard output, with each byte of SET1 replaced by\n"
-    (Cons Bytes b"the byte at the same place in SET2, deleted or squeezed.\n"
-    (Cons Bytes b"\n"
-    (Cons Bytes b"  -c, -C, --complement   take the bytes that are not in SET1\n"
-    (Cons Bytes b"  -d, --delete           delete the bytes of SET1\n"
-    (Cons Bytes b"  -s, --squeeze-repeats  write a run of one byte of the last set once\n"
-    (Cons Bytes b"  -t, --truncate-set1    cut SET1 to the length of SET2\n"
-    (Cons Bytes b"      --help             print this text\n"
-    (Cons Bytes b"      --version          print the tool's name\n"
-    (Cons Bytes b"\n"
-    (Cons Bytes b"A set is bytes, with these forms:\n"
-    (Cons Bytes b"  \\NNN \\\\ \\a \\b \\f \\n \\r \\t \\v  one byte\n"
-    (Cons Bytes b"  A-Z                             the bytes from A through Z\n"
-    (Cons Bytes b"  [A*N], [A*]                     in SET2, A N times, or as often as needed\n"
-    (Cons Bytes b"  [:alnum:] and the like          the bytes of a class\n"
-    (Cons Bytes b"  [=A=]                           A\n"
-    (Nil Bytes))))))))))))))))))
 ```
 
 ## Escapes
@@ -2106,13 +2040,16 @@ answers while its input is still open. `rewrite_piece` is all that is done with
 a piece.
 
 ```ken
--- The last octet written, and the record of standard output.
-data Copying = MkCopying SqueezeState Output
+-- The last octet written, and what has failed so far.
+data Copying = MkCopying SqueezeState Report
 
-proc rewrite_input (job : Job) : HostIO NoAccess ExitCode visits [FS, Console] =
+proc rewrite_input
+      (job : Job) (report : Report)
+    : HostIO NoAccess ExitCode
+    visits [FS, Console] =
   match job {
     MkJob gone from to once ↦
-      copy_all gone from to once (octet_table Fate (fate_of gone from to once))
+      copy_all gone from to once (octet_table Fate (fate_of gone from to once)) report
   }
 
 proc copy_all
@@ -2121,24 +2058,35 @@ proc copy_all
       (to : List UInt8)
       (once : List UInt8)
       (table : OctetTable Fate)
+      (report : Report)
     : HostIO NoAccess ExitCode
     visits [FS, Console] =
   host_bind
     NoAccess
-    (Fed Copying Halt)
+    (Fed Copying Report)
     ExitCode
     (feed
       NoAccess
       Copying
-      Halt
+      Report
       (λ_. readStdinChunk NoAccess)
       (rewrite_piece gone from to once table)
-      (MkCopying squeeze_start nothing_written))
+      (MkCopying squeeze_start report))
     (λfed.
       match fed {
-        FedToEnd (MkCopying _ output) ↦ finish output;
-        FedToFailure _ why ↦ complain (bytes_concat b"read error: " (resource_reason why));
-        FedUntil halt ↦ give_up halt
+        FedToEnd (MkCopying _ last) ↦ finish NoAccess b"tr" last;
+        FedToFailure (MkCopying _ last) why ↦
+          host_bind
+            NoAccess
+            Report
+            ExitCode
+            (complain
+              NoAccess
+              b"tr"
+              (bytes_concat b"read error: " (resource_error_text why))
+              last)
+            (finish NoAccess b"tr");
+        FedUntil last ↦ finish NoAccess b"tr" last
       })
 
 proc rewrite_piece
@@ -2149,10 +2097,10 @@ proc rewrite_piece
       (table : OctetTable Fate)
       (copying : Copying)
       (piece : Bytes)
-    : HostIO NoAccess (Turn Copying Halt)
+    : HostIO NoAccess (Turn Copying Report)
     visits [Console] =
   match copying {
-    MkCopying state output ↦
+    MkCopying state report ↦
       match pass
         (octet_value Fate (fate_of gone from to once) table)
         state
@@ -2160,140 +2108,44 @@ proc rewrite_piece
         MkSqueezeStep octets next ↦
           host_bind
             NoAccess
-            (Result Halt Output)
-            (Turn Copying Halt)
-            (put (list_to_bytes octets) output)
+            Sent
+            (Turn Copying Report)
+            (put_piece NoAccess b"tr" lost_pieces (list_to_bytes octets) report)
             (λsent.
               host_pure
                 NoAccess
-                (Turn Copying Halt)
+                (Turn Copying Report)
                 (match sent {
-                  Err halt ↦ Done Copying Halt halt;
-                  Ok last ↦ Again Copying Halt (MkCopying next last)
+                  RunEnds last ↦ Done Copying Report last;
+                  StillOpen last ↦ Again Copying Report (MkCopying next last)
                 }))
       }
-  }
-
--- A host error has the C library's text. Every other failure is the tool's own.
-fn resource_reason (failure : ResourceError) : Bytes =
-  match resource_io_error failure {
-    Some cause ↦ io_error_text cause;
-    None ↦ b"Unrecognized error"
   }
 ```
 
 ## Output and messages
 
-Text that standard output refuses is recorded as in
-`Capability.System.ErrorText`, and the run goes on. The end of the run reports
-the loss as `tr: write error`. GNU collects its output in 4096 octets. When more
-than that is lost at once, it reports the loss and ends the run there, so the
-record also counts the octets written. If the reader of a pipe has gone, the run
-ends at once and nothing is printed.
+`Capability.Process.Report` has the record of what has failed, the messages and
+the exit code. Text that standard output refuses is recorded, and the run goes on.
+The end of the run reports the loss as `tr: write error`, with the reason unless a
+message came after the last lost text.
+
+GNU collects its output in 4096 octets, and notices a loss when it writes them out.
+So a loss ends the run at once if more than 4096 octets were written. If the reader
+of a pipe has gone, the run ends at once and nothing is printed.
 
 ```ken
-data Output = MkOutput Int LostOutput
+const lost_pieces : PieceRule = MkPieceRule 4097 b"write error"
 
-const nothing_written : Output = MkOutput 0 NoneLost
-
--- Why standard output ends the run.
-data Halt = ReaderGone | Refused IOError
-
-proc put
-      (text : Bytes) (output : Output)
-    : HostIO NoAccess (Result Halt Output)
+proc warn_each
+      (warnings : List Bytes) (report : Report)
+    : HostIO NoAccess Report
     visits [Console] =
-  match text {
-    b"" ↦ host_pure NoAccess (Result Halt Output) (Ok Halt Output output);
-    _ ↦
-      host_bind
-        NoAccess
-        (Result IOError Unit)
-        (Result Halt Output)
-        (host_console NoAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
-        (λsent.
-          host_pure
-            NoAccess
-            (Result Halt Output)
-            (match output {
-              MkOutput before lost ↦
-                recorded (add_int before (bytes_length text)) sent (after_write sent lost)
-            }))
-  }
-
-fn recorded
-      (total : Int) (sent : Result IOError Unit) (lost : LostOutput)
-    : Result Halt Output =
-  match sent {
-    Ok _ ↦ Ok Halt Output (MkOutput total lost);
-    Err cause ↦
-      match is_broken_pipe cause {
-        True ↦ Err Halt Output ReaderGone;
-        False ↦
-          match leq_int total 4096 {
-            True ↦ Ok Halt Output (MkOutput total lost);
-            False ↦ Err Halt Output (Refused cause)
-          }
-      }
-  }
-
-fn is_broken_pipe (cause : IOError) : Bool =
-  match io_error_errno cause {
-    None ↦ False;
-    Some errno ↦ eq_int errno 32
-  }
-
-proc finish (output : Output) : HostIO NoAccess ExitCode visits [Console] =
-  match output {
-    MkOutput _ lost ↦
-      match write_error_text lost {
-        Some problem ↦ complain problem;
-        None ↦ host_pure NoAccess ExitCode ExitCode.Success
-      }
-  }
-
-proc give_up (halt : Halt) : HostIO NoAccess ExitCode visits [Console] =
-  match halt {
-    ReaderGone ↦ host_pure NoAccess ExitCode (ExitCode.Failure 1);
-    Refused cause ↦ complain (bytes_concat b"write error: " (io_error_text cause))
-  }
-
-proc finish_early (ending : Ending) : HostIO NoAccess ExitCode visits [Console] =
-  match ending {
-    Refusal problem ↦ complain problem;
-    OwnText text ↦
-      host_bind
-        NoAccess
-        (Result Halt Output)
-        ExitCode
-        (put text nothing_written)
-        (λsent.
-          match sent {
-            Err halt ↦ give_up halt;
-            Ok output ↦ finish output
-          })
-  }
-
-proc warn_each (warnings : List Bytes) : HostIO NoAccess Unit visits [Console] =
   match warnings {
-    Nil ↦ host_pure NoAccess Unit MkUnit;
+    Nil ↦ host_pure NoAccess Report report;
     Cons first rest ↦
-      host_bind NoAccess (Result IOError Unit) Unit (report first) (λ_. warn_each rest)
+      host_bind NoAccess Report Report (warn NoAccess b"tr" first report) (warn_each rest)
   }
-
-proc report (message : Bytes) : HostIO NoAccess (Result IOError Unit) visits [Console] =
-  host_console
-    NoAccess
-    (Result IOError Unit)
-    (write ConsoleStream.Stderr (around b"tr: " message b"\n"))
-
-proc complain (message : Bytes) : HostIO NoAccess ExitCode visits [Console] =
-  host_bind
-    NoAccess
-    (Result IOError Unit)
-    ExitCode
-    (report message)
-    (λ_. host_pure NoAccess ExitCode (ExitCode.Failure 1))
 ```
 
 ## Exit codes
@@ -2361,5 +2213,3 @@ The native program that the debug build makes takes 3.6 s for `a-z A-Z` on 1 MB.
 - **A `match` in the scrutinee of a `match`** is formatted by `ken fmt` to a
   text that does not parse, and `ken fmt` refuses to write it. The checks are
   therefore functions with names.
-- **Copied code.** The option loop and the record of output follow
-  `examples/cut`. No catalog package holds an option parser.
