@@ -381,23 +381,24 @@ data Act = MkAct (Int →[FS] Int)
         let instance = format!("instance C{classes} {head} {{ go = {value} ; size = 1 }}");
         env.elaborate_file(&instance).map(|_| ())
     };
-    for (field, value, more) in [
-        ("proc go : Int →[Console] Int", "file", "FS"),
-        ("proc go : Int →[FS] Int", "both", "Console"),
-        ("go : Int →[Console] Int", "λn. file n", "FS"),
+    for (field, head, value, more) in [
+        ("proc go : Int →[Console] Int", "Bool", "file", "FS"),
+        ("proc go : Int →[FS] Int", "Bool", "both", "Console"),
+        ("go : Int →[Console] Int", "Bool", "λn. file n", "FS"),
         // A plain arrow writes the empty row (36 section 1.1).
-        ("go : Int → Int", "file", "FS"),
-        ("go : Int", "file 3", "FS"),
+        ("go : Int → Int", "Bool", "file", "FS"),
+        ("go : Int", "Bool", "file 3", "FS"),
+        // Only the head says it.
+        ("go : a", "(Int →[FS] Int)", "file", "FS"),
     ] {
-        let refused = declares(field, "Bool", value);
+        let refused = declares(field, head, value);
         assert!(is_escape(&refused, more), "{field}, {value}: {refused:?}");
     }
     for (field, head, value) in [
         ("proc go : Int →[FS] Int", "Bool", "file"),
         ("proc go : Int →[FS] Int", "Bool", "same"),
         ("go : Int →[FS, Console] Int", "Bool", "file"),
-        // The head says it.
-        ("go : a", "(Int →[FS] Int)", "file"),
+        ("go : Int →[FS] a", "Int", "file"),
         // The named type in the field says it.
         ("go : Act", "Bool", "MkAct file"),
     ] {

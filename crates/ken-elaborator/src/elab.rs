@@ -22091,7 +22091,6 @@ fn compute_ordered_field_values(
     class_id: GlobalId,
     head_name: &str,
     head_core: &Term,
-    head_row: &crate::effects::RowType,
     fields: &[(String, RExpr)],
     constraints: &[RInstanceConstraint],
     effect_rows: &CheckedEffectRows<'_>,
@@ -22110,7 +22109,7 @@ fn compute_ordered_field_values(
             ci.field_purities.to_vec(),
             (0..ci.field_releases.len())
                 .map(|i| match ci.field_releases[i] {
-                    FieldRelease::Row(_) => Some(ci.released_row(i).join(head_row.clone())),
+                    FieldRelease::Row(_) => Some(ci.released_row(i)),
                     FieldRelease::OwnLabel => None,
                 })
                 .collect::<Vec<_>>(),
@@ -22164,7 +22163,8 @@ fn compute_ordered_field_values(
 }
 
 /// Whether an instance does with a field no more than it may (`33 §5.2`): `claim`, which is
-/// what a read of the field releases and what the head of the instance carries. None is for a
+/// what a read of the field releases. What the head of the instance carries is no part of it:
+/// the type of a class value does not hold it, so no reader could pay for it. None is for a
 /// field that releases a label of its own, which nobody can pay. `inferred` is what the
 /// instance does.
 fn check_instance_field_purity(
@@ -22213,7 +22213,9 @@ fn check_instance_field_purity(
                     span: span.clone(),
                     reason: format!(
                         "the instance does more than the type of class field \
-                         `{class_name}.{field_name}` says: {err}"
+                         `{class_name}.{field_name}` says: {err}. Write the effect in the \
+                         class, as in `act : Int →[Console] b`; an effect in the head of \
+                         the instance does not count (33 §5.2)"
                     ),
                 })
         }
@@ -22493,7 +22495,6 @@ fn elab_instance_decl(
     });
 
     // ---- admit the instance ----------------------------------------------
-    let head_row = written_type_row(head_type, effect_rows);
     let (instance_id, field_effect_rows, field_obligations) = if has_self_ref {
         // Direct self-referential constraint: encode as a fixpoint-arrow so
         // sct_check sees the self-loop in App position and rejects (`39 §6.4`).
@@ -22542,7 +22543,6 @@ fn elab_instance_decl(
                 class_type_id,
                 &head_name,
                 &head_core,
-                &head_row,
                 fields,
                 constraints,
                 effect_rows,
@@ -22586,7 +22586,6 @@ fn elab_instance_decl(
                 class_type_id,
                 &head_name,
                 &head_core,
-                &head_row,
                 fields,
                 constraints,
                 effect_rows,
