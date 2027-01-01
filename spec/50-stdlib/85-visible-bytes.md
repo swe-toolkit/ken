@@ -109,7 +109,7 @@ Under `-E` alone, inputs `b"a\r"` then `b"\nb\n"` give
 
 ## 4. Completion laws
 
-All twelve public theorems below require checked proofs. The helpers
+All thirteen public theorems below require checked proofs. The helpers
 are private notation. Classify a variable byte against an `Int` code;
 do not compare it to a converted `UInt8` literal. A successful
 `visible_code` test supplies an `Int` equality via `int_eq_sound`.
@@ -325,7 +325,7 @@ The existing `Application.Service.Connection.visible` and `visible_text`
 concern service text over `Char`, not this raw-byte renderer.
 
 The arithmetic and conversions specify the byte values used at runtime.
-In the kernel `UInt8` values are opaque. The existing `uint8_int_retract`
+In the kernel an unknown `UInt8` value is opaque. The existing `uint8_int_retract`
 relates narrowing after widening, not widening after narrowing. It does
 not prove that `caret_low b` falls below `0x80` after subtraction and
 conversion. That range fact is the explicit `low` premise of L4, not a

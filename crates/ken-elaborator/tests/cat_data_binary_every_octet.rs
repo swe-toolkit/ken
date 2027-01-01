@@ -32,11 +32,37 @@ fn the_package_adds_no_trust() {
     assert_eq!(trusted(&env), before);
 }
 
-/// Promise class: durable invariant. MEASURED: a client that claims for an octet below the limit,
-/// or for one at most the limit, that `holds_for_an_octet` gives it from a computation of all
-/// cases, with the limits 256, 255, 1 and 0. CLAIMED: the list has every code from 0 to 255 and no
-/// other, so a claim that fails for one of them is refused. THE GAP: that each code stands in the
-/// list once, which no theorem needs.
+/// Promise class: durable invariant. MEASURED: a client that counts through the list is accepted if
+/// it counts from 0 to 255, and refused if it starts at 1. CLAIMED: the list has every code from 0
+/// to 255, in order, so the premise `is_octet` can be met for every octet of a file. THE GAP: the
+/// premise itself for each of the 256, which takes the kernel too long.
+#[test]
+fn the_list_counts_from_0_to_255() {
+    let client = |first: u8| -> Result<(), ElabError> {
+        let unit = format!(
+            "import Core.Classes.LawfulClasses (IsTrue, bool_and)\n\n\
+             import {MODULE} (every_octet)\n\n\
+             fn counts_up (from : Int) (octets : List UInt8) : Bool =\n  \
+               match octets {{\n    \
+                 Nil ↦ eq_int from 256;\n    \
+                 Cons x rest ↦\n      \
+                   bool_and (eq_int (uint8_to_int x) from) (counts_up (add_int from 1) rest)\n  \
+               }}\n\n\
+             const in_order : Bool = counts_up {first} every_octet\n\n\
+             theorem from_first_to_255 : IsTrue in_order = Proved\n"
+        );
+        let mut env = ElabEnv::new().expect("prelude");
+        env.elaborate_isolated_file_strict_v1(&[catalog_or::catalog_root()], &unit)
+            .map(|_| ())
+    };
+    client(0).expect("the list counts from 0 to 255");
+    assert!(matches!(client(1), Err(ElabError::KernelRejected { .. })));
+}
+
+/// Promise class: durable invariant. MEASURED: clients that claim something of an octet and prove
+/// it with `holds_for_an_octet` from a computation of all cases: that its code is at most 255, at
+/// most 254, at least 0, at least 1, and not 128. CLAIMED: a claim that fails for one octet is
+/// refused. THE GAP: that the list is complete, which `the_list_counts_from_0_to_255` sees.
 #[test]
 fn a_claim_that_fails_for_one_octet_is_refused() {
     let client = |claim: &str| -> Result<(), ElabError> {

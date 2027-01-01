@@ -30,7 +30,7 @@ octet of a list.
 
 ```ken
 import Core.Classes.LawfulClasses
-  (DecEq_instance_UInt8, IsTrue, and_true, bool_and, uint8_deceq_eq, uint8_deceq_sound)
+  (DecEq_instance_UInt8, IsTrue, and_true, bool_and, bool_or, uint8_deceq_eq, uint8_deceq_sound)
 
 import Core.Logic.Transport (cong, trans)
 
@@ -430,12 +430,6 @@ pub theorem holds_for_one_of
           found
   }
 
-fn here_or_later (here : Bool) (later : Bool) : Bool =
-  match here {
-    True ↦ True;
-    False ↦ later
-  }
-
 theorem first_or_later
       (fits : UInt8 → Bool)
       (x : UInt8)
@@ -445,7 +439,7 @@ theorem first_or_later
       (later : IsTrue (contains UInt8 DecEq_instance_UInt8 x rest) → IsTrue (fits x))
       (same : Bool)
     : Equal Bool (uint8_deceq_eq x first) same
-      → IsTrue (here_or_later same (contains UInt8 DecEq_instance_UInt8 x rest))
+      → IsTrue (bool_or same (contains UInt8 DecEq_instance_UInt8 x rest))
       → IsTrue (fits x) =
   match same {
     True ↦
