@@ -6122,7 +6122,7 @@ reference implementation.
    `trans`/`sym`. `§4.4`: every law field closes by
    `Refl` (each concrete operation reduces definitionally once applied, no
    case-split needed).
-7. **Consumers.** `Application.CommandLine.ArgParse`,
+7. **Consumers.** `Capability.Process.Options`,
    `Capability.Filesystem.Path.Posix`, `Data.Binary.BytesPrimitiveContracts`,
    `Data.Collections.NonEmpty`, and `Tooling.Testing.Property` import the
    checked `map`; `Core.Classes.LawfulFunctors` uses `map` with its `id` and

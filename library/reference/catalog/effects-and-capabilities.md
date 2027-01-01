@@ -7,14 +7,13 @@ Authority: **derived reference**
 ## Population and disposition
 
 This index projects the Effect/capability row from every landed catalog card.
-Its population is 39 of 39 cards: 5 rows are `authored` and 34 are
+Its population is 38 of 38 cards: 5 rows are `authored` and 33 are
 `none-declared`. The result is near-empty, not empty. In particular, a package
 living under `Capability/` does not contribute an entry unless its card row
 does; the area name is not widened into a checked effect fact.
 
 | Package card | Disposition | Projected result |
 |---|---|---|
-| [Application/CommandLine/ArgParse](Application/CommandLine/ArgParse.md) | `none-declared` | The canonical checked fences declare no effect row, `proc`, `visits`, or capability value for this package. |
 | [Application/Configuration/Decoder](Application/Configuration/Decoder.md) | `none-declared` | The canonical checked fences declare no effect row, `proc`, `visits`, or capability value; acquisition is outside this package and its entry points consume supplied `ProcessInput` or entries. |
 | [Application/Input/Schema](Application/Input/Schema.md) | `none-declared` | The canonical checked fences declare no effect row, `proc`, `visits`, or capability value; client acquisition and policy remain outside this package. |
 | [Capability/Console/Text](Capability/Console/Text.md) | `authored` | All four checked procedures return `IO (Result IOError Unit)` and declare `visits [Console]`; failures such as broken pipes remain named result values. |

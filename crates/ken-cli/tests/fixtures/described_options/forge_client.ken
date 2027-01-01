@@ -1,0 +1,54 @@
+-- Stands behind the declarations of `catalog/examples/CommandLine/Forge.ken.md`.
+import Capability.Process.Exit (exit_with_message)
+
+import Capability.Process.Options (Refusal, RefusalWith)
+
+fn or_dash (value : Option Bytes) : Bytes =
+  match value {
+    None ↦ b"-";
+    Some text ↦ text
+  }
+
+fn yes_or_no (flag : Bool) : Bytes =
+  match flag {
+    True ↦ b" yes ";
+    False ↦ b" no "
+  }
+
+fn shown (read : Result Ending Job) : Bytes =
+  match read {
+    Err ending ↦
+      match ending {
+        Refusal text ↦ text;
+        RefusalWith _ text ↦ text;
+        OwnText text ↦ text
+      };
+    Ok job ↦
+      match job {
+        BuildJob verbose output input ↦
+          bytes_join
+            (Cons Bytes b"build"
+            (Cons Bytes (yes_or_no verbose)
+            (Cons Bytes (or_dash output)
+            (Cons Bytes b" "
+            (Cons Bytes input
+            (Nil Bytes))))));
+        InspectJob verbose format quiet artifact ↦
+          bytes_join
+            (Cons Bytes b"inspect"
+            (Cons Bytes (yes_or_no verbose)
+            (Cons Bytes (or_dash format)
+            (Cons Bytes (yes_or_no quiet)
+            (Cons Bytes artifact
+            (Nil Bytes))))))
+      }
+  }
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps NoAccess)
+    : HostIO NoAccess ExitCode
+    visits [Console] =
+  match input {
+    MkProcessInput argv _ _ ↦
+      exit_with_message NoAccess (shown (read_forge argv)) ExitCode.Success
+  }
