@@ -8,7 +8,7 @@
 //! **Promise classes.** That both lanes end alike, that the object grows with the tree, and
 //! that the type of an answer does not double it, are durable invariants. Each status is a
 //! normative compatibility vector: a leaf divides 60 by its number, a zero there is a fault.
-//! The two refusals at the end are transition sentinels.
+//! The refusal of a part that nobody reads is a transition sentinel.
 //!
 //! **MEASURED:** the exit status of both lanes, the size of the object, and that a build and
 //! a run end within a limit of processor time. **CLAIMED:** a result of any data that a
@@ -556,40 +556,32 @@ fn size (b : Bool) : Sel b → Int = match b { True ↦ λx. x; False ↦ λx. b
     }
 }
 
-/// Transition sentinels. They retire with LANG-NATIVE-RECURSIVE-FUNCTION-ANSWERS-A-FUNCTION
-/// and with RT-NATIVE-BYTES-AT-COMPUTED-INDEX: native code then compiles the part that
-/// nobody reads, and both programs build.
+/// A part that nobody reads is compiled with the rest. This one takes an octet at a place
+/// that the program computes.
+#[test]
+fn an_unread_part_that_reads_an_octet_builds() {
+    let second = r#"(match bytes_at b"abcd" (mod_int k 4) { None ↦ 0; Some _ ↦ 1 })"#;
+    let program = Program::built(&with_unread("", second));
+    program.ends("bytes_at", &[Some(131), Some(107)]);
+}
+
+/// Transition sentinel. It retires with LANG-NATIVE-RECURSIVE-FUNCTION-ANSWERS-A-FUNCTION:
+/// native code then compiles the part that nobody reads, and the program builds.
 #[test]
 fn an_unread_part_that_native_code_has_no_form_for_refuses_the_program() {
     let adds =
         "fn nat (xs : List Bytes) : Nat = match xs { Nil ↦ Suc Zero; Cons _ r ↦ Suc (nat r) }
 fn adds (n : Nat) : Int → Int = match n { Zero ↦ λq. q; Suc m ↦ λq. (adds m) (add_int q 1) }";
-    for (name, declarations, second, code, cause) in [
-        (
-            "a function that recurs",
-            adds,
-            "adds (nat xs) k",
-            "error[N0003]",
-            "closure expects 1 args but call provides 2",
-        ),
-        (
-            "bytes_at",
-            "",
-            r#"(match bytes_at b"abcd" (mod_int k 4) { None ↦ 0; Some _ ↦ 1 })"#,
-            "error[N0001]",
-            "bytes_at requires a statically known Int index",
-        ),
-    ] {
-        let (program, output) = native_build(&with_unread(declarations, second));
-        let refusal = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(1), "{name}: {refusal}");
-        assert!(
-            refusal.contains(code) && refusal.contains(cause),
-            "{name}: {refusal}"
-        );
-        let run = limited(program.interpreted());
-        assert_eq!(run.status.code(), Some(131), "{name}: {run:?}");
-    }
+    let (program, output) = native_build(&with_unread(adds, "adds (nat xs) k"));
+    let refusal = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{refusal}");
+    assert!(
+        refusal.contains("error[N0003]")
+            && refusal.contains("closure expects 1 args but call provides 2"),
+        "{refusal}"
+    );
+    let run = limited(program.interpreted());
+    assert_eq!(run.status.code(), Some(131), "{run:?}");
 }
 
 /// A run that reads the first part of a result computes the second one too.

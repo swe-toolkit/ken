@@ -1,0 +1,122 @@
+program capabilities FS FullAccess
+
+-- Reads eight octets of input.bin into a buffer and takes one of them out, at the
+-- place that the argument's first digit names.
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Buffer (BufferHandle, MkBufferWindow, freeze)
+
+import Capability.System.IO (readAt)
+
+import Capability.System.Resource
+  (ResourceBodyOk,
+    ResourceBodyResult,
+    ResourceBracketOk,
+    ResourceBracketResult,
+    withBuffer,
+    withResource)
+
+fn digit_at (text : Bytes) (i : Int) : Int =
+  match bytes_at text i {
+    None ↦ (0 : Int);
+    Some d ↦ sub_int (uint8_to_int d) (48 : Int)
+  }
+
+const Body : Type = ResourceBodyResult Unit Bytes
+
+fn body_done (text : Bytes) : HostIO FullAccess Body =
+  host_pure FullAccess Body (ResourceBodyOk Unit Bytes text)
+
+fn octet (text : Bytes) (index : Int) : Bytes =
+  match bytes_at text index {
+    None ↦ b"none";
+    Some found ↦ list_to_bytes (Cons UInt8 found (Nil UInt8))
+  }
+
+proc buffer_body
+      (index : Int) (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
+    : HostIO FullAccess Body
+    visits [FS] =
+  host_bind
+    FullAccess
+    (Result ResourceError ReadProgress)
+    Body
+    (readAt FullAccess file (0 : Int) buffer (MkBufferWindow (0 : Int) (8 : Int)))
+    (λoutcome.
+      match outcome {
+        Err _ ↦ body_done b"read error";
+        Ok ReadProgress.ReadEof ↦ body_done b"eof";
+        Ok (ReadProgress.ReadSome span _) ↦
+          host_bind
+            FullAccess
+            (Result ResourceError Bytes)
+            Body
+            (freeze FullAccess buffer span)
+            (λfrozen.
+              match frozen {
+                Err _ ↦ body_done b"freeze error";
+                Ok octets ↦ body_done (octet octets index)
+              })
+      })
+
+proc file_body
+      (index : Int) (file : Resource ResourceKind.FsHandle)
+    : HostIO FullAccess Body
+    visits [FS] =
+  host_bind
+    FullAccess
+    (Result ResourceError (ResourceBracketResult Unit Bytes))
+    Body
+    (withBuffer FullAccess Unit Bytes (8 : Int) (buffer_body index file))
+    (λoutcome.
+      match outcome {
+        Err _ ↦ body_done b"buffer error";
+        Ok (ResourceBracketOk text) ↦ body_done text;
+        Ok _ ↦ body_done b"buffer bracket"
+      })
+
+fn line (outcome : Result FileError (ResourceBracketResult Unit Bytes)) : Bytes =
+  match outcome {
+    Err _ ↦ b"open error";
+    Ok (ResourceBracketOk text) ↦ text;
+    Ok _ ↦ b"file bracket"
+  }
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
+    visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      match input {
+        MkProcessInput arguments _ _ ↦
+          match arguments {
+            Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 2);
+            Cons name _ ↦
+              host_bind
+                FullAccess
+                (Result FileError (ResourceBracketResult Unit Bytes))
+                ExitCode
+                (withResource
+                  FullAccess
+                  Unit
+                  Bytes
+                  cap
+                  (bytes_encode "input.bin")
+                  ResourceOpenMode.ResourceRead
+                  (file_body (digit_at name (0 : Int))))
+                (λoutcome.
+                  host_bind
+                    FullAccess
+                    (Result IOError Unit)
+                    ExitCode
+                    (host_console
+                      FullAccess
+                      (Result IOError Unit)
+                      (write ConsoleStream.Stdout (line outcome)))
+                    (λ_. host_pure FullAccess ExitCode ExitCode.Success))
+          }
+      }
+  }

@@ -50,7 +50,7 @@ pub(super) enum OperandRoute {
     Int,
     /// One bytes operand; a carried one is viewed as a span.
     CarriedBytes,
-    /// A bytes operand, then an ImmediateInt index.
+    /// A bytes operand, then an Int index.
     BytesAndIndex,
     /// A carried operand refuses at specialized_operands_at.
     SpecializedOnly,
@@ -449,16 +449,7 @@ impl<'a> Lowering<'a> {
                         self.lower_carried_bytes_operand(builder, word)
                     }
                     (1, LoweringOperand::Carried(word)) => {
-                        let tag = builder
-                            .ins()
-                            .band_imm(word.word, crate::boundary_value::BOUNDARY_TAG_MASK as i64);
-                        Self::require_i64(
-                            builder,
-                            tag,
-                            crate::boundary_value::BoundaryTag::ImmediateInt as i64,
-                        );
-                        let value = self.emit_carrier_scalar(builder, word)?;
-                        Ok(self.lower_dynamic_small_int(builder, value))
+                        self.decode_carried_int_operand(builder, word)
                     }
                     (_, LoweringOperand::Carried(_)) => Err(unsupported(LoweringCause::Fragment,
                         "PrimitiveCall",
@@ -1011,14 +1002,14 @@ impl<'a> Lowering<'a> {
             ));
         };
         let (bytes, index) = expect_two_args(NativePrimitive::BytesAt.symbol(), args)?;
-        let Lowered::Int {
-            known: Some(index), ..
-        } = index
-        else {
+        let Lowered::Int { value, known } = index else {
             return Err(unsupported(LoweringCause::Fragment,
                 "PrimitiveCall",
-                "bytes_at requires a statically known Int index",
+                "bytes_at requires an Int index in native lowering",
             ));
+        };
+        let Some(index) = known else {
+            return self.lower_bytes_at_a_computed_index(builder, &bytes, value, none, some);
         };
         if let Lowered::ResponseBytes(span) = bytes {
             let (data, len) = (span.pointer(), span.len());
@@ -1135,6 +1126,69 @@ impl<'a> Lowering<'a> {
                 occurrence: None,
                 args: Vec::new(),
             },
+        })
+    }
+
+    /// The octet at an index that the program computes. The answer has the form that a
+    /// known index gives on bytes of the run time.
+    fn lower_bytes_at_a_computed_index(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        bytes: &Lowered,
+        index: cranelift_codegen::ir::Value,
+        none: &RuntimeSymbol,
+        some: &RuntimeSymbol,
+    ) -> Result<Lowered, CraneliftBackendError> {
+        use cranelift_codegen::ir::condcodes::IntCC;
+        let (data, len) = match bytes {
+            Lowered::Bytes(bytes) => self.constant_text(builder, bytes)?,
+            Lowered::ResponseBytes(span) => (span.pointer(), span.len()),
+            Lowered::BorrowedNativeValue { pointer } => {
+                Self::borrowed_bytes_view(builder, *pointer)
+            }
+            _ => {
+                return Err(unsupported(
+                    LoweringCause::Fragment,
+                    "PrimitiveCall",
+                    "bytes_at requires Bytes in native lowering",
+                ));
+            }
+        };
+        // An Int is Small exactly when it fits `i64`. The payload of a Big one is a slot
+        // number, which could be below the length. Read as unsigned, a negative Small one
+        // is above every length.
+        let tag = self.native_int_tag(builder, index, None)?;
+        let small_tag = crate::NATIVE_INT_SMALL_TAG_V1 as i64;
+        let small = builder.ins().icmp_imm(IntCC::Equal, tag, small_tag);
+        let below = builder.ins().icmp(IntCC::UnsignedLessThan, index, len);
+        let present = builder.ins().band(small, below);
+        let inside = builder.create_block();
+        let outside = builder.create_block();
+        let merge = builder.create_block();
+        builder.append_block_param(merge, types::I64);
+        builder.ins().brif(present, inside, &[], outside, &[]);
+
+        builder.switch_to_block(inside);
+        let address = builder.ins().iadd(data, index);
+        let octet = builder
+            .ins()
+            .load(types::I8, MemFlags::trusted(), address, 0);
+        let octet = builder.ins().uextend(types::I64, octet);
+        builder.ins().jump(merge, &[octet.into()]);
+
+        builder.switch_to_block(outside);
+        let zero = builder.ins().iconst(types::I64, 0);
+        builder.ins().jump(merge, &[zero.into()]);
+
+        builder.switch_to_block(merge);
+        let value = builder.block_params(merge)[0];
+        let tag = builder.ins().iconst(types::I64, small_tag);
+        self.function_local.native_int_tags.insert(value, tag);
+        Ok(Lowered::BorrowedOption {
+            present,
+            value,
+            none: none.clone(),
+            some: some.clone(),
         })
     }
 

@@ -1,0 +1,27 @@
+program capabilities FS FullAccess
+
+import Capability.Process.Exit (host_pure)
+
+fn count (xs : List Bytes) : Int =
+  match xs {
+    Nil ↦ 0;
+    Cons _ rest ↦ add_int 1 (count rest)
+  }
+
+fn pick (s : Bytes) (n : Int) : Int =
+  match bytes_at s n {
+    Some o ↦ uint8_to_int o;
+    None ↦ 9
+  }
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
+    visits [FS, Console] =
+  match input {
+    MkProcessInput args _ _ ↦
+      host_pure
+        FullAccess
+        ExitCode
+        (ExitCode.Failure (int_to_uint8_raw (pick b"AB" (sub_int (count args) 1))))
+  }
