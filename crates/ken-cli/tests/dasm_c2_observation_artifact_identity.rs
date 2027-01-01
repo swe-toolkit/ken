@@ -21,7 +21,7 @@ const EXPECTED_CONFIGURATION: &str = "KEN_DASM_C2_EXPECTED_CONFIGURATION";
 
 // The observer sees joins of scalars. `code_for_input` joins two numbers; the
 // exit codes chosen from it join as carried words and give the observer no row.
-const IDENTITY_SOURCE: &str = r#"program capabilities FS APartial
+const IDENTITY_SOURCE: &str = r#"program capabilities FS ReadOnly
 import Capability.Process.Exit (host_pure)
 fn code_for_input (input : ProcessInput) : Int = match input {
   MkProcessInput arguments _environment _cwd |-> match arguments {
@@ -34,8 +34,8 @@ fn exit_for_input (input : ProcessInput) : ExitCode =
     True |-> ExitCode.Success;
     False |-> ExitCode.Failure 7
   }
-fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode = host_pure APartial ExitCode (exit_for_input input)
+fn main (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode = host_pure ReadOnly ExitCode (exit_for_input input)
 "#;
 
 fn run_with_big_stack<F: FnOnce() + Send + 'static>(f: F) {

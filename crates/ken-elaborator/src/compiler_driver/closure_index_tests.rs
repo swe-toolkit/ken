@@ -1,6 +1,6 @@
 use super::*;
 
-const P3: &str = r#"program capabilities FS AFull, RootExecution Allow
+const P3: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_pure)
 
@@ -11,38 +11,38 @@ fn first_is_slash (path : Bytes) : Bool =
   }
 
 fn main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode =
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode =
   match input {
     MkProcessInput arguments _ _ ↦
       match arguments {
-        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 74);
+        Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 74);
         Cons path _ ↦
           match first_is_slash path {
-            False ↦ host_pure AFull ExitCode (ExitCode.Failure 75);
-            True ↦ host_pure AFull ExitCode ExitCode.Success
+            False ↦ host_pure FullAccess ExitCode (ExitCode.Failure 75);
+            True ↦ host_pure FullAccess ExitCode ExitCode.Success
           }
       }
   }
 "#;
 
-const P2: &str = r#"program capabilities FS AFull, RootExecution Allow
+const P2: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Net.Stream (SocketAddress, socket_unix_path)
 
 import Capability.Process.Exit (host_pure)
 
 fn main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode =
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode =
   match input {
     MkProcessInput arguments _ _ ↦
       match arguments {
-        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 74);
+        Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 74);
         Cons path _ ↦
           match socket_unix_path path {
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 75);
-            Ok _ ↦ host_pure AFull ExitCode ExitCode.Success
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 75);
+            Ok _ ↦ host_pure FullAccess ExitCode ExitCode.Success
           }
       }
   }

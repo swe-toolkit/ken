@@ -16,7 +16,7 @@ use ken_runtime::{
 /// `Char` is a range-refined `Int`, so its value is a Σ pair whose proof half
 /// erases. `grow` builds the tree from the process arguments, which no
 /// normalizer can evaluate, so the recursive body survives to IH collection.
-const PRELUDE: &str = "program capabilities FS AFull
+const PRELUDE: &str = "program capabilities FS FullAccess
 import Capability.Process.Exit (host_pure)
 import Core.Classes.LawfulClasses (charToInt, intToChar)
 fn char_or_zero (code : Int) : Char =
@@ -33,11 +33,11 @@ fn grow (items : List Bytes) : Tree =
   }
 ";
 
-const MAIN: &str = "proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+const MAIN: &str = "proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match input {
     MkProcessInput arguments _ _ ↦
-      host_pure AFull ExitCode (classify (fold (grow arguments)))
+      host_pure FullAccess ExitCode (classify (fold (grow arguments)))
   }
 ";
 

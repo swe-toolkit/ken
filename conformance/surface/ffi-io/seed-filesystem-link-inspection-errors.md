@@ -10,7 +10,7 @@ policies and retains the final-entry metadata controls. The cases here add
 non-permission error observations for both intermediate link inspection and
 reading the final link itself.
 
-Run each case with an `FS AFull` rooted at `R`, in the
+Run each case with an `FS FullAccess` rooted at `R`, in the
 checked interpreter and a native artifact. Run the policy cases under both
 `NoFollow` and `FollowWithinScope`. Observe the returned `FileError` value,
 not only the process exit status.

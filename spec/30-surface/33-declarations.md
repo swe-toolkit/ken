@@ -213,15 +213,15 @@ family and its authority:
 ```ken
 program
 admits Core.Classes.LawfulClasses, Data.Collections.Map
-capabilities FS AFull
+capabilities FS FullAccess
 ```
 
 `capabilities` is chosen because it names the manifest directly. `grants` would
 suggest that a program grants authority to itself, `requires` is already the
 logical-precondition keyword, and `caps` would abbreviate a security-relevant
 boundary. The exact production is in `32 §1`; the v1 authority family is
-`Auth = ANone | APartial | AFull`. At most one authority may be declared for a
-given effect family.
+`Auth = NoAccess | ReadOnly | FullAccess`. At most one authority may be declared
+for a given effect family.
 
 The two sections are orthogonal manifests with one home:
 
@@ -257,7 +257,7 @@ An `FS` declaration may end with `FollowWithinScope`, after its optional
 root:
 
 ```ken
-program capabilities FS APartial "./data" FollowWithinScope
+program capabilities FS ReadOnly "./data" FollowWithinScope
 ```
 
 Only `FS` takes that optional root or policy word; `Resolve Table` takes
@@ -273,7 +273,7 @@ other from the working directory at the start (`38 §1.12.1`). Under every
 other root, operands start at the root and cannot leave it.
 
 A program may opt in to execution as effective user 0 with a final
-`, RootExecution Allow`, for example `program capabilities FS AFull,
+`, RootExecution Allow`, for example `program capabilities FS FullAccess,
 RootExecution Allow`. An omitted marker does not allow such a run. The
 marker is checked startup metadata, not a capability, an FS right, or a
 field of `ProgramCaps`. It neither supplies a missing declaration nor
@@ -638,7 +638,7 @@ is a **surface error** (`24`) — it never reaches the kernel:
   `Nonblocking.WouldBlock` at their checked IDs (§38 §1.13.4).
   `ProcessInput`, `Prod`, and `Unit` are unscoped: `MkProcessInput`,
   `MkProd`, and `MkUnit` are bare names in B, with their exact parent
-  identities. `Auth`'s `ANone`/`APartial`/`AFull`, `Bool`'s
+  identities. `Auth`'s `NoAccess`/`ReadOnly`/`FullAccess`, `Bool`'s
   `True`/`False`, `List`'s `Nil`/`Cons`, `Nat`'s `Zero`/`Suc`,
   `Option`'s `None`/`Some`, `Result`'s `Err`/`Ok`, and `Utf8Error`'s `InvalidUtf8`
   remain bare. `Char`, `HostIO`, transparent `Pair`, and the

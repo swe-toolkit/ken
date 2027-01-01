@@ -107,7 +107,7 @@ fn fmt_fails_loudly_for_unsupported_paths_and_must_parse_bodies() {
 
 /// Promise class: durable invariant; spec 38 §1.11.2 and conformance case
 /// process-spawn-requires-process-and-execute. MEASURED: the checked Process
-/// program runs with FS AFull; removing only FS still elaborates the same main
+/// program runs with FS FullAccess; removing only FS still elaborates the same main
 /// but fails checked entrypoint admission. CLAIMED: a Process declaration
 /// cannot substitute for the required full FS grant. THE GAP: this tests one
 /// missing-FS entrypoint, not every insufficient FS authority.
@@ -127,7 +127,7 @@ fn process_program_requires_its_declared_fs_authority() {
     );
 
     let no_fs = source.replacen(
-        "program capabilities FS AFull, Process",
+        "program capabilities FS FullAccess, Process",
         "program capabilities Process",
         1,
     );
@@ -146,6 +146,6 @@ fn process_program_requires_its_declared_fs_authority() {
         .expect("the Process-only program still elaborates");
     assert!(
         ken_elaborator::program_admission::admit_checked_main(&env).is_err(),
-        "Process without FS AFull must be rejected by entrypoint admission"
+        "Process without FS FullAccess must be rejected by entrypoint admission"
     );
 }

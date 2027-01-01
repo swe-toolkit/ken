@@ -27,7 +27,7 @@ use std::process::{Command, Output};
 
 const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
 
-const PRELUDE: &str = r#"program capabilities FS AFull
+const PRELUDE: &str = r#"program capabilities FS FullAccess
 import Capability.Process.Exit (host_bind, host_fs, host_console, host_pure)
 import Capability.Console.Text (write)
 import Capability.System.Resource
@@ -71,10 +71,10 @@ const DIVIDES: &str = r#"(λx. match eq_int (div_int (4 : Int) (sub_int (bytes_l
 
 fn bracket(body: &str, answer: &str) -> String {
     format!(
-        "host_bind AFull (Result ResourceError (ResourceBracketResult Unit Bytes)) Bytes
-        (withBuffer AFull Unit Bytes (8 : Int)
-          (λh. host_bind AFull Bytes Buf ({body}) (λv. host_pure AFull Buf (ResourceBodyOk Unit Bytes v))))
-        (λr. host_pure AFull Bytes ({answer}))"
+        "host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Bytes)) Bytes
+        (withBuffer FullAccess Unit Bytes (8 : Int)
+          (λh. host_bind FullAccess Bytes Buf ({body}) (λv. host_pure FullAccess Buf (ResourceBodyOk Unit Bytes v))))
+        (λr. host_pure FullAccess Bytes ({answer}))"
     )
 }
 
@@ -99,7 +99,7 @@ fn after(binding: &str, answer: &str) -> Program {
 /// Write `value`, then do `next`.
 fn then(value: &str, next: &str) -> String {
     format!(
-        "host_bind AFull (Result IOError Unit) Bytes (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout ({value}))) (λ_. {next})"
+        "host_bind FullAccess (Result IOError Unit) Bytes (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout ({value}))) (λ_. {next})"
     )
 }
 
@@ -113,22 +113,22 @@ impl Program {
         } = self;
         format!(
             r#"{PRELUDE}
-proc run (xs : List Unit) (a : Bytes) (f : {function_type}) : HostIO AFull Bytes visits [FS, Console] =
+proc run (xs : List Unit) (a : Bytes) (f : {function_type}) : HostIO FullAccess Bytes visits [FS, Console] =
   match xs {{
-    Nil ↦ host_pure AFull Bytes ({last});
+    Nil ↦ host_pure FullAccess Bytes ({last});
     Cons _ rest ↦ {step}
   }}
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {{
     MkProcessInput arguments _ _ ↦
       match arguments {{
-        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (99 : UInt8));
+        Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure (99 : UInt8));
         Cons left rest ↦
-          host_bind AFull Bytes ExitCode (run (units rest) left {function})
-            (λout. host_bind AFull (Result IOError Unit) ExitCode
-              (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (cat out (lit "!\n"))))
-              (λ_. host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8))))
+          host_bind FullAccess Bytes ExitCode (run (units rest) left {function})
+            (λout. host_bind FullAccess (Result IOError Unit) ExitCode
+              (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (cat out (lit "!\n"))))
+              (λ_. host_pure FullAccess ExitCode (ExitCode.Failure (7 : UInt8))))
       }}
   }}
 "#
@@ -230,7 +230,7 @@ fn a_result_written_and_then_passed_on() {
 #[test]
 fn a_result_bound_by_the_host_monad() {
     let step = format!(
-        "host_bind AFull Bytes Bytes (host_pure AFull Bytes (f a)) (λb. {})",
+        "host_bind FullAccess Bytes Bytes (host_pure FullAccess Bytes (f a)) (λb. {})",
         then("b", "run rest b f")
     );
     inside(&step).agrees(&[1, 4], "afaf");

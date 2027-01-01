@@ -197,7 +197,7 @@ fn asks(arms: usize) -> String {
         })
         .collect();
     format!(
-        r#"program capabilities FS AFull, RootExecution Allow
+        r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -207,8 +207,8 @@ import Capability.System.Resource (ResourceBodyResult, ResourceBodyOk, ResourceB
 
 data Kind = Good | Bad Bytes
 
-proc put (to : ConsoleStream) (text : Bytes) : HostIO AFull (Result IOError Unit) visits [FS, Console] =
-  host_console AFull (Result IOError Unit) (write to text)
+proc put (to : ConsoleStream) (text : Bytes) : HostIO FullAccess (Result IOError Unit) visits [FS, Console] =
+  host_console FullAccess (Result IOError Unit) (write to text)
 
 fn number (e : IOError) : Option Int =
   match e {{ {numbers}IOError.Other n ↦ Some Int n }}
@@ -235,17 +235,17 @@ fn cause_of (path : Bytes) : IOError =
     }}
   }}
 
-proc attempt (path : Bytes) : HostIO AFull Kind visits [FS, Console] =
-  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) Kind
-    (withBuffer AFull Unit Unit (8 : Int) (λ_. host_bind AFull (Result IOError Unit) (ResourceBodyResult Unit Unit) (put ConsoleStream.Stdout path) (λ_. host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit))))
-    (λo. host_pure AFull Kind (match o {{ Ok _ ↦ kind (cause_of path); Err _ ↦ Good }}))
+proc attempt (path : Bytes) : HostIO FullAccess Kind visits [FS, Console] =
+  host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit)) Kind
+    (withBuffer FullAccess Unit Unit (8 : Int) (λ_. host_bind FullAccess (Result IOError Unit) (ResourceBodyResult Unit Unit) (put ConsoleStream.Stdout path) (λ_. host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit))))
+    (λo. host_pure FullAccess Kind (match o {{ Ok _ ↦ kind (cause_of path); Err _ ↦ Good }}))
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {{ MkProcessInput arguments _ _ ↦ match arguments {{
-    Nil ↦ host_pure AFull ExitCode ExitCode.Success;
-    Cons path _ ↦ host_bind AFull Kind ExitCode (attempt path) (λk. match k {{
-      Good ↦ host_pure AFull ExitCode ExitCode.Success;
-      Bad reason ↦ host_bind AFull (Result IOError Unit) ExitCode (put ConsoleStream.Stderr reason) (λ_. host_pure AFull ExitCode (ExitCode.Failure (1 : UInt8)))
+    Nil ↦ host_pure FullAccess ExitCode ExitCode.Success;
+    Cons path _ ↦ host_bind FullAccess Kind ExitCode (attempt path) (λk. match k {{
+      Good ↦ host_pure FullAccess ExitCode ExitCode.Success;
+      Bad reason ↦ host_bind FullAccess (Result IOError Unit) ExitCode (put ConsoleStream.Stderr reason) (λ_. host_pure FullAccess ExitCode (ExitCode.Failure (1 : UInt8)))
     }})
   }} }}
 "#
@@ -296,19 +296,19 @@ fn ladder(head: &str, answer: impl Fn(usize) -> String) -> String {
 /// The program exits with `status`, over the length `n` of its argument.
 fn exits(functions: &str, status: &str) -> String {
     format!(
-        "program capabilities FS AFull
+        "program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_pure)
 
 {functions}
 fn status (n : Int) : Int = {status}
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   match input {{
     MkProcessInput arguments _ _ ↦ match arguments {{
-      Nil ↦ host_pure AFull ExitCode ExitCode.Success;
+      Nil ↦ host_pure FullAccess ExitCode ExitCode.Success;
       Cons text _ ↦
-        host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (status (bytes_length text))))
+        host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (status (bytes_length text))))
     }}
   }}
 "
@@ -761,11 +761,11 @@ fn a_chain_given_what_the_host_answers_is_kept() {
         )
         .replace("visits [FS]", "visits [FS, Console]")
         .replace(
-            "host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (status (bytes_length text))))",
-            "host_bind AFull Int ExitCode
-          (host_bind AFull Unit Int (host_console AFull Unit (print_line \"x\"))
-            (λ_. host_pure AFull Int (bytes_length text)))
-          (λm. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (status m))))",
+            "host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (status (bytes_length text))))",
+            "host_bind FullAccess Int ExitCode
+          (host_bind FullAccess Unit Int (host_console FullAccess Unit (print_line \"x\"))
+            (λ_. host_pure FullAccess Int (bytes_length text)))
+          (λm. host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (status m))))",
         );
     let program = Program::new(program);
     keeps(&program, 0..=8);

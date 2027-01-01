@@ -24,7 +24,7 @@ use crate::ifc::{FlowCtx, FlowError, FlowResult, Label};
 use crate::prover::{ProverResult, attempt_with_cert};
 
 pub use ken_host::capability::{
-    AUTH_FULL, AUTH_NONE, AUTH_PARTIAL, Authority, Cap, FsHandle, FsIdentity, FsNames, FsRootSpec,
+    AUTH_FULL_ACCESS, AUTH_NO_ACCESS, AUTH_READ_ONLY, Authority, Cap, FsHandle, FsIdentity, FsNames, FsRootSpec,
     FsScope, RightSet, SymlinkPolicy, authority_flows_to, authority_meet, rights_for_authority,
 };
 

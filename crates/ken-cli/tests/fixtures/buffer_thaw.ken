@@ -1,4 +1,4 @@
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_bind, host_pure)
 
@@ -15,11 +15,11 @@ import Capability.System.Resource
     ResourceBracketBodyError,
     withBuffer)
 
-fn fail_with (code : UInt8) : HostIO AFull (ResourceBodyResult UInt8 Unit) =
-  host_pure AFull (ResourceBodyResult UInt8 Unit) (ResourceBodyErr UInt8 Unit code)
+fn fail_with (code : UInt8) : HostIO FullAccess (ResourceBodyResult UInt8 Unit) =
+  host_pure FullAccess (ResourceBodyResult UInt8 Unit) (ResourceBodyErr UInt8 Unit code)
 
-const passed : HostIO AFull (ResourceBodyResult UInt8 Unit) =
-  host_pure AFull (ResourceBodyResult UInt8 Unit) (ResourceBodyOk UInt8 Unit MkUnit)
+const passed : HostIO FullAccess (ResourceBodyResult UInt8 Unit) =
+  host_pure FullAccess (ResourceBodyResult UInt8 Unit) (ResourceBodyOk UInt8 Unit MkUnit)
 
 fn octets_equal (left : List UInt8) (right : List UInt8) : Bool =
   match left {
@@ -44,14 +44,14 @@ proc refused
       (start : Int)
       (bytes : Bytes)
       (code : UInt8)
-      (next : HostIO AFull (ResourceBodyResult UInt8 Unit))
-    : HostIO AFull (ResourceBodyResult UInt8 Unit)
+      (next : HostIO FullAccess (ResourceBodyResult UInt8 Unit))
+    : HostIO FullAccess (ResourceBodyResult UInt8 Unit)
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError BufferSpan)
     (ResourceBodyResult UInt8 Unit)
-    (thaw AFull buffer start bytes)
+    (thaw FullAccess buffer start bytes)
     (λanswer.
       match answer {
         Err ResourceError.InvalidBounds ↦ next;
@@ -64,17 +64,17 @@ proc expect_bytes
       (span : BufferSpan)
       (expected : Bytes)
       (code : UInt8)
-      (next : HostIO AFull (ResourceBodyResult UInt8 Unit))
-    : HostIO AFull (ResourceBodyResult UInt8 Unit)
+      (next : HostIO FullAccess (ResourceBodyResult UInt8 Unit))
+    : HostIO FullAccess (ResourceBodyResult UInt8 Unit)
     visits [FS] =
   match eq_int (buffer_span_length span) (bytes_length expected) {
     False ↦ fail_with code;
     True ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError Bytes)
         (ResourceBodyResult UInt8 Unit)
-        (spanBytes AFull buffer span)
+        (spanBytes FullAccess buffer span)
         (λanswer.
           match answer {
             Err _ ↦ fail_with code;
@@ -90,14 +90,14 @@ proc expect_invalid_span
       (buffer : BufferHandle)
       (span : BufferSpan)
       (code : UInt8)
-      (next : HostIO AFull (ResourceBodyResult UInt8 Unit))
-    : HostIO AFull (ResourceBodyResult UInt8 Unit)
+      (next : HostIO FullAccess (ResourceBodyResult UInt8 Unit))
+    : HostIO FullAccess (ResourceBodyResult UInt8 Unit)
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Bytes)
     (ResourceBodyResult UInt8 Unit)
-    (spanBytes AFull buffer span)
+    (spanBytes FullAccess buffer span)
     (λanswer.
       match answer {
         Err ResourceError.InvalidBounds ↦ next;
@@ -107,13 +107,13 @@ proc expect_invalid_span
 
 proc replace_window
       (buffer : BufferHandle) (old_span : BufferSpan)
-    : HostIO AFull (ResourceBodyResult UInt8 Unit)
+    : HostIO FullAccess (ResourceBodyResult UInt8 Unit)
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError BufferSpan)
     (ResourceBodyResult UInt8 Unit)
-    (thaw AFull buffer (2 : Int) (bytes_encode "hello"))
+    (thaw FullAccess buffer (2 : Int) (bytes_encode "hello"))
     (λanswer.
       match answer {
         Err _ ↦ fail_with (31 : UInt8);
@@ -128,13 +128,13 @@ proc replace_window
 
 proc foreign_buffer
       (foreign_span : BufferSpan) (buffer : BufferHandle)
-    : HostIO AFull (ResourceBodyResult UInt8 Unit)
+    : HostIO FullAccess (ResourceBodyResult UInt8 Unit)
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError BufferSpan)
     (ResourceBodyResult UInt8 Unit)
-    (thaw AFull buffer (11 : Int) (bytes_encode "world"))
+    (thaw FullAccess buffer (11 : Int) (bytes_encode "world"))
     (λanswer.
       match answer {
         Err _ ↦ fail_with (41 : UInt8);
@@ -149,13 +149,13 @@ proc foreign_buffer
 
 proc check_foreign
       (buffer : BufferHandle) (span : BufferSpan)
-    : HostIO AFull (ResourceBodyResult UInt8 Unit)
+    : HostIO FullAccess (ResourceBodyResult UInt8 Unit)
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult UInt8 Unit))
     (ResourceBodyResult UInt8 Unit)
-    (withBuffer AFull UInt8 Unit (16 : Int) (foreign_buffer span))
+    (withBuffer FullAccess UInt8 Unit (16 : Int) (foreign_buffer span))
     (λanswer.
       match answer {
         Ok (ResourceBracketOk _) ↦ replace_window buffer span;
@@ -164,12 +164,12 @@ proc check_foreign
         Err _ ↦ fail_with (45 : UInt8)
       })
 
-proc body (buffer : BufferHandle) : HostIO AFull (ResourceBodyResult UInt8 Unit) visits [FS] =
+proc body (buffer : BufferHandle) : HostIO FullAccess (ResourceBodyResult UInt8 Unit) visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError BufferSpan)
     (ResourceBodyResult UInt8 Unit)
-    (thaw AFull buffer (11 : Int) (bytes_encode "hello"))
+    (thaw FullAccess buffer (11 : Int) (bytes_encode "hello"))
     (λanswer.
       match answer {
         Err _ ↦ fail_with (11 : UInt8);
@@ -197,49 +197,49 @@ proc body (buffer : BufferHandle) : HostIO AFull (ResourceBodyResult UInt8 Unit)
                   (check_foreign buffer span))))
       })
 
-fn escape (buffer : BufferHandle) : HostIO AFull (ResourceBodyResult Unit BufferHandle) =
+fn escape (buffer : BufferHandle) : HostIO FullAccess (ResourceBodyResult Unit BufferHandle) =
   host_pure
-    AFull
+    FullAccess
     (ResourceBodyResult Unit BufferHandle)
     (ResourceBodyOk Unit BufferHandle buffer)
 
-proc after_settlement : HostIO AFull ExitCode visits [FS] =
+proc after_settlement : HostIO FullAccess ExitCode visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult Unit BufferHandle))
     ExitCode
-    (withBuffer AFull Unit BufferHandle (16 : Int) escape)
+    (withBuffer FullAccess Unit BufferHandle (16 : Int) escape)
     (λanswer.
       match answer {
         Ok (ResourceBracketOk buffer) ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError BufferSpan)
             ExitCode
-            (thaw AFull buffer (2 : Int) (bytes_encode "stale"))
+            (thaw FullAccess buffer (2 : Int) (bytes_encode "stale"))
             (λanswer.
               match answer {
-                Err ResourceError.Closed ↦ host_pure AFull ExitCode ExitCode.Success;
-                Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (51 : UInt8));
-                Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (52 : UInt8))
+                Err ResourceError.Closed ↦ host_pure FullAccess ExitCode ExitCode.Success;
+                Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (51 : UInt8));
+                Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (52 : UInt8))
               });
-        Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (53 : UInt8));
-        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (54 : UInt8))
+        Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (53 : UInt8));
+        Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (54 : UInt8))
       })
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult UInt8 Unit))
     ExitCode
-    (withBuffer AFull UInt8 Unit (16 : Int) body)
+    (withBuffer FullAccess UInt8 Unit (16 : Int) body)
     (λanswer.
       match answer {
         Ok (ResourceBracketOk _) ↦ after_settlement;
-        Ok (ResourceBracketBodyError code) ↦ host_pure AFull ExitCode (ExitCode.Failure code);
-        Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (61 : UInt8));
-        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (62 : UInt8))
+        Ok (ResourceBracketBodyError code) ↦ host_pure FullAccess ExitCode (ExitCode.Failure code);
+        Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (61 : UInt8));
+        Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (62 : UInt8))
       })

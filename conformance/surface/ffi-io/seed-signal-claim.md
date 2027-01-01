@@ -46,7 +46,7 @@ periodic delivery or the sender pid.
 - promise class: durable invariant.
 - spec: `38 §1.16.7` and `36 §1.4`.
 - given: in a fresh Strict client, import the signal-claim operations and
-  construct a claim for `[User1]`. Open it with `ANone`, call Take, and declare
+  construct a claim for `[User1]`. Open it with `NoAccess`, call Take, and declare
   `[FS]` with no resource grant. Compare with the otherwise identical client
   after removing only `[FS]`.
 - expect: the `[FS]` client accepts without a grant and Take returns
@@ -252,7 +252,7 @@ periodic delivery or the sender pid.
 
 ## Stream exchange control
 
-Native-build the [stream-only fixture]. In a fresh writable `FS AFull`
+Native-build the [stream-only fixture]. In a fresh writable `FS FullAccess`
 root, create `px11-payload.bin` containing exactly the seven ASCII bytes
 `PX11ok!`, with no newline. Run the executable from that root with
 arguments `4` and `unused` (IPv4 loopback; the Unix path is not used).

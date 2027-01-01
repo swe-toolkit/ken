@@ -42,13 +42,13 @@ Import the module and call its function in a program. For example, a program
 can use `whole 4 2` as its exit status:
 
 ```ken
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_pure)
 import L (whole)
 
-proc main (input : ProcessInput) (_c : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
-  host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (whole 4 2)))
+proc main (input : ProcessInput) (_c : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
+  host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (whole 4 2)))
 ```
 
 Save this as `main.ken`. Create `resource-profile.json` with the required

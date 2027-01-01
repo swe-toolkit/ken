@@ -1,4 +1,4 @@
-program capabilities FS AFull, Net Loopback, RootExecution Allow
+program capabilities FS FullAccess, Net Loopback, RootExecution Allow
 
 import Capability.Net.Stream
   (socket_ipv4,
@@ -52,18 +52,18 @@ const address : SocketAddress =
     (VNil UInt8)))))
     (0 : UInt16)
 
-const failed : HostIO AFull (ResourceBodyResult Unit Unit) =
-  host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+const failed : HostIO FullAccess (ResourceBodyResult Unit Unit) =
+  host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
 
-const passed : HostIO AFull (ResourceBodyResult Unit Unit) =
-  host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
+const passed : HostIO FullAccess (ResourceBodyResult Unit Unit) =
+  host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
 
 proc bracket_body
-      (action : HostIO AFull (Result ResourceError (ResourceBracketResult Unit Unit)))
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+      (action : HostIO FullAccess (Result ResourceError (ResourceBracketResult Unit Unit)))
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [FS, Net] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult Unit Unit))
     (ResourceBodyResult Unit Unit)
     action
@@ -84,12 +84,12 @@ const deadline : Deadline = Deadline.MkDeadline (MonotonicInstant.MkMonotonicIns
 
 proc on_ok
       (a : Type)
-      (action : HostIO AFull (Result ResourceError a))
-      (next : a → HostIO AFull (ResourceBodyResult Unit Unit))
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+      (action : HostIO FullAccess (Result ResourceError a))
+      (next : a → HostIO FullAccess (ResourceBodyResult Unit Unit))
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [FS, Net] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError a)
     Body
     action
@@ -100,12 +100,12 @@ proc on_ok
       })
 
 proc expect_ready
-      (set : Set) (next : HostIO AFull (ResourceBodyResult Unit Unit))
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+      (set : Set) (next : HostIO FullAccess (ResourceBodyResult Unit Unit))
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [FS, Net] =
   on_ok
     ReadinessOutcome
-    (readiness_wait AFull set deadline)
+    (readiness_wait FullAccess set deadline)
     (λobserved.
       match observed {
         ReadinessReady event tail ↦
@@ -133,12 +133,12 @@ proc expect_ready
 const window : BufferWindow = MkBufferWindow (0 : Int) (1 : Int)
 
 proc expect_idle
-      (rx : Socket) (buffer : BufferHandle) (next : HostIO AFull Body)
-    : HostIO AFull Body
+      (rx : Socket) (buffer : BufferHandle) (next : HostIO FullAccess Body)
+    : HostIO FullAccess Body
     visits [FS, Net] =
   on_ok
     (Nonblocking ReadProgress)
-    (receive_socket_nonblocking AFull rx buffer window)
+    (receive_socket_nonblocking FullAccess rx buffer window)
     (λreply.
       match reply {
         Nonblocking.WouldBlock ↦ next;
@@ -146,12 +146,12 @@ proc expect_idle
       })
 
 proc drain_byte
-      (rx : Socket) (buffer : BufferHandle) (next : HostIO AFull Body)
-    : HostIO AFull Body
+      (rx : Socket) (buffer : BufferHandle) (next : HostIO FullAccess Body)
+    : HostIO FullAccess Body
     visits [FS, Net] =
   on_ok
     (Nonblocking ReadProgress)
-    (receive_socket_nonblocking AFull rx buffer window)
+    (receive_socket_nonblocking FullAccess rx buffer window)
     (λreply.
       match reply {
         Nonblocking.WouldBlock ↦ failed;
@@ -166,18 +166,18 @@ proc write_byte
       (file : Resource ResourceKind.FsHandle)
       (tx : Socket)
       (buffer : BufferHandle)
-      (next : HostIO AFull Body)
-    : HostIO AFull Body
+      (next : HostIO FullAccess Body)
+    : HostIO FullAccess Body
     visits [FS, Net] =
   on_ok
     ReadProgress
-    (readAt AFull file (0 : Int) buffer window)
+    (readAt FullAccess file (0 : Int) buffer window)
     (λfilled.
       match filled {
         ReadProgress.ReadSome span _ ↦
           on_ok
             WriteProgress
-            (send_socket AFull tx buffer span)
+            (send_socket FullAccess tx buffer span)
             (λsent.
               match sent {
                 WriteProgress.Wrote _ ↦ next
@@ -191,12 +191,12 @@ proc watch
       (rx : Socket)
       (buffer : BufferHandle)
       (set : Set)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS, Net] =
   on_ok
     Unit
     (readiness_register
-      AFull
+      FullAccess
       set
       ResourceKind.SocketStream
       rx
@@ -210,26 +210,26 @@ proc transfer
       (tx : Socket)
       (rx : Socket)
       (buffer : BufferHandle)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS, Net] =
-  bracket_body (with_readiness_set AFull Unit Unit (watch file tx rx buffer))
+  bracket_body (with_readiness_set FullAccess Unit Unit (watch file tx rx buffer))
 
 proc accept_ready
       (file : Resource ResourceKind.FsHandle)
       (listener : Resource ResourceKind.SocketListener)
       (tx : Resource ResourceKind.SocketStream)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [FS, Net] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (Nonblocking (ResourceBracketResult Unit Unit)))
     (ResourceBodyResult Unit Unit)
     (with_socket_accept_nonblocking
-      AFull
+      FullAccess
       Unit
       Unit
       listener
-      (λrx. bracket_body (withBuffer AFull Unit Unit (8 : Int) (transfer file tx rx))))
+      (λrx. bracket_body (withBuffer FullAccess Unit Unit (8 : Int) (transfer file tx rx))))
     (λsettled.
       match settled {
         Ok (Nonblocking.Completed (ResourceBracketOk _)) ↦ passed;
@@ -238,35 +238,35 @@ proc accept_ready
       })
 
 proc accept_pair
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (file : Resource ResourceKind.FsHandle)
       (listener : Resource ResourceKind.SocketListener)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [FS, Net] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (Nonblocking (ResourceBracketResult Unit Unit)))
     (ResourceBodyResult Unit Unit)
     (with_socket_accept_nonblocking
-      AFull
+      FullAccess
       Unit
       Unit
       listener
-      (λunexpected. bracket_body (withBuffer AFull Unit Unit (3 : Int) (λsentinel. failed))))
+      (λunexpected. bracket_body (withBuffer FullAccess Unit Unit (3 : Int) (λsentinel. failed))))
     (λidle.
       match idle {
         Ok Nonblocking.WouldBlock ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError SocketAddress)
             (ResourceBodyResult Unit Unit)
-            (socket_local_address AFull (ListeningSocket listener))
+            (socket_local_address FullAccess (ListeningSocket listener))
             (λlocal.
               match local {
                 Ok assigned ↦
                   bracket_body
                     (with_socket_connection
-                      AFull
+                      FullAccess
                       Unit
                       Unit
                       cap
@@ -279,17 +279,17 @@ proc accept_pair
       })
 
 proc main
-      (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Net] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       host_bind
-        AFull
+        FullAccess
         (Result FileError (ResourceBracketResult Unit Unit))
         ExitCode
         (withResource
-          AFull
+          FullAccess
           Unit
           Unit
           cap
@@ -297,11 +297,11 @@ proc main
           ResourceOpenMode.ResourceRead
           (λfile.
             bracket_body
-              (with_socket_listener AFull Unit Unit cap address (accept_pair cap file))))
+              (with_socket_listener FullAccess Unit Unit cap address (accept_pair cap file))))
         (λsettled.
           match settled {
-            Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
-            Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (19 : UInt8));
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (20 : UInt8))
+            Ok (ResourceBracketOk _) ↦ host_pure FullAccess ExitCode ExitCode.Success;
+            Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (19 : UInt8));
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (20 : UInt8))
           })
   }

@@ -3,30 +3,30 @@ fn output_dir(name: &str) -> tempfile::TempDir {
     tempfile::Builder::new().prefix(&prefix).tempdir().unwrap()
 }
 
-const PROGRAM: &str = r#"program capabilities FS APartial
+const PROGRAM: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (flush, write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 proc write_then_exit (bytes : Bytes) (code : ExitCode)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial (Result IOError Unit) ExitCode
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout bytes))
-    (\_. host_bind APartial (Result IOError Unit) ExitCode
-      (host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout))
-      (\_. host_pure APartial ExitCode code))
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) ExitCode
+    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout bytes))
+    (\_. host_bind ReadOnly (Result IOError Unit) ExitCode
+      (host_console ReadOnly (Result IOError Unit) (flush ConsoleStream.Stdout))
+      (\_. host_pure ReadOnly ExitCode code))
 
 proc finish (outcome : Result Bytes Bytes)
-  : HostIO APartial ExitCode visits [Console] =
+  : HostIO ReadOnly ExitCode visits [Console] =
   match outcome {
     Err bytes |-> write_then_exit bytes (ExitCode.Failure 7);
     Ok bytes |-> write_then_exit bytes ExitCode.Success
   }
 
 proc produce (as_ok : Bool)
-  : HostIO APartial (Result Bytes Bytes) visits [Console] =
-  host_bind APartial (Result IOError Unit) (Result Bytes Bytes)
-    (host_console APartial (Result IOError Unit)
+  : HostIO ReadOnly (Result Bytes Bytes) visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) (Result Bytes Bytes)
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "seed:")))
-    (\written. host_pure APartial (Result Bytes Bytes)
+    (\written. host_pure ReadOnly (Result Bytes Bytes)
       (match written {
         Err _ |-> Err Bytes Bytes (bytes_encode "write-error");
         Ok _ |-> match as_ok {
@@ -35,14 +35,14 @@ proc produce (as_ok : Bool)
         }
       }))
 
-proc run_case (as_ok : Bool) : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial (Result Bytes Bytes) ExitCode (produce as_ok) (\outcome. finish outcome)
+proc run_case (as_ok : Bool) : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly (Result Bytes Bytes) ExitCode (produce as_ok) (\outcome. finish outcome)
 
-proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure APartial ExitCode (ExitCode.Failure 99);
+      Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 99);
       Cons _ tail |-> match tail {
         Nil |-> run_case True;
         Cons _ _ |-> run_case False
@@ -51,48 +51,48 @@ proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
   }
 "#;
 
-const IGNORED_PROGRAM: &str = r#"program capabilities FS APartial
+const IGNORED_PROGRAM: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 proc produce
-  : HostIO APartial (Result Bytes Bytes) visits [Console] =
-  host_bind APartial (Result IOError Unit) (Result Bytes Bytes)
-    (host_console APartial (Result IOError Unit)
+  : HostIO ReadOnly (Result Bytes Bytes) visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) (Result Bytes Bytes)
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "ignored")))
-    (\written. host_pure APartial (Result Bytes Bytes)
+    (\written. host_pure ReadOnly (Result Bytes Bytes)
       (match written {
         Err _ |-> Err Bytes Bytes (bytes_encode "ignored-error");
         Ok _ |-> Ok Bytes Bytes (bytes_encode "ignored-ok")
       }))
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial (Result Bytes Bytes) ExitCode produce
-    (\_outcome. host_pure APartial ExitCode ExitCode.Success)
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly (Result Bytes Bytes) ExitCode produce
+    (\_outcome. host_pure ReadOnly ExitCode ExitCode.Success)
 "#;
 
-const DYNAMIC_CARRIER_PROGRAM: &str = r#"program capabilities FS APartial
+const DYNAMIC_CARRIER_PROGRAM: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (write)
 import Capability.Filesystem.Authority (readFile)
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 proc write_then_fail (bytes : Bytes)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial (Result IOError Unit) ExitCode
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout bytes))
-    (\_. host_pure APartial ExitCode (ExitCode.Failure 36))
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) ExitCode
+    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout bytes))
+    (\_. host_pure ReadOnly ExitCode (ExitCode.Failure 36))
 
 proc finish_dynamic (outcome : Result Bytes Bytes)
-  : HostIO APartial ExitCode visits [Console] =
+  : HostIO ReadOnly ExitCode visits [Console] =
   match outcome {
     Err bytes |-> write_then_fail bytes;
-    Ok _ |-> host_pure APartial ExitCode (ExitCode.Failure 83)
+    Ok _ |-> host_pure ReadOnly ExitCode (ExitCode.Failure 83)
   }
 
-proc produce_dynamic (cap : Cap APartial) (path : Bytes)
-  : HostIO APartial (Result Bytes Bytes) visits [FS, Console] =
-  host_bind APartial (Result FileError Bytes) (Result Bytes Bytes)
-    (host_fs APartial (Result FileError Bytes) (readFile APartial cap path))
-    (\read. host_pure APartial (Result Bytes Bytes)
+proc produce_dynamic (cap : Cap ReadOnly) (path : Bytes)
+  : HostIO ReadOnly (Result Bytes Bytes) visits [FS, Console] =
+  host_bind ReadOnly (Result FileError Bytes) (Result Bytes Bytes)
+    (host_fs ReadOnly (Result FileError Bytes) (readFile ReadOnly cap path))
+    (\read. host_pure ReadOnly (Result Bytes Bytes)
       (match read {
         Ok bytes |-> Ok Bytes Bytes bytes;
         Err error |-> match error {
@@ -117,16 +117,16 @@ proc produce_dynamic (cap : Cap APartial) (path : Bytes)
         }
       }))
 
-proc main (input : ProcessInput) (caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [FS, Console] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure APartial ExitCode (ExitCode.Failure 81);
+      Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 81);
       Cons _argv0 rest |-> match rest {
-        Nil |-> host_pure APartial ExitCode (ExitCode.Failure 82);
+        Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 82);
         Cons path _ |-> match caps {
           ProgramCaps.MkProgramCaps cap |->
-            host_bind APartial (Result Bytes Bytes) ExitCode
+            host_bind ReadOnly (Result Bytes Bytes) ExitCode
               (produce_dynamic cap path)
               (\outcome. finish_dynamic outcome)
         }

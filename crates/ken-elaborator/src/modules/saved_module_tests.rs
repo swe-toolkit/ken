@@ -537,7 +537,7 @@ fn a_use_after_an_instance_of_its_own_needs_an_admitted_package() {
     let root = Root::new(&[
         ("P", "pub class Mark a { tag : Bool }\ninstance Mark Int { tag = True }\n"),
         ("K", "import P (Mark)\npub data Own = MkOwn\ninstance Mark Own { tag = True }\npub fn used (x : Int) : Int where Mark Int = x\n"),
-        ("Admits", &format!("program\nadmits P\ncapabilities FS AFull\n{using}")),
+        ("Admits", &format!("program\nadmits P\ncapabilities FS FullAccess\n{using}")),
         ("Silent", using),
     ]);
     let enter = |entry: &str, files: Option<SavedModules>| {

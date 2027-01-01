@@ -1,4 +1,4 @@
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_bind, host_pure)
 
@@ -21,20 +21,20 @@ const Bracket : Type = ResourceBracketResult UInt8 Unit
 
 const Counter : Type = Resource ResourceKind.EventCounter
 
-fn fail (code : UInt8) : HostIO AFull Body =
-  host_pure AFull Body (ResourceBodyErr UInt8 Unit code)
+fn fail (code : UInt8) : HostIO FullAccess Body =
+  host_pure FullAccess Body (ResourceBodyErr UInt8 Unit code)
 
-const pass : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk UInt8 Unit MkUnit)
+const pass : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk UInt8 Unit MkUnit)
 
 proc on_ok
       (a : Type)
-      (action : HostIO AFull (Result ResourceError a))
+      (action : HostIO FullAccess (Result ResourceError a))
       (code : UInt8)
-      (next : a → HostIO AFull Body)
-    : HostIO AFull Body
+      (next : a → HostIO FullAccess Body)
+    : HostIO FullAccess Body
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError a)
     Body
     action
@@ -44,18 +44,18 @@ proc on_ok
         Err _ ↦ fail code
       })
 
-proc expect_empty (counter : Counter) : HostIO AFull Body visits [FS] =
+proc expect_empty (counter : Counter) : HostIO FullAccess Body visits [FS] =
   on_ok
-    (Nonblocking UInt64) (event_counter_take AFull counter) 21
+    (Nonblocking UInt64) (event_counter_take FullAccess counter) 21
     (λtaken.
       match taken {
         Nonblocking.Completed _ ↦ fail 21;
         Nonblocking.WouldBlock ↦ pass
       })
 
-proc expect_seven (counter : Counter) : HostIO AFull Body visits [FS] =
+proc expect_seven (counter : Counter) : HostIO FullAccess Body visits [FS] =
   on_ok
-    (Nonblocking UInt64) (event_counter_take AFull counter) 20
+    (Nonblocking UInt64) (event_counter_take FullAccess counter) 20
     (λtaken.
       match taken {
         Nonblocking.Completed count ↦
@@ -66,18 +66,18 @@ proc expect_seven (counter : Counter) : HostIO AFull Body visits [FS] =
         Nonblocking.WouldBlock ↦ fail 20
       })
 
-proc add_four (counter : Counter) : HostIO AFull Body visits [FS] =
+proc add_four (counter : Counter) : HostIO FullAccess Body visits [FS] =
   on_ok
-    (Nonblocking Unit) (event_counter_add AFull counter 4) 19
+    (Nonblocking Unit) (event_counter_add FullAccess counter 4) 19
     (λadded.
       match added {
         Nonblocking.Completed _ ↦ expect_seven counter;
         Nonblocking.WouldBlock ↦ fail 19
       })
 
-proc add_and_take (counter : Counter) : HostIO AFull Body visits [FS] =
+proc add_and_take (counter : Counter) : HostIO FullAccess Body visits [FS] =
   on_ok
-    (Nonblocking Unit) (event_counter_add AFull counter 3) 18
+    (Nonblocking Unit) (event_counter_add FullAccess counter 3) 18
     (λadded.
       match added {
         Nonblocking.Completed _ ↦ add_four counter;
@@ -85,17 +85,17 @@ proc add_and_take (counter : Counter) : HostIO AFull Body visits [FS] =
       })
 
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Bracket)
     ExitCode
-    (with_event_counter AFull UInt8 Unit add_and_take)
+    (with_event_counter FullAccess UInt8 Unit add_and_take)
     (λobserved.
       host_pure
-        AFull
+        FullAccess
         ExitCode
         (match observed {
           Ok bracket ↦

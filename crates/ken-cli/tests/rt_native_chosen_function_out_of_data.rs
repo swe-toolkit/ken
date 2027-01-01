@@ -31,7 +31,7 @@ fn boxed (a : List Bytes) : Fn =
 /// A program that exits with `act` of its arguments.
 fn program(declarations: &str) -> String {
     format!(
-        "program capabilities FS AFull
+        "program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_pure)
 
@@ -40,9 +40,9 @@ fn len (xs : List Bytes) : Int =
 
 {declarations}
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   match input {{ MkProcessInput arguments _ _ ↦
-    host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (act arguments))) }}
+    host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (act arguments))) }}
 "
     )
 }

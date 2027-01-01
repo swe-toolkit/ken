@@ -37,7 +37,7 @@ const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
 /// larger program in an unoptimized build; the harness gives a test 2 MiB.
 const STACK: usize = 256 * 1024 * 1024;
 
-const PRELUDE: &str = r#"program capabilities FS AFull
+const PRELUDE: &str = r#"program capabilities FS FullAccess
 
 import Capability.Console.Text (write)
 import Capability.Filesystem.Authority (withDirectory)
@@ -58,15 +58,15 @@ fn size (xs : List Bytes) : Int = match xs { Nil ↦ (0 : Int); Cons _ more ↦ 
 fn first (names : List Bytes) : Option Bytes =
   match names { Nil ↦ None Bytes; Cons name _ ↦ Some Bytes name }
 
-proc pure (n : Int) : HostIO AFull Int visits [FS, Console] = host_pure AFull Int n
-proc then_int (m : HostIO AFull Int) (k : Int → HostIO AFull Int) : HostIO AFull Int
-    visits [FS, Console] = host_bind AFull Int Int m k
-proc told (text : String) (n : Int) : HostIO AFull Int visits [FS, Console] =
-  host_bind AFull Said Int
-    (host_console AFull Said (write ConsoleStream.Stdout (bytes_encode text))) (λ_. pure n)
-proc last (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull Int ExitCode (told "3" n)
-    (λv. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw v)))
+proc pure (n : Int) : HostIO FullAccess Int visits [FS, Console] = host_pure FullAccess Int n
+proc then_int (m : HostIO FullAccess Int) (k : Int → HostIO FullAccess Int) : HostIO FullAccess Int
+    visits [FS, Console] = host_bind FullAccess Int Int m k
+proc told (text : String) (n : Int) : HostIO FullAccess Int visits [FS, Console] =
+  host_bind FullAccess Said Int
+    (host_console FullAccess Said (write ConsoleStream.Stdout (bytes_encode text))) (λ_. pure n)
+proc last (n : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess Int ExitCode (told "3" n)
+    (λv. host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw v)))
 
 fn answer (settled : Settled) : Int =
   match settled {
@@ -75,41 +75,41 @@ fn answer (settled : Settled) : Int =
     ResourceBracketReleaseError _ ↦ (90 : Int);
     ResourceBracketBodyAndReleaseError _ _ ↦ (93 : Int)
   }
-proc gives (n : Int) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Int Body (told "in" n) (λv. host_pure AFull Body (ResourceBodyOk Int Int v))
-proc fails (n : Int) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Int Body (told "in" n) (λv. host_pure AFull Body (ResourceBodyErr Int Int v))
-proc buffer (body : HostIO AFull Body) : HostIO AFull Int visits [FS, Console] =
-  host_bind AFull (Result ResourceError Settled) Int (withBuffer AFull Int Int (8 : Int) (λ_. body))
+proc gives (n : Int) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Int Body (told "in" n) (λv. host_pure FullAccess Body (ResourceBodyOk Int Int v))
+proc fails (n : Int) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Int Body (told "in" n) (λv. host_pure FullAccess Body (ResourceBodyErr Int Int v))
+proc buffer (body : HostIO FullAccess Body) : HostIO FullAccess Int visits [FS, Console] =
+  host_bind FullAccess (Result ResourceError Settled) Int (withBuffer FullAccess Int Int (8 : Int) (λ_. body))
     (λo. match o { Ok settled ↦ pure (answer settled); Err _ ↦ pure (91 : Int) })
-proc opened (n : Int) : HostIO AFull Int visits [FS, Console] = buffer (gives n)
-proc directory (cap : Cap AFull) (path : Bytes) (n : Int) : HostIO AFull Int visits [FS, Console] =
-  host_bind AFull (Result FileError Settled) Int
-    (withDirectory AFull Int Int cap path (λ_. gives n))
+proc opened (n : Int) : HostIO FullAccess Int visits [FS, Console] = buffer (gives n)
+proc directory (cap : Cap FullAccess) (path : Bytes) (n : Int) : HostIO FullAccess Int visits [FS, Console] =
+  host_bind FullAccess (Result FileError Settled) Int
+    (withDirectory FullAccess Int Int cap path (λ_. gives n))
     (λo. match o { Ok settled ↦ pure (answer settled); Err _ ↦ pure (92 : Int) })
 
 fn is_found (found : Found) : Int = match found { Ok _ ↦ (3 : Int); Err _ ↦ (4 : Int) }
 fn known (found : Result ResourceError FileMetadata) : Found =
   match found { Ok m ↦ Ok IOError FileMetadata m; Err _ ↦ Err IOError FileMetadata IOError.NotFound }
-proc by_resource (cap : Cap AFull) (path : Bytes) : HostIO AFull Int visits [FS, Console] =
-  host_bind AFull (Result FileError (ResourceBracketResult Found Found)) Int
-    (withResource AFull Found Found cap path ResourceOpenMode.ResourceMetadata
-      (λfile. resource_as_error AFull Found
-        (host_bind AFull (Result ResourceError FileMetadata) Found (resourceMetadata AFull file)
-          (λf. host_pure AFull Found (known f)))))
+proc by_resource (cap : Cap FullAccess) (path : Bytes) : HostIO FullAccess Int visits [FS, Console] =
+  host_bind FullAccess (Result FileError (ResourceBracketResult Found Found)) Int
+    (withResource FullAccess Found Found cap path ResourceOpenMode.ResourceMetadata
+      (λfile. resource_as_error FullAccess Found
+        (host_bind FullAccess (Result ResourceError FileMetadata) Found (resourceMetadata FullAccess file)
+          (λf. host_pure FullAccess Found (known f)))))
     (λe. match e { Ok _ ↦ pure (3 : Int); Err _ ↦ pure (4 : Int) })
-proc by_target (cap : Cap AFull) (path : Bytes) : HostIO AFull Int visits [FS, Console] =
-  host_bind AFull Found Int (target_metadata AFull cap path) (λf. pure (is_found f))
-proc by_entry (cap : Cap AFull) (path : Bytes) : HostIO AFull Int visits [FS, Console] =
-  host_bind AFull Found Int (entry_metadata AFull cap path) (λf. pure (is_found f))
+proc by_target (cap : Cap FullAccess) (path : Bytes) : HostIO FullAccess Int visits [FS, Console] =
+  host_bind FullAccess Found Int (target_metadata FullAccess cap path) (λf. pure (is_found f))
+proc by_entry (cap : Cap FullAccess) (path : Bytes) : HostIO FullAccess Int visits [FS, Console] =
+  host_bind FullAccess Found Int (entry_metadata FullAccess cap path) (λf. pure (is_found f))
 "#;
 
 /// A program that ends with `body`, which sees the operands as `args` and has `cap`.
 fn program(more: &str, body: &str) -> String {
     format!(
         "{PRELUDE}{more}
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {{ MkProcessInput args _ _ ↦ match caps {{ ProgramCaps.MkProgramCaps cap ↦ {body} }} }}
 "
     )
@@ -117,7 +117,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
 
 /// The answer of `action` is the exit status, after a `3` on standard output.
 fn ends_with(action: &str) -> String {
-    format!("host_bind AFull Int ExitCode ({action}) last")
+    format!("host_bind FullAccess Int ExitCode ({action}) last")
 }
 
 const QUIET: &str = "λb. pure (plus b (10 : Int))";
@@ -128,7 +128,7 @@ fn two_choices(opens: &str, next: &str) -> String {
     let inner = format!("match rest {{ Nil ↦ pure (2 : Int); Cons b _ ↦ {opens} }}");
     format!(
         "match args {{ Nil ↦ pure (1 : Int);
-      Cons a rest ↦ host_bind AFull Int Int ({inner}) ({next}) }}"
+      Cons a rest ↦ host_bind FullAccess Int Int ({inner}) ({next}) }}"
     )
 }
 
@@ -223,7 +223,7 @@ fn check(name: &str, source: &str, ends: Ends) {
 /// Looks `path` up with `look`, unless `path` is empty, and then takes one more step.
 fn look_up(look: &str) -> String {
     format!(
-        r#"host_bind AFull Int Int (match path {{ b"" ↦ pure (4 : Int); _ ↦ {look} }}) (λb. pure b)"#
+        r#"host_bind FullAccess Int Int (match path {{ b"" ↦ pure (4 : Int); _ ↦ {look} }}) (λb. pure b)"#
     )
 }
 
@@ -231,7 +231,7 @@ fn look_up(look: &str) -> String {
 fn if_a_name_is_given(chosen: &str) -> String {
     let more = format!(
         "
-proc chosen (cap : Cap AFull) (name : Option Bytes) : HostIO AFull Int visits [FS, Console] =
+proc chosen (cap : Cap FullAccess) (name : Option Bytes) : HostIO FullAccess Int visits [FS, Console] =
   {chosen}
 "
     );
@@ -249,7 +249,7 @@ fn finds(name: &str, source: &str, without: &str) {
 #[test]
 fn a_file_is_looked_up_only_if_a_name_is_given() {
     let by_length = "match eq_int (bytes_length path) (7 : Int) {
-      True ↦ buffer (host_pure AFull Body (ResourceBodyOk Int Int (3 : Int))); False ↦ pure (4 : Int) }";
+      True ↦ buffer (host_pure FullAccess Body (ResourceBodyOk Int Int (3 : Int))); False ↦ pure (4 : Int) }";
     for look in ["by_resource cap path", "by_target cap path", by_length] {
         let chosen = format!(
             "match name {{ None ↦ pure (4 : Int); Some path ↦ {} }}",
@@ -264,7 +264,7 @@ fn a_file_is_looked_up_only_if_a_name_is_given() {
 fn a_file_is_looked_up_only_if_the_name_is_not_empty() {
     let source = program(
         "
-proc chosen (cap : Cap AFull) (path : Bytes) : HostIO AFull Int visits [FS, Console] =
+proc chosen (cap : Cap FullAccess) (path : Bytes) : HostIO FullAccess Int visits [FS, Console] =
   match leq_int (bytes_length path) (0 : Int) {
     True ↦ pure (4 : Int); False ↦ by_target cap path }
 fn name (args : List Bytes) : Bytes = match args { Nil ↦ b\"\"; Cons path _ ↦ path }
@@ -307,12 +307,12 @@ fn the_neighbours_of_the_form_keep_their_answers() {
     }
 
     // No step after the outer match, and no outer match.
-    let code = "λb. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw b))";
+    let code = "λb. host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw b))";
     let source = program(
         "",
         &format!(
-            "match first args {{ None ↦ host_pure AFull ExitCode (ExitCode.Failure 4);
-      Some path ↦ host_bind AFull Int ExitCode ({inner}) ({code}) }}"
+            "match first args {{ None ↦ host_pure FullAccess ExitCode (ExitCode.Failure 4);
+      Some path ↦ host_bind FullAccess Int ExitCode ({inner}) ({code}) }}"
         ),
     );
     let program_without = Program::built(&source);
@@ -334,8 +334,8 @@ fn the_neighbours_of_the_form_keep_their_answers() {
 fn the_same_form_in_other_places() {
     let three = format!(
         "match args {{ Nil ↦ pure (1 : Int); Cons a rest ↦
-      host_bind AFull Int Int (match rest {{ Nil ↦ pure (2 : Int); Cons b _ ↦
-        host_bind AFull Int Int
+      host_bind FullAccess Int Int (match rest {{ Nil ↦ pure (2 : Int); Cons b _ ↦
+        host_bind FullAccess Int Int
           (match eq_int (bytes_length b) (0 : Int) {{ True ↦ pure (7 : Int); False ↦ opened (5 : Int) }})
           (λb. pure (plus b (20 : Int))) }})
         ({QUIET}) }}"
@@ -343,8 +343,8 @@ fn the_same_form_in_other_places() {
     // The bind in the arm has another bind on its left.
     let left = format!(
         "match args {{ Nil ↦ pure (1 : Int); Cons a rest ↦
-      host_bind AFull Int Int
-        (host_bind AFull Int Int
+      host_bind FullAccess Int Int
+        (host_bind FullAccess Int Int
           (match rest {{ Nil ↦ pure (2 : Int); Cons b _ ↦ opened (5 : Int) }}) ({QUIET}))
         ({QUIET}) }}"
     );
@@ -370,8 +370,8 @@ fn the_same_form_in_other_places() {
 fn the_form_in_a_procedure_that_is_told_the_next_step() {
     let more = format!(
         "
-proc both (k : Int → HostIO AFull Int) (args : List Bytes) : HostIO AFull Int visits [FS, Console] =
-  host_bind AFull Int Int ({}) ({QUIET})
+proc both (k : Int → HostIO FullAccess Int) (args : List Bytes) : HostIO FullAccess Int visits [FS, Console] =
+  host_bind FullAccess Int Int ({}) ({QUIET})
 ",
         two_choices("opened (5 : Int)", "k")
     );
@@ -383,9 +383,9 @@ proc both (k : Int → HostIO AFull Int) (args : List Bytes) : HostIO AFull Int 
 fn the_form_on_each_turn_of_a_loop() {
     let more = format!(
         "
-proc turns (n : Nat) (args : List Bytes) (v : Int) : HostIO AFull Int visits [FS, Console] =
+proc turns (n : Nat) (args : List Bytes) (v : Int) : HostIO FullAccess Int visits [FS, Console] =
   match n {{ Zero ↦ pure v; Suc m ↦
-    host_bind AFull Int Int ({}) (λw. turns m args (plus v w)) }}
+    host_bind FullAccess Int Int ({}) (λw. turns m args (plus v w)) }}
 ",
         two_choices("opened (5 : Int)", QUIET)
     );
@@ -403,7 +403,7 @@ fn a_kept_let_in_front_of_the_inner_step() {
     let action = format!(
         "match args {{ Nil ↦ pure (1 : Int); Cons a rest ↦
       let x : Int = div_int (12 : Int) (size rest) in
-        host_bind AFull Int Int
+        host_bind FullAccess Int Int
           (match eq_int (bytes_length a) (1 : Int) {{ True ↦ opened x; False ↦ pure x }}) ({QUIET}) }}"
     );
     let program = Program::built(&program("", &ends_with(&action)));
@@ -417,7 +417,7 @@ fn a_kept_let_in_front_of_the_inner_step() {
 #[test]
 fn an_action_stored_in_the_second_step_is_not_performed() {
     let more = "
-const Act : Type = HostIO AFull Int
+const Act : Type = HostIO FullAccess Int
 fn many (xs : List Act) : Nat = match xs { Nil ↦ Zero; Cons _ rest ↦ Suc (many rest) }
 ";
     let next = r#"λb. match many (Cons Act (told "p" (1 : Int)) (Nil Act)) {

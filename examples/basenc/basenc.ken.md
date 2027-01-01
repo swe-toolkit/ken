@@ -52,12 +52,12 @@ whole text.
 
 ## The program
 
-The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+The program declares `program capabilities FS ReadOnly "/" FollowWithinScope`:
 it can read any file that its user can read and cannot write one, and it follows
 every symbolic link.
 
 ```ken
-program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
+program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -113,8 +113,8 @@ import Data.Text.OperandQuote (quote_operand_bytes)
 import Data.Text.ShellEscape (shell_escape_bytes)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -940,17 +940,17 @@ const most_after_a_loss : Int = 4096
 data Passage s = MkPassage Int LostOutput s
 
 proc convert
-      (s : Type) (converter : Converter s) (source : HostIO APartial InputChunk)
-    : HostIO APartial Ended
+      (s : Type) (converter : Converter s) (source : HostIO ReadOnly InputChunk)
+    : HostIO ReadOnly Ended
     visits [FS, Console] =
   match converter {
     MkConverter first step is_over last ↦
       host_bind
-        APartial
+        ReadOnly
         (Turn (Passage s) Ended)
         Ended
         (repeat_turns
-          APartial
+          ReadOnly
           (Passage s)
           Ended
           (convert_chunk s converter source)
@@ -958,7 +958,7 @@ proc convert
           (MkPassage s 0 NoneLost first))
         (λturn.
           host_pure
-            APartial
+            ReadOnly
             Ended
             (match turn {
               Done ended ↦ ended;
@@ -972,16 +972,16 @@ proc convert
 proc convert_chunk
       (s : Type)
       (converter : Converter s)
-      (source : HostIO APartial InputChunk)
+      (source : HostIO ReadOnly InputChunk)
       (passage : Passage s)
-    : HostIO APartial (Turn (Passage s) Ended)
+    : HostIO ReadOnly (Turn (Passage s) Ended)
     visits [FS, Console] =
   match converter {
     MkConverter _ step is_over last ↦
       match passage {
         MkPassage produced lost state ↦
           host_bind
-            APartial
+            ReadOnly
             InputChunk
             (Turn (Passage s) Ended)
             source
@@ -989,7 +989,7 @@ proc convert_chunk
               match chunk {
                 InputFailed failure ↦
                   host_pure
-                    APartial
+                    ReadOnly
                     (Turn (Passage s) Ended)
                     (Done (Passage s) Ended (unreadable lost (resource_reason failure)));
                 InputEnd ↦ finish s lost (last state);
@@ -1000,7 +1000,7 @@ proc convert_chunk
                         list_to_bytes written
                       in
                         host_bind
-                          APartial
+                          ReadOnly
                           LostOutput
                           (Turn (Passage s) Ended)
                           (put lost output)
@@ -1009,7 +1009,7 @@ proc convert_chunk
                               True ↦ finish s lost_now (last next);
                               False ↦
                                 host_pure
-                                  APartial
+                                  ReadOnly
                                   (Turn (Passage s) Ended)
                                   (next_turn
                                     s
@@ -1044,38 +1044,38 @@ fn after_a_loss
 
 proc finish
       (s : Type) (lost : LostOutput) (last : Last)
-    : HostIO APartial (Turn (Passage s) Ended)
+    : HostIO ReadOnly (Turn (Passage s) Ended)
     visits [Console] =
   match last {
     MkLast octets problem ↦
       host_bind
-        APartial
+        ReadOnly
         LostOutput
         (Turn (Passage s) Ended)
         (put lost (list_to_bytes octets))
         (λlost_now.
           host_pure
-            APartial
+            ReadOnly
             (Turn (Passage s) Ended)
             (Done (Passage s) Ended (MkEnded lost_now problem)))
   }
 
 -- Nothing is written after a loss, so that the output never has a gap.
-proc put (lost : LostOutput) (output : Bytes) : HostIO APartial LostOutput visits [Console] =
+proc put (lost : LostOutput) (output : Bytes) : HostIO ReadOnly LostOutput visits [Console] =
   match lost {
     NoneLost ↦
       match output {
-        b"" ↦ host_pure APartial LostOutput lost;
+        b"" ↦ host_pure ReadOnly LostOutput lost;
         _ ↦
           host_bind
-            APartial
+            ReadOnly
             (Result IOError Unit)
             LostOutput
-            (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout output))
-            (λwritten. host_pure APartial LostOutput (after_write written lost))
+            (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout output))
+            (λwritten. host_pure ReadOnly LostOutput (after_write written lost))
       };
-    LostWithReason _ ↦ host_pure APartial LostOutput lost;
-    LostWithoutReason ↦ host_pure APartial LostOutput lost
+    LostWithReason _ ↦ host_pure ReadOnly LostOutput lost;
+    LostWithoutReason ↦ host_pure ReadOnly LostOutput lost
   }
 
 fn unreadable (lost : LostOutput) (reason : Bytes) : Ended =
@@ -1089,10 +1089,10 @@ one for reading.
 
 ```ken
 proc with_input
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (file : Option Bytes)
-      (body : HostIO APartial InputChunk → HostIO APartial Ended)
-    : HostIO APartial ExitCode
+      (body : HostIO ReadOnly InputChunk → HostIO ReadOnly Ended)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match file {
     None ↦ from_stdin body;
@@ -1102,15 +1102,15 @@ proc with_input
         b"" ↦ report (unopened name IOError.NotFound);
         _ ↦
           host_bind
-            APartial
+            ReadOnly
             (Result ResourceError (ResourceBracketResult Ended Ended))
             ExitCode
             (withBuffer
-              APartial
+              ReadOnly
               Ended
               Ended
               buffer_length
-              (λbuffer. resource_as_error APartial Ended (from_file cap name buffer body)))
+              (λbuffer. resource_as_error ReadOnly Ended (from_file cap name buffer body)))
             (λdone.
               match done {
                 Err failure ↦ report (unreadable NoneLost (resource_reason failure));
@@ -1122,33 +1122,33 @@ proc with_input
 const buffer_length : Int = 4096
 
 proc from_stdin
-      (body : HostIO APartial InputChunk → HostIO APartial Ended)
-    : HostIO APartial ExitCode
+      (body : HostIO ReadOnly InputChunk → HostIO ReadOnly Ended)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
-  host_bind APartial Ended ExitCode (body (readStdinChunk APartial)) report
+  host_bind ReadOnly Ended ExitCode (body (readStdinChunk ReadOnly)) report
 
 proc from_file
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (name : Bytes)
       (buffer : BufferHandle)
-      (body : HostIO APartial InputChunk → HostIO APartial Ended)
-    : HostIO APartial Ended
+      (body : HostIO ReadOnly InputChunk → HostIO ReadOnly Ended)
+    : HostIO ReadOnly Ended
     visits [FS, Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result FileError (ResourceBracketResult Ended Ended))
     Ended
     (withResource
-      APartial
+      ReadOnly
       Ended
       Ended
       cap
       name
       ResourceOpenMode.ResourceRead
-      (λopened. resource_as_error APartial Ended (body (readNextChunk APartial opened buffer))))
+      (λopened. resource_as_error ReadOnly Ended (body (readNextChunk ReadOnly opened buffer))))
     (λdone.
       host_pure
-        APartial
+        ReadOnly
         Ended
         (match done {
           Err failure ↦
@@ -1571,14 +1571,14 @@ out if another message came after it. The name of a file is quoted as a shell
 word, and a COLS or an extra operand as GNU quotes an operand.
 
 ```ken
-proc report (ended : Ended) : HostIO APartial ExitCode visits [Console] =
+proc report (ended : Ended) : HostIO ReadOnly ExitCode visits [Console] =
   match ended {
     MkEnded lost problem ↦
       match problem {
         None ↦ report_loss lost ExitCode.Success;
         Some message ↦
           host_bind
-            APartial
+            ReadOnly
             Unit
             ExitCode
             (complain message)
@@ -1588,30 +1588,30 @@ proc report (ended : Ended) : HostIO APartial ExitCode visits [Console] =
 
 proc report_loss
       (lost : LostOutput) (code : ExitCode)
-    : HostIO APartial ExitCode
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   match write_error_text lost {
-    None ↦ host_pure APartial ExitCode code;
+    None ↦ host_pure ReadOnly ExitCode code;
     Some message ↦
       host_bind
-        APartial
+        ReadOnly
         Unit
         ExitCode
         (complain message)
-        (λ_. host_pure APartial ExitCode (ExitCode.Failure 1))
+        (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 1))
   }
 
 -- The exit code does not depend on whether the message could be written.
-proc complain (message : Bytes) : HostIO APartial Unit visits [Console] =
+proc complain (message : Bytes) : HostIO ReadOnly Unit visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     Unit
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stderr (around b"basenc: " message b"\n")))
-    (λ_. host_pure APartial Unit MkUnit)
+    (λ_. host_pure ReadOnly Unit MkUnit)
 
 fn misuse (problem : Bytes) : Bytes =
   bytes_concat problem b"\nTry 'basenc --help' for more information."

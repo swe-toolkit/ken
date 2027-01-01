@@ -26,7 +26,7 @@ use std::process::Command;
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
 /// What the programs share: outcomes as text and as a number, and the bodies.
-const SHARED: &str = r#"program capabilities FS AFull
+const SHARED: &str = r#"program capabilities FS FullAccess
 
 import Capability.Console.Text (write, is_terminal)
 
@@ -80,100 +80,100 @@ fn word (outcome : Out) : String =
 fn file_word (outcome : FileOut) : String =
   match outcome { Err _ ↦ "acquire failed\n"; Ok bracket ↦ settled bracket }
 
-proc say (text : String) : HostIO AFull Unit visits [Console] =
+proc say (text : String) : HostIO FullAccess Unit visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     Unit
     (host_console
-      AFull
+      FullAccess
       (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode text)))
-    (λ_. host_pure AFull Unit MkUnit)
+    (λ_. host_pure FullAccess Unit MkUnit)
 
-proc gives (value : Int) : HostIO AFull Body visits [FS, Console] =
-  host_pure AFull Body (ResourceBodyOk Int Int value)
+proc gives (value : Int) : HostIO FullAccess Body visits [FS, Console] =
+  host_pure FullAccess Body (ResourceBodyOk Int Int value)
 
-proc fails : HostIO AFull Body visits [FS, Console] =
-  host_pure AFull Body (ResourceBodyErr Int Int (12 : Int))
+proc fails : HostIO FullAccess Body visits [FS, Console] =
+  host_pure FullAccess Body (ResourceBodyErr Int Int (12 : Int))
 
-proc says : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Unit Body (say "body\n") (λ_. gives (10 : Int))
+proc says : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Unit Body (say "body\n") (λ_. gives (10 : Int))
 
 const three : Nat = Suc (Suc (Suc Zero))
 
-proc counts (turns : Nat) : HostIO AFull Body visits [FS, Console] =
+proc counts (turns : Nat) : HostIO FullAccess Body visits [FS, Console] =
   match turns {
     Zero ↦ gives (10 : Int);
-    Suc rest ↦ host_bind AFull Unit Body (say "turn\n") (λ_. counts rest)
+    Suc rest ↦ host_bind FullAccess Unit Body (say "turn\n") (λ_. counts rest)
   }
 
-proc branches (_input : ProcessInput) : HostIO AFull Body visits [FS, Console] =
+proc branches (_input : ProcessInput) : HostIO FullAccess Body visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     Bool
     Body
-    (host_console AFull Bool (is_terminal ConsoleStream.Stdin))
+    (host_console FullAccess Bool (is_terminal ConsoleStream.Stdin))
     (λterminal. match terminal { True ↦ says; False ↦ gives (10 : Int) })
 
-proc asks : HostIO AFull Bool visits [FS, Console] =
-  host_console AFull Bool (is_terminal ConsoleStream.Stdin)
+proc asks : HostIO FullAccess Bool visits [FS, Console] =
+  host_console FullAccess Bool (is_terminal ConsoleStream.Stdin)
 
-proc steps : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Bool Body asks (λ_. gives (10 : Int))
+proc steps : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Bool Body asks (λ_. gives (10 : Int))
 
-proc steps_twice : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Unit Body (say "first\n") (λ_. says)
+proc steps_twice : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Unit Body (say "first\n") (λ_. says)
 
-proc picks : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Bool Body asks
+proc picks : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Bool Body asks
     (λterminal. match terminal { True ↦ steps_twice; False ↦ counts three })
 
-proc fails_late : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Bool Body asks
+proc fails_late : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Bool Body asks
     (λterminal.
       match terminal {
         True ↦ fails;
-        False ↦ host_bind AFull Unit Body (say "late\n") (λ_. fails)
+        False ↦ host_bind FullAccess Unit Body (say "late\n") (λ_. fails)
       })
 
-proc opens : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Out Body (withBuffer AFull Int Int (8 : Int) (λ_. picks))
-    (λinner. host_bind AFull Unit Body (say (word inner)) (λ_. gives (num inner)))
+proc opens : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Out Body (withBuffer FullAccess Int Int (8 : Int) (λ_. picks))
+    (λinner. host_bind FullAccess Unit Body (say (word inner)) (λ_. gives (num inner)))
 
-proc answers_bool : HostIO AFull Bool visits [FS, Console] =
-  host_bind AFull Out Bool (withBuffer AFull Int Int (8 : Int) (λ_. picks))
-    (λoutcome. host_pure AFull Bool (eq_int (num outcome) (10 : Int)))
+proc answers_bool : HostIO FullAccess Bool visits [FS, Console] =
+  host_bind FullAccess Out Bool (withBuffer FullAccess Int Int (8 : Int) (λ_. picks))
+    (λoutcome. host_pure FullAccess Bool (eq_int (num outcome) (10 : Int)))
 
-proc answers_exit : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull Out ExitCode (withBuffer AFull Int Int (8 : Int) (λ_. picks))
-    (λoutcome. host_pure AFull ExitCode (code (num outcome)))
+proc answers_exit : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess Out ExitCode (withBuffer FullAccess Int Int (8 : Int) (λ_. picks))
+    (λoutcome. host_pure FullAccess ExitCode (code (num outcome)))
 
-proc answers_unit : HostIO AFull Unit visits [FS, Console] =
-  host_bind AFull Out Unit (withBuffer AFull Int Int (8 : Int) (λ_. picks)) (λoutcome. say (word outcome))
+proc answers_unit : HostIO FullAccess Unit visits [FS, Console] =
+  host_bind FullAccess Out Unit (withBuffer FullAccess Int Int (8 : Int) (λ_. picks)) (λoutcome. say (word outcome))
 
-proc rounds_with_steps (turns : Nat) (total : Int) : HostIO AFull Int visits [FS, Console] =
+proc rounds_with_steps (turns : Nat) (total : Int) : HostIO FullAccess Int visits [FS, Console] =
   match turns {
-    Zero ↦ host_pure AFull Int total;
+    Zero ↦ host_pure FullAccess Int total;
     Suc rest ↦
-      host_bind AFull Out Int (withBuffer AFull Int Int (8 : Int) (λ_. picks))
+      host_bind FullAccess Out Int (withBuffer FullAccess Int Int (8 : Int) (λ_. picks))
         (λoutcome. rounds_with_steps rest (add_int total (num outcome)))
   }
 
-proc rounds (turns : Nat) (total : Int) : HostIO AFull Int visits [FS, Console] =
+proc rounds (turns : Nat) (total : Int) : HostIO FullAccess Int visits [FS, Console] =
   match turns {
-    Zero ↦ host_pure AFull Int total;
+    Zero ↦ host_pure FullAccess Int total;
     Suc rest ↦
       host_bind
-        AFull
+        FullAccess
         Out
         Int
-        (withBuffer AFull Int Int (8 : Int) (λ_. gives (add_int total (1 : Int))))
+        (withBuffer FullAccess Int Int (8 : Int) (λ_. gives (add_int total (1 : Int))))
         (λoutcome. rounds rest (num outcome))
   }
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match caps { ProgramCaps.MkProgramCaps cap ↦ "#;
 
 fn program(main: &str) -> String {
@@ -181,15 +181,15 @@ fn program(main: &str) -> String {
 }
 
 fn then(result: &str, answer: &str, first: &str, binder: &str, rest: &str) -> String {
-    format!("(host_bind AFull {result} {answer} {first} (λ{binder}. {rest}))")
+    format!("(host_bind FullAccess {result} {answer} {first} (λ{binder}. {rest}))")
 }
 
 fn buffer(size: &str, body: &str) -> String {
-    format!("(withBuffer AFull Int Int ({size} : Int) (λ_. {body}))")
+    format!("(withBuffer FullAccess Int Int ({size} : Int) (λ_. {body}))")
 }
 
 fn end_with(value: &str) -> String {
-    let exit = format!("(host_pure AFull ExitCode (code {value}))");
+    let exit = format!("(host_pure FullAccess ExitCode (code {value}))");
     then("Unit", "ExitCode", "(say \"end\\n\")", "_", &exit)
 }
 
@@ -264,7 +264,7 @@ fn reported(first: &str, middle: (&str, String, &str), last: &str) -> String {
 
 fn file(name: &str, body: &str) -> (&'static str, String, &'static str) {
     let bracket = format!(
-        "(withResource AFull Int Int cap (bytes_encode \"{name}\") \
+        "(withResource FullAccess Int Int cap (bytes_encode \"{name}\") \
          ResourceOpenMode.ResourceRead (λ_. {body}))"
     );
     ("FileOut", bracket, "file_word")
@@ -552,7 +552,7 @@ fn a_body_with_steps_keeps_its_place_in_a_function() {
             "ExitCode",
             "(say \"end\\n\")",
             "_",
-            "(host_pure AFull ExitCode status)",
+            "(host_pure FullAccess ExitCode status)",
         ),
     );
     let chosen = format!(
@@ -597,7 +597,7 @@ fn a_program_stops_after_a_body_with_steps() {
             .fold(last, |rest, (index, (size, body))| {
                 let choose = format!(
                     "match eq_int (num o{index}) (10 : Int) {{ True ↦ {rest}; \
-                     False ↦ host_pure AFull ExitCode (code (num o{index})) }}"
+                     False ↦ host_pure FullAccess ExitCode (code (num o{index})) }}"
                 );
                 then(
                     "Out",
@@ -664,7 +664,7 @@ fn fail_close_preload(directory: &Path) -> PathBuf {
 /// `evt_42vm5wv1stdhx`, shapes `N3`, `G2`, `L3` and `E3`).
 #[test]
 fn brackets_in_other_places_keep_their_outcomes() {
-    let last = "(host_pure AFull Body (ResourceBodyOk Int Int (num o3)))".to_owned();
+    let last = "(host_pure FullAccess Body (ResourceBodyOk Int Int (num o3)))".to_owned();
     let inside = (1..=3).rev().fold(last, |rest, index| {
         let body = format!("gives ({index} : Int)");
         then(
@@ -712,7 +712,7 @@ fn brackets_in_other_places_keep_their_outcomes() {
             .rev()
             .fold(end_with("(9 : Int)"), |rest, (index, (size, failed))| {
                 let choose = format!(
-                    "match o{index} {{ Err _ ↦ host_pure AFull ExitCode (code ({failed} : Int)); \
+                    "match o{index} {{ Err _ ↦ host_pure FullAccess ExitCode (code ({failed} : Int)); \
                      Ok _ ↦ {rest} }}"
                 );
                 let bracket = buffer(size, "gives (1 : Int)");

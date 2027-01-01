@@ -9,7 +9,7 @@
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
 const HEADER: &str = "\
-program capabilities FS AFull
+program capabilities FS FullAccess
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 ";
@@ -23,50 +23,50 @@ fn twice (fuel : Nat) (n : Int) (f : Int → Int) : Int =
 /// Prints between two calls. `say` prints and goes on; `line` is recursive, so
 /// native lowering lifts its last argument into a function of its own, which
 /// receives every variable in scope there.
-const LINES: &str = r#"proc say (t : String) (next : HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
-  host_bind AFull Unit ExitCode (host_console AFull Unit (print_line t)) (λ_. next)
-proc line (fuel : Nat) (t : String) (rest : HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
-  match fuel { Zero ↦ host_bind AFull Unit ExitCode (host_console AFull Unit (print_line t)) (λ_. rest); Suc s ↦ line s t rest }
+const LINES: &str = r#"proc say (t : String) (next : HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
+  host_bind FullAccess Unit ExitCode (host_console FullAccess Unit (print_line t)) (λ_. next)
+proc line (fuel : Nat) (t : String) (rest : HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
+  match fuel { Zero ↦ host_bind FullAccess Unit ExitCode (host_console FullAccess Unit (print_line t)) (λ_. rest); Suc s ↦ line s t rest }
 "#;
 
 /// A program whose effects can fail, so each has a response: `body` writes to a
 /// buffer of 16 bytes. `handle` writes `t` twice and then goes on.
-const RESPONSE_HEADER: &str = r#"program capabilities FS AFull
+const RESPONSE_HEADER: &str = r#"program capabilities FS FullAccess
 import Capability.Process.Exit (host_bind, host_pure)
 import Capability.System.Buffer (BufferHandle, thaw)
 import Capability.System.Resource
   (ResourceBodyResult, ResourceBodyOk, ResourceBodyErr, ResourceBracketResult,
     ResourceBracketOk, withBuffer)
-proc done (n : Int) : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
-  host_pure AFull (ResourceBodyResult Unit UInt8) (ResourceBodyOk Unit UInt8 (int_to_uint8_raw n))
+proc done (n : Int) : HostIO FullAccess (ResourceBodyResult Unit UInt8) visits [FS] =
+  host_pure FullAccess (ResourceBodyResult Unit UInt8) (ResourceBodyOk Unit UInt8 (int_to_uint8_raw n))
 "#;
 
-const HANDLE: &str = r#"proc handle (buffer : BufferHandle) (fuel : Nat) (t : String) (go : Int → HostIO AFull (ResourceBodyResult Unit UInt8)) : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+const HANDLE: &str = r#"proc handle (buffer : BufferHandle) (fuel : Nat) (t : String) (go : Int → HostIO FullAccess (ResourceBodyResult Unit UInt8)) : HostIO FullAccess (ResourceBodyResult Unit UInt8) visits [FS] =
   match fuel {
     Zero ↦ go (0 : Int);
-    Suc s ↦ host_bind AFull (Result ResourceError BufferSpan) (ResourceBodyResult Unit UInt8) (thaw AFull buffer (0 : Int) (bytes_encode t)) (λa. match a { Err _ ↦ go (50 : Int); Ok _ ↦ handle buffer s t go })
+    Suc s ↦ host_bind FullAccess (Result ResourceError BufferSpan) (ResourceBodyResult Unit UInt8) (thaw FullAccess buffer (0 : Int) (bytes_encode t)) (λa. match a { Err _ ↦ go (50 : Int); Ok _ ↦ handle buffer s t go })
   }
 "#;
 
 const RESPONSE_START: &str = "
-proc start (first : Int) (second : Int) : HostIO AFull ExitCode visits [FS] =
-  host_bind AFull (Result ResourceError (ResourceBracketResult Unit UInt8)) ExitCode
-    (withBuffer AFull Unit UInt8 (16 : Int) (body first second))
+proc start (first : Int) (second : Int) : HostIO FullAccess ExitCode visits [FS] =
+  host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit UInt8)) ExitCode
+    (withBuffer FullAccess Unit UInt8 (16 : Int) (body first second))
     (λo. match o {
-      Ok (ResourceBracketOk v) ↦ host_pure AFull ExitCode (ExitCode.Failure v);
-      Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (71 : UInt8));
-      Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (72 : UInt8)) })
+      Ok (ResourceBracketOk v) ↦ host_pure FullAccess ExitCode (ExitCode.Failure v);
+      Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (71 : UInt8));
+      Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (72 : UInt8)) })
 ";
 
 /// Runs `start` on the lengths of the two arguments, 1 and 4.
 const MAIN: &str = "
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {
     MkProcessInput arguments _environment _cwd ↦ match arguments {
-      Nil ↦ host_pure AFull ExitCode ExitCode.Success;
+      Nil ↦ host_pure FullAccess ExitCode ExitCode.Success;
       Cons first later ↦ match later {
-        Nil ↦ host_pure AFull ExitCode ExitCode.Success;
+        Nil ↦ host_pure FullAccess ExitCode ExitCode.Success;
         Cons second _ ↦ start (bytes_length first) (bytes_length second)
       }
     }
@@ -79,8 +79,8 @@ const ARGUMENTS: [&str; 2] = ["x", "four"];
 fn pure_program(declarations: &str) -> String {
     format!(
         "{HEADER}{TWICE}{declarations}\n\
-         proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console] =\n  \
-         host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (answer n)))\n{MAIN}"
+         proc start (n : Int) (_second : Int) : HostIO FullAccess ExitCode visits [FS, Console] =\n  \
+         host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (answer n)))\n{MAIN}"
     )
 }
 
@@ -266,7 +266,7 @@ fn answer (n : Int) : Int = top (Suc Zero) n (λm. add_int (mul_int m (0 : Int))
 /// Calls its last parameter once, after `fuel` lines and with 10 more for each.
 const INNER: &str = r#"
 fn code (n : Int) : ExitCode = ExitCode.Failure (int_to_uint8_raw n)
-proc inner (fuel : Nat) (n : Int) (k : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+proc inner (fuel : Nat) (n : Int) (k : Int → HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   match fuel { Zero ↦ k n; Suc s ↦ say "inner" (inner s (add_int n (10 : Int)) k) }
 "#;
 
@@ -282,76 +282,76 @@ fn a_parameter_that_performs_is_passed_on_by_its_name() {
         (
             "after an effect",
             (15, "outer\nzero\ninner\nlast\n"),
-            r#"proc outer (fuel : Nat) (n : Int) (next : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+            r#"proc outer (fuel : Nat) (n : Int) (next : Int → HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   match fuel { Zero ↦ say "zero" (inner (Suc Zero) n next); Suc s ↦ say "outer" (outer s (add_int n (1 : Int)) next) }
-proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console] =
-  outer (Suc Zero) n (λm. say "last" (host_pure AFull ExitCode (code (add_int m (3 : Int)))))"#,
+proc start (n : Int) (_second : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
+  outer (Suc Zero) n (λm. say "last" (host_pure FullAccess ExitCode (code (add_int m (3 : Int)))))"#,
         ),
         (
             "called in one arm and passed on in another",
             (15, "outer\nouter\ninner\nlast\n"),
-            r#"proc outer (fuel : Nat) (n : Int) (next : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+            r#"proc outer (fuel : Nat) (n : Int) (next : Int → HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   match fuel { Zero ↦ next n; Suc s ↦ say "outer" (match eq_int n (2 : Int) { True ↦ inner (Suc Zero) n next; False ↦ outer s (add_int n (1 : Int)) next }) }
-proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console] =
-  outer (Suc (Suc Zero)) n (λm. say "last" (host_pure AFull ExitCode (code (add_int m (3 : Int)))))"#,
+proc start (n : Int) (_second : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
+  outer (Suc (Suc Zero)) n (λm. say "last" (host_pure FullAccess ExitCode (code (add_int m (3 : Int)))))"#,
         ),
         (
             "through a function that only passes it on",
             (15, "mid\ninner\nlast\n"),
-            r#"proc mid (fuel : Nat) (n : Int) (g : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+            r#"proc mid (fuel : Nat) (n : Int) (g : Int → HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   match fuel { Zero ↦ inner (Suc Zero) n g; Suc s ↦ say "mid" (mid s (add_int n (1 : Int)) g) }
-proc outer (fuel : Nat) (n : Int) (next : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+proc outer (fuel : Nat) (n : Int) (next : Int → HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   match fuel { Zero ↦ mid (Suc Zero) n next; Suc s ↦ outer s n next }
-proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console] =
-  outer (Suc Zero) n (λm. say "last" (host_pure AFull ExitCode (code (add_int m (3 : Int)))))"#,
+proc start (n : Int) (_second : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
+  outer (Suc Zero) n (λm. say "last" (host_pure FullAccess ExitCode (code (add_int m (3 : Int)))))"#,
         ),
         (
             "between two functions that call each other",
             (17, "ping\npong\ninner\nlast\n"),
-            r#"proc ping (fuel : Nat) (n : Int) (f : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+            r#"proc ping (fuel : Nat) (n : Int) (f : Int → HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   match fuel { Zero ↦ inner (Suc Zero) n f; Suc s ↦ say "ping" (pong s (add_int n (1 : Int)) f) }
-proc pong (fuel : Nat) (n : Int) (g : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+proc pong (fuel : Nat) (n : Int) (g : Int → HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   match fuel { Zero ↦ g n; Suc s ↦ say "pong" (ping s (add_int n (2 : Int)) g) }
-proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console] =
-  ping (Suc (Suc Zero)) n (λm. say "last" (host_pure AFull ExitCode (code (add_int m (3 : Int)))))"#,
+proc start (n : Int) (_second : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
+  ping (Suc (Suc Zero)) n (λm. say "last" (host_pure FullAccess ExitCode (code (add_int m (3 : Int)))))"#,
         ),
         (
             "two parameters, exchanged",
             (52, "one\ntwo\n"),
-            r#"proc both (fuel : Nat) (n : Int) (k : Int → HostIO AFull ExitCode) (l : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
-  match fuel { Zero ↦ host_bind AFull ExitCode ExitCode (k n) (λ_. l (add_int n (1 : Int))); Suc s ↦ both s n k l }
-proc outer (fuel : Nat) (n : Int) (a : Int → HostIO AFull ExitCode) (b : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+            r#"proc both (fuel : Nat) (n : Int) (k : Int → HostIO FullAccess ExitCode) (l : Int → HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
+  match fuel { Zero ↦ host_bind FullAccess ExitCode ExitCode (k n) (λ_. l (add_int n (1 : Int))); Suc s ↦ both s n k l }
+proc outer (fuel : Nat) (n : Int) (a : Int → HostIO FullAccess ExitCode) (b : Int → HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   match fuel { Zero ↦ both (Suc Zero) n b a; Suc s ↦ outer s n a b }
-proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console] =
-  outer (Suc Zero) n (λm. say "two" (host_pure AFull ExitCode (code (add_int m (50 : Int))))) (λm. say "one" (host_pure AFull ExitCode (code (add_int m (90 : Int)))))"#,
+proc start (n : Int) (_second : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
+  outer (Suc Zero) n (λm. say "two" (host_pure FullAccess ExitCode (code (add_int m (50 : Int))))) (λm. say "one" (host_pure FullAccess ExitCode (code (add_int m (90 : Int)))))"#,
         ),
         (
             "one of one argument, then one of two",
             (32, "outer\none\ntwo\n"),
-            r#"proc pair (fuel : Nat) (n : Int) (k : Int → Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+            r#"proc pair (fuel : Nat) (n : Int) (k : Int → Int → HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   match fuel { Zero ↦ k n (2 : Int); Suc s ↦ pair s (add_int n (1 : Int)) k }
-proc outer (fuel : Nat) (n : Int) (a : Int → HostIO AFull ExitCode) (b : Int → Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
-  match fuel { Zero ↦ host_bind AFull ExitCode ExitCode (inner Zero n a) (λ_. pair (Suc Zero) n b); Suc s ↦ say "outer" (outer s (add_int n (1 : Int)) a b) }
-proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console] =
-  outer (Suc Zero) n (λm. say "one" (host_pure AFull ExitCode (code m))) (λx. λy. say "two" (host_pure AFull ExitCode (code (add_int (mul_int x (10 : Int)) y))))"#,
+proc outer (fuel : Nat) (n : Int) (a : Int → HostIO FullAccess ExitCode) (b : Int → Int → HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
+  match fuel { Zero ↦ host_bind FullAccess ExitCode ExitCode (inner Zero n a) (λ_. pair (Suc Zero) n b); Suc s ↦ say "outer" (outer s (add_int n (1 : Int)) a b) }
+proc start (n : Int) (_second : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
+  outer (Suc Zero) n (λm. say "one" (host_pure FullAccess ExitCode (code m))) (λx. λy. say "two" (host_pure FullAccess ExitCode (code (add_int (mul_int x (10 : Int)) y))))"#,
         ),
         (
             "in an argument that is lifted into a function",
             (14, "line\ninner\nlast\n"),
-            r#"proc outer (fuel : Nat) (n : Int) (next : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+            r#"proc outer (fuel : Nat) (n : Int) (next : Int → HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   match fuel { Zero ↦ line (Suc Zero) "line" (inner (Suc Zero) n next); Suc s ↦ outer s n next }
-proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console] =
-  outer (Suc Zero) n (λm. say "last" (host_pure AFull ExitCode (code (add_int m (3 : Int)))))"#,
+proc start (n : Int) (_second : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
+  outer (Suc Zero) n (λm. say "last" (host_pure FullAccess ExitCode (code (add_int m (3 : Int)))))"#,
         ),
         (
             "in a closure that is passed on itself",
             (16, "handle\ninner\nlast\n"),
-            r#"proc handle (fuel : Nat) (go : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+            r#"proc handle (fuel : Nat) (go : Int → HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   match fuel { Zero ↦ say "handle" (go (2 : Int)); Suc s ↦ handle s go }
-proc outer (fuel : Nat) (n : Int) (next : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+proc outer (fuel : Nat) (n : Int) (next : Int → HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   match fuel { Zero ↦ handle (Suc Zero) (λd. inner (Suc Zero) (add_int n d) next); Suc s ↦ outer s n next }
-proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console] =
-  outer (Suc Zero) n (λm. say "last" (host_pure AFull ExitCode (code (add_int m (3 : Int)))))"#,
+proc start (n : Int) (_second : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
+  outer (Suc Zero) n (λm. say "last" (host_pure FullAccess ExitCode (code (add_int m (3 : Int)))))"#,
         ),
     ] {
         let source = effect_program(&format!("{INNER}{declarations}"));
@@ -366,9 +366,9 @@ proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console
 /// one lifted argument per branch.
 #[test]
 fn a_lifted_function_that_ignores_the_parameter_still_builds() {
-    let declarations = r#"proc walk (fuel : Nat) (n : Int) (next : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [FS, Console] =
-  match fuel { Zero ↦ next n; Suc s ↦ match eq_int n (99 : Int) { True ↦ line (Suc Zero) "stop" (host_pure AFull ExitCode ExitCode.Success); False ↦ line (Suc Zero) "walk" (walk s (add_int n (1 : Int)) next) } }
-proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console] = walk (Suc Zero) n (λm. say "last" (host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (add_int m (3 : Int))))))"#;
+    let declarations = r#"proc walk (fuel : Nat) (n : Int) (next : Int → HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [FS, Console] =
+  match fuel { Zero ↦ next n; Suc s ↦ match eq_int n (99 : Int) { True ↦ line (Suc Zero) "stop" (host_pure FullAccess ExitCode ExitCode.Success); False ↦ line (Suc Zero) "walk" (walk s (add_int n (1 : Int)) next) } }
+proc start (n : Int) (_second : Int) : HostIO FullAccess ExitCode visits [FS, Console] = walk (Suc Zero) n (λm. say "last" (host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (add_int m (3 : Int))))))"#;
     assert_native_matches(
         "lifted and unused",
         &effect_program(declarations),
@@ -382,11 +382,11 @@ proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console
 /// nesting; `a_nested_closure_keeps_its_captured_words_in_order` adds words.
 #[test]
 fn a_closure_over_a_parameter_survives_an_effect() {
-    let declarations = r#"proc handle (fuel : Nat) (go : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+    let declarations = r#"proc handle (fuel : Nat) (go : Int → HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   match fuel { Zero ↦ line Zero "no" (go (2 : Int)); Suc s ↦ handle s go }
-proc walk (fuel : Nat) (n : Int) (next : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [FS, Console] =
+proc walk (fuel : Nat) (n : Int) (next : Int → HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [FS, Console] =
   match fuel { Zero ↦ next n; Suc s ↦ handle (Suc Zero) (λd. walk s (add_int n d) next) }
-proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console] = walk (Suc Zero) n (λm. say "last" (host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (add_int m (3 : Int))))))"#;
+proc start (n : Int) (_second : Int) : HostIO FullAccess ExitCode visits [FS, Console] = walk (Suc Zero) n (λm. say "last" (host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (add_int m (3 : Int))))))"#;
     assert_native_matches(
         "closure over a parameter",
         &effect_program(declarations),
@@ -403,15 +403,15 @@ proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console
 /// times, so both parities run. THE GAP: three words of one type.
 #[test]
 fn a_nested_closure_keeps_its_captured_words_in_order() {
-    let declarations = r#"proc handle (fuel : Nat) (go : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+    let declarations = r#"proc handle (fuel : Nat) (go : Int → HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   match fuel { Zero ↦ line Zero "handle" (go (0 : Int)); Suc s ↦ handle s go }
-proc walk (fuel : Nat) (u : Int) (v : Int) (next : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+proc walk (fuel : Nat) (u : Int) (v : Int) (next : Int → HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   match fuel {
     Zero ↦ next (add_int (mul_int u (100 : Int)) (mul_int v (10 : Int)));
     Suc s ↦ handle TIMES (λd. walk s (add_int u d) v next)
   }
-proc start (first : Int) (second : Int) : HostIO AFull ExitCode visits [Console] =
-  walk (Suc Zero) first (add_int first (1 : Int)) (λm. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (add_int m second))))"#;
+proc start (first : Int) (second : Int) : HostIO FullAccess ExitCode visits [Console] =
+  walk (Suc Zero) first (add_int first (1 : Int)) (λm. host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (add_int m second))))"#;
     for times in ["Zero", "(Suc Zero)"] {
         assert_native_matches(
             &format!("word order, handle {times}"),
@@ -435,46 +435,46 @@ fn a_closure_over_a_parameter_reaches_an_operation_and_its_response() {
             "a closure over data",
             120,
             HANDLE,
-            r#"proc walk (buffer : BufferHandle) (fuel : Nat) (u : Int) (v : Int) (t : String) (next : Int → HostIO AFull (ResourceBodyResult Unit UInt8)) : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+            r#"proc walk (buffer : BufferHandle) (fuel : Nat) (u : Int) (v : Int) (t : String) (next : Int → HostIO FullAccess (ResourceBodyResult Unit UInt8)) : HostIO FullAccess (ResourceBodyResult Unit UInt8) visits [FS] =
   match fuel { Zero ↦ next (add_int (mul_int u (100 : Int)) (mul_int v (10 : Int))); Suc s ↦ handle buffer (Suc (Suc Zero)) t (λd. done (add_int (add_int (mul_int u (100 : Int)) (mul_int v (10 : Int))) d)) }
-proc body (n : Int) (w : Int) (buffer : BufferHandle) : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+proc body (n : Int) (w : Int) (buffer : BufferHandle) : HostIO FullAccess (ResourceBodyResult Unit UInt8) visits [FS] =
   walk buffer (Suc Zero) n (add_int n (1 : Int)) "text" (λm. done (add_int m w))"#,
         ),
         (
             "a closure over a parameter",
             124,
             HANDLE,
-            r#"proc walk (buffer : BufferHandle) (fuel : Nat) (u : Int) (v : Int) (t : String) (next : Int → HostIO AFull (ResourceBodyResult Unit UInt8)) : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+            r#"proc walk (buffer : BufferHandle) (fuel : Nat) (u : Int) (v : Int) (t : String) (next : Int → HostIO FullAccess (ResourceBodyResult Unit UInt8)) : HostIO FullAccess (ResourceBodyResult Unit UInt8) visits [FS] =
   match fuel { Zero ↦ next (add_int (mul_int u (100 : Int)) (mul_int v (10 : Int))); Suc s ↦ handle buffer (Suc (Suc Zero)) t (λd. walk buffer s (add_int u d) v t next) }
-proc body (n : Int) (w : Int) (buffer : BufferHandle) : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+proc body (n : Int) (w : Int) (buffer : BufferHandle) : HostIO FullAccess (ResourceBodyResult Unit UInt8) visits [FS] =
   walk buffer (Suc Zero) n (add_int n (1 : Int)) "text" (λm. done (add_int m w))"#,
         ),
         (
             "two closures over a parameter",
             124,
             "",
-            r#"proc handle (buffer : BufferHandle) (fuel : Nat) (t : String) (go : Int → HostIO AFull (ResourceBodyResult Unit UInt8)) (stop : Int → HostIO AFull (ResourceBodyResult Unit UInt8)) : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+            r#"proc handle (buffer : BufferHandle) (fuel : Nat) (t : String) (go : Int → HostIO FullAccess (ResourceBodyResult Unit UInt8)) (stop : Int → HostIO FullAccess (ResourceBodyResult Unit UInt8)) : HostIO FullAccess (ResourceBodyResult Unit UInt8) visits [FS] =
   match fuel {
     Zero ↦ stop (0 : Int);
-    Suc s ↦ host_bind AFull (Result ResourceError BufferSpan) (ResourceBodyResult Unit UInt8) (thaw AFull buffer (0 : Int) (bytes_encode t)) (λa. match a { Err _ ↦ go (50 : Int); Ok _ ↦ handle buffer s t go stop })
+    Suc s ↦ host_bind FullAccess (Result ResourceError BufferSpan) (ResourceBodyResult Unit UInt8) (thaw FullAccess buffer (0 : Int) (bytes_encode t)) (λa. match a { Err _ ↦ go (50 : Int); Ok _ ↦ handle buffer s t go stop })
   }
-proc walk (buffer : BufferHandle) (fuel : Nat) (u : Int) (v : Int) (t : String) (next : Int → HostIO AFull (ResourceBodyResult Unit UInt8)) : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+proc walk (buffer : BufferHandle) (fuel : Nat) (u : Int) (v : Int) (t : String) (next : Int → HostIO FullAccess (ResourceBodyResult Unit UInt8)) : HostIO FullAccess (ResourceBodyResult Unit UInt8) visits [FS] =
   match fuel { Zero ↦ next (add_int (mul_int u (100 : Int)) (mul_int v (10 : Int))); Suc s ↦ handle buffer (Suc (Suc Zero)) t (λd. walk buffer s (add_int u d) v t next) (λd. walk buffer s (add_int u d) (add_int v d) t next) }
-proc body (n : Int) (w : Int) (buffer : BufferHandle) : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+proc body (n : Int) (w : Int) (buffer : BufferHandle) : HostIO FullAccess (ResourceBodyResult Unit UInt8) visits [FS] =
   walk buffer (Suc Zero) n (add_int n (1 : Int)) "text" (λm. done (add_int m w))"#,
         ),
         (
             "a closure over a parameter in the operation",
             120,
             "",
-            r#"proc handle (buffer : BufferHandle) (fuel : Nat) (t : String) (go : Int → HostIO AFull (ResourceBodyResult Unit UInt8)) (f : Int → Int) : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+            r#"proc handle (buffer : BufferHandle) (fuel : Nat) (t : String) (go : Int → HostIO FullAccess (ResourceBodyResult Unit UInt8)) (f : Int → Int) : HostIO FullAccess (ResourceBodyResult Unit UInt8) visits [FS] =
   match fuel {
     Zero ↦ go (0 : Int);
-    Suc s ↦ host_bind AFull (Result ResourceError BufferSpan) (ResourceBodyResult Unit UInt8) (thaw AFull buffer (f (0 : Int)) (bytes_encode t)) (λa. match a { Err _ ↦ go (50 : Int); Ok _ ↦ handle buffer s t go f })
+    Suc s ↦ host_bind FullAccess (Result ResourceError BufferSpan) (ResourceBodyResult Unit UInt8) (thaw FullAccess buffer (f (0 : Int)) (bytes_encode t)) (λa. match a { Err _ ↦ go (50 : Int); Ok _ ↦ handle buffer s t go f })
   }
-proc walk (buffer : BufferHandle) (fuel : Nat) (u : Int) (v : Int) (t : String) (g : Int → Int) (next : Int → HostIO AFull (ResourceBodyResult Unit UInt8)) : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+proc walk (buffer : BufferHandle) (fuel : Nat) (u : Int) (v : Int) (t : String) (g : Int → Int) (next : Int → HostIO FullAccess (ResourceBodyResult Unit UInt8)) : HostIO FullAccess (ResourceBodyResult Unit UInt8) visits [FS] =
   match fuel { Zero ↦ next (add_int (mul_int u (100 : Int)) (mul_int v (10 : Int))); Suc s ↦ match s { Suc q ↦ walk buffer s u v t g next; Zero ↦ handle buffer (Suc (Suc Zero)) t (λd. done (add_int (add_int (mul_int u (100 : Int)) (mul_int v (10 : Int))) d)) (λd. add_int (mul_int u (11 : Int)) (add_int (mul_int v (6 : Int)) (g d))) } }
-proc body (n : Int) (w : Int) (buffer : BufferHandle) : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+proc body (n : Int) (w : Int) (buffer : BufferHandle) : HostIO FullAccess (ResourceBodyResult Unit UInt8) visits [FS] =
   walk buffer (Suc (Suc Zero)) n (add_int n (1 : Int)) "text" (λe. add_int e (sub_int w (19 : Int))) (λm. done (add_int m w))"#,
         ),
     ] {

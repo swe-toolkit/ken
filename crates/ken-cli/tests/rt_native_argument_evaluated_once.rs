@@ -112,7 +112,7 @@ fn built(text: &str, answers: &[(&str, i32)]) -> Program {
 /// The status is `status`, over the first argument `x`.
 fn boxes(status: &str) -> String {
     format!(
-        "program capabilities FS AFull
+        "program capabilities FS FullAccess
 import Capability.Process.Exit (host_pure)
 
 data Box = MkBox Int
@@ -153,11 +153,11 @@ fn as_box (input : Bytes) : Box =
       }}
   }}
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   match input {{
     MkProcessInput arguments _ _ ↦ match arguments {{
-      Nil ↦ host_pure AFull ExitCode ExitCode.Success;
-      Cons x _ ↦ host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw ({status})))
+      Nil ↦ host_pure FullAccess ExitCode ExitCode.Success;
+      Cons x _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw ({status})))
     }}
   }}
 "
@@ -226,7 +226,7 @@ const CALL: u64 = 100_000;
 /// stands before the call of `filter`.
 fn nest(depth: usize) -> String {
     format!(
-        "program capabilities FS APartial
+        "program capabilities FS ReadOnly
 import Capability.Process.Exit (host_pure)
 import Data.Collections.Derived (filter)
 
@@ -251,10 +251,10 @@ fn work (xs : List Bytes) : Int = {}count xs{}
 
 fn main(status: &str) -> String {
     format!(
-        "proc main (input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial ExitCode visits [FS] =
+        "proc main (input : ProcessInput) (_caps : ProgramCaps ReadOnly) : HostIO ReadOnly ExitCode visits [FS] =
   match input {{
     MkProcessInput arguments _ _ ↦
-      host_pure APartial ExitCode (ExitCode.Failure (int_to_uint8_raw ({status})))
+      host_pure ReadOnly ExitCode (ExitCode.Failure (int_to_uint8_raw ({status})))
   }}
 "
     )
@@ -279,7 +279,7 @@ fn splits(depth: usize) -> String {
         format!("split (MkSplit (leq_int n ({} : Int)) ({inner}))", i + 2)
     });
     format!(
-        "program capabilities FS APartial
+        "program capabilities FS ReadOnly
 import Capability.Process.Exit (host_pure)
 
 data Split = MkSplit Bool Int
@@ -327,7 +327,7 @@ fn a_type_may_name_a_bound_value_or_spell_it_out() {
             false => ("", String::new(), "(mark n (3 : Int))"),
         };
         let text = format!(
-            "program capabilities FS APartial
+            "program capabilities FS ReadOnly
 import Capability.Process.Exit (host_pure)
 
 data Tag (n : Int) : Type where {{ MkTag : Int → Tag n }}
@@ -363,7 +363,7 @@ fn work (xs : List UInt8) : Int = spend xs {value}{argument}
 #[test]
 fn a_type_is_compared_with_recursive_functions_unfolded() {
     let text = format!(
-        "program capabilities FS APartial
+        "program capabilities FS ReadOnly
 import Capability.Process.Exit (host_pure)
 
 data Tag (n : Int) : Type where {{ MkTag : Int → Tag n }}
@@ -396,7 +396,7 @@ fn work (xs : List UInt8) : Int = weight xs (mark (two (Suc Zero)) (size xs)) (s
 fn an_argument_the_chosen_arm_does_not_read_leaves_no_code() {
     let program = |work: &str| {
         format!(
-            "program capabilities FS APartial
+            "program capabilities FS ReadOnly
 import Capability.Process.Exit (host_pure)
 
 {SIZE_AND_TIMES}
@@ -442,7 +442,7 @@ const FIRST_ARGUMENT: &str =
 fn a_value_that_can_fault_faults_though_its_function_is_never_called() {
     let text = |value: &str| {
         format!(
-            "program capabilities FS APartial
+            "program capabilities FS ReadOnly
 import Capability.Process.Exit (host_pure)
 
 {SIZE_AND_TIMES}
@@ -474,7 +474,7 @@ fn work (xs : List UInt8) : Int =
 /// write reads the offset, which is bound before it.
 fn pairs(work: &str) -> String {
     format!(
-        "program capabilities FS AFull
+        "program capabilities FS FullAccess
 import Capability.Process.Exit (host_bind, host_pure)
 import Capability.System.Buffer (BufferHandle, thaw, buffer_span_length)
 import Capability.System.Resource
@@ -492,13 +492,13 @@ fn clip (k : Int) : Int = match leq_int k (3 : Int) {{ True ↦ k; False ↦ (9 
 
 fn number (p : Pair BufferHandle Int) : Int = pair_snd BufferHandle Int p
 
-fn end_with (code : UInt8) : HostIO AFull (ResourceBodyResult UInt8 Unit) =
-  host_pure AFull (ResourceBodyResult UInt8 Unit) (ResourceBodyErr UInt8 Unit code)
+fn end_with (code : UInt8) : HostIO FullAccess (ResourceBodyResult UInt8 Unit) =
+  host_pure FullAccess (ResourceBodyResult UInt8 Unit) (ResourceBodyErr UInt8 Unit code)
 
 proc put (p : Pair BufferHandle Int) (at : Int)
-  : HostIO AFull (ResourceBodyResult UInt8 Unit) visits [FS] =
-  host_bind AFull (Result ResourceError BufferSpan) (ResourceBodyResult UInt8 Unit)
-    (thaw AFull (pair_fst BufferHandle Int p) at (bytes_encode \"hi\"))
+  : HostIO FullAccess (ResourceBodyResult UInt8 Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError BufferSpan) (ResourceBodyResult UInt8 Unit)
+    (thaw FullAccess (pair_fst BufferHandle Int p) at (bytes_encode \"hi\"))
     (λanswer. match answer {{
       Err _ ↦ end_with (99 : UInt8);
       Ok span ↦
@@ -506,17 +506,17 @@ proc put (p : Pair BufferHandle Int) (at : Int)
     }})
 
 proc body (xs : List Bytes) (buffer : BufferHandle)
-  : HostIO AFull (ResourceBodyResult UInt8 Unit) visits [FS] =
+  : HostIO FullAccess (ResourceBodyResult UInt8 Unit) visits [FS] =
   match held xs buffer (2 : Int) {{ Nil ↦ end_with (11 : UInt8); Cons p rest ↦ {work} }}
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   match input {{ MkProcessInput arguments _ _ ↦
-    host_bind AFull (Result ResourceError (ResourceBracketResult UInt8 Unit)) ExitCode
-      (withBuffer AFull UInt8 Unit (16 : Int) (body arguments))
+    host_bind FullAccess (Result ResourceError (ResourceBracketResult UInt8 Unit)) ExitCode
+      (withBuffer FullAccess UInt8 Unit (16 : Int) (body arguments))
       (λanswer. match answer {{
-        Ok (ResourceBracketBodyError code) ↦ host_pure AFull ExitCode (ExitCode.Failure code);
-        Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (61 : UInt8));
-        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (62 : UInt8))
+        Ok (ResourceBracketBodyError code) ↦ host_pure FullAccess ExitCode (ExitCode.Failure code);
+        Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (61 : UInt8));
+        Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (62 : UInt8))
       }})
   }}
 "

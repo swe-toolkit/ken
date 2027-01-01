@@ -62,9 +62,9 @@ impl Place {
             std::fs::copy(real.join(format!("{module}.ken.md")), copy).unwrap();
         }
         let program = format!(
-            "program capabilities FS AFull\nimport Group ({name})\n{IMPORTS}{own}
-proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =\n  {main}\n"
+            "program capabilities FS FullAccess\nimport Group ({name})\n{IMPORTS}{own}
+proc main (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =\n  {main}\n"
         );
         std::fs::write(folder.path().join("main.ken"), &program).unwrap();
         Self { folder, program }
@@ -141,7 +141,7 @@ fn a_let_performs_an_imported_procedure_of_a_group() {
     // `ping` prints at three and at one, `pong` calls it with two.
     for (name, lines) in [("ping", 2), ("pong", 1)] {
         let main =
-            format!("let _ = {name} AFull {THREE} in host_pure AFull ExitCode ExitCode.Success");
+            format!("let _ = {name} FullAccess {THREE} in host_pure FullAccess ExitCode ExitCode.Success");
         let place = Place::new(name, "", &main);
         let seen = place.from_source_and_loaded(PROCEDURES, &other_procedures());
         let expected =
@@ -153,8 +153,8 @@ fn a_let_performs_an_imported_procedure_of_a_group() {
 #[test]
 fn a_caller_states_the_effect_of_an_imported_procedure_of_a_group() {
     for name in ["ping", "pong"] {
-        let quiet = format!("fn quiet (n : Nat) : HostIO AFull Int = {name} AFull n\n");
-        let main = "let _ = quiet Zero in host_pure AFull ExitCode ExitCode.Success";
+        let quiet = format!("fn quiet (n : Nat) : HostIO FullAccess Int = {name} FullAccess n\n");
+        let main = "let _ = quiet Zero in host_pure FullAccess ExitCode ExitCode.Success";
         let place = Place::new(name, &quiet, main);
         let seen = place.from_source_and_loaded(PROCEDURES, &other_procedures());
         for ((status, output, message), has_fs) in seen.into_iter().zip([false, true]) {
@@ -175,7 +175,7 @@ fn a_caller_states_the_effect_of_an_imported_procedure_of_a_group() {
 fn a_function_of_a_pure_group_stays_pure() {
     let own = "fn quiet (n : Nat) : Bool = even n\n";
     let main = format!(
-        "host_pure AFull ExitCode
+        "host_pure FullAccess ExitCode
     (match quiet {THREE} {{ True ↦ ExitCode.Failure 1; False ↦ ExitCode.Success }})"
     );
     let other = FUNCTIONS

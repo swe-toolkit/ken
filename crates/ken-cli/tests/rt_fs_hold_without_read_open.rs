@@ -45,11 +45,11 @@ fn cause_text (error : IOError) : String =
 fn error_text (error : FileError) : String =
   match error { MkFileError _ _ cause |-> cause_text cause }
 
-proc say (text : String) : HostIO AFull ExitCode visits [Console] =
-  host_bind AFull (Result IOError Unit) ExitCode
-    (host_console AFull (Result IOError Unit)
+proc say (text : String) : HostIO FullAccess ExitCode visits [Console] =
+  host_bind FullAccess (Result IOError Unit) ExitCode
+    (host_console FullAccess (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode text)))
-    (\_. host_pure AFull ExitCode ExitCode.Success)
+    (\_. host_pure FullAccess ExitCode ExitCode.Success)
 "#;
 
 /// Prints what `file_metadata` says about its argument, then what
@@ -76,18 +76,18 @@ fn kind_text (answer : Result FileError FileMetadata) : String =
 fn changed_text (answer : Result FileError Unit) : String =
   match answer { Err error |-> error_text error; Ok _ |-> "done" }
 
-proc perform (cap : Cap AFull) (path : Bytes)
-  : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull (Result FileError FileMetadata) ExitCode
-    (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap path))
-    (\described. host_bind AFull ExitCode ExitCode (say (kind_text described))
-      (\_. host_bind AFull ExitCode ExitCode (say " ")
-        (\_. host_bind AFull (Result FileError Unit) ExitCode
-          (host_fs AFull (Result FileError Unit) (change_mode AFull cap path (420 : Int)))
+proc perform (cap : Cap FullAccess) (path : Bytes)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result FileError FileMetadata) ExitCode
+    (host_fs FullAccess (Result FileError FileMetadata) (file_metadata FullAccess cap path))
+    (\described. host_bind FullAccess ExitCode ExitCode (say (kind_text described))
+      (\_. host_bind FullAccess ExitCode ExitCode (say " ")
+        (\_. host_bind FullAccess (Result FileError Unit) ExitCode
+          (host_fs FullAccess (Result FileError Unit) (change_mode FullAccess cap path (420 : Int)))
           (\changed. say (changed_text changed)))))
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
       match input {
@@ -97,20 +97,20 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
   }
 "#;
 
-/// Performs `OPERATION`, a `HostIO AFull (Result FileError ANSWER)`, on its
+/// Performs `OPERATION`, a `HostIO FullAccess (Result FileError ANSWER)`, on its
 /// argument and prints how it ended.
 const ONE_OPERATION: &str = r#"
 fn answer_text (answer : Result FileError (ANSWER)) : String =
   match answer { Err error |-> error_text error; Ok _ |-> "done" }
 
-proc perform (cap : Cap AFull) (path : Bytes)
-  : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull (Result FileError (ANSWER)) ExitCode
+proc perform (cap : Cap FullAccess) (path : Bytes)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result FileError (ANSWER)) ExitCode
     (OPERATION)
     (\answer. say (answer_text answer))
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
       match input {
@@ -126,8 +126,8 @@ import Capability.Filesystem.Authority (withDirectory)
 import Capability.System.Resource
   (ResourceBodyErr, ResourceBodyResult, ResourceBracketResult)
 
-const stop : HostIO AFull (ResourceBodyResult Unit Unit) =
-  host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+const stop : HostIO FullAccess (ResourceBodyResult Unit Unit) =
+  host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
 "#;
 
 fn one_operation(preamble: &str, answer: &str, operation: &str) -> Program {
@@ -241,7 +241,7 @@ impl Program {
     fn rooted(root: Option<&Path>, body: &str) -> Self {
         let root = root.map_or(String::new(), |root| format!(" \"{}\"", root.display()));
         Self::new(&format!(
-            "program capabilities FS AFull{root}\n{COMMON}{body}"
+            "program capabilities FS FullAccess{root}\n{COMMON}{body}"
         ))
     }
 
@@ -559,7 +559,7 @@ fn every_operation_works_below_a_directory_it_can_only_search() {
             &format!("import Capability.Filesystem.Authority ({procedure})\n"),
             answer,
             &format!(
-                "host_fs AFull (Result FileError {answer}) ({procedure} AFull cap {arguments})"
+                "host_fs FullAccess (Result FileError {answer}) ({procedure} FullAccess cap {arguments})"
             ),
         );
         run(&program, &format!("d/{entry}"), "done", after)
@@ -570,7 +570,7 @@ fn every_operation_works_below_a_directory_it_can_only_search() {
     let listing = one_operation(
         LISTING,
         "ResourceBracketResult Unit Unit",
-        "withDirectory AFull Unit Unit cap path (\\_. stop)",
+        "withDirectory FullAccess Unit Unit cap path (\\_. stop)",
     );
     check_all(
         &[("d/sub", "done"), ("d", "PermissionDenied")],

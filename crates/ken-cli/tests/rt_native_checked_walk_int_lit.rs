@@ -7,7 +7,7 @@ use std::process::Command;
 
 const PROFILE: &str =
     include_str!("fixtures/rt_native_nested_inductive_recursion_trap/profile.json");
-const PROGRAM: &str = r#"program capabilities FS APartial
+const PROGRAM: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_program)
 fn copy (xs : List $TYPE) : List $TYPE =
@@ -15,9 +15,9 @@ fn copy (xs : List $TYPE) : List $TYPE =
 fn shown (xs : List $TYPE) : String =
   match xs { Nil ↦ "empty"; Cons _ _ ↦ "nonempty" }
 const seed : List $TYPE = $SEED
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode visits [Console] =
-  host_program APartial (print_line (shown (copy seed)))
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode visits [Console] =
+  host_program ReadOnly (print_line (shown (copy seed)))
 "#;
 
 fn check_list_copy(element: &str, seed: &str) {

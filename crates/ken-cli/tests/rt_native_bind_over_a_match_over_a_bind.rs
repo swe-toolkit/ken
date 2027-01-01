@@ -20,7 +20,7 @@ use std::process::{Command, Output, Stdio};
 
 const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
 
-const PRELUDE: &str = r#"program capabilities FS AFull, RootExecution Allow
+const PRELUDE: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (IO, print_line, write)
 
@@ -28,7 +28,7 @@ import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 const Said : Type = Result IOError Unit
 
-const Act : Type = HostIO AFull Int
+const Act : Type = HostIO FullAccess Int
 
 data Out = MkOut Bytes Int
 
@@ -38,23 +38,23 @@ fn made (words : List Bytes) : Out = match words {
     match made rest { MkOut text n ↦ MkOut (bytes_concat word text) (add_int n (1 : Int)) }
 }
 
-fn leave (n : Int) : HostIO AFull ExitCode =
-  host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw n))
+fn leave (n : Int) : HostIO FullAccess ExitCode =
+  host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw n))
 
-proc put (text : Bytes) : HostIO AFull Said visits [Console] =
-  host_console AFull Said (write ConsoleStream.Stdout text)
+proc put (text : Bytes) : HostIO FullAccess Said visits [Console] =
+  host_console FullAccess Said (write ConsoleStream.Stdout text)
 
-proc put_some (text : Bytes) : HostIO AFull Said visits [FS, Console] =
+proc put_some (text : Bytes) : HostIO FullAccess Said visits [FS, Console] =
   match eq_int (bytes_length text) (0 : Int) {
-    True ↦ host_pure AFull Said (Ok IOError Unit MkUnit);
+    True ↦ host_pure FullAccess Said (Ok IOError Unit MkUnit);
     False ↦ put text
   }
 
-proc put_any (text : Bytes) : HostIO AFull Said visits [FS, Console] =
+proc put_any (text : Bytes) : HostIO FullAccess Said visits [FS, Console] =
   match eq_int (bytes_length text) (0 : Int) { True ↦ put b"-"; False ↦ put text }
 
 proc say (text : String) (n : Int) : Act visits [Console] =
-  host_bind AFull Unit Int (host_console AFull Unit (print_line text)) (λ_. host_pure AFull Int n)
+  host_bind FullAccess Unit Int (host_console FullAccess Unit (print_line text)) (λ_. host_pure FullAccess Int n)
 "#;
 
 struct Program {
@@ -71,8 +71,8 @@ impl Program {
             "{PRELUDE}
 {definitions}
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {{ MkProcessInput words _ _ ↦ {body} }}
 "
         );
@@ -143,9 +143,9 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
 #[test]
 fn a_step_that_may_be_left_out() {
     let program = Program::new(
-        "proc emit (out : Out) : HostIO AFull Int visits [FS, Console] = match out {
-  MkOut text n ↦ host_bind AFull Said Int (put_some text) (λ_. host_pure AFull Int n) }",
-        "host_bind AFull Int ExitCode (emit (made words)) (λn. leave n)",
+        "proc emit (out : Out) : HostIO FullAccess Int visits [FS, Console] = match out {
+  MkOut text n ↦ host_bind FullAccess Said Int (put_some text) (λ_. host_pure FullAccess Int n) }",
+        "host_bind FullAccess Int ExitCode (emit (made words)) (λn. leave n)",
     );
     program.ends(&[(&[], "", 4), (&["z"], "z", 5), (&["ab", "c"], "abc", 6)]);
 }
@@ -154,13 +154,13 @@ fn a_step_that_may_be_left_out() {
 #[test]
 fn a_match_between_the_binds_that_binds_nothing() {
     let program = Program::new(
-        "proc emit (text : Bytes) (n : Int) : HostIO AFull Int visits [FS, Console] =
+        "proc emit (text : Bytes) (n : Int) : HostIO FullAccess Int visits [FS, Console] =
   match leq_int n (5 : Int) {
-    True ↦ host_bind AFull Said Int (put_some text) (λ_. host_pure AFull Int n);
-    False ↦ host_pure AFull Int (9 : Int)
+    True ↦ host_bind FullAccess Said Int (put_some text) (λ_. host_pure FullAccess Int n);
+    False ↦ host_pure FullAccess Int (9 : Int)
   }",
         "match made words { MkOut text n ↦
-    host_bind AFull Int ExitCode (emit text n) (λm. leave m) }",
+    host_bind FullAccess Int ExitCode (emit text n) (λm. leave m) }",
     );
     program.ends(&[(&[], "", 4), (&["z"], "z", 5), (&["ab", "c"], "", 9)]);
 }
@@ -168,9 +168,9 @@ fn a_match_between_the_binds_that_binds_nothing() {
 #[test]
 fn a_choice_between_two_steps() {
     let program = Program::new(
-        "proc emit (out : Out) : HostIO AFull Int visits [FS, Console] = match out {
-  MkOut text n ↦ host_bind AFull Said Int (put_any text) (λ_. host_pure AFull Int n) }",
-        "host_bind AFull Int ExitCode (emit (made words)) (λn. leave n)",
+        "proc emit (out : Out) : HostIO FullAccess Int visits [FS, Console] = match out {
+  MkOut text n ↦ host_bind FullAccess Said Int (put_any text) (λ_. host_pure FullAccess Int n) }",
+        "host_bind FullAccess Int ExitCode (emit (made words)) (λn. leave n)",
     );
     program.ends(&[(&[], "-", 4), (&["z"], "z", 5), (&["ab", "c"], "abc", 6)]);
 }
@@ -180,8 +180,8 @@ fn written_out(definitions: &str, rest: &str) -> Program {
     Program::new(
         definitions,
         &format!(
-            "host_bind AFull Said ExitCode
-    (host_console AFull Said
+            "host_bind FullAccess Said ExitCode
+    (host_console FullAccess Said
       (ITree.Vis ConsoleOp console_resp Said (ConsoleOp.Write ConsoleStream.Stdout b\"x\") ({rest})))
     (λ_. leave (7 : Int))"
         ),
@@ -224,10 +224,10 @@ fn a_list_that_describes_actions() {
     let program = Program::new(
         "data Do = Say String Int | Stay Int
 proc act (d : Do) : Act visits [FS, Console] =
-  match d { Say text n ↦ say text n; Stay n ↦ host_pure AFull Int n }
-proc all (left : List Do) (sum : Int) : HostIO AFull ExitCode visits [FS, Console] = match left {
+  match d { Say text n ↦ say text n; Stay n ↦ host_pure FullAccess Int n }
+proc all (left : List Do) (sum : Int) : HostIO FullAccess ExitCode visits [FS, Console] = match left {
   Nil ↦ leave sum;
-  Cons d rest ↦ host_bind AFull Int ExitCode (act d) (λn. all rest (add_int sum n)) }",
+  Cons d rest ↦ host_bind FullAccess Int ExitCode (act d) (λn. all rest (add_int sum n)) }",
         "match words {
     Nil ↦ all (Nil Do) (3 : Int);
     Cons _ _ ↦
@@ -241,10 +241,10 @@ proc all (left : List Do) (sum : Int) : HostIO AFull ExitCode visits [FS, Consol
 fn a_loop_that_performs_what_a_list_describes() {
     let program = Program::new(
         "data Do = Say String Int
-proc all (left : List Do) (sum : Int) : HostIO AFull ExitCode visits [FS, Console] = match left {
+proc all (left : List Do) (sum : Int) : HostIO FullAccess ExitCode visits [FS, Console] = match left {
   Nil ↦ leave sum;
   Cons d rest ↦ match d { Say text n ↦
-    host_bind AFull Int ExitCode (say text n) (λm. all rest (add_int sum m)) } }",
+    host_bind FullAccess Int ExitCode (say text n) (λm. all rest (add_int sum m)) } }",
         "match words {
     Nil ↦ all (Nil Do) (3 : Int);
     Cons _ _ ↦ all (Cons Do (Say \"x\" 5) (Cons Do (Say \"y\" 8) (Nil Do))) (3 : Int) }",
@@ -257,35 +257,35 @@ proc all (left : List Do) (sum : Int) : HostIO AFull ExitCode visits [FS, Consol
 #[test]
 fn an_action_out_of_a_data_value_is_refused() {
     let list = Program::new(
-        "proc all (left : List Act) (sum : Int) : HostIO AFull ExitCode visits [FS, Console] =
+        "proc all (left : List Act) (sum : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
   match left {
     Nil ↦ leave sum;
-    Cons act rest ↦ host_bind AFull Int ExitCode act (λn. all rest (add_int sum n)) }",
+    Cons act rest ↦ host_bind FullAccess Int ExitCode act (λn. all rest (add_int sum n)) }",
         "match words {
     Nil ↦ all (Nil Act) (3 : Int);
     Cons _ _ ↦ all (Cons Act (say \"x\" 5) (Cons Act (say \"y\" 8) (Nil Act))) (3 : Int) }",
     );
     let pair = Program::new(
         "data Two = MkTwo Act Act
-proc walk (left : Nat) (n : Int) : HostIO AFull ExitCode visits [FS, Console] = match left {
+proc walk (left : Nat) (n : Int) : HostIO FullAccess ExitCode visits [FS, Console] = match left {
   Zero ↦ leave n;
-  Suc rest ↦ host_bind AFull Int ExitCode
+  Suc rest ↦ host_bind FullAccess Int ExitCode
     (match (match eq_int n (0 : Int) {
         True ↦ MkTwo (say \"l\" 1) (say \"m\" 2); False ↦ MkTwo (say \"x\" 5) (say \"y\" 8) }) {
-      MkTwo one other ↦ host_bind AFull Int Int one (λ_. other) })
+      MkTwo one other ↦ host_bind FullAccess Int Int one (λ_. other) })
     (λm. walk rest m) }",
         "walk (Suc (Suc Zero)) (match words { Nil ↦ (0 : Int); Cons _ _ ↦ (1 : Int) })",
     );
     let option = Program::new(
-        "proc last (act : Option Act) (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
+        "proc last (act : Option Act) (n : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
   match act {
     None ↦ leave n;
-    Some act ↦ host_bind AFull Int ExitCode act (λm.
-      host_bind AFull Int ExitCode (say \"then\" (add_int m n)) (λk. leave k)) }
-proc many (left : Nat) (act : Option Act) (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
+    Some act ↦ host_bind FullAccess Int ExitCode act (λm.
+      host_bind FullAccess Int ExitCode (say \"then\" (add_int m n)) (λk. leave k)) }
+proc many (left : Nat) (act : Option Act) (n : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
   match left {
     Zero ↦ last act n;
-    Suc rest ↦ host_bind AFull Int ExitCode (say \"many\" 2) (λm. many rest act (add_int n m)) }",
+    Suc rest ↦ host_bind FullAccess Int ExitCode (say \"many\" 2) (λm. many rest act (add_int n m)) }",
         "many (Suc Zero)
     (match words { Nil ↦ None Act; Cons _ _ ↦ Some Act (say \"x\" 5) }) (3 : Int)",
     );

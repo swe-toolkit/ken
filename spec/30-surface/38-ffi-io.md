@@ -197,8 +197,8 @@ FS producers. The coarse-v1 signatures are:
 ```ken
 readFile : (a : Auth) -> Cap a -> Bytes -> FS a (Result FileError Bytes)
 
-writeFile : Cap AFull -> Bytes -> CreatePolicy -> Bytes
-  -> FS AFull (Result FileError Unit)
+writeFile : Cap FullAccess -> Bytes -> CreatePolicy -> Bytes
+  -> FS FullAccess (Result FileError Unit)
 ```
 
 The checked public `withResource` acquisition selects its mode with
@@ -250,13 +250,13 @@ also after its name has been given to another file.
 `readFile` wraps `read_bytes`; `writeFile` wraps `write_file`. The wrappers do
 not re-type or replace those raw producers. A read-and-write program calls
 `readFile fullCap path` directly: the read wrapper accepts the authority carried
-by any `Cap a`, including `ANone`, `APartial`, and `AFull`. The driver checks
+by any `Cap a`, including `NoAccess`, `ReadOnly`, and `FullAccess`. The driver checks
 read sufficiency at operation time; insufficient authority returns the named
 `CapabilityDenied` result before host I/O. A static lower bound on `a` would
 require bounded authority quantification, which v1 does not provide; that is a
 v2 option rather than an implied v1 guarantee.
 
-The write boundary remains static: a program holding only `Cap APartial` cannot
+The write boundary remains static: a program holding only `Cap ReadOnly` cannot
 apply `writeFile`, so the attempt is ill-typed before the driver runs. The
 driver's `CapabilityDenied` result remains defense in depth for writes and is
 the primary authority floor for reads. User code has no public capability
@@ -1098,8 +1098,10 @@ where the read window `MappingWindow = MkMappingWindow Int Int` (offset, length)
 `MappingSource = Anonymous Int | FileBacked (Resource ResourceKind.FsHandle) Int`
 (each a length; a `FileBacked` mapping starts at file offset 0), and
 `MappingProt = ReadOnly | ReadWrite`. These are checked, scoped cases:
-source selects only `MappingProt.ReadOnly` or `MappingProt.ReadWrite`,
-not bare `ReadOnly` or `ReadWrite`. A `MappingProt.ReadOnly` mapping
+source selects only `MappingProt.ReadOnly` or `MappingProt.ReadWrite`.
+The bare `ReadOnly` is a level of `Auth` (`33 §3.2.1`), another
+constructor of another type, and no protection. The bare `ReadWrite` is
+not a name of the floor. A `MappingProt.ReadOnly` mapping
 refuses `mapWrite` with a fail-visible `ResourceError`.
 
 **Mapping package home (Increment 2b).** `Capability.System.Mapping`
@@ -1416,17 +1418,17 @@ Spawn, wait and pipe operations declare `visits [Process]`, not `[FS]`.
 They obey the ordinary `36 §1.4` effect-row and escape checks. A `Process`
 effect is not ambient spawn authority. The program explicitly declares
 `program capabilities Process` as well as the existing
-`program capabilities FS AFull`. Admission rejects a Process declaration
+`program capabilities FS FullAccess`. Admission rejects a Process declaration
 without that full FS declaration. Only a declared Process grant causes
 the runner to mint the additional EXECUTE right on its FS capability;
-`FS AFull` alone does not provide EXECUTE. An attenuated capability
+`FS FullAccess` alone does not provide EXECUTE. An attenuated capability
 without EXECUTE cannot spawn. The child runs outside Ken's capability
 confinement, so this declaration acknowledges the OS authority the child
 can exercise; the parent's FS root is **not** a child sandbox.
 
 The public child and pipe operations have these exact checked signatures.
 The `Cap a` passed to `withChild` is the existing FS capability; there is
-no second Process-capability argument and no `Cap AFull` type. The runner
+no second Process-capability argument and no `Cap FullAccess` type. The runner
 adds EXECUTE to that capability only under the declaration above. A missing
 or attenuated EXECUTE right returns
 `Err (ResourceHostIO IOError.CapabilityDenied)` before the child starts.
@@ -1931,7 +1933,7 @@ or `/.`. It accepts the FS root.
 `set_times (a : Auth) (cap : Cap a) (path : Bytes) (accessed : FileTime)
 (modified : FileTime) : FS a (Result FileError Unit)` visits `FS` and sets
 the access and the modification time of one entry in one host call. It
-requires `AFull` and the write right. `FileTime.Unchanged` leaves a time as
+requires `FullAccess` and the write right. `FileTime.Unchanged` leaves a time as
 it is, and `FileTime.At t` sets it to `t`. `FileTime.Now` has the host's
 clock set it when the call is made; that time may be slightly earlier than
 a `wall_now` reading taken before the call. If either time is set, the host
@@ -1967,7 +1969,7 @@ appended to `FSOp` after the hard-link operation. Its `Bool` flag is
 `change_owner (a : Auth) (cap : Cap a) (path : Bytes) (owner : Option Int)
 (group : Option Int) : FS a (Result FileError Unit)` visits `FS` and sets
 the numeric owner and group of one entry in one host call. It requires
-`AFull` and the change-owner right. `None` leaves a number as it is. A
+`FullAccess` and the change-owner right. `None` leaves a number as it is. A
 final symlink is put to the grant's policy, as for `change_mode`.
 `change_entry_owner` has the same type and rules, but acts on the final
 entry itself under either policy: it changes a symlink, not what the
@@ -2004,7 +2006,7 @@ for `change_entry_owner`.
 
 `read_link (a : Auth) (cap : Cap a) (path : Bytes) : FS a (Result FileError
 Bytes)` visits `FS` and answers with every octet of the symlink's text,
-neither decoded nor resolved. It requires at least `APartial` authority and
+neither decoded nor resolved. It requires at least `ReadOnly` authority and
 the metadata right, not the read right or any other right. On an operand
 without a trailing `/` or `/.`, it reads the final entry itself under either
 policy without looking at what the text names. A dangling symlink or one
@@ -2026,7 +2028,7 @@ the link whose text it read.
 
 `create_symbolic_link (a : Auth) (cap : Cap a) (text : Bytes) (path : Bytes)`
 and `create_hard_link (a : Auth) (cap : Cap a) (existing : Bytes) (path : Bytes)`
-visit `FS` and answer `Result FileError Unit`. Both require `AFull` and make
+visit `FS` and answer `Result FileError Unit`. Both require `FullAccess` and make
 one entry, `path`. They never replace an entry: one that is there, also a
 dangling symlink, gives `AlreadyExists`. A missing parent gives `NotFound`.
 Earlier components obey the same rules as for `create_directory`.
@@ -2230,14 +2232,14 @@ A program declares its network authority with the header form
 `Loopback`, `Inet` or `Unix`. The `+` is grammar metanotation requiring
 at least one class, not a source token. Thus
 `program capabilities Net Loopback` is a complete single-class form;
-no other class member, including `AFull`, is admitted as a `Net` class.
+no other class member, including `FullAccess`, is admitted as a `Net` class.
 The runner mints those declared classes onto the existing `Cap a`, not
 a separate `Cap_Net` value. `Loopback` permits
 IPv4 `127.0.0.0/8` and IPv6 `::1`; `Inet` covers all IPv4/IPv6
 addresses and implies `Loopback`; `Unix` covers absolute Unix paths
 beneath the FS root of the presented `Cap a`. Both listen and connect
 use the address's class; `0.0.0.0` and `::` need `Inet`, not `Loopback`.
-A `Unix` declaration also requires `FS AFull`; `Loopback` and `Inet`
+A `Unix` declaration also requires `FS FullAccess`; `Loopback` and `Inet`
 do not. At `NetListen` and `NetConnect` acquisition, an address outside
 the held class returns `ResourceHostIO IOError.CapabilityDenied`, and
 a revoked grant returns `ResourceHostIO IOError.Revoked`, before any
@@ -2452,7 +2454,7 @@ operation.
 connect and no unbound or unconnected receive state, and no typed error
 for one is added. Bind takes `Cap a` and checks the address's `Net` class
 exactly as `NetListen` does: `Loopback`, `Inet` and `Unix`, where a `Unix`
-declaration also needs `FS AFull`. An address outside the held class is
+declaration also needs `FS FullAccess`. An address outside the held class is
 `ResourceHostIO IOError.CapabilityDenied`, and a revoked grant is
 `ResourceHostIO IOError.Revoked`, both before any socket syscall. A Unix
 path is resolved by §1.13's rules with the same errors: outside the root,
@@ -2709,7 +2711,7 @@ the resolver has its own capability family and row label, `Resolve`,
 separate from `Net`. The declaration names the resolver's trust source:
 
 ```ken
-program capabilities FS APartial, Net Loopback, Resolve Table "./hosts.table"
+program capabilities FS ReadOnly, Net Loopback, Resolve Table "./hosts.table"
 ```
 
 `Table` is the only source in this slice. Its path takes the FS-root
@@ -3002,7 +3004,7 @@ selector opens a directory through generic `withResource`. There is no new
 `ResourceKind`.
 
 The distinct `FsOpenDirectory` host operation requires `Enumerate` at
-`AUTH_PARTIAL`, and opens the directory under the existing path resolution
+`AUTH_READ_ONLY`, and opens the directory under the existing path resolution
 and confinement rules. Directory open errors carry
 `FileOperation.OpReadDirectory` and `Some path`. In both the interpreter
 and native lanes, opening a regular file this way returns
@@ -3088,7 +3090,7 @@ proc withCapabilityAt (a : Auth) (e : Type) (r : Type) (cap : Cap a) (path : Byt
   : HostIO a (Result FileError (ResourceBracketResult e r)) visits [FS]
 ```
 
-Opening requires at least `APartial` and the metadata right. It does not
+Opening requires at least `ReadOnly` and the metadata right. It does not
 require permission to read or search the directory being opened, as for
 an FS root. An operand that names no entry (`.`) opens the same directory.
 `withCapabilityAt` resolves a final link under the grant's policy as
@@ -4347,7 +4349,7 @@ bracket does not return a special closed-stream error for it.
 | `ConsoleStream.Stdout`, `ConsoleStream.Stderr` | Metadata only |
 
 The bracket takes no `Cap` argument. The rights are independent of the
-program's FS authority: `ANone` suffices. The handle has no originating
+program's FS authority: `NoAccess` suffices. The handle has no originating
 grant, so revoking an FS grant does not end it. There is no write or
 directory-enumeration right. An otherwise valid `writeAt` or `writeNext`
 on held standard input, or `readAt` or `readNext` on held standard output

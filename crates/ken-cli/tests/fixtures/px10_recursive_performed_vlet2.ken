@@ -1,40 +1,40 @@
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 import Capability.Console.Text (print_line)
 
 import Capability.Process.Exit (host_bind, host_console, host_program_then, host_pure)
 
-const Compose (r : Type) : Type = HostIO APartial r
+const Compose (r : Type) : Type = HostIO ReadOnly r
 
 proc ticks (n : Nat) : Compose Unit visits [Console] =
   match n {
-    Zero ↦ host_pure APartial Unit MkUnit;
+    Zero ↦ host_pure ReadOnly Unit MkUnit;
     Suc m ↦
-      host_bind APartial Unit Unit
-        (host_console APartial Unit (print_line "tick"))
+      host_bind ReadOnly Unit Unit
+        (host_console ReadOnly Unit (print_line "tick"))
         (λ_. ticks m)
   }
 
 proc count (n : Nat) : Compose Nat visits [Console] =
   match n {
-    Zero ↦ host_pure APartial Nat Zero;
+    Zero ↦ host_pure ReadOnly Nat Zero;
     Suc m ↦
-      host_bind APartial Unit Nat
-        (host_console APartial Unit (print_line "count"))
-        (λ_. host_bind APartial Nat Nat (count m) (λk. host_pure APartial Nat (Suc (Suc k))))
+      host_bind ReadOnly Unit Nat
+        (host_console ReadOnly Unit (print_line "count"))
+        (λ_. host_bind ReadOnly Nat Nat (count m) (λk. host_pure ReadOnly Nat (Suc (Suc k))))
   }
 
 
 proc cnt3 (n : Nat) : Compose Nat visits [Console] =
   match n {
-    Zero ↦ host_pure APartial Nat Zero;
-    Suc m ↦ host_bind APartial Nat Nat (let j = m in cnt3 m) (λk. host_pure APartial Nat (Suc k))
+    Zero ↦ host_pure ReadOnly Nat Zero;
+    Suc m ↦ host_bind ReadOnly Nat Nat (let j = m in cnt3 m) (λk. host_pure ReadOnly Nat (Suc k))
   }
 
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
-  host_bind APartial Nat ExitCode
+  host_bind ReadOnly Nat ExitCode
     (cnt3 (Suc Zero))
-    (λk. host_program_then APartial (print_line "end") ExitCode.Success)
+    (λk. host_program_then ReadOnly (print_line "end") ExitCode.Success)

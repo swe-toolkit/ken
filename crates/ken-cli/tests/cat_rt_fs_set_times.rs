@@ -27,7 +27,7 @@ const RESOURCE_PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709
 /// `second` the program text has some or all of it. `copy` takes both times from the
 /// metadata of another entry, and `seen` compares the metadata of an entry with the times.
 /// `POLICY` is what is done with links.
-const PROGRAM: &str = r#"program capabilities FS AFull POLICY
+const PROGRAM: &str = r#"program capabilities FS FullAccess POLICY
 import Capability.Console.Text (write)
 import Capability.Filesystem.Authority (FS, file_metadata, set_entry_times, set_times)
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
@@ -115,36 +115,36 @@ fn told (path : Bytes) (answer : Result FileError Unit) : Bytes =
       }
   }
 
-proc set (cap : Cap AFull) (word : Bytes) (path : Bytes) (accessed : Bytes) (modified : Bytes)
-  : FS AFull (Result FileError Unit) visits [FS] =
+proc set (cap : Cap FullAccess) (word : Bytes) (path : Bytes) (accessed : Bytes) (modified : Bytes)
+  : FS FullAccess (Result FileError Unit) visits [FS] =
   match is word "set" {
-    True |-> set_times AFull cap path (time accessed) (time modified);
+    True |-> set_times FullAccess cap path (time accessed) (time modified);
     False |-> match is word "entry" {
-      True |-> set_entry_times AFull cap path (time accessed) (time modified);
+      True |-> set_entry_times FullAccess cap path (time accessed) (time modified);
       False |-> match is word "half" {
         True |->
-          set_times AFull cap path (FileTime.At (Instant.MkInstant (number accessed))) FileTime.Now;
+          set_times FullAccess cap path (FileTime.At (Instant.MkInstant (number accessed))) FileTime.Now;
         False |-> match is word "before" {
           True |->
-            set_times AFull cap path
+            set_times FullAccess cap path
               (FileTime.At (Instant.MkInstant (sub_int (0 : Int) (1 : Int)))) FileTime.Unchanged;
           False |->
-            set_times AFull cap path FileTime.Unchanged
+            set_times FullAccess cap path FileTime.Unchanged
               (FileTime.At (Instant.MkInstant (18446744074709551616 : Int)))
         }
       }
     }
   }
 
-proc copy (cap : Cap AFull) (path : Bytes) (from : Bytes)
-  : HostIO AFull (Result FileError Unit) visits [FS] =
-  host_bind AFull (Result FileError FileMetadata) (Result FileError Unit)
-    (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap from))
+proc copy (cap : Cap FullAccess) (path : Bytes) (from : Bytes)
+  : HostIO FullAccess (Result FileError Unit) visits [FS] =
+  host_bind FullAccess (Result FileError FileMetadata) (Result FileError Unit)
+    (host_fs FullAccess (Result FileError FileMetadata) (file_metadata FullAccess cap from))
     (\found. match found {
-      Err failure |-> host_pure AFull (Result FileError Unit) (Err FileError Unit failure);
+      Err failure |-> host_pure FullAccess (Result FileError Unit) (Err FileError Unit failure);
       Ok metadata |->
-        host_fs AFull (Result FileError Unit)
-          (set_times AFull cap path
+        host_fs FullAccess (Result FileError Unit)
+          (set_times FullAccess cap path
             (reported (metadata_accessed metadata)) (reported (metadata_modified metadata)))
     })
 
@@ -154,11 +154,11 @@ fn is_time (time : Option Instant) (word : Bytes) : Bool =
     Some (Instant.MkInstant nanoseconds) |-> eq_int nanoseconds (number word)
   }
 
-proc seen (cap : Cap AFull) (path : Bytes) (accessed : Bytes) (modified : Bytes)
-  : HostIO AFull Bytes visits [FS] =
-  host_bind AFull (Result FileError FileMetadata) Bytes
-    (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap path))
-    (\found. host_pure AFull Bytes (match found {
+proc seen (cap : Cap FullAccess) (path : Bytes) (accessed : Bytes) (modified : Bytes)
+  : HostIO FullAccess Bytes visits [FS] =
+  host_bind FullAccess (Result FileError FileMetadata) Bytes
+    (host_fs FullAccess (Result FileError FileMetadata) (file_metadata FullAccess cap path))
+    (\found. host_pure FullAccess Bytes (match found {
       Err (MkFileError _ _ cause) |-> cause_text cause;
       Ok metadata |->
         match bool_and (is_time (metadata_accessed metadata) accessed)
@@ -168,32 +168,32 @@ proc seen (cap : Cap AFull) (path : Bytes) (accessed : Bytes) (modified : Bytes)
         }
     }))
 
-proc act (cap : Cap AFull) (word : Bytes) (path : Bytes) (accessed : Bytes) (modified : Bytes)
-  : HostIO AFull Bytes visits [FS] =
+proc act (cap : Cap FullAccess) (word : Bytes) (path : Bytes) (accessed : Bytes) (modified : Bytes)
+  : HostIO FullAccess Bytes visits [FS] =
   match is word "seen" {
     True |-> seen cap path accessed modified;
     False |->
-      host_bind AFull (Result FileError Unit) Bytes
+      host_bind FullAccess (Result FileError Unit) Bytes
         (match is word "copy" {
           True |-> copy cap path accessed;
-          False |-> host_fs AFull (Result FileError Unit) (set cap word path accessed modified)
+          False |-> host_fs FullAccess (Result FileError Unit) (set cap word path accessed modified)
         })
-        (\answer. host_pure AFull Bytes (told path answer))
+        (\answer. host_pure FullAccess Bytes (told path answer))
   }
 
-proc steps (cap : Cap AFull) (arguments : List Bytes) : HostIO AFull ExitCode visits [FS, Console] =
+proc steps (cap : Cap FullAccess) (arguments : List Bytes) : HostIO FullAccess ExitCode visits [FS, Console] =
   match arguments {
-    Nil |-> host_pure AFull ExitCode ExitCode.Success;
+    Nil |-> host_pure FullAccess ExitCode ExitCode.Success;
     Cons word rest |-> match rest {
-      Nil |-> host_pure AFull ExitCode (ExitCode.Failure 2);
+      Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 2);
       Cons path rest |-> match rest {
-        Nil |-> host_pure AFull ExitCode (ExitCode.Failure 2);
+        Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 2);
         Cons accessed rest |-> match rest {
-          Nil |-> host_pure AFull ExitCode (ExitCode.Failure 2);
+          Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 2);
           Cons modified rest |->
-            host_bind AFull Bytes ExitCode (act cap word path accessed modified)
-              (\text. host_bind AFull (Result IOError Unit) ExitCode
-                (host_console AFull (Result IOError Unit)
+            host_bind FullAccess Bytes ExitCode (act cap word path accessed modified)
+              (\text. host_bind FullAccess (Result IOError Unit) ExitCode
+                (host_console FullAccess (Result IOError Unit)
                   (write ConsoleStream.Stdout text))
                 (\_. steps cap rest))
         }
@@ -201,8 +201,8 @@ proc steps (cap : Cap AFull) (arguments : List Bytes) : HostIO AFull ExitCode vi
     }
   }
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
       match input { MkProcessInput argv _ _ |-> steps cap argv }
@@ -759,8 +759,8 @@ fn each_operation_makes_one_call_and_leaves_now_to_the_kernel() {
 fn a_caller_must_declare_the_effect() {
     const CLIENT: &str = "import Capability.Filesystem.Authority (FS, set_entry_times, set_times)
 
-proc touch (cap : Cap AFull) (path : Bytes) : FS AFull (Result FileError Unit) visits [ROW] =
-  OPERATION AFull cap path FileTime.Now FileTime.Now
+proc touch (cap : Cap FullAccess) (path : Bytes) : FS FullAccess (Result FileError Unit) visits [ROW] =
+  OPERATION FullAccess cap path FileTime.Now FileTime.Now
 ";
     let scratch = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let source = scratch.path().join("client.ken");

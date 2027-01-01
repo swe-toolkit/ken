@@ -50,7 +50,7 @@ the signal is one the tool can send. Any refusal ends the run with exit
 125 before COMMAND is started.
 
 ```ken
-program capabilities FS AFull, Process, RootExecution Allow
+program capabilities FS FullAccess, Process, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -97,8 +97,8 @@ import Data.Text.OperandQuote (quote_operand_list)
 import Data.Time.DurationText (DecimalSeconds, MkDecimalSeconds, parse_duration)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Process, Clock, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -403,11 +403,15 @@ data Limits = MkLimits Int ChildSignal Int Bool
 data Settled = MkSettled Bool ChildExit
 
 proc run
-      (cap : Cap AFull) (env : Env) (limits : Limits) (name : Bytes) (arguments : List Bytes)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess)
+      (env : Env)
+      (limits : Limits)
+      (name : Bytes)
+      (arguments : List Bytes)
+    : HostIO FullAccess ExitCode
     visits [FS, Process, Clock, Console] =
   host_bind
-    AFull
+    FullAccess
     (CommandEnd (Prod Stage ChildExit))
     ExitCode
     (run_watched
@@ -422,7 +426,8 @@ proc run
       (limit_of limits))
     (λend.
       match end {
-        CommandEnded answer ↦ host_pure AFull ExitCode (settled_exit limits (settled answer));
+        CommandEnded answer ↦
+          host_pure FullAccess ExitCode (settled_exit limits (settled answer));
         CommandNotStarted reason ↦ say (cannot_run name reason) (not_started_code reason);
         CommandNotWatched reason ↦
           say (cannot_wait (not_started_text (quoted name) reason)) (125 : UInt8);
@@ -605,13 +610,13 @@ fn quoted (operand : Bytes) : Bytes = list_to_bytes (quote_operand_list (bytes_t
 
 -- Writes `message` to stderr and exits with `code`. A failure to write it
 -- is not reported.
-proc say (message : Bytes) (code : UInt8) : HostIO AFull ExitCode visits [Console] =
+proc say (message : Bytes) (code : UInt8) : HostIO FullAccess ExitCode visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stderr message))
-    (λ_. host_pure AFull ExitCode (ExitCode.Failure code))
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stderr message))
+    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure code))
 
 fn one_byte (octet : UInt8) : Bytes = list_to_bytes (Cons UInt8 octet (Nil UInt8))
 

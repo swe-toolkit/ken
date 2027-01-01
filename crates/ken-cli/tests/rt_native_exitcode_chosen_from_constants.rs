@@ -41,14 +41,14 @@ fn pick (all : List Bytes) (left : List Bytes) : ExitCode =
 /// A program whose exit code is `answer`, where `args` are the arguments.
 fn answering(declarations: &str, answer: &str) -> String {
     format!(
-        "program capabilities FS AFull
+        "program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_pure)
 
 {declarations}
-fn main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode =
+fn main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode =
   host_pure
-    AFull
+    FullAccess
     ExitCode
     (match input {{ MkProcessInput args _ _ ↦ {answer} }})
 "
@@ -145,7 +145,7 @@ fn turn (left : List Bytes) : ExitCode =
 #[test]
 fn a_usage_line_is_printed_before_the_code_is_used() {
     let source = format!(
-        "program capabilities FS AFull
+        "program capabilities FS FullAccess
 
 import Capability.Console.Text (write)
 
@@ -153,26 +153,26 @@ import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 {PICK}
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [Console] =
   match input {{
     MkProcessInput args _ _ ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError Unit)
         ExitCode
-        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout b\"start\"))
+        (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout b\"start\"))
         (λ_.
           match pick args args {{
-            ExitCode.Success ↦ host_pure AFull ExitCode ExitCode.Success;
+            ExitCode.Success ↦ host_pure FullAccess ExitCode ExitCode.Success;
             ExitCode.Failure code ↦
               host_bind
-                AFull
+                FullAccess
                 (Result IOError Unit)
                 ExitCode
-                (host_console AFull (Result IOError Unit) (write ConsoleStream.Stderr b\"usage\"))
-                (λ_. host_pure AFull ExitCode (ExitCode.Failure code))
+                (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stderr b\"usage\"))
+                (λ_. host_pure FullAccess ExitCode (ExitCode.Failure code))
           }})
   }}
 "
@@ -247,7 +247,7 @@ fn see (left : List Bytes) (code : ExitCode) : ExitCode =
 /// the exit status and joined as carrier words, which no other row reaches.
 #[test]
 fn a_fold_in_a_bracket_reads_its_own_answer() {
-    let source = r#"program capabilities FS AFull
+    let source = r#"program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_bind, host_pure)
 
@@ -284,19 +284,19 @@ fn walk (tree : Tree) : ExitCode =
       }
   }
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult ExitCode ExitCode))
     ExitCode
     (withBuffer
-      AFull
+      FullAccess
       ExitCode
       ExitCode
       (16 : Int)
       (λ_.
         host_pure
-          AFull
+          FullAccess
           (ResourceBodyResult ExitCode ExitCode)
           (ResourceBodyOk
             ExitCode
@@ -304,7 +304,7 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull Exit
             (walk (match input { MkProcessInput args _ _ ↦ tree args })))))
     (λclosed.
       host_pure
-        AFull
+        FullAccess
         ExitCode
         (match closed {
           Ok (ResourceBracketOk code) ↦ code;

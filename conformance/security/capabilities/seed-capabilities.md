@@ -37,7 +37,7 @@ generalizes.
 runner/host operation realized by `capabilities.rs::attenuate`; they do **not**
 place raw `attenuate` in Ken's source environment. The program-facing I-4
 wrappers consume opaque capabilities minted from the parsed program header:
-`readFile` is authority-polymorphic and `writeFile` requires `Cap AFull`. The
+`readFile` is authority-polymorphic and `writeFile` requires `Cap FullAccess`. The
 directory-bracket pair (`38 §1.14.3`) is the only source-visible producer of a
 scoped child, supplied to its body. Ken source has no `Cap` constructor and no
 raw `attenuate` or `revoke` management operation. Sections C and D observe
@@ -262,7 +262,7 @@ transport, or distributed claim.
 
 ### security/capabilities/revoked-path-operation-is-distinct-fileerror
 - spec: `62 §4.1`/`§4.2`, `38 §1.3.1`
-- given: use the same `readFile APartial cap path` request with a readable file,
+- given: use the same `readFile ReadOnly cap path` request with a readable file,
   a well-formed/live/sufficient grant, and an empty capture-host trace. The live
   arm runs unchanged. In the negative arm the host revokes the grant after the
   request is formed but before admission. Separate neighbouring controls keep
@@ -431,7 +431,7 @@ against a naive path-string implementation is not an acceptable substitute.
 **RED-UNTIL-I-5**
 
 - spec: ADR-0017 §4.4/§5; I-5 AC1–AC3
-- given: one real `AFull` FS cap rooted at `dir1/sub`, with `secret` reachable
+- given: one real `FullAccess` FS cap rooted at `dir1/sub`, with `secret` reachable
   only from the parent and `ok` a file beneath the root; issue the same read
   shape with public targets `dir1/sub/../secret` and `dir1/sub/ok` (root-relative
   component lists `../secret` and `ok`)
@@ -466,7 +466,7 @@ against a naive path-string implementation is not an acceptable substitute.
 - spec: `32 §1`, `33 §3.2.1`, and `38 §1.12`.
 - given: use one source body that reads a file through an in-scope symlink
   `inside -> x` under root `dir1`. Run it first with header
-  `program capabilities FS APartial "dir1"`, then with only
+  `program capabilities FS ReadOnly "dir1"`, then with only
   `FollowWithinScope` appended to that FS declaration. Run the direct `x`
   read under both headers as the same-root control.
 - expect: omitting the word selects `NoFollow`, so `inside` is denied as
@@ -484,7 +484,7 @@ against a naive path-string implementation is not an acceptable substitute.
   `d/up -> sub/../g`, `d/back -> sub/../../f`, `slash -> f/`,
   `gone -> nothing/../f`, `out -> ../secret`, `loop -> loop`, and a chain of
   41 symlinks to `f`; the program declares
-  `program capabilities FS AFull "dir1" FollowWithinScope`
+  `program capabilities FS FullAccess "dir1" FollowWithinScope`
 - expect: reading `d/up` returns the bytes of `d/g`, not of `sub/g`; `d/back`
   returns the bytes of `f`; `slash` is `NotDirectory`; `gone` is `NotFound`;
   the 40th symlink of the chain reads `f`, and the 41st and `loop` are the
@@ -498,8 +498,8 @@ against a naive path-string implementation is not an acceptable substitute.
 
 - spec: ADR-0017 §4 step 4; `38 §1.12`
 - given: run the same source with headers
-  `program capabilities FS AFull "dir1"` and
-  `program capabilities FS AFull "dir1" FollowWithinScope`. Make the root and
+  `program capabilities FS FullAccess "dir1"` and
+  `program capabilities FS FullAccess "dir1" FollowWithinScope`. Make the root and
   outside directory writable by the effective user. Create `link` to an
   outside directory that holds `x`, and `dangling` to a missing name inside
   the root.
@@ -522,8 +522,8 @@ against a naive path-string implementation is not an acceptable substitute.
   read, write and mode change; the file contains `before`. Add symlink
   `dirlink -> sub`, symlink `filelink -> sub/file`,
   and dangling symlink `dangling -> sub/new`.
-  Run identical source with headers `program capabilities FS AFull "dir1"`
-  and `program capabilities FS AFull "dir1" FollowWithinScope`.
+  Run identical source with headers `program capabilities FS FullAccess "dir1"`
+  and `program capabilities FS FullAccess "dir1" FollowWithinScope`.
 - expect: reading `filelink`, listing `dirlink`, and appending through
   `filelink` are denied as exactly `SymlinkDenied` under `NoFollow`. Under
   `FollowWithinScope`, the read returns `before`, the listing of `dirlink`
@@ -545,8 +545,8 @@ against a naive path-string implementation is not an acceptable substitute.
 
 - spec: `38 §1.12`.
 - given: use the same source under headers
-  `program capabilities FS AFull "dir1"` and
-  `program capabilities FS AFull "dir1" FollowWithinScope`. Create directory
+  `program capabilities FS FullAccess "dir1"` and
+  `program capabilities FS FullAccess "dir1" FollowWithinScope`. Create directory
   `sub`, symlink `dirlink -> sub`, and dangling symlink
   `dangling -> sub/missing`. Run `file_metadata` and
   `ResourceOpenMode.ResourceMetadata` under both `NoFollow` and
@@ -566,7 +566,7 @@ against a naive path-string implementation is not an acceptable substitute.
 ### security/capabilities/i5-sticky-world-writable-link-owner
 
 - spec: `38 §1.12`.
-- given: declare `program capabilities FS AFull "dir1" FollowWithinScope` and
+- given: declare `program capabilities FS FullAccess "dir1" FollowWithinScope` and
   read an in-scope file through a symlink in
   a directory with mode `01777`, whose owner differs from the effective
   user. Keep the target, link text, operation, and effective user fixed. Repeat
@@ -586,7 +586,7 @@ against a naive path-string implementation is not an acceptable substitute.
 - spec: `33 §3.2.1` and `38 §1.12`.
 - given: the runner's execution-start directory contains a real directory
   `real-root` and a symlink `root-alias -> real-root`. Start otherwise
-  identical programs with FS authority `AFull` whose root is `./root-alias`,
+  identical programs with FS authority `FullAccess` whose root is `./root-alias`,
   one with no policy word
   and one with `FollowWithinScope`.
 - expect: both refuse to acquire the FS root and do not enter `main` or read
@@ -600,7 +600,7 @@ against a naive path-string implementation is not an acceptable substitute.
 
 - spec: `38 §1.12`.
 - given: for both the interpreter and native lanes, declare
-  `program capabilities FS AFull "dir1" FollowWithinScope`. Use fresh
+  `program capabilities FS FullAccess "dir1" FollowWithinScope`. Use fresh
   test-owned roots at mode 457, owned by the unprivileged effective user, with
   `self -> .`, directory `sub` at mode 457, and `sub/here -> .`. Use 448 for
   mode changes; 457 and 448 are decimal modes with owner search retained.
@@ -634,7 +634,7 @@ against a naive path-string implementation is not an acceptable substitute.
 
 - spec: `33 §3.2.1` and `38 §1.13.3`.
 - given: a valid resolver table at `real.hosts` and a symlink
-  `hosts-link -> real.hosts`. Declare `FS AFull "./data" FollowWithinScope`
+  `hosts-link -> real.hosts`. Declare `FS FullAccess "./data" FollowWithinScope`
   and `Resolve Table "./hosts-link"`, then call `resolve_name` for a name
   present in the table.
 - expect: grant-time resolution refuses the symlink and the query does not
@@ -648,8 +648,8 @@ against a naive path-string implementation is not an acceptable substitute.
 - spec: `38 §1.12`.
 - given: under a root with an empty directory `sub/empty`, create
   `link -> sub/empty`. Use identical source under headers
-  `program capabilities FS AFull "dir1"` and
-  `program capabilities FS AFull "dir1" FollowWithinScope`. For both FS
+  `program capabilities FS FullAccess "dir1"` and
+  `program capabilities FS FullAccess "dir1" FollowWithinScope`. For both FS
   policies, run `remove_directory` separately
   on `link/` and `link/.` in fresh trees. In a paired fresh tree, remove the
   direct path `sub/empty` without a suffix.
@@ -678,13 +678,13 @@ against a naive path-string implementation is not an acceptable substitute.
 **RED-UNTIL-I-5**
 
 - spec: ADR-0017 §3/§4.2/§5; I-5 AC1–AC3/AC5
-- given: one real runner-minted `Cap AFull` whose product scope holds only
+- given: one real runner-minted `Cap FullAccess` whose product scope holds only
   `{Read}`, rooted at `dir1`, and one existing file `x`; issue a write and a
   read through the same cap and target
 - expect: write **denies** as exactly `RightNotHeld` before resolution or host
   effect and leaves `host.fs_trace()` empty; read **accepts** and records the
   handle-only read of `x`
-- why: the coarse `AFull` index is deliberately held constant, so the pair
+- why: the coarse `FullAccess` index is deliberately held constant, so the pair
   isolates the runtime right set rather than the unchanged static write gate.
   An implementation that checks only coarse authority wrongly accepts the
   write; one that rejects the cap wholesale fails the read.
@@ -783,7 +783,7 @@ against a naive path-string implementation is not an acceptable substitute.
   (`i5-product-attenuation-orientation-pair`).
 - **I-5 AC3-TOCTOU** → G6
   (`i5-inode-pinned-structural-toctou-pair`).
-- **I-5 AC5** unchanged monomorphic write gate → G4 holds `Cap AFull`
+- **I-5 AC5** unchanged monomorphic write gate → G4 holds `Cap FullAccess`
   constant and discriminates only the runtime right set.
 - **I-5 AC7** honest boundary → the section method + reachability sweep: trusted
   Rust + conformance net, never kernel-proved confinement.
@@ -829,7 +829,7 @@ against a naive path-string implementation is not an acceptable substitute.
   named denial with a real beneath-root acceptance. Together they distinguish
   lexical `..`, absolute addressing, `NoFollow`, and follow-within-scope; no
   blanket allow or blanket deny satisfies the class.
-- **I-5 authority class {G4, G5}** — G4 holds coarse `AFull` constant while the
+- **I-5 authority class {G4, G5}** — G4 holds coarse `FullAccess` constant while the
   runtime right flips; G5 holds one product axis fixed while the other narrows
   or widens. The static write gate, runtime rights, and attenuation order are
   therefore observed separately rather than collapsed into one green result.

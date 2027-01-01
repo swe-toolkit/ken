@@ -10,37 +10,37 @@ use std::os::unix::ffi::OsStrExt;
 
 use ken_elaborator::{ElabEnv, ElabError};
 
-const SOURCE_TEMPLATE: &str = r#"program capabilities FS AFull
-const body_ok_io : HostIO AFull (ResourceBodyResult Unit Unit) =
-  host_pure AFull (ResourceBodyResult Unit Unit)
+const SOURCE_TEMPLATE: &str = r#"program capabilities FS FullAccess
+const body_ok_io : HostIO FullAccess (ResourceBodyResult Unit Unit) =
+  host_pure FullAccess (ResourceBodyResult Unit Unit)
     (ResourceBodyOk Unit Unit MkUnit)
 
 proc metadata_chain (file : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
 __CHAIN__
 
 fn finish (outcome : Result FileError (ResourceBracketResult Unit Unit))
-  : HostIO AFull ExitCode =
+  : HostIO FullAccess ExitCode =
   match outcome {
-    Err error |-> host_pure AFull ExitCode (ExitCode.Failure 91);
+    Err error |-> host_pure FullAccess ExitCode (ExitCode.Failure 91);
     Ok bracket |-> match bracket {
-      ResourceBracketOk value |-> host_pure AFull ExitCode ExitCode.Success;
-      ResourceBracketBodyError error |-> host_pure AFull ExitCode (ExitCode.Failure 92);
-      ResourceBracketReleaseError error |-> host_pure AFull ExitCode (ExitCode.Failure 93);
+      ResourceBracketOk value |-> host_pure FullAccess ExitCode ExitCode.Success;
+      ResourceBracketBodyError error |-> host_pure FullAccess ExitCode (ExitCode.Failure 92);
+      ResourceBracketReleaseError error |-> host_pure FullAccess ExitCode (ExitCode.Failure 93);
       ResourceBracketBodyAndReleaseError body_error release_error |->
-        host_pure AFull ExitCode (ExitCode.Failure 94)
+        host_pure FullAccess ExitCode (ExitCode.Failure 94)
     }
   }
 
-proc stage (cap : Cap AFull)
-  : HostIO AFull ExitCode visits [FS] =
-  host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
-    (withResource AFull Unit Unit cap (bytes_encode "held.bin")
+proc stage (cap : Cap FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
+  host_bind FullAccess (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
+    (withResource FullAccess Unit Unit cap (bytes_encode "held.bin")
       ResourceOpenMode.ResourceMetadata metadata_chain)
     (\outcome. finish outcome)
 
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap |-> stage cap
   }
@@ -52,18 +52,18 @@ const RESOURCE_IMPORT: &str = "import Capability.System.Resource\n\
        ResourceBracketBodyAndReleaseError, withResource, resourceMetadata)\n";
 const WRAPPERS_IMPORT: &str = "import Capability.Process.Exit (host_pure, host_bind)\n";
 
-const TWO_CHAIN: &str = r#"  host_bind AFull (Result ResourceError FileMetadata) (ResourceBodyResult Unit Unit)
-    (resourceMetadata AFull file)
-    (\first. host_bind AFull (Result ResourceError FileMetadata) (ResourceBodyResult Unit Unit)
-      (resourceMetadata AFull file)
+const TWO_CHAIN: &str = r#"  host_bind FullAccess (Result ResourceError FileMetadata) (ResourceBodyResult Unit Unit)
+    (resourceMetadata FullAccess file)
+    (\first. host_bind FullAccess (Result ResourceError FileMetadata) (ResourceBodyResult Unit Unit)
+      (resourceMetadata FullAccess file)
       (\second. body_ok_io))"#;
 
-const THREE_CHAIN: &str = r#"  host_bind AFull (Result ResourceError FileMetadata) (ResourceBodyResult Unit Unit)
-    (resourceMetadata AFull file)
-    (\first. host_bind AFull (Result ResourceError FileMetadata) (ResourceBodyResult Unit Unit)
-      (resourceMetadata AFull file)
-      (\second. host_bind AFull (Result ResourceError FileMetadata) (ResourceBodyResult Unit Unit)
-        (resourceMetadata AFull file)
+const THREE_CHAIN: &str = r#"  host_bind FullAccess (Result ResourceError FileMetadata) (ResourceBodyResult Unit Unit)
+    (resourceMetadata FullAccess file)
+    (\first. host_bind FullAccess (Result ResourceError FileMetadata) (ResourceBodyResult Unit Unit)
+      (resourceMetadata FullAccess file)
+      (\second. host_bind FullAccess (Result ResourceError FileMetadata) (ResourceBodyResult Unit Unit)
+        (resourceMetadata FullAccess file)
         (\third. body_ok_io)))"#;
 
 // Baseline provisioning, not a depth claim. Both programs built twice at
@@ -90,9 +90,9 @@ fn repeated_metadata_profile() -> ken_runtime::boundary_resource_profile::Bounda
 fn run_case(case: &str, chain: &str, repeats: usize) {
     let bare = SOURCE_TEMPLATE.replace("__CHAIN__", chain);
     let body = bare
-        .strip_prefix("program capabilities FS AFull\n")
+        .strip_prefix("program capabilities FS FullAccess\n")
         .expect("header");
-    let source = format!("program capabilities FS AFull\n{RESOURCE_IMPORT}{WRAPPERS_IMPORT}{body}");
+    let source = format!("program capabilities FS FullAccess\n{RESOURCE_IMPORT}{WRAPPERS_IMPORT}{body}");
     let root = tempfile::Builder::new()
         .prefix(&format!("ken-rt-multiop-{case}-"))
         .tempdir()
@@ -181,15 +181,15 @@ fn strict_rechecks_both_generated_metadata_chains_with_explicit_imports() {
     for (label, chain) in [("two", TWO_CHAIN), ("three", THREE_CHAIN)] {
         let source = SOURCE_TEMPLATE.replace("__CHAIN__", chain);
         let body = source
-            .strip_prefix("program capabilities FS AFull\n")
+            .strip_prefix("program capabilities FS FullAccess\n")
             .expect("generated source header");
         let imported =
-            format!("program capabilities FS AFull\n{RESOURCE_IMPORT}{WRAPPERS_IMPORT}{body}");
+            format!("program capabilities FS FullAccess\n{RESOURCE_IMPORT}{WRAPPERS_IMPORT}{body}");
         let mut selected = ElabEnv::new().expect("prelude");
         selected
             .elaborate_isolated_file_strict_v1(&[catalog.clone()], &imported)
             .unwrap_or_else(|error| panic!("{label} stage: {error:?}"));
-        let no_wrappers = format!("program capabilities FS AFull\n{RESOURCE_IMPORT}{body}");
+        let no_wrappers = format!("program capabilities FS FullAccess\n{RESOURCE_IMPORT}{body}");
         assert_ne!(
             no_wrappers, imported,
             "negative must differ from imported source"

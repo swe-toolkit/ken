@@ -1,4 +1,4 @@
-program capabilities FS AFull, Process
+program capabilities FS FullAccess, Process
 
 import Capability.Console.Text (print_line)
 
@@ -76,9 +76,11 @@ const Set : Type = Resource ResourceKind.ReadinessSet
 
 const Claim : Type = Resource ResourceKind.SignalClaim
 
-const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+const passed : HostIO FullAccess Body =
+  host_pure FullAccess Body (ResourceBodyOk Unit Unit MkUnit)
 
-const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+const failed : HostIO FullAccess Body =
+  host_pure FullAccess Body (ResourceBodyErr Unit Unit MkUnit)
 
 data LiveChild = MkLiveChild Nat UInt16 Child
 
@@ -138,25 +140,25 @@ fn exit_failed (status : ChildExit) : Bool =
 const forever : Deadline =
   Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant (9223372036854775807 : Int))
 
-const Next : Type = List LiveChild → List SupervisorEvent → HostIO AFull Body
+const Next : Type = List LiveChild → List SupervisorEvent → HostIO FullAccess Body
 
 proc settle_child
-      (set : Set) (entry : LiveChild) (next : SupervisorEvent → HostIO AFull Body)
-    : HostIO AFull Body
+      (set : Set) (entry : LiveChild) (next : SupervisorEvent → HostIO FullAccess Body)
+    : HostIO FullAccess Body
     visits [FS, Process] =
   match entry {
     MkLiveChild index tag child ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError ChildExit)
         Body
-        (wait_child AFull child)
+        (wait_child FullAccess child)
         (λstatus.
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError Unit)
             Body
-            (readiness_deregister AFull set tag)
+            (readiness_deregister FullAccess set tag)
             (λ_.
               match status {
                 Ok exit ↦ next (ChildEnded index (exit_failed exit));
@@ -165,14 +167,14 @@ proc settle_child
   }
 
 proc run_actions
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (plan : List ChildSpec)
       (set : Set)
       (actions : List SupervisorAction)
       (live : List LiveChild)
       (pending : List SupervisorEvent)
       (next : Next)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS, Process] =
   match actions {
     Nil ↦ next live pending;
@@ -189,10 +191,10 @@ proc run_actions
                   match entry {
                     MkLiveChild _ _ child ↦
                       host_bind
-                        AFull
+                        FullAccess
                         (Result ResourceError Unit)
                         Body
-                        (signal_child AFull child SignalTerminate)
+                        (signal_child FullAccess child SignalTerminate)
                         (λ_. run_actions cap plan set rest live pending next)
                   }
               }
@@ -218,22 +220,22 @@ proc run_actions
                     None ↦ failed;
                     Some tag ↦
                       host_bind
-                        AFull
+                        FullAccess
                         (Result ResourceError (ResourceBracketResult Unit Unit))
                         Body
                         (withChild
-                          AFull
+                          FullAccess
                           Unit
                           Unit
                           cap
                           (spawn_plan path argv)
                           (λchild.
                             host_bind
-                              AFull
+                              FullAccess
                               (Result ResourceError Unit)
                               Body
                               (readiness_register
-                                AFull
+                                FullAccess
                                 set
                                 ResourceKind.ChildProcess
                                 child
@@ -285,14 +287,14 @@ proc observe
       (set : Set)
       (claim : Claim)
       (live : List LiveChild)
-      (react : List LiveChild → Option SupervisorEvent → HostIO AFull Body)
-    : HostIO AFull Body
+      (react : List LiveChild → Option SupervisorEvent → HostIO FullAccess Body)
+    : HostIO FullAccess Body
     visits [FS, Process] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError ReadinessOutcome)
     Body
-    (readiness_wait AFull set forever)
+    (readiness_wait FullAccess set forever)
     (λanswer.
       match answer {
         Ok (ReadinessReady event _) ↦
@@ -301,10 +303,10 @@ proc observe
               match interest {
                 ReadableInterest ↦
                   host_bind
-                    AFull
+                    FullAccess
                     (Result ResourceError (Nonblocking Signal))
                     Body
-                    (signal_claim_take AFull claim)
+                    (signal_claim_take FullAccess claim)
                     (λtaken.
                       match taken {
                         Ok (Nonblocking.Completed _) ↦
@@ -331,7 +333,7 @@ proc observe
       })
 
 proc supervise_loop
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (plan : List ChildSpec)
       (set : Set)
       (claim : Claim)
@@ -339,7 +341,7 @@ proc supervise_loop
       (state : SupervisorState)
       (live : List LiveChild)
       (pending : List SupervisorEvent)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS, Process] =
   match fuel {
     Zero ↦
@@ -414,15 +416,15 @@ proc supervise_loop
   }
 
 proc supervise_set
-      (cap : Cap AFull) (plan : List ChildSpec) (claim : Claim) (set : Set)
-    : HostIO AFull Body
+      (cap : Cap FullAccess) (plan : List ChildSpec) (claim : Claim) (set : Set)
+    : HostIO FullAccess Body
     visits [FS, Process, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Unit)
     Body
     (readiness_register
-      AFull
+      FullAccess
       set
       ResourceKind.SignalClaim
       claim
@@ -443,10 +445,10 @@ proc supervise_set
             (λlive.
               λpending.
                 host_bind
-                  AFull
+                  FullAccess
                   Unit
                   Body
-                  (host_console AFull Unit (print_line "supervising"))
+                  (host_console FullAccess Unit (print_line "supervising"))
                   (λ_.
                     supervise_loop
                       cap
@@ -469,14 +471,14 @@ fn settled (answer : Result ResourceError (ResourceBracketResult Unit Unit)) : B
   }
 
 proc supervise_claim
-      (cap : Cap AFull) (plan : List ChildSpec) (claim : Claim)
-    : HostIO AFull Body
+      (cap : Cap FullAccess) (plan : List ChildSpec) (claim : Claim)
+    : HostIO FullAccess Body
     visits [FS, Process, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult Unit Unit))
     Body
-    (with_readiness_set AFull Unit Unit (supervise_set cap plan claim))
+    (with_readiness_set FullAccess Unit Unit (supervise_set cap plan claim))
     (λanswer.
       match settled answer {
         True ↦ passed;
@@ -484,23 +486,23 @@ proc supervise_claim
       })
 
 proc supervise
-      (cap : Cap AFull) (plan : List ChildSpec)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (plan : List ChildSpec)
+    : HostIO FullAccess ExitCode
     visits [FS, Process, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult Unit Unit))
     ExitCode
     (with_signal_claim
-      AFull
+      FullAccess
       Unit
       Unit
       (Cons Signal Signal.Terminate (Cons Signal Signal.Interrupt (Nil Signal)))
       (supervise_claim cap plan))
     (λanswer.
       match settled answer {
-        True ↦ host_pure AFull ExitCode ExitCode.Success;
-        False ↦ host_pure AFull ExitCode (ExitCode.Failure 70)
+        True ↦ host_pure FullAccess ExitCode ExitCode.Success;
+        False ↦ host_pure FullAccess ExitCode (ExitCode.Failure 70)
       })
 
 fn digit_search (remaining : Nat) (candidate : Nat) (code : Int) : Option Nat =
@@ -609,18 +611,18 @@ fn parse_plan (fuel : Nat) (words : List Bytes) : Option (List ChildSpec) =
   }
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Process, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput arguments _ _ ↦
           match parse_plan (length Bytes arguments) arguments {
-            None ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
+            None ↦ host_pure FullAccess ExitCode (ExitCode.Failure 2);
             Some plan ↦
               match leq_int (nat_int (length ChildSpec plan)) (65534 : Int) {
-                False ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
+                False ↦ host_pure FullAccess ExitCode (ExitCode.Failure 2);
                 True ↦ supervise cap plan
               }
           }

@@ -39,8 +39,8 @@ const FROM_PEER: &str = include_str!("fixtures/native_writing_arms/accept_from_p
 const SUCCEEDS: Option<(&str, &str)> = None;
 /// The inner bracket's body returns an error, and its release succeeds.
 const BODY_FAILS: Option<(&str, &str)> = Some((
-    "const inner_body : HostIO AFull Body = passed",
-    "const inner_body : HostIO AFull Body = failed",
+    "const inner_body : HostIO FullAccess Body = passed",
+    "const inner_body : HostIO FullAccess Body = failed",
 ));
 /// The inner bracket never acquires its buffer.
 const ACQUIRE_FAILS: Option<(&str, &str)> = Some((
@@ -158,8 +158,8 @@ fn an_accept_whose_body_fails_prints_its_own_word() {
     agrees(
         FROM_PEER,
         Some((
-            "const peer_body : HostIO AFull Body = passed",
-            "const peer_body : HostIO AFull Body = failed",
+            "const peer_body : HostIO FullAccess Body = passed",
+            "const peer_body : HostIO FullAccess Body = failed",
         )),
         0,
         "broken",

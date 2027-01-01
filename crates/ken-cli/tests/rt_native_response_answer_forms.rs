@@ -24,7 +24,7 @@ const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"
 
 /// The program opens the directory its first argument names, runs `BODY` in
 /// that bracket, and prints the text the body gives.
-const PROGRAM: &str = r#"program capabilities FS APartial, Resolve Table "./hosts.table"
+const PROGRAM: &str = r#"program capabilities FS ReadOnly, Resolve Table "./hosts.table"
 
 import Capability.Console.Text (write)
 
@@ -89,19 +89,19 @@ fn between (low : Int) (high : Int) (now : Instant) : Bytes =
       }
   }
 
-proc say (text : Bytes) : HostIO APartial Written visits [Console] =
-  host_console APartial Written (write ConsoleStream.Stdout text)
+proc say (text : Bytes) : HostIO ReadOnly Written visits [Console] =
+  host_console ReadOnly Written (write ConsoleStream.Stdout text)
 
-fn stop (code : UInt8) : HostIO APartial ExitCode =
-  host_pure APartial ExitCode (ExitCode.Failure code)
+fn stop (code : UInt8) : HostIO ReadOnly ExitCode =
+  host_pure ReadOnly ExitCode (ExitCode.Failure code)
 
-proc go (cap : Cap APartial) (path : Bytes) (name : Bytes)
-    : HostIO APartial ExitCode visits [FS, Resolve, Clock, Console] =
+proc go (cap : Cap ReadOnly) (path : Bytes) (name : Bytes)
+    : HostIO ReadOnly ExitCode visits [FS, Resolve, Clock, Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result FileError (ResourceBracketResult Unit Bytes))
     ExitCode
-    (withDirectory APartial Unit Bytes cap path (λdir. BODY))
+    (withDirectory ReadOnly Unit Bytes cap path (λdir. BODY))
     (λopened.
       match opened {
         Err _ ↦ stop 4;
@@ -109,19 +109,19 @@ proc go (cap : Cap APartial) (path : Bytes) (name : Bytes)
           match bracket {
             ResourceBracketOk text ↦
               host_bind
-                APartial
+                ReadOnly
                 Written
                 ExitCode
                 (say text)
-                (λ_. host_pure APartial ExitCode ExitCode.Success);
+                (λ_. host_pure ReadOnly ExitCode ExitCode.Success);
             ResourceBracketBodyError _ ↦ stop 5;
             ResourceBracketReleaseError _ ↦ stop 6;
             ResourceBracketBodyAndReleaseError _ _ ↦ stop 7
           }
       })
 
-proc main (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode visits [FS, Resolve, Clock, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode visits [FS, Resolve, Clock, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
@@ -136,14 +136,14 @@ proc main (input : ProcessInput) (caps : ProgramCaps APartial)
 "#;
 
 fn then(result: &str, first: &str, binder: &str, rest: &str) -> String {
-    format!("(host_bind APartial {result} Body {first} (λ{binder}. {rest}))")
+    format!("(host_bind ReadOnly {result} Body {first} (λ{binder}. {rest}))")
 }
 
 fn give(text: &str) -> String {
-    format!("(host_pure APartial Body (ResourceBodyOk Unit Bytes {text}))")
+    format!("(host_pure ReadOnly Body (ResourceBodyOk Unit Bytes {text}))")
 }
 
-const READ: &str = "(readDirectoryBatch APartial dir)";
+const READ: &str = "(readDirectoryBatch ReadOnly dir)";
 const SAY: &str = r#"(say (bytes_encode "said\n"))"#;
 
 struct Built {
@@ -225,12 +225,12 @@ fn a_directory_read_that_fails() {
     let no = give(r#"(bytes_encode "no handle\n")"#);
     let read = then(
         "Batch",
-        "(readDirectoryBatch APartial closed)",
+        "(readDirectoryBatch ReadOnly closed)",
         "a",
         &give("(batch a)"),
     );
-    let closed = "(withDirectory APartial Unit DirectoryHandle cap path (λinner. host_pure \
-                  APartial (ResourceBodyResult Unit DirectoryHandle) (ResourceBodyOk Unit \
+    let closed = "(withDirectory ReadOnly Unit DirectoryHandle cap path (λinner. host_pure \
+                  ReadOnly (ResourceBodyResult Unit DirectoryHandle) (ResourceBodyOk Unit \
                   DirectoryHandle inner)))";
     let opened = format!(
         "match o {{ Err _ ↦ {no}; Ok b ↦ match b {{ ResourceBracketOk closed ↦ {read}; \
@@ -276,7 +276,7 @@ fn a_directory_read_beside_a_write() {
 fn one_name_lookup_in_a_bracket_body() {
     let built = build(&then(
         "Lookup",
-        "(resolve_name APartial cap name (80 : UInt16))",
+        "(resolve_name ReadOnly cap name (80 : UInt16))",
         "a",
         &give("(lookup a)"),
     ));
@@ -295,7 +295,7 @@ fn the_wall_clock_in_a_bracket_body() {
     let high = low + 24 * 60 * 60 * 1_000_000_000;
     build(&then(
         "Instant",
-        "(host_clock APartial Instant wall_now)",
+        "(host_clock ReadOnly Instant wall_now)",
         "now",
         &give(&format!("(between ({low} : Int) ({high} : Int) now)")),
     ))

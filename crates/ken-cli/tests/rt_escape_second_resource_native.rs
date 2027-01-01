@@ -215,41 +215,41 @@ fn assert_native_matches_interpreter(case: &str, diff: &Differential) {
 // (negative control): a single escaped-resource use consumes its checked frame
 // exactly once, on one path.
 #[cfg(target_os = "linux")]
-const ESCAPE_ONE_USED: &str = r#"program capabilities FS AFull
+const ESCAPE_ONE_USED: &str = r#"program capabilities FS FullAccess
 import Capability.Process.Exit (host_bind, host_pure)
 import Capability.System.Resource (ResourceBodyOk, ResourceBodyResult, ResourceBracketBodyAndReleaseError, ResourceBracketBodyError, ResourceBracketOk, ResourceBracketReleaseError, ResourceBracketResult, resourceMetadata, withResource)
 proc after_escape (bracket : ResourceBracketResult Unit (Resource ResourceKind.FsHandle))
-  : HostIO AFull ExitCode visits [FS] =
+  : HostIO FullAccess ExitCode visits [FS] =
   match bracket {
     ResourceBracketOk resource |->
-      host_bind AFull (Result ResourceError FileMetadata) ExitCode
-        (resourceMetadata AFull resource)
+      host_bind FullAccess (Result ResourceError FileMetadata) ExitCode
+        (resourceMetadata FullAccess resource)
         (\used. match used {
-          Err ResourceError.Closed |-> host_pure AFull ExitCode ExitCode.Success;
-          Err error |-> host_pure AFull ExitCode (ExitCode.Failure 91);
-          Ok metadata |-> host_pure AFull ExitCode (ExitCode.Failure 92)
+          Err ResourceError.Closed |-> host_pure FullAccess ExitCode ExitCode.Success;
+          Err error |-> host_pure FullAccess ExitCode (ExitCode.Failure 91);
+          Ok metadata |-> host_pure FullAccess ExitCode (ExitCode.Failure 92)
         });
-    ResourceBracketBodyError error |-> host_pure AFull ExitCode (ExitCode.Failure 93);
-    ResourceBracketReleaseError error |-> host_pure AFull ExitCode (ExitCode.Failure 94);
-    ResourceBracketBodyAndReleaseError body_error release_error |-> host_pure AFull ExitCode (ExitCode.Failure 95)
+    ResourceBracketBodyError error |-> host_pure FullAccess ExitCode (ExitCode.Failure 93);
+    ResourceBracketReleaseError error |-> host_pure FullAccess ExitCode (ExitCode.Failure 94);
+    ResourceBracketBodyAndReleaseError body_error release_error |-> host_pure FullAccess ExitCode (ExitCode.Failure 95)
   }
 
 proc after_outer
   (outcome : Result FileError (ResourceBracketResult Unit (Resource ResourceKind.FsHandle)))
-  : HostIO AFull ExitCode visits [FS] =
+  : HostIO FullAccess ExitCode visits [FS] =
   match outcome {
-    Err open_error |-> host_pure AFull ExitCode (ExitCode.Failure 96);
+    Err open_error |-> host_pure FullAccess ExitCode (ExitCode.Failure 96);
     Ok bracket |-> after_escape bracket
   }
 
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
-      host_bind AFull (Result FileError (ResourceBracketResult Unit (Resource ResourceKind.FsHandle))) ExitCode
-        (withResource AFull Unit (Resource ResourceKind.FsHandle)
+      host_bind FullAccess (Result FileError (ResourceBracketResult Unit (Resource ResourceKind.FsHandle))) ExitCode
+        (withResource FullAccess Unit (Resource ResourceKind.FsHandle)
           cap (bytes_encode "held.bin") ResourceOpenMode.ResourceMetadata
-          (\resource. host_pure AFull (ResourceBodyResult Unit (Resource ResourceKind.FsHandle))
+          (\resource. host_pure FullAccess (ResourceBodyResult Unit (Resource ResourceKind.FsHandle))
             (ResourceBodyOk Unit (Resource ResourceKind.FsHandle) resource)))
         (\outcome. after_outer outcome)
   }
@@ -259,30 +259,30 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
 // (negative control): the aggregate carries one Resource, whose checked frame is
 // consumed once.
 #[cfg(target_os = "linux")]
-const ESCAPE_RESOURCE_PLUS_PLAIN: &str = r#"program capabilities FS AFull
+const ESCAPE_RESOURCE_PLUS_PLAIN: &str = r#"program capabilities FS FullAccess
 import Capability.Process.Exit (host_bind, host_pure)
 import Capability.System.Resource (ResourceBodyOk, ResourceBodyResult, ResourceBracketBodyAndReleaseError, ResourceBracketBodyError, ResourceBracketOk, ResourceBracketReleaseError, ResourceBracketResult, withResource)
 proc after_b
   (outcome : Result FileError (ResourceBracketResult Unit (Prod (Resource ResourceKind.FsHandle) Unit)))
-  : HostIO AFull ExitCode visits [FS] =
+  : HostIO FullAccess ExitCode visits [FS] =
   match outcome {
-    Err open_error |-> host_pure AFull ExitCode (ExitCode.Failure 96);
+    Err open_error |-> host_pure FullAccess ExitCode (ExitCode.Failure 96);
     Ok bracket |-> match bracket {
-      ResourceBracketOk pair |-> host_pure AFull ExitCode ExitCode.Success;
-      ResourceBracketBodyError error |-> host_pure AFull ExitCode (ExitCode.Failure 93);
-      ResourceBracketReleaseError error |-> host_pure AFull ExitCode (ExitCode.Failure 94);
-      ResourceBracketBodyAndReleaseError body_error release_error |-> host_pure AFull ExitCode (ExitCode.Failure 95)
+      ResourceBracketOk pair |-> host_pure FullAccess ExitCode ExitCode.Success;
+      ResourceBracketBodyError error |-> host_pure FullAccess ExitCode (ExitCode.Failure 93);
+      ResourceBracketReleaseError error |-> host_pure FullAccess ExitCode (ExitCode.Failure 94);
+      ResourceBracketBodyAndReleaseError body_error release_error |-> host_pure FullAccess ExitCode (ExitCode.Failure 95)
     }
   }
 
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
-      host_bind AFull (Result FileError (ResourceBracketResult Unit (Prod (Resource ResourceKind.FsHandle) Unit))) ExitCode
-        (withResource AFull Unit (Prod (Resource ResourceKind.FsHandle) Unit)
+      host_bind FullAccess (Result FileError (ResourceBracketResult Unit (Prod (Resource ResourceKind.FsHandle) Unit))) ExitCode
+        (withResource FullAccess Unit (Prod (Resource ResourceKind.FsHandle) Unit)
           cap (bytes_encode "held.bin") ResourceOpenMode.ResourceMetadata
-          (\resource. host_pure AFull (ResourceBodyResult Unit (Prod (Resource ResourceKind.FsHandle) Unit))
+          (\resource. host_pure FullAccess (ResourceBodyResult Unit (Prod (Resource ResourceKind.FsHandle) Unit))
             (ResourceBodyOk Unit (Prod (Resource ResourceKind.FsHandle) Unit)
               (MkProd (Resource ResourceKind.FsHandle) Unit resource MkUnit))))
         (\outcome. after_b outcome)
@@ -295,43 +295,43 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
 // frame lives in the shared post-match continuation. Pre-fix this failed native
 // lowering with "checked Runtime frame marker was consumed more than once".
 #[cfg(target_os = "linux")]
-const ESCAPE_FILE_THEN_READAT: &str = r#"program capabilities FS AFull
+const ESCAPE_FILE_THEN_READAT: &str = r#"program capabilities FS FullAccess
 import Capability.Process.Exit (host_bind, host_pure)
 import Capability.System.Buffer (BufferHandle, MkBufferWindow)
 import Capability.System.IO (readAt)
 import Capability.System.Resource (ResourceBodyOk, ResourceBodyResult, ResourceBracketBodyAndReleaseError, ResourceBracketBodyError, ResourceBracketOk, ResourceBracketReleaseError, ResourceBracketResult, withBuffer, withResource)
 proc read_body (file_closed : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
-  host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
-    (readAt AFull file_closed (0 : Int) buffer (MkBufferWindow (0 : Int) (6 : Int)))
-    (\outcome. host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit))
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
+    (readAt FullAccess file_closed (0 : Int) buffer (MkBufferWindow (0 : Int) (6 : Int)))
+    (\outcome. host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit))
 
 proc after_file_escape (file_closed : Resource ResourceKind.FsHandle)
-  : HostIO AFull ExitCode visits [FS] =
-  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
-    (withBuffer AFull Unit Unit (6 : Int) (read_body file_closed))
-    (\outcome. host_pure AFull ExitCode ExitCode.Success)
+  : HostIO FullAccess ExitCode visits [FS] =
+  host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
+    (withBuffer FullAccess Unit Unit (6 : Int) (read_body file_closed))
+    (\outcome. host_pure FullAccess ExitCode ExitCode.Success)
 
 proc handle_outer (outcome : Result FileError (ResourceBracketResult Unit (Resource ResourceKind.FsHandle)))
-  : HostIO AFull ExitCode visits [FS] =
+  : HostIO FullAccess ExitCode visits [FS] =
   match outcome {
-    Err open_error |-> host_pure AFull ExitCode (ExitCode.Failure 96);
+    Err open_error |-> host_pure FullAccess ExitCode (ExitCode.Failure 96);
     Ok bracket |-> match bracket {
       ResourceBracketOk file_closed |-> after_file_escape file_closed;
-      ResourceBracketBodyError error |-> host_pure AFull ExitCode (ExitCode.Failure 93);
-      ResourceBracketReleaseError error |-> host_pure AFull ExitCode (ExitCode.Failure 94);
-      ResourceBracketBodyAndReleaseError body_error release_error |-> host_pure AFull ExitCode (ExitCode.Failure 95)
+      ResourceBracketBodyError error |-> host_pure FullAccess ExitCode (ExitCode.Failure 93);
+      ResourceBracketReleaseError error |-> host_pure FullAccess ExitCode (ExitCode.Failure 94);
+      ResourceBracketBodyAndReleaseError body_error release_error |-> host_pure FullAccess ExitCode (ExitCode.Failure 95)
     }
   }
 
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
-      host_bind AFull (Result FileError (ResourceBracketResult Unit (Resource ResourceKind.FsHandle))) ExitCode
-        (withResource AFull Unit (Resource ResourceKind.FsHandle)
+      host_bind FullAccess (Result FileError (ResourceBracketResult Unit (Resource ResourceKind.FsHandle))) ExitCode
+        (withResource FullAccess Unit (Resource ResourceKind.FsHandle)
           cap (bytes_encode "held.bin") ResourceOpenMode.ResourceRead
-          (\resource. host_pure AFull (ResourceBodyResult Unit (Resource ResourceKind.FsHandle))
+          (\resource. host_pure FullAccess (ResourceBodyResult Unit (Resource ResourceKind.FsHandle))
             (ResourceBodyOk Unit (Resource ResourceKind.FsHandle) resource)))
         (\outcome. handle_outer outcome)
   }
@@ -342,61 +342,61 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
 // bracket, then `readAt` it with a still-live file. Same fan-out lowering, other
 // kind — pre-fix this tripped the identical "consumed more than once".
 #[cfg(target_os = "linux")]
-const ESCAPE_BUFFER_THEN_READAT: &str = r#"program capabilities FS AFull
+const ESCAPE_BUFFER_THEN_READAT: &str = r#"program capabilities FS FullAccess
 import Capability.Process.Exit (host_bind, host_pure)
 import Capability.System.Buffer (BufferHandle, MkBufferWindow)
 import Capability.System.IO (readAt)
 import Capability.System.Resource (ResourceBodyErr, ResourceBodyOk, ResourceBodyResult, ResourceBracketBodyAndReleaseError, ResourceBracketBodyError, ResourceBracketOk, ResourceBracketReleaseError, ResourceBracketResult, withBuffer, withResource)
 fn escape_buffer (buffer : BufferHandle)
-  : HostIO AFull (ResourceBodyResult Unit (BufferHandle)) =
-  host_pure AFull (ResourceBodyResult Unit (BufferHandle))
+  : HostIO FullAccess (ResourceBodyResult Unit (BufferHandle)) =
+  host_pure FullAccess (ResourceBodyResult Unit (BufferHandle))
     (ResourceBodyOk Unit (BufferHandle) buffer)
 
 proc read_with_escaped_buffer (file : Resource ResourceKind.FsHandle) (buffer_closed : BufferHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
-  host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
-    (readAt AFull file (0 : Int) buffer_closed (MkBufferWindow (0 : Int) (6 : Int)))
-    (\outcome. host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit))
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
+    (readAt FullAccess file (0 : Int) buffer_closed (MkBufferWindow (0 : Int) (6 : Int)))
+    (\outcome. host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit))
 
 proc after_buffer_escape
   (file : Resource ResourceKind.FsHandle)
   (inner : Result ResourceError (ResourceBracketResult Unit (BufferHandle)))
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
   match inner {
-    Err allocate_error |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+    Err allocate_error |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
     Ok bracket |-> match bracket {
       ResourceBracketOk buffer_closed |-> read_with_escaped_buffer file buffer_closed;
-      ResourceBracketBodyError error |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
-      ResourceBracketReleaseError error |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
-      ResourceBracketBodyAndReleaseError body_error release_error |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+      ResourceBracketBodyError error |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+      ResourceBracketReleaseError error |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+      ResourceBracketBodyAndReleaseError body_error release_error |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
     }
   }
 
 proc file_body (file : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
-  host_bind AFull (Result ResourceError (ResourceBracketResult Unit (BufferHandle)))
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit (BufferHandle)))
     (ResourceBodyResult Unit Unit)
-    (withBuffer AFull Unit (BufferHandle) (6 : Int) escape_buffer)
+    (withBuffer FullAccess Unit (BufferHandle) (6 : Int) escape_buffer)
     (\inner. after_buffer_escape file inner)
 
 fn finish (outcome : Result FileError (ResourceBracketResult Unit Unit))
-  : HostIO AFull ExitCode =
+  : HostIO FullAccess ExitCode =
   match outcome {
-    Err error |-> host_pure AFull ExitCode (ExitCode.Failure 81);
+    Err error |-> host_pure FullAccess ExitCode (ExitCode.Failure 81);
     Ok bracket |-> match bracket {
-      ResourceBracketOk value |-> host_pure AFull ExitCode ExitCode.Success;
-      ResourceBracketBodyError error |-> host_pure AFull ExitCode (ExitCode.Failure 82);
-      ResourceBracketReleaseError error |-> host_pure AFull ExitCode (ExitCode.Failure 83);
-      ResourceBracketBodyAndReleaseError body_error release_error |-> host_pure AFull ExitCode (ExitCode.Failure 84)
+      ResourceBracketOk value |-> host_pure FullAccess ExitCode ExitCode.Success;
+      ResourceBracketBodyError error |-> host_pure FullAccess ExitCode (ExitCode.Failure 82);
+      ResourceBracketReleaseError error |-> host_pure FullAccess ExitCode (ExitCode.Failure 83);
+      ResourceBracketBodyAndReleaseError body_error release_error |-> host_pure FullAccess ExitCode (ExitCode.Failure 84)
     }
   }
 
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
-      host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
-        (withResource AFull Unit Unit cap (bytes_encode "held.bin") ResourceOpenMode.ResourceRead file_body)
+      host_bind FullAccess (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
+        (withResource FullAccess Unit Unit cap (bytes_encode "held.bin") ResourceOpenMode.ResourceRead file_body)
         (\outcome. finish outcome)
   }
 "#;
@@ -411,7 +411,7 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
 // out of bounds. No distinct BufferFreeze defect; the obligation is discharged
 // as a bounds rejection, not buried.
 #[cfg(target_os = "linux")]
-const R2_CROSS_BUFFER_FREEZE: &str = r#"program capabilities FS AFull
+const R2_CROSS_BUFFER_FREEZE: &str = r#"program capabilities FS FullAccess
 import Capability.Process.Exit (host_bind, host_pure)
 import Capability.System.Buffer (BufferHandle, MkBufferWindow, freeze)
 import Capability.System.IO (readAt)
@@ -451,53 +451,53 @@ fn body_from_alloc (outcome : Result ResourceError (ResourceBracketResult Unit U
   }
 
 proc after_read (buffer_b : BufferHandle) (outcome : Result ResourceError ReadProgress)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
   match outcome {
-    Err error |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+    Err error |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
     Ok progress |-> match progress {
-      ReadProgress.ReadEof |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+      ReadProgress.ReadEof |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
       ReadProgress.ReadSome span_a count |->
-        host_bind AFull (Result ResourceError Bytes) (ResourceBodyResult Unit Unit)
-          (freeze AFull buffer_b span_a)
-          (\r. host_pure AFull (ResourceBodyResult Unit Unit) (body_from_freeze r))
+        host_bind FullAccess (Result ResourceError Bytes) (ResourceBodyResult Unit Unit)
+          (freeze FullAccess buffer_b span_a)
+          (\r. host_pure FullAccess (ResourceBodyResult Unit Unit) (body_from_freeze r))
     }
   }
 
 proc buffer_b_body (file : Resource ResourceKind.FsHandle) (buffer_a : BufferHandle) (buffer_b : BufferHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
-  host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
-    (readAt AFull file (0 : Int) buffer_a (MkBufferWindow (0 : Int) (6 : Int)))
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
+    (readAt FullAccess file (0 : Int) buffer_a (MkBufferWindow (0 : Int) (6 : Int)))
     (\outcome. after_read buffer_b outcome)
 
 proc buffer_a_body (file : Resource ResourceKind.FsHandle) (buffer_a : BufferHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
-  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) (ResourceBodyResult Unit Unit)
-    (withBuffer AFull Unit Unit (2 : Int) (buffer_b_body file buffer_a))
-    (\outcome. host_pure AFull (ResourceBodyResult Unit Unit) (body_from_alloc outcome))
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit)) (ResourceBodyResult Unit Unit)
+    (withBuffer FullAccess Unit Unit (2 : Int) (buffer_b_body file buffer_a))
+    (\outcome. host_pure FullAccess (ResourceBodyResult Unit Unit) (body_from_alloc outcome))
 
 proc file_body (file : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
-  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) (ResourceBodyResult Unit Unit)
-    (withBuffer AFull Unit Unit (6 : Int) (buffer_a_body file))
-    (\outcome. host_pure AFull (ResourceBodyResult Unit Unit) (body_from_alloc outcome))
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit)) (ResourceBodyResult Unit Unit)
+    (withBuffer FullAccess Unit Unit (6 : Int) (buffer_a_body file))
+    (\outcome. host_pure FullAccess (ResourceBodyResult Unit Unit) (body_from_alloc outcome))
 
-fn finish (outcome : Result FileError (ResourceBracketResult Unit Unit)) : HostIO AFull ExitCode =
+fn finish (outcome : Result FileError (ResourceBracketResult Unit Unit)) : HostIO FullAccess ExitCode =
   match outcome {
-    Err error |-> host_pure AFull ExitCode (ExitCode.Failure 81);
+    Err error |-> host_pure FullAccess ExitCode (ExitCode.Failure 81);
     Ok bracket |-> match bracket {
-      ResourceBracketOk value |-> host_pure AFull ExitCode ExitCode.Success;
-      ResourceBracketBodyError error |-> host_pure AFull ExitCode (ExitCode.Failure 82);
-      ResourceBracketReleaseError error |-> host_pure AFull ExitCode (ExitCode.Failure 83);
-      ResourceBracketBodyAndReleaseError body_error release_error |-> host_pure AFull ExitCode (ExitCode.Failure 84)
+      ResourceBracketOk value |-> host_pure FullAccess ExitCode ExitCode.Success;
+      ResourceBracketBodyError error |-> host_pure FullAccess ExitCode (ExitCode.Failure 82);
+      ResourceBracketReleaseError error |-> host_pure FullAccess ExitCode (ExitCode.Failure 83);
+      ResourceBracketBodyAndReleaseError body_error release_error |-> host_pure FullAccess ExitCode (ExitCode.Failure 84)
     }
   }
 
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
-      host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
-        (withResource AFull Unit Unit cap (bytes_encode "held.bin") ResourceOpenMode.ResourceRead file_body)
+      host_bind FullAccess (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
+        (withResource FullAccess Unit Unit cap (bytes_encode "held.bin") ResourceOpenMode.ResourceRead file_body)
         (\outcome. finish outcome)
   }
 "#;
@@ -508,12 +508,12 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
 #[cfg(target_os = "linux")]
 fn r2_inside_a_bind() -> String {
     let bracket = r#"(Result FileError (ResourceBracketResult Unit Unit)) ExitCode
-        (withResource AFull Unit Unit cap (bytes_encode "held.bin") ResourceOpenMode.ResourceRead file_body)
+        (withResource FullAccess Unit Unit cap (bytes_encode "held.bin") ResourceOpenMode.ResourceRead file_body)
         (\outcome. finish outcome)"#;
     let inside_a_bind = r#"(ResourceBodyResult Unit Unit) ExitCode
-        (host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) (ResourceBodyResult Unit Unit)
-          (withResource AFull Unit Unit cap (bytes_encode "held.bin") ResourceOpenMode.ResourceRead file_body)
-          (\outcome. host_pure AFull (ResourceBodyResult Unit Unit) (body_from_file outcome)))
+        (host_bind FullAccess (Result FileError (ResourceBracketResult Unit Unit)) (ResourceBodyResult Unit Unit)
+          (withResource FullAccess Unit Unit cap (bytes_encode "held.bin") ResourceOpenMode.ResourceRead file_body)
+          (\outcome. host_pure FullAccess (ResourceBodyResult Unit Unit) (body_from_file outcome)))
         (\body. finish body)"#;
     let start = R2_CROSS_BUFFER_FREEZE.find("fn finish (outcome").expect("r2 finishes");
     let main = R2_CROSS_BUFFER_FREEZE.find("proc main (").expect("r2 has a main");
@@ -527,10 +527,10 @@ fn r2_inside_a_bind() -> String {
     Ok bracket |-> body_from_bracket bracket
   }}
 
-fn finish (body : ResourceBodyResult Unit Unit) : HostIO AFull ExitCode =
+fn finish (body : ResourceBodyResult Unit Unit) : HostIO FullAccess ExitCode =
   match body {{
-    ResourceBodyOk value |-> host_pure AFull ExitCode ExitCode.Success;
-    ResourceBodyErr error |-> host_pure AFull ExitCode (ExitCode.Failure 82)
+    ResourceBodyOk value |-> host_pure FullAccess ExitCode ExitCode.Success;
+    ResourceBodyErr error |-> host_pure FullAccess ExitCode (ExitCode.Failure 82)
   }}
 
 {entry}"#,
@@ -660,10 +660,10 @@ fn escaped_resource_used_by_fanning_host_op_matches_interpreter() {
 
 #[cfg(target_os = "linux")]
 fn escape_file_then_two_reads() -> String {
-    let first = "    (\\outcome. host_pure AFull (ResourceBodyResult Unit Unit)";
-    let second = r"    (\outcome. host_bind AFull (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
-    (readAt AFull file_closed (0 : Int) buffer (MkBufferWindow (0 : Int) (6 : Int)))
-    (\again. host_pure AFull (ResourceBodyResult Unit Unit)";
+    let first = "    (\\outcome. host_pure FullAccess (ResourceBodyResult Unit Unit)";
+    let second = r"    (\outcome. host_bind FullAccess (Result ResourceError ReadProgress) (ResourceBodyResult Unit Unit)
+    (readAt FullAccess file_closed (0 : Int) buffer (MkBufferWindow (0 : Int) (6 : Int)))
+    (\again. host_pure FullAccess (ResourceBodyResult Unit Unit)";
     let end = "(ResourceBodyOk Unit Unit MkUnit))";
     assert_eq!(ESCAPE_FILE_THEN_READAT.matches(first).count(), 1);
     assert_eq!(ESCAPE_FILE_THEN_READAT.matches(end).count(), 1);
@@ -672,7 +672,7 @@ fn escape_file_then_two_reads() -> String {
         "(ResourceBodyOk Unit Unit MkUnit)))",
         1,
     );
-    assert_eq!(source.matches("(readAt AFull file_closed").count(), 2);
+    assert_eq!(source.matches("(readAt FullAccess file_closed").count(), 2);
     source
 }
 
@@ -1073,19 +1073,19 @@ const NAT_FANOUT_REACHED_LIVE_RESOURCE: &str =
 fn reached_nat_arm_variant(arm: &str) -> String {
     let original = match arm {
         "zero" => {
-            r#"Zero |-> host_pure AFull (Result ResourceError ReadProgress) (Ok ResourceError ReadProgress ReadProgress.ReadEof);"#
+            r#"Zero |-> host_pure FullAccess (Result ResourceError ReadProgress) (Ok ResourceError ReadProgress ReadProgress.ReadEof);"#
         }
         "suc" => {
-            r#"Suc m |-> host_pure AFull (Result ResourceError ReadProgress) (Ok ResourceError ReadProgress ReadProgress.ReadEof)"#
+            r#"Suc m |-> host_pure FullAccess (Result ResourceError ReadProgress) (Ok ResourceError ReadProgress ReadProgress.ReadEof)"#
         }
         _ => panic!("unknown Nat arm: {arm}"),
     };
     let replacement = match arm {
         "zero" => {
-            "Zero |-> readAt AFull file zero buffer (MkBufferWindow (0 : Int) (6 : Int));"
+            "Zero |-> readAt FullAccess file zero buffer (MkBufferWindow (0 : Int) (6 : Int));"
         }
         "suc" => {
-            "Suc m |-> readAt AFull file zero buffer (MkBufferWindow (0 : Int) (6 : Int))"
+            "Suc m |-> readAt FullAccess file zero buffer (MkBufferWindow (0 : Int) (6 : Int))"
         }
         _ => unreachable!(),
     };
@@ -1172,8 +1172,8 @@ enum CarriedNatArm {
 
 #[cfg(target_os = "linux")]
 fn carried_nat_predecessor_source(offset: i64, scrutinee: &str, arm: CarriedNatArm) -> String {
-    let read = "readAt AFull file zero buffer (MkBufferWindow (0 : Int) (6 : Int))";
-    let eof = "host_pure AFull (Result ResourceError ReadProgress) (Ok ResourceError ReadProgress ReadProgress.ReadEof)";
+    let read = "readAt FullAccess file zero buffer (MkBufferWindow (0 : Int) (6 : Int))";
+    let eof = "host_pure FullAccess (Result ResourceError ReadProgress) (Ok ResourceError ReadProgress ReadProgress.ReadEof)";
     let suc = match arm {
         CarriedNatArm::OneDeep => format!("Suc m |-> match m {{ Zero |-> {read}; Suc q |-> {eof} }}"),
         CarriedNatArm::OneLeafTwoDeep => format!(
@@ -1187,16 +1187,16 @@ fn carried_nat_predecessor_source(offset: i64, scrutinee: &str, arm: CarriedNatA
     // These are exactly the read-body offset, Nat arm and returned-tree
     // continuation of the live-file fixture. Every substitution must land
     // exactly once; the initial read in second_read is not this read_body.
-    let original_read = "(readAt AFull file zero buffer (MkBufferWindow (0 : Int) (6 : Int)))\n    (\\outcome. after_read zero file buffer outcome)";
+    let original_read = "(readAt FullAccess file zero buffer (MkBufferWindow (0 : Int) (6 : Int)))\n    (\\outcome. after_read zero file buffer outcome)";
     let replacement_read = format!(
-        "(readAt AFull file (add_int zero ({offset} : Int)) buffer (MkBufferWindow (0 : Int) (6 : Int)))\n    (\\outcome. after_read zero file buffer outcome)"
+        "(readAt FullAccess file (add_int zero ({offset} : Int)) buffer (MkBufferWindow (0 : Int) (6 : Int)))\n    (\\outcome. after_read zero file buffer outcome)"
     );
-    let original_nat = "match buffer_span_budget span {\n            Zero |-> host_pure AFull (Result ResourceError ReadProgress) (Ok ResourceError ReadProgress ReadProgress.ReadEof);\n            Suc m |-> host_pure AFull (Result ResourceError ReadProgress) (Ok ResourceError ReadProgress ReadProgress.ReadEof)\n          }";
+    let original_nat = "match buffer_span_budget span {\n            Zero |-> host_pure FullAccess (Result ResourceError ReadProgress) (Ok ResourceError ReadProgress ReadProgress.ReadEof);\n            Suc m |-> host_pure FullAccess (Result ResourceError ReadProgress) (Ok ResourceError ReadProgress ReadProgress.ReadEof)\n          }";
     let replacement_nat = format!(
         "match {scrutinee} {{\n            Zero |-> {eof};\n            {suc}\n          }}"
     );
     let original_cont = "(\\_ignored. second_read zero file buffer)";
-    let replacement_cont = "(\\_ignored. host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit))";
+    let replacement_cont = "(\\_ignored. host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit))";
     let source = match scrutinee {
         "transfer_count_remaining count" => Some("transfer_count_remaining"),
         "transfer_count_predecessor count" => Some("transfer_count_predecessor"),

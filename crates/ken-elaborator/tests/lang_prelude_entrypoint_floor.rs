@@ -69,7 +69,7 @@ fn entrypoint_types_and_constructors_resolve_to_checked_ids() {
         ),
         (
             "HostIO",
-            "fn witness (x : HostIO APartial ExitCode) : HostIO APartial ExitCode = x",
+            "fn witness (x : HostIO ReadOnly ExitCode) : HostIO ReadOnly ExitCode = x",
             None,
         ),
         (
@@ -84,7 +84,7 @@ fn entrypoint_types_and_constructors_resolve_to_checked_ids() {
         ),
         (
             "ProgramCaps",
-            "fn witness (x : ProgramCaps APartial) : ProgramCaps APartial = match x { ProgramCaps.MkProgramCaps c ↦ ProgramCaps.MkProgramCaps APartial c }",
+            "fn witness (x : ProgramCaps ReadOnly) : ProgramCaps ReadOnly = match x { ProgramCaps.MkProgramCaps c ↦ ProgramCaps.MkProgramCaps ReadOnly c }",
             Some("ProgramCaps.MkProgramCaps"),
         ),
     ];
@@ -136,7 +136,7 @@ fn scoped_entrypoint_constructors_have_only_qualified_strict_paths() {
         ("ExitCode.Failure", "const witness : ExitCode = ExitCode.Failure 1"),
         (
             "ProgramCaps.MkProgramCaps",
-            "fn witness (x : ProgramCaps APartial) : ProgramCaps APartial = match x { ProgramCaps.MkProgramCaps c ↦ ProgramCaps.MkProgramCaps APartial c }",
+            "fn witness (x : ProgramCaps ReadOnly) : ProgramCaps ReadOnly = match x { ProgramCaps.MkProgramCaps c ↦ ProgramCaps.MkProgramCaps ReadOnly c }",
         ),
     ] {
         let env = strict(source).unwrap_or_else(|error| panic!("strict {name}: {error:?}"));
@@ -154,7 +154,7 @@ fn scoped_entrypoint_constructors_have_only_qualified_strict_paths() {
         ("Failure", "const witness : ExitCode = Failure 1"),
         (
             "MkProgramCaps",
-            "fn witness (x : ProgramCaps APartial) : ProgramCaps APartial = match x { MkProgramCaps cap ↦ x }",
+            "fn witness (x : ProgramCaps ReadOnly) : ProgramCaps ReadOnly = match x { MkProgramCaps cap ↦ x }",
         ),
     ] {
         let error = strict_error(source);
@@ -181,7 +181,7 @@ fn default_entrypoints_preserve_qualified_only_constructor_scope() {
             ("ExitCode.Failure", "const witness : ExitCode = ExitCode.Failure 1"),
             (
                 "ProgramCaps.MkProgramCaps",
-                "fn witness (x : ProgramCaps APartial) : ProgramCaps APartial = match x { ProgramCaps.MkProgramCaps c ↦ ProgramCaps.MkProgramCaps APartial c }",
+                "fn witness (x : ProgramCaps ReadOnly) : ProgramCaps ReadOnly = match x { ProgramCaps.MkProgramCaps c ↦ ProgramCaps.MkProgramCaps ReadOnly c }",
             ),
         ] {
             let env = default_entry(source, roots)
@@ -196,7 +196,7 @@ fn default_entrypoints_preserve_qualified_only_constructor_scope() {
             ("Failure", "const witness : ExitCode = Failure 1"),
             (
                 "MkProgramCaps",
-                "fn witness (x : ProgramCaps APartial) : ProgramCaps APartial = match x { MkProgramCaps c ↦ x }",
+                "fn witness (x : ProgramCaps ReadOnly) : ProgramCaps ReadOnly = match x { MkProgramCaps c ↦ x }",
             ),
         ] {
             let error = default_entry(source, roots).err().expect("bare name refused");

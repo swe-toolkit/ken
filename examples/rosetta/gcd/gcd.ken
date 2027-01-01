@@ -1,4 +1,4 @@
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 import Capability.Console.Text (print_line)
 
@@ -222,7 +222,7 @@ fn natToDecimal (n : Nat) : String =
 -- ── Oracle ───────────────────────────────────────────────────────────────────
 -- main: gcd(12, 8) = 4
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
-  host_program APartial (print_line (natToDecimal (natGcd twelve eight)))
+  host_program ReadOnly (print_line (natToDecimal (natGcd twelve eight)))

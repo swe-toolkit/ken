@@ -47,7 +47,7 @@ writes them after the last input.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+The program declares `program capabilities FS ReadOnly "/" FollowWithinScope`:
 it can read any file that its user can read and cannot write one, and it follows
 every symbolic link. `RootExecution Allow` lets root run it. It uses the
 interpreter and makes no native parity claim.
@@ -56,7 +56,7 @@ interpreter and makes no native parity claim.
 once, and every chunk of every input is converted with it.
 
 ```ken
-program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
+program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -107,8 +107,8 @@ import Data.Text.Unexpand
   (MkUnexpandStep, UnexpandState, UnexpandStep, unexpand_finish, unexpand_start, unexpand_step)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -429,52 +429,52 @@ data Progress = MkProgress UnexpandState Output
 data Outcome = Converted Progress | Unreadable Progress Bytes | Halted Report
 
 proc convert_all
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (step : UnexpandState → List UInt8 → UnexpandStep)
       (progress : Progress)
       (operands : List Bytes)
-    : HostIO APartial ExitCode
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match operands {
     Nil ↦
       match progress {
         MkProgress state output ↦
           host_bind
-            APartial
+            ReadOnly
             (Result Report Output)
             ExitCode
             (put (unexpand_finish state) output)
-            (λsent. finish APartial b"unexpand" (sent_report sent))
+            (λsent. finish ReadOnly b"unexpand" (sent_report sent))
       };
     Cons operand rest ↦
       host_bind
-        APartial
+        ReadOnly
         Outcome
         ExitCode
         (convert_operand cap step progress operand)
         (λoutcome.
           match outcome {
-            Halted report ↦ finish APartial b"unexpand" report;
+            Halted report ↦ finish ReadOnly b"unexpand" report;
             Converted next ↦ convert_all cap step next rest;
             Unreadable (MkProgress state (MkOutput _ report)) why ↦
               host_bind
-                APartial
+                ReadOnly
                 Report
                 ExitCode
-                (complain APartial b"unexpand" (unreadable_message operand why) report)
+                (complain ReadOnly b"unexpand" (unreadable_message operand why) report)
                 (λreported. convert_all cap step (MkProgress state (MkOutput 0 reported)) rest)
           })
   }
 
 proc convert_operand
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (step : UnexpandState → List UInt8 → UnexpandStep)
       (progress : Progress)
       (operand : Bytes)
-    : HostIO APartial Outcome
+    : HostIO ReadOnly Outcome
     visits [FS, Console] =
   match equals (t "-") (bytes_to_list operand) {
-    True ↦ convert_source step (readStdinChunk APartial) progress;
+    True ↦ convert_source step (readStdinChunk ReadOnly) progress;
     False ↦ convert_file cap step progress operand
   }
 ```
@@ -493,18 +493,18 @@ bound is over 50 million years away.
 -- `source` reads the next chunk.
 proc convert_source
       (step : UnexpandState → List UInt8 → UnexpandStep)
-      (source : HostIO APartial InputChunk)
+      (source : HostIO ReadOnly InputChunk)
       (progress : Progress)
-    : HostIO APartial Outcome
+    : HostIO ReadOnly Outcome
     visits [FS, Console] =
   host_bind
-    APartial
+    ReadOnly
     (Turn Progress Outcome)
     Outcome
-    (repeat_turns APartial Progress Outcome (convert_chunk step source) loop_doublings progress)
+    (repeat_turns ReadOnly Progress Outcome (convert_chunk step source) loop_doublings progress)
     (λturn.
       host_pure
-        APartial
+        ReadOnly
         Outcome
         (match turn {
           Done outcome ↦ outcome;
@@ -513,14 +513,14 @@ proc convert_source
 
 proc convert_chunk
       (step : UnexpandState → List UInt8 → UnexpandStep)
-      (source : HostIO APartial InputChunk)
+      (source : HostIO ReadOnly InputChunk)
       (progress : Progress)
-    : HostIO APartial (Turn Progress Outcome)
+    : HostIO ReadOnly (Turn Progress Outcome)
     visits [FS, Console] =
   match progress {
     MkProgress state output ↦
       host_bind
-        APartial
+        ReadOnly
         InputChunk
         (Turn Progress Outcome)
         source
@@ -532,7 +532,7 @@ proc convert_chunk
               match step state (bytes_to_list octets) {
                 MkUnexpandStep emitted carried ↦
                   host_bind
-                    APartial
+                    ReadOnly
                     (Result Report Output)
                     (Turn Progress Outcome)
                     (put emitted output)
@@ -541,7 +541,7 @@ proc convert_chunk
                         Err report ↦ done (Halted report);
                         Ok next ↦
                           host_pure
-                            APartial
+                            ReadOnly
                             (Turn Progress Outcome)
                             (Again Progress Outcome (MkProgress carried next))
                       })
@@ -549,8 +549,8 @@ proc convert_chunk
           })
   }
 
-fn done (outcome : Outcome) : HostIO APartial (Turn Progress Outcome) =
-  host_pure APartial (Turn Progress Outcome) (Done Progress Outcome outcome)
+fn done (outcome : Outcome) : HostIO ReadOnly (Turn Progress Outcome) =
+  host_pure ReadOnly (Turn Progress Outcome) (Done Progress Outcome outcome)
 
 -- The size of the buffer for a file.
 const chunk_capacity : Int = 4096
@@ -568,18 +568,18 @@ its `Outcome` as its error, with `resource_as_error` from
 
 ```ken
 proc convert_file
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (step : UnexpandState → List UInt8 → UnexpandStep)
       (progress : Progress)
       (path : Bytes)
-    : HostIO APartial Outcome
+    : HostIO ReadOnly Outcome
     visits [FS, Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result FileError (ResourceBracketResult Outcome Outcome))
     Outcome
     (withResource
-      APartial
+      ReadOnly
       Outcome
       Outcome
       cap
@@ -588,7 +588,7 @@ proc convert_file
       (convert_open step progress))
     (λopened.
       host_pure
-        APartial
+        ReadOnly
         Outcome
         (match opened {
           Err (MkFileError _ _ cause) ↦ Unreadable progress (io_error_text cause);
@@ -599,28 +599,28 @@ proc convert_open
       (step : UnexpandState → List UInt8 → UnexpandStep)
       (progress : Progress)
       (file : Resource ResourceKind.FsHandle)
-    : HostIO APartial (ResourceBodyResult Outcome Outcome)
+    : HostIO ReadOnly (ResourceBodyResult Outcome Outcome)
     visits [FS, Console] =
   resource_as_error
-    APartial
+    ReadOnly
     Outcome
     (host_bind
-      APartial
+      ReadOnly
       (Result ResourceError (ResourceBracketResult Outcome Outcome))
       Outcome
       (withBuffer
-        APartial
+        ReadOnly
         Outcome
         Outcome
         chunk_capacity
         (λbuffer.
           resource_as_error
-            APartial
+            ReadOnly
             Outcome
-            (convert_source step (readNextChunk APartial file buffer) progress)))
+            (convert_source step (readNextChunk ReadOnly file buffer) progress)))
       (λbuffered.
         host_pure
-          APartial
+          ReadOnly
           Outcome
           (match buffered {
             Err e ↦ Unreadable progress (resource_reason e);
@@ -672,25 +672,25 @@ data Output = MkOutput Int Report
 -- output is not written, so it cannot fail.
 proc put
       (octets : List UInt8) (output : Output)
-    : HostIO APartial (Result Report Output)
+    : HostIO ReadOnly (Result Report Output)
     visits [Console] =
   match octets {
-    Nil ↦ host_pure APartial (Result Report Output) (Ok Report Output output);
+    Nil ↦ host_pure ReadOnly (Result Report Output) (Ok Report Output output);
     Cons _ _ ↦ put_text (list_to_bytes octets) output
   }
 
 proc put_text
       (text : Bytes) (output : Output)
-    : HostIO APartial (Result Report Output)
+    : HostIO ReadOnly (Result Report Output)
     visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     (Result Report Output)
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout text))
     (λwritten.
       host_pure
-        APartial
+        ReadOnly
         (Result Report Output)
         (match output {
           MkOutput before report ↦
@@ -722,16 +722,16 @@ fn sent_report (sent : Result Report Output) : Report =
   }
 
 -- Writes the message, which can have two lines, to stderr and exits with 1.
-proc refuse (message : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc refuse (message : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stderr (bytes_concat message b"\n")))
-    (λ_. host_pure APartial ExitCode failure)
+    (λ_. host_pure ReadOnly ExitCode failure)
 
 fn unreadable_message (name : Bytes) (why : Bytes) : Bytes =
   bytes_concat (shell_escape_bytes name) (bytes_concat b": " why)

@@ -1,16 +1,16 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 import Capability.Console.Text (write)
 import Capability.Filesystem.Authority (file_metadata)
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
-proc metadata_unit (cap : Cap AFull) (path : Bytes)
-  : HostIO AFull (Result FileError Unit) visits [FS] =
-  host_bind AFull (Result FileError FileMetadata) (Result FileError Unit)
-    (host_fs AFull (Result FileError FileMetadata)
-      (file_metadata AFull cap path))
+proc metadata_unit (cap : Cap FullAccess) (path : Bytes)
+  : HostIO FullAccess (Result FileError Unit) visits [FS] =
+  host_bind FullAccess (Result FileError FileMetadata) (Result FileError Unit)
+    (host_fs FullAccess (Result FileError FileMetadata)
+      (file_metadata FullAccess cap path))
     (\answer. match answer {
-      Err error |-> host_pure AFull (Result FileError Unit) (Err FileError Unit error);
-      Ok _ |-> host_pure AFull (Result FileError Unit) (Ok FileError Unit MkUnit)
+      Err error |-> host_pure FullAccess (Result FileError Unit) (Err FileError Unit error);
+      Ok _ |-> host_pure FullAccess (Result FileError Unit) (Ok FileError Unit MkUnit)
     })
 
 proc fs_then (a : Auth) (action : HostIO a (Result FileError Unit))
@@ -25,23 +25,23 @@ proc fs_then (a : Auth) (action : HostIO a (Result FileError Unit))
       Ok _ |-> next MkUnit
     })
 
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
-      host_bind AFull (Result FileError Unit) ExitCode
-        (fs_then AFull (metadata_unit cap (bytes_encode "switch.bin"))
-          (\_. fs_then AFull (metadata_unit cap (bytes_encode "held.bin"))
-            (\_. fs_then AFull (metadata_unit cap (bytes_encode "held.bin"))
-              (\_. host_pure AFull (Result FileError Unit) (Ok FileError Unit MkUnit)))))
+      host_bind FullAccess (Result FileError Unit) ExitCode
+        (fs_then FullAccess (metadata_unit cap (bytes_encode "switch.bin"))
+          (\_. fs_then FullAccess (metadata_unit cap (bytes_encode "held.bin"))
+            (\_. fs_then FullAccess (metadata_unit cap (bytes_encode "held.bin"))
+              (\_. host_pure FullAccess (Result FileError Unit) (Ok FileError Unit MkUnit)))))
         (\outcome. match outcome {
-          Err _ |-> host_bind AFull (Result IOError Unit) ExitCode
-            (host_console AFull (Result IOError Unit)
+          Err _ |-> host_bind FullAccess (Result IOError Unit) ExitCode
+            (host_console FullAccess (Result IOError Unit)
               (write ConsoleStream.Stdout (bytes_encode "result-error")))
-            (\_. host_pure AFull ExitCode (ExitCode.Failure 42));
-          Ok _ |-> host_bind AFull (Result IOError Unit) ExitCode
-            (host_console AFull (Result IOError Unit)
+            (\_. host_pure FullAccess ExitCode (ExitCode.Failure 42));
+          Ok _ |-> host_bind FullAccess (Result IOError Unit) ExitCode
+            (host_console FullAccess (Result IOError Unit)
               (write ConsoleStream.Stdout (bytes_encode "result-ok")))
-            (\_. host_pure AFull ExitCode ExitCode.Success)
+            (\_. host_pure FullAccess ExitCode ExitCode.Success)
         })
   }

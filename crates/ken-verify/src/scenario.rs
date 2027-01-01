@@ -8,7 +8,7 @@ use num_bigint::BigInt;
 #[cfg(unix)]
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
-use ken_elaborator::capabilities::{Authority, RightSet, SymlinkPolicy, AUTH_FULL};
+use ken_elaborator::capabilities::{Authority, RightSet, SymlinkPolicy, AUTH_FULL_ACCESS};
 use ken_host::EffectObservation;
 
 mod clock_promotion;
@@ -42,7 +42,7 @@ pub struct ProgramCapsShape {
 impl Default for ProgramCapsShape {
     fn default() -> Self {
         Self {
-            fs_authority: AUTH_FULL,
+            fs_authority: AUTH_FULL_ACCESS,
             relative_root: Vec::new(),
             rights: RightSet::ALL,
             symlink: SymlinkPolicy::NoFollow,
@@ -1948,7 +1948,7 @@ mod tests {
         apply_canonical_mutation, confirm_native_tested_transition, denial_precedes_host_action,
         CanonicalMutation, NativeTestedEvidence, RunnerOnlyProxy, StatusTransitionError,
     };
-    use ken_elaborator::capabilities::{AUTH_NONE, AUTH_PARTIAL};
+    use ken_elaborator::capabilities::{AUTH_NO_ACCESS, AUTH_READ_ONLY};
     use ken_host::{
         dispatch_host_op_v1, program_caps_fs_trace_identity_v1, CanonicalOutcomeV1,
         CanonicalReplyV1, CanonicalRequestV1, CapabilityDeniedV1, CapabilityGrantV1,
@@ -1964,48 +1964,48 @@ mod tests {
 
     const MAPPING_FILE_SOURCE: &str = include_str!("../../ken-cli/tests/fixtures/abi_s6_mapping_file_backed.ken");
 
-    const FIVE_OP_SOURCE: &str = r#"program capabilities FS AFull
+    const FIVE_OP_SOURCE: &str = r#"program capabilities FS FullAccess
 import Capability.Console.Text (flush, is_terminal, write)
 import Capability.Filesystem.Authority (readFile, writeFile)
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure AFull ExitCode (ExitCode.Failure 20) ;
+      Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 20) ;
       Cons _argv0 rest |-> match rest {
-        Nil |-> host_pure AFull ExitCode (ExitCode.Failure 21) ;
+        Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 21) ;
         Cons path more |-> match more {
-          Nil |-> host_pure AFull ExitCode (ExitCode.Failure 22) ;
+          Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 22) ;
           Cons contents _ |-> match caps {
             ProgramCaps.MkProgramCaps cap |->
-              host_bind AFull (Result FileError Unit) ExitCode
-                (host_fs AFull (Result FileError Unit)
+              host_bind FullAccess (Result FileError Unit) ExitCode
+                (host_fs FullAccess (Result FileError Unit)
                   (writeFile cap path CreatePolicy.CreateNew contents))
                 (\written. match written {
-                  Err _ |-> host_pure AFull ExitCode (ExitCode.Failure 23) ;
+                  Err _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 23) ;
                   Ok _ |->
-                    host_bind AFull (Result FileError Bytes) ExitCode
-                      (host_fs AFull (Result FileError Bytes) (readFile AFull cap path))
+                    host_bind FullAccess (Result FileError Bytes) ExitCode
+                      (host_fs FullAccess (Result FileError Bytes) (readFile FullAccess cap path))
                       (\read. match read {
-                        Err _ |-> host_pure AFull ExitCode (ExitCode.Failure 24) ;
+                        Err _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 24) ;
                         Ok bytes |->
-                          host_bind AFull (Result IOError Unit) ExitCode
-                            (host_console AFull (Result IOError Unit)
+                          host_bind FullAccess (Result IOError Unit) ExitCode
+                            (host_console FullAccess (Result IOError Unit)
                               (write ConsoleStream.Stdout bytes))
                             (\written_console. match written_console {
-                              Err _ |-> host_pure AFull ExitCode (ExitCode.Failure 25) ;
+                              Err _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 25) ;
                               Ok _ |->
-                                host_bind AFull (Result IOError Unit) ExitCode
-                                  (host_console AFull (Result IOError Unit) (flush ConsoleStream.Stdout))
+                                host_bind FullAccess (Result IOError Unit) ExitCode
+                                  (host_console FullAccess (Result IOError Unit) (flush ConsoleStream.Stdout))
                                   (\flushed. match flushed {
-                                    Err _ |-> host_pure AFull ExitCode (ExitCode.Failure 26) ;
+                                    Err _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 26) ;
                                     Ok _ |->
-                                      host_bind AFull Bool ExitCode
-                                        (host_console AFull Bool (is_terminal ConsoleStream.Stdout))
+                                      host_bind FullAccess Bool ExitCode
+                                        (host_console FullAccess Bool (is_terminal ConsoleStream.Stdout))
                                         (\terminal. match terminal {
-                                          False |-> host_pure AFull ExitCode ExitCode.Success ;
-                                          True |-> host_pure AFull ExitCode (ExitCode.Failure 27)
+                                          False |-> host_pure FullAccess ExitCode ExitCode.Success ;
+                                          True |-> host_pure FullAccess ExitCode (ExitCode.Failure 27)
                                         })
                                   })
                             })
@@ -2018,26 +2018,26 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
   }
 "#;
 
-    const CLOCK_WALL_SOURCE: &str = r#"program capabilities FS AFull
+    const CLOCK_WALL_SOURCE: &str = r#"program capabilities FS FullAccess
 import Capability.Process.Exit (host_bind, host_clock, host_pure)
 import Capability.Time.WallClock (wall_now)
-proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [Clock] =
-  host_bind AFull Instant ExitCode
-    (host_clock AFull Instant wall_now)
+proc main (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [Clock] =
+  host_bind FullAccess Instant ExitCode
+    (host_clock FullAccess Instant wall_now)
     (\first . match first {
       Instant.MkInstant first_nanoseconds |->
-        host_bind AFull Instant ExitCode
-          (host_clock AFull Instant wall_now)
+        host_bind FullAccess Instant ExitCode
+          (host_clock FullAccess Instant wall_now)
           (\second . match second {
             Instant.MkInstant second_nanoseconds |->
               match leq_int 1600000000000000000 first_nanoseconds {
-                False |-> host_pure AFull ExitCode (ExitCode.Failure 31) ;
+                False |-> host_pure FullAccess ExitCode (ExitCode.Failure 31) ;
                 True |-> match leq_int first_nanoseconds second_nanoseconds {
-                  False |-> host_pure AFull ExitCode (ExitCode.Failure 32) ;
+                  False |-> host_pure FullAccess ExitCode (ExitCode.Failure 32) ;
                   True |-> match leq_int second_nanoseconds 4102444800000000000 {
-                    False |-> host_pure AFull ExitCode (ExitCode.Failure 33) ;
-                    True |-> host_pure AFull ExitCode ExitCode.Success
+                    False |-> host_pure FullAccess ExitCode (ExitCode.Failure 33) ;
+                    True |-> host_pure FullAccess ExitCode ExitCode.Success
                   }
                 }
               }
@@ -2045,40 +2045,40 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
     })
 "#;
 
-    const CONSOLE_READ_SOURCE: &str = r#"program capabilities FS AFull
+    const CONSOLE_READ_SOURCE: &str = r#"program capabilities FS FullAccess
 import Capability.Console.Text (read)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
-proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [Console] =
-  host_bind AFull (Result IOError ReadResult) ExitCode
-    (host_console AFull (Result IOError ReadResult) (read ConsoleStream.Stdin (2 : Int)))
+proc main (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [Console] =
+  host_bind FullAccess (Result IOError ReadResult) ExitCode
+    (host_console FullAccess (Result IOError ReadResult) (read ConsoleStream.Stdin (2 : Int)))
     (\first. match first {
-      Err _ |-> host_pure AFull ExitCode (ExitCode.Failure 41) ;
+      Err _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 41) ;
       Ok first_read |-> match first_read {
-        ReadResult.Eof |-> host_pure AFull ExitCode (ExitCode.Failure 42) ;
+        ReadResult.Eof |-> host_pure FullAccess ExitCode (ExitCode.Failure 42) ;
         ReadResult.Chunk first_bytes |->
           match eq_int (bytes_length first_bytes) 2 {
-            False |-> host_pure AFull ExitCode (ExitCode.Failure 47) ;
+            False |-> host_pure FullAccess ExitCode (ExitCode.Failure 47) ;
             True |->
-              host_bind AFull (Result IOError ReadResult) ExitCode
-                (host_console AFull (Result IOError ReadResult)
+              host_bind FullAccess (Result IOError ReadResult) ExitCode
+                (host_console FullAccess (Result IOError ReadResult)
                   (read ConsoleStream.Stdin (4 : Int)))
                 (\second. match second {
-              Err _ |-> host_pure AFull ExitCode (ExitCode.Failure 43) ;
+              Err _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 43) ;
               Ok second_read |-> match second_read {
-                ReadResult.Eof |-> host_pure AFull ExitCode (ExitCode.Failure 44) ;
+                ReadResult.Eof |-> host_pure FullAccess ExitCode (ExitCode.Failure 44) ;
                 ReadResult.Chunk second_bytes |->
                   match eq_int (bytes_length second_bytes) 1 {
-                    False |-> host_pure AFull ExitCode (ExitCode.Failure 48) ;
+                    False |-> host_pure FullAccess ExitCode (ExitCode.Failure 48) ;
                     True |->
-                      host_bind AFull (Result IOError ReadResult) ExitCode
-                        (host_console AFull (Result IOError ReadResult)
+                      host_bind FullAccess (Result IOError ReadResult) ExitCode
+                        (host_console FullAccess (Result IOError ReadResult)
                           (read ConsoleStream.Stdin (4 : Int)))
                         (\third. match third {
-                          Err _ |-> host_pure AFull ExitCode (ExitCode.Failure 45) ;
+                          Err _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 45) ;
                           Ok third_read |-> match third_read {
-                            ReadResult.Chunk _ |-> host_pure AFull ExitCode (ExitCode.Failure 46) ;
-                            ReadResult.Eof |-> host_pure AFull ExitCode ExitCode.Success
+                            ReadResult.Chunk _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 46) ;
+                            ReadResult.Eof |-> host_pure FullAccess ExitCode ExitCode.Success
                           }
                         })
                   }
@@ -2089,26 +2089,26 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
     })
 "#;
 
-    const FS_APPEND_SOURCE: &str = r#"program capabilities FS AFull "./data"
+    const FS_APPEND_SOURCE: &str = r#"program capabilities FS FullAccess "./data"
 import Capability.Filesystem.Authority (append_file)
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure AFull ExitCode (ExitCode.Failure 80) ;
+      Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 80) ;
       Cons _argv0 rest |-> match rest {
-        Nil |-> host_pure AFull ExitCode (ExitCode.Failure 81) ;
+        Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 81) ;
         Cons path more |-> match more {
-          Nil |-> host_pure AFull ExitCode (ExitCode.Failure 82) ;
+          Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 82) ;
           Cons contents _ |-> match caps {
             ProgramCaps.MkProgramCaps cap |->
-              host_bind AFull (Result FileError Unit) ExitCode
-                (host_fs AFull (Result FileError Unit)
-                  (append_file AFull cap path contents))
+              host_bind FullAccess (Result FileError Unit) ExitCode
+                (host_fs FullAccess (Result FileError Unit)
+                  (append_file FullAccess cap path contents))
                 (\appended. match appended {
-                  Ok _ |-> host_pure AFull ExitCode ExitCode.Success ;
-                  Err _ |-> host_pure AFull ExitCode (ExitCode.Failure 84)
+                  Ok _ |-> host_pure FullAccess ExitCode ExitCode.Success ;
+                  Err _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 84)
                 })
           }
         }
@@ -2117,54 +2117,54 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
   }
 "#;
 
-    const FS_METADATA_SOURCE: &str = r#"program capabilities FS APartial "./data"
+    const FS_METADATA_SOURCE: &str = r#"program capabilities FS ReadOnly "./data"
 import Capability.Filesystem.Authority (file_metadata)
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
-proc main (input : ProcessInput) (caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [FS] =
+proc main (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [FS] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure APartial ExitCode (ExitCode.Failure 90) ;
+      Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 90) ;
       Cons _argv0 rest |-> match rest {
-        Nil |-> host_pure APartial ExitCode (ExitCode.Failure 91) ;
+        Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 91) ;
         Cons file_path more |-> match more {
-          Nil |-> host_pure APartial ExitCode (ExitCode.Failure 92) ;
+          Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 92) ;
           Cons directory_path _ |-> match caps {
             ProgramCaps.MkProgramCaps cap |->
-              host_bind APartial (Result FileError FileMetadata) ExitCode
-                (host_fs APartial (Result FileError FileMetadata)
-                  (file_metadata APartial cap file_path))
+              host_bind ReadOnly (Result FileError FileMetadata) ExitCode
+                (host_fs ReadOnly (Result FileError FileMetadata)
+                  (file_metadata ReadOnly cap file_path))
                 (\file_result. match file_result {
-                  Err _ |-> host_pure APartial ExitCode (ExitCode.Failure 94) ;
+                  Err _ |-> host_pure ReadOnly ExitCode (ExitCode.Failure 94) ;
                   Ok file_metadata_result |-> match file_metadata_result {
                     FileMetadata.MkFileMetadata file_size file_kind _mode _links _major _minor _inode _modified _changed _accessed _born _ _ _ _ _ _ |->
                       match eq_int file_size 5 {
-                        False |-> host_pure APartial ExitCode (ExitCode.Failure 95) ;
+                        False |-> host_pure ReadOnly ExitCode (ExitCode.Failure 95) ;
                         True |-> match file_kind {
-                          FileKind.KDirectory |-> host_pure APartial ExitCode (ExitCode.Failure 96) ;
-                          FileKind.KSymlink |-> host_pure APartial ExitCode (ExitCode.Failure 97) ;
-                          FileKind.KOther |-> host_pure APartial ExitCode (ExitCode.Failure 98) ;
-                          FileKind.KFifo |-> host_pure APartial ExitCode (ExitCode.Failure 98) ;
-                          FileKind.KSocket |-> host_pure APartial ExitCode (ExitCode.Failure 98) ;
-                          FileKind.KBlockDevice |-> host_pure APartial ExitCode (ExitCode.Failure 98) ;
-                          FileKind.KCharDevice |-> host_pure APartial ExitCode (ExitCode.Failure 98) ;
+                          FileKind.KDirectory |-> host_pure ReadOnly ExitCode (ExitCode.Failure 96) ;
+                          FileKind.KSymlink |-> host_pure ReadOnly ExitCode (ExitCode.Failure 97) ;
+                          FileKind.KOther |-> host_pure ReadOnly ExitCode (ExitCode.Failure 98) ;
+                          FileKind.KFifo |-> host_pure ReadOnly ExitCode (ExitCode.Failure 98) ;
+                          FileKind.KSocket |-> host_pure ReadOnly ExitCode (ExitCode.Failure 98) ;
+                          FileKind.KBlockDevice |-> host_pure ReadOnly ExitCode (ExitCode.Failure 98) ;
+                          FileKind.KCharDevice |-> host_pure ReadOnly ExitCode (ExitCode.Failure 98) ;
                           FileKind.KFile |->
-                            host_bind APartial (Result FileError FileMetadata) ExitCode
-                              (host_fs APartial (Result FileError FileMetadata)
-                                (file_metadata APartial cap directory_path))
+                            host_bind ReadOnly (Result FileError FileMetadata) ExitCode
+                              (host_fs ReadOnly (Result FileError FileMetadata)
+                                (file_metadata ReadOnly cap directory_path))
                               (\directory_result. match directory_result {
-                                Err _ |-> host_pure APartial ExitCode (ExitCode.Failure 99) ;
+                                Err _ |-> host_pure ReadOnly ExitCode (ExitCode.Failure 99) ;
                                 Ok directory_metadata |-> match directory_metadata {
                                   FileMetadata.MkFileMetadata _directory_size directory_kind _mode _links _major _minor _inode _modified _changed _accessed _born _ _ _ _ _ _ |->
                                     match directory_kind {
-                                      FileKind.KFile |-> host_pure APartial ExitCode (ExitCode.Failure 100) ;
-                                      FileKind.KSymlink |-> host_pure APartial ExitCode (ExitCode.Failure 101) ;
-                                      FileKind.KOther |-> host_pure APartial ExitCode (ExitCode.Failure 102) ;
-                                      FileKind.KFifo |-> host_pure APartial ExitCode (ExitCode.Failure 102) ;
-                                      FileKind.KSocket |-> host_pure APartial ExitCode (ExitCode.Failure 102) ;
-                                      FileKind.KBlockDevice |-> host_pure APartial ExitCode (ExitCode.Failure 102) ;
-                                      FileKind.KCharDevice |-> host_pure APartial ExitCode (ExitCode.Failure 102) ;
-                                      FileKind.KDirectory |-> host_pure APartial ExitCode ExitCode.Success
+                                      FileKind.KFile |-> host_pure ReadOnly ExitCode (ExitCode.Failure 100) ;
+                                      FileKind.KSymlink |-> host_pure ReadOnly ExitCode (ExitCode.Failure 101) ;
+                                      FileKind.KOther |-> host_pure ReadOnly ExitCode (ExitCode.Failure 102) ;
+                                      FileKind.KFifo |-> host_pure ReadOnly ExitCode (ExitCode.Failure 102) ;
+                                      FileKind.KSocket |-> host_pure ReadOnly ExitCode (ExitCode.Failure 102) ;
+                                      FileKind.KBlockDevice |-> host_pure ReadOnly ExitCode (ExitCode.Failure 102) ;
+                                      FileKind.KCharDevice |-> host_pure ReadOnly ExitCode (ExitCode.Failure 102) ;
+                                      FileKind.KDirectory |-> host_pure ReadOnly ExitCode ExitCode.Success
                                     }
                                 }
                               })
@@ -2183,24 +2183,24 @@ proc main (input : ProcessInput) (caps : ProgramCaps APartial)
     // that single request so the policy test does not compile the deeper
     // two-result success program three additional times.
     const FS_METADATA_POLICY_SOURCE: &str =
-        r#"program capabilities FS APartial "./data"
+        r#"program capabilities FS ReadOnly "./data"
 import Capability.Filesystem.Authority (file_metadata)
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
-proc main (input : ProcessInput) (caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [FS] =
+proc main (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [FS] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure APartial ExitCode (ExitCode.Failure 90) ;
+      Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 90) ;
       Cons _argv0 rest |-> match rest {
-        Nil |-> host_pure APartial ExitCode (ExitCode.Failure 91) ;
+        Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 91) ;
         Cons path _ |-> match caps {
           ProgramCaps.MkProgramCaps cap |->
-            host_bind APartial (Result FileError FileMetadata) ExitCode
-              (host_fs APartial (Result FileError FileMetadata)
-                (file_metadata APartial cap path))
+            host_bind ReadOnly (Result FileError FileMetadata) ExitCode
+              (host_fs ReadOnly (Result FileError FileMetadata)
+                (file_metadata ReadOnly cap path))
               (\metadata_result. match metadata_result {
-                Err _ |-> host_pure APartial ExitCode (ExitCode.Failure 94) ;
-                Ok _ |-> host_pure APartial ExitCode ExitCode.Success
+                Err _ |-> host_pure ReadOnly ExitCode (ExitCode.Failure 94) ;
+                Ok _ |-> host_pure ReadOnly ExitCode ExitCode.Success
               })
         }
       }
@@ -2208,26 +2208,26 @@ proc main (input : ProcessInput) (caps : ProgramCaps APartial)
   }
 "#;
 
-    const FS_RENAME_SOURCE: &str = r#"program capabilities FS AFull "./data"
+    const FS_RENAME_SOURCE: &str = r#"program capabilities FS FullAccess "./data"
 import Capability.Filesystem.Authority (rename_file)
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure AFull ExitCode (ExitCode.Failure 100) ;
+      Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 100) ;
       Cons _argv0 rest |-> match rest {
-        Nil |-> host_pure AFull ExitCode (ExitCode.Failure 101) ;
+        Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 101) ;
         Cons source more |-> match more {
-          Nil |-> host_pure AFull ExitCode (ExitCode.Failure 102) ;
+          Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 102) ;
           Cons destination _ |-> match caps {
             ProgramCaps.MkProgramCaps cap |->
-              host_bind AFull (Result FileError Unit) ExitCode
-                (host_fs AFull (Result FileError Unit)
-                  (rename_file AFull cap source destination))
+              host_bind FullAccess (Result FileError Unit) ExitCode
+                (host_fs FullAccess (Result FileError Unit)
+                  (rename_file FullAccess cap source destination))
                 (\renamed. match renamed {
-                  Ok _ |-> host_pure AFull ExitCode ExitCode.Success ;
-                  Err _ |-> host_pure AFull ExitCode (ExitCode.Failure 104)
+                  Ok _ |-> host_pure FullAccess ExitCode ExitCode.Success ;
+                  Err _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 104)
                 })
           }
         }
@@ -2237,56 +2237,56 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
 "#;
 
     // FileOperation matches must enumerate every constructor: a new op needs a poison arm here. Only native builds elaborate this fixture, so CI catches omissions.
-    const FS_CREATE_DIRECTORY_SOURCE: &str = r#"program capabilities FS AFull "./data"
+    const FS_CREATE_DIRECTORY_SOURCE: &str = r#"program capabilities FS FullAccess "./data"
 import Capability.Filesystem.Authority (create_directory)
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure AFull ExitCode (ExitCode.Failure 120) ;
+      Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 120) ;
       Cons _argv0 rest |-> match rest {
-        Nil |-> host_pure AFull ExitCode (ExitCode.Failure 121) ;
+        Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 121) ;
         Cons path _ |-> match caps {
           ProgramCaps.MkProgramCaps cap |->
-            host_bind AFull (Result FileError Unit) ExitCode
-              (host_fs AFull (Result FileError Unit)
-                (create_directory AFull cap path))
+            host_bind FullAccess (Result FileError Unit) ExitCode
+              (host_fs FullAccess (Result FileError Unit)
+                (create_directory FullAccess cap path))
               (\observed. match observed {
                 Err error |-> match error {
                   MkFileError file_operation _path cause |-> match file_operation {
                     FileOperation.OpCreateDirectory |-> match cause {
-                      IOError.CapabilityDenied |-> host_pure AFull ExitCode (ExitCode.Failure 44) ;
-                      IOError.NotFound |-> host_pure AFull ExitCode (ExitCode.Failure 45) ;
-                      IOError.PermissionDenied |-> host_pure AFull ExitCode (ExitCode.Failure 46) ;
-                      IOError.BrokenPipe |-> host_pure AFull ExitCode (ExitCode.Failure 47) ;
-                      IOError.Interrupted |-> host_pure AFull ExitCode (ExitCode.Failure 48) ;
-                      IOError.AlreadyExists |-> host_pure AFull ExitCode (ExitCode.Failure 49) ;
-                      IOError.InvalidInput |-> host_pure AFull ExitCode (ExitCode.Failure 50) ;
-                      IOError.IsDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 51) ;
-                      IOError.NotDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 52) ;
-                      IOError.NotEmpty |-> host_pure AFull ExitCode (ExitCode.Failure 53) ;
-                      IOError.Unsupported |-> host_pure AFull ExitCode (ExitCode.Failure 54) ;
-                      IOError.Revoked |-> host_pure AFull ExitCode (ExitCode.Failure 55) ;
-                      IOError.Other _ |-> host_pure AFull ExitCode (ExitCode.Failure 56)
+                      IOError.CapabilityDenied |-> host_pure FullAccess ExitCode (ExitCode.Failure 44) ;
+                      IOError.NotFound |-> host_pure FullAccess ExitCode (ExitCode.Failure 45) ;
+                      IOError.PermissionDenied |-> host_pure FullAccess ExitCode (ExitCode.Failure 46) ;
+                      IOError.BrokenPipe |-> host_pure FullAccess ExitCode (ExitCode.Failure 47) ;
+                      IOError.Interrupted |-> host_pure FullAccess ExitCode (ExitCode.Failure 48) ;
+                      IOError.AlreadyExists |-> host_pure FullAccess ExitCode (ExitCode.Failure 49) ;
+                      IOError.InvalidInput |-> host_pure FullAccess ExitCode (ExitCode.Failure 50) ;
+                      IOError.IsDirectory |-> host_pure FullAccess ExitCode (ExitCode.Failure 51) ;
+                      IOError.NotDirectory |-> host_pure FullAccess ExitCode (ExitCode.Failure 52) ;
+                      IOError.NotEmpty |-> host_pure FullAccess ExitCode (ExitCode.Failure 53) ;
+                      IOError.Unsupported |-> host_pure FullAccess ExitCode (ExitCode.Failure 54) ;
+                      IOError.Revoked |-> host_pure FullAccess ExitCode (ExitCode.Failure 55) ;
+                      IOError.Other _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 56)
                     } ;
-                    FileOperation.OpReadFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpWriteFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpChangeMode |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpReadLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpCreateSymbolicLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpCreateHardLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpSetTimes |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpChangeOwner |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpAppendFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpMetadata |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpReadDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpRemoveFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpRemoveDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpRename |-> host_pure AFull ExitCode (ExitCode.Failure 199)
+                    FileOperation.OpReadFile |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpWriteFile |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpChangeMode |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpReadLink |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpCreateSymbolicLink |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpCreateHardLink |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpSetTimes |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpChangeOwner |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpAppendFile |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpMetadata |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpReadDirectory |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpRemoveFile |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpRemoveDirectory |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpRename |-> host_pure FullAccess ExitCode (ExitCode.Failure 199)
                   }
                 } ;
-                Ok _ |-> host_pure AFull ExitCode ExitCode.Success
+                Ok _ |-> host_pure FullAccess ExitCode ExitCode.Success
               })
         }
       }
@@ -2295,55 +2295,55 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
 "#;
 
     // FileOperation matches must enumerate every constructor: a new op needs a poison arm here. Only native builds elaborate this fixture, so CI catches omissions.
-    const FS_REMOVE_FILE_SOURCE: &str = r#"program capabilities FS AFull "./data"
+    const FS_REMOVE_FILE_SOURCE: &str = r#"program capabilities FS FullAccess "./data"
 import Capability.Filesystem.Authority (remove_file)
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure AFull ExitCode (ExitCode.Failure 130) ;
+      Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 130) ;
       Cons _argv0 rest |-> match rest {
-        Nil |-> host_pure AFull ExitCode (ExitCode.Failure 131) ;
+        Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 131) ;
         Cons path _ |-> match caps {
           ProgramCaps.MkProgramCaps cap |->
-            host_bind AFull (Result FileError Unit) ExitCode
-              (host_fs AFull (Result FileError Unit) (remove_file AFull cap path))
+            host_bind FullAccess (Result FileError Unit) ExitCode
+              (host_fs FullAccess (Result FileError Unit) (remove_file FullAccess cap path))
               (\observed. match observed {
                 Err error |-> match error {
                   MkFileError file_operation _path cause |-> match file_operation {
                     FileOperation.OpRemoveFile |-> match cause {
-                      IOError.CapabilityDenied |-> host_pure AFull ExitCode (ExitCode.Failure 44) ;
-                      IOError.NotFound |-> host_pure AFull ExitCode (ExitCode.Failure 45) ;
-                      IOError.PermissionDenied |-> host_pure AFull ExitCode (ExitCode.Failure 46) ;
-                      IOError.BrokenPipe |-> host_pure AFull ExitCode (ExitCode.Failure 47) ;
-                      IOError.Interrupted |-> host_pure AFull ExitCode (ExitCode.Failure 48) ;
-                      IOError.AlreadyExists |-> host_pure AFull ExitCode (ExitCode.Failure 49) ;
-                      IOError.InvalidInput |-> host_pure AFull ExitCode (ExitCode.Failure 50) ;
-                      IOError.IsDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 51) ;
-                      IOError.NotDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 52) ;
-                      IOError.NotEmpty |-> host_pure AFull ExitCode (ExitCode.Failure 53) ;
-                      IOError.Unsupported |-> host_pure AFull ExitCode (ExitCode.Failure 54) ;
-                      IOError.Revoked |-> host_pure AFull ExitCode (ExitCode.Failure 55) ;
-                      IOError.Other _ |-> host_pure AFull ExitCode (ExitCode.Failure 56)
+                      IOError.CapabilityDenied |-> host_pure FullAccess ExitCode (ExitCode.Failure 44) ;
+                      IOError.NotFound |-> host_pure FullAccess ExitCode (ExitCode.Failure 45) ;
+                      IOError.PermissionDenied |-> host_pure FullAccess ExitCode (ExitCode.Failure 46) ;
+                      IOError.BrokenPipe |-> host_pure FullAccess ExitCode (ExitCode.Failure 47) ;
+                      IOError.Interrupted |-> host_pure FullAccess ExitCode (ExitCode.Failure 48) ;
+                      IOError.AlreadyExists |-> host_pure FullAccess ExitCode (ExitCode.Failure 49) ;
+                      IOError.InvalidInput |-> host_pure FullAccess ExitCode (ExitCode.Failure 50) ;
+                      IOError.IsDirectory |-> host_pure FullAccess ExitCode (ExitCode.Failure 51) ;
+                      IOError.NotDirectory |-> host_pure FullAccess ExitCode (ExitCode.Failure 52) ;
+                      IOError.NotEmpty |-> host_pure FullAccess ExitCode (ExitCode.Failure 53) ;
+                      IOError.Unsupported |-> host_pure FullAccess ExitCode (ExitCode.Failure 54) ;
+                      IOError.Revoked |-> host_pure FullAccess ExitCode (ExitCode.Failure 55) ;
+                      IOError.Other _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 56)
                     } ;
-                    FileOperation.OpReadFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpWriteFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpChangeMode |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpReadLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpCreateSymbolicLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpCreateHardLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpSetTimes |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpChangeOwner |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpAppendFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpMetadata |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpReadDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpCreateDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpRemoveDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpRename |-> host_pure AFull ExitCode (ExitCode.Failure 199)
+                    FileOperation.OpReadFile |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpWriteFile |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpChangeMode |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpReadLink |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpCreateSymbolicLink |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpCreateHardLink |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpSetTimes |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpChangeOwner |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpAppendFile |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpMetadata |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpReadDirectory |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpCreateDirectory |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpRemoveDirectory |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpRename |-> host_pure FullAccess ExitCode (ExitCode.Failure 199)
                   }
                 } ;
-                Ok _ |-> host_pure AFull ExitCode ExitCode.Success
+                Ok _ |-> host_pure FullAccess ExitCode ExitCode.Success
               })
         }
       }
@@ -2352,56 +2352,56 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
 "#;
 
     // FileOperation matches must enumerate every constructor: a new op needs a poison arm here. Only native builds elaborate this fixture, so CI catches omissions.
-    const FS_REMOVE_DIRECTORY_SOURCE: &str = r#"program capabilities FS AFull "./data"
+    const FS_REMOVE_DIRECTORY_SOURCE: &str = r#"program capabilities FS FullAccess "./data"
 import Capability.Filesystem.Authority (remove_directory)
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure AFull ExitCode (ExitCode.Failure 140) ;
+      Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 140) ;
       Cons _argv0 rest |-> match rest {
-        Nil |-> host_pure AFull ExitCode (ExitCode.Failure 141) ;
+        Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 141) ;
         Cons path _ |-> match caps {
           ProgramCaps.MkProgramCaps cap |->
-            host_bind AFull (Result FileError Unit) ExitCode
-              (host_fs AFull (Result FileError Unit)
-                (remove_directory AFull cap False path))
+            host_bind FullAccess (Result FileError Unit) ExitCode
+              (host_fs FullAccess (Result FileError Unit)
+                (remove_directory FullAccess cap False path))
               (\observed. match observed {
                 Err error |-> match error {
                   MkFileError file_operation _path cause |-> match file_operation {
                     FileOperation.OpRemoveDirectory |-> match cause {
-                      IOError.CapabilityDenied |-> host_pure AFull ExitCode (ExitCode.Failure 44) ;
-                      IOError.NotFound |-> host_pure AFull ExitCode (ExitCode.Failure 45) ;
-                      IOError.PermissionDenied |-> host_pure AFull ExitCode (ExitCode.Failure 46) ;
-                      IOError.BrokenPipe |-> host_pure AFull ExitCode (ExitCode.Failure 47) ;
-                      IOError.Interrupted |-> host_pure AFull ExitCode (ExitCode.Failure 48) ;
-                      IOError.AlreadyExists |-> host_pure AFull ExitCode (ExitCode.Failure 49) ;
-                      IOError.InvalidInput |-> host_pure AFull ExitCode (ExitCode.Failure 50) ;
-                      IOError.IsDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 51) ;
-                      IOError.NotDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 52) ;
-                      IOError.NotEmpty |-> host_pure AFull ExitCode (ExitCode.Failure 53) ;
-                      IOError.Unsupported |-> host_pure AFull ExitCode (ExitCode.Failure 54) ;
-                      IOError.Revoked |-> host_pure AFull ExitCode (ExitCode.Failure 55) ;
-                      IOError.Other _ |-> host_pure AFull ExitCode (ExitCode.Failure 56)
+                      IOError.CapabilityDenied |-> host_pure FullAccess ExitCode (ExitCode.Failure 44) ;
+                      IOError.NotFound |-> host_pure FullAccess ExitCode (ExitCode.Failure 45) ;
+                      IOError.PermissionDenied |-> host_pure FullAccess ExitCode (ExitCode.Failure 46) ;
+                      IOError.BrokenPipe |-> host_pure FullAccess ExitCode (ExitCode.Failure 47) ;
+                      IOError.Interrupted |-> host_pure FullAccess ExitCode (ExitCode.Failure 48) ;
+                      IOError.AlreadyExists |-> host_pure FullAccess ExitCode (ExitCode.Failure 49) ;
+                      IOError.InvalidInput |-> host_pure FullAccess ExitCode (ExitCode.Failure 50) ;
+                      IOError.IsDirectory |-> host_pure FullAccess ExitCode (ExitCode.Failure 51) ;
+                      IOError.NotDirectory |-> host_pure FullAccess ExitCode (ExitCode.Failure 52) ;
+                      IOError.NotEmpty |-> host_pure FullAccess ExitCode (ExitCode.Failure 53) ;
+                      IOError.Unsupported |-> host_pure FullAccess ExitCode (ExitCode.Failure 54) ;
+                      IOError.Revoked |-> host_pure FullAccess ExitCode (ExitCode.Failure 55) ;
+                      IOError.Other _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 56)
                     } ;
-                    FileOperation.OpReadFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpWriteFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpChangeMode |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpReadLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpCreateSymbolicLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpCreateHardLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpSetTimes |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpChangeOwner |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpAppendFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpMetadata |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpReadDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpCreateDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpRemoveFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
-                    FileOperation.OpRename |-> host_pure AFull ExitCode (ExitCode.Failure 199)
+                    FileOperation.OpReadFile |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpWriteFile |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpChangeMode |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpReadLink |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpCreateSymbolicLink |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpCreateHardLink |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpSetTimes |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpChangeOwner |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpAppendFile |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpMetadata |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpReadDirectory |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpCreateDirectory |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpRemoveFile |-> host_pure FullAccess ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpRename |-> host_pure FullAccess ExitCode (ExitCode.Failure 199)
                   }
                 } ;
-                Ok _ |-> host_pure AFull ExitCode ExitCode.Success
+                Ok _ |-> host_pure FullAccess ExitCode ExitCode.Success
               })
         }
       }
@@ -2409,37 +2409,37 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
   }
 "#;
 
-    const DENIAL_SOURCE: &str = r#"program capabilities FS AFull
+    const DENIAL_SOURCE: &str = r#"program capabilities FS FullAccess
 import Capability.Filesystem.Authority (writeFile)
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure AFull ExitCode (ExitCode.Failure 40) ;
+      Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 40) ;
       Cons _argv0 rest |-> match rest {
-        Nil |-> host_pure AFull ExitCode (ExitCode.Failure 41) ;
+        Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 41) ;
         Cons path _ |-> match caps {
           ProgramCaps.MkProgramCaps cap |->
-            host_bind AFull (Result FileError Unit) ExitCode
-              (host_fs AFull (Result FileError Unit) (writeFile cap path CreatePolicy.CreateNew path))
+            host_bind FullAccess (Result FileError Unit) ExitCode
+              (host_fs FullAccess (Result FileError Unit) (writeFile cap path CreatePolicy.CreateNew path))
               (\written. match written {
-                Ok _ |-> host_pure AFull ExitCode (ExitCode.Failure 43) ;
+                Ok _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 43) ;
                 Err error |-> match error {
                   MkFileError _operation _path cause |-> match cause {
-                    IOError.CapabilityDenied |-> host_pure AFull ExitCode (ExitCode.Failure 44) ;
-                    IOError.NotFound |-> host_pure AFull ExitCode (ExitCode.Failure 45) ;
-                    IOError.PermissionDenied |-> host_pure AFull ExitCode (ExitCode.Failure 46) ;
-                    IOError.BrokenPipe |-> host_pure AFull ExitCode (ExitCode.Failure 47) ;
-                    IOError.Interrupted |-> host_pure AFull ExitCode (ExitCode.Failure 48) ;
-                    IOError.AlreadyExists |-> host_pure AFull ExitCode (ExitCode.Failure 49) ;
-                    IOError.InvalidInput |-> host_pure AFull ExitCode (ExitCode.Failure 50) ;
-                    IOError.IsDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 51) ;
-                    IOError.NotDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 52) ;
-                    IOError.NotEmpty |-> host_pure AFull ExitCode (ExitCode.Failure 53) ;
-                    IOError.Unsupported |-> host_pure AFull ExitCode (ExitCode.Failure 54) ;
-                    IOError.Revoked |-> host_pure AFull ExitCode (ExitCode.Failure 54) ;
-                    IOError.Other _ |-> host_pure AFull ExitCode (ExitCode.Failure 55)
+                    IOError.CapabilityDenied |-> host_pure FullAccess ExitCode (ExitCode.Failure 44) ;
+                    IOError.NotFound |-> host_pure FullAccess ExitCode (ExitCode.Failure 45) ;
+                    IOError.PermissionDenied |-> host_pure FullAccess ExitCode (ExitCode.Failure 46) ;
+                    IOError.BrokenPipe |-> host_pure FullAccess ExitCode (ExitCode.Failure 47) ;
+                    IOError.Interrupted |-> host_pure FullAccess ExitCode (ExitCode.Failure 48) ;
+                    IOError.AlreadyExists |-> host_pure FullAccess ExitCode (ExitCode.Failure 49) ;
+                    IOError.InvalidInput |-> host_pure FullAccess ExitCode (ExitCode.Failure 50) ;
+                    IOError.IsDirectory |-> host_pure FullAccess ExitCode (ExitCode.Failure 51) ;
+                    IOError.NotDirectory |-> host_pure FullAccess ExitCode (ExitCode.Failure 52) ;
+                    IOError.NotEmpty |-> host_pure FullAccess ExitCode (ExitCode.Failure 53) ;
+                    IOError.Unsupported |-> host_pure FullAccess ExitCode (ExitCode.Failure 54) ;
+                    IOError.Revoked |-> host_pure FullAccess ExitCode (ExitCode.Failure 54) ;
+                    IOError.Other _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 55)
                   }
                 }
               })
@@ -2449,30 +2449,30 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
   }
 "#;
 
-    const RAW_COLLISION_SOURCE: &str = r#"program capabilities FS AFull
+    const RAW_COLLISION_SOURCE: &str = r#"program capabilities FS FullAccess
 import Capability.Filesystem.Authority (readFile)
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure AFull ExitCode (ExitCode.Failure 60) ;
+      Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 60) ;
       Cons _argv0 rest |-> match rest {
-        Nil |-> host_pure AFull ExitCode (ExitCode.Failure 61) ;
+        Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 61) ;
         Cons raw_path more |-> match more {
-          Nil |-> host_pure AFull ExitCode (ExitCode.Failure 62) ;
+          Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 62) ;
           Cons normalized_path _ |-> match caps {
             ProgramCaps.MkProgramCaps cap |->
-              host_bind AFull (Result FileError Bytes) ExitCode
-                (host_fs AFull (Result FileError Bytes) (readFile AFull cap raw_path))
+              host_bind FullAccess (Result FileError Bytes) ExitCode
+                (host_fs FullAccess (Result FileError Bytes) (readFile FullAccess cap raw_path))
                 (\first. match first {
-                  Err _ |-> host_pure AFull ExitCode (ExitCode.Failure 63) ;
+                  Err _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 63) ;
                   Ok _ |->
-                    host_bind AFull (Result FileError Bytes) ExitCode
-                      (host_fs AFull (Result FileError Bytes) (readFile AFull cap normalized_path))
+                    host_bind FullAccess (Result FileError Bytes) ExitCode
+                      (host_fs FullAccess (Result FileError Bytes) (readFile FullAccess cap normalized_path))
                       (\second. match second {
-                        Err _ |-> host_pure AFull ExitCode (ExitCode.Failure 64) ;
-                        Ok _ |-> host_pure AFull ExitCode ExitCode.Success
+                        Err _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 64) ;
+                        Ok _ |-> host_pure FullAccess ExitCode ExitCode.Success
                       })
                 })
           }
@@ -2482,24 +2482,24 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
   }
 "#;
 
-    const CHANGE_MODE_SOURCE: &str = r#"program capabilities FS AFull
+    const CHANGE_MODE_SOURCE: &str = r#"program capabilities FS FullAccess
 import Capability.Filesystem.Authority (change_mode)
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure AFull ExitCode (ExitCode.Failure 70) ;
+      Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 70) ;
       Cons _argv0 rest |-> match rest {
-        Nil |-> host_pure AFull ExitCode (ExitCode.Failure 71) ;
+        Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 71) ;
         Cons path _ |-> match caps {
           ProgramCaps.MkProgramCaps cap |->
-            host_bind AFull (Result FileError Unit) ExitCode
-              (host_fs AFull (Result FileError Unit)
-                (change_mode AFull cap path 416))
+            host_bind FullAccess (Result FileError Unit) ExitCode
+              (host_fs FullAccess (Result FileError Unit)
+                (change_mode FullAccess cap path 416))
               (\changed. match changed {
-                Err _ |-> host_pure AFull ExitCode (ExitCode.Failure 72) ;
-                Ok _ |-> host_pure AFull ExitCode ExitCode.Success
+                Err _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 72) ;
+                Ok _ |-> host_pure FullAccess ExitCode ExitCode.Success
               })
         }
       }
@@ -2509,75 +2509,75 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
 
     /// Sets the times of a file, of a link itself and of a missing name. `FIRST` stands
     /// for the first operation.
-    const SET_TIMES_SOURCE: &str = r#"program capabilities FS AFull
+    const SET_TIMES_SOURCE: &str = r#"program capabilities FS FullAccess
 import Capability.Filesystem.Authority (set_entry_times, set_times)
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
-      host_bind AFull (Result FileError Unit) ExitCode
-        (host_fs AFull (Result FileError Unit) (FIRST))
-        (\_. host_bind AFull (Result FileError Unit) ExitCode
-          (host_fs AFull (Result FileError Unit)
-            (set_entry_times AFull cap (bytes_encode "link") FileTime.Unchanged
+      host_bind FullAccess (Result FileError Unit) ExitCode
+        (host_fs FullAccess (Result FileError Unit) (FIRST))
+        (\_. host_bind FullAccess (Result FileError Unit) ExitCode
+          (host_fs FullAccess (Result FileError Unit)
+            (set_entry_times FullAccess cap (bytes_encode "link") FileTime.Unchanged
               (FileTime.At (Instant.MkInstant (18446744074709551616 : Int)))))
-          (\_. host_bind AFull (Result FileError Unit) ExitCode
-            (host_fs AFull (Result FileError Unit)
-              (set_times AFull cap (bytes_encode "missing") FileTime.Unchanged FileTime.Unchanged))
-            (\_. host_pure AFull ExitCode ExitCode.Success)))
+          (\_. host_bind FullAccess (Result FileError Unit) ExitCode
+            (host_fs FullAccess (Result FileError Unit)
+              (set_times FullAccess cap (bytes_encode "missing") FileTime.Unchanged FileTime.Unchanged))
+            (\_. host_pure FullAccess ExitCode ExitCode.Success)))
   }
 "#;
 
     /// Asks for an owner and a group, by the operation `FIRST`, and then for a missing
     /// name with one number out of range.
-    const CHANGE_OWNER_SOURCE: &str = r#"program capabilities FS AFull
+    const CHANGE_OWNER_SOURCE: &str = r#"program capabilities FS FullAccess
 import Capability.Filesystem.Authority (change_entry_owner, change_owner)
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
-      host_bind AFull (Result FileError Unit) ExitCode
-        (host_fs AFull (Result FileError Unit) (FIRST))
-        (\_. host_bind AFull (Result FileError Unit) ExitCode
-          (host_fs AFull (Result FileError Unit)
-            (change_entry_owner AFull cap (bytes_encode "missing") (None Int) (None Int)))
-          (\_. host_bind AFull (Result FileError Unit) ExitCode
-            (host_fs AFull (Result FileError Unit)
-              (change_owner AFull cap (bytes_encode "missing") (None Int)
+      host_bind FullAccess (Result FileError Unit) ExitCode
+        (host_fs FullAccess (Result FileError Unit) (FIRST))
+        (\_. host_bind FullAccess (Result FileError Unit) ExitCode
+          (host_fs FullAccess (Result FileError Unit)
+            (change_entry_owner FullAccess cap (bytes_encode "missing") (None Int) (None Int)))
+          (\_. host_bind FullAccess (Result FileError Unit) ExitCode
+            (host_fs FullAccess (Result FileError Unit)
+              (change_owner FullAccess cap (bytes_encode "missing") (None Int)
                 (Some Int (4294967295 : Int))))
-            (\_. host_pure AFull ExitCode ExitCode.Success)))
+            (\_. host_pure FullAccess ExitCode ExitCode.Success)))
   }
 "#;
 
-    const READ_LINK_SOURCE: &str = r#"program capabilities FS AFull
+    const READ_LINK_SOURCE: &str = r#"program capabilities FS FullAccess
 import Capability.Filesystem.Authority (read_link)
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
-proc text_of (cap : Cap AFull) (path : Bytes)
-  : HostIO AFull (Result FileError Bytes) visits [FS] =
-  host_fs AFull (Result FileError Bytes) (read_link AFull cap path)
-proc read_both (cap : Cap AFull) (link : Bytes) (file : Bytes)
-  : HostIO AFull ExitCode visits [FS] =
-  host_bind AFull (Result FileError Bytes) ExitCode (text_of cap link)
+proc text_of (cap : Cap FullAccess) (path : Bytes)
+  : HostIO FullAccess (Result FileError Bytes) visits [FS] =
+  host_fs FullAccess (Result FileError Bytes) (read_link FullAccess cap path)
+proc read_both (cap : Cap FullAccess) (link : Bytes) (file : Bytes)
+  : HostIO FullAccess ExitCode visits [FS] =
+  host_bind FullAccess (Result FileError Bytes) ExitCode (text_of cap link)
     (\first. match first {
-      Err _ |-> host_pure AFull ExitCode (ExitCode.Failure 72) ;
+      Err _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 72) ;
       Ok _ |->
-        host_bind AFull (Result FileError Bytes) ExitCode (text_of cap file)
+        host_bind FullAccess (Result FileError Bytes) ExitCode (text_of cap file)
           (\second. match second {
-            Err _ |-> host_pure AFull ExitCode ExitCode.Success ;
-            Ok _ |-> host_pure AFull ExitCode (ExitCode.Failure 73)
+            Err _ |-> host_pure FullAccess ExitCode ExitCode.Success ;
+            Ok _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 73)
           })
     })
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure AFull ExitCode (ExitCode.Failure 70) ;
+      Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 70) ;
       Cons _argv0 rest |-> match rest {
-        Nil |-> host_pure AFull ExitCode (ExitCode.Failure 70) ;
+        Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 70) ;
         Cons link others |-> match others {
-          Nil |-> host_pure AFull ExitCode (ExitCode.Failure 71) ;
+          Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 71) ;
           Cons file _ |-> match caps {
             ProgramCaps.MkProgramCaps cap |-> read_both cap link file
           }
@@ -2587,39 +2587,39 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
   }
 "#;
 
-    const MAKE_LINKS_SOURCE: &str = r#"program capabilities FS AFull
+    const MAKE_LINKS_SOURCE: &str = r#"program capabilities FS FullAccess
 import Capability.Filesystem.Authority (create_hard_link, create_symbolic_link)
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
-proc made (action : HostIO AFull (Result FileError Unit)) (next : HostIO AFull ExitCode)
-  : HostIO AFull ExitCode visits [FS] =
-  host_bind AFull (Result FileError Unit) ExitCode action
+proc made (action : HostIO FullAccess (Result FileError Unit)) (next : HostIO FullAccess ExitCode)
+  : HostIO FullAccess ExitCode visits [FS] =
+  host_bind FullAccess (Result FileError Unit) ExitCode action
     (\answer. match answer {
       Ok _ |-> next ;
-      Err _ |-> host_pure AFull ExitCode (ExitCode.Failure 72)
+      Err _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 72)
     })
-proc make_all (cap : Cap AFull) (text : Bytes) (link : Bytes) (file : Bytes) (twin : Bytes)
-  : HostIO AFull ExitCode visits [FS] =
-  made (host_fs AFull (Result FileError Unit) (create_symbolic_link AFull cap text link))
-    (made (host_fs AFull (Result FileError Unit) (create_hard_link AFull cap file twin))
-      (host_bind AFull (Result FileError Unit) ExitCode
-        (host_fs AFull (Result FileError Unit) (create_hard_link AFull cap file link))
+proc make_all (cap : Cap FullAccess) (text : Bytes) (link : Bytes) (file : Bytes) (twin : Bytes)
+  : HostIO FullAccess ExitCode visits [FS] =
+  made (host_fs FullAccess (Result FileError Unit) (create_symbolic_link FullAccess cap text link))
+    (made (host_fs FullAccess (Result FileError Unit) (create_hard_link FullAccess cap file twin))
+      (host_bind FullAccess (Result FileError Unit) ExitCode
+        (host_fs FullAccess (Result FileError Unit) (create_hard_link FullAccess cap file link))
         (\third. match third {
-          Ok _ |-> host_pure AFull ExitCode (ExitCode.Failure 73) ;
-          Err _ |-> host_pure AFull ExitCode ExitCode.Success
+          Ok _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 73) ;
+          Err _ |-> host_pure FullAccess ExitCode ExitCode.Success
         })))
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure AFull ExitCode (ExitCode.Failure 70) ;
+      Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 70) ;
       Cons _argv0 rest |-> match rest {
-        Nil |-> host_pure AFull ExitCode (ExitCode.Failure 70) ;
+        Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 70) ;
         Cons text others |-> match others {
-          Nil |-> host_pure AFull ExitCode (ExitCode.Failure 71) ;
+          Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 71) ;
           Cons link more |-> match more {
-            Nil |-> host_pure AFull ExitCode (ExitCode.Failure 71) ;
+            Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 71) ;
             Cons file last |-> match last {
-              Nil |-> host_pure AFull ExitCode (ExitCode.Failure 71) ;
+              Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 71) ;
               Cons twin _ |-> match caps {
                 ProgramCaps.MkProgramCaps cap |-> make_all cap text link file twin
               }
@@ -2740,7 +2740,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
         fs_append_scenario(
             "abi-a2-fs-append-success",
             FS_APPEND_SOURCE.to_string(),
-            AUTH_FULL,
+            AUTH_FULL_ACCESS,
             RightSet::ALL,
             b"file.bin".to_vec(),
             vec![0xff, b'x', 0xfe],
@@ -2761,7 +2761,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
         fs_append_scenario(
             "abi-a2-fs-append-scope-escape",
             FS_APPEND_SOURCE.to_string(),
-            AUTH_FULL,
+            AUTH_FULL_ACCESS,
             RightSet::ALL,
             b"../outside.bin".to_vec(),
             b"forbidden".to_vec(),
@@ -2782,7 +2782,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
         fs_append_scenario(
             "abi-a2-fs-append-symlink-denied",
             FS_APPEND_SOURCE.to_string(),
-            AUTH_FULL,
+            AUTH_FULL_ACCESS,
             RightSet::ALL,
             b"link".to_vec(),
             b"forbidden".to_vec(),
@@ -2804,14 +2804,14 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
     }
 
     fn fs_append_missing_right_scenario() -> Scenario {
-        let source = FS_APPEND_SOURCE.replace("AFull", "APartial");
+        let source = FS_APPEND_SOURCE.replace("FullAccess", "ReadOnly");
         let rights = RightSet::READ
             .union(RightSet::ENUMERATE)
             .union(RightSet::METADATA);
         fs_append_scenario(
             "abi-a2-fs-append-missing-right",
             source,
-            AUTH_PARTIAL,
+            AUTH_READ_ONLY,
             rights,
             b"file.bin".to_vec(),
             b"forbidden".to_vec(),
@@ -2844,7 +2844,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
             },
             ambient: AmbientScript::default(),
             program_caps: ProgramCapsShape {
-                fs_authority: AUTH_PARTIAL,
+                fs_authority: AUTH_READ_ONLY,
                 relative_root: b"data".to_vec(),
                 rights,
                 symlink: SymlinkPolicy::NoFollow,
@@ -2979,8 +2979,8 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
             ],
             vec![b"file.bin".to_vec()],
         );
-        scenario.entry.source = scenario.entry.source.replace("APartial", "ANone");
-        scenario.program_caps.fs_authority = AUTH_NONE;
+        scenario.entry.source = scenario.entry.source.replace("ReadOnly", "NoAccess");
+        scenario.program_caps.fs_authority = AUTH_NO_ACCESS;
         scenario
     }
 
@@ -2992,10 +2992,10 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
         destination: Vec<u8>,
         initial_filesystem: Vec<SeedNode>,
     ) -> Scenario {
-        let program_source = if authority == AUTH_FULL {
+        let program_source = if authority == AUTH_FULL_ACCESS {
             FS_RENAME_SOURCE.to_string()
         } else {
-            FS_RENAME_SOURCE.replace("AFull", "ANone")
+            FS_RENAME_SOURCE.replace("FullAccess", "NoAccess")
         };
         Scenario {
             boundary_resource_profile: ken_runtime::boundary_resource_profile::starter_smoke_profile(),
@@ -3027,7 +3027,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
     fn fs_rename_success_scenario() -> Scenario {
         fs_rename_scenario(
             "abi-a2-fs-rename-success",
-            AUTH_FULL,
+            AUTH_FULL_ACCESS,
             RightSet::ALL,
             b"a.bin".to_vec(),
             b"b.bin".to_vec(),
@@ -3047,7 +3047,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
     fn fs_rename_source_escape_scenario() -> Scenario {
         fs_rename_scenario(
             "abi-a2-fs-rename-source-escape",
-            AUTH_FULL,
+            AUTH_FULL_ACCESS,
             RightSet::ALL,
             b"../outside.bin".to_vec(),
             b"b.bin".to_vec(),
@@ -3067,7 +3067,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
     fn fs_rename_destination_escape_scenario() -> Scenario {
         fs_rename_scenario(
             "abi-a2-fs-rename-destination-escape",
-            AUTH_FULL,
+            AUTH_FULL_ACCESS,
             RightSet::ALL,
             b"a.bin".to_vec(),
             b"../outside.bin".to_vec(),
@@ -3117,7 +3117,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
     fn fs_rename_source_symlink_scenario() -> Scenario {
         fs_rename_scenario(
             "abi-a2-fs-rename-source-symlink-denied",
-            AUTH_FULL,
+            AUTH_FULL_ACCESS,
             RightSet::ALL,
             b"link/x".to_vec(),
             b"b.bin".to_vec(),
@@ -3128,7 +3128,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
     fn fs_rename_destination_symlink_scenario() -> Scenario {
         fs_rename_scenario(
             "abi-a2-fs-rename-destination-symlink-denied",
-            AUTH_FULL,
+            AUTH_FULL_ACCESS,
             RightSet::ALL,
             b"a.bin".to_vec(),
             b"link/x".to_vec(),
@@ -3139,7 +3139,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
     fn fs_rename_missing_right_scenario() -> Scenario {
         fs_rename_scenario(
             "abi-a2-fs-rename-missing-right",
-            AUTH_NONE,
+            AUTH_NO_ACCESS,
             RightSet::NONE,
             b"a.bin".to_vec(),
             b"b.bin".to_vec(),
@@ -3210,7 +3210,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
         abi_a3_scenario(
             identity,
             source,
-            AUTH_FULL,
+            AUTH_FULL_ACCESS,
             RightSet::ALL,
             path.to_vec(),
             nodes,
@@ -3229,7 +3229,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
         abi_a3_scenario(
             identity,
             FS_REMOVE_FILE_SOURCE.to_string(),
-            AUTH_FULL,
+            AUTH_FULL_ACCESS,
             RightSet::ALL,
             path.to_vec(),
             nodes,
@@ -3253,7 +3253,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
         abi_a3_scenario(
             identity,
             source,
-            AUTH_FULL,
+            AUTH_FULL_ACCESS,
             RightSet::ALL,
             path.to_vec(),
             nodes,
@@ -3311,7 +3311,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
                 (
                     "escape",
                     b"../outside".to_vec(),
-                    AUTH_FULL,
+                    AUTH_FULL_ACCESS,
                     RightSet::ALL,
                     source,
                     CapabilityDeniedV1::ScopeEscape,
@@ -3343,7 +3343,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
                 (
                     "symlink",
                     b"link/x".to_vec(),
-                    AUTH_FULL,
+                    AUTH_FULL_ACCESS,
                     RightSet::ALL,
                     source,
                     CapabilityDeniedV1::SymlinkDenied,
@@ -3361,9 +3361,9 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
                 (
                     "missing-right",
                     b"target".to_vec(),
-                    AUTH_NONE,
+                    AUTH_NO_ACCESS,
                     RightSet::NONE,
-                    source.replace("AFull", "ANone"),
+                    source.replace("FullAccess", "NoAccess"),
                     CapabilityDeniedV1::RightNotHeld {
                         operation: required,
                         held_rights: RightSet::NONE.bits(),
@@ -3436,8 +3436,8 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
         .to_string();
         scenario.entry.package_name = scenario.entry.identity.clone();
         scenario.entry.source = scenario.entry.source.replacen(
-            "program capabilities FS AFull",
-            r#"program capabilities FS AFull "./data""#,
+            "program capabilities FS FullAccess",
+            r#"program capabilities FS FullAccess "./data""#,
             1,
         );
         scenario.process_input.arguments = vec![path.clone()];
@@ -3504,8 +3504,8 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
                 identity: "px15-execution-start-cwd-root".to_string(),
                 package_name: "px15-execution-start-cwd-root".to_string(),
                 source: RAW_COLLISION_SOURCE.replacen(
-                    "program capabilities FS AFull",
-                    r#"program capabilities FS AFull "./data""#,
+                    "program capabilities FS FullAccess",
+                    r#"program capabilities FS FullAccess "./data""#,
                     1,
                 ),
             },
@@ -3739,8 +3739,8 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
         scenario.entry.identity = "px13-invalid-change-mode".to_string();
         scenario.entry.package_name = "px13-invalid-change-mode".to_string();
         scenario.entry.source = scenario.entry.source.replace(
-            "change_mode AFull cap path 416",
-            "change_mode AFull cap path 4096",
+            "change_mode FullAccess cap path 416",
+            "change_mode FullAccess cap path 4096",
         );
         scenario.expected_fs.clear();
         scenario
@@ -3981,25 +3981,25 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
     #[test]
     fn console_read_traces_the_size_asked_for_in_both_lanes() {
         const STDIN: &[u8] = &[0xff, b'a', 0];
-        const SOURCE: &str = r#"program capabilities FS AFull
+        const SOURCE: &str = r#"program capabilities FS FullAccess
 import Capability.Console.Text (read)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
-proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [Console] =
-  host_bind AFull (Result IOError ReadResult) ExitCode
-    (host_console AFull (Result IOError ReadResult)
+proc main (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [Console] =
+  host_bind FullAccess (Result IOError ReadResult) ExitCode
+    (host_console FullAccess (Result IOError ReadResult)
       (read ConsoleStream.Stdin (sub_int (0 : Int) (1 : Int))))
     (\negative. match negative {
-      Ok _ |-> host_pure AFull ExitCode (ExitCode.Failure 41) ;
+      Ok _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 41) ;
       Err IOError.InvalidInput |->
-        host_bind AFull (Result IOError ReadResult) ExitCode
-          (host_console AFull (Result IOError ReadResult)
+        host_bind FullAccess (Result IOError ReadResult) ExitCode
+          (host_console FullAccess (Result IOError ReadResult)
             (read ConsoleStream.Stdin (65537 : Int)))
-          (\_above. host_bind AFull (Result IOError ReadResult) ExitCode
-            (host_console AFull (Result IOError ReadResult)
+          (\_above. host_bind FullAccess (Result IOError ReadResult) ExitCode
+            (host_console FullAccess (Result IOError ReadResult)
               (read ConsoleStream.Stdin (18446744073709551616 : Int)))
-            (\_wide. host_pure AFull ExitCode ExitCode.Success)) ;
-      Err _ |-> host_pure AFull ExitCode (ExitCode.Failure 42)
+            (\_wide. host_pure FullAccess ExitCode ExitCode.Success)) ;
+      Err _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 42)
     })
 "#;
         let mut scenario = console_read_scenario();
@@ -4549,7 +4549,7 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
             (
                 fs_rename_scenario(
                     "symlink-entry-rename-source",
-                    AUTH_FULL,
+                    AUTH_FULL_ACCESS,
                     RightSet::ALL,
                     b"link".to_vec(),
                     b"moved".to_vec(),
@@ -4562,7 +4562,7 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
             (
                 fs_rename_scenario(
                     "symlink-entry-rename-destination",
-                    AUTH_FULL,
+                    AUTH_FULL_ACCESS,
                     RightSet::ALL,
                     b"a.bin".to_vec(),
                     b"link".to_vec(),
@@ -4745,7 +4745,7 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
         }
     }
 
-    const ABI_S4_BOTH_METADATA_SOURCE: &str = r#"program capabilities FS AFull
+    const ABI_S4_BOTH_METADATA_SOURCE: &str = r#"program capabilities FS FullAccess
 import Capability.Filesystem.Authority (file_metadata)
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
 import Capability.System.Resource (ResourceBodyErr, ResourceBodyOk, ResourceBodyResult, ResourceBracketBodyAndReleaseError, ResourceBracketBodyError, ResourceBracketOk, ResourceBracketReleaseError, ResourceBracketResult, resourceMetadata, withResource)
@@ -4769,46 +4769,46 @@ fn file_witness (meta : FileMetadata) (by_path : Bool) : Bool =
   }
 
 fn handle_result (outcome : Result ResourceError FileMetadata)
-  : HostIO AFull (ResourceBodyResult ResourceError Bool) =
+  : HostIO FullAccess (ResourceBodyResult ResourceError Bool) =
   match outcome {
-    Err error |-> host_pure AFull (ResourceBodyResult ResourceError Bool)
+    Err error |-> host_pure FullAccess (ResourceBodyResult ResourceError Bool)
       (ResourceBodyErr ResourceError Bool error);
-    Ok metadata |-> host_pure AFull (ResourceBodyResult ResourceError Bool)
+    Ok metadata |-> host_pure FullAccess (ResourceBodyResult ResourceError Bool)
       (ResourceBodyOk ResourceError Bool (file_witness metadata False))
   }
 
 proc handle_body (resource : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult ResourceError Bool) visits [FS] =
-  host_bind AFull (Result ResourceError FileMetadata) (ResourceBodyResult ResourceError Bool)
-    (resourceMetadata AFull resource) (\outcome. handle_result outcome)
+  : HostIO FullAccess (ResourceBodyResult ResourceError Bool) visits [FS] =
+  host_bind FullAccess (Result ResourceError FileMetadata) (ResourceBodyResult ResourceError Bool)
+    (resourceMetadata FullAccess resource) (\outcome. handle_result outcome)
 
 fn finish (outcome : Result FileError (ResourceBracketResult ResourceError Bool))
-  : HostIO AFull ExitCode =
+  : HostIO FullAccess ExitCode =
   match outcome {
-    Err error |-> host_pure AFull ExitCode (ExitCode.Failure 31);
+    Err error |-> host_pure FullAccess ExitCode (ExitCode.Failure 31);
     Ok bracket |-> match bracket {
       ResourceBracketOk ok |-> match ok {
-        True |-> host_pure AFull ExitCode ExitCode.Success;
-        False |-> host_pure AFull ExitCode (ExitCode.Failure 32)
+        True |-> host_pure FullAccess ExitCode ExitCode.Success;
+        False |-> host_pure FullAccess ExitCode (ExitCode.Failure 32)
       };
-      ResourceBracketBodyError error |-> host_pure AFull ExitCode (ExitCode.Failure 33);
-      ResourceBracketReleaseError error |-> host_pure AFull ExitCode (ExitCode.Failure 34);
-      ResourceBracketBodyAndReleaseError body release |-> host_pure AFull ExitCode (ExitCode.Failure 35)
+      ResourceBracketBodyError error |-> host_pure FullAccess ExitCode (ExitCode.Failure 33);
+      ResourceBracketReleaseError error |-> host_pure FullAccess ExitCode (ExitCode.Failure 34);
+      ResourceBracketBodyAndReleaseError body release |-> host_pure FullAccess ExitCode (ExitCode.Failure 35)
     }
   }
 
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
-      host_bind AFull (Result FileError FileMetadata) ExitCode
-        (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap (bytes_encode "version")))
+      host_bind FullAccess (Result FileError FileMetadata) ExitCode
+        (host_fs FullAccess (Result FileError FileMetadata) (file_metadata FullAccess cap (bytes_encode "version")))
         (\outcome. match outcome {
-          Err error |-> host_pure AFull ExitCode (ExitCode.Failure 36);
+          Err error |-> host_pure FullAccess ExitCode (ExitCode.Failure 36);
           Ok metadata |-> match file_witness metadata True {
-            False |-> host_pure AFull ExitCode (ExitCode.Failure 37);
-            True |-> host_bind AFull (Result FileError (ResourceBracketResult ResourceError Bool)) ExitCode
-              (withResource AFull ResourceError Bool cap (bytes_encode "version")
+            False |-> host_pure FullAccess ExitCode (ExitCode.Failure 37);
+            True |-> host_bind FullAccess (Result FileError (ResourceBracketResult ResourceError Bool)) ExitCode
+              (withResource FullAccess ResourceError Bool cap (bytes_encode "version")
                 ResourceOpenMode.ResourceMetadata handle_body)
               (\outcome. finish outcome)
           }
@@ -4833,7 +4833,7 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
             .replace("__handle_check", handle_check);
         scenario.initial_filesystem.clear();
         scenario.process_input.arguments.clear();
-        scenario.program_caps.fs_authority = ken_elaborator::capabilities::AUTH_FULL;
+        scenario.program_caps.fs_authority = ken_elaborator::capabilities::AUTH_FULL_ACCESS;
         scenario.program_caps.relative_root.clear();
         scenario.program_caps.rights = RightSet::METADATA;
         scenario.expected_fs = vec![ExpectedFsEffect::Metadata {
@@ -5599,7 +5599,7 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
     #[test]
     fn times_match_across_real_twin_roots_and_are_told_apart() {
         use ken_host::FileTimeV1::{At, Now};
-        const FIRST: &str = "set_times AFull cap (bytes_encode \"file.bin\") \
+        const FIRST: &str = "set_times FullAccess cap (bytes_encode \"file.bin\") \
              (FileTime.At (Instant.MkInstant (7 : Int))) FileTime.Now";
         let seventh = At {
             seconds: 0,
@@ -5671,7 +5671,7 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
     fn owners_match_across_real_twin_roots_and_are_told_apart() {
         use ken_host::OwnerNumberV1::{Number, OutOfRange, Unchanged};
         let id = |number| Number(ken_host::OwnerIdV1::new(number).unwrap());
-        const FIRST: &str = "change_owner AFull cap (bytes_encode \"file.bin\") \
+        const FIRST: &str = "change_owner FullAccess cap (bytes_encode \"file.bin\") \
              (Some Int (7 : Int)) (Some Int (8 : Int))";
         let expected = ExpectedFsEffect::ChangeOwner {
             path: b"file.bin".to_vec(),
@@ -5934,16 +5934,16 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
         let data = root.join("data");
         std::fs::create_dir_all(&data).unwrap();
         std::fs::write(data.join("x"), b"same").unwrap();
-        let base = "program capabilities FS AFull";
+        let base = "program capabilities FS FullAccess";
         let cwd_source = RAW_COLLISION_SOURCE.replacen(
             base,
-            r#"program capabilities FS AFull "./data", RootExecution Allow"#,
+            r#"program capabilities FS FullAccess "./data", RootExecution Allow"#,
             1,
         );
         let absolute_source = RAW_COLLISION_SOURCE.replacen(
             base,
             &format!(
-                r#"program capabilities FS AFull "{}", RootExecution Allow"#,
+                r#"program capabilities FS FullAccess "{}", RootExecution Allow"#,
                 data.display()
             ),
             1,
@@ -5988,7 +5988,7 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
         let mut source_table = CapabilityTableV1::default();
         let wrong_token = source_table.insert(CapabilityGrantV1::mint_root(
             program_caps_fs_trace_identity_v1(),
-            ken_elaborator::capabilities::Cap::mint(AUTH_FULL, "FS"),
+            ken_elaborator::capabilities::Cap::mint(AUTH_FULL_ACCESS, "FS"),
             &mut source_revocation,
         ));
         let target_revocation = ken_host::RevocationDomain::default();
@@ -6147,12 +6147,12 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
 
     #[test]
     fn capture_host_is_explicitly_insufficient_negative_control() {
-        let source = r#"program capabilities FS APartial
+        let source = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_program)
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_program APartial (print_line "capture-only")
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_program ReadOnly (print_line "capture-only")
 "#;
         let mut host = ken_interp::CaptureHost::new(Vec::new());
         let outcome = ken_cli::run_program(

@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_bind, host_pure)
 
@@ -14,9 +14,9 @@ import Capability.System.Resource
 
 fn finish
       (outcome : Result FileError (ResourceBracketResult Unit ExitCode))
-    : HostIO AFull ExitCode =
+    : HostIO FullAccess ExitCode =
   host_pure
-    AFull
+    FullAccess
     ExitCode
     (match outcome {
       Err _ ↦ ExitCode.Failure 80;
@@ -30,19 +30,19 @@ fn finish
     })
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match input {
     MkProcessInput args _ _ ↦
       match caps {
         ProgramCaps.MkProgramCaps fs ↦
           host_bind
-            AFull
+            FullAccess
             (Result FileError (ResourceBracketResult Unit ExitCode))
             ExitCode
             (withResource
-              AFull
+              FullAccess
               Unit
               ExitCode
               fs
@@ -50,7 +50,7 @@ proc main
               ResourceOpenMode.ResourceRead
               (λ_file.
                 host_pure
-                  AFull
+                  FullAccess
                   (ResourceBodyResult Unit ExitCode)
                   (ResourceBodyOk
                     Unit

@@ -22,8 +22,8 @@ const RESOURCE_PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709
 /// it by name. `entry` changes the mode of the entry itself to 711. `close_all` changes
 /// the mode to 0, `set_a_time` sets both times to now, and `which_mode_` tells 711 and 0
 /// from any other mode. Each name has its own length. `POLICY` stands for what is done
-/// with links, and `AFull` for the authority.
-const PROGRAM: &str = r#"program capabilities FS AFull POLICY
+/// with links, and `FullAccess` for the authority.
+const PROGRAM: &str = r#"program capabilities FS FullAccess POLICY
 import Capability.Console.Text (write)
 import Capability.Filesystem.Authority
   (append_file, change_entry_mode, change_mode, file_metadata, read_bytes, set_times,
@@ -52,8 +52,8 @@ fn cause_text (cause : IOError) : String =
 fn failure_text (failure : FileError) : String =
   match failure { MkFileError _ _ cause |-> cause_text cause }
 
-const finished : HostIO AFull (ResourceBodyResult Unit Unit) =
-  host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
+const finished : HostIO FullAccess (ResourceBodyResult Unit Unit) =
+  host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
 
 fn bracket_text (outcome : Result FileError (ResourceBracketResult Unit Unit)) : String =
   match outcome { Err failure |-> failure_text failure; Ok _ |-> "done\n" }
@@ -61,52 +61,52 @@ fn bracket_text (outcome : Result FileError (ResourceBracketResult Unit Unit)) :
 fn unit_text (outcome : Result FileError Unit) : String =
   match outcome { Err failure |-> failure_text failure; Ok _ |-> "done\n" }
 
-proc enter (cap : Cap AFull) (path : Bytes) : HostIO AFull String visits [FS] =
-  host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) String
-    (withDirectory AFull Unit Unit cap path (\_. finished))
-    (\outcome. host_pure AFull String (bracket_text outcome))
+proc enter (cap : Cap FullAccess) (path : Bytes) : HostIO FullAccess String visits [FS] =
+  host_bind FullAccess (Result FileError (ResourceBracketResult Unit Unit)) String
+    (withDirectory FullAccess Unit Unit cap path (\_. finished))
+    (\outcome. host_pure FullAccess String (bracket_text outcome))
 
-proc inspect (cap : Cap AFull) (path : Bytes) : HostIO AFull String visits [FS] =
-  host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) String
-    (withResource AFull Unit Unit cap path ResourceOpenMode.ResourceMetadata (\_. finished))
-    (\outcome. host_pure AFull String (bracket_text outcome))
+proc inspect (cap : Cap FullAccess) (path : Bytes) : HostIO FullAccess String visits [FS] =
+  host_bind FullAccess (Result FileError (ResourceBracketResult Unit Unit)) String
+    (withResource FullAccess Unit Unit cap path ResourceOpenMode.ResourceMetadata (\_. finished))
+    (\outcome. host_pure FullAccess String (bracket_text outcome))
 
-proc set (cap : Cap AFull) (path : Bytes) : HostIO AFull String visits [FS] =
-  host_bind AFull (Result FileError Unit) String
-    (host_fs AFull (Result FileError Unit) (change_mode AFull cap path (457 : Int)))
-    (\outcome. host_pure AFull String (unit_text outcome))
+proc set (cap : Cap FullAccess) (path : Bytes) : HostIO FullAccess String visits [FS] =
+  host_bind FullAccess (Result FileError Unit) String
+    (host_fs FullAccess (Result FileError Unit) (change_mode FullAccess cap path (457 : Int)))
+    (\outcome. host_pure FullAccess String (unit_text outcome))
 
-proc close (cap : Cap AFull) (path : Bytes) : HostIO AFull String visits [FS] =
-  host_bind AFull (Result FileError Unit) String
-    (host_fs AFull (Result FileError Unit) (change_mode AFull cap path (0 : Int)))
-    (\outcome. host_pure AFull String (unit_text outcome))
+proc close (cap : Cap FullAccess) (path : Bytes) : HostIO FullAccess String visits [FS] =
+  host_bind FullAccess (Result FileError Unit) String
+    (host_fs FullAccess (Result FileError Unit) (change_mode FullAccess cap path (0 : Int)))
+    (\outcome. host_pure FullAccess String (unit_text outcome))
 
-proc stamp (cap : Cap AFull) (path : Bytes) : HostIO AFull String visits [FS] =
-  host_bind AFull (Result FileError Unit) String
-    (host_fs AFull (Result FileError Unit)
-      (set_times AFull cap path FileTime.Now FileTime.Now))
-    (\outcome. host_pure AFull String (unit_text outcome))
+proc stamp (cap : Cap FullAccess) (path : Bytes) : HostIO FullAccess String visits [FS] =
+  host_bind FullAccess (Result FileError Unit) String
+    (host_fs FullAccess (Result FileError Unit)
+      (set_times FullAccess cap path FileTime.Now FileTime.Now))
+    (\outcome. host_pure FullAccess String (unit_text outcome))
 
-proc set_entry (cap : Cap AFull) (path : Bytes) : HostIO AFull String visits [FS] =
-  host_bind AFull (Result FileError Unit) String
-    (host_fs AFull (Result FileError Unit) (change_entry_mode AFull cap path (457 : Int)))
-    (\outcome. host_pure AFull String (unit_text outcome))
+proc set_entry (cap : Cap FullAccess) (path : Bytes) : HostIO FullAccess String visits [FS] =
+  host_bind FullAccess (Result FileError Unit) String
+    (host_fs FullAccess (Result FileError Unit) (change_entry_mode FullAccess cap path (457 : Int)))
+    (\outcome. host_pure FullAccess String (unit_text outcome))
 
-proc append (cap : Cap AFull) (path : Bytes) : HostIO AFull String visits [FS] =
-  host_bind AFull (Result FileError Unit) String
-    (host_fs AFull (Result FileError Unit) (append_file AFull cap path (bytes_encode "x")))
-    (\outcome. host_pure AFull String (unit_text outcome))
+proc append (cap : Cap FullAccess) (path : Bytes) : HostIO FullAccess String visits [FS] =
+  host_bind FullAccess (Result FileError Unit) String
+    (host_fs FullAccess (Result FileError Unit) (append_file FullAccess cap path (bytes_encode "x")))
+    (\outcome. host_pure FullAccess String (unit_text outcome))
 
-proc read (cap : Cap AFull) (path : Bytes) : HostIO AFull String visits [FS] =
-  host_bind AFull (Result FileError Bytes) String
-    (host_fs AFull (Result FileError Bytes) (read_bytes AFull cap path))
-    (\outcome. host_pure AFull String
+proc read (cap : Cap FullAccess) (path : Bytes) : HostIO FullAccess String visits [FS] =
+  host_bind FullAccess (Result FileError Bytes) String
+    (host_fs FullAccess (Result FileError Bytes) (read_bytes FullAccess cap path))
+    (\outcome. host_pure FullAccess String
       (match outcome { Err failure |-> failure_text failure; Ok _ |-> "done\n" }))
 
-proc describe (cap : Cap AFull) (path : Bytes) : HostIO AFull String visits [FS] =
-  host_bind AFull (Result FileError FileMetadata) String
-    (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap path))
-    (\outcome. host_pure AFull String
+proc describe (cap : Cap FullAccess) (path : Bytes) : HostIO FullAccess String visits [FS] =
+  host_bind FullAccess (Result FileError FileMetadata) String
+    (host_fs FullAccess (Result FileError FileMetadata) (file_metadata FullAccess cap path))
+    (\outcome. host_pure FullAccess String
       (match outcome { Err failure |-> failure_text failure; Ok _ |-> "done\n" }))
 
 fn mode_of (metadata : FileMetadata) : Option Int =
@@ -123,17 +123,17 @@ fn mode_text (mode : Option Int) : String =
     }
   }
 
-proc which (cap : Cap AFull) (path : Bytes) : HostIO AFull String visits [FS] =
-  host_bind AFull (Result FileError FileMetadata) String
-    (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap path))
-    (\outcome. host_pure AFull String
+proc which (cap : Cap FullAccess) (path : Bytes) : HostIO FullAccess String visits [FS] =
+  host_bind FullAccess (Result FileError FileMetadata) String
+    (host_fs FullAccess (Result FileError FileMetadata) (file_metadata FullAccess cap path))
+    (\outcome. host_pure FullAccess String
       (match outcome {
         Err failure |-> failure_text failure;
         Ok metadata |-> mode_text (mode_of metadata)
       }))
 
-proc act (cap : Cap AFull) (operation : Int) (path : Bytes)
-  : HostIO AFull String visits [FS] =
+proc act (cap : Cap FullAccess) (operation : Int) (path : Bytes)
+  : HostIO FullAccess String visits [FS] =
   match eq_int operation (2 : Int) {
     True |-> enter cap path;
     False |-> match eq_int operation (3 : Int) {
@@ -163,23 +163,23 @@ proc act (cap : Cap AFull) (operation : Int) (path : Bytes)
     }
   }
 
-proc rows (cap : Cap AFull) (arguments : List Bytes)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc rows (cap : Cap FullAccess) (arguments : List Bytes)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match arguments {
-    Nil |-> host_pure AFull ExitCode ExitCode.Success;
+    Nil |-> host_pure FullAccess ExitCode ExitCode.Success;
     Cons operation rest |-> match rest {
-      Nil |-> host_pure AFull ExitCode ExitCode.Success;
+      Nil |-> host_pure FullAccess ExitCode ExitCode.Success;
       Cons path more |->
-        host_bind AFull String ExitCode (act cap (bytes_length operation) path)
-          (\text. host_bind AFull (Result IOError Unit) ExitCode
-            (host_console AFull (Result IOError Unit)
+        host_bind FullAccess String ExitCode (act cap (bytes_length operation) path)
+          (\text. host_bind FullAccess (Result IOError Unit) ExitCode
+            (host_console FullAccess (Result IOError Unit)
               (write ConsoleStream.Stdout (bytes_encode text)))
             (\_. rows cap more))
     }
   }
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
       match input { MkProcessInput argv _ _ |-> rows cap argv }
@@ -198,7 +198,7 @@ fn build(authority: &str, policy: &str) -> Program {
     let build = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let source = build.path().join("paths.ken");
     let program = PROGRAM
-        .replace("AFull", authority)
+        .replace("FullAccess", authority)
         .replace("POLICY", policy);
     std::fs::write(&source, program).unwrap();
     let profile = build.path().join("profile.json");
@@ -221,7 +221,7 @@ fn build(authority: &str, policy: &str) -> Program {
 fn lanes(follows: bool) -> [(&'static str, Command); 2] {
     static BUILT: [OnceLock<Program>; 2] = [OnceLock::new(), OnceLock::new()];
     let policy = if follows { "FollowWithinScope" } else { "" };
-    commands(BUILT[usize::from(follows)].get_or_init(|| build("AFull", policy)))
+    commands(BUILT[usize::from(follows)].get_or_init(|| build("FullAccess", policy)))
 }
 
 fn commands(program: &Program) -> [(&'static str, Command); 2] {
@@ -603,7 +603,7 @@ fn the_root_changes_its_mode() {
         ];
         runs.push((lane, command, rows, 0o755));
     }
-    let partial = build("APartial", "FollowWithinScope");
+    let partial = build("ReadOnly", "FollowWithinScope");
     for (lane, command) in commands(&partial) {
         let refused = ["set .", "set ./.", "set self", "entry .", "close_all ."];
         let mut rows = refused.map(|row| (row, "CapabilityDenied")).to_vec();

@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 import Capability.Console.Text (write)
 
@@ -10,23 +10,23 @@ import Data.Numeric.Nat.Arithmetic (add)
 
 -- Writes a block of 64 KiB 2^n times, where n is the number of arguments.
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [Console] =
   write_blocks (doubled sixteen b"y") (turns (process_arguments input))
 
-proc write_blocks (block : Bytes) (left : Nat) : HostIO AFull ExitCode visits [Console] =
+proc write_blocks (block : Bytes) (left : Nat) : HostIO FullAccess ExitCode visits [Console] =
   match left {
-    Zero ↦ host_pure AFull ExitCode ExitCode.Success;
+    Zero ↦ host_pure FullAccess ExitCode ExitCode.Success;
     Suc fewer ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError Unit)
         ExitCode
-        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout block))
+        (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout block))
         (λwritten.
           match written {
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 1);
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 1);
             Ok _ ↦ write_blocks block fewer
           })
   }

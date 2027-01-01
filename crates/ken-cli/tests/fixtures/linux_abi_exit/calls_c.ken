@@ -1,11 +1,11 @@
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_pure)
 
 foreign strlen : Bytes → Int = "strlen" "libc.so.6" pure
 
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
-  host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (strlen (bytes_encode "abc"))))
+  host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (strlen (bytes_encode "abc"))))

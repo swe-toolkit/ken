@@ -12,32 +12,32 @@
 /// Verbatim from `px7m_hostresult_computational_match.rs`, so this suite drives
 /// a program already known to elaborate and reach linked native lowering. A
 /// census whose fixture is novel measures the fixture first.
-const CENSUS_PROGRAM: &str = r#"program capabilities FS APartial
+const CENSUS_PROGRAM: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (flush, print_line, write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
-proc two_step (label : String) : HostIO APartial Unit visits [Console] =
-  host_bind APartial Unit Unit
-    (host_console APartial Unit (print_line label))
-    (\_. host_bind APartial (Result IOError Unit) Unit
-      (host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout))
-      (\_. host_pure APartial Unit MkUnit))
+proc two_step (label : String) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly Unit Unit
+    (host_console ReadOnly Unit (print_line label))
+    (\_. host_bind ReadOnly (Result IOError Unit) Unit
+      (host_console ReadOnly (Result IOError Unit) (flush ConsoleStream.Stdout))
+      (\_. host_pure ReadOnly Unit MkUnit))
 
 proc after_write (written : Result IOError Unit)
-  : HostIO APartial Unit visits [Console] =
+  : HostIO ReadOnly Unit visits [Console] =
   match written {
     Err _ |-> two_step "unexpected-error" ;
     Ok unit |-> match unit { MkUnit |-> two_step "ok-payload" }
   }
 
-proc inner : HostIO APartial Unit visits [Console] =
-  host_bind APartial (Result IOError Unit) Unit
-    (host_console APartial (Result IOError Unit)
+proc inner : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Unit
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "probe:")))
     after_write
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial Unit ExitCode inner (\_. host_pure APartial ExitCode ExitCode.Success)
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly Unit ExitCode inner (\_. host_pure ReadOnly ExitCode ExitCode.Success)
 "#;
 
 fn output_dir(case: &str) -> std::path::PathBuf {

@@ -42,17 +42,17 @@ lists the working directory.
 
 ## The program
 
-The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+The program declares `program capabilities FS ReadOnly "/" FollowWithinScope`:
 it can look at every name that its user can look at, and it follows every
 symbolic link. Opening a directory for reading needs `Enumerate`, which
-`APartial` holds. `RootExecution Allow` lets root run it. The names of users and
+`ReadOnly` holds. `RootExecution Allow` lets root run it. The names of users and
 groups come from the system, and the clock tells which files are recent.
 
 `main` asks whether standard output is a terminal, reads the options, then what
 the environment says, and ends the run at the first thing that it cannot accept.
 
 ```ken
-program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
+program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
 import Algorithm.Sorting.Comparators (Total, Transitive, by_key, then_by, turned)
 
@@ -227,25 +227,25 @@ import Data.Time.TimeFormat
     read_format)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [FS, System, Clock, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput argv environment directory ↦
           host_bind
-            APartial
+            ReadOnly
             Bool
             ExitCode
-            (host_console APartial Bool (is_terminal ConsoleStream.Stdout))
+            (host_console ReadOnly Bool (is_terminal ConsoleStream.Stdout))
             (λterminal.
               match asked_for terminal environment argv {
                 Err refused ↦
                   match refused {
                     MkRefused warnings ending ↦
                       host_bind
-                        APartial
+                        ReadOnly
                         Run
                         ExitCode
                         (warn warnings fresh_run)
@@ -253,13 +253,13 @@ proc main
                   };
                 Ok how ↦
                   host_bind
-                    APartial
+                    ReadOnly
                     Run
                     ExitCode
                     (warn (warnings_of how) (first_run (page_of how)))
                     (λrun.
                       host_bind
-                        APartial
+                        ReadOnly
                         How
                         ExitCode
                         (with_addresses directory how)
@@ -2297,11 +2297,11 @@ file.
 
 ```ken
 proc list_operands
-      (cap : Cap APartial) (how : How) (run : Run)
-    : HostIO APartial ExitCode
+      (cap : Cap ReadOnly) (how : How) (run : Run)
+    : HostIO ReadOnly ExitCode
     visits [FS, System, Clock, Console] =
   host_bind
-    APartial
+    ReadOnly
     Looked
     ExitCode
     (look_at_operands cap how (operands_of how) (Nil Entry) run)
@@ -2319,14 +2319,14 @@ proc list_operands
 data Looked = MkLooked (List Entry) Run
 
 proc look_at_operands
-      (cap : Cap APartial) (how : How) (operands : List Bytes) (newest : List Entry) (run : Run)
-    : HostIO APartial Looked
+      (cap : Cap ReadOnly) (how : How) (operands : List Bytes) (newest : List Entry) (run : Run)
+    : HostIO ReadOnly Looked
     visits [FS, Console] =
   match operands {
-    Nil ↦ host_pure APartial Looked (MkLooked newest run);
+    Nil ↦ host_pure ReadOnly Looked (MkLooked newest run);
     Cons operand rest ↦
       host_bind
-        APartial
+        ReadOnly
         (Result IOError Entry)
         Looked
         (look_at_operand cap how operand)
@@ -2334,14 +2334,14 @@ proc look_at_operands
           match looked {
             Ok entry ↦
               host_bind
-                APartial
+                ReadOnly
                 Entry
                 Looked
                 (with_address cap how entry)
                 (λready. look_at_operands cap how rest (Cons Entry ready newest) run);
             Err reason ↦
               host_bind
-                APartial
+                ReadOnly
                 Run
                 Looked
                 (complain serious (cannot_access operand reason) run)
@@ -2350,59 +2350,59 @@ proc look_at_operands
   }
 
 proc look_at_operand
-      (cap : Cap APartial) (how : How) (operand : Bytes)
-    : HostIO APartial (Result IOError Entry)
+      (cap : Cap ReadOnly) (how : How) (operand : Bytes)
+    : HostIO ReadOnly (Result IOError Entry)
     visits [FS] =
   match operand {
-    b"" ↦ host_pure APartial (Result IOError Entry) (Err IOError Entry IOError.NotFound);
+    b"" ↦ host_pure ReadOnly (Result IOError Entry) (Err IOError Entry IOError.NotFound);
     _ ↦
       host_bind
-        APartial
+        ReadOnly
         (Result IOError FileMetadata)
         (Result IOError Entry)
         (look_at_given cap (links_of how) operand)
         (λseen.
           match seen {
-            Err reason ↦ host_pure APartial (Result IOError Entry) (Err IOError Entry reason);
+            Err reason ↦ host_pure ReadOnly (Result IOError Entry) (Err IOError Entry reason);
             Ok facts ↦
               host_bind
-                APartial
+                ReadOnly
                 Entry
                 (Result IOError Entry)
                 (described cap how operand operand facts)
-                (λentry. host_pure APartial (Result IOError Entry) (Ok IOError Entry entry))
+                (λentry. host_pure ReadOnly (Result IOError Entry) (Ok IOError Entry entry))
           })
   }
 
 proc look_at_given
-      (cap : Cap APartial) (links : LinkRule) (path : Bytes)
-    : HostIO APartial (Result IOError FileMetadata)
+      (cap : Cap ReadOnly) (links : LinkRule) (path : Bytes)
+    : HostIO ReadOnly (Result IOError FileMetadata)
     visits [FS] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError FileMetadata)
     (Result IOError FileMetadata)
     (look cap path)
     (λitself.
       match itself {
-        Err _ ↦ host_pure APartial (Result IOError FileMetadata) itself;
+        Err _ ↦ host_pure ReadOnly (Result IOError FileMetadata) itself;
         Ok facts ↦
           match is_link (metadata_kind facts) {
-            False ↦ host_pure APartial (Result IOError FileMetadata) itself;
+            False ↦ host_pure ReadOnly (Result IOError FileMetadata) itself;
             True ↦
               match links {
-                NoLinks ↦ host_pure APartial (Result IOError FileMetadata) itself;
+                NoLinks ↦ host_pure ReadOnly (Result IOError FileMetadata) itself;
                 GivenLinks ↦ look_through cap path;
                 AllLinks ↦ look_through cap path;
                 GivenDirectories ↦
                   host_bind
-                    APartial
+                    ReadOnly
                     (Result IOError FileMetadata)
                     (Result IOError FileMetadata)
                     (look_through cap path)
                     (λbehind.
                       host_pure
-                        APartial
+                        ReadOnly
                         (Result IOError FileMetadata)
                         (directory_or_link itself behind))
               }
@@ -2438,13 +2438,13 @@ fn leads_nowhere (reason : IOError) : Bool =
   }
 
 proc list_found
-      (cap : Cap APartial) (how : How) (entries : List Entry) (run : Run)
-    : HostIO APartial ExitCode
+      (cap : Cap ReadOnly) (how : How) (entries : List Entry) (run : Run)
+    : HostIO ReadOnly ExitCode
     visits [FS, System, Clock, Console] =
   match themselves (choice_of how) {
     True ↦
       host_bind
-        APartial
+        ReadOnly
         Run
         ExitCode
         (print_entries how True (operands_of how) entries entries run)
@@ -2455,13 +2455,13 @@ proc list_found
         directories : List Entry = filter Entry entry_is_directory entries
       in
         host_bind
-          APartial
+          ReadOnly
           Run
           ExitCode
           (print_files how entries files directories run)
           (λlater.
             host_bind
-              APartial
+              ReadOnly
               Run
               ExitCode
               (list_directories cap how deepest GivenOne directories later)
@@ -2472,19 +2472,19 @@ proc list_found
 -- listed.
 proc print_files
       (how : How) (all : List Entry) (files : List Entry) (directories : List Entry) (run : Run)
-    : HostIO APartial Run
+    : HostIO ReadOnly Run
     visits [System, Clock, Console] =
   match files {
-    Nil ↦ host_pure APartial Run run;
+    Nil ↦ host_pure ReadOnly Run run;
     Cons _ _ ↦
       host_bind
-        APartial
+        ReadOnly
         Run
         Run
         (print_entries how True (operands_of how) all files run)
         (λlater.
           match directories {
-            Nil ↦ host_pure APartial Run later;
+            Nil ↦ host_pure ReadOnly Run later;
             Cons _ _ ↦ put b"\n" later
           })
   }
@@ -2512,19 +2512,19 @@ data Identity = MkIdentity Int Int (Option Int)
 const deepest : Nat = mul sixty_four sixty_four
 
 proc list_directories
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (how : How)
       (levels : Nat)
       (below : Below)
       (directories : List Entry)
       (run : Run)
-    : HostIO APartial Run
+    : HostIO ReadOnly Run
     visits [FS, System, Clock, Console] =
   match directories {
-    Nil ↦ host_pure APartial Run run;
+    Nil ↦ host_pure ReadOnly Run run;
     Cons first rest ↦
       host_bind
-        APartial
+        ReadOnly
         Run
         Run
         (list_directory cap how levels below first run)
@@ -2532,13 +2532,13 @@ proc list_directories
   }
 
 proc list_directory
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (how : How)
       (levels : Nat)
       (below : Below)
       (directory : Entry)
       (run : Run)
-    : HostIO APartial Run
+    : HostIO ReadOnly Run
     visits [FS, System, Clock, Console] =
   let
     path : Bytes = entry_path directory;
@@ -2548,7 +2548,7 @@ proc list_directory
       Zero ↦ complain weight (cannot_open path (errno_text 36)) run;
       Suc fewer ↦
         host_bind
-          APartial
+          ReadOnly
           Reading
           Run
           (read_directory cap path)
@@ -2557,7 +2557,7 @@ proc list_directory
               NotOpened reason ↦ complain weight (cannot_open path reason) run;
               MkReading listed problem ↦
                 host_bind
-                  APartial
+                  ReadOnly
                   Way
                   Run
                   (way_down cap how below path)
@@ -2580,8 +2580,8 @@ fn weight_of (below : Below) : Weight =
 data Way = Loop | GoesOn Below
 
 proc way_down
-      (cap : Cap APartial) (how : How) (below : Below) (path : Bytes)
-    : HostIO APartial Way
+      (cap : Cap ReadOnly) (how : How) (below : Below) (path : Bytes)
+    : HostIO ReadOnly Way
     visits [FS] =
   let above : List Identity =
     match below {
@@ -2590,16 +2590,16 @@ proc way_down
     }
   in
     match bool_and (recursive (choice_of how)) (follows_all how) {
-      False ↦ host_pure APartial Way (GoesOn (BelowOthers above));
+      False ↦ host_pure ReadOnly Way (GoesOn (BelowOthers above));
       True ↦
         host_bind
-          APartial
+          ReadOnly
           (Result IOError FileMetadata)
           Way
           (look_through cap path)
           (λseen.
             host_pure
-              APartial
+              ReadOnly
               Way
               (match seen {
                 Err _ ↦ GoesOn (BelowOthers above);
@@ -2646,7 +2646,7 @@ fn same_number (a : Option Int) (b : Option Int) : Bool =
   }
 
 proc list_read
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (how : How)
       (levels : Nat)
       (onward : Below)
@@ -2655,25 +2655,25 @@ proc list_read
       (problem : Option Bytes)
       (weight : Weight)
       (run : Run)
-    : HostIO APartial Run
+    : HostIO ReadOnly Run
     visits [FS, System, Clock, Console] =
   let path : Bytes =
     entry_path directory
   in
     host_bind
-      APartial
+      ReadOnly
       Run
       Run
       (put_header how directory run)
       (λafter_header.
         host_bind
-          APartial
+          ReadOnly
           Run
           Run
           (complain_if weight path problem after_header)
           (λbefore.
             host_bind
-              APartial
+              ReadOnly
               Looked
               Run
               (look_at_entries
@@ -2698,28 +2698,28 @@ proc list_read
                 })))
 
 proc print_and_go_on
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (how : How)
       (levels : Nat)
       (onward : Below)
       (entries : List Entry)
       (run : Run)
-    : HostIO APartial Run
+    : HostIO ReadOnly Run
     visits [FS, System, Clock, Console] =
   host_bind
-    APartial
+    ReadOnly
     Run
     Run
     (put_total how entries run)
     (λafter_total.
       host_bind
-        APartial
+        ReadOnly
         Run
         Run
         (print_entries how (waits_for_all how) (names_of entries) entries entries after_total)
         (λprinted.
           match recursive (choice_of how) {
-            False ↦ host_pure APartial Run printed;
+            False ↦ host_pure ReadOnly Run printed;
             True ↦
               list_directories cap how levels onward (filter Entry goes_deeper entries) printed
           }))
@@ -2739,15 +2739,15 @@ data Reading = NotOpened Bytes | MkReading (List DirEntry) (Option Bytes)
 
 const batch_doublings : Nat = mul four four
 
-proc read_directory (cap : Cap APartial) (path : Bytes) : HostIO APartial Reading visits [FS] =
+proc read_directory (cap : Cap ReadOnly) (path : Bytes) : HostIO ReadOnly Reading visits [FS] =
   host_bind
-    APartial
+    ReadOnly
     (Result FileError (ResourceBracketResult Reading Reading))
     Reading
-    (withDirectory APartial Reading Reading cap path (λdir. read_entries dir))
+    (withDirectory ReadOnly Reading Reading cap path (λdir. read_entries dir))
     (λopened.
       host_pure
-        APartial
+        ReadOnly
         Reading
         (match opened {
           Err failure ↦ NotOpened (io_error_text (cause failure));
@@ -2763,16 +2763,16 @@ proc read_directory (cap : Cap APartial) (path : Bytes) : HostIO APartial Readin
 
 proc read_entries
       (dir : DirectoryHandle)
-    : HostIO APartial (ResourceBodyResult Reading Reading)
+    : HostIO ReadOnly (ResourceBodyResult Reading Reading)
     visits [FS] =
   host_bind
-    APartial
+    ReadOnly
     DirectoryListing
     (ResourceBodyResult Reading Reading)
-    (readDirectoryEntries APartial dir batch_doublings)
+    (readDirectoryEntries ReadOnly dir batch_doublings)
     (λlisting.
       host_pure
-        APartial
+        ReadOnly
         (ResourceBodyResult Reading Reading)
         (ResourceBodyErr
           Reading
@@ -2977,21 +2977,21 @@ fn looks_at_all (how : How) : Bool =
       })
 
 proc look_at_entries
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (how : How)
       (directory : Bytes)
       (listed : List DirEntry)
       (newest : List Entry)
       (run : Run)
-    : HostIO APartial Looked
+    : HostIO ReadOnly Looked
     visits [FS, Console] =
   match listed {
-    Nil ↦ host_pure APartial Looked (MkLooked newest run);
+    Nil ↦ host_pure ReadOnly Looked (MkLooked newest run);
     Cons first rest ↦
       match first {
         DirEntry.MkDirEntry name kind ↦
           host_bind
-            APartial
+            ReadOnly
             Sight
             Looked
             (look_at_entry cap how directory name kind)
@@ -2999,7 +2999,7 @@ proc look_at_entries
               match sight {
                 MkSight seen problem ↦
                   host_bind
-                    APartial
+                    ReadOnly
                     Entry
                     Looked
                     (with_address cap how seen)
@@ -3009,7 +3009,7 @@ proc look_at_entries
                           look_at_entries cap how directory rest (Cons Entry entry newest) run;
                         Some message ↦
                           host_bind
-                            APartial
+                            ReadOnly
                             Run
                             Looked
                             (complain minor message run)
@@ -3030,17 +3030,17 @@ proc look_at_entries
 data Sight = MkSight Entry (Option Bytes)
 
 proc look_at_entry
-      (cap : Cap APartial) (how : How) (directory : Bytes) (name : Bytes) (kind : FileKind)
-    : HostIO APartial Sight
+      (cap : Cap ReadOnly) (how : How) (directory : Bytes) (name : Bytes) (kind : FileKind)
+    : HostIO ReadOnly Sight
     visits [FS] =
   let path : Bytes =
     joined directory name
   in
     match must_look how kind {
-      False ↦ host_pure APartial Sight (MkSight (unseen how name path kind) (None Bytes));
+      False ↦ host_pure ReadOnly Sight (MkSight (unseen how name path kind) (None Bytes));
       True ↦
         host_bind
-          APartial
+          ReadOnly
           (Result IOError FileMetadata)
           Sight
           (look_at_given
@@ -3054,18 +3054,18 @@ proc look_at_entry
             match seen {
               Err reason ↦
                 host_pure
-                  APartial
+                  ReadOnly
                   Sight
                   (MkSight
                     (unseen how name path kind)
                     (Some Bytes (cannot_access (short_path directory name) reason)));
               Ok facts ↦
                 host_bind
-                  APartial
+                  ReadOnly
                   Entry
                   Sight
                   (described cap how name path facts)
-                  (λentry. host_pure APartial Sight (MkSight entry (None Bytes)))
+                  (λentry. host_pure ReadOnly Sight (MkSight entry (None Bytes)))
             })
     }
 
@@ -3093,8 +3093,8 @@ fn unseen (how : How) (name : Bytes) (path : Bytes) (kind : FileKind) : Entry =
 
 -- The text and the target of a link are looked up if the listing shows them.
 proc described
-      (cap : Cap APartial) (how : How) (name : Bytes) (path : Bytes) (facts : FileMetadata)
-    : HostIO APartial Entry
+      (cap : Cap ReadOnly) (how : How) (name : Bytes) (path : Bytes) (facts : FileMetadata)
+    : HostIO ReadOnly Entry
     visits [FS] =
   let
     kind : FileKind = metadata_kind facts;
@@ -3103,24 +3103,24 @@ proc described
     match is_link kind {
       False ↦
         host_pure
-          APartial
+          ReadOnly
           Entry
           (MkEntry name path kind known no_target (rank how name known) (None Bytes));
       True ↦
         host_bind
-          APartial
+          ReadOnly
           (Option Bytes)
           Entry
           (text_if_shown cap how path)
           (λtext.
             host_bind
-              APartial
+              ReadOnly
               Behind
               Entry
               (behind_if_needed cap how path)
               (λbehind.
                 host_pure
-                  APartial
+                  ReadOnly
                   Entry
                   (MkEntry
                     name
@@ -3133,20 +3133,20 @@ proc described
     }
 
 proc text_if_shown
-      (cap : Cap APartial) (how : How) (path : Bytes)
-    : HostIO APartial (Option Bytes)
+      (cap : Cap ReadOnly) (how : How) (path : Bytes)
+    : HostIO ReadOnly (Option Bytes)
     visits [FS] =
   match shows Long (columns_of how) {
-    False ↦ host_pure APartial (Option Bytes) (None Bytes);
+    False ↦ host_pure ReadOnly (Option Bytes) (None Bytes);
     True ↦
       host_bind
-        APartial
+        ReadOnly
         (Result FileError Bytes)
         (Option Bytes)
-        (host_fs APartial (Result FileError Bytes) (read_link APartial cap path))
+        (host_fs ReadOnly (Result FileError Bytes) (read_link ReadOnly cap path))
         (λread.
           host_pure
-            APartial
+            ReadOnly
             (Option Bytes)
             (match read {
               Err _ ↦ None Bytes;
@@ -3155,24 +3155,24 @@ proc text_if_shown
   }
 
 proc behind_if_needed
-      (cap : Cap APartial) (how : How) (path : Bytes)
-    : HostIO APartial Behind
+      (cap : Cap ReadOnly) (how : How) (path : Bytes)
+    : HostIO ReadOnly Behind
     visits [FS] =
   match bool_or
     (bool_or (groups_directories how) (has_colour how looks_behind_links))
     (bool_and
       (shows Long (columns_of how))
       (bool_or (marks_kinds how) (has_colour how colours_what_is_missing))) {
-    False ↦ host_pure APartial Behind NotFound;
+    False ↦ host_pure ReadOnly Behind NotFound;
     True ↦
       host_bind
-        APartial
+        ReadOnly
         (Result IOError FileMetadata)
         Behind
         (look_through cap path)
         (λseen.
           host_pure
-            APartial
+            ReadOnly
             Behind
             (match seen {
               Ok facts ↦ Leads facts;
@@ -3182,17 +3182,17 @@ proc behind_if_needed
 
 -- The entry itself, also if it is a link.
 proc look
-      (cap : Cap APartial) (path : Bytes)
-    : HostIO APartial (Result IOError FileMetadata)
+      (cap : Cap ReadOnly) (path : Bytes)
+    : HostIO ReadOnly (Result IOError FileMetadata)
     visits [FS] =
   host_bind
-    APartial
+    ReadOnly
     (Result FileError FileMetadata)
     (Result IOError FileMetadata)
-    (host_fs APartial (Result FileError FileMetadata) (file_metadata APartial cap path))
+    (host_fs ReadOnly (Result FileError FileMetadata) (file_metadata ReadOnly cap path))
     (λseen.
       host_pure
-        APartial
+        ReadOnly
         (Result IOError FileMetadata)
         (match seen {
           Ok facts ↦ Ok IOError FileMetadata facts;
@@ -3201,15 +3201,15 @@ proc look
 
 -- What a path leads to. This needs no permission to read it.
 proc look_through
-      (cap : Cap APartial) (path : Bytes)
-    : HostIO APartial (Result IOError FileMetadata)
+      (cap : Cap ReadOnly) (path : Bytes)
+    : HostIO ReadOnly (Result IOError FileMetadata)
     visits [FS] =
   host_bind
-    APartial
+    ReadOnly
     (Result FileError (ResourceBracketResult ResourceError FileMetadata))
     (Result IOError FileMetadata)
     (withResource
-      APartial
+      ReadOnly
       ResourceError
       FileMetadata
       cap
@@ -3218,7 +3218,7 @@ proc look_through
       (λfile. facts_of_open file))
     (λopened.
       host_pure
-        APartial
+        ReadOnly
         (Result IOError FileMetadata)
         (match opened {
           Err failure ↦ Err IOError FileMetadata (cause failure);
@@ -3227,16 +3227,16 @@ proc look_through
 
 proc facts_of_open
       (file : Resource ResourceKind.FsHandle)
-    : HostIO APartial (ResourceBodyResult ResourceError FileMetadata)
+    : HostIO ReadOnly (ResourceBodyResult ResourceError FileMetadata)
     visits [FS] =
   host_bind
-    APartial
+    ReadOnly
     (Result ResourceError FileMetadata)
     (ResourceBodyResult ResourceError FileMetadata)
-    (resourceMetadata APartial file)
+    (resourceMetadata ReadOnly file)
     (λseen.
       host_pure
-        APartial
+        ReadOnly
         (ResourceBodyResult ResourceError FileMetadata)
         (match seen {
           Ok facts ↦ ResourceBodyOk ResourceError FileMetadata facts;
@@ -3664,23 +3664,23 @@ proc print_entries
       (measured : List Entry)
       (entries : List Entry)
       (run : Run)
-    : HostIO APartial Run
+    : HostIO ReadOnly Run
     visits [System, Clock, Console] =
   match shows Long (columns_of how) {
     False ↦
       put_parts (listing how waits no_names 0 (some_quoted how names) measured entries) run;
     True ↦
       host_bind
-        APartial
+        ReadOnly
         Run
         Run
         (learn_owners (columns_of how) measured run)
         (λknowing.
           host_bind
-            APartial
+            ReadOnly
             Instant
             Run
-            (host_clock APartial Instant wall_now)
+            (host_clock ReadOnly Instant wall_now)
             (λat.
               match at {
                 Instant.MkInstant now ↦
@@ -4162,10 +4162,10 @@ fn time_cell (how : How) (now : Int) (days : List Day) (facts : Option FileMetad
 
 proc put_total
       (how : How) (entries : List Entry) (run : Run)
-    : HostIO APartial Run
+    : HostIO ReadOnly Run
     visits [Console] =
   match bool_or (shows Long (columns_of how)) (shows Blocks (columns_of how)) {
-    False ↦ host_pure APartial Run run;
+    False ↦ host_pure ReadOnly Run run;
     True ↦
       match shown_of how {
         MkShown blocks _ _ ↦
@@ -5016,15 +5016,15 @@ fn is_known (number : Int) (names : List Numbered) : Bool =
 
 proc learn_owners
       (columns : Columns) (entries : List Entry) (run : Run)
-    : HostIO APartial Run
+    : HostIO ReadOnly Run
     visits [System] =
   match shows Numeric columns {
-    True ↦ host_pure APartial Run run;
+    True ↦ host_pure ReadOnly Run run;
     False ↦
       match known_names run {
         MkKnown users groups ↦
           host_bind
-            APartial
+            ReadOnly
             (List Numbered)
             Run
             (learn_if
@@ -5034,7 +5034,7 @@ proc learn_owners
               users)
             (λall_users.
               host_bind
-                APartial
+                ReadOnly
                 (List Numbered)
                 Run
                 (learn_if
@@ -5043,7 +5043,7 @@ proc learn_owners
                   (numbers_of_all group_of_file entries)
                   groups)
                 (λall_groups.
-                  host_pure APartial Run (with_names run (MkKnown all_users all_groups))))
+                  host_pure ReadOnly Run (with_names run (MkKnown all_users all_groups))))
       }
   }
 
@@ -5061,28 +5061,28 @@ fn numbers_of_all
 
 proc learn_if
       (wanted : Bool) (kind : AccountKind) (numbers : List Int) (names : List Numbered)
-    : HostIO APartial (List Numbered)
+    : HostIO ReadOnly (List Numbered)
     visits [System] =
   match wanted {
-    False ↦ host_pure APartial (List Numbered) names;
+    False ↦ host_pure ReadOnly (List Numbered) names;
     True ↦ learn kind numbers names
   }
 
 proc learn
       (kind : AccountKind) (numbers : List Int) (names : List Numbered)
-    : HostIO APartial (List Numbered)
+    : HostIO ReadOnly (List Numbered)
     visits [System] =
   match numbers {
-    Nil ↦ host_pure APartial (List Numbered) names;
+    Nil ↦ host_pure ReadOnly (List Numbered) names;
     Cons first rest ↦
       match is_known first names {
         True ↦ learn kind rest names;
         False ↦
           host_bind
-            APartial
+            ReadOnly
             (Result IOError (Option Bytes))
             (List Numbered)
-            (name_of APartial kind first)
+            (name_of ReadOnly kind first)
             (λanswer.
               learn
                 kind
@@ -6473,18 +6473,18 @@ fn gives_addresses (how : How) : Bool =
   }
 
 -- The settings with the machine and the working directory in them, if addresses are asked for.
-proc with_addresses (directory : Bytes) (how : How) : HostIO APartial How visits [System] =
+proc with_addresses (directory : Bytes) (how : How) : HostIO ReadOnly How visits [System] =
   match gives_addresses how {
-    False ↦ host_pure APartial How how;
+    False ↦ host_pure ReadOnly How how;
     True ↦
       host_bind
-        APartial
+        ReadOnly
         (Result IOError SystemNames)
         How
-        (system_names APartial)
+        (system_names ReadOnly)
         (λanswer.
           host_pure
-            APartial
+            ReadOnly
             How
             (addressed
               (ToFiles
@@ -6518,20 +6518,20 @@ fn addressed (addressing : Addressing) (how : How) : How =
   }
 
 proc with_address
-      (cap : Cap APartial) (how : How) (entry : Entry)
-    : HostIO APartial Entry
+      (cap : Cap ReadOnly) (how : How) (entry : Entry)
+    : HostIO ReadOnly Entry
     visits [FS] =
   match addressing_of how {
-    NoAddresses ↦ host_pure APartial Entry entry;
+    NoAddresses ↦ host_pure ReadOnly Entry entry;
     ToFiles machine directory ↦
       host_bind
-        APartial
+        ReadOnly
         Answer
         Entry
-        (resolve APartial (job_in APartial cap AnyMayMiss directory) Follow (entry_path entry))
+        (resolve ReadOnly (job_in ReadOnly cap AnyMayMiss directory) Follow (entry_path entry))
         (λanswer.
           host_pure
-            APartial
+            ReadOnly
             Entry
             (match answer {
               Resolved names _ ↦
@@ -6755,11 +6755,11 @@ fn with_names (run : Run) (known : Known) : Run =
     MkRun worst lost printed _ track ↦ MkRun worst lost printed known track
   }
 
-proc put (text : Bytes) (run : Run) : HostIO APartial Run visits [Console] =
+proc put (text : Bytes) (run : Run) : HostIO ReadOnly Run visits [Console] =
   put_parts (just (Plain text)) run
 
 -- One write to standard output. The run goes on if it fails.
-proc put_parts (parts : List Part) (run : Run) : HostIO APartial Run visits [Console] =
+proc put_parts (parts : List Part) (run : Run) : HostIO ReadOnly Run visits [Console] =
   match run {
     MkRun worst lost printed known track ↦
       match track {
@@ -6784,19 +6784,19 @@ proc put_parts (parts : List Part) (run : Run) : HostIO APartial Run visits [Con
             text : Bytes = bytes_join (map Part Bytes part_text ready)
           in
             match text {
-              b"" ↦ host_pure APartial Run run;
+              b"" ↦ host_pure ReadOnly Run run;
               _ ↦
                 host_bind
-                  APartial
+                  ReadOnly
                   (Result IOError Unit)
                   Run
                   (host_console
-                    APartial
+                    ReadOnly
                     (Result IOError Unit)
                     (write ConsoleStream.Stdout text))
                   (λwritten.
                     host_pure
-                      APartial
+                      ReadOnly
                       Run
                       (MkRun worst (after_write written lost) printed known next_track))
             }
@@ -6835,7 +6835,7 @@ fn is_ink (part : Part) : Bool =
 -- The header has a blank line before it if a directory was printed already.
 proc put_header
       (how : How) (directory : Entry) (run : Run)
-    : HostIO APartial Run
+    : HostIO ReadOnly Run
     visits [Console] =
   match run {
     MkRun worst lost printed known track ↦
@@ -6866,16 +6866,16 @@ proc put_header
 
 proc complain
       (weight : Weight) (message : Bytes) (run : Run)
-    : HostIO APartial Run
+    : HostIO ReadOnly Run
     visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     Run
     (say message)
     (λ_.
       host_pure
-        APartial
+        ReadOnly
         Run
         (match run {
           MkRun worst lost printed known track ↦
@@ -6885,37 +6885,37 @@ proc complain
         }))
 
 -- `ls: `, the message and a newline, to standard error. A failure to write it changes nothing.
-proc say (message : Bytes) : HostIO APartial (Result IOError Unit) visits [Console] =
+proc say (message : Bytes) : HostIO ReadOnly (Result IOError Unit) visits [Console] =
   host_console
-    APartial
+    ReadOnly
     (Result IOError Unit)
     (write ConsoleStream.Stderr (bytes_concat b"ls: " (bytes_concat message b"\n")))
 
 proc complain_if
       (weight : Weight) (path : Bytes) (problem : Option Bytes) (run : Run)
-    : HostIO APartial Run
+    : HostIO ReadOnly Run
     visits [Console] =
   match problem {
-    None ↦ host_pure APartial Run run;
+    None ↦ host_pure ReadOnly Run run;
     Some reason ↦ complain weight (about b"reading directory " path reason) run
   }
 
 -- A warning leaves the exit code alone.
-proc warn (warnings : List Bytes) (run : Run) : HostIO APartial Run visits [Console] =
+proc warn (warnings : List Bytes) (run : Run) : HostIO ReadOnly Run visits [Console] =
   match warnings {
-    Nil ↦ host_pure APartial Run run;
+    Nil ↦ host_pure ReadOnly Run run;
     Cons first rest ↦
-      host_bind APartial (Result IOError Unit) Run (say first) (λ_. warn rest run)
+      host_bind ReadOnly (Result IOError Unit) Run (say first) (λ_. warn rest run)
   }
 
 -- What comes after the last listing, and the exit code.
-proc finish (how : How) (run : Run) : HostIO APartial ExitCode visits [Console] =
+proc finish (how : How) (run : Run) : HostIO ReadOnly ExitCode visits [Console] =
   match run {
     MkRun _ _ _ _ track ↦
       match track {
         MkTrack reset places ↦
           host_bind
-            APartial
+            ReadOnly
             Run
             ExitCode
             (put
@@ -6943,18 +6943,18 @@ fn last_sequence (how : How) : Bytes =
       }
   }
 
-proc close (run : Run) : HostIO APartial ExitCode visits [Console] =
+proc close (run : Run) : HostIO ReadOnly ExitCode visits [Console] =
   match run {
     MkRun worst lost _ _ _ ↦
       match write_error_text lost {
-        None ↦ host_pure APartial ExitCode (code_for worst);
+        None ↦ host_pure ReadOnly ExitCode (code_for worst);
         Some problem ↦
           host_bind
-            APartial
+            ReadOnly
             (Result IOError Unit)
             ExitCode
             (say problem)
-            (λ_. host_pure APartial ExitCode (ExitCode.Failure 2))
+            (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 2))
       }
   }
 
@@ -6965,20 +6965,20 @@ fn code_for (worst : Int) : ExitCode =
     _ ↦ ExitCode.Failure 2
   }
 
-proc end_early (ending : Ending) : HostIO APartial ExitCode visits [Console] =
+proc end_early (ending : Ending) : HostIO ReadOnly ExitCode visits [Console] =
   match ending {
     Refusal problem ↦ stop (ExitCode.Failure 2) problem;
     RefusalWith code problem ↦ stop code problem;
-    OwnText text ↦ host_bind APartial Run ExitCode (put text fresh_run) (λlater. close later)
+    OwnText text ↦ host_bind ReadOnly Run ExitCode (put text fresh_run) (λlater. close later)
   }
 
-proc stop (code : ExitCode) (message : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc stop (code : ExitCode) (message : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (say message)
-    (λ_. host_pure APartial ExitCode code)
+    (λ_. host_pure ReadOnly ExitCode code)
 
 fn cannot_access (path : Bytes) (reason : IOError) : Bytes =
   about b"cannot access " path (io_error_text reason)

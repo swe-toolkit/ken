@@ -41,7 +41,7 @@ const BUILD_STACK_HEADROOM_BYTES: usize = 5_952 * 1024;
 const BUILD_STACK_BYTES: usize = BUILD_STACK_MEASURED_PEAK_BYTES + BUILD_STACK_HEADROOM_BYTES;
 
 /// The helpers of every program.
-const PRELUDE: &str = r#"program capabilities FS AFull, RootExecution Allow
+const PRELUDE: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -71,22 +71,22 @@ const Counter : Type = Resource ResourceKind.EventCounter
 
 const Body : Type = ResourceBodyResult UInt8 Unit
 
-fn failed (r : Type) (code : UInt8) : HostIO AFull (ResourceBodyResult UInt8 r) =
-  host_pure AFull (ResourceBodyResult UInt8 r) (ResourceBodyErr UInt8 r code)
+fn failed (r : Type) (code : UInt8) : HostIO FullAccess (ResourceBodyResult UInt8 r) =
+  host_pure FullAccess (ResourceBodyResult UInt8 r) (ResourceBodyErr UInt8 r code)
 
-fn succeeded (r : Type) (value : r) : HostIO AFull (ResourceBodyResult UInt8 r) =
-  host_pure AFull (ResourceBodyResult UInt8 r) (ResourceBodyOk UInt8 r value)
+fn succeeded (r : Type) (value : r) : HostIO FullAccess (ResourceBodyResult UInt8 r) =
+  host_pure FullAccess (ResourceBodyResult UInt8 r) (ResourceBodyOk UInt8 r value)
 
 proc checked
       (t : Type)
       (r : Type)
-      (action : HostIO AFull (Result ResourceError t))
+      (action : HostIO FullAccess (Result ResourceError t))
       (code : UInt8)
-      (next : t → HostIO AFull (ResourceBodyResult UInt8 r))
-    : HostIO AFull (ResourceBodyResult UInt8 r)
+      (next : t → HostIO FullAccess (ResourceBodyResult UInt8 r))
+    : HostIO FullAccess (ResourceBodyResult UInt8 r)
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError t)
     (ResourceBodyResult UInt8 r)
     action
@@ -95,10 +95,10 @@ proc checked
 proc settled
       (t : Type)
       (r : Type)
-      (action : HostIO AFull (Result ResourceError (ResourceBracketResult UInt8 t)))
+      (action : HostIO FullAccess (Result ResourceError (ResourceBracketResult UInt8 t)))
       (code : UInt8)
-      (next : t → HostIO AFull (ResourceBodyResult UInt8 r))
-    : HostIO AFull (ResourceBodyResult UInt8 r)
+      (next : t → HostIO FullAccess (ResourceBodyResult UInt8 r))
+    : HostIO FullAccess (ResourceBodyResult UInt8 r)
     visits [FS, Console] =
   checked
     (ResourceBracketResult UInt8 t)
@@ -114,25 +114,25 @@ proc settled
       })
 
 proc say
-      (r : Type) (text : Bytes) (next : HostIO AFull (ResourceBodyResult UInt8 r))
-    : HostIO AFull (ResourceBodyResult UInt8 r)
+      (r : Type) (text : Bytes) (next : HostIO FullAccess (ResourceBodyResult UInt8 r))
+    : HostIO FullAccess (ResourceBodyResult UInt8 r)
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     (ResourceBodyResult UInt8 r)
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
     (λ_. next)
 
 proc register
-      (set : Set) (counter : Counter) (tag : UInt16) (next : Unit → HostIO AFull Body)
-    : HostIO AFull Body
+      (set : Set) (counter : Counter) (tag : UInt16) (next : Unit → HostIO FullAccess Body)
+    : HostIO FullAccess Body
     visits [FS, Console] =
   checked
     Unit
     Unit
     (readiness_register
-      AFull
+      FullAccess
       set
       ResourceKind.EventCounter
       counter
@@ -147,7 +147,7 @@ proc register
 const SETUP: &str = r#"
 proc members
       (set : Set) (one : Counter) (two : Counter) (buffer : BufferHandle) (texts : List Bytes)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS, Console] =
   register
     set
@@ -161,7 +161,7 @@ proc members
 const SETUP_WITH_A_STEP_ON_FAILURE: &str = r#"
 proc members
       (set : Set) (one : Counter) (two : Counter) (buffer : BufferHandle) (texts : List Bytes)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS, Console] =
   register
     set
@@ -169,11 +169,11 @@ proc members
     (1 : UInt16)
     (λ_.
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError Unit)
         Body
         (readiness_register
-          AFull
+          FullAccess
           set
           ResourceKind.EventCounter
           two
@@ -189,12 +189,12 @@ proc members
 
 /// Open the resources, and exit 7 when all was served.
 const MAIN: &str = r#"
-proc run (texts : List Bytes) : HostIO AFull Body visits [FS, Console] =
+proc run (texts : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   settled
     Unit
     Unit
     (with_event_counter
-      AFull
+      FullAccess
       UInt8
       Unit
       (λone.
@@ -202,7 +202,7 @@ proc run (texts : List Bytes) : HostIO AFull Body visits [FS, Console] =
           Unit
           Unit
           (with_event_counter
-            AFull
+            FullAccess
             UInt8
             Unit
             (λtwo.
@@ -210,7 +210,7 @@ proc run (texts : List Bytes) : HostIO AFull Body visits [FS, Console] =
                 Unit
                 Unit
                 (with_readiness_set
-                  AFull
+                  FullAccess
                   UInt8
                   Unit
                   (λset.
@@ -218,7 +218,7 @@ proc run (texts : List Bytes) : HostIO AFull Body visits [FS, Console] =
                       Unit
                       Unit
                       (withBuffer
-                        AFull
+                        FullAccess
                         UInt8
                         Unit
                         (16 : Int)
@@ -233,40 +233,40 @@ proc run (texts : List Bytes) : HostIO AFull Body visits [FS, Console] =
     (succeeded Unit)
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match input {
     MkProcessInput arguments _ _ ↦
       host_bind
-        AFull
+        FullAccess
         Body
         ExitCode
         (run arguments)
         (λoutcome.
           match outcome {
-            ResourceBodyOk _ ↦ host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8));
-            ResourceBodyErr code ↦ host_pure AFull ExitCode (ExitCode.Failure code)
+            ResourceBodyOk _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (7 : UInt8));
+            ResourceBodyErr code ↦ host_pure FullAccess ExitCode (ExitCode.Failure code)
           })
   }
 "#;
 
 /// The loop is one procedure that calls itself.
 const ONE_PROCEDURE: &str = r#"
-proc serve (buffer : BufferHandle) (texts : List Bytes) : HostIO AFull Body visits [FS, Console] =
+proc serve (buffer : BufferHandle) (texts : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match texts {
     Nil ↦ succeeded Unit MkUnit;
     Cons text rest ↦
       checked
         BufferSpan
         Unit
-        (thaw AFull buffer (0 : Int) text)
+        (thaw FullAccess buffer (0 : Int) text)
         20
         (λspan.
           checked
             Bytes
             Unit
-            (spanBytes AFull buffer span)
+            (spanBytes FullAccess buffer span)
             21
             (λbytes. say Unit bytes (serve buffer rest)))
   }
@@ -277,8 +277,8 @@ proc serve (buffer : BufferHandle) (texts : List Bytes) : HostIO AFull Body visi
 /// its text and the one before it.
 const EVENTS: &str = r#"
 proc replies
-      (buffer : BufferHandle) (texts : List Bytes) (next : HostIO AFull Body)
-    : HostIO AFull Body
+      (buffer : BufferHandle) (texts : List Bytes) (next : HostIO FullAccess Body)
+    : HostIO FullAccess Body
     visits [FS, Console] =
   match texts {
     Nil ↦ next;
@@ -286,31 +286,31 @@ proc replies
       checked
         BufferSpan
         Unit
-        (thaw AFull buffer (0 : Int) text)
+        (thaw FullAccess buffer (0 : Int) text)
         20
         (λspan.
           checked
             Bytes
             Unit
-            (spanBytes AFull buffer span)
+            (spanBytes FullAccess buffer span)
             21
             (λbytes. say Unit bytes (replies buffer rest next)))
   }
 
 proc receive
-      (buffer : BufferHandle) (text : Bytes) (before : Bytes) (next : Bytes → HostIO AFull Body)
-    : HostIO AFull Body
+      (buffer : BufferHandle) (text : Bytes) (before : Bytes) (next : Bytes → HostIO FullAccess Body)
+    : HostIO FullAccess Body
     visits [FS, Console] =
   checked
     BufferSpan
     Unit
-    (thaw AFull buffer (0 : Int) text)
+    (thaw FullAccess buffer (0 : Int) text)
     22
     (λspan.
       checked
         Bytes
         Unit
-        (spanBytes AFull buffer span)
+        (spanBytes FullAccess buffer span)
         23
         (λbytes. replies buffer (Cons Bytes bytes (Cons Bytes before (Nil Bytes))) (next bytes)))
 
@@ -318,8 +318,8 @@ proc events
       (buffer : BufferHandle)
       (list : List Bytes)
       (before : Bytes)
-      (next_wait : Bytes → HostIO AFull Body)
-    : HostIO AFull Body
+      (next_wait : Bytes → HostIO FullAccess Body)
+    : HostIO FullAccess Body
     visits [FS, Console] =
   match list {
     Nil ↦ next_wait before;
@@ -328,14 +328,14 @@ proc events
 
 proc turns
       (buffer : BufferHandle) (texts : List Bytes) (before : Bytes)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS, Console] =
   match texts {
     Nil ↦ succeeded Unit MkUnit;
     Cons text rest ↦ events buffer (Cons Bytes text (Nil Bytes)) before (turns buffer rest)
   }
 
-proc serve (buffer : BufferHandle) (texts : List Bytes) : HostIO AFull Body visits [FS, Console] =
+proc serve (buffer : BufferHandle) (texts : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   turns buffer texts (bytes_encode "-")
 "#;
 
@@ -344,7 +344,7 @@ proc serve (buffer : BufferHandle) (texts : List Bytes) : HostIO AFull Body visi
 const A_LOOP_INSIDE_A_BRACKET: &str = r#"
 proc inside
       (held : BufferHandle) (answer : BufferHandle) (texts : List Bytes)
-    : HostIO AFull (ResourceBodyResult UInt8 BufferHandle)
+    : HostIO FullAccess (ResourceBodyResult UInt8 BufferHandle)
     visits [FS, Console] =
   match texts {
     Nil ↦ succeeded BufferHandle answer;
@@ -352,18 +352,18 @@ proc inside
       checked
         BufferSpan
         BufferHandle
-        (thaw AFull held (0 : Int) text)
+        (thaw FullAccess held (0 : Int) text)
         20
         (λspan.
           checked
             Bytes
             BufferHandle
-            (spanBytes AFull held span)
+            (spanBytes FullAccess held span)
             21
             (λbytes. say BufferHandle bytes (inside held answer rest)))
   }
 
-proc serve (buffer : BufferHandle) (texts : List Bytes) : HostIO AFull Body visits [FS, Console] =
+proc serve (buffer : BufferHandle) (texts : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match texts {
     Nil ↦ succeeded Unit MkUnit;
     Cons text rest ↦
@@ -371,7 +371,7 @@ proc serve (buffer : BufferHandle) (texts : List Bytes) : HostIO AFull Body visi
         BufferHandle
         Unit
         (withBuffer
-          AFull
+          FullAccess
           UInt8
           BufferHandle
           (8 : Int)
@@ -379,10 +379,10 @@ proc serve (buffer : BufferHandle) (texts : List Bytes) : HostIO AFull Body visi
         24
         (λreleased.
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError BufferSpan)
             Body
-            (thaw AFull released (0 : Int) text)
+            (thaw FullAccess released (0 : Int) text)
             (λlate.
               match late {
                 Ok _ ↦ failed Unit 25;

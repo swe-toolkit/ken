@@ -1,4 +1,4 @@
-program capabilities FS AFull, Net Loopback Unix
+program capabilities FS FullAccess, Net Loopback Unix
 
 import Capability.Console.Text (print_line)
 
@@ -80,9 +80,11 @@ const Set : Type = Resource ResourceKind.ReadinessSet
 
 const Claim : Type = Resource ResourceKind.SignalClaim
 
-const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+const passed : HostIO FullAccess Body =
+  host_pure FullAccess Body (ResourceBodyOk Unit Unit MkUnit)
 
-const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+const failed : HostIO FullAccess Body =
+  host_pure FullAccess Body (ResourceBodyErr Unit Unit MkUnit)
 
 data LiveConnection = MkLiveConnection Nat UInt16 Stream
 
@@ -167,35 +169,35 @@ const forever : Deadline =
 
 const window : BufferWindow = MkBufferWindow (0 : Int) (128 : Int)
 
-const Next : Type = List LiveConnection → List ServiceEvent → HostIO AFull Body
+const Next : Type = List LiveConnection → List ServiceEvent → HostIO FullAccess Body
 
 proc send_all
       (stream : Stream) (buffer : BufferHandle) (bytes : List UInt8) (fuel : Nat)
-    : HostIO AFull Bool
+    : HostIO FullAccess Bool
     visits [FS, Net] =
   match fuel {
-    Zero ↦ host_pure AFull Bool False;
+    Zero ↦ host_pure FullAccess Bool False;
     Suc more ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError BufferSpan)
         Bool
-        (thaw AFull buffer (0 : Int) (list_to_bytes bytes))
+        (thaw FullAccess buffer (0 : Int) (list_to_bytes bytes))
         (λthawed.
           match thawed {
-            Err _ ↦ host_pure AFull Bool False;
+            Err _ ↦ host_pure FullAccess Bool False;
             Ok span ↦
               host_bind
-                AFull
+                FullAccess
                 (Result ResourceError WriteProgress)
                 Bool
-                (send_socket AFull stream buffer span)
+                (send_socket FullAccess stream buffer span)
                 (λsent.
                   match sent {
-                    Err _ ↦ host_pure AFull Bool False;
+                    Err _ ↦ host_pure FullAccess Bool False;
                     Ok (WriteProgress.Wrote count) ↦
                       match drop_bytes (transfer_count_nat count) bytes {
-                        Nil ↦ host_pure AFull Bool True;
+                        Nil ↦ host_pure FullAccess Bool True;
                         Cons first rest ↦ send_all stream buffer (Cons UInt8 first rest) more
                       }
                   })
@@ -203,8 +205,8 @@ proc send_all
   }
 
 proc close_live
-      (set : Set) (entries : List LiveConnection) (next : Unit → HostIO AFull Body)
-    : HostIO AFull Body
+      (set : Set) (entries : List LiveConnection) (next : Unit → HostIO FullAccess Body)
+    : HostIO FullAccess Body
     visits [FS, Net] =
   match entries {
     Nil ↦ next MkUnit;
@@ -212,16 +214,16 @@ proc close_live
       match entry {
         MkLiveConnection _ tag stream ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError Unit)
             Body
-            (readiness_deregister AFull set tag)
+            (readiness_deregister FullAccess set tag)
             (λ_.
               host_bind
-                AFull
+                FullAccess
                 (Result ResourceError Unit)
                 Body
-                (close_socket AFull stream)
+                (close_socket FullAccess stream)
                 (λ_. close_live set rest next))
       }
   }
@@ -234,7 +236,7 @@ proc run_actions
       (live : List LiveConnection)
       (pending : List ServiceEvent)
       (next : Next)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS, Net] =
   match actions {
     Nil ↦ next live pending;
@@ -248,7 +250,7 @@ proc run_actions
               match entry {
                 MkLiveConnection _ _ stream ↦
                   host_bind
-                    AFull
+                    FullAccess
                     Bool
                     Body
                     (send_all stream buffer bytes (length UInt8 bytes))
@@ -285,21 +287,21 @@ proc run_actions
                 next;
             Some tag ↦
               host_bind
-                AFull
+                FullAccess
                 (Result ResourceError (ResourceBracketResult Unit Unit))
                 Body
                 (with_socket_accept
-                  AFull
+                  FullAccess
                   Unit
                   Unit
                   listener
                   (λstream.
                     host_bind
-                      AFull
+                      FullAccess
                       (Result ResourceError Unit)
                       Body
                       (readiness_register
-                        AFull
+                        FullAccess
                         set
                         ResourceKind.SocketStream
                         stream
@@ -350,24 +352,24 @@ proc run_actions
 proc receive_from
       (buffer : BufferHandle)
       (entry : LiveConnection)
-      (react : Option ServiceEvent → HostIO AFull Body)
-    : HostIO AFull Body
+      (react : Option ServiceEvent → HostIO FullAccess Body)
+    : HostIO FullAccess Body
     visits [FS, Net] =
   match entry {
     MkLiveConnection index _ stream ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError ReadProgress)
         Body
-        (receive_socket AFull stream buffer window)
+        (receive_socket FullAccess stream buffer window)
         (λread.
           match read {
             Ok (ReadProgress.ReadSome span _) ↦
               host_bind
-                AFull
+                FullAccess
                 (Result ResourceError Bytes)
                 Body
-                (freeze AFull buffer span)
+                (freeze FullAccess buffer span)
                 (λbytes.
                   match bytes {
                     Ok payload ↦
@@ -384,14 +386,14 @@ proc observe
       (claim : Claim)
       (buffer : BufferHandle)
       (live : List LiveConnection)
-      (react : Option ServiceEvent → HostIO AFull Body)
-    : HostIO AFull Body
+      (react : Option ServiceEvent → HostIO FullAccess Body)
+    : HostIO FullAccess Body
     visits [FS, Net] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError ReadinessOutcome)
     Body
-    (readiness_wait AFull set forever)
+    (readiness_wait FullAccess set forever)
     (λanswer.
       match answer {
         Ok (ReadinessReady event _) ↦
@@ -400,10 +402,10 @@ proc observe
               match tag_is tag (0 : Int) {
                 True ↦
                   host_bind
-                    AFull
+                    FullAccess
                     (Result ResourceError (Nonblocking Signal))
                     Body
-                    (signal_claim_take AFull claim)
+                    (signal_claim_take FullAccess claim)
                     (λtaken.
                       match taken {
                         Ok (Nonblocking.Completed _) ↦ react (Some ServiceEvent StopRequested);
@@ -435,7 +437,7 @@ proc serve_loop
       (state : ServiceState)
       (live : List LiveConnection)
       (pending : List ServiceEvent)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS, Net] =
   match fuel {
     Zero ↦
@@ -502,14 +504,14 @@ proc serve_loop
 
 proc serve_listener
       (set : Set) (claim : Claim) (budget : Nat) (buffer : BufferHandle) (listener : Listener)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS, Net, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Unit)
     Body
     (readiness_register
-      AFull
+      FullAccess
       set
       ResourceKind.SocketListener
       listener
@@ -521,10 +523,10 @@ proc serve_listener
         Err _ ↦ failed;
         Ok _ ↦
           host_bind
-            AFull
+            FullAccess
             Unit
             Body
-            (host_console AFull Unit (print_line "serving"))
+            (host_console FullAccess Unit (print_line "serving"))
             (λ_.
               serve_loop
                 set
@@ -547,19 +549,25 @@ fn settled (answer : Result ResourceError (ResourceBracketResult Unit Unit)) : B
   }
 
 proc serve_buffer
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (address : SocketAddress)
       (set : Set)
       (claim : Claim)
       (budget : Nat)
       (buffer : BufferHandle)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS, Net, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult Unit Unit))
     Body
-    (with_socket_listener AFull Unit Unit cap address (serve_listener set claim budget buffer))
+    (with_socket_listener
+      FullAccess
+      Unit
+      Unit
+      cap
+      address
+      (serve_listener set claim budget buffer))
     (λanswer.
       match settled answer {
         True ↦ passed;
@@ -567,15 +575,19 @@ proc serve_buffer
       })
 
 proc serve_set
-      (cap : Cap AFull) (address : SocketAddress) (budget : Nat) (claim : Claim) (set : Set)
-    : HostIO AFull Body
+      (cap : Cap FullAccess)
+      (address : SocketAddress)
+      (budget : Nat)
+      (claim : Claim)
+      (set : Set)
+    : HostIO FullAccess Body
     visits [FS, Net, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Unit)
     Body
     (readiness_register
-      AFull
+      FullAccess
       set
       ResourceKind.SignalClaim
       claim
@@ -587,10 +599,15 @@ proc serve_set
         Err _ ↦ failed;
         Ok _ ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError (ResourceBracketResult Unit Unit))
             Body
-            (withBuffer AFull Unit Unit (128 : Int) (serve_buffer cap address set claim budget))
+            (withBuffer
+              FullAccess
+              Unit
+              Unit
+              (128 : Int)
+              (serve_buffer cap address set claim budget))
             (λanswer.
               match settled answer {
                 True ↦ passed;
@@ -599,14 +616,14 @@ proc serve_set
       })
 
 proc serve_claim
-      (cap : Cap AFull) (address : SocketAddress) (budget : Nat) (claim : Claim)
-    : HostIO AFull Body
+      (cap : Cap FullAccess) (address : SocketAddress) (budget : Nat) (claim : Claim)
+    : HostIO FullAccess Body
     visits [FS, Net, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult Unit Unit))
     Body
-    (with_readiness_set AFull Unit Unit (serve_set cap address budget claim))
+    (with_readiness_set FullAccess Unit Unit (serve_set cap address budget claim))
     (λanswer.
       match settled answer {
         True ↦ passed;
@@ -614,23 +631,23 @@ proc serve_claim
       })
 
 proc serve
-      (cap : Cap AFull) (address : SocketAddress) (budget : Nat)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (address : SocketAddress) (budget : Nat)
+    : HostIO FullAccess ExitCode
     visits [FS, Net, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult Unit Unit))
     ExitCode
     (with_signal_claim
-      AFull
+      FullAccess
       Unit
       Unit
       (Cons Signal Signal.Terminate (Cons Signal Signal.Interrupt (Nil Signal)))
       (serve_claim cap address budget))
     (λanswer.
       match settled answer {
-        True ↦ host_pure AFull ExitCode ExitCode.Success;
-        False ↦ host_pure AFull ExitCode (ExitCode.Failure 70)
+        True ↦ host_pure FullAccess ExitCode ExitCode.Success;
+        False ↦ host_pure FullAccess ExitCode (ExitCode.Failure 70)
       })
 
 fn digit_search (remaining : Nat) (candidate : Nat) (code : Int) : Option Nat =
@@ -662,8 +679,8 @@ fn decimal (text : Bytes) : Option Nat =
   }
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Net, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -674,20 +691,20 @@ proc main
               match more {
                 Cons count none ↦
                   match none {
-                    Cons _ _ ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
+                    Cons _ _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 2);
                     Nil ↦
                       match decimal count {
-                        None ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
+                        None ↦ host_pure FullAccess ExitCode (ExitCode.Failure 2);
                         Some budget ↦
                           match socket_unix_path path {
-                            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
+                            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 2);
                             Ok address ↦ serve cap address budget
                           }
                       }
                   };
-                Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 2)
+                Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 2)
               };
-            Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 2)
+            Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 2)
           }
       }
   }

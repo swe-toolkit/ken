@@ -52,7 +52,7 @@ use std::process::Command;
 /// The `C1` family extended with the W-style `Fork`. The `Join` branch's
 /// selectors and the `Fork` branch's direct `k True` application are the two
 /// structural facts the ruling fixes; they must not be edited.
-const C2_MIXED_SOURCE: &str = "program capabilities FS APartial\n\
+const C2_MIXED_SOURCE: &str = "program capabilities FS ReadOnly\n\
     import Capability.Process.Exit (host_pure)\n\
     data Bag (a : Type) : Type where { \
       Empty : Bag a ; One : a -> Bag a ; Join : Bag a -> Bag a -> Bag a ; \
@@ -97,9 +97,9 @@ const C2_MIXED_SOURCE: &str = "program capabilities FS APartial\n\
     fn sizeExit (n : Nat) : ExitCode = match n { \
       Zero |-> ExitCode.Success ; Suc _ |-> ExitCode.Failure 7 \
     }\n\
-    fn main (input : ProcessInput) (_caps : ProgramCaps APartial) \
-      : HostIO APartial ExitCode = \
-      host_pure APartial ExitCode (sizeExit (liftSize (inputRose input)))";
+    fn main (input : ProcessInput) (_caps : ProgramCaps ReadOnly) \
+      : HostIO ReadOnly ExitCode = \
+      host_pure ReadOnly ExitCode (sizeExit (liftSize (inputRose input)))";
 
 fn decl_symbol(package: &str, name: &str) -> StableSymbol {
     StableSymbol::declaration(package, &[], name)
@@ -318,8 +318,8 @@ fn c2_checked_lift_size_refuses_live_lifted_ih_in_erasure() {
 fn c2_gate_4a_preparation_refuses_inlined_lift_size_lifted_ih() {
     let package_name = "r3_c2_mixed_native_pkg";
     let native_source = C2_MIXED_SOURCE.replacen(
-        "program capabilities FS APartial\n",
-        "program capabilities FS APartial\nimport Capability.Process.Exit (host_pure)\n",
+        "program capabilities FS ReadOnly\n",
+        "program capabilities FS ReadOnly\nimport Capability.Process.Exit (host_pure)\n",
         1,
     );
     let roots = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")];
@@ -344,11 +344,11 @@ fn c2_gate_4a_preparation_refuses_inlined_lift_size_lifted_ih() {
 }
 
 const R3_4B_ARTIFACT_OUTPUT: &str = "KEN_R3_4B_ARTIFACT_OUTPUT";
-const R3_4B_IDENTITY_SOURCE: &str = r#"program capabilities FS APartial
+const R3_4B_IDENTITY_SOURCE: &str = r#"program capabilities FS ReadOnly
 import Capability.Process.Exit (host_pure)
 fn unused_sibling (_input : ProcessInput) : ExitCode = ExitCode.Success
-fn main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode = host_pure APartial ExitCode ExitCode.Success
+fn main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode = host_pure ReadOnly ExitCode ExitCode.Success
 "#;
 
 /// Nested-compilation worker for the artifact-identity control below.

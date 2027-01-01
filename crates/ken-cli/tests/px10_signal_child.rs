@@ -20,48 +20,48 @@ const NATIVE_SIGNAL_STACK_BYTES: usize = 16 * 1024 * 1024;
 
 const TEMPLATE: &str = include_str!("fixtures/px10_signal_child.ken");
 const SIGNAL_BODY: &str = r#"
-  host_bind AFull (Result ResourceError Unit) (ResourceBodyResult Unit Unit)
-    (signal_child AFull child __SIGNAL__)
+  host_bind FullAccess (Result ResourceError Unit) (ResourceBodyResult Unit Unit)
+    (signal_child FullAccess child __SIGNAL__)
     (\sent. match sent {
       Ok _ |->
-        host_bind AFull (Result ResourceError ChildExit) (ResourceBodyResult Unit Unit)
-          (wait_child AFull child)
+        host_bind FullAccess (Result ResourceError ChildExit) (ResourceBodyResult Unit Unit)
+          (wait_child FullAccess child)
           (\waited. match waited {
             Ok (ChildExit.Signaled _) |->
-              host_pure AFull (ResourceBodyResult Unit Unit)
+              host_pure FullAccess (ResourceBodyResult Unit Unit)
                 (ResourceBodyOk Unit Unit MkUnit);
-            Ok _ |-> host_pure AFull (ResourceBodyResult Unit Unit)
+            Ok _ |-> host_pure FullAccess (ResourceBodyResult Unit Unit)
               (ResourceBodyErr Unit Unit MkUnit);
-            Err _ |-> host_pure AFull (ResourceBodyResult Unit Unit)
+            Err _ |-> host_pure FullAccess (ResourceBodyResult Unit Unit)
               (ResourceBodyErr Unit Unit MkUnit)
           });
-      Err _ |-> host_pure AFull (ResourceBodyResult Unit Unit)
+      Err _ |-> host_pure FullAccess (ResourceBodyResult Unit Unit)
         (ResourceBodyErr Unit Unit MkUnit)
     })
 "#;
 const WAITED_BODY: &str = r#"
-  host_bind AFull (Result ResourceError ChildExit) (ResourceBodyResult Unit Unit)
-    (wait_child AFull child)
+  host_bind FullAccess (Result ResourceError ChildExit) (ResourceBodyResult Unit Unit)
+    (wait_child FullAccess child)
     (\waited. match waited {
       Ok (ChildExit.Exited _) |->
-        host_bind AFull (Result ResourceError Unit) (ResourceBodyResult Unit Unit)
-          (signal_child AFull child SignalKill)
+        host_bind FullAccess (Result ResourceError Unit) (ResourceBodyResult Unit Unit)
+          (signal_child FullAccess child SignalKill)
           (\sent. match sent {
             Err (ResourceError.ResourceHostIO (IOError.Other code)) |->
               match eq_int code 3 {
-                True |-> host_pure AFull (ResourceBodyResult Unit Unit)
+                True |-> host_pure FullAccess (ResourceBodyResult Unit Unit)
                   (ResourceBodyOk Unit Unit MkUnit);
-                False |-> host_pure AFull (ResourceBodyResult Unit Unit)
+                False |-> host_pure FullAccess (ResourceBodyResult Unit Unit)
                   (ResourceBodyErr Unit Unit MkUnit)
               };
-            Ok _ |-> host_pure AFull (ResourceBodyResult Unit Unit)
+            Ok _ |-> host_pure FullAccess (ResourceBodyResult Unit Unit)
               (ResourceBodyErr Unit Unit MkUnit);
-            Err _ |-> host_pure AFull (ResourceBodyResult Unit Unit)
+            Err _ |-> host_pure FullAccess (ResourceBodyResult Unit Unit)
               (ResourceBodyErr Unit Unit MkUnit)
           });
-      Ok _ |-> host_pure AFull (ResourceBodyResult Unit Unit)
+      Ok _ |-> host_pure FullAccess (ResourceBodyResult Unit Unit)
         (ResourceBodyErr Unit Unit MkUnit);
-      Err _ |-> host_pure AFull (ResourceBodyResult Unit Unit)
+      Err _ |-> host_pure FullAccess (ResourceBodyResult Unit Unit)
         (ResourceBodyErr Unit Unit MkUnit)
     })
 "#;
@@ -97,8 +97,8 @@ fn case_source(case: &str) -> String {
         .replace("__PROCESS_PLAN__", program)
         .replace("__CHILD_BODY__", &body)
         .replacen(
-            "program capabilities FS AFull, Process\n",
-            "program capabilities FS AFull, Process, RootExecution Allow\n",
+            "program capabilities FS FullAccess, Process\n",
+            "program capabilities FS FullAccess, Process, RootExecution Allow\n",
             1,
         )
 }

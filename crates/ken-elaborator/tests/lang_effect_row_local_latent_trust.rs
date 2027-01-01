@@ -11,19 +11,19 @@ use ken_elaborator::{ElabEnv, ElabError};
 fn carried_rows_change_escape_judgment_without_changing_trusted_base() {
     for (carrier, callback, owner) in [
         (
-            "data Box = MkBox (Unit ->[Console] HostIO APartial Unit)",
-            "fn open_box (b : Box) : HostIO APartial Unit = \
+            "data Box = MkBox (Unit ->[Console] HostIO ReadOnly Unit)",
+            "fn open_box (b : Box) : HostIO ReadOnly Unit = \
              match b { MkBox g ↦ g MkUnit }",
             "open_box",
         ),
         (
-            "record Carrier { cb : Unit ->[Console] HostIO APartial Unit }",
-            "fn open_record (r : Carrier) : HostIO APartial Unit = r.cb MkUnit",
+            "record Carrier { cb : Unit ->[Console] HostIO ReadOnly Unit }",
+            "fn open_record (r : Carrier) : HostIO ReadOnly Unit = r.cb MkUnit",
             "open_record",
         ),
         (
-            "def Callback = Unit ->[Console] HostIO APartial Unit",
-            "fn open_alias (f : Callback) : HostIO APartial Unit = f MkUnit",
+            "def Callback = Unit ->[Console] HostIO ReadOnly Unit",
+            "fn open_alias (f : Callback) : HostIO ReadOnly Unit = f MkUnit",
             "open_alias",
         ),
     ] {

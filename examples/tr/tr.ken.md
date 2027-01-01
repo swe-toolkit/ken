@@ -69,7 +69,7 @@ The tool opens no file, so it declares no right to any. Nothing it does is
 dangerous as root, and `RootExecution Allow` lets root run it.
 
 ```ken
-program capabilities FS ANone, RootExecution Allow
+program capabilities FS NoAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -123,8 +123,8 @@ import Data.Text.Translate
     translate_list)
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps ANone)
-    : HostIO ANone ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps NoAccess)
+    : HostIO NoAccess ExitCode
     visits [FS, Console] =
   match input {
     MkProcessInput argv _ _ ↦
@@ -134,7 +134,7 @@ proc main
           match job_of command {
             MkWarned warnings read ↦
               host_bind
-                ANone
+                NoAccess
                 Unit
                 ExitCode
                 (warn_each warnings)
@@ -2163,7 +2163,7 @@ data Copying = MkCopying SqueezeState Output
 -- How the copying ended: with the input, with a read that failed, or with standard output.
 data Copied = AllCopied Output | ReadFailed Bytes | CopyHalted Halt
 
-proc rewrite_input (job : Job) : HostIO ANone ExitCode visits [FS, Console] =
+proc rewrite_input (job : Job) : HostIO NoAccess ExitCode visits [FS, Console] =
   match job {
     MkJob gone from to once ↦
       copy_all gone from to once (octet_table Fate (fate_of gone from to once))
@@ -2175,14 +2175,14 @@ proc copy_all
       (to : List UInt8)
       (once : List UInt8)
       (table : OctetTable Fate)
-    : HostIO ANone ExitCode
+    : HostIO NoAccess ExitCode
     visits [FS, Console] =
   host_bind
-    ANone
+    NoAccess
     (Turn Copying Copied)
     ExitCode
     (repeat_turns
-      ANone
+      NoAccess
       Copying
       Copied
       (copy_turn gone from to once table)
@@ -2206,22 +2206,22 @@ proc copy_turn
       (once : List UInt8)
       (table : OctetTable Fate)
       (copying : Copying)
-    : HostIO ANone (Turn Copying Copied)
+    : HostIO NoAccess (Turn Copying Copied)
     visits [FS, Console] =
   match copying {
     MkCopying state output ↦
       host_bind
-        ANone
+        NoAccess
         InputChunk
         (Turn Copying Copied)
-        (readStdinChunk ANone)
+        (readStdinChunk NoAccess)
         (λobserved.
           match observed {
             InputEnd ↦
-              host_pure ANone (Turn Copying Copied) (Done Copying Copied (AllCopied output));
+              host_pure NoAccess (Turn Copying Copied) (Done Copying Copied (AllCopied output));
             InputFailed e ↦
               host_pure
-                ANone
+                NoAccess
                 (Turn Copying Copied)
                 (Done Copying Copied (ReadFailed (resource_reason e)));
             InputOctets chunk ↦
@@ -2231,13 +2231,13 @@ proc copy_turn
                 (bytes_to_list chunk) {
                 MkSqueezeStep octets next ↦
                   host_bind
-                    ANone
+                    NoAccess
                     (Result Halt Output)
                     (Turn Copying Copied)
                     (put (list_to_bytes octets) output)
                     (λsent.
                       host_pure
-                        ANone
+                        NoAccess
                         (Turn Copying Copied)
                         (match sent {
                           Err halt ↦ Done Copying Copied (CopyHalted halt);
@@ -2272,18 +2272,21 @@ const nothing_written : Output = MkOutput 0 NoneLost
 -- Why standard output ends the run.
 data Halt = ReaderGone | Refused IOError
 
-proc put (text : Bytes) (output : Output) : HostIO ANone (Result Halt Output) visits [Console] =
+proc put
+      (text : Bytes) (output : Output)
+    : HostIO NoAccess (Result Halt Output)
+    visits [Console] =
   match text {
-    b"" ↦ host_pure ANone (Result Halt Output) (Ok Halt Output output);
+    b"" ↦ host_pure NoAccess (Result Halt Output) (Ok Halt Output output);
     _ ↦
       host_bind
-        ANone
+        NoAccess
         (Result IOError Unit)
         (Result Halt Output)
-        (host_console ANone (Result IOError Unit) (write ConsoleStream.Stdout text))
+        (host_console NoAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
         (λsent.
           host_pure
-            ANone
+            NoAccess
             (Result Halt Output)
             (match output {
               MkOutput before lost ↦
@@ -2313,27 +2316,27 @@ fn is_broken_pipe (cause : IOError) : Bool =
     Some errno ↦ eq_int errno 32
   }
 
-proc finish (output : Output) : HostIO ANone ExitCode visits [Console] =
+proc finish (output : Output) : HostIO NoAccess ExitCode visits [Console] =
   match output {
     MkOutput _ lost ↦
       match write_error_text lost {
         Some problem ↦ complain problem;
-        None ↦ host_pure ANone ExitCode ExitCode.Success
+        None ↦ host_pure NoAccess ExitCode ExitCode.Success
       }
   }
 
-proc give_up (halt : Halt) : HostIO ANone ExitCode visits [Console] =
+proc give_up (halt : Halt) : HostIO NoAccess ExitCode visits [Console] =
   match halt {
-    ReaderGone ↦ host_pure ANone ExitCode (ExitCode.Failure 1);
+    ReaderGone ↦ host_pure NoAccess ExitCode (ExitCode.Failure 1);
     Refused cause ↦ complain (bytes_concat b"write error: " (io_error_text cause))
   }
 
-proc finish_early (ending : Ending) : HostIO ANone ExitCode visits [Console] =
+proc finish_early (ending : Ending) : HostIO NoAccess ExitCode visits [Console] =
   match ending {
     Refusal problem ↦ complain problem;
     OwnText text ↦
       host_bind
-        ANone
+        NoAccess
         (Result Halt Output)
         ExitCode
         (put text nothing_written)
@@ -2344,26 +2347,26 @@ proc finish_early (ending : Ending) : HostIO ANone ExitCode visits [Console] =
           })
   }
 
-proc warn_each (warnings : List Bytes) : HostIO ANone Unit visits [Console] =
+proc warn_each (warnings : List Bytes) : HostIO NoAccess Unit visits [Console] =
   match warnings {
-    Nil ↦ host_pure ANone Unit MkUnit;
+    Nil ↦ host_pure NoAccess Unit MkUnit;
     Cons first rest ↦
-      host_bind ANone (Result IOError Unit) Unit (report first) (λ_. warn_each rest)
+      host_bind NoAccess (Result IOError Unit) Unit (report first) (λ_. warn_each rest)
   }
 
-proc report (message : Bytes) : HostIO ANone (Result IOError Unit) visits [Console] =
+proc report (message : Bytes) : HostIO NoAccess (Result IOError Unit) visits [Console] =
   host_console
-    ANone
+    NoAccess
     (Result IOError Unit)
     (write ConsoleStream.Stderr (around b"tr: " message b"\n"))
 
-proc complain (message : Bytes) : HostIO ANone ExitCode visits [Console] =
+proc complain (message : Bytes) : HostIO NoAccess ExitCode visits [Console] =
   host_bind
-    ANone
+    NoAccess
     (Result IOError Unit)
     ExitCode
     (report message)
-    (λ_. host_pure ANone ExitCode (ExitCode.Failure 1))
+    (λ_. host_pure NoAccess ExitCode (ExitCode.Failure 1))
 ```
 
 ## Exit codes

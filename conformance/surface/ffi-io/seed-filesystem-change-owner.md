@@ -34,20 +34,20 @@ change_entry_owner : (a : Auth) -> Cap a -> Bytes -> Option Int -> Option Int
   declares `visits []`. At the host admission boundary, use a valid owned
   regular file of octal mode `06755` and the request `(None, None)`. Give each
   wrapper/grant pair a fresh file. For each wrapper, compare four grants:
-  `AFull` with only `CHANGE_OWNER`; `AFull` with all available rights;
-  `AFull` with every available right except `CHANGE_OWNER`; and `APartial`
+  `FullAccess` with only `CHANGE_OWNER`; `FullAccess` with all available rights;
+  `FullAccess` with every available right except `CHANGE_OWNER`; and `ReadOnly`
   with `CHANGE_OWNER`. The last is a dispatcher-only vector; a conforming
   grant provider does not mint it.
 - expect: Each `[FS]` source call accepts and each empty-row call refuses with
-  `EFFECT-ESCAPE` naming `FS`. The `AFull` grant with only `CHANGE_OWNER` and
-  the `AFull` grant with all rights reach the host and change mode to
+  `EFFECT-ESCAPE` naming `FS`. The `FullAccess` grant with only `CHANGE_OWNER` and
+  the `FullAccess` grant with all rights reach the host and change mode to
   `00755`. The other two vectors refuse before the host; their files remain
   at mode `06755`. The exact dispatcher refusal cause is not pinned.
 - controls: The all-rights and all-except-`CHANGE_OWNER` grants differ only
   in that bit. The mode is a positive control for host arrival: if either
   refused request reaches the host, its mode changes to `00755`. The
   `CHANGE_OWNER`-only positive also shows that no other right is required.
-- why: Owner changes need the `FS` effect, `AFull`, and their own right; no
+- why: Owner changes need the `FS` effect, `FullAccess`, and their own right; no
   other right substitutes for `CHANGE_OWNER`.
 
 ## surface/ffi-io/change-owner-range-refusal-precedes-rights-and-path
@@ -57,7 +57,7 @@ change_entry_owner : (a : Auth) -> Cap a -> Bytes -> Option Int -> Option Int
 - given: For each wrapper, make separate requests putting each of `-1`,
   `4294967295`, `4294967296`, and `18446744073709551616` in the `owner`
   position with `group = None`; repeat with each value in the `group` position
-  and `owner = None`. Give every request an `AFull` capability without
+  and `owner = None`. Give every request a `FullAccess` capability without
   `CHANGE_OWNER`, a path that does not exist, and a captured host-operation
   trace.
 - expect: Every request returns `FileOperation.OpChangeOwner`, `Some path`,
@@ -68,7 +68,7 @@ change_entry_owner : (a : Auth) -> Cap a -> Bytes -> Option Int -> Option Int
   refuses before the host; the trace has no host request. For each wrapper,
   a representable value with the right present and a missing path returns
   `IOError.NotFound` and records the `FsChangeOwner` request. For each wrapper
-  and numeric position, `4294967294` with an `AFull` grant carrying
+  and numeric position, `4294967294` with a `FullAccess` grant carrying
   `CHANGE_OWNER` on an existing path in a namespace where that value is
   unmapped is recorded as an in-range host request, then returns
   `IOError.InvalidInput`. These controls
@@ -86,7 +86,7 @@ change_entry_owner : (a : Auth) -> Cap a -> Bytes -> Option Int -> Option Int
   `H` outside its group list and different from `G0`, and
   `X = 4294967294`, which is absent from the user-namespace mapping. Each
   entry is owned by `U`, has group `G0`, and starts with octal mode `06755`.
-  Each `change_owner` call uses `AFull` with `CHANGE_OWNER`; add the metadata
+  Each `change_owner` call uses `FullAccess` with `CHANGE_OWNER`; add the metadata
   right solely for `file_metadata` observations. Capture the FS host trace.
   Create fresh entries with these facts. For each row, make the same native
   `fchownat` call on a held twin entry:
@@ -117,7 +117,7 @@ change_entry_owner : (a : Auth) -> Cap a -> Bytes -> Option Int -> Option Int
 
 - promise class: durable host-behavior invariant.
 - spec: `38 §1.12`.
-- given: Under an owned `AFull` grant with `CHANGE_OWNER` and the metadata
+- given: Under an owned `FullAccess` grant with `CHANGE_OWNER` and the metadata
   right, record owner, group, mode, and status-change time for fresh entries
   whose metadata reports that time. Use regular files with octal modes
   `06755`, `06644`, and `02644`, plus a directory with octal mode `06755`.
@@ -149,7 +149,7 @@ change_entry_owner : (a : Auth) -> Cap a -> Bytes -> Option Int -> Option Int
 - spec: `38 §1.12`, `33 §3.2.1`, and `62 §1`.
 - given: For each wrapper and policy, create a fresh regular target and final
   symlink with different mapped groups. Choose a third group, distinct from
-  both, that the caller belongs to. Use a grant with `AFull`, `CHANGE_OWNER`,
+  both, that the caller belongs to. Use a grant with `FullAccess`, `CHANGE_OWNER`,
   and the metadata right. Call the wrapper on the unsuffixed link with the
   caller's owner and the new group. For each wrapper/policy pair, also create
   a fresh dangling symlink and call that wrapper on it. Inspect the links and
@@ -173,7 +173,7 @@ change_entry_owner : (a : Auth) -> Cap a -> Bytes -> Option Int -> Option Int
 - promise class: durable host-behavior invariant.
 - spec: `38 §1.12` and `33 §3.2.1`.
 - given: Use a fresh, owned root `R` with search permission removed after the
-  capability is created. With `AFull` and `CHANGE_OWNER`, call
+  capability is created. With `FullAccess` and `CHANGE_OWNER`, call
   `change_owner` on `.` and `change_entry_owner` on the empty operand, then
   call each on `./.`; use `(None, None)` throughout. In another root, create
   a regular file `file` and a symlink `link -> file`. Call both wrappers on
@@ -200,7 +200,7 @@ change_entry_owner : (a : Auth) -> Cap a -> Bytes -> Option Int -> Option Int
 
 - promise class: normative compatibility vector.
 - spec: `30-taxonomy §4`, `33 §3.3`, and `38 §1.12`.
-- given: With `AFull` and `CHANGE_OWNER`, observe each wrapper's checked
+- given: With `FullAccess` and `CHANGE_OWNER`, observe each wrapper's checked
   `FSOp` effect node and capture one valid host request with distinct path,
   owner, and group values. Inspect the
   `FS` host-operation identity and canonical request at the boundary, plus the

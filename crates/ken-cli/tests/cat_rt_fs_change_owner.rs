@@ -196,9 +196,9 @@ struct Program {
 
 fn build(grant: Grant) -> Program {
     let (authority, policy) = match grant {
-        Grant::Denies => ("AFull", ""),
-        Grant::Follows => ("AFull", "FollowWithinScope"),
-        Grant::Partial => ("APartial", ""),
+        Grant::Denies => ("FullAccess", ""),
+        Grant::Follows => ("FullAccess", "FollowWithinScope"),
+        Grant::Partial => ("ReadOnly", ""),
     };
     // Inside the checkout, so the program resolves the catalog.
     let build = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
@@ -615,7 +615,7 @@ fn a_last_link_is_denied_or_is_the_entry() {
 
 /// AC-1. Promise class: durable invariant (38 §1.12, 62).
 ///
-/// MEASURED: in both lanes, the answers to a program whose grant is `APartial`, which could
+/// MEASURED: in both lanes, the answers to a program whose grant is `ReadOnly`, which could
 /// ask the system for the same with a full one, for both operations, and to a number out of
 /// range; and that the file keeps its bits. CLAIMED: without the right the system is not
 /// asked. THE GAP: that this one right is the one that is missing is a row in `ken-host`.
@@ -717,8 +717,8 @@ fn a_caller_must_declare_the_effect() {
     const CLIENT: &str =
         "import Capability.Filesystem.Authority (FS, change_entry_owner, change_owner)
 
-proc give (cap : Cap AFull) (path : Bytes) : FS AFull (Result FileError Unit) visits [ROW] =
-  OPERATION AFull cap path (None Int) (Some Int (1 : Int))
+proc give (cap : Cap FullAccess) (path : Bytes) : FS FullAccess (Result FileError Unit) visits [ROW] =
+  OPERATION FullAccess cap path (None Int) (Some Int (1 : Int))
 ";
     let scratch = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let source = scratch.path().join("client.ken");

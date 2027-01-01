@@ -1,4 +1,4 @@
-program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
+program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
 import Algorithm.Sorting.SortedCompare (Compared, FirstOnly, InBoth, SecondOnly, sorted_compare)
 
@@ -22,8 +22,8 @@ import Data.Text.Lines (is_newline, lines)
 -- suppressed by its digit; each printed record is preceded by one tab per
 -- printed column to its left.
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -36,7 +36,7 @@ proc main
       }
   }
 
-proc usage : HostIO APartial ExitCode visits [Console] =
+proc usage : HostIO ReadOnly ExitCode visits [Console] =
   complain (t "usage: comm [-123] FILE1 FILE2") (ExitCode.Failure 2)
 
 -- Which of the three columns are printed: only in FILE1, only in FILE2, in
@@ -117,14 +117,14 @@ fn suppress (columns : Columns) (digits : List UInt8) : Option Columns =
 
 -- Reads FILE1, then FILE2, and reports the first that cannot be read.
 proc comm_files
-      (cap : Cap APartial) (columns : Columns) (first : Bytes) (second : Bytes)
-    : HostIO APartial ExitCode
+      (cap : Cap ReadOnly) (columns : Columns) (first : Bytes) (second : Bytes)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   host_bind
-    APartial
+    ReadOnly
     (FileFold Bytes)
     ExitCode
-    (foldFile APartial Bytes cap first (t "") (λseen octets. bytes_concat seen octets))
+    (foldFile ReadOnly Bytes cap first (t "") (λseen octets. bytes_concat seen octets))
     (λoutcome.
       match outcome {
         FileUnopenable _ ↦ unreadable first;
@@ -134,14 +134,14 @@ proc comm_files
       })
 
 proc comm_second
-      (cap : Cap APartial) (columns : Columns) (contents : Bytes) (second : Bytes)
-    : HostIO APartial ExitCode
+      (cap : Cap ReadOnly) (columns : Columns) (contents : Bytes) (second : Bytes)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   host_bind
-    APartial
+    ReadOnly
     (FileFold Bytes)
     ExitCode
-    (foldFile APartial Bytes cap second (t "") (λseen octets. bytes_concat seen octets))
+    (foldFile ReadOnly Bytes cap second (t "") (λseen octets. bytes_concat seen octets))
     (λoutcome.
       match outcome {
         FileUnopenable _ ↦ unreadable second;
@@ -151,10 +151,10 @@ proc comm_second
           emit columns (sorted_compare Bytes bytes_ord_leq (records contents) (records others))
       })
 
-proc unreadable (path : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc unreadable (path : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   complain (bytes_concat (t "cannot read file: ") path) (ExitCode.Failure 1)
 
-proc exceeded (path : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc exceeded (path : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   complain (bytes_concat (t "file exceeds the requested range: ") path) (ExitCode.Failure 1)
 
 -- The records of the file, each without its trailing LF, as sort cuts them. A
@@ -204,22 +204,22 @@ fn tab_if (printed : Bool) : Bytes =
 -- that fails.
 proc emit
       (columns : Columns) (rows : List (Compared Bytes))
-    : HostIO APartial ExitCode
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match rows {
-    Nil ↦ host_pure APartial ExitCode ExitCode.Success;
+    Nil ↦ host_pure ReadOnly ExitCode ExitCode.Success;
     Cons row rest ↦
       match line_of columns row {
         None ↦ emit columns rest;
         Some line ↦
           host_bind
-            APartial
+            ReadOnly
             (Result IOError Unit)
             ExitCode
-            (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout line))
+            (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout line))
             (λwritten.
               match written {
-                Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+                Err _ ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 3);
                 Ok _ ↦ emit columns rest
               })
       }
@@ -227,18 +227,18 @@ proc emit
 
 -- Writes one line to stderr and exits with `code`, or with 3 if the write
 -- fails.
-proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode visits [Console] =
+proc complain (message : Bytes) (code : ExitCode) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
     (λwritten.
       host_pure
-        APartial
+        ReadOnly
         ExitCode
         (match written {
           Err _ ↦ ExitCode.Failure 3;

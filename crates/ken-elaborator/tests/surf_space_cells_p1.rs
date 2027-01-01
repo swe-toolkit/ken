@@ -549,13 +549,13 @@ fn ac_s7_old_in_pure_code_remains_unbound() {
     ));
 }
 
-const LABEL_ALIAS_MAIN: &str = "proc main (_input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial ExitCode visits [Console] =
-  host_program APartial (print_line \"b\")
+const LABEL_ALIAS_MAIN: &str = "proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly) : HostIO ReadOnly ExitCode visits [Console] =
+  host_program ReadOnly (print_line \"b\")
 ";
 
 fn label_program(body: &str) -> String {
     format!(
-        "program capabilities FS APartial\n\
+        "program capabilities FS ReadOnly\n\
          import Capability.Process.Exit (host_program)\n\
          import Capability.Console.Text (print_line)\n{body}{LABEL_ALIAS_MAIN}"
     )

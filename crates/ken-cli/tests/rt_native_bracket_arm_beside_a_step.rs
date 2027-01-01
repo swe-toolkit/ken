@@ -52,7 +52,7 @@ const STACK: usize = 256 * 1024 * 1024;
 const PASSED: i32 = 7;
 const FAILED: i32 = 8;
 
-const PRELUDE: &str = r#"program capabilities FS AFull
+const PRELUDE: &str = r#"program capabilities FS FullAccess
 
 import Capability.Console.Text (write)
 
@@ -68,44 +68,44 @@ const Said : Type = Result IOError Unit
 
 const Bracket : Type = Result ResourceError (ResourceBracketResult Unit Unit)
 
-const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+const passed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk Unit Unit MkUnit)
 
-const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+const failed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyErr Unit Unit MkUnit)
 
 fn t (text : String) : Bytes = bytes_encode text
 
-proc say (text : Bytes) (next : HostIO AFull Body) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Said Body (host_console AFull Said (write ConsoleStream.Stdout text)) (λ_. next)
+proc say (text : Bytes) (next : HostIO FullAccess Body) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Said Body (host_console FullAccess Said (write ConsoleStream.Stdout text)) (λ_. next)
 
-proc checked (text : Bytes) (next : HostIO AFull Body) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Said Body (host_console AFull Said (write ConsoleStream.Stdout text))
+proc checked (text : Bytes) (next : HostIO FullAccess Body) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Said Body (host_console FullAccess Said (write ConsoleStream.Stdout text))
     (λdone. match done { Err _ ↦ failed; Ok _ ↦ next })
 
-proc wrote (text : Bytes) : HostIO AFull Bracket visits [FS, Console] =
-  host_bind AFull Said Bracket (host_console AFull Said (write ConsoleStream.Stdout text))
-    (λ_. host_pure AFull Bracket
+proc wrote (text : Bytes) : HostIO FullAccess Bracket visits [FS, Console] =
+  host_bind FullAccess Said Bracket (host_console FullAccess Said (write ConsoleStream.Stdout text))
+    (λ_. host_pure FullAccess Bracket
       (Ok ResourceError (ResourceBracketResult Unit Unit) (ResourceBracketOk Unit Unit MkUnit)))
 
-proc pick (args : List Bytes) : HostIO AFull Said visits [FS, Console] =
+proc pick (args : List Bytes) : HostIO FullAccess Said visits [FS, Console] =
   match args {
-    Nil ↦ host_bind AFull Bracket Said (withBuffer AFull Unit Unit (1 : Int) (λ_. passed))
-      (λ_. host_pure AFull Said (Ok IOError Unit MkUnit));
-    Cons a _ ↦ host_console AFull Said (write ConsoleStream.Stdout a)
+    Nil ↦ host_bind FullAccess Bracket Said (withBuffer FullAccess Unit Unit (1 : Int) (λ_. passed))
+      (λ_. host_pure FullAccess Said (Ok IOError Unit MkUnit));
+    Cons a _ ↦ host_console FullAccess Said (write ConsoleStream.Stdout a)
   }
 
-proc picked (args : List Bytes) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Said Body (pick args) (λseen. match seen { Ok _ ↦ passed; Err _ ↦ failed })
+proc picked (args : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Said Body (pick args) (λseen. match seen { Ok _ ↦ passed; Err _ ↦ failed })
 
-proc picked_twice (args : List Bytes) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Said Body (host_console AFull Said (write ConsoleStream.Stdout (t "m")))
+proc picked_twice (args : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Said Body (host_console FullAccess Said (write ConsoleStream.Stdout (t "m")))
     (λfirst. match first {
-      Err _ ↦ host_bind AFull Said Body (pick args) (λ_. failed);
+      Err _ ↦ host_bind FullAccess Said Body (pick args) (λ_. failed);
       Ok _ ↦ picked args
     })
 
-proc finish (text : Bytes) (code : ExitCode) : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull Said ExitCode (host_console AFull Said (write ConsoleStream.Stdout text))
-    (λ_. host_pure AFull ExitCode code)
+proc finish (text : Bytes) (code : ExitCode) : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess Said ExitCode (host_console FullAccess Said (write ConsoleStream.Stdout text))
+    (λ_. host_pure FullAccess ExitCode code)
 "#;
 
 /// A program that runs `body`, which sees the operands as `args`, and then
@@ -113,10 +113,10 @@ proc finish (text : Bytes) (code : ExitCode) : HostIO AFull ExitCode visits [FS,
 fn program(more: &str, body: &str) -> String {
     format!(
         r#"{PRELUDE}{more}
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {{ MkProcessInput args _ _ ↦
-    host_bind AFull Body ExitCode ({body})
+    host_bind FullAccess Body ExitCode ({body})
       (λseen. match seen {{
         ResourceBodyOk _ ↦ finish (t "k") (ExitCode.Failure ({PASSED} : UInt8));
         ResourceBodyErr _ ↦ finish (t "x") (ExitCode.Failure ({FAILED} : UInt8))
@@ -130,10 +130,10 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
 fn in_a_buffer(more: &str, body: &str) -> String {
     format!(
         r#"{PRELUDE}{more}
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {{ MkProcessInput args _ _ ↦
-    host_bind AFull Bracket ExitCode {}
+    host_bind FullAccess Bracket ExitCode {}
       (λseen. match seen {{
         Ok (ResourceBracketOk _) ↦ finish (t "k") (ExitCode.Failure ({PASSED} : UInt8));
         Ok _ ↦ finish (t "x") (ExitCode.Failure ({FAILED} : UInt8));
@@ -146,12 +146,12 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
 }
 
 fn buffer(body: &str) -> String {
-    format!("(withBuffer AFull Unit Unit (8 : Int) (λ_. {body}))")
+    format!("(withBuffer FullAccess Unit Unit (8 : Int) (λ_. {body}))")
 }
 
 /// Performs `action`, which answers as a bracket does, then `next`.
 fn after(action: &str, next: &str) -> String {
-    format!("host_bind AFull Bracket Body ({action}) (λ_. {next})")
+    format!("host_bind FullAccess Bracket Body ({action}) (λ_. {next})")
 }
 
 fn choose(none: &str, some: &str) -> String {
@@ -293,7 +293,7 @@ fn a_buffer_in_both_arms() {
 fn the_answer_of_the_chosen_arm_is_read() {
     let choice = choose(r#"wrote (t "s")"#, &buffer("failed"));
     let body = format!(
-        r#"host_bind AFull Bracket Body ({choice})
+        r#"host_bind FullAccess Bracket Body ({choice})
           (λended. match ended {{
             Ok (ResourceBracketOk _) ↦ say (t "O") passed; Ok _ ↦ say (t "B") passed; Err _ ↦ failed
           }})"#
@@ -330,7 +330,7 @@ fn a_choice_in_an_arm_of_a_choice() {
     let stepped = r#"wrote (t "s")"#;
     let opened = buffer(r#"checked (t "w") passed"#);
     let inner = format!(
-        "host_bind AFull Bracket Bracket (match rest {{ Nil ↦ {opened}; Cons _ _ ↦ {stepped} }})
+        "host_bind FullAccess Bracket Bracket (match rest {{ Nil ↦ {opened}; Cons _ _ ↦ {stepped} }})
           (λ_. {stepped})"
     );
     let body = after(&choose(stepped, &inner), r#"checked (t "e") passed"#);
@@ -348,12 +348,12 @@ fn a_choice_on_each_turn_of_a_recursion() {
     ));
     let more = format!(
         "
-proc turns (list : List Bytes) : HostIO AFull Body visits [FS, Console] =
+proc turns (list : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match list {{ Nil ↦ passed; Cons a rest ↦ {} }}
 ",
         after(&turn, "turns rest")
     );
-    let body = r#"checked (t "1") (host_bind AFull Body Body (turns args)
+    let body = r#"checked (t "1") (host_bind FullAccess Body Body (turns args)
       (λended. match ended { ResourceBodyOk _ ↦ say (t "e") passed; ResourceBodyErr _ ↦ failed }))"#;
     let expected = [("1ek", FAILED), ("1azek", FAILED), ("1azbcek", FAILED)];
     assert_same(&in_a_buffer(&more, body), expected);
@@ -366,7 +366,7 @@ proc turns (list : List Bytes) : HostIO AFull Body visits [FS, Console] =
 /// arm: in the second one, the program would be right there as well.
 #[test]
 fn a_choice_after_a_stored_step_stays_data() {
-    let pure = "host_pure AFull Bracket
+    let pure = "host_pure FullAccess Bracket
       (Ok ResourceError (ResourceBracketResult Unit Unit) (ResourceBracketOk Unit Unit MkUnit))";
     let choice = choose(&buffer(r#"say (t "i") passed"#), pure);
     let body = format!(
@@ -500,10 +500,10 @@ fn last (args : List Bytes) : Bytes =
     #[test]
     fn a_choice_in_the_buffer_that_follows() {
         let write =
-            |text| format!("host_console AFull Said (write ConsoleStream.Stdout (t \"{text}\"))");
+            |text| format!("host_console FullAccess Said (write ConsoleStream.Stdout (t \"{text}\"))");
         let choice = by_length(1, &write("a"), &write("b"));
         let inner = buffer(&format!(
-            r#"host_bind AFull Said Body ({choice}) (λ_. say (t "i") passed)"#
+            r#"host_bind FullAccess Said Body ({choice}) (λ_. say (t "i") passed)"#
         ));
         let expected = [("1bi3k", PASSED), ("1ai3k", PASSED), ("1bi3k", PASSED)];
         assert_same(&between_writes(&inner), expected);
@@ -617,7 +617,7 @@ fn last (args : List Bytes) : Bytes =
     fn a_second_buffer_whose_body_fails() {
         let choice = by_length(1, &buffer(r#"say (t "i") failed"#), STEPPED);
         let body = format!(
-            r#"say (t "1") (host_bind AFull Bracket Body ({choice})
+            r#"say (t "1") (host_bind FullAccess Bracket Body ({choice})
               (λended. match ended {{
                 Ok (ResourceBracketOk _) ↦ say (t "O") passed;
                 Ok _ ↦ say (t "B") passed;

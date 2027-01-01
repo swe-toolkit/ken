@@ -111,10 +111,12 @@ pub(crate) fn map_formatter_error_spans(
         ElabError::InvalidCapabilityAuthority {
             family,
             authority,
+            allowed,
             span,
         } => ElabError::InvalidCapabilityAuthority {
             family,
             authority,
+            allowed,
             span: map(span),
         },
         ElabError::DuplicateCapabilityFamily { family, span } => {

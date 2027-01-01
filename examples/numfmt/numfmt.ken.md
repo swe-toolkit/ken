@@ -25,7 +25,7 @@ and lists where it differs from GNU.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial`, as the other
+The program declares `program capabilities FS ReadOnly`, as the other
 coreutils examples do, and never uses the filesystem. `RootExecution
 Allow` lets root run it. It uses the interpreter and makes no native
 parity claim.
@@ -35,7 +35,7 @@ any number is scaled. Then it scales the operands, or standard input when
 there are none.
 
 ```ken
-program capabilities FS APartial, RootExecution Allow
+program capabilities FS ReadOnly, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -72,27 +72,27 @@ import Data.Text.HumanSize (HumanIec, HumanIecI, HumanScale, HumanSi, human_size
 import Data.Text.OperandQuote (quote_operand_list)
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   match input {
     MkProcessInput argv _ _ ↦
       match invocation (None HumanScale) argv {
         Usage ↦ usage;
-        BadScale name ↦ stop APartial b"numfmt" (bad_scale name);
+        BadScale name ↦ stop ReadOnly b"numfmt" (bad_scale name);
         Run scale operands ↦
           match operands {
             Nil ↦ read_lines scale;
             Cons _ _ ↦
               host_bind
-                APartial
+                ReadOnly
                 (Turn Unfinished ExitCode)
                 ExitCode
                 (write_progress no_report (scale_operands scale (t "") operands))
                 (λturn.
                   match turn {
-                    Again (MkUnfinished _ report) ↦ finish APartial b"numfmt" report;
-                    Done code ↦ host_pure APartial ExitCode code
+                    Again (MkUnfinished _ report) ↦ finish ReadOnly b"numfmt" report;
+                    Done code ↦ host_pure ReadOnly ExitCode code
                   })
           }
       }
@@ -344,13 +344,13 @@ the bound is over 90 million years away.
 -- A line without its LF, newest octet first, and what has failed so far.
 data Unfinished = MkUnfinished (List UInt8) Report
 
-proc read_lines (scale : HumanScale) : HostIO APartial ExitCode visits [Console] =
+proc read_lines (scale : HumanScale) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Turn Unfinished ExitCode)
     ExitCode
     (repeat_turns
-      APartial
+      ReadOnly
       Unfinished
       ExitCode
       (read_chunk scale)
@@ -358,21 +358,21 @@ proc read_lines (scale : HumanScale) : HostIO APartial ExitCode visits [Console]
       (MkUnfinished (Nil UInt8) no_report))
     (λturn.
       match turn {
-        Done code ↦ host_pure APartial ExitCode code;
+        Done code ↦ host_pure ReadOnly ExitCode code;
         Again (MkUnfinished _ report) ↦ read_failed file_too_large report
       })
 
 proc read_chunk
       (scale : HumanScale) (unfinished : Unfinished)
-    : HostIO APartial (Turn Unfinished ExitCode)
+    : HostIO ReadOnly (Turn Unfinished ExitCode)
     visits [Console] =
   match unfinished {
     MkUnfinished line report ↦
       host_bind
-        APartial
+        ReadOnly
         InputChunk
         (Turn Unfinished ExitCode)
-        (readStdinChunk APartial)
+        (readStdinChunk ReadOnly)
         (λchunk.
           match chunk {
             InputFailed e ↦ done (read_failed (resource_reason e) report);
@@ -383,32 +383,32 @@ proc read_chunk
   }
 
 proc done
-      (ending : HostIO APartial ExitCode)
-    : HostIO APartial (Turn Unfinished ExitCode)
+      (ending : HostIO ReadOnly ExitCode)
+    : HostIO ReadOnly (Turn Unfinished ExitCode)
     visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     ExitCode
     (Turn Unfinished ExitCode)
     ending
-    (λcode. host_pure APartial (Turn Unfinished ExitCode) (Done Unfinished ExitCode code))
+    (λcode. host_pure ReadOnly (Turn Unfinished ExitCode) (Done Unfinished ExitCode code))
 
 proc last_line
       (scale : HumanScale) (line : List UInt8) (report : Report)
-    : HostIO APartial ExitCode
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   match line {
-    Nil ↦ finish APartial b"numfmt" report;
+    Nil ↦ finish ReadOnly b"numfmt" report;
     Cons _ _ ↦
       match number line {
         None ↦ refuse line report;
         Some value ↦
           host_bind
-            APartial
+            ReadOnly
             (Result IOError Unit)
             ExitCode
             (put (human_size scale value))
-            (λwritten. finish APartial b"numfmt" (report_write written report))
+            (λwritten. finish ReadOnly b"numfmt" (report_write written report))
       }
   }
 ```
@@ -435,39 +435,39 @@ reader of a pipe has gone.
 -- unfinished line.
 proc write_progress
       (report : Report) (progress : Progress)
-    : HostIO APartial (Turn Unfinished ExitCode)
+    : HostIO ReadOnly (Turn Unfinished ExitCode)
     visits [Console] =
   match progress {
     Stopped output refused ↦
       done
         (host_bind
-          APartial
+          ReadOnly
           (Result IOError Unit)
           ExitCode
           (put output)
           (λwritten. refuse refused (report_write written report)));
     Going output line ↦
       host_bind
-        APartial
+        ReadOnly
         (Result IOError Unit)
         (Turn Unfinished ExitCode)
         (put output)
         (λwritten.
           match reader_gone written {
-            True ↦ done (finish APartial b"numfmt" (report_write written report));
+            True ↦ done (finish ReadOnly b"numfmt" (report_write written report));
             False ↦
               host_pure
-                APartial
+                ReadOnly
                 (Turn Unfinished ExitCode)
                 (Again Unfinished ExitCode (MkUnfinished line (report_write written report)))
           })
   }
 
 -- Writes to stdout. Empty output is not written, so it cannot fail.
-proc put (output : Bytes) : HostIO APartial (Result IOError Unit) visits [Console] =
+proc put (output : Bytes) : HostIO ReadOnly (Result IOError Unit) visits [Console] =
   match output {
-    b"" ↦ host_pure APartial (Result IOError Unit) (Ok IOError Unit MkUnit);
-    _ ↦ host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout output)
+    b"" ↦ host_pure ReadOnly (Result IOError Unit) (Ok IOError Unit MkUnit);
+    _ ↦ host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout output)
   }
 
 fn reader_gone (written : Result IOError Unit) : Bool =
@@ -481,19 +481,19 @@ fn reader_gone (written : Result IOError Unit) : Bool =
   }
 
 -- A refused number exits 2, or 1 if a result before it was lost.
-proc refuse (text : List UInt8) (report : Report) : HostIO APartial ExitCode visits [Console] =
+proc refuse (text : List UInt8) (report : Report) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     Report
     ExitCode
-    (warn APartial b"numfmt" (bytes_concat b"invalid number: " (quoted text)) report)
+    (warn ReadOnly b"numfmt" (bytes_concat b"invalid number: " (quoted text)) report)
     (λwarned.
       host_bind
-        APartial
+        ReadOnly
         ExitCode
         ExitCode
-        (finish APartial b"numfmt" warned)
-        (λcode. host_pure APartial ExitCode (refused_code code)))
+        (finish ReadOnly b"numfmt" warned)
+        (λcode. host_pure ReadOnly ExitCode (refused_code code)))
 
 fn refused_code (code : ExitCode) : ExitCode =
   match code {
@@ -501,13 +501,13 @@ fn refused_code (code : ExitCode) : ExitCode =
     ExitCode.Failure n ↦ ExitCode.Failure n
   }
 
-proc read_failed (why : Bytes) (report : Report) : HostIO APartial ExitCode visits [Console] =
+proc read_failed (why : Bytes) (report : Report) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     Report
     ExitCode
-    (complain APartial b"numfmt" (bytes_concat b"error reading input: " why) report)
-    (finish APartial b"numfmt")
+    (complain ReadOnly b"numfmt" (bytes_concat b"error reading input: " why) report)
+    (finish ReadOnly b"numfmt")
 
 -- GNU's text, whole. It lists `none`, which this tool refuses.
 fn bad_scale (name : List UInt8) : Bytes =
@@ -521,16 +521,16 @@ fn bad_scale (name : List UInt8) : Bytes =
 fn quoted (text : List UInt8) : Bytes = list_to_bytes (quote_operand_list text)
 
 -- Writes the usage line to stderr and exits with 1.
-proc usage : HostIO APartial ExitCode visits [Console] =
+proc usage : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stderr b"usage: numfmt --to=SCALE [NUMBER...]\n"))
-    (λ_. host_pure APartial ExitCode failure)
+    (λ_. host_pure ReadOnly ExitCode failure)
 
 -- A host error has the C library's text. Every other resource failure is the
 -- tool's own and has no errno.

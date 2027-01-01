@@ -1,4 +1,4 @@
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Filesystem.Authority (readFile)
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
@@ -25,17 +25,17 @@ fn check (path : Bytes) (read : Result FileError Bytes) : Result IOError Bytes =
     }
   }
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS] =
   match input {
     MkProcessInput arguments _ _ ↦ match arguments {
-      Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 74);
+      Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 74);
       Cons path _ ↦ match caps {
-        ProgramCaps.MkProgramCaps cap ↦ host_bind AFull (Result FileError Bytes) ExitCode
-          (host_fs AFull (Result FileError Bytes) (readFile AFull cap (bytes_encode "d2-missing.bin")))
+        ProgramCaps.MkProgramCaps cap ↦ host_bind FullAccess (Result FileError Bytes) ExitCode
+          (host_fs FullAccess (Result FileError Bytes) (readFile FullAccess cap (bytes_encode "d2-missing.bin")))
           (λread. match check path read {
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 75);
-            Ok _ ↦ host_pure AFull ExitCode ExitCode.Success
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 75);
+            Ok _ ↦ host_pure FullAccess ExitCode ExitCode.Success
           })
       }
     }

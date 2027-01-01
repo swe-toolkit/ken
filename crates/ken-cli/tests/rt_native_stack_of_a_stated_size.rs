@@ -26,7 +26,7 @@ const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"
 /// Writes its first argument. Then it makes a list of `n` times two to the `n`
 /// elements, `n` being the number of the others, and takes its length or copies it by
 /// plain recursion. It ends with 7 if the number is right.
-const DEEP: &str = r#"program capabilities FS AFull, RootExecution Allow
+const DEEP: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -64,22 +64,22 @@ fn ends (what : Bytes) (words : List Bytes) : ExitCode =
     False ↦ ExitCode.Failure 9
   }
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [Console] =
   match input {
     MkProcessInput arguments _ _ ↦
       match arguments {
-        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 9);
+        Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 9);
         Cons what words ↦
-          host_bind AFull (Result IOError Unit) ExitCode
-            (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout what))
-            (λ_. host_pure AFull ExitCode (ends what words))
+          host_bind FullAccess (Result IOError Unit) ExitCode
+            (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout what))
+            (λ_. host_pure FullAccess ExitCode (ends what words))
       }
   }
 "#;
 
 /// Claims a signal, says so, waits for the end of standard input, and then divides by
 /// the number of octets that it has read, which is zero.
-const TRAP: &str = r#"program capabilities FS AFull, RootExecution Allow
+const TRAP: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (read, write)
 
@@ -98,25 +98,25 @@ fn asked (answer : Result IOError ReadResult) : Int =
     Ok (ReadResult.Chunk octets) ↦ bytes_length octets
   }
 
-proc held (_claim : Resource ResourceKind.SignalClaim) : HostIO AFull Body visits [Console] =
-  host_bind AFull (Result IOError Unit) Body
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode "held\n")))
+proc held (_claim : Resource ResourceKind.SignalClaim) : HostIO FullAccess Body visits [Console] =
+  host_bind FullAccess (Result IOError Unit) Body
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode "held\n")))
     (λ_.
-      host_bind AFull (Result IOError ReadResult) Body
-        (host_console AFull (Result IOError ReadResult) (read ConsoleStream.Stdin 16))
+      host_bind FullAccess (Result IOError ReadResult) Body
+        (host_console FullAccess (Result IOError ReadResult) (read ConsoleStream.Stdin 16))
         (λanswer.
           match eq_int (div_int 8 (asked answer)) 8 {
-            True ↦ host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit);
+            True ↦ host_pure FullAccess Body (ResourceBodyOk Unit Unit MkUnit);
             False ↦
-              host_bind AFull (Result IOError Unit) Body
-                (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode "more\n")))
-                (λ_. host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit))
+              host_bind FullAccess (Result IOError Unit) Body
+                (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode "more\n")))
+                (λ_. host_pure FullAccess Body (ResourceBodyOk Unit Unit MkUnit))
           }))
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
-    (with_signal_claim AFull Unit Unit (Cons Signal Signal.Terminate (Nil Signal)) held)
-    (λ_. host_pure AFull ExitCode (ExitCode.Failure 7))
+proc main (_input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
+    (with_signal_claim FullAccess Unit Unit (Cons Signal Signal.Terminate (Nil Signal)) held)
+    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure 7))
 "#;
 
 struct Built {

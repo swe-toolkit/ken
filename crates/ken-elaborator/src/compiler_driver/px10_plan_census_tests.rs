@@ -26,8 +26,8 @@ fn px10_native_source(source: &str) -> CompilerSource {
 /// the two native-executing rows declare it in their own source.
 fn root_allowed_smoke() -> String {
     let source = SMOKE.replacen(
-        "program capabilities FS AFull, Process\n",
-        "program capabilities FS AFull, Process, RootExecution Allow\n",
+        "program capabilities FS FullAccess, Process\n",
+        "program capabilities FS FullAccess, Process, RootExecution Allow\n",
         1,
     );
     assert_ne!(source, SMOKE, "the smoke fixture header moved");
@@ -248,12 +248,12 @@ fn native_process_smoke_runs_from_emitted_artifact() {
 /// yields its one unchanged event independently of the Process promotion.
 #[test]
 fn native_tested_console_write_retains_its_single_event() {
-    const SOURCE: &str = r#"program capabilities FS APartial, RootExecution Allow
+    const SOURCE: &str = r#"program capabilities FS ReadOnly, RootExecution Allow
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_program)
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_program APartial (print_line "unavailable-control")
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_program ReadOnly (print_line "unavailable-control")
 "#;
     in_census_thread("native-tested-unavailable-control", || {
         let preparation = prepare_native_program_sources(

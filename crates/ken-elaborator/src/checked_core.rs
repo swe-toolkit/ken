@@ -9250,10 +9250,10 @@ fn target (n : Int) : Int = n
         std::thread::Builder::new()
             .stack_size(256 * 1024 * 1024)
             .spawn(|| {
-                let source = "program capabilities FS APartial\n\
+                let source = "program capabilities FS ReadOnly\n\
                     import Capability.Process.Exit (host_pure)\n\
-                    proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)\n\
-                      : HostIO APartial ExitCode visits [FS] = host_pure APartial ExitCode ExitCode.Success";
+                    proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)\n\
+                      : HostIO ReadOnly ExitCode visits [FS] = host_pure ReadOnly ExitCode ExitCode.Success";
                 let package_name = "rt_motive_prelude_proof";
                 let preparation = crate::compiler_driver::prepare_native_program_sources(
                     package_name,

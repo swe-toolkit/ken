@@ -17,7 +17,7 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::process::Command;
 
-const PROGRAM: &str = r#"program capabilities FS APartial
+const PROGRAM: &str = r#"program capabilities FS ReadOnly
 
 import Capability.Process.Exit (host_pure)
 
@@ -42,14 +42,14 @@ fn judged (found : Recovery) (octets : Int) : ExitCode =
       }
   }
 
-fn main (input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial ExitCode =
+fn main (input : ProcessInput) (_caps : ProgramCaps ReadOnly) : HostIO ReadOnly ExitCode =
   match input {
     MkProcessInput arguments _ _ ↦
       match arguments {
-        Nil ↦ host_pure APartial ExitCode (ExitCode.Failure (2 : UInt8));
+        Nil ↦ host_pure ReadOnly ExitCode (ExitCode.Failure (2 : UInt8));
         Cons log _ ↦
           host_pure
-            APartial
+            ReadOnly
             ExitCode
             (judged (recover (from_host (bytes_to_list log))) (bytes_length log))
       }

@@ -1,4 +1,4 @@
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 import Capability.Process.Exit (host_pure)
 import Data.Vector.Vector (Vec, VNil, VCons)
@@ -70,7 +70,7 @@ fn after_twelve (a : UInt8) (b : UInt8) (c : UInt8) (d : UInt8) (e : UInt8) (f :
       }
   }
 
-fn main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode =
-  host_pure APartial ExitCode
+fn main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode =
+  host_pure ReadOnly ExitCode
     (ExitCode.Failure (int_to_uint8_raw (end_octets (loopback_tail (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero)))))))))))))))))))

@@ -1,6 +1,6 @@
 -- CAT-DATA-NUMERIC-NAT-TO-INT AC-3. Converts 100000, built as a product so
 -- that the source holds no long literal, and prints it in decimal.
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 import Capability.Console.Text (print_line)
 
@@ -15,10 +15,10 @@ const ten : Nat = Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero)))))))))
 const hundred : Nat = mul ten ten
 
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   host_program
-    APartial
+    ReadOnly
     (print_line
       (list_char_to_string (render_decimal (nat_to_int (mul ten (mul hundred hundred))))))

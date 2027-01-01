@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 import Capability.Process.Exit (host_pure)
 fn code (n : Nat) : UInt8 =
   match n {
@@ -24,6 +24,6 @@ fn count (fuel : Nat) (n : Nat) : Nat =
     Zero |-> Suc n;
     Suc smaller |-> apply_n (count smaller) (Suc (Suc Zero)) n
   }
-proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
-  host_pure AFull ExitCode (ExitCode.Failure (code (count (Suc (Suc Zero)) Zero)))
+proc main (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
+  host_pure FullAccess ExitCode (ExitCode.Failure (code (count (Suc (Suc Zero)) Zero)))

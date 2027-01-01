@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 -- Stages `PQRS` at the start of an 8-octet buffer, writes a Bytes value into
 -- target.bin with writeBytesAt through that buffer, then freezes the staged
@@ -80,11 +80,11 @@ const Body : Type = ResourceBodyResult Unit Bytes
 
 proc write_unless_control
       (mode : Bytes) (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
-    : HostIO AFull (Result ResourceError Unit)
+    : HostIO FullAccess (Result ResourceError Unit)
     visits [FS] =
   match eq_int (first_letter mode) (99 : Int) {
-    True ↦ host_pure AFull (Result ResourceError Unit) (Ok ResourceError Unit MkUnit);
-    False ↦ writeBytesAt AFull file (offset mode) buffer (payload mode)
+    True ↦ host_pure FullAccess (Result ResourceError Unit) (Ok ResourceError Unit MkUnit);
+    False ↦ writeBytesAt FullAccess file (offset mode) buffer (payload mode)
   }
 
 fn staged_line (frozen : Result ResourceError Bytes) : Bytes =
@@ -98,22 +98,22 @@ proc write_then_read_staged
       (file : Resource ResourceKind.FsHandle)
       (buffer : BufferHandle)
       (staged : BufferSpan)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Unit)
     Body
     (write_unless_control mode file buffer)
     (λwritten.
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError Bytes)
         Body
-        (freeze AFull buffer staged)
+        (freeze FullAccess buffer staged)
         (λfrozen.
           host_pure
-            AFull
+            FullAccess
             Body
             (ResourceBodyOk
               Unit
@@ -122,16 +122,16 @@ proc write_then_read_staged
 
 proc write_payload
       (mode : Bytes) (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError BufferSpan)
     Body
-    (thaw AFull buffer (0 : Int) (t "PQRS"))
+    (thaw FullAccess buffer (0 : Int) (t "PQRS"))
     (λstaged.
       match staged {
-        Err _ ↦ host_pure AFull Body (ResourceBodyOk Unit Bytes (t "staging failed"));
+        Err _ ↦ host_pure FullAccess Body (ResourceBodyOk Unit Bytes (t "staging failed"));
         Ok span ↦ write_then_read_staged mode file buffer span
       })
 
@@ -151,14 +151,14 @@ fn opened (outcome : Result ResourceError (ResourceBracketResult Unit Bytes)) : 
 
 proc with_window
       (mode : Bytes) (file : Resource ResourceKind.FsHandle)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult Unit Bytes))
     Body
-    (withBuffer AFull Unit Bytes (8 : Int) (write_payload mode file))
-    (λoutcome. host_pure AFull Body (opened outcome))
+    (withBuffer FullAccess Unit Bytes (8 : Int) (write_payload mode file))
+    (λoutcome. host_pure FullAccess Body (opened outcome))
 
 fn line (outcome : Result FileError (ResourceBracketResult Unit Bytes)) : Bytes =
   match outcome {
@@ -167,8 +167,8 @@ fn line (outcome : Result FileError (ResourceBracketResult Unit Bytes)) : Bytes 
   }
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -177,11 +177,11 @@ proc main
           match arguments {
             Cons mode _ ↦
               host_bind
-                AFull
+                FullAccess
                 (Result FileError (ResourceBracketResult Unit Bytes))
                 ExitCode
                 (withResource
-                  AFull
+                  FullAccess
                   Unit
                   Bytes
                   cap
@@ -190,15 +190,15 @@ proc main
                   (with_window mode))
                 (λoutcome.
                   host_bind
-                    AFull
+                    FullAccess
                     (Result IOError Unit)
                     ExitCode
                     (host_console
-                      AFull
+                      FullAccess
                       (Result IOError Unit)
                       (write ConsoleStream.Stdout (bytes_concat (line outcome) (t "\n"))))
-                    (λ_. host_pure AFull ExitCode ExitCode.Success));
-            Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 2)
+                    (λ_. host_pure FullAccess ExitCode ExitCode.Success));
+            Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 2)
           }
       }
   }

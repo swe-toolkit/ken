@@ -2490,12 +2490,12 @@ mod exact_inventory_tests {
 import Capability.Process.Exit (host_console)
 import Capability.Console.Text (flush)
 proc first (_value : Unit)
-  : HostIO AFull (Result IOError Unit) visits [Console] =
-  host_console AFull (Result IOError Unit) (flush ConsoleStream.Stdout)
+  : HostIO FullAccess (Result IOError Unit) visits [Console] =
+  host_console FullAccess (Result IOError Unit) (flush ConsoleStream.Stdout)
 
 proc second (_value : Unit)
-  : HostIO AFull (Result IOError Unit) visits [Console] =
-  host_console AFull (Result IOError Unit) (flush ConsoleStream.Stdout)
+  : HostIO FullAccess (Result IOError Unit) visits [Console] =
+  host_console FullAccess (Result IOError Unit) (flush ConsoleStream.Stdout)
 "#,
             )
             .with_roots(vec![

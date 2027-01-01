@@ -75,12 +75,12 @@ sort, and lines that compare equal keep their order.
 
 ## The program
 
-The program declares `program capabilities FS AFull "/" FollowWithinScope`: it
+The program declares `program capabilities FS FullAccess "/" FollowWithinScope`: it
 reads files and creates or replaces the one of `-o`, wherever its user may, and
 it follows every symbolic link. `RootExecution Allow` lets root run it.
 
 ```ken
-program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
+program capabilities FS FullAccess "/" FollowWithinScope, RootExecution Allow
 
 import Algorithm.Sorting.Comparators
   (Total, Transitive, all_equivalent, by_key, then_by, turned)
@@ -169,8 +169,8 @@ import Data.Text.ShellEscape (shell_escape_always_bytes, shell_escape_bytes)
 import Data.Text.VersionOrder (version_key)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Entropy] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -186,11 +186,11 @@ proc main
 -- The names of --files0-from are read first. Then the options are looked at together, and
 -- --debug warns. Then the random octets are read, and the operands are looked at.
 proc run
-      (cap : Cap AFull) (settings : Settings) (buffer : BufferHandle)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (settings : Settings) (buffer : BufferHandle)
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Entropy] =
   host_bind
-    AFull
+    FullAccess
     (Result Ending Settings)
     ExitCode
     (with_named_inputs cap buffer settings)
@@ -202,7 +202,7 @@ proc run
             Err ending ↦ finish_early ending;
             Ok keys ↦
               host_bind
-                AFull
+                FullAccess
                 (Result IOError Unit)
                 ExitCode
                 (warn whole keys)
@@ -211,11 +211,14 @@ proc run
       })
 
 proc run_with
-      (cap : Cap AFull) (buffer : BufferHandle) (settings : Settings) (keys : List Lettered)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess)
+      (buffer : BufferHandle)
+      (settings : Settings)
+      (keys : List Lettered)
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Entropy] =
   host_bind
-    AFull
+    FullAccess
     (Result Bytes Int)
     ExitCode
     (random_number cap buffer settings keys)
@@ -2532,22 +2535,25 @@ The octets are read before any input, and only if a key asks for them.
 
 ```ken
 proc random_number
-      (cap : Cap AFull) (buffer : BufferHandle) (settings : Settings) (keys : List Lettered)
-    : HostIO AFull (Result Bytes Int)
+      (cap : Cap FullAccess)
+      (buffer : BufferHandle)
+      (settings : Settings)
+      (keys : List Lettered)
+    : HostIO FullAccess (Result Bytes Int)
     visits [FS, Entropy] =
   match some_key is_random keys {
-    False ↦ host_pure AFull (Result Bytes Int) (Ok Bytes Int 0);
+    False ↦ host_pure FullAccess (Result Bytes Int) (Ok Bytes Int 0);
     True ↦
       match random_source settings {
         None ↦
           host_bind
-            AFull
+            FullAccess
             (Result IOError Bytes)
             (Result Bytes Int)
-            (host_entropy AFull (Result IOError Bytes) (random_bytes random_octets))
+            (host_entropy FullAccess (Result IOError Bytes) (random_bytes random_octets))
             (λgiven.
               host_pure
-                AFull
+                FullAccess
                 (Result Bytes Int)
                 (match given {
                   Err cause ↦
@@ -2590,31 +2596,32 @@ fn random_source (settings : Settings) : Option Bytes =
   }
 
 proc read_random
-      (cap : Cap AFull) (buffer : BufferHandle) (name : Bytes)
-    : HostIO AFull (Result Bytes Int)
+      (cap : Cap FullAccess) (buffer : BufferHandle) (name : Bytes)
+    : HostIO FullAccess (Result Bytes Int)
     visits [FS] =
   match name {
     b"" ↦
       host_pure
-        AFull
+        FullAccess
         (Result Bytes Int)
         (Err Bytes Int (about b"open failed: " name (io_error_text IOError.NotFound)));
     _ ↦
       host_bind
-        AFull
+        FullAccess
         (Result FileError (ResourceBracketResult InputChunk InputChunk))
         (Result Bytes Int)
         (withResource
-          AFull
+          FullAccess
           InputChunk
           InputChunk
           cap
           name
           ResourceOpenMode.ResourceRead
-          (λfile. resource_as_error AFull InputChunk (readNextChunk AFull file buffer)))
+          (λfile.
+            resource_as_error FullAccess InputChunk (readNextChunk FullAccess file buffer)))
         (λdone.
           host_pure
-            AFull
+            FullAccess
             (Result Bytes Int)
             (match done {
               Err (MkFileError _ _ cause) ↦
@@ -3011,15 +3018,15 @@ fn takes_letter (letter : UInt8) (key : Lettered) : Bool =
 
 proc warn
       (settings : Settings) (keys : List Lettered)
-    : HostIO AFull (Result IOError Unit)
+    : HostIO FullAccess (Result IOError Unit)
     visits [Console] =
   match settings {
     MkSettings _ _ _ (MkChoices _ _ _ _ debug) _ ↦
       match debug {
-        False ↦ host_pure AFull (Result IOError Unit) (Ok IOError Unit MkUnit);
+        False ↦ host_pure FullAccess (Result IOError Unit) (Ok IOError Unit MkUnit);
         True ↦
           host_console
-            AFull
+            FullAccess
             (Result IOError Unit)
             (write
               ConsoleStream.Stderr
@@ -3568,20 +3575,20 @@ as lines are, and take the place of the operands.
 
 ```ken
 proc with_named_inputs
-      (cap : Cap AFull) (buffer : BufferHandle) (settings : Settings)
-    : HostIO AFull (Result Ending Settings)
+      (cap : Cap FullAccess) (buffer : BufferHandle) (settings : Settings)
+    : HostIO FullAccess (Result Ending Settings)
     visits [FS, Console] =
   match settings {
     MkSettings letters keys separator choices operands ↦
       match choices {
         MkChoices _ _ _ names _ ↦
           match names {
-            None ↦ host_pure AFull (Result Ending Settings) (Ok Ending Settings settings);
+            None ↦ host_pure FullAccess (Result Ending Settings) (Ok Ending Settings settings);
             Some file ↦
               match reverse Bytes operands {
                 Cons extra _ ↦
                   host_pure
-                    AFull
+                    FullAccess
                     (Result Ending Settings)
                     (Err
                       Ending
@@ -3593,7 +3600,7 @@ proc with_named_inputs
                           b"\nfile operands cannot be combined with --files0-from")));
                 Nil ↦
                   host_bind
-                    AFull
+                    FullAccess
                     (Result Bytes Seen)
                     (Result Ending Settings)
                     (read_input
@@ -3608,7 +3615,7 @@ proc with_named_inputs
                       file)
                     (λread.
                       host_pure
-                        AFull
+                        FullAccess
                         (Result Ending Settings)
                         (match names_in file read {
                           Err problem ↦ Err Ending Settings (trouble problem);
@@ -3681,25 +3688,25 @@ as an error, with `resource_as_error` from `Capability.System.Resource`.
 
 ```ken
 proc with_buffer
-      (body : BufferHandle → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (body : BufferHandle → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult ExitCode ExitCode))
     ExitCode
     (withBuffer
-      AFull
+      FullAccess
       ExitCode
       ExitCode
       chunk_capacity
-      (λbuffer. resource_as_error AFull ExitCode (body buffer)))
+      (λbuffer. resource_as_error FullAccess ExitCode (body buffer)))
     (λdone.
       match done {
         Err e ↦ complain (resource_reason e);
         Ok bracket ↦
           host_pure
-            AFull
+            FullAccess
             ExitCode
             (match resource_bracket_end ExitCode bracket {
               ResourceReleased code ↦ code;
@@ -3712,8 +3719,8 @@ proc with_buffer
 const chunk_capacity : Int = 4096
 
 proc run_job
-      (cap : Cap AFull) (job : Job) (buffer : BufferHandle)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (job : Job) (buffer : BufferHandle)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match job {
     MkJob work order debug unique nul output inputs ↦
@@ -3728,16 +3735,16 @@ proc run_job
   }
 
 proc arrange
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (plan : Plan)
       (buffer : BufferHandle)
       (merges : Bool)
       (output : Option Bytes)
       (inputs : List Bytes)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Option Bytes)
     ExitCode
     (first_unreadable cap inputs)
@@ -3754,7 +3761,7 @@ proc arrange
                 merges
                 inputs
                 b"'standard output'"
-                (host_pure AFull (Option Bytes) (None Bytes))
+                (host_pure FullAccess (Option Bytes) (None Bytes))
                 put;
             Some name ↦
               with_file
@@ -3777,38 +3784,38 @@ proc arrange
 -- Opens the file of -o and runs the body with it. A failed close is a failed write, unless
 -- something failed before it.
 proc with_file
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (name : Bytes)
       (mode : ResourceOpenMode)
-      (body : Resource ResourceKind.FsHandle → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (body : Resource ResourceKind.FsHandle → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match name {
     b"" ↦ complain (about b"open failed: " name (io_error_text IOError.NotFound));
     _ ↦
       host_bind
-        AFull
+        FullAccess
         (Result FileError (ResourceBracketResult ExitCode ExitCode))
         ExitCode
         (withResource
-          AFull
+          FullAccess
           ExitCode
           ExitCode
           cap
           name
           mode
-          (λfile. resource_as_error AFull ExitCode (body file)))
+          (λfile. resource_as_error FullAccess ExitCode (body file)))
         (λdone.
           match done {
             Err (MkFileError _ _ cause) ↦ refused_output cap name cause;
             Ok bracket ↦
               match resource_bracket_end ExitCode bracket {
-                ResourceReleased code ↦ host_pure AFull ExitCode code;
+                ResourceReleased code ↦ host_pure FullAccess ExitCode code;
                 ResourceNoValue e ↦ complain (write_error e);
                 ResourceUnreleased code e ↦
                   match code {
                     ExitCode.Success ↦ complain (write_error e);
-                    ExitCode.Failure _ ↦ host_pure AFull ExitCode code
+                    ExitCode.Failure _ ↦ host_pure FullAccess ExitCode code
                   }
               }
           })
@@ -3817,8 +3824,8 @@ proc with_file
 -- The kernel takes a name with a slash at its end for a folder, if the folder that it would
 -- be in is there. The host tells the reason why there is none.
 proc refused_output
-      (cap : Cap AFull) (name : Bytes) (cause : IOError)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (name : Bytes) (cause : IOError)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match reverse UInt8 (bytes_to_list name) {
     Nil ↦ cannot_open name cause;
@@ -3826,13 +3833,13 @@ proc refused_output
       match last {
         47 ↦
           host_bind
-            AFull
+            FullAccess
             (Result FileError FileMetadata)
             ExitCode
             (host_fs
-              AFull
+              FullAccess
               (Result FileError FileMetadata)
-              (file_metadata AFull cap (folder_of (without_last_name False rest))))
+              (file_metadata FullAccess cap (folder_of (without_last_name False rest))))
             (λfolder.
               match folder {
                 Err _ ↦ cannot_open name cause;
@@ -3853,7 +3860,10 @@ proc refused_output
       }
   }
 
-proc cannot_open (name : Bytes) (cause : IOError) : HostIO AFull ExitCode visits [Console] =
+proc cannot_open
+      (name : Bytes) (cause : IOError)
+    : HostIO FullAccess ExitCode
+    visits [Console] =
   complain (about b"open failed: " name (io_error_text cause))
 
 -- A name from its end, without its last part. `named` says that a part of that was seen.
@@ -3884,58 +3894,61 @@ fn write_error (failure : ResourceError) : Bytes =
 -- for the working directory, so the tool answers for one itself. A named pipe is not
 -- opened here, since that would take it from its writer.
 proc first_unreadable
-      (cap : Cap AFull) (inputs : List Bytes)
-    : HostIO AFull (Option Bytes)
+      (cap : Cap FullAccess) (inputs : List Bytes)
+    : HostIO FullAccess (Option Bytes)
     visits [FS] =
   match inputs {
-    Nil ↦ host_pure AFull (Option Bytes) (None Bytes);
+    Nil ↦ host_pure FullAccess (Option Bytes) (None Bytes);
     Cons name more ↦
       match name {
         b"-" ↦ first_unreadable cap more;
         b"" ↦
           host_pure
-            AFull
+            FullAccess
             (Option Bytes)
             (Some Bytes (about b"cannot read: " name (io_error_text IOError.NotFound)));
         _ ↦
           host_bind
-            AFull
+            FullAccess
             (Option Bytes)
             (Option Bytes)
             (unreadable cap name)
             (λproblem.
               match problem {
                 None ↦ first_unreadable cap more;
-                Some _ ↦ host_pure AFull (Option Bytes) problem
+                Some _ ↦ host_pure FullAccess (Option Bytes) problem
               })
       }
   }
 
-proc unreadable (cap : Cap AFull) (name : Bytes) : HostIO AFull (Option Bytes) visits [FS] =
+proc unreadable
+      (cap : Cap FullAccess) (name : Bytes)
+    : HostIO FullAccess (Option Bytes)
+    visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError FileMetadata)
     (Option Bytes)
-    (target_metadata AFull cap name)
+    (target_metadata FullAccess cap name)
     (λfound.
       match is_pipe found {
-        True ↦ host_pure AFull (Option Bytes) (None Bytes);
+        True ↦ host_pure FullAccess (Option Bytes) (None Bytes);
         False ↦
           host_bind
-            AFull
+            FullAccess
             (Result FileError (ResourceBracketResult Unit Unit))
             (Option Bytes)
             (withResource
-              AFull
+              FullAccess
               Unit
               Unit
               cap
               name
               ResourceOpenMode.ResourceRead
-              (λ_. resource_as_error AFull Unit (host_pure AFull Unit MkUnit)))
+              (λ_. resource_as_error FullAccess Unit (host_pure FullAccess Unit MkUnit)))
             (λopened.
               host_pure
-                AFull
+                FullAccess
                 (Option Bytes)
                 (match opened {
                   Ok _ ↦ None Bytes;
@@ -3966,31 +3979,31 @@ makes the message for a failed read from its reason.
 
 ```ken
 -- Reads the next chunk.
-const Source : Type = HostIO AFull InputChunk
+const Source : Type = HostIO FullAccess InputChunk
 
 proc read_input
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (plan : Plan)
       (buffer : BufferHandle)
       (refused : Bytes → Bytes)
       (seen : Seen)
       (name : Bytes)
-    : HostIO AFull (Result Bytes Seen)
+    : HostIO FullAccess (Result Bytes Seen)
     visits [FS, Console] =
   match name {
-    b"-" ↦ read_all plan refused seen (readStdinChunk AFull);
+    b"-" ↦ read_all plan refused seen (readStdinChunk FullAccess);
     b"" ↦
       host_pure
-        AFull
+        FullAccess
         (Result Bytes Seen)
         (Err Bytes Seen (about b"open failed: " name (io_error_text IOError.NotFound)));
     _ ↦
       host_bind
-        AFull
+        FullAccess
         (Result FileError (ResourceBracketResult (Result Bytes Seen) (Result Bytes Seen)))
         (Result Bytes Seen)
         (withResource
-          AFull
+          FullAccess
           (Result Bytes Seen)
           (Result Bytes Seen)
           cap
@@ -3998,12 +4011,12 @@ proc read_input
           ResourceOpenMode.ResourceRead
           (λfile.
             resource_as_error
-              AFull
+              FullAccess
               (Result Bytes Seen)
-              (read_all plan refused seen (readNextChunk AFull file buffer))))
+              (read_all plan refused seen (readNextChunk FullAccess file buffer))))
         (λdone.
           host_pure
-            AFull
+            FullAccess
             (Result Bytes Seen)
             (match done {
               Err (MkFileError _ _ cause) ↦
@@ -4021,14 +4034,14 @@ proc read_input
 
 proc read_all
       (plan : Plan) (refused : Bytes → Bytes) (seen : Seen) (source : Source)
-    : HostIO AFull (Result Bytes Seen)
+    : HostIO FullAccess (Result Bytes Seen)
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Turn Carry (Result Bytes Seen))
     (Result Bytes Seen)
     (repeat_turns
-      AFull
+      FullAccess
       Carry
       (Result Bytes Seen)
       (read_chunk plan refused source)
@@ -4036,7 +4049,7 @@ proc read_all
       (MkCarry seen b""))
     (λturn.
       host_pure
-        AFull
+        FullAccess
         (Result Bytes Seen)
         (match turn {
           Done read ↦ read;
@@ -4045,16 +4058,16 @@ proc read_all
 
 proc read_chunk
       (plan : Plan) (refused : Bytes → Bytes) (source : Source) (carry : Carry)
-    : HostIO AFull (Turn Carry (Result Bytes Seen))
+    : HostIO FullAccess (Turn Carry (Result Bytes Seen))
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     InputChunk
     (Turn Carry (Result Bytes Seen))
     source
     (λchunk.
       host_pure
-        AFull
+        FullAccess
         (Turn Carry (Result Bytes Seen))
         (match chunk {
           InputEnd ↦ Done Carry (Result Bytes Seen) (Ok Bytes Seen (at_end plan carry));
@@ -4069,18 +4082,18 @@ proc read_chunk
         }))
 
 proc check_input
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (plan : Plan)
       (buffer : BufferHandle)
       (quiet : Bool)
       (inputs : List Bytes)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match inputs {
-    Nil ↦ host_pure AFull ExitCode ExitCode.Success;
+    Nil ↦ host_pure FullAccess ExitCode ExitCode.Success;
     Cons name _ ↦
       host_bind
-        AFull
+        FullAccess
         (Result Bytes Seen)
         ExitCode
         (read_input
@@ -4095,13 +4108,13 @@ proc check_input
             Err problem ↦ complain problem;
             Ok seen ↦
               match seen {
-                Collected _ ↦ host_pure AFull ExitCode ExitCode.Success;
+                Collected _ ↦ host_pure FullAccess ExitCode ExitCode.Success;
                 Checks checked ↦
                   match checked {
-                    Unbroken _ _ ↦ host_pure AFull ExitCode ExitCode.Success;
+                    Unbroken _ _ ↦ host_pure FullAccess ExitCode ExitCode.Success;
                     Disorder number line ↦
                       match quiet {
-                        True ↦ host_pure AFull ExitCode (ExitCode.Failure 1);
+                        True ↦ host_pure FullAccess ExitCode (ExitCode.Failure 1);
                         False ↦ tell (disorder plan name number line) (ExitCode.Failure 1)
                       }
                   }
@@ -4130,22 +4143,25 @@ a list of its own.
 ```ken
 -- The lists of entries, the last input first. A sort has one list.
 proc read_inputs
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (plan : Plan)
       (buffer : BufferHandle)
       (merges : Bool)
       (lists : List (List Entry))
       (inputs : List Bytes)
-    : HostIO AFull (Result Bytes (List (List Entry)))
+    : HostIO FullAccess (Result Bytes (List (List Entry)))
     visits [FS, Console] =
   match inputs {
     Nil ↦
-      host_pure AFull (Result Bytes (List (List Entry))) (Ok Bytes (List (List Entry)) lists);
+      host_pure
+        FullAccess
+        (Result Bytes (List (List Entry)))
+        (Ok Bytes (List (List Entry)) lists);
     Cons name more ↦
       match begin_list merges lists {
         MkLists present earlier ↦
           host_bind
-            AFull
+            FullAccess
             (Result Bytes Seen)
             (Result Bytes (List (List Entry)))
             (read_input cap plan buffer (about b"read failed: " name) (Collected present) name)
@@ -4153,7 +4169,7 @@ proc read_inputs
               match read {
                 Err problem ↦
                   host_pure
-                    AFull
+                    FullAccess
                     (Result Bytes (List (List Entry)))
                     (Err Bytes (List (List Entry)) problem);
                 Ok seen ↦
@@ -4225,7 +4241,7 @@ which of the two GNU would say, if every later write fails as well.
 -- What came of a write. ReaderGone is for a pipe that nobody reads any more.
 data Written = AllWritten | NotWritten Bytes | ReaderGone
 
-const Writer : Type = Bytes → HostIO AFull Written
+const Writer : Type = Bytes → HostIO FullAccess Written
 
 -- The text that waits, whether its last line has 4,096 octets or more, how many octets at
 -- its end are marks, and the entries after it.
@@ -4258,18 +4274,18 @@ fn filled
   }
 
 proc read_and_write
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (plan : Plan)
       (buffer : BufferHandle)
       (merges : Bool)
       (inputs : List Bytes)
       (output : Bytes)
-      (prepare : HostIO AFull (Option Bytes))
+      (prepare : HostIO FullAccess (Option Bytes))
       (writer : Writer)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result Bytes (List (List Entry)))
     ExitCode
     (read_inputs cap plan buffer merges (Nil (List Entry)) inputs)
@@ -4278,7 +4294,7 @@ proc read_and_write
         Err problem ↦ complain problem;
         Ok lists ↦
           host_bind
-            AFull
+            FullAccess
             (Option Bytes)
             ExitCode
             prepare
@@ -4291,16 +4307,16 @@ proc read_and_write
 
 proc emptied
       (name : Bytes) (file : Resource ResourceKind.FsHandle)
-    : HostIO AFull (Option Bytes)
+    : HostIO FullAccess (Option Bytes)
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Unit)
     (Option Bytes)
     (without_text file)
     (λdone.
       host_pure
-        AFull
+        FullAccess
         (Option Bytes)
         (match done {
           Ok _ ↦ None Bytes;
@@ -4313,20 +4329,21 @@ proc emptied
 -- Only a regular file has a length. GNU writes to a pipe or a device as it is.
 proc without_text
       (file : Resource ResourceKind.FsHandle)
-    : HostIO AFull (Result ResourceError Unit)
+    : HostIO FullAccess (Result ResourceError Unit)
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError FileMetadata)
     (Result ResourceError Unit)
-    (resourceMetadata AFull file)
+    (resourceMetadata FullAccess file)
     (λobserved.
       match observed {
-        Err e ↦ host_pure AFull (Result ResourceError Unit) (Err ResourceError Unit e);
+        Err e ↦ host_pure FullAccess (Result ResourceError Unit) (Err ResourceError Unit e);
         Ok metadata ↦
           match is_regular metadata {
-            True ↦ setLength AFull file 0;
-            False ↦ host_pure AFull (Result ResourceError Unit) (Ok ResourceError Unit MkUnit)
+            True ↦ setLength FullAccess file 0;
+            False ↦
+              host_pure FullAccess (Result ResourceError Unit) (Ok ResourceError Unit MkUnit)
           }
       })
 
@@ -4344,16 +4361,16 @@ fn is_regular (metadata : FileMetadata) : Bool =
 
 proc write_entries
       (plan : Plan) (output : Bytes) (writer : Writer) (entries : List Entry)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match plan {
     MkPlan _ _ show _ _ ↦
       host_bind
-        AFull
+        FullAccess
         (Turn Waiting Written)
         ExitCode
         (repeat_turns
-          AFull
+          FullAccess
           Waiting
           Written
           (write_next show output writer)
@@ -4363,9 +4380,9 @@ proc write_entries
           match turn {
             Done written ↦
               match written {
-                AllWritten ↦ host_pure AFull ExitCode ExitCode.Success;
+                AllWritten ↦ host_pure FullAccess ExitCode ExitCode.Success;
                 NotWritten problem ↦ complain problem;
-                ReaderGone ↦ host_pure AFull ExitCode (ExitCode.Failure 2)
+                ReaderGone ↦ host_pure FullAccess ExitCode (ExitCode.Failure 2)
               };
             Again _ ↦ complain (write_problem b"write" output (errno_text 27))
           })
@@ -4373,7 +4390,7 @@ proc write_entries
 
 proc write_next
       (show : Bytes → Shown) (output : Bytes) (writer : Writer) (waiting : Waiting)
-    : HostIO AFull (Turn Waiting Written)
+    : HostIO FullAccess (Turn Waiting Written)
     visits [FS, Console] =
   match waiting {
     MkWaiting text long marks entries ↦
@@ -4400,16 +4417,16 @@ proc write_next
           })
       in
         match text {
-          b"" ↦ host_pure AFull (Turn Waiting Written) (Done Waiting Written AllWritten);
+          b"" ↦ host_pure FullAccess (Turn Waiting Written) (Done Waiting Written AllWritten);
           _ ↦
             host_bind
-              AFull
+              FullAccess
               Written
               (Turn Waiting Written)
               (writer piece)
               (λwritten.
                 host_pure
-                  AFull
+                  FullAccess
                   (Turn Waiting Written)
                   (match written {
                     NotWritten why ↦
@@ -4461,16 +4478,16 @@ fn write_problem (call : Bytes) (output : Bytes) (why : Bytes) : Bytes =
 
 proc write_piece
       (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle) (text : Bytes)
-    : HostIO AFull Written
+    : HostIO FullAccess Written
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Unit)
     Written
-    (writeNextBytes AFull file buffer text)
+    (writeNextBytes FullAccess file buffer text)
     (λwritten.
       host_pure
-        AFull
+        FullAccess
         Written
         (match written {
           Ok _ ↦ AllWritten;
@@ -4481,15 +4498,15 @@ proc write_piece
             }
         }))
 
-proc put (text : Bytes) : HostIO AFull Written visits [Console] =
+proc put (text : Bytes) : HostIO FullAccess Written visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     Written
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
     (λwritten.
       host_pure
-        AFull
+        FullAccess
         Written
         (match written {
           Ok _ ↦ AllWritten;
@@ -4515,37 +4532,37 @@ A name is printed bare in a message unless it needs quotes, and always bare by
 `-c`. The reason is the C library's text for the host's error.
 
 ```ken
-proc finish_early (ending : Ending) : HostIO AFull ExitCode visits [Console] =
+proc finish_early (ending : Ending) : HostIO FullAccess ExitCode visits [Console] =
   match ending {
     Refusal code problem ↦ tell (bytes_concat problem b"\n") code;
     OwnText text ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError Unit)
         ExitCode
-        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
+        (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
         (λwritten.
           match write_error_text (after_write written NoneLost) {
-            None ↦ host_pure AFull ExitCode ExitCode.Success;
+            None ↦ host_pure FullAccess ExitCode ExitCode.Success;
             Some problem ↦ complain problem
           })
   }
 
-proc complain (problem : Bytes) : HostIO AFull ExitCode visits [Console] =
+proc complain (problem : Bytes) : HostIO FullAccess ExitCode visits [Console] =
   tell (bytes_concat problem b"\n") (ExitCode.Failure 2)
 
 -- Writes `sort: ` and the message to stderr and ends with this code, whether or not it
 -- could be written.
-proc tell (message : Bytes) (code : ExitCode) : HostIO AFull ExitCode visits [Console] =
+proc tell (message : Bytes) (code : ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
     (host_console
-      AFull
+      FullAccess
       (Result IOError Unit)
       (write ConsoleStream.Stderr (bytes_concat b"sort: " message)))
-    (λ_. host_pure AFull ExitCode code)
+    (λ_. host_pure FullAccess ExitCode code)
 
 fn about (what : Bytes) (name : Bytes) (why : Bytes) : Bytes =
   bytes_concat what (around (shell_escape_bytes name) b": " why)

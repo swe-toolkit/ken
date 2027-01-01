@@ -30,27 +30,27 @@ const OPERATIONS: &str = include_str!("fixtures/rt_fs_absolute_paths/operations.
 const RUN_DEADLINE: &str = "120";
 
 /// The whole system, asking for links.
-const WHOLE: &str = r#"FS AFull "/" FollowWithinScope, Process"#;
+const WHOLE: &str = r#"FS FullAccess "/" FollowWithinScope, Process"#;
 
 /// Each verb and how the program performs it on `first` and `second`.
 const VERBS: &[(&str, &str)] = &[
-    ("read", "text_by (read_bytes AFull cap first)"),
-    ("readlink", "text_by (read_link AFull cap first)"),
-    ("kind", "described (file_metadata AFull cap first)"),
-    ("write", "done_by (write_file AFull cap first CreatePolicy.CreateOrTruncate second)"),
-    ("keep", "done_by (write_file AFull cap first CreatePolicy.CreateOrKeep second)"),
-    ("new", "done_by (write_file AFull cap first CreatePolicy.CreateNew second)"),
-    ("append", "done_by (append_file AFull cap first second)"),
-    ("mkdir", "done_by (create_directory AFull cap first)"),
-    ("rmdir", "done_by (remove_directory AFull cap False first)"),
-    ("rm", "done_by (remove_file AFull cap first)"),
-    ("mv", "done_by (rename_file AFull cap first second)"),
-    ("symlink", "done_by (create_symbolic_link AFull cap second first)"),
-    ("link", "done_by (create_hard_link AFull cap first second)"),
-    ("close", "done_by (change_mode AFull cap first (0 : Int))"),
-    ("chmod", "done_by (change_mode AFull cap first (448 : Int))"),
-    ("touch", "done_by (set_times AFull cap first FileTime.Unchanged (FileTime.At (Instant.MkInstant (7000000000 : Int))))"),
-    ("chown", "done_by (change_owner AFull cap first (None Int) (None Int))"),
+    ("read", "text_by (read_bytes FullAccess cap first)"),
+    ("readlink", "text_by (read_link FullAccess cap first)"),
+    ("kind", "described (file_metadata FullAccess cap first)"),
+    ("write", "done_by (write_file FullAccess cap first CreatePolicy.CreateOrTruncate second)"),
+    ("keep", "done_by (write_file FullAccess cap first CreatePolicy.CreateOrKeep second)"),
+    ("new", "done_by (write_file FullAccess cap first CreatePolicy.CreateNew second)"),
+    ("append", "done_by (append_file FullAccess cap first second)"),
+    ("mkdir", "done_by (create_directory FullAccess cap first)"),
+    ("rmdir", "done_by (remove_directory FullAccess cap False first)"),
+    ("rm", "done_by (remove_file FullAccess cap first)"),
+    ("mv", "done_by (rename_file FullAccess cap first second)"),
+    ("symlink", "done_by (create_symbolic_link FullAccess cap second first)"),
+    ("link", "done_by (create_hard_link FullAccess cap first second)"),
+    ("close", "done_by (change_mode FullAccess cap first (0 : Int))"),
+    ("chmod", "done_by (change_mode FullAccess cap first (448 : Int))"),
+    ("touch", "done_by (set_times FullAccess cap first FileTime.Unchanged (FileTime.At (Instant.MkInstant (7000000000 : Int))))"),
+    ("chown", "done_by (change_owner FullAccess cap first (None Int) (None Int))"),
     ("list", "listed cap first"),
     ("open", "opened cap first ResourceOpenMode.ResourceRead read_part"),
     ("hold", "opened cap first ResourceOpenMode.ResourceMetadata held_kind"),
@@ -88,7 +88,7 @@ impl Program {
                 "match bytes_deceq_eq verb (t \"{verb}\") {{ True |-> {action}; False |->\n"
             );
         }
-        act += "host_pure AFull Bytes (t \"no such verb\")\n";
+        act += "host_pure FullAccess Bytes (t \"no such verb\")\n";
         act += &"}".repeat(verbs.len());
         let source = directory.path().join("operations.ken");
         let text = format!("program capabilities {header}\n\n{}", OPERATIONS.replace("VERBS", &act));
@@ -395,7 +395,7 @@ fn a_name_reads_what_cat_reads() {
     let words = words(&tree.top, &start, &operations);
     for root in ["/", "//", "/."] {
         let program =
-            Program::new(&format!("FS AFull \"{root}\" FollowWithinScope, Process"), &["read"]);
+            Program::new(&format!("FS FullAccess \"{root}\" FollowWithinScope, Process"), &["read"]);
         for lane in LANES {
             let mut command = program.command(lane);
             command.current_dir(&start).args(&words);
@@ -460,8 +460,8 @@ fn under_a_smaller_root_no_name_leads_out() {
     rows.extend([(("read", "f", ""), "root/f"), (("read", "inside", ""), "root/f")]);
     let start = closed.at("root");
     for header in [
-        format!("FS AFull \"{}\" FollowWithinScope, Process", start.display()),
-        "FS AFull FollowWithinScope, Process".to_owned(),
+        format!("FS FullAccess \"{}\" FollowWithinScope, Process", start.display()),
+        "FS FullAccess FollowWithinScope, Process".to_owned(),
     ] {
         both_lanes(&Program::new(&header, &["read"]), &closed, &start, &rows);
     }
@@ -656,7 +656,7 @@ fn starting_a_program_is_as_before() {
     let tool = tree.whole("start/tool");
     let start = tree.at("start");
     let operations = [("run", tool.as_str(), ""), ("run", "./tool", "")];
-    for header in [WHOLE, "FS AFull FollowWithinScope, Process"] {
+    for header in [WHOLE, "FS FullAccess FollowWithinScope, Process"] {
         let program = Program::new(header, &["run"]);
         for lane in LANES {
             let printed = run(&program, lane, &tree, &start, &operations);
@@ -783,7 +783,7 @@ fn a_start_folder_that_may_not_be_searched_refuses_relative_names() {
     ];
     for (header, start, rows) in [
         (WHOLE, "start", rows.as_slice()),
-        ("FS AFull FollowWithinScope, Process", "start-2", smaller),
+        ("FS FullAccess FollowWithinScope, Process", "start-2", smaller),
     ] {
         let program = Program::new(header, &verbs);
         for lane in LANES {
@@ -811,7 +811,7 @@ fn the_whole_system_without_links_follows_none() {
     let [mark, through, file] =
         [tree.whole("far/mark"), tree.whole("folder/mark"), tree.whole("file")];
     for (policy, answer) in [("", "CapabilityDenied"), (" FollowWithinScope", "far/mark")] {
-        let program = Program::new(&format!("FS AFull \"/\"{policy}, Process"), &["read"]);
+        let program = Program::new(&format!("FS FullAccess \"/\"{policy}, Process"), &["read"]);
         let rows: Vec<(Operation, &str)> = vec![
             (("read", &mark, ""), "far/mark"),
             (("read", "../far/mark", ""), "far/mark"),

@@ -3,7 +3,7 @@
 -- compare the spelling with two hand-written octet literals: `10000`, which
 -- must match, and the wrong literal `1000`, which must not. The literal
 -- octets are written bit by bit, independent of the catalog's decimal digits.
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 import Capability.Console.Text (print_line)
 
@@ -57,7 +57,7 @@ fn report (spelled : List Octet) : String =
   }
 
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
-  host_program APartial (print_line (report (natural_digits (mul hundred hundred))))
+  host_program ReadOnly (print_line (report (natural_digits (mul hundred hundred))))

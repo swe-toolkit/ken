@@ -19,7 +19,7 @@ use std::process::Command;
 
 const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
 
-const HEAD: &str = r#"program capabilities FS AFull, RootExecution Allow
+const HEAD: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 import Capability.Filesystem.Authority (read_bytes)
@@ -39,16 +39,16 @@ fn weigh (t : T) : Int =
 "#;
 
 const MAIN: &str = r#"
-proc main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS, Console] =
 "#;
 
 /// Writes `text` to `stream`, then ends with `code`. `r` is the answer of the
 /// write.
 fn writes(stream: &str, text: &str, code: &str) -> String {
     format!(
-        "{MAIN}  host_bind AFull (Result IOError Unit) ExitCode
-    (host_console AFull (Result IOError Unit) (write {stream} {text}))
-    (λr. host_pure AFull ExitCode {code})
+        "{MAIN}  host_bind FullAccess (Result IOError Unit) ExitCode
+    (host_console FullAccess (Result IOError Unit) (write {stream} {text}))
+    (λr. host_pure FullAccess ExitCode {code})
 "
     )
 }
@@ -213,10 +213,10 @@ fn a_fold_in_the_write_and_another_after_it() {
 fn a_fold_written_in_each_turn_of_a_loop() {
     assert_rows(
         &format!(
-            "proc each (args : List Bytes) (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
-  match args {{ Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw n));
-    Cons a more ↦ host_bind AFull (Result IOError Unit) ExitCode
-      (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (go (deep args))))
+            "proc each (args : List Bytes) (n : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
+  match args {{ Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw n));
+    Cons a more ↦ host_bind FullAccess (Result IOError Unit) ExitCode
+      (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (go (deep args))))
       (λ_. each more (add_int n 1)) }}
 {MAIN}  each (args_of input) 7
 "
@@ -235,16 +235,16 @@ fn a_fold_written_in_each_turn_of_a_loop() {
 fn a_fold_as_the_capability() {
     assert_rows(
         &format!(
-            "fn pick (c : Cap AFull) (t : T) : Cap AFull =
+            "fn pick (c : Cap FullAccess) (t : T) : Cap FullAccess =
   match t {{ Leaf k ↦ c; Node k kids ↦ match kids {{ Nil ↦ c; Cons x rest ↦ (recursive result for x) }} }}
 {MAIN}  match caps {{ ProgramCaps.MkProgramCaps cap ↦
-    host_bind AFull (Result FileError Bytes) ExitCode
-      (host_fs AFull (Result FileError Bytes) (read_bytes AFull (pick cap (deep (args_of input))) b\"note.txt\"))
+    host_bind FullAccess (Result FileError Bytes) ExitCode
+      (host_fs FullAccess (Result FileError Bytes) (read_bytes FullAccess (pick cap (deep (args_of input))) b\"note.txt\"))
       (λgot. match got {{
-        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 9);
-        Ok text ↦ host_bind AFull (Result IOError Unit) ExitCode
-          (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
-          (λ_. host_pure AFull ExitCode ExitCode.Success) }}) }}
+        Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 9);
+        Ok text ↦ host_bind FullAccess (Result IOError Unit) ExitCode
+          (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
+          (λ_. host_pure FullAccess ExitCode ExitCode.Success) }}) }}
 "
         ),
         [("the note\n", 0); 4],
@@ -259,18 +259,18 @@ fn a_fold_as_the_size_of_a_buffer() {
     let codes = [1, 10, 28, 64];
     assert_rows(
         &format!(
-            "proc say (t : T) (args : List Bytes) : HostIO AFull (ResourceBodyResult Unit Int) visits [FS, Console] =
-  host_bind AFull (Result IOError Unit) (ResourceBodyResult Unit Int)
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (go t)))
-    (λ_. host_pure AFull (ResourceBodyResult Unit Int) (ResourceBodyOk Unit Int (weigh (deep args))))
-{MAIN}  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Int)) ExitCode
-    (withBuffer AFull Unit Int (weigh (deep (args_of input))) (λ_. say (deep (args_of input)) (args_of input)))
+            "proc say (t : T) (args : List Bytes) : HostIO FullAccess (ResourceBodyResult Unit Int) visits [FS, Console] =
+  host_bind FullAccess (Result IOError Unit) (ResourceBodyResult Unit Int)
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (go t)))
+    (λ_. host_pure FullAccess (ResourceBodyResult Unit Int) (ResourceBodyOk Unit Int (weigh (deep args))))
+{MAIN}  host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Int)) ExitCode
+    (withBuffer FullAccess Unit Int (weigh (deep (args_of input))) (λ_. say (deep (args_of input)) (args_of input)))
     (λo. match o {{
-      Ok (ResourceBracketOk n) ↦ host_bind AFull (Result IOError Unit) ExitCode
-        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (go (deep (args_of input)))))
-        (λ_. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw n)));
-      Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure 200);
-      Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 201) }})
+      Ok (ResourceBracketOk n) ↦ host_bind FullAccess (Result IOError Unit) ExitCode
+        (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (go (deep (args_of input)))))
+        (λ_. host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw n)));
+      Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 200);
+      Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 201) }})
 "
         ),
         std::array::from_fn(|index| (written[index].as_str(), codes[index])),
@@ -282,13 +282,13 @@ fn a_fold_as_the_size_of_a_buffer() {
 fn a_fold_written_after_the_recursive_call() {
     assert_rows(
         &format!(
-            "proc each (args : List Bytes) : HostIO AFull Int visits [FS, Console] =
-  match args {{ Nil ↦ host_pure AFull Int 1;
-    Cons a more ↦ host_bind AFull Int Int (each more)
-      (λn. host_bind AFull (Result IOError Unit) Int
-        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_concat (go (Node a (Cons T (Leaf a) (Cons T (deep args) (Nil T))))) b\"/\")))
-        (λ_. host_pure AFull Int (add_int (mul_int n 3) (bytes_length a)))) }}
-{MAIN}  host_bind AFull Int ExitCode (each (args_of input)) (λn. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw n)))
+            "proc each (args : List Bytes) : HostIO FullAccess Int visits [FS, Console] =
+  match args {{ Nil ↦ host_pure FullAccess Int 1;
+    Cons a more ↦ host_bind FullAccess Int Int (each more)
+      (λn. host_bind FullAccess (Result IOError Unit) Int
+        (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (bytes_concat (go (Node a (Cons T (Leaf a) (Cons T (deep args) (Nil T))))) b\"/\")))
+        (λ_. host_pure FullAccess Int (add_int (mul_int n 3) (bytes_length a)))) }}
+{MAIN}  host_bind FullAccess Int ExitCode (each (args_of input)) (λn. host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw n)))
 "
         ),
         [
@@ -313,11 +313,11 @@ fn a_fold_that_faults_stops_between_the_writes() {
         "fn sum (t : T) : Int =
   match t {{ Leaf k ↦ 1; Node k kids ↦ match kids {{ Nil ↦ 0; Cons x rest ↦ add_int (div_int 12 (sub_int (bytes_length k) 1)) (add_int (recursive result for x) (recursive result for rest)) }} }}
 fn show (n : Int) : Bytes = match leq_int n 14 {{ True ↦ b\"small\"; False ↦ b\"large\" }}
-{MAIN}  host_bind AFull (Result IOError Unit) ExitCode
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout b\"first \"))
-    (λa. host_bind AFull (Result IOError Unit) ExitCode
-      (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (show (sum (deep (args_of input))))))
-      (λb. host_pure AFull ExitCode (match a {{ Err _ ↦ ExitCode.Failure 4; Ok _ ↦ match b {{ Err _ ↦ ExitCode.Failure 5; Ok _ ↦ ExitCode.Success }} }})))
+{MAIN}  host_bind FullAccess (Result IOError Unit) ExitCode
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout b\"first \"))
+    (λa. host_bind FullAccess (Result IOError Unit) ExitCode
+      (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (show (sum (deep (args_of input))))))
+      (λb. host_pure FullAccess ExitCode (match a {{ Err _ ↦ ExitCode.Failure 4; Ok _ ↦ match b {{ Err _ ↦ ExitCode.Failure 5; Ok _ ↦ ExitCode.Success }} }})))
 "
     ));
     let rows: [(&[&str], &str, End, End); 4] = [

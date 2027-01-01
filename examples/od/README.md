@@ -49,7 +49,7 @@ one. Options may be grouped, as in `-vtx1`, and may come before or after
   `usage: od -t x1 [-A o|x|n] [-v] FILE`.
 - **3:** A console write failed.
 
-The entrypoint declares `program capabilities FS APartial "/"
+The entrypoint declares `program capabilities FS ReadOnly "/"
 FollowWithinScope`, so it can read any file that its user can read and cannot
 write one, and it follows every symbolic link. `RootExecution Allow` lets root
 run it. It uses the interpreter and makes no native parity claim.

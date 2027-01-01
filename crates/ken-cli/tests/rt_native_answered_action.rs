@@ -25,38 +25,38 @@ use std::process::{Command, Output};
 
 const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
 
-const HEAD: &str = r#"program capabilities FS AFull, RootExecution Allow
+const HEAD: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 const Said : Type = Result IOError Unit
-const Act : Type = HostIO AFull Said
+const Act : Type = HostIO FullAccess Said
 
-data Box = Hold (HostIO AFull Said) Int
+data Box = Hold (HostIO FullAccess Said) Int
 
 fn nat_of (l : List UInt8) : Nat = match l { Nil ↦ Zero; Cons _ rest ↦ Suc (nat_of rest) }
 fn short (name : Bytes) : Bool = eq_int (bytes_length name) 1
 
-proc ticks (left : Nat) : HostIO AFull Unit visits [FS, Console] =
+proc ticks (left : Nat) : HostIO FullAccess Unit visits [FS, Console] =
   match left {
-    Zero ↦ host_pure AFull Unit MkUnit;
-    Suc rest ↦ host_bind AFull Said Unit
-      (host_console AFull Said (write ConsoleStream.Stdout b"t\n")) (λ_. ticks rest)
+    Zero ↦ host_pure FullAccess Unit MkUnit;
+    Suc rest ↦ host_bind FullAccess Said Unit
+      (host_console FullAccess Said (write ConsoleStream.Stdout b"t\n")) (λ_. ticks rest)
   }
 "#;
 
-const ACTION: &str = "(HostIO AFull Said)";
-const DONE: &str = "host_pure AFull ExitCode (ExitCode.Failure 5)";
+const ACTION: &str = "(HostIO FullAccess Said)";
+const DONE: &str = "host_pure FullAccess ExitCode (ExitCode.Failure 5)";
 
 /// One write.
 fn say(text: &str) -> String {
-    format!("(host_console AFull Said (write ConsoleStream.Stdout b\"{text}\\n\"))")
+    format!("(host_console FullAccess Said (write ConsoleStream.Stdout b\"{text}\\n\"))")
 }
 
 /// `first`, a computation of a `kind`, and then one write.
 fn then_say(kind: &str, first: &str, text: &str) -> String {
-    format!("(host_bind AFull {kind} Said {first} (λ_. {}))", say(text))
+    format!("(host_bind FullAccess {kind} Said {first} (λ_. {}))", say(text))
 }
 
 /// A computation that starts with a call of a performing procedure.
@@ -70,12 +70,12 @@ fn chosen(yes: &str, no: &str) -> String {
 
 /// In the caller: write `text`, then go on with `rest`.
 fn after_saying(text: &str, rest: &str) -> String {
-    format!("host_bind AFull Said ExitCode {} (λ_. {rest})", say(text))
+    format!("host_bind FullAccess Said ExitCode {} (λ_. {rest})", say(text))
 }
 
 /// In the caller: perform the answer, then end.
 fn perform_it() -> String {
-    format!("host_bind AFull Said ExitCode held (λ_. {DONE})")
+    format!("host_bind FullAccess Said ExitCode held (λ_. {DONE})")
 }
 
 /// `make` writes `c` once for each octet of the argument and then ends with
@@ -85,8 +85,8 @@ fn program_ending(kind: &str, last: &str, rest: &str) -> String {
     let count = say("c");
     format!(
         "{HEAD}
-proc make (name : Bytes) (n : Nat) : HostIO AFull {kind} visits [FS, Console] =
-  match n {{ Zero ↦ {last}; Suc more ↦ host_bind AFull Said {kind} {count} (λ_. make name more) }}
+proc make (name : Bytes) (n : Nat) : HostIO FullAccess {kind} visits [FS, Console] =
+  match n {{ Zero ↦ {last}; Suc more ↦ host_bind FullAccess Said {kind} {count} (λ_. make name more) }}
 {}",
         caller(kind, "(make name (nat_of (bytes_to_list name)))", rest)
     )
@@ -95,17 +95,17 @@ proc make (name : Bytes) (n : Nat) : HostIO AFull {kind} visits [FS, Console] =
 fn caller(kind: &str, call: &str, rest: &str) -> String {
     format!(
         "
-proc main (input : ProcessInput) (_ : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_ : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {{ MkProcessInput arguments _ _ ↦ match arguments {{
-    Nil ↦ host_pure AFull ExitCode ExitCode.Success;
-    Cons name _ ↦ host_bind AFull {kind} ExitCode {call} (λheld. {rest}) }} }}
+    Nil ↦ host_pure FullAccess ExitCode ExitCode.Success;
+    Cons name _ ↦ host_bind FullAccess {kind} ExitCode {call} (λheld. {rest}) }} }}
 "
     )
 }
 
 /// The same, where `make` ends by answering `answer`.
 fn program(kind: &str, answer: &str, rest: &str) -> String {
-    program_ending(kind, &format!("host_pure AFull {kind} {answer}"), rest)
+    program_ending(kind, &format!("host_pure FullAccess {kind} {answer}"), rest)
 }
 
 fn assert_ends(lane: &str, source: &str, command: impl Fn() -> Command, written: [&str; 2]) {
@@ -228,7 +228,7 @@ fn a_write_answered_and_performed_at_once() {
 fn a_computation_without_a_step_answered_and_performed_later() {
     let source = program(
         ACTION,
-        "(host_pure AFull Said (Ok IOError Unit MkUnit))",
+        "(host_pure FullAccess Said (Ok IOError Unit MkUnit))",
         &after_saying("before", &perform_it()),
     );
     refused(
@@ -262,10 +262,10 @@ fn a_call_held_in_a_field_of_the_answer() {
 #[test]
 fn a_call_held_in_an_answered_option_that_is_looked_at() {
     let source = program(
-        "(Option (HostIO AFull Said))",
+        "(Option (HostIO FullAccess Said))",
         &format!("(Some {ACTION} {})", call_then_say()),
         &format!(
-            "match held {{ None ↦ host_pure AFull ExitCode ExitCode.Success; Some _ ↦ {DONE} }}"
+            "match held {{ None ↦ host_pure FullAccess ExitCode ExitCode.Success; Some _ ↦ {DONE} }}"
         ),
     );
     refused(&source, ["c\n", "c\nc\n"], "the call", PERFORMS);
@@ -274,16 +274,16 @@ fn a_call_held_in_an_answered_option_that_is_looked_at() {
 /// The division can fault, so normalization keeps the `let`; the answer is then
 /// only its variable.
 fn answered_through_a_let(held: &str) -> String {
-    let kind = "(Option (HostIO AFull Said))";
+    let kind = "(Option (HostIO FullAccess Said))";
     program_ending(
         kind,
         &format!(
-            "let kept : Option (HostIO AFull Said) =
+            "let kept : Option (HostIO FullAccess Said) =
          match eq_int (div_int 8 (bytes_length name)) 8 {{ True ↦ Some {ACTION} {held}; False ↦ None {ACTION} }}
-       in host_pure AFull {kind} kept"
+       in host_pure FullAccess {kind} kept"
         ),
         &format!(
-            "host_bind AFull Said ExitCode (match held {{ None ↦ {}; Some _ ↦ {} }}) (λ_. {DONE})",
+            "host_bind FullAccess Said ExitCode (match held {{ None ↦ {}; Some _ ↦ {} }}) (λ_. {DONE})",
             say("none"),
             say("some")
         ),
@@ -302,8 +302,8 @@ fn a_call_held_in_the_answer_of_a_brackets_body() {
     let body = format!("(ResourceBodyResult Unit {ACTION})");
     let kind = format!("(Result ResourceError (ResourceBracketResult Unit {ACTION}))");
     let bracket = format!(
-        "(withBuffer AFull Unit {ACTION} (8 : Int) (λ_.
-      host_pure AFull {body} (ResourceBodyOk Unit {ACTION} {})))",
+        "(withBuffer FullAccess Unit {ACTION} (8 : Int) (λ_.
+      host_pure FullAccess {body} (ResourceBodyOk Unit {ACTION} {})))",
         call_then_say()
     );
     let head = HEAD.replace(
@@ -362,7 +362,7 @@ fn a_call_held_beside_a_number_that_is_read() {
 #[test]
 fn a_function_answered_and_dropped() {
     let source = program(
-        "(Unit → HostIO AFull Said)",
+        "(Unit → HostIO FullAccess Said)",
         &format!("(λ_. {})", say("only")),
         DONE,
     );
@@ -375,8 +375,8 @@ fn plain_data_answered_after_the_writes() {
         "Bytes",
         "name",
         &format!(
-            "host_bind AFull Said ExitCode
-      (host_console AFull Said (write ConsoleStream.Stdout held)) (λ_. {DONE})"
+            "host_bind FullAccess Said ExitCode
+      (host_console FullAccess Said (write ConsoleStream.Stdout held)) (λ_. {DONE})"
         ),
     );
     agrees(&source, ["c\na", "c\nc\nab"]);
@@ -388,8 +388,8 @@ fn an_answer_of_a_procedure_that_is_not_recursive() {
     let rest = after_saying("before", &perform_it());
     let source = format!(
         "{HEAD}
-proc give : HostIO AFull {ACTION} visits [FS, Console] =
-  host_bind AFull Said {ACTION} {} (λ_. host_pure AFull {ACTION} {})
+proc give : HostIO FullAccess {ACTION} visits [FS, Console] =
+  host_bind FullAccess Said {ACTION} {} (λ_. host_pure FullAccess {ACTION} {})
 {}",
         say("c"),
         say("only"),
@@ -407,7 +407,7 @@ fn folded(last: &str) {
         "Int",
         last,
         &format!(
-            "host_bind AFull Said ExitCode (match eq_int held 3 {{ True ↦ {}; False ↦ {} }}) (λ_. {DONE})",
+            "host_bind FullAccess Said ExitCode (match eq_int held 3 {{ True ↦ {}; False ↦ {} }}) (λ_. {DONE})",
             say("three"),
             say("other")
         ),
@@ -436,7 +436,7 @@ proc make"#,
 
 #[test]
 fn a_number_folded_from_a_tree_answered() {
-    folded("host_pure AFull Int (bottom (deep (nat_of (bytes_to_list name))))");
+    folded("host_pure FullAccess Int (bottom (deep (nat_of (bytes_to_list name))))");
 }
 
 /// The division can fault, so normalization keeps the `let`.
@@ -445,6 +445,6 @@ fn a_number_folded_from_a_tree_held_by_a_let_and_answered() {
     folded(
         "let kept : Int = match eq_int (div_int 8 (bytes_length name)) 0 {
          True ↦ 0; False ↦ bottom (deep (nat_of (bytes_to_list name))) }
-       in host_pure AFull Int kept",
+       in host_pure FullAccess Int kept",
     );
 }

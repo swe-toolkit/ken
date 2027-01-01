@@ -1,4 +1,4 @@
-program capabilities FS ANone, RootExecution Allow
+program capabilities FS NoAccess, RootExecution Allow
 
 -- Writes every fact that `Capability.System.Host` gives: the five names, the two
 -- numbers of processors, the four numbers of the user and the group, each on a
@@ -95,43 +95,43 @@ fn identity_text (identity : ProcessIdentity) : Bytes =
           (line (decimal (identity_effective_group identity)))
           (groups_text (identity_groups identity)))))
 
-proc written (report : Report) : HostIO ANone ExitCode visits [Console] =
+proc written (report : Report) : HostIO NoAccess ExitCode visits [Console] =
   match report {
     MkReport text complete ↦
       host_bind
-        ANone
+        NoAccess
         Done
         ExitCode
-        (host_console ANone Done (write ConsoleStream.Stdout text))
+        (host_console NoAccess Done (write ConsoleStream.Stdout text))
         (λanswer.
           match answer {
-            Err _ ↦ host_pure ANone ExitCode (ExitCode.Failure (2 : UInt8));
+            Err _ ↦ host_pure NoAccess ExitCode (ExitCode.Failure (2 : UInt8));
             Ok _ ↦
               match complete {
-                True ↦ host_pure ANone ExitCode ExitCode.Success;
-                False ↦ host_pure ANone ExitCode (ExitCode.Failure (1 : UInt8))
+                True ↦ host_pure NoAccess ExitCode ExitCode.Success;
+                False ↦ host_pure NoAccess ExitCode (ExitCode.Failure (1 : UInt8))
               }
           })
   }
 
-proc with_identity (report : Report) : HostIO ANone ExitCode visits [System, Console] =
+proc with_identity (report : Report) : HostIO NoAccess ExitCode visits [System, Console] =
   host_bind
-    ANone
+    NoAccess
     (Result IOError ProcessIdentity)
     ExitCode
-    (process_identity ANone)
+    (process_identity NoAccess)
     (λanswer.
       match answer {
         Err error ↦ written (with_error error report);
         Ok identity ↦ written (with_facts (identity_text identity) report)
       })
 
-proc with_processors (report : Report) : HostIO ANone ExitCode visits [System, Console] =
+proc with_processors (report : Report) : HostIO NoAccess ExitCode visits [System, Console] =
   host_bind
-    ANone
+    NoAccess
     (Result IOError SystemProcessors)
     ExitCode
-    (system_processors ANone)
+    (system_processors NoAccess)
     (λanswer.
       match answer {
         Err error ↦ with_identity (with_error error report);
@@ -139,14 +139,14 @@ proc with_processors (report : Report) : HostIO ANone ExitCode visits [System, C
       })
 
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps ANone)
-    : HostIO ANone ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps NoAccess)
+    : HostIO NoAccess ExitCode
     visits [System, Console] =
   host_bind
-    ANone
+    NoAccess
     (Result IOError SystemNames)
     ExitCode
-    (system_names ANone)
+    (system_names NoAccess)
     (λanswer.
       match answer {
         Err error ↦ with_processors (with_error error (MkReport (bytes_encode "") True));

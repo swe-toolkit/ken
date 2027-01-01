@@ -17,7 +17,7 @@ const OWNED_BY_ROOT: &str = "/etc/passwd";
 
 /// Changes the mode of its first argument to 644, reads its second, and
 /// prints one line on how each ended.
-const PROGRAM: &str = r#"program capabilities FS AFull "/"
+const PROGRAM: &str = r#"program capabilities FS FullAccess "/"
 
 import Capability.Console.Text (write)
 import Capability.Filesystem.Authority (change_mode, readFile)
@@ -50,10 +50,10 @@ fn error_line (error : FileError) : Bytes =
           (bytes_concat (io_error_text cause) (bytes_encode "\n")))
   }
 
-proc say (text : Bytes) : HostIO AFull ExitCode visits [Console] =
-  host_bind AFull (Result IOError Unit) ExitCode
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
-    (\_. host_pure AFull ExitCode ExitCode.Success)
+proc say (text : Bytes) : HostIO FullAccess ExitCode visits [Console] =
+  host_bind FullAccess (Result IOError Unit) ExitCode
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (\_. host_pure FullAccess ExitCode ExitCode.Success)
 
 fn changed_line (answer : Result FileError Unit) : Bytes =
   match answer { Err error |-> error_line error; Ok _ |-> bytes_encode "done\n" }
@@ -61,17 +61,17 @@ fn changed_line (answer : Result FileError Unit) : Bytes =
 fn read_line (answer : Result FileError Bytes) : Bytes =
   match answer { Err error |-> error_line error; Ok _ |-> bytes_encode "done\n" }
 
-proc perform (cap : Cap AFull) (owned : Bytes) (sealed : Bytes)
-  : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull (Result FileError Unit) ExitCode
-    (host_fs AFull (Result FileError Unit) (change_mode AFull cap owned (420 : Int)))
-    (\changed. host_bind AFull ExitCode ExitCode (say (changed_line changed))
-      (\_. host_bind AFull (Result FileError Bytes) ExitCode
-        (host_fs AFull (Result FileError Bytes) (readFile AFull cap sealed))
+proc perform (cap : Cap FullAccess) (owned : Bytes) (sealed : Bytes)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result FileError Unit) ExitCode
+    (host_fs FullAccess (Result FileError Unit) (change_mode FullAccess cap owned (420 : Int)))
+    (\changed. host_bind FullAccess ExitCode ExitCode (say (changed_line changed))
+      (\_. host_bind FullAccess (Result FileError Bytes) ExitCode
+        (host_fs FullAccess (Result FileError Bytes) (readFile FullAccess cap sealed))
         (\contents. say (read_line contents))))
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
       match input {

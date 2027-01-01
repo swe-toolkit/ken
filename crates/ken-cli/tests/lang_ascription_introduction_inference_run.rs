@@ -3,7 +3,7 @@
 
 use std::process::Command;
 
-const PROGRAM: &str = "program capabilities FS APartial\n\
+const PROGRAM: &str = "program capabilities FS ReadOnly\n\
     import Capability.Console.Text (print_line)\n\
     import Capability.Process.Exit (host_program)\n\
     fn u1 (x : Nat) : Nat = ((λu. x) : (u : Nat) → Nat) Zero\n";
@@ -24,7 +24,7 @@ fn applied_ascribed_lambda_runs_and_controls_output() {
     ] {
         let source = format!(
             "{PROGRAM}\
-             proc main (_input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial ExitCode visits [Console] = host_program APartial (print_line (match u1 {arg} {{ Zero ↦ \"wrong\"; Suc n ↦ \"correct\" }}))\n"
+             proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly) : HostIO ReadOnly ExitCode visits [Console] = host_program ReadOnly (print_line (match u1 {arg} {{ Zero ↦ \"wrong\"; Suc n ↦ \"correct\" }}))\n"
         );
         std::fs::write(&path, source).expect("write Ken source");
         let output = Command::new(env!("CARGO_BIN_EXE_ken"))

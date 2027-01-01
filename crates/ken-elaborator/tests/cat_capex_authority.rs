@@ -20,10 +20,10 @@ fn capability_program(header: &str) -> String {
     format!(
         "{header}\n\
          import Capability.Filesystem.Authority (FS, readFile)\n\
-         proc main (caps : ProgramCaps APartial) (path : Bytes)\n\
-           : FS APartial (Result FileError Bytes) visits [FS] =\n\
+         proc main (caps : ProgramCaps ReadOnly) (path : Bytes)\n\
+           : FS ReadOnly (Result FileError Bytes) visits [FS] =\n\
            match caps {{\n\
-             ProgramCaps.MkProgramCaps cap ↦ readFile APartial cap path\n\
+             ProgramCaps.MkProgramCaps cap ↦ readFile ReadOnly cap path\n\
            }}\n"
     )
 }
@@ -33,7 +33,7 @@ fn authority_caller(authority: &str) -> String {
         "import Capability.Filesystem.Authority (FS, writeFile)\n\
          proc authority_caller (cap : Cap {authority}) (path : Bytes)\n\
            (policy : CreatePolicy) (contents : Bytes)\n\
-           : FS AFull (Result FileError Unit) visits [FS] =\n\
+           : FS FullAccess (Result FileError Unit) visits [FS] =\n\
            writeFile cap path policy contents\n"
     )
 }
@@ -81,7 +81,7 @@ fn filesystem_program_requires_the_declared_capability_and_accepts_its_twin() {
         other => panic!("expected MissingCapability(FS), got {other:?}"),
     }
 
-    let source_with_capability = capability_program("program capabilities FS APartial");
+    let source_with_capability = capability_program("program capabilities FS ReadOnly");
     let mut accepted_env = mk_env();
     accepted_env
         .elaborate_file(&source_with_capability)
@@ -91,7 +91,7 @@ fn filesystem_program_requires_the_declared_capability_and_accepts_its_twin() {
 #[test]
 fn full_authority_index_rejects_partial_and_accepts_full() {
     let mut rejected_env = mk_env();
-    let wrong = authority_caller("APartial");
+    let wrong = authority_caller("ReadOnly");
     assert!(
         matches!(
             rejected_env.elaborate_file(&wrong),
@@ -100,12 +100,12 @@ fn full_authority_index_rejects_partial_and_accepts_full() {
                 ..
             })
         ),
-        "Cap APartial must not satisfy a Cap AFull parameter"
+        "Cap ReadOnly must not satisfy a Cap FullAccess parameter"
     );
 
     let mut accepted_env = mk_env();
-    let correct = authority_caller("AFull");
+    let correct = authority_caller("FullAccess");
     accepted_env
         .elaborate_file(&correct)
-        .expect("Cap AFull must satisfy the Cap AFull parameter");
+        .expect("Cap FullAccess must satisfy the Cap FullAccess parameter");
 }

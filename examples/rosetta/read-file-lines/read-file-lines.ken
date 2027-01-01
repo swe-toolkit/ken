@@ -1,4 +1,4 @@
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 import Capability.Console.Text (print_line)
 
@@ -14,7 +14,7 @@ import Core.Classes.LawfulClasses (charToInt)
 -- Task: read a text file and process it line by line.
 --
 -- fs-read-file-lines-flip (VAL2 #9/OQ-B closure) + effect-composition.
--- `ProgramCaps APartial` carries the declaration-minted `Cap APartial`; `main` unwraps
+-- `ProgramCaps ReadOnly` carries the declaration-minted `Cap ReadOnly`; `main` unwraps
 -- that value and passes it to the application tree.
 -- `read_bytes` carries the cap into a real `[FS]` effect computation, gated
 -- by the runtime `authorizes` check (`ken-interp/src/eval.rs`) before any
@@ -22,7 +22,7 @@ import Core.Classes.LawfulClasses (charToInt)
 --
 -- GENUINE COMPOSITION (effect-composition D1-D4, retires the prior "FS-read
 -- + pure-parse, NOT effect composition" asterisk): `main` performs the
--- `[FS]` read AND the `[Console]` printing in ONE checked `HostIO APartial`
+-- `[FS]` read AND the `[Console]` printing in ONE checked `HostIO ReadOnly`
 -- tree. `host_fs` and `host_console` lift the effects, and `host_bind`
 -- sequences them. `run_io`'s coproduct-aware terminal driver strips the
 -- `InL`/`InR` tags down to each real base op and dispatches both effects
@@ -79,61 +79,61 @@ fn mapListCharToString (segs : List (List Char)) : List String =
 fn lines (s : String) : List String =
   mapListCharToString (dropTrailingEmpty (splitNL (string_to_list_char s)))
 
--- `Compose r` -- the composed host tree, abbreviating `HostIO APartial r` for
+-- `Compose r` -- the composed host tree, abbreviating `HostIO ReadOnly r` for
 -- readability. Its ambient summand contains both Console and Clock.
 -- (a plain `view` alias, reduces transparently -- same pattern `FS`/`IO`
 -- already use).
-const Compose (r : Type) : Type = HostIO APartial r
+const Compose (r : Type) : Type = HostIO ReadOnly r
 
 -- prints each line via `[Console]`, sequenced through the continuation one
 -- line at a time (the AC4 totality-face multi-step case: read once, then
 -- resume N times through `print_line`'s continuation).
 proc printLines (xs : List String) : Compose (Result IOError Unit) visits [Console] =
   match xs {
-    Nil ↦ host_pure APartial (Result IOError Unit) (Ok IOError Unit MkUnit);
+    Nil ↦ host_pure ReadOnly (Result IOError Unit) (Ok IOError Unit MkUnit);
     Cons x xs' ↦
       host_bind
-        APartial
+        ReadOnly
         Unit
         (Result IOError Unit)
-        (host_console APartial Unit (print_line x))
+        (host_console ReadOnly Unit (print_line x))
         (λ_. printLines xs')
   }
 
 -- Reads the fixture through `host_fs (read_bytes ...)`, then prints each
 -- parsed line through `host_console (print_line ...)` in one composed tree.
-proc app (cap : Cap APartial) : Compose (Result IOError Unit) visits [FS, Console] =
+proc app (cap : Cap ReadOnly) : Compose (Result IOError Unit) visits [FS, Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result FileError Bytes)
     (Result IOError Unit)
     (host_fs
-      APartial
+      ReadOnly
       (Result FileError Bytes)
-      (read_bytes APartial cap (bytes_encode "conformance/fs/fixtures/three-lines.txt")))
+      (read_bytes ReadOnly cap (bytes_encode "conformance/fs/fixtures/three-lines.txt")))
     (λr.
       match r {
         Err e ↦
           match e {
             MkFileError operation path kind ↦
-              host_pure APartial (Result IOError Unit) (Err IOError Unit kind)
+              host_pure ReadOnly (Result IOError Unit) (Err IOError Unit kind)
           };
         Ok bytes ↦
           match bytes_decode bytes {
             Err _ ↦
-              host_pure APartial (Result IOError Unit) (Err IOError Unit (IOError.Other 0));
+              host_pure ReadOnly (Result IOError Unit) (Err IOError Unit (IOError.Other 0));
             Ok text ↦ printLines (lines text)
           }
       })
 
 proc main
-      (_input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (_input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       host_bind
-        APartial
+        ReadOnly
         (Result IOError Unit)
         ExitCode
         (app cap)
@@ -142,38 +142,38 @@ proc main
             Err e ↦
               match e {
                 IOError.NotFound ↦
-                  host_program_then APartial (print_line "NotFound") (ExitCode.Failure 1);
+                  host_program_then ReadOnly (print_line "NotFound") (ExitCode.Failure 1);
                 IOError.PermissionDenied ↦
                   host_program_then
-                    APartial
+                    ReadOnly
                     (print_line "PermissionDenied")
                     (ExitCode.Failure 1);
                 IOError.CapabilityDenied ↦
                   host_program_then
-                    APartial
+                    ReadOnly
                     (print_line "CapabilityDenied")
                     (ExitCode.Failure 1);
                 IOError.BrokenPipe ↦
-                  host_program_then APartial (print_line "BrokenPipe") (ExitCode.Failure 1);
+                  host_program_then ReadOnly (print_line "BrokenPipe") (ExitCode.Failure 1);
                 IOError.Interrupted ↦
-                  host_program_then APartial (print_line "Interrupted") (ExitCode.Failure 1);
+                  host_program_then ReadOnly (print_line "Interrupted") (ExitCode.Failure 1);
                 IOError.AlreadyExists ↦
-                  host_program_then APartial (print_line "AlreadyExists") (ExitCode.Failure 1);
+                  host_program_then ReadOnly (print_line "AlreadyExists") (ExitCode.Failure 1);
                 IOError.InvalidInput ↦
-                  host_program_then APartial (print_line "InvalidInput") (ExitCode.Failure 1);
+                  host_program_then ReadOnly (print_line "InvalidInput") (ExitCode.Failure 1);
                 IOError.IsDirectory ↦
-                  host_program_then APartial (print_line "IsDirectory") (ExitCode.Failure 1);
+                  host_program_then ReadOnly (print_line "IsDirectory") (ExitCode.Failure 1);
                 IOError.NotDirectory ↦
-                  host_program_then APartial (print_line "NotDirectory") (ExitCode.Failure 1);
+                  host_program_then ReadOnly (print_line "NotDirectory") (ExitCode.Failure 1);
                 IOError.NotEmpty ↦
-                  host_program_then APartial (print_line "NotEmpty") (ExitCode.Failure 1);
+                  host_program_then ReadOnly (print_line "NotEmpty") (ExitCode.Failure 1);
                 IOError.Unsupported ↦
-                  host_program_then APartial (print_line "Unsupported") (ExitCode.Failure 1);
+                  host_program_then ReadOnly (print_line "Unsupported") (ExitCode.Failure 1);
                 IOError.Revoked ↦
-                  host_program_then APartial (print_line "Revoked") (ExitCode.Failure 1);
+                  host_program_then ReadOnly (print_line "Revoked") (ExitCode.Failure 1);
                 IOError.Other errno ↦
-                  host_program_then APartial (print_line "Other") (ExitCode.Failure 1)
+                  host_program_then ReadOnly (print_line "Other") (ExitCode.Failure 1)
               };
-            Ok _ ↦ host_pure APartial ExitCode ExitCode.Success
+            Ok _ ↦ host_pure ReadOnly ExitCode ExitCode.Success
           })
   }

@@ -1,4 +1,4 @@
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 import Capability.Console.Text (write)
 
@@ -252,7 +252,7 @@ const twenty : Nat =
   (Suc Zero)))))))))))))))))))
 
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
-  host_program APartial (fizzBuzzLoop twenty (Suc Zero))
+  host_program ReadOnly (fizzBuzzLoop twenty (Suc Zero))

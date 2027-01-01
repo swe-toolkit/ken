@@ -7,7 +7,7 @@ use super::*;
 /// stays a declaration of its own, so each is read by both traversals.
 fn program(members: usize) -> crate::compiler_driver::NativeProgramPreparationV1 {
     let mut source = String::from(
-        "program capabilities FS AFull, RootExecution Allow
+        "program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_pure)
 
@@ -25,11 +25,11 @@ fn f0 (parts : List Bytes) : Int =
     }
     source.push_str(&format!(
         "
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match input {{
     MkProcessInput arguments _environment _cwd |->
-      host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (f{} arguments)))
+      host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (f{} arguments)))
   }}
 ",
         members - 1

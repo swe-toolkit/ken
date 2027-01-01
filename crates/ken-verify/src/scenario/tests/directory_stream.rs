@@ -22,7 +22,7 @@ fn run_directory(subject_kind: crate::SeedNodeKind, entries: &[ken_host::DirEntr
         process_input: RawProcessInput { arguments: Vec::new(), environment: Vec::new() },
         ambient: AmbientScript::default(),
         program_caps: ProgramCapsShape {
-            fs_authority: AUTH_FULL,
+            fs_authority: AUTH_FULL_ACCESS,
             relative_root: Vec::new(),
             rights: RightSet::ALL,
             symlink: SymlinkPolicy::NoFollow,

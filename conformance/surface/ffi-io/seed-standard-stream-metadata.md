@@ -62,7 +62,7 @@ exhaustive inventory; do not duplicate their aggregate count in conformance.
   Use a valid new length distinct from each fixture's initial size. After each
   bracket settles, read from the original stdin or write distinct bytes to the
   original stdout and stderr; observe each result and the fixture files. Use
-  positive, otherwise valid ranges. In another `AFull` run, revoke an FS grant
+  positive, otherwise valid ranges. In another `FullAccess` run, revoke an FS grant
   after acquiring held `Stdin`, then retry a permitted metadata or read
   operation.
 - expect: each selector's metadata matches the independently measured
@@ -75,7 +75,7 @@ exhaustive inventory; do not duplicate their aggregate count in conformance.
   backing descriptor would allow that transfer. The requested new length is
   not applied. After release, the original stdin still returns its next
   fixture byte, and writes to original stdout and stderr reach their respective
-  fixture files. The bracket takes no `Cap`; a client with `ANone` and the
+  fixture files. The bracket takes no `Cap`; a client with `NoAccess` and the
   required `[Console, FS]` row can acquire and use held `Stdin`.
 - expect: revoking an unrelated FS grant after acquisition does not revoke the
   held stream handle; a subsequent permitted metadata or stdin-read operation
@@ -84,7 +84,7 @@ exhaustive inventory; do not duplicate their aggregate count in conformance.
   `Stderr` returns `Stdout`'s object, the metadata comparison fails.
 - why: a constant-only fixture misses a selector accidentally hardwired to
   one descriptor. The rights controls distinguish the three selected streams
-  and the `ANone` arm separates effect declaration from FS authority.
+  and the `NoAccess` arm separates effect declaration from FS authority.
 
 ### standard-stream/cannot-enumerate-with-held-fshandle
 

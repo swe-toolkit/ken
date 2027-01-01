@@ -19,7 +19,7 @@ use std::process::{Command, Output};
 
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":64},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
-const HEAD: &str = r#"program capabilities FS AFull, RootExecution Allow
+const HEAD: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_pure)
 
@@ -32,8 +32,8 @@ fn int_of (n : Nat) : Int = match n { Zero ↦ 0; Suc m ↦ add_int (int_of m) 1
 const MAIN: &str = r#"
 fn answer (n : Nat) : Int = ANSWER
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
-  host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (answer (len (args_of input)))))
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (answer (len (args_of input)))))
 "#;
 
 fn ken() -> Command {
@@ -1817,11 +1817,11 @@ import Capability.System.Resource
         assert_ne!(head, HEAD);
         let directory = program("", "0");
         let text = format!(
-            r#"{head}{TREES}proc say (t : String) : HostIO AFull Unit visits [Console] = host_console AFull Unit (print_line t)
+            r#"{head}{TREES}proc say (t : String) : HostIO FullAccess Unit visits [Console] = host_console FullAccess Unit (print_line t)
 fn exit (n : Int) : ExitCode = ExitCode.Failure (int_to_uint8_raw n)
 {definitions}
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS, Console] =
   {main}
 "#
         );
@@ -1845,14 +1845,14 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull Exit
 
     #[test]
     fn in_a_pair_that_a_step_answers() {
-        let definitions = r#"proc act (n : Nat) : HostIO AFull (Pair Int Int) visits [Console] =
+        let definitions = r#"proc act (n : Nat) : HostIO FullAccess (Pair Int Int) visits [Console] =
   match n {
-    Zero ↦ host_pure AFull (Pair Int Int) (mk_pair Int Int (size (Fork 3 (tips n))) 2);
-    Suc _ ↦ host_bind AFull Unit (Pair Int Int) (say "some")
-      (λ_. host_pure AFull (Pair Int Int) (mk_pair Int Int (sum (Node n (row n))) (size (Fork 3 (tips n)))))
+    Zero ↦ host_pure FullAccess (Pair Int Int) (mk_pair Int Int (size (Fork 3 (tips n))) 2);
+    Suc _ ↦ host_bind FullAccess Unit (Pair Int Int) (say "some")
+      (λ_. host_pure FullAccess (Pair Int Int) (mk_pair Int Int (sum (Node n (row n))) (size (Fork 3 (tips n)))))
   }"#;
-        let main = r#"host_bind AFull (Pair Int Int) ExitCode (act (len (args_of input)))
-    (λp. host_pure AFull ExitCode (exit (add_int (pair_fst Int Int p) (mul_int 10 (pair_snd Int Int p)))))"#;
+        let main = r#"host_bind FullAccess (Pair Int Int) ExitCode (act (len (args_of input)))
+    (λp. host_pure FullAccess ExitCode (exit (add_int (pair_fst Int Int p) (mul_int 10 (pair_snd Int Int p)))))"#;
         says(
             definitions,
             main,
@@ -1862,17 +1862,17 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull Exit
 
     #[test]
     fn in_a_pair_that_a_later_step_reads() {
-        let definitions = r#"fn act (n : Nat) : HostIO AFull (Pair Bool Int) =
+        let definitions = r#"fn act (n : Nat) : HostIO FullAccess (Pair Bool Int) =
   match n {
-    Zero ↦ host_pure AFull (Pair Bool Int) (mk_pair Bool Int False (size (Fork 3 (tips n))));
-    Suc _ ↦ host_pure AFull (Pair Bool Int) (mk_pair Bool Int True (sum (Node n (row n))))
+    Zero ↦ host_pure FullAccess (Pair Bool Int) (mk_pair Bool Int False (size (Fork 3 (tips n))));
+    Suc _ ↦ host_pure FullAccess (Pair Bool Int) (mk_pair Bool Int True (sum (Node n (row n))))
   }"#;
-        let main = r#"host_bind AFull (Pair Bool Int) ExitCode (act (len (args_of input)))
-    (λp. host_bind AFull Unit ExitCode (say "read")
+        let main = r#"host_bind FullAccess (Pair Bool Int) ExitCode (act (len (args_of input)))
+    (λp. host_bind FullAccess Unit ExitCode (say "read")
       (λ_. match pair_fst Bool Int p {
-        True ↦ host_bind AFull Unit ExitCode (say "true")
-          (λ_. host_pure AFull ExitCode (exit (pair_snd Bool Int p)));
-        False ↦ host_pure AFull ExitCode (exit (pair_snd Bool Int p)) }))"#;
+        True ↦ host_bind FullAccess Unit ExitCode (say "true")
+          (λ_. host_pure FullAccess ExitCode (exit (pair_snd Bool Int p)));
+        False ↦ host_pure FullAccess ExitCode (exit (pair_snd Bool Int p)) }))"#;
         says(
             definitions,
             main,
@@ -1899,15 +1899,15 @@ fn ended (c : Closed) : Int =
       ResourceBracketReleaseError _ ↦ 93;
       ResourceBracketBodyAndReleaseError _ _ ↦ 94 }
   }
-proc inner (n : Int) : HostIO AFull Int visits [FS, Console] =
-  host_bind AFull Closed Int
-    (withBuffer AFull Unit Int 8 (λ_. host_pure AFull Body (ResourceBodyOk Unit Int n)))
-    (λc. host_pure AFull Int (ended c))
-proc outer (n : Nat) : HostIO AFull Closed visits [FS, Console] =
-  withBuffer AFull Unit Int 8 (λ_. host_bind AFull Int Body (inner (size (Fork 3 (tips n))))
-    (λe. host_pure AFull Body (ResourceBodyOk Unit Int e)))"#;
-        let main = r#"host_bind AFull Closed ExitCode (outer (len (args_of input)))
-    (λc. host_pure AFull ExitCode (exit (ended c)))"#;
+proc inner (n : Int) : HostIO FullAccess Int visits [FS, Console] =
+  host_bind FullAccess Closed Int
+    (withBuffer FullAccess Unit Int 8 (λ_. host_pure FullAccess Body (ResourceBodyOk Unit Int n)))
+    (λc. host_pure FullAccess Int (ended c))
+proc outer (n : Nat) : HostIO FullAccess Closed visits [FS, Console] =
+  withBuffer FullAccess Unit Int 8 (λ_. host_bind FullAccess Int Body (inner (size (Fork 3 (tips n))))
+    (λe. host_pure FullAccess Body (ResourceBodyOk Unit Int e)))"#;
+        let main = r#"host_bind FullAccess Closed ExitCode (outer (len (args_of input)))
+    (λc. host_pure FullAccess ExitCode (exit (ended c)))"#;
         says(definitions, main, [("", 3), ("", 4), ("", 5), ("", 6)]);
     }
 }
@@ -2287,7 +2287,7 @@ fn ended (c : Closed) : Int =
       ResourceBracketReleaseError _ ↦ 93;
       ResourceBracketBodyAndReleaseError _ _ ↦ 94 }
   }
-fn done (n : Int) : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Int n)
+fn done (n : Int) : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk Unit Int n)
 "#;
 
     /// The first number of each child of a tree, and the sum of a list.
@@ -2306,34 +2306,34 @@ fn total (l : List Int) : Int = match l { Nil ↦ 1; Cons h r ↦ add_int h (tot
 
     /// A loop that opens a buffer for each number and folds `t` in every step.
     const LOOP: &str = r#"fn nums (n : Nat) : List Int = match n { Zero ↦ Nil Int; Suc m ↦ Cons Int (int_of n) (nums m) }
-proc go_over (xs : List Int) (t : T) : HostIO AFull Int visits [FS, Console] =
+proc go_over (xs : List Int) (t : T) : HostIO FullAccess Int visits [FS, Console] =
   match xs {
-    Nil ↦ host_pure AFull Int (sum t);
-    Cons h r ↦ host_bind AFull Closed Int (withBuffer AFull Unit Int 8 (λ_. done (add_int h (sum t))))
-      (λc. host_bind AFull Int Int (go_over r t) (λe. host_pure AFull Int (add_int (ended c) (mul_int 2 e))))
+    Nil ↦ host_pure FullAccess Int (sum t);
+    Cons h r ↦ host_bind FullAccess Closed Int (withBuffer FullAccess Unit Int 8 (λ_. done (add_int h (sum t))))
+      (λc. host_bind FullAccess Int Int (go_over r t) (λe. host_pure FullAccess Int (add_int (ended c) (mul_int 2 e))))
   }
 "#;
 
     /// A procedure `name` that runs `body` with a buffer and answers what `body` answers.
     fn buffer(name: &str, body: &str) -> String {
         format!(
-            r#"proc {name} (n : Nat) : HostIO AFull Int visits [FS, Console] =
-  host_bind AFull Closed Int (withBuffer AFull Unit Int 8 (λ_. {body}))
-    (λc. host_pure AFull Int (ended c))
+            r#"proc {name} (n : Nat) : HostIO FullAccess Int visits [FS, Console] =
+  host_bind FullAccess Closed Int (withBuffer FullAccess Unit Int 8 (λ_. {body}))
+    (λc. host_pure FullAccess Int (ended c))
 "#
         )
     }
 
     /// The body that performs `first` and goes on with `then`, which names its answer `e`.
     fn step(first: &str, then: &str) -> String {
-        format!("host_bind AFull Int Body ({first} n) (λe. {then})")
+        format!("host_bind FullAccess Int Body ({first} n) (λe. {then})")
     }
 
     /// Runs `outer` with the count of the arguments.
     #[track_caller]
     fn ends(definitions: &[String], exits: [i32; 4]) {
-        let main = r#"host_bind AFull Int ExitCode (outer (len (args_of input)))
-    (λr. host_pure AFull ExitCode (exit r))"#;
+        let main = r#"host_bind FullAccess Int ExitCode (outer (len (args_of input)))
+    (λr. host_pure FullAccess ExitCode (exit r))"#;
         says(
             &format!("{BUFFERS}{}", definitions.concat()),
             main,
@@ -2430,11 +2430,11 @@ proc go_over (xs : List Int) (t : T) : HostIO AFull Int visits [FS, Console] =
     /// The fold makes the list that a loop of steps goes over.
     #[test]
     fn a_fold_that_is_the_argument_of_a_loop() {
-        let each = r#"proc each (xs : List Int) : HostIO AFull Int visits [FS, Console] =
+        let each = r#"proc each (xs : List Int) : HostIO FullAccess Int visits [FS, Console] =
   match xs {
-    Nil ↦ host_pure AFull Int 1;
-    Cons h t ↦ host_bind AFull Closed Int (withBuffer AFull Unit Int 8 (λ_. done h))
-      (λc. host_bind AFull Int Int (each t) (λr. host_pure AFull Int (add_int (ended c) (mul_int 2 r))))
+    Nil ↦ host_pure FullAccess Int 1;
+    Cons h t ↦ host_bind FullAccess Closed Int (withBuffer FullAccess Unit Int 8 (λ_. done h))
+      (λc. host_bind FullAccess Int Int (each t) (λr. host_pure FullAccess Int (add_int (ended c) (mul_int 2 r))))
   }
 "#;
         ends(
@@ -2443,7 +2443,7 @@ proc go_over (xs : List Int) (t : T) : HostIO AFull Int visits [FS, Console] =
                 each.to_string(),
                 buffer(
                     "inner",
-                    "host_bind AFull Int Body (each (copy (Node n (row n)))) (λe. done e)",
+                    "host_bind FullAccess Int Body (each (copy (Node n (row n)))) (λe. done e)",
                 ),
                 buffer("outer", &step("inner", "done e")),
             ],
@@ -2459,7 +2459,7 @@ proc go_over (xs : List Int) (t : T) : HostIO AFull Int visits [FS, Console] =
                 LOOP.to_string(),
                 buffer(
                     "inner",
-                    "host_bind AFull Int Body (go_over (nums n) (Node n (row n))) (λe. done (add_int e 1))",
+                    "host_bind FullAccess Int Body (go_over (nums n) (Node n (row n))) (λe. done (add_int e 1))",
                 ),
                 buffer("outer", &step("inner", "done e")),
             ],
@@ -2475,7 +2475,7 @@ proc go_over (xs : List Int) (t : T) : HostIO AFull Int visits [FS, Console] =
                 LOOP.to_string(),
                 buffer(
                     "inner",
-                    "host_bind AFull Int Body (go_over (nums n) (Leaf n)) (λe. match copy (Node n (Cons T (Node n (row n)) (row n))) { Nil ↦ done (add_int e 3); Cons h t ↦ done (add_int e (total t)) })",
+                    "host_bind FullAccess Int Body (go_over (nums n) (Leaf n)) (λe. match copy (Node n (Cons T (Node n (row n)) (row n))) { Nil ↦ done (add_int e 3); Cons h t ↦ done (add_int e (total t)) })",
                 ),
                 buffer("outer", &step("inner", "done e")),
             ],
@@ -2491,7 +2491,7 @@ proc go_over (xs : List Int) (t : T) : HostIO AFull Int visits [FS, Console] =
                 LOOP.to_string(),
                 buffer(
                     "inner",
-                    "match copy (Node n (Cons T (Node n (row n)) (row n))) { Nil ↦ done 4; Cons h t ↦ host_bind AFull Int Body (go_over t (Leaf n)) (λe. done (add_int h e)) }",
+                    "match copy (Node n (Cons T (Node n (row n)) (row n))) { Nil ↦ done 4; Cons h t ↦ host_bind FullAccess Int Body (go_over t (Leaf n)) (λe. done (add_int h e)) }",
                 ),
                 buffer("outer", &step("inner", "done e")),
             ],
@@ -2719,8 +2719,8 @@ fn front (x : Option Int) : Int = match x { None ↦ 0; Some a ↦ a }"#;
     #[track_caller]
     fn performs(next: &str, runs: [(&str, i32); 4]) {
         let over = format!(
-            "{MANY}proc over (trees : List T) (s : Int) : HostIO AFull ExitCode visits [FS, Console] =
-  match trees {{ Nil ↦ host_pure AFull ExitCode (exit s); Cons t more ↦ {next} }}"
+            "{MANY}proc over (trees : List T) (s : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
+  match trees {{ Nil ↦ host_pure FullAccess ExitCode (exit s); Cons t more ↦ {next} }}"
         );
         says(&over, "over (many (Suc (len (args_of input)))) 10", runs);
     }
@@ -2736,7 +2736,7 @@ fn front (x : Option Int) : Int = match x { None ↦ 0; Some a ↦ a }"#;
     #[test]
     fn after_a_write() {
         performs(
-            r#"host_bind AFull Unit ExitCode (say "tree") (λ_. over more (add_int s (sum t)))"#,
+            r#"host_bind FullAccess Unit ExitCode (say "tree") (λ_. over more (add_int s (sum t)))"#,
             [
                 ("tree\n", 12),
                 ("tree\ntree\n", 17),
@@ -2749,7 +2749,7 @@ fn front (x : Option Int) : Int = match x { None ↦ 0; Some a ↦ a }"#;
     #[test]
     fn in_a_let_before_a_write() {
         performs(
-            r#"let v : Int = sum t in host_bind AFull Unit ExitCode (say "tree") (λ_. over more (add_int s v))"#,
+            r#"let v : Int = sum t in host_bind FullAccess Unit ExitCode (say "tree") (λ_. over more (add_int s v))"#,
             [
                 ("tree\n", 12),
                 ("tree\ntree\n", 17),
@@ -2762,9 +2762,9 @@ fn front (x : Option Int) : Int = match x { None ↦ 0; Some a ↦ a }"#;
     #[test]
     fn after_a_buffer() {
         performs(
-            r#"host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
-      (withBuffer AFull Unit Unit 8 (λ_. host_bind AFull Unit (ResourceBodyResult Unit Unit) (say "body")
-        (λ_. host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit))))
+            r#"host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
+      (withBuffer FullAccess Unit Unit 8 (λ_. host_bind FullAccess Unit (ResourceBodyResult Unit Unit) (say "body")
+        (λ_. host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit))))
       (λ_. over more (add_int s (sum t)))"#,
             [
                 ("body\n", 12),
@@ -2780,14 +2780,14 @@ fn front (x : Option Int) : Int = match x { None ↦ 0; Some a ↦ a }"#;
         let definitions = r#"const Body : Type = ResourceBodyResult Unit Int
 const Closed : Type = Result ResourceError (ResourceBracketResult Unit Int)
 fn ended (c : Closed) : Int = match c { Err _ ↦ 201; Ok b ↦ match b { ResourceBracketOk n ↦ n; ResourceBracketBodyError _ ↦ 202; ResourceBracketReleaseError _ ↦ 203; ResourceBracketBodyAndReleaseError _ _ ↦ 204 } }
-proc over (left : Nat) (t : T) (s : Int) : HostIO AFull Body visits [FS] =
-  match left { Zero ↦ host_pure AFull Body (ResourceBodyOk Unit Int s); Suc m ↦ over m t (add_int s (sum t)) }
-proc inner (n : Nat) : HostIO AFull Closed visits [FS] = withBuffer AFull Unit Int 8 (λ_. over n (Node n (row n)) 4)
-proc outer (n : Nat) : HostIO AFull Closed visits [FS] =
-  withBuffer AFull Unit Int 8 (λ_. host_bind AFull Closed Body (inner n) (λc. host_pure AFull Body (ResourceBodyOk Unit Int (ended c))))"#;
+proc over (left : Nat) (t : T) (s : Int) : HostIO FullAccess Body visits [FS] =
+  match left { Zero ↦ host_pure FullAccess Body (ResourceBodyOk Unit Int s); Suc m ↦ over m t (add_int s (sum t)) }
+proc inner (n : Nat) : HostIO FullAccess Closed visits [FS] = withBuffer FullAccess Unit Int 8 (λ_. over n (Node n (row n)) 4)
+proc outer (n : Nat) : HostIO FullAccess Closed visits [FS] =
+  withBuffer FullAccess Unit Int 8 (λ_. host_bind FullAccess Closed Body (inner n) (λc. host_pure FullAccess Body (ResourceBodyOk Unit Int (ended c))))"#;
         says(
             definitions,
-            "host_bind AFull Closed ExitCode (outer (len (args_of input))) (λc. host_pure AFull ExitCode (exit (ended c)))",
+            "host_bind FullAccess Closed ExitCode (outer (len (args_of input))) (λc. host_pure FullAccess ExitCode (exit (ended c)))",
             [("", 4), ("", 6), ("", 14), ("", 31)],
         );
     }
@@ -2795,16 +2795,16 @@ proc outer (n : Nat) : HostIO AFull Closed visits [FS] =
     #[test]
     fn a_performed_call_and_then_another_with_its_answer() {
         let each = format!(
-            r#"{MANY}proc each (trees : List T) (s : Int) : HostIO AFull Int visits [Console] =
+            r#"{MANY}proc each (trees : List T) (s : Int) : HostIO FullAccess Int visits [Console] =
   match trees {{
-    Nil ↦ host_pure AFull Int s;
-    Cons t more ↦ host_bind AFull Unit Int (say "x") (λ_.
-      host_bind AFull Int Int (each more (add_int s (sum t))) (λa. each more (add_int a 1)))
+    Nil ↦ host_pure FullAccess Int s;
+    Cons t more ↦ host_bind FullAccess Unit Int (say "x") (λ_.
+      host_bind FullAccess Int Int (each more (add_int s (sum t))) (λa. each more (add_int a 1)))
   }}"#
         );
         says(
             &each,
-            "host_bind AFull Int ExitCode (each (many (Suc (len (args_of input)))) 1) (λn. host_pure AFull ExitCode (exit (mod_int n 200)))",
+            "host_bind FullAccess Int ExitCode (each (many (Suc (len (args_of input)))) 1) (λn. host_pure FullAccess ExitCode (exit (mod_int n 200)))",
             [("x\n", 4), ("x\nx\nx\n", 13), ("x\nx\nx\nx\nx\nx\nx\n", 35), ("x\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\n", 84)],
         );
     }
@@ -3055,14 +3055,14 @@ fn total (x : List Int) (w : Int) : Int = match x { Nil ↦ w; Cons h r ↦ add_
         let none = chosen("Cons (Option T) (None T) (Nil (Option T))");
         let text = format!(
             r#"{head}{TREE}{DOUBLED}
-proc say (t : String) : HostIO AFull (Result IOError Unit) visits [Console] =
-  host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode t))
+proc say (t : String) : HostIO FullAccess (Result IOError Unit) visits [Console] =
+  host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode t))
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS, Console] =
   let n : Nat = len (args_of input) in
-  host_bind AFull (Result IOError Unit) ExitCode
+  host_bind FullAccess (Result IOError Unit) ExitCode
     (match leq_int (first {small}) 5 {{ True ↦ say "small"; False ↦ say "large" }})
-    (λ_. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (first {none}))))
+    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (first {none}))))
 "#
         );
         std::fs::write(directory.path().join("program.ken"), text).unwrap();

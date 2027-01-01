@@ -41,7 +41,7 @@ use std::process::Command;
 
 use ken_runtime::RuntimeDeclarationKind;
 
-const LISTS: &str = "program capabilities FS AFull
+const LISTS: &str = "program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_pure, host_bind, host_console)
 import Capability.Console.Text (print_line)
@@ -66,27 +66,27 @@ fn first (xs : List UInt8) (x : UInt8) : Bool =
 
 fn made (xs : List UInt8) : UInt8 → Bool = let c = copy xs in λx. first c x
 
-fn leave (n : Int) : HostIO AFull ExitCode =
-  host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw n))
+fn leave (n : Int) : HostIO FullAccess ExitCode =
+  host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw n))
 
-proc each (p : UInt8 → Bool) (xs : List UInt8) (n : Int) : HostIO AFull Int visits [FS, Console] =
+proc each (p : UInt8 → Bool) (xs : List UInt8) (n : Int) : HostIO FullAccess Int visits [FS, Console] =
   match xs {
-    Nil ↦ host_pure AFull Int n;
+    Nil ↦ host_pure FullAccess Int n;
     Cons x r ↦ match p x {
-      True ↦ host_bind AFull Unit Int (host_console AFull Unit (print_line \"x\"))
+      True ↦ host_bind FullAccess Unit Int (host_console FullAccess Unit (print_line \"x\"))
         (λ_. each p r (add_int n (1 : Int)));
       False ↦ each p r n
     }
   }
 ";
 
-/// `body` answers a `HostIO AFull ExitCode` over `xs`, the first argument.
+/// `body` answers a `HostIO FullAccess ExitCode` over `xs`, the first argument.
 fn over_first(body: &str) -> String {
     format!(
         "{LISTS}
-proc work (xs : List UInt8) : HostIO AFull ExitCode visits [FS, Console] = {body}
+proc work (xs : List UInt8) : HostIO FullAccess ExitCode visits [FS, Console] = {body}
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {{ MkProcessInput arguments _ _ ↦ match arguments {{
     Nil ↦ leave (99 : Int);
     Cons names _ ↦ work (bytes_to_list names) }} }}
@@ -279,7 +279,7 @@ fn a_predicate_inside_a_predicate() {
 #[test]
 fn a_loop_that_performs() {
     grows_with_the_list(
-        "let c = copy xs in host_bind AFull Int ExitCode (each (λx. first c x) xs (0 : Int)) (λn. leave n)",
+        "let c = copy xs in host_bind FullAccess Int ExitCode (each (λx. first c x) xs (0 : Int)) (λn. leave n)",
         half,
         true,
     );
@@ -317,7 +317,7 @@ fn prepared(text: &str) -> Vec<String> {
 fn a_value_read_once_after_a_host_operation_is_not_kept() {
     let after = |read: &str| {
         format!(
-            "host_bind AFull Unit ExitCode (host_console AFull Unit (print_line \"x\")) (λ_. leave (count {read}))"
+            "host_bind FullAccess Unit ExitCode (host_console FullAccess Unit (print_line \"x\")) (λ_. leave (count {read}))"
         )
     };
     let bound = over_first(&format!("let c = copy xs in {}", after("c")));
@@ -448,7 +448,7 @@ fn a_function_in_front_of_a_function() {
 #[test]
 fn a_value_in_front_of_a_function_given_to_a_loop_that_performs() {
     grows_with_the_list(
-        "host_bind AFull Int ExitCode (each (let c = copy xs in λx. first c x) xs (0 : Int)) (λn. leave n)",
+        "host_bind FullAccess Int ExitCode (each (let c = copy xs in λx. first c x) xs (0 : Int)) (λn. leave n)",
         half,
         true,
     );

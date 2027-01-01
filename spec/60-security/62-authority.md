@@ -204,7 +204,7 @@ required capability: { c : Cap(E) | a ⊑ authority(c) }
 
 This relation is retained as target metanotation, not as present Ken. Current
 source-facing filesystem sinks instead require an exact
-`Cap AFull` (`38 §1.3.1`); they do not quantify a lower bound and do not emit
+`Cap FullAccess` (`38 §1.3.1`); they do not quantify a lower bound and do not emit
 `a ⊑ authority c` at a call. Once bounded authority quantification and a real
 sufficiency-demanding sink are admitted, calling such a sink with `c''` must
 emit the kernel-re-checked obligation `a ⊑ authority c''`. A capability is then
@@ -247,19 +247,19 @@ authorities (`authority c ⊓ w ⊏ authority c`):
 
 This same-cap/two-sink formulation is a **metatheoretic distinguishing
 requirement**, not a pair of current Ken operations. It must not be respelled as
-two `writeFile` calls: that source-facing gate accepts exactly `Cap AFull`, so
+two `writeFile` calls: that source-facing gate accepts exactly `Cap FullAccess`, so
 both arms would reject at the capability type before comparing demands.
 
 The orientation nevertheless has an executing runtime net. The real FS read
-driver calls the production authority gate with demand `APartial`. Two
+driver calls the production authority gate with demand `ReadOnly`. Two
 READ-bearing witnesses drive that gate over the same existing
 `three-lines.txt`: `fs_driver_build_capability_acceptance.rs`'s
-`r1_sufficient_cap_reads_fixture` supplies `APartial`, while
+`r1_sufficient_cap_reads_fixture` supplies `ReadOnly`, while
 `fs_driver_build_acceptance.rs`'s `positive_read_returns_exact_fixture_bytes`
-supplies `AFull`; both accept. Reversing the check from
+supplies `FullAccess`; both accept. Reversing the check from
 `required ⊑ available` to `available ⊑ required` preserves the equal
-`APartial` arm but wrongly rejects the `AFull` arm (`AFull ⋢ APartial`). Thus
-the headline bound remains kernel-backed where its authority is kernel-visible
+`ReadOnly` arm but wrongly rejects the `FullAccess` arm (`FullAccess ⋢ ReadOnly`).
+Thus the headline bound remains kernel-backed where its authority is kernel-visible
 and its orientation is **trusted but conformance-netted** by an executing sink
 pair; the block in §7 remains the canonical metatheoretic explanation of the
 hazard.
@@ -267,14 +267,14 @@ hazard.
 That pair does **not** live-net rejection by the FS read gate: both controls
 accept under the correct order. The existing
 `fs_driver_build_capability_acceptance.rs::r2_insufficient_cap_denied_before_read`
-control supplies `ANone`, whose scope has no `READ` right, so the production
+control supplies `NoAccess`, whose scope has no `READ` right, so the production
 gate rejects at `RightNotHeld` before comparing authority. The only executing
 `AuthorityInsufficient` assertion is the write control
 `i5_scoped_capability.rs::coarse_authority_is_a_named_real_dispatch_backstop`;
 it does not exercise the read demand. FS-read authority enforcement is
 therefore **trusted but not currently conformance-netted**
 (`AUTH-FS-READ-ENFORCEMENT`). The gap exits when an executing read control
-passes the rights gate with authority below `APartial`, rejects specifically
+passes the rights gate with authority below `ReadOnly`, rejects specifically
 for insufficient authority, and records no backend read.
 
 ### 3.3 The directory bracket
@@ -481,18 +481,18 @@ classes:
 - `AUTH-AC3-ORIENTATION`: §7's same-cap/two-sink spelling is unavailable until
   a live operation admits those two non-degenerate demands. Its soundness
   purpose is already covered: the executing FS read pair accepts both
-  `APartial` and `AFull` under the correct order, while a reversed `⊑` rejects
-  only the `AFull` arm, so the orientation ledger remains conformance-netted.
+  `ReadOnly` and `FullAccess` under the correct order, while a reversed `⊑` rejects
+  only the `FullAccess` arm, so the orientation ledger remains conformance-netted.
 
 | Site or example | Definition keyword | Authority index or quantification | Operation | Effect-indexed result | Standing |
 |---|---|---|---|---|---|
 | §3.1 target signature (issue anchor `:173`) | `proc` target | bounded `{c : Cap a \| demand ⊑ authority c}` unavailable | sufficiency-demanding FS sink unavailable | must use the sink's `FS a (Result …)` association | `AUTH-BOUNDED-SINK`; design-committed, not instantiated |
 | §6 network arrow (issue anchor `:337`) | labeled `proc` target | class-scoped Net grant specified in §38 §1.13 | `send_socket` and `send_datagram` specified, unlabeled | Net result specified; labeled clearance result absent | `AUTH-NET-FLOW-SINK`; deferred `(oracle)` |
-| no-ambient family: `classify`, `save`, `save_bad` | `fn` for pure classify; `proc` for both saves | none for classify; `Cap AFull` for save; save_bad omits it | none for classify; source-facing `writeFile` for both saves | pure `Tag`; both saves use `FS AFull (Result FileError Unit)` | current positive and deliberate no-cap negative below |
+| no-ambient family: `classify`, `save`, `save_bad` | `fn` for pure classify; `proc` for both saves | none for classify; `Cap FullAccess` for save; save_bad omits it | none for classify; source-facing `writeFile` for both saves | pure `Tag`; both saves use `FS FullAccess (Result FileError Unit)` | current positive and deliberate no-cap negative below |
 | `sandbox` | `proc` target | lower-bounded child quantification unavailable | real lower-bound sink unavailable | would follow the admitted FS sink association | `AUTH-BOUNDED-SINK`; metatheoretic target |
 | AC3 order-dual pair | no standalone definition | same attenuated cap under two demands unavailable | two real sinks unavailable | accept/reject observations, not a source result annotation | `AUTH-AC3-ORIENTATION`; metatheoretic form, orientation net live |
 | three management negatives | no definition | held capability only | names remain deliberately unbound | none | current negative contract |
-| `use_child` | `proc` | `Cap APartial` | current `readFile APartial c_child path` | `FS APartial (Result FileError Bytes)` | current source spelling below |
+| `use_child` | `proc` | `Cap ReadOnly` | current `readFile ReadOnly c_child path` | `FS ReadOnly (Result FileError Bytes)` | current source spelling below |
 | `exfil` | labeled `proc` target | class-scoped Net grant specified in §38 §1.13 | `send_socket` and `send_datagram` specified, unlabeled | Net result specified; labeled clearance result absent | `AUTH-NET-FLOW-SINK`; deferred `(oracle)` |
 
 The current filesystem shapes below follow the checked exemplar at
@@ -504,11 +504,11 @@ same write and create rights as `CreatePolicy.CreateNew`, in both
 `create_private_directory` requires the same authority and rights as
 `create_directory`. Neither private creation grants additional authority.
 
-`set_times` and `set_entry_times` (§38 §1.12) require `AFull` and the write
+`set_times` and `set_entry_times` (§38 §1.12) require `FullAccess` and the write
 right (`WRITE`), not the change-mode right. `FileTime.Now` does not add a
 `Clock` effect or a clock authority demand.
 
-`change_owner` and `change_entry_owner` (§38 §1.12) require `AFull` and
+`change_owner` and `change_entry_owner` (§38 §1.12) require `FullAccess` and
 the change-owner right (`CHANGE_OWNER`). No other right implies it, and
 it implies no other. The right lets a program ask. It is no privilege of
 the host: whether the process may make the change is the host's decision.
@@ -519,14 +519,14 @@ fn classify (x : Record) : Tag = …
 
 -- A world-action REQUIRES the capability + the declared effect.
 proc save
-      (c : Cap AFull) (p : Bytes) (policy : CreatePolicy) (d : Bytes)
-    : FS AFull (Result FileError Unit)
+      (c : Cap FullAccess) (p : Bytes) (policy : CreatePolicy) (d : Bytes)
+    : FS FullAccess (Result FileError Unit)
     visits [FS] =
   writeFile c p policy d
 
 proc save_bad
       (p : Bytes) (policy : CreatePolicy) (d : Bytes)
-    : FS AFull (Result FileError Unit)
+    : FS FullAccess (Result FileError Unit)
     visits [FS] =
   writeFile missing_capability p policy d
   -- REJECTED: missing_capability is unbound; no FS capability is ambient.
@@ -551,16 +551,16 @@ same attenuated c_tmp at sink demanding parent     -> REJECTS
 
 The second verdict must flip to acceptance if `⊑` is implemented backwards;
 that is the non-degenerate orientation discriminator. Landed `writeFile` takes
-exactly `Cap AFull`, so spelling these as two writes would reject both at the
+exactly `Cap FullAccess`, so spelling these as two writes would reject both at the
 capability type before either demand and would destroy the discriminator.
 
 The negative management examples remain current name-resolution claims:
 
 ```ken
 -- No public production or management action: all three names are absent.
-attenuate c AFull   -- REJECTED: UnboundName (I-4)
+attenuate c FullAccess   -- REJECTED: UnboundName (I-4)
 revoke c            -- REJECTED: UnboundName (§4)
-strengthen c AFull  -- REJECTED: UnboundName (§3.2)
+strengthen c FullAccess  -- REJECTED: UnboundName (§3.2)
 ```
 
 Revocation is observed through the current source-facing filesystem API:
@@ -568,10 +568,10 @@ Revocation is observed through the current source-facing filesystem API:
 ```ken
 -- If the trusted host revoked c_child or an ancestor before admission, the
 -- call returns MkFileError ReadFile path Revoked and performs no backend read.
-proc use_child (c_child : Cap APartial) (path : Bytes)
-    : FS APartial (Result FileError Bytes)
+proc use_child (c_child : Cap ReadOnly) (path : Bytes)
+    : FS ReadOnly (Result FileError Bytes)
     visits [FS] =
-  readFile APartial c_child path
+  readFile ReadOnly c_child path
 ```
 
 Finally, `exfil` remains a deferred `(oracle)` `AUTH-NET-FLOW-SINK`
@@ -604,10 +604,10 @@ excepted — it is over erased labels, §3.1) (ADR 0004 Decision 3, ADR 0001).
 |---|---|---|
 | No ambient authority — a `perform_E` needs `Cap E` in scope | **kernel-backed** | the cap is a real Π parameter (`36 §2.5`); a world-action with no matching cap denotes to an unbound reference the kernel rejects (§1). The elaborator adds only the source-located **missing-capability** diagnostic |
 | Least by default — a function holds exactly the caps it is passed | **kernel-backed** | same mechanism — using an un-passed capability is an unbound reference; default authority is `∅` |
-| Attenuation **monotone bound** `authority c' ⊑ authority c ⊓ w` (real-value authority) | **kernel-backed (refinement obligation) — but direction-degenerate** | a `34 §5`/`21 §2` obligation, kernel-re-checked (§3.1) — *stronger* than Sec1's erased flow rules. **Yet** the meet-witness discharges both `⊑` orientations by refl, so the orientation remains trusted. The production FS read gate's executing `APartial`/`AFull` accept pair becomes accept/reject under a reversed check and conformance-nets that orientation (§3.2) |
-| FS-read dynamic authority enforcement `APartial ⊑ authority c` | **trusted; not currently conformance-netted** | the production gate performs this Rust check, but its two live orientation witnesses both accept. The existing `ANone` read control rejects earlier at `RightNotHeld`, and the live `AuthorityInsufficient` control exercises write rather than read. `AUTH-FS-READ-ENFORCEMENT` exits when a rights-admissible insufficient-authority read rejects before backend access (§3.2) |
+| Attenuation **monotone bound** `authority c' ⊑ authority c ⊓ w` (real-value authority) | **kernel-backed (refinement obligation) — but direction-degenerate** | a `34 §5`/`21 §2` obligation, kernel-re-checked (§3.1) — *stronger* than Sec1's erased flow rules. **Yet** the meet-witness discharges both `⊑` orientations by refl, so the orientation remains trusted. The production FS read gate's executing `ReadOnly`/`FullAccess` accept pair becomes accept/reject under a reversed check and conformance-nets that orientation (§3.2) |
+| FS-read dynamic authority enforcement `ReadOnly ⊑ authority c` | **trusted; not currently conformance-netted** | the production gate performs this Rust check, but its two live orientation witnesses both accept. The existing `NoAccess` read control rejects earlier at `RightNotHeld`, and the live `AuthorityInsufficient` control exercises write rather than read. `AUTH-FS-READ-ENFORCEMENT` exits when a rights-admissible insufficient-authority read rejects before backend access (§3.2) |
 | Attenuation bound of the **declassify** cap `ℓ' ⊑ ℓ` | **trusted-by-typing** | its authority is an **IFC label edge** and labels are erased before the kernel (`61 §3`/§9 N1), so the bound is the landed elaborator check `DeclassifyCap.is_valid`, **not** a kernel obligation — exactly Sec1's erased-label posture (§3.1) |
-| Use-site **sufficiency** `a ⊑ authority c` | **design-committed; not instantiated** | the pinned target refines a sink's cap parameter `{c | a ⊑ authority c}`, but current sinks take exact `Cap AFull`; v1 has no bounded authority quantification and no landed call emits this obligation (`AUTH-BOUNDED-SINK`, §3.1) |
+| Use-site **sufficiency** `a ⊑ authority c` | **design-committed; not instantiated** | the pinned target refines a sink's cap parameter `{c | a ⊑ authority c}`, but current sinks take exact `Cap FullAccess`; v1 has no bounded authority quantification and no landed call emits this obligation (`AUTH-BOUNDED-SINK`, §3.1) |
 | **No amplification / source attenuation** | **trusted by enumerated absence outside the bracket** | no `strengthen`/`amplify`/`attenuate`/`revoke` or public `Cap` constructor is bound. The directory bracket alone produces an attenuated capability in source. Conformance checks that boundary (§§3.2, 3.3, 4); the kernel cannot witness it. |
 | Directory-bracket child's rights, root, and link-policy bound | **trusted Rust, checked by tests, not by the kernel** | the child has the parent's authority index, its rights without EXECUTE, the opened directory as root, `NoFollow`, and no Net or resolver grant. The kernel sees no obligation for this bound (§3.3). |
 | **Unforgeability** of `Cap E` | **abstraction-boundary** | `Cap E` is opaque; minting and raw management are confined to trusted handler/runner/runtime machinery. The kernel rejects a user-side construction (no constructor in scope). Conformance checks the absence of raw management names and of public capability producers other than the directory bracket (§§2.2, 3.3). |
@@ -724,8 +724,8 @@ the bug it targets). AC3 retains the metatheoretic order-dual requirement:
 weaker-accepts / stronger-rejects on the same cap shape at non-degenerate live
 sinks, never a synthetic flag. That illustrative form remains metatheoretic.
 The production FS read gate supplies the live net. The independent executing
-witnesses named in §3.2 accept `APartial` and `AFull` for the same read and
-existing path; a reversed `⊑` preserves the equal `APartial` arm but rejects
-the `AFull` arm. No executing read control currently reaches the distinct
+witnesses named in §3.2 accept `ReadOnly` and `FullAccess` for the same read and
+existing path; a reversed `⊑` preserves the equal `ReadOnly` arm but rejects
+the `FullAccess` arm. No executing read control currently reaches the distinct
 insufficient-authority rejection after passing the rights gate;
 `AUTH-FS-READ-ENFORCEMENT` names that conformance gap and its exit in §3.2.

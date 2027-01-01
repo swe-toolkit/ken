@@ -41,14 +41,14 @@ unfinished last line carry over from each operand to the next.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial "/" FollowWithinScope`: it
+The program declares `program capabilities FS ReadOnly "/" FollowWithinScope`: it
 can read any file that its user can read, and cannot write one. It follows every
 symbolic link. `RootExecution Allow` lets root run it. `main`
 reads the arguments, then prints a text of its own, refuses the arguments, or
 writes the operands.
 
 ```ken
-program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
+program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -106,8 +106,8 @@ import Data.Text.Visible
     visible_step)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -624,18 +624,18 @@ const chunk_capacity : Int = 4096
 
 -- One buffer serves every file. It is released after the last write.
 proc cat_run
-      (cap : Cap APartial) (options : Options) (operands : List Bytes)
-    : HostIO APartial ExitCode
+      (cap : Cap ReadOnly) (options : Options) (operands : List Bytes)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result ResourceError (ResourceBracketResult Unit ExitCode))
     ExitCode
-    (withBuffer APartial Unit ExitCode chunk_capacity (cat_buffered cap options operands))
+    (withBuffer ReadOnly Unit ExitCode chunk_capacity (cat_buffered cap options operands))
     (λbuffered.
       match buffered {
-        Ok (ResourceBracketOk code) ↦ host_pure APartial ExitCode code;
-        Ok (ResourceBracketBodyError _) ↦ host_pure APartial ExitCode (ExitCode.Failure 1);
+        Ok (ResourceBracketOk code) ↦ host_pure ReadOnly ExitCode code;
+        Ok (ResourceBracketBodyError _) ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 1);
         Ok (ResourceBracketReleaseError _) ↦
           complain (t "cannot release the read buffer") (ExitCode.Failure 1);
         Ok (ResourceBracketBodyAndReleaseError _ _) ↦
@@ -644,32 +644,32 @@ proc cat_run
       })
 
 proc cat_buffered
-      (cap : Cap APartial) (options : Options) (operands : List Bytes) (buffer : BufferHandle)
-    : HostIO APartial (ResourceBodyResult Unit ExitCode)
+      (cap : Cap ReadOnly) (options : Options) (operands : List Bytes) (buffer : BufferHandle)
+    : HostIO ReadOnly (ResourceBodyResult Unit ExitCode)
     visits [FS, Console] =
   host_bind
-    APartial
+    ReadOnly
     ExitCode
     (ResourceBodyResult Unit ExitCode)
     (cat_each cap buffer options beginning ExitCode.Success operands)
     (λcode.
-      host_pure APartial (ResourceBodyResult Unit ExitCode) (ResourceBodyOk Unit ExitCode code))
+      host_pure ReadOnly (ResourceBodyResult Unit ExitCode) (ResourceBodyOk Unit ExitCode code))
 
 -- `code` is Success until an operand fails.
 proc cat_each
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (buffer : BufferHandle)
       (options : Options)
       (cursor : Cursor)
       (code : ExitCode)
       (operands : List Bytes)
-    : HostIO APartial ExitCode
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match operands {
     Nil ↦ cat_end cursor code;
     Cons name rest ↦
       host_bind
-        APartial
+        ReadOnly
         Outcome
         ExitCode
         (cat_operand cap buffer options name cursor)
@@ -680,7 +680,7 @@ proc cat_each
             Lost why ↦ complain (about name why) (ExitCode.Failure 1);
             Failed next why ↦
               host_bind
-                APartial
+                ReadOnly
                 (Result IOError Unit)
                 ExitCode
                 (report (about name why))
@@ -689,15 +689,15 @@ proc cat_each
   }
 
 proc cat_operand
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (buffer : BufferHandle)
       (options : Options)
       (name : Bytes)
       (cursor : Cursor)
-    : HostIO APartial Outcome
+    : HostIO ReadOnly Outcome
     visits [FS, Console] =
   match is_dash name {
-    True ↦ copy options (readStdinChunk APartial) cursor;
+    True ↦ copy options (readStdinChunk ReadOnly) cursor;
     False ↦ cat_file cap buffer options name cursor
   }
 
@@ -711,36 +711,36 @@ fn is_dash (name : Bytes) : Bool =
       }
   }
 
-proc cat_end (cursor : Cursor) (code : ExitCode) : HostIO APartial ExitCode visits [Console] =
+proc cat_end (cursor : Cursor) (code : ExitCode) : HostIO ReadOnly ExitCode visits [Console] =
   match cursor {
     MkCursor _ _ held ↦
       host_bind
-        APartial
+        ReadOnly
         (Result IOError Unit)
         ExitCode
         (put (list_to_bytes (visible_finish held)))
         (λwritten.
           match written {
             Err cause ↦ write_failed cause;
-            Ok _ ↦ host_pure APartial ExitCode code
+            Ok _ ↦ host_pure ReadOnly ExitCode code
           })
   }
 
 -- Renders one chunk, writes it and passes the cursor on.
 proc emit
       (options : Options) (cursor : Cursor) (chunk : Bytes)
-    : HostIO APartial (Result IOError Cursor)
+    : HostIO ReadOnly (Result IOError Cursor)
     visits [Console] =
   match chunk_rendered options cursor chunk {
     MkRendered output next ↦
       host_bind
-        APartial
+        ReadOnly
         (Result IOError Unit)
         (Result IOError Cursor)
         (put output)
         (λwritten.
           host_pure
-            APartial
+            ReadOnly
             (Result IOError Cursor)
             (match written {
               Err cause ↦ Err IOError Cursor cause;
@@ -763,17 +763,17 @@ not reached by any real input, and an input that long would be refused.
 
 ```ken
 proc copy
-      (options : Options) (source : HostIO APartial InputChunk) (cursor : Cursor)
-    : HostIO APartial Outcome
+      (options : Options) (source : HostIO ReadOnly InputChunk) (cursor : Cursor)
+    : HostIO ReadOnly Outcome
     visits [FS, Console] =
   host_bind
-    APartial
+    ReadOnly
     (Turn Cursor Outcome)
     Outcome
-    (repeat_turns APartial Cursor Outcome (copy_chunk options source) loop_doublings cursor)
+    (repeat_turns ReadOnly Cursor Outcome (copy_chunk options source) loop_doublings cursor)
     (λturn.
       host_pure
-        APartial
+        ReadOnly
         Outcome
         (match turn {
           Done outcome ↦ outcome;
@@ -781,32 +781,32 @@ proc copy
         }))
 
 proc copy_chunk
-      (options : Options) (source : HostIO APartial InputChunk) (cursor : Cursor)
-    : HostIO APartial (Turn Cursor Outcome)
+      (options : Options) (source : HostIO ReadOnly InputChunk) (cursor : Cursor)
+    : HostIO ReadOnly (Turn Cursor Outcome)
     visits [FS, Console] =
   host_bind
-    APartial
+    ReadOnly
     InputChunk
     (Turn Cursor Outcome)
     source
     (λchunk.
       match chunk {
         InputEnd ↦
-          host_pure APartial (Turn Cursor Outcome) (Done Cursor Outcome (Written cursor));
+          host_pure ReadOnly (Turn Cursor Outcome) (Done Cursor Outcome (Written cursor));
         InputFailed e ↦
           host_pure
-            APartial
+            ReadOnly
             (Turn Cursor Outcome)
             (Done Cursor Outcome (Failed cursor (resource_reason e)));
         InputOctets octets ↦
           host_bind
-            APartial
+            ReadOnly
             (Result IOError Cursor)
             (Turn Cursor Outcome)
             (emit options cursor octets)
             (λwritten.
               host_pure
-                APartial
+                ReadOnly
                 (Turn Cursor Outcome)
                 (match written {
                   Err cause ↦ Done Cursor Outcome (WriteFailed cause);
@@ -823,19 +823,19 @@ reported only if nothing failed before it.
 
 ```ken
 proc cat_file
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (buffer : BufferHandle)
       (options : Options)
       (path : Bytes)
       (cursor : Cursor)
-    : HostIO APartial Outcome
+    : HostIO ReadOnly Outcome
     visits [FS, Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result FileError (ResourceBracketResult Outcome Outcome))
     Outcome
     (withResource
-      APartial
+      ReadOnly
       Outcome
       Outcome
       cap
@@ -843,12 +843,12 @@ proc cat_file
       ResourceOpenMode.ResourceRead
       (λfile.
         resource_as_error
-          APartial
+          ReadOnly
           Outcome
-          (copy options (readNextChunk APartial file buffer) cursor)))
+          (copy options (readNextChunk ReadOnly file buffer) cursor)))
     (λopened.
       host_pure
-        APartial
+        ReadOnly
         Outcome
         (match opened {
           Err (MkFileError _ _ cause) ↦ Failed cursor (io_error_text cause);
@@ -881,28 +881,28 @@ A failed write prints `cat: write error: REASON`. If the reader of a pipe
 has gone, nothing is printed.
 
 ```ken
-proc print_text (text : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc print_text (text : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (put text)
     (λwritten.
       match written {
         Err cause ↦ write_failed cause;
-        Ok _ ↦ host_pure APartial ExitCode ExitCode.Success
+        Ok _ ↦ host_pure ReadOnly ExitCode ExitCode.Success
       })
 
 -- Writes `output` to stdout. Nothing is written for an empty output.
-proc put (output : Bytes) : HostIO APartial (Result IOError Unit) visits [Console] =
+proc put (output : Bytes) : HostIO ReadOnly (Result IOError Unit) visits [Console] =
   match eq_int (bytes_length output) (0 : Int) {
-    True ↦ host_pure APartial (Result IOError Unit) (Ok IOError Unit MkUnit);
-    False ↦ host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout output)
+    True ↦ host_pure ReadOnly (Result IOError Unit) (Ok IOError Unit MkUnit);
+    False ↦ host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout output)
   }
 
-proc write_failed (cause : IOError) : HostIO APartial ExitCode visits [Console] =
+proc write_failed (cause : IOError) : HostIO ReadOnly ExitCode visits [Console] =
   match is_broken_pipe cause {
-    True ↦ host_pure APartial ExitCode (ExitCode.Failure 1);
+    True ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 1);
     False ↦
       complain (bytes_concat (t "write error: ") (io_error_text cause)) (ExitCode.Failure 1)
   }
@@ -917,21 +917,21 @@ fn about (name : Bytes) (why : Bytes) : Bytes =
   bytes_concat (shell_escape_bytes name) (bytes_concat (t ": ") why)
 
 -- Writes `cat: ` and one line to stderr.
-proc report (message : Bytes) : HostIO APartial (Result IOError Unit) visits [Console] =
+proc report (message : Bytes) : HostIO ReadOnly (Result IOError Unit) visits [Console] =
   host_console
-    APartial
+    ReadOnly
     (Result IOError Unit)
     (write ConsoleStream.Stderr (bytes_concat (t "cat: ") (bytes_concat message (t "\n"))))
 
 -- Writes one line to stderr and exits with `code`, whether or not the line
 -- could be written.
-proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode visits [Console] =
+proc complain (message : Bytes) (code : ExitCode) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (report message)
-    (λ_. host_pure APartial ExitCode code)
+    (λ_. host_pure ReadOnly ExitCode code)
 
 const too_large : Bytes = t "File too large"
 

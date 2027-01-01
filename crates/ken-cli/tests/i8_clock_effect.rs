@@ -7,16 +7,16 @@ use ken_interp::{CaptureHost, ClockTrace, HostHandler};
 mod catalog_roots;
 
 const CLOCK_BODY: &str = r#"
-  host_bind APartial Instant ExitCode
-    (host_clock APartial Instant wall_now)
+  host_bind ReadOnly Instant ExitCode
+    (host_clock ReadOnly Instant wall_now)
     (\first .
       match first {
         Instant.MkInstant _firstNanoseconds |->
-          host_bind APartial Instant ExitCode
-            (host_clock APartial Instant wall_now)
+          host_bind ReadOnly Instant ExitCode
+            (host_clock ReadOnly Instant wall_now)
             (\second .
               match second {
-                Instant.MkInstant _secondNanoseconds |-> host_pure APartial ExitCode ExitCode.Success
+                Instant.MkInstant _secondNanoseconds |-> host_pure ReadOnly ExitCode ExitCode.Success
               })
       })
 "#;
@@ -25,22 +25,22 @@ const CLOCK_BODY: &str = r#"
 // failure statuses show which reply was corrupted, rather than trusting the
 // host-side trace recorded before response reification.
 const CLOCK_OBSERVE_BODY: &str = r#"
-  host_bind APartial Instant ExitCode
-    (host_clock APartial Instant wall_now)
+  host_bind ReadOnly Instant ExitCode
+    (host_clock ReadOnly Instant wall_now)
     (\first .
       match first {
         Instant.MkInstant firstNanoseconds |->
-          host_bind APartial Instant ExitCode
-            (host_clock APartial Instant wall_now)
+          host_bind ReadOnly Instant ExitCode
+            (host_clock ReadOnly Instant wall_now)
             (\second .
               match second {
                 Instant.MkInstant secondNanoseconds |->
                   match eq_int firstNanoseconds 1700000000000000456 {
                     True |-> match eq_int secondNanoseconds 1700000000000000123 {
-                      True |-> host_pure APartial ExitCode ExitCode.Success;
-                      False |-> host_pure APartial ExitCode (ExitCode.Failure 13)
+                      True |-> host_pure ReadOnly ExitCode ExitCode.Success;
+                      False |-> host_pure ReadOnly ExitCode (ExitCode.Failure 13)
                     };
-                    False |-> host_pure APartial ExitCode (ExitCode.Failure 12)
+                    False |-> host_pure ReadOnly ExitCode (ExitCode.Failure 12)
                   }
               })
       })
@@ -56,9 +56,9 @@ fn clock_program_with_body(
     body: &str,
 ) -> String {
     format!(
-        "program capabilities FS APartial\n{host_import}{wall_import}\
-         proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)\n\
-           : HostIO APartial ExitCode {visits} =\n{body}"
+        "program capabilities FS ReadOnly\n{host_import}{wall_import}\
+         proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)\n\
+           : HostIO ReadOnly ExitCode {visits} =\n{body}"
     )
 }
 

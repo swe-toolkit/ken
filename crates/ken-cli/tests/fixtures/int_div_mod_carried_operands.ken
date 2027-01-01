@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 -- Arguments, all signed decimal: dividend, divisor, expected quotient, expected
 -- remainder. Exits 40 when both agree, 41 when only the quotient differs, 42
@@ -68,11 +68,11 @@ fn check_arguments (arguments : List Bytes) : Int =
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match input {
     MkProcessInput arguments _ _ ↦
-      host_pure AFull ExitCode
+      host_pure FullAccess ExitCode
         (ExitCode.Failure (int_to_uint8_raw (check_arguments arguments)))
   }

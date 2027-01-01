@@ -21,7 +21,7 @@ fn head(env: &GlobalEnv, id: GlobalId) -> Term {
 
 // Strict source uses explicit binders for pre-source private identities. The
 // checked relay is built below; this source is not itself the program executed.
-pub(super) const RELAY_TEMPLATE_SOURCE: &str = r#"program capabilities FS AFull
+pub(super) const RELAY_TEMPLATE_SOURCE: &str = r#"program capabilities FS FullAccess
 import Capability.System.Buffer (BufferHandle)
 import Capability.System.Resource (ResourceBodyResult, ResourceBodyOk, ResourceBodyErr, ResourceBracketResult, withBuffer, withResource)
 fn template_rt_branched_body
@@ -30,73 +30,73 @@ fn template_rt_branched_body
   (local_fs_resp : (a : Auth) → local_fs_op a → Type)
   (local_ambient_resp : local_ambient_op → Type)
   (_buffer : BufferHandle)
-  : ITree (Coproduct (local_fs_op AFull) local_ambient_op)
-    (resp_coproduct (local_fs_op AFull) local_ambient_op
-      (local_fs_resp AFull) local_ambient_resp)
+  : ITree (Coproduct (local_fs_op FullAccess) local_ambient_op)
+    (resp_coproduct (local_fs_op FullAccess) local_ambient_op
+      (local_fs_resp FullAccess) local_ambient_resp)
     (ResourceBodyResult Unit Unit) =
-  ITree.Ret (Coproduct (local_fs_op AFull) local_ambient_op)
-    (resp_coproduct (local_fs_op AFull) local_ambient_op
-      (local_fs_resp AFull) local_ambient_resp)
+  ITree.Ret (Coproduct (local_fs_op FullAccess) local_ambient_op)
+    (resp_coproduct (local_fs_op FullAccess) local_ambient_op
+      (local_fs_resp FullAccess) local_ambient_resp)
     (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
 fn template_rt_computed_read
   (local_fs_op : Auth → Type)
   (local_ambient_op : Type)
   (local_read_file : (a : Auth) → Cap a → Bytes → local_fs_op a)
-  (cap : Cap AFull) : Coproduct (local_fs_op AFull) local_ambient_op =
-  Coproduct.InL (local_fs_op AFull) local_ambient_op
-    (local_read_file AFull cap (bytes_encode "source"))
+  (cap : Cap FullAccess) : Coproduct (local_fs_op FullAccess) local_ambient_op =
+  Coproduct.InL (local_fs_op FullAccess) local_ambient_op
+    (local_read_file FullAccess cap (bytes_encode "source"))
 fn template_rt_branched_endpoint_buffer
   (local_fs_op : Auth → Type)
   (local_ambient_op : Type)
   (local_fs_resp : (a : Auth) → local_fs_op a → Type)
   (local_ambient_resp : local_ambient_op → Type)
   (local_read_file : (a : Auth) → Cap a → Bytes → local_fs_op a)
-  (local_computed_read : Cap AFull → Coproduct (local_fs_op AFull) local_ambient_op)
-  (cap : Cap AFull) (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
-  : ITree (Coproduct (local_fs_op AFull) local_ambient_op)
-    (resp_coproduct (local_fs_op AFull) local_ambient_op
-      (local_fs_resp AFull) local_ambient_resp)
+  (local_computed_read : Cap FullAccess → Coproduct (local_fs_op FullAccess) local_ambient_op)
+  (cap : Cap FullAccess) (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
+  : ITree (Coproduct (local_fs_op FullAccess) local_ambient_op)
+    (resp_coproduct (local_fs_op FullAccess) local_ambient_op
+      (local_fs_resp FullAccess) local_ambient_resp)
     (ResourceBodyResult Unit Unit) =
-  itree_bind (Coproduct (local_fs_op AFull) local_ambient_op)
-    (resp_coproduct (local_fs_op AFull) local_ambient_op
-      (local_fs_resp AFull) local_ambient_resp)
+  itree_bind (Coproduct (local_fs_op FullAccess) local_ambient_op)
+    (resp_coproduct (local_fs_op FullAccess) local_ambient_op
+      (local_fs_resp FullAccess) local_ambient_resp)
     (ResourceBodyResult Unit Unit) (ResourceBodyResult Unit Unit)
-    (ITree.Vis (Coproduct (local_fs_op AFull) local_ambient_op)
-      (resp_coproduct (local_fs_op AFull) local_ambient_op
-        (local_fs_resp AFull) local_ambient_resp)
+    (ITree.Vis (Coproduct (local_fs_op FullAccess) local_ambient_op)
+      (resp_coproduct (local_fs_op FullAccess) local_ambient_op
+        (local_fs_resp FullAccess) local_ambient_resp)
       (ResourceBodyResult Unit Unit)
-      (Coproduct.InL (local_fs_op AFull) local_ambient_op
-        (local_read_file AFull cap (bytes_encode "source")))
-      (\first. ITree.Vis (Coproduct (local_fs_op AFull) local_ambient_op)
-        (resp_coproduct (local_fs_op AFull) local_ambient_op
-          (local_fs_resp AFull) local_ambient_resp)
+      (Coproduct.InL (local_fs_op FullAccess) local_ambient_op
+        (local_read_file FullAccess cap (bytes_encode "source")))
+      (\first. ITree.Vis (Coproduct (local_fs_op FullAccess) local_ambient_op)
+        (resp_coproduct (local_fs_op FullAccess) local_ambient_op
+          (local_fs_resp FullAccess) local_ambient_resp)
         (ResourceBodyResult Unit Unit) (local_computed_read cap)
-        (\second. ITree.Ret (Coproduct (local_fs_op AFull) local_ambient_op)
-          (resp_coproduct (local_fs_op AFull) local_ambient_op
-            (local_fs_resp AFull) local_ambient_resp)
+        (\second. ITree.Ret (Coproduct (local_fs_op FullAccess) local_ambient_op)
+          (resp_coproduct (local_fs_op FullAccess) local_ambient_op
+            (local_fs_resp FullAccess) local_ambient_resp)
           (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit))))
-    (\outcome. ITree.Ret (Coproduct (local_fs_op AFull) local_ambient_op)
-      (resp_coproduct (local_fs_op AFull) local_ambient_op
-        (local_fs_resp AFull) local_ambient_resp)
+    (\outcome. ITree.Ret (Coproduct (local_fs_op FullAccess) local_ambient_op)
+      (resp_coproduct (local_fs_op FullAccess) local_ambient_op
+        (local_fs_resp FullAccess) local_ambient_resp)
       (ResourceBodyResult Unit Unit) outcome)
 fn template_after_buffer_arm
   (local_fs_op : Auth → Type)
   (local_ambient_op : Type)
   (local_fs_resp : (a : Auth) → local_fs_op a → Type)
   (local_ambient_resp : local_ambient_op → Type)
-  : ITree (Coproduct (local_fs_op AFull) local_ambient_op)
-    (resp_coproduct (local_fs_op AFull) local_ambient_op
-      (local_fs_resp AFull) local_ambient_resp)
+  : ITree (Coproduct (local_fs_op FullAccess) local_ambient_op)
+    (resp_coproduct (local_fs_op FullAccess) local_ambient_op
+      (local_fs_resp FullAccess) local_ambient_resp)
     (ResourceBodyResult Unit Unit) =
-  ITree.Ret (Coproduct (local_fs_op AFull) local_ambient_op)
-    (resp_coproduct (local_fs_op AFull) local_ambient_op
-      (local_fs_resp AFull) local_ambient_resp)
+  ITree.Ret (Coproduct (local_fs_op FullAccess) local_ambient_op)
+    (resp_coproduct (local_fs_op FullAccess) local_ambient_op
+      (local_fs_resp FullAccess) local_ambient_resp)
     (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
 proc template_rt_branched_after_buffer
-  (err_arm : HostIO AFull (ResourceBodyResult Unit Unit))
-  (ok_arm : HostIO AFull (ResourceBodyResult Unit Unit))
+  (err_arm : HostIO FullAccess (ResourceBodyResult Unit Unit))
+  (ok_arm : HostIO FullAccess (ResourceBodyResult Unit Unit))
   (outcome : Result ResourceError (ResourceBracketResult Unit Unit))
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
   match outcome {
     Err error |-> err_arm;
     Ok bracket |-> ok_arm
@@ -104,26 +104,26 @@ proc template_rt_branched_after_buffer
 const template_eight : Int = (8 : Int)
 fn template_done_err_arm
   (local_host_exit : (a : Auth) → ExitCode → HostIO a ExitCode)
-  : HostIO AFull ExitCode =
-  local_host_exit AFull (ExitCode.Failure 71)
+  : HostIO FullAccess ExitCode =
+  local_host_exit FullAccess (ExitCode.Failure 71)
 fn template_done_ok_arm
   (local_host_exit : (a : Auth) → ExitCode → HostIO a ExitCode)
-  : HostIO AFull ExitCode =
-  local_host_exit AFull (ExitCode.Failure 72)
+  : HostIO FullAccess ExitCode =
+  local_host_exit FullAccess (ExitCode.Failure 72)
 proc template_rt_branched_done
-  (err_arm : HostIO AFull ExitCode)
-  (ok_arm : HostIO AFull ExitCode)
+  (err_arm : HostIO FullAccess ExitCode)
+  (ok_arm : HostIO FullAccess ExitCode)
   (outcome : Result FileError (ResourceBracketResult Unit Unit))
-  : HostIO AFull ExitCode visits [FS] =
+  : HostIO FullAccess ExitCode visits [FS] =
   match outcome {
     Err error |-> err_arm;
     Ok bracket |-> ok_arm
   }
 const template_source : Bytes = bytes_encode "source"
 proc template_main
-  (local_stage : Cap AFull → HostIO AFull ExitCode)
-  (_input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+  (local_stage : Cap FullAccess → HostIO FullAccess ExitCode)
+  (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap |-> local_stage cap
   }
@@ -190,7 +190,7 @@ pub(super) fn relay_program() -> (ken_elaborator::ElabEnv, Vec<ken_elaborator::E
         };
         instantiated = ken_kernel::subst::subst0(&inner, &head(&env.env, id));
     }
-    let afull = Term::constructor(env.globals["AFull"], vec![]);
+    let afull = Term::constructor(env.globals["FullAccess"], vec![]);
     let result_type = app(
         head(&env.env, env.globals["ResourceBodyResult"]),
         vec![
@@ -225,7 +225,7 @@ pub(super) fn relay_program() -> (ken_elaborator::ElabEnv, Vec<ken_elaborator::E
         };
         second = ken_kernel::subst::subst0(&inner, &arg);
     }
-    let afull = Term::constructor(env.globals["AFull"], vec![]);
+    let afull = Term::constructor(env.globals["FullAccess"], vec![]);
     let cap = app(head(&env.env, env.globals["Cap"]), vec![afull.clone()]);
     let fs = app(head(&env.env, private_ids["FSOp"]), vec![afull]);
     let coproduct = app(
@@ -268,7 +268,7 @@ pub(super) fn relay_program() -> (ken_elaborator::ElabEnv, Vec<ken_elaborator::E
         };
         third = ken_kernel::subst::subst0(&inner, &arg);
     }
-    let afull = Term::constructor(env.globals["AFull"], vec![]);
+    let afull = Term::constructor(env.globals["FullAccess"], vec![]);
     let cap = app(head(&env.env, env.globals["Cap"]), vec![afull.clone()]);
     let file = app(
         head(&env.env, env.globals["Resource"]),
@@ -332,7 +332,7 @@ pub(super) fn relay_program() -> (ken_elaborator::ElabEnv, Vec<ken_elaborator::E
     );
     let io = app(
         head(&env.env, env.globals["HostIO"]),
-        vec![Term::constructor(env.globals["AFull"], vec![]), body_result],
+        vec![Term::constructor(env.globals["FullAccess"], vec![]), body_result],
     );
     let ty = Term::pi(result, io);
     let id = ken_kernel::declare_def(&mut env.env, vec![], ty, fourth)
@@ -343,7 +343,7 @@ pub(super) fn relay_program() -> (ken_elaborator::ElabEnv, Vec<ken_elaborator::E
         Some(Decl::Transparent { body, .. }) => body.clone(),
         _ => panic!("checked eight template not transparent"),
     };
-    let afull = Term::constructor(env.globals["AFull"], vec![]);
+    let afull = Term::constructor(env.globals["FullAccess"], vec![]);
     let cap = app(head(&env.env, env.globals["Cap"]), vec![afull.clone()]);
     let file = app(
         head(&env.env, env.globals["Resource"]),
@@ -452,7 +452,7 @@ pub(super) fn relay_program() -> (ken_elaborator::ElabEnv, Vec<ken_elaborator::E
     let io = app(
         head(&env.env, env.globals["HostIO"]),
         vec![
-            Term::constructor(env.globals["AFull"], vec![]),
+            Term::constructor(env.globals["FullAccess"], vec![]),
             head(&env.env, env.globals["ExitCode"]),
         ],
     );
@@ -465,7 +465,7 @@ pub(super) fn relay_program() -> (ken_elaborator::ElabEnv, Vec<ken_elaborator::E
         Some(Decl::Transparent { body, .. }) => body.clone(),
         _ => panic!("checked source template not transparent"),
     };
-    let afull = Term::constructor(env.globals["AFull"], vec![]);
+    let afull = Term::constructor(env.globals["FullAccess"], vec![]);
     let cap = app(head(&env.env, env.globals["Cap"]), vec![afull.clone()]);
     let unit = head(&env.env, env.globals["Unit"]);
     let bracket = app(
@@ -537,7 +537,7 @@ pub(super) fn relay_program() -> (ken_elaborator::ElabEnv, Vec<ken_elaborator::E
         panic!("main template missing stage binder")
     };
     let body = ken_kernel::subst::subst0(&inner, &head(&env.env, stage_id));
-    let afull = Term::constructor(env.globals["AFull"], vec![]);
+    let afull = Term::constructor(env.globals["FullAccess"], vec![]);
     let caps = app(
         head(&env.env, env.globals["ProgramCaps"]),
         vec![afull.clone()],

@@ -1,4 +1,4 @@
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_pure)
 
@@ -28,18 +28,18 @@ fn is_a_sharp_s (octets : List UInt8) : Bool =
   }
 
 fn main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode =
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode =
   match input {
     MkProcessInput arguments _ _ ↦
       match arguments {
-        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 74);
+        Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 74);
         Cons _argv0 rest ↦
           match rest {
-            Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 76);
+            Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 76);
             Cons _ _ ↦ match is_a_sharp_s (bytes_to_list (bytes_encode "aß")) {
-              False ↦ host_pure AFull ExitCode (ExitCode.Failure 75);
-              True ↦ host_pure AFull ExitCode ExitCode.Success
+              False ↦ host_pure FullAccess ExitCode (ExitCode.Failure 75);
+              True ↦ host_pure FullAccess ExitCode ExitCode.Success
             }
           }
       }

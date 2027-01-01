@@ -325,7 +325,7 @@ landing is claimed.
   L defines the constant
   `both : (k : Int) × Acts Bool = (1, Acts_instance_Bool)` and exports
   `sly` with source form
-  `pub fn sly (n : Int) : HostIO AFull (Result IOError Unit) =` and body
+  `pub fn sly (n : Int) : HostIO FullAccess (Result IOError Unit) =` and body
   `(both.2).go n`. Its own row omits `Console`. Keep all other v7
   entries, hashes, and pins valid.
 - expect: The producer refuses `sly` at step 4, naming the reached

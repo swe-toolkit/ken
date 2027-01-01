@@ -1,4 +1,4 @@
-program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
+program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -19,8 +19,8 @@ import Data.Text.Lines (is_newline, lines)
 -- is reported on stderr, the remaining files are still numbered from where the
 -- stream stopped, and the exit code is 1.
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -37,7 +37,7 @@ proc main
       }
   }
 
-proc usage : HostIO APartial ExitCode visits [Console] =
+proc usage : HostIO ReadOnly ExitCode visits [Console] =
   complain (t "usage: nl FILE...") (ExitCode.Failure 2)
 
 -- No argument is an option: a dash followed by one or more bytes. A lone dash
@@ -70,17 +70,17 @@ fn is_option (raw : Bytes) : Bool =
 -- gets, carried from file to file. `status` is Failure 1 once a file could not
 -- be read, and Success before that.
 proc nl_files
-      (cap : Cap APartial) (status : ExitCode) (number : Int) (paths : List Bytes)
-    : HostIO APartial ExitCode
+      (cap : Cap ReadOnly) (status : ExitCode) (number : Int) (paths : List Bytes)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match paths {
-    Nil ↦ host_pure APartial ExitCode status;
+    Nil ↦ host_pure ReadOnly ExitCode status;
     Cons path rest ↦
       host_bind
-        APartial
+        ReadOnly
         (FileFold Bytes)
         ExitCode
-        (foldFile APartial Bytes cap path (t "") (λseen octets. bytes_concat seen octets))
+        (foldFile ReadOnly Bytes cap path (t "") (λseen octets. bytes_concat seen octets))
         (λoutcome.
           match outcome {
             FileUnopenable _ ↦
@@ -100,47 +100,47 @@ proc nl_files
 -- Writes one line to stderr and goes on with the remaining files, now
 -- failing with 1; exits with 3 if the write fails.
 proc report
-      (cap : Cap APartial) (number : Int) (message : Bytes) (rest : List Bytes)
-    : HostIO APartial ExitCode
+      (cap : Cap ReadOnly) (number : Int) (message : Bytes) (rest : List Bytes)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
     (λwritten.
       match written {
-        Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+        Err _ ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 3);
         Ok _ ↦ nl_files cap (ExitCode.Failure 1) number rest
       })
 
 -- Writes each record's output line to stdout, then goes on with the remaining
 -- files at the number reached; exits with 3 at the first write that fails.
 proc emit
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (status : ExitCode)
       (number : Int)
       (records : List (List UInt8))
       (rest : List Bytes)
-    : HostIO APartial ExitCode
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match records {
     Nil ↦ nl_files cap status number rest;
     Cons entry more ↦
       host_bind
-        APartial
+        ReadOnly
         (Result IOError Unit)
         ExitCode
         (host_console
-          APartial
+          ReadOnly
           (Result IOError Unit)
           (write ConsoleStream.Stdout (numbered number (without_newline entry))))
         (λwritten.
           match written {
-            Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+            Err _ ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 3);
             Ok _ ↦ emit cap status (next number (without_newline entry)) more rest
           })
   }
@@ -197,18 +197,18 @@ fn without_newline (entry : List UInt8) : List UInt8 =
 
 -- Writes one line to stderr and exits with `code`, or with 3 if the write
 -- fails.
-proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode visits [Console] =
+proc complain (message : Bytes) (code : ExitCode) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
     (λwritten.
       host_pure
-        APartial
+        ReadOnly
         ExitCode
         (match written {
           Err _ ↦ ExitCode.Failure 3;

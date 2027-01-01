@@ -45,7 +45,7 @@ The tool may change what its user may, wherever that is. `FollowWithinScope`
 lets the host follow links, since GNU changes what a link leads to.
 
 ```ken
-program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
+program capabilities FS FullAccess "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -80,8 +80,8 @@ import Data.Text.OperandQuote (quote_operand_bytes)
 import Data.Text.ShellEscape (shell_escape_always_bytes)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -90,11 +90,11 @@ proc main
           match settled (read_options (has_name b"POSIXLY_CORRECT" env) no_settings argv) {
             Err problem ↦
               host_bind
-                AFull
+                FullAccess
                 Unit
                 ExitCode
                 (complain problem)
-                (λ_. host_pure AFull ExitCode (ExitCode.Failure 1));
+                (λ_. host_pure FullAccess ExitCode (ExitCode.Failure 1));
             Ok job ↦ run_job cap job
           }
       }
@@ -113,14 +113,17 @@ fn has_name (name : Bytes) (env : List (Prod Bytes Bytes)) : Bool =
       }
   }
 
-proc run_job (cap : Cap AFull) (job : Job) : HostIO AFull ExitCode visits [FS, Console] =
+proc run_job
+      (cap : Cap FullAccess) (job : Job)
+    : HostIO FullAccess ExitCode
+    visits [FS, Console] =
   match job {
     MkJob existing_only size reference files ↦
       match reference {
         None ↦ change_files (MkChange cap existing_only size (None Int)) files ExitCode.Success;
         Some name ↦
           host_bind
-            AFull
+            FullAccess
             (Result Bytes Int)
             ExitCode
             (reference_length cap name)
@@ -128,11 +131,11 @@ proc run_job (cap : Cap AFull) (job : Job) : HostIO AFull ExitCode visits [FS, C
               match found {
                 Err problem ↦
                   host_bind
-                    AFull
+                    FullAccess
                     Unit
                     ExitCode
                     (complain problem)
-                    (λ_. host_pure AFull ExitCode (ExitCode.Failure 1));
+                    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure 1));
                 Ok length ↦
                   change_files
                     (MkChange cap existing_only size (Some Int length))
@@ -143,17 +146,17 @@ proc run_job (cap : Cap AFull) (job : Job) : HostIO AFull ExitCode visits [FS, C
   }
 
 -- What stays the same for all files: `-c`, SIZE, and the length of RFILE.
-data Change = MkChange (Cap AFull) Bool Size (Option Int)
+data Change = MkChange (Cap FullAccess) Bool Size (Option Int)
 
 proc change_files
       (change : Change) (files : List Bytes) (code : ExitCode)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match files {
-    Nil ↦ host_pure AFull ExitCode code;
+    Nil ↦ host_pure FullAccess ExitCode code;
     Cons name rest ↦
       host_bind
-        AFull
+        FullAccess
         (Option Bytes)
         ExitCode
         (change_file change name)
@@ -162,7 +165,7 @@ proc change_files
             None ↦ change_files change rest code;
             Some message ↦
               host_bind
-                AFull
+                FullAccess
                 Unit
                 ExitCode
                 (complain message)
@@ -741,42 +744,46 @@ then waits for a reader.
 data Decision = Open | Leave IOError
 
 -- The message, if something went wrong.
-proc change_file (change : Change) (name : Bytes) : HostIO AFull (Option Bytes) visits [FS] =
+proc change_file
+      (change : Change) (name : Bytes)
+    : HostIO FullAccess (Option Bytes)
+    visits [FS] =
   match change {
     MkChange cap existing_only _ _ ↦
       host_bind
-        AFull
+        FullAccess
         Decision
         (Option Bytes)
         (decide cap existing_only name)
         (λdecision.
           match decision {
-            Leave cause ↦ host_pure AFull (Option Bytes) (not_opened existing_only name cause);
+            Leave cause ↦
+              host_pure FullAccess (Option Bytes) (not_opened existing_only name cause);
             Open ↦ open_file change name
           })
   }
 
 proc decide
-      (cap : Cap AFull) (existing_only : Bool) (name : Bytes)
-    : HostIO AFull Decision
+      (cap : Cap FullAccess) (existing_only : Bool) (name : Bytes)
+    : HostIO FullAccess Decision
     visits [FS] =
   match name {
-    b"" ↦ host_pure AFull Decision (Leave IOError.NotFound);
+    b"" ↦ host_pure FullAccess Decision (Leave IOError.NotFound);
     _ ↦
       match existing_only {
-        True ↦ host_pure AFull Decision Open;
+        True ↦ host_pure FullAccess Decision Open;
         False ↦
           match ends_in_slash (bytes_to_list name) {
             True ↦ decide_directory cap name;
             False ↦
               host_bind
-                AFull
+                FullAccess
                 (Result IOError FileMetadata)
                 Decision
                 (look cap name)
                 (λfound.
                   host_pure
-                    AFull
+                    FullAccess
                     Decision
                     (match found {
                       Ok metadata ↦ decide_kind (metadata_kind metadata);
@@ -830,36 +837,42 @@ whatever stands there, even for `f/` where `f` is a file. It gives another reaso
 only if the directory that holds the name is missing or cannot be searched.
 
 ```ken
-proc decide_directory (cap : Cap AFull) (name : Bytes) : HostIO AFull Decision visits [FS] =
+proc decide_directory
+      (cap : Cap FullAccess) (name : Bytes)
+    : HostIO FullAccess Decision
+    visits [FS] =
   let folder : Bytes =
     folder_of name
   in
     match folder {
-      b"" ↦ host_pure AFull Decision (Leave IOError.IsDirectory);
+      b"" ↦ host_pure FullAccess Decision (Leave IOError.IsDirectory);
       _ ↦
         host_bind
-          AFull
+          FullAccess
           (Result IOError FileMetadata)
           Decision
           (look cap (bytes_concat folder b"."))
           (λfound.
             match found {
-              Err cause ↦ host_pure AFull Decision (Leave cause);
+              Err cause ↦ host_pure FullAccess Decision (Leave cause);
               Ok _ ↦ decide_searchable cap (without_last_slashes name)
             })
     }
 
 -- The host answers for a folder even if nothing in it may be looked up, and only
 -- the name inside shows that.
-proc decide_searchable (cap : Cap AFull) (name : Bytes) : HostIO AFull Decision visits [FS] =
+proc decide_searchable
+      (cap : Cap FullAccess) (name : Bytes)
+    : HostIO FullAccess Decision
+    visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError FileMetadata)
     Decision
     (look cap name)
     (λfound.
       host_pure
-        AFull
+        FullAccess
         Decision
         (match found {
           Ok _ ↦ Leave IOError.IsDirectory;
@@ -920,15 +933,15 @@ If the new length would be too large, the file has been opened by then, so a mis
 one has been created. GNU leaves it empty too.
 
 ```ken
-proc open_file (change : Change) (name : Bytes) : HostIO AFull (Option Bytes) visits [FS] =
+proc open_file (change : Change) (name : Bytes) : HostIO FullAccess (Option Bytes) visits [FS] =
   match change {
     MkChange cap existing_only size reference ↦
       host_bind
-        AFull
+        FullAccess
         (Result FileError (ResourceBracketResult (Option Bytes) (Option Bytes)))
         (Option Bytes)
         (withResource
-          AFull
+          FullAccess
           (Option Bytes)
           (Option Bytes)
           cap
@@ -937,7 +950,7 @@ proc open_file (change : Change) (name : Bytes) : HostIO AFull (Option Bytes) vi
           (λfile. as_error (Option Bytes) (resize size reference name file)))
         (λdone.
           host_pure
-            AFull
+            FullAccess
             (Option Bytes)
             (match done {
               Err failure ↦ not_opened existing_only name (cause_of failure);
@@ -963,7 +976,7 @@ proc resize
       (reference : Option Int)
       (name : Bytes)
       (file : Resource ResourceKind.FsHandle)
-    : HostIO AFull (Option Bytes)
+    : HostIO FullAccess (Option Bytes)
     visits [FS] =
   match reference {
     Some length ↦ set_length name file (new_length size length);
@@ -974,7 +987,7 @@ proc resize
             False ↦ set_length name file (new_length size 0);
             True ↦
               host_bind
-                AFull
+                FullAccess
                 (Result IOError FileMetadata)
                 (Option Bytes)
                 (describe file)
@@ -982,12 +995,12 @@ proc resize
                   match found {
                     Err cause ↦
                       host_pure
-                        AFull
+                        FullAccess
                         (Option Bytes)
                         (Some Bytes (about b"cannot fstat " name (io_error_text cause)));
                     Ok metadata ↦
                       match present_length name metadata {
-                        Err problem ↦ host_pure AFull (Option Bytes) (Some Bytes problem);
+                        Err problem ↦ host_pure FullAccess (Option Bytes) (Some Bytes problem);
                         Ok present ↦ set_length name file (new_length size present)
                       }
                   })
@@ -1023,25 +1036,25 @@ fn message_or_unclosed
 
 proc set_length
       (name : Bytes) (file : Resource ResourceKind.FsHandle) (wanted_length : Option Int)
-    : HostIO AFull (Option Bytes)
+    : HostIO FullAccess (Option Bytes)
     visits [FS] =
   match wanted_length {
     None ↦
       host_pure
-        AFull
+        FullAccess
         (Option Bytes)
         (Some
           Bytes
           (bytes_concat b"overflow extending size of file " (shell_escape_always_bytes name)));
     Some length ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError Unit)
         (Option Bytes)
-        (setLength AFull file length)
+        (setLength FullAccess file length)
         (λdone.
           host_pure
-            AFull
+            FullAccess
             (Option Bytes)
             (match done {
               Ok _ ↦ None Bytes;
@@ -1062,15 +1075,15 @@ every body returns its result as an error.
 fn as_error_body (r : Type) (value : r) : ResourceBodyResult r r = ResourceBodyErr r r value
 
 proc as_error
-      (r : Type) (body : HostIO AFull r)
-    : HostIO AFull (ResourceBodyResult r r)
+      (r : Type) (body : HostIO FullAccess r)
+    : HostIO FullAccess (ResourceBodyResult r r)
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     r
     (ResourceBodyResult r r)
     body
-    (λvalue. host_pure AFull (ResourceBodyResult r r) (as_error_body r value))
+    (λvalue. host_pure FullAccess (ResourceBodyResult r r) (as_error_body r value))
 
 -- What the body gave, and why the file did not close.
 data End r = MkEnd (Option r) (Option ResourceError)
@@ -1096,20 +1109,20 @@ follows a link.
 
 ```ken
 proc reference_length
-      (cap : Cap AFull) (name : Bytes)
-    : HostIO AFull (Result Bytes Int)
+      (cap : Cap FullAccess) (name : Bytes)
+    : HostIO FullAccess (Result Bytes Int)
     visits [FS] =
   match name {
-    b"" ↦ host_pure AFull (Result Bytes Int) (no_status name IOError.NotFound);
+    b"" ↦ host_pure FullAccess (Result Bytes Int) (no_status name IOError.NotFound);
     _ ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError FileMetadata)
         (Result Bytes Int)
         (look cap name)
         (λfound.
           host_pure
-            AFull
+            FullAccess
             (Result Bytes Int)
             (match found {
               Err cause ↦ no_status name cause;
@@ -1144,17 +1157,17 @@ const input_output : IOError = IOError.Other 5
 
 -- What the name leads to.
 proc look
-      (cap : Cap AFull) (name : Bytes)
-    : HostIO AFull (Result IOError FileMetadata)
+      (cap : Cap FullAccess) (name : Bytes)
+    : HostIO FullAccess (Result IOError FileMetadata)
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result
       FileError
       (ResourceBracketResult (Result IOError FileMetadata) (Result IOError FileMetadata)))
     (Result IOError FileMetadata)
     (withResource
-      AFull
+      FullAccess
       (Result IOError FileMetadata)
       (Result IOError FileMetadata)
       cap
@@ -1163,7 +1176,7 @@ proc look
       (λfile. as_error (Result IOError FileMetadata) (describe file)))
     (λdone.
       host_pure
-        AFull
+        FullAccess
         (Result IOError FileMetadata)
         (match done {
           Err failure ↦ Err IOError FileMetadata (cause_of failure);
@@ -1179,16 +1192,16 @@ proc look
 
 proc describe
       (file : Resource ResourceKind.FsHandle)
-    : HostIO AFull (Result IOError FileMetadata)
+    : HostIO FullAccess (Result IOError FileMetadata)
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError FileMetadata)
     (Result IOError FileMetadata)
-    (resourceMetadata AFull file)
+    (resourceMetadata FullAccess file)
     (λfound.
       host_pure
-        AFull
+        FullAccess
         (Result IOError FileMetadata)
         (match found {
           Ok metadata ↦ Ok IOError FileMetadata metadata;
@@ -1216,16 +1229,16 @@ for the host's error.
 
 ```ken
 -- The exit code does not depend on whether the message could be written.
-proc complain (problem : Bytes) : HostIO AFull Unit visits [Console] =
+proc complain (problem : Bytes) : HostIO FullAccess Unit visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     Unit
     (host_console
-      AFull
+      FullAccess
       (Result IOError Unit)
       (write ConsoleStream.Stderr (around b"truncate: " problem b"\n")))
-    (λ_. host_pure AFull Unit MkUnit)
+    (λ_. host_pure FullAccess Unit MkUnit)
 
 fn misuse (problem : Bytes) : Bytes =
   bytes_concat problem b"\nTry 'truncate --help' for more information."

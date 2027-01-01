@@ -1,36 +1,36 @@
 #![cfg(target_os = "linux")]
 
-const SOURCE: &str = r#"program capabilities FS APartial
+const SOURCE: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 import Data.Numeric.FixedWidth (intToUInt64)
 
-proc decide (length : Int) : HostIO APartial (Result Bool UInt8) visits [Console] =
+proc decide (length : Int) : HostIO ReadOnly (Result Bool UInt8) visits [Console] =
   GUARD
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial (Result Bool UInt8) ExitCode (decide INPUT_LENGTH)
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly (Result Bool UInt8) ExitCode (decide INPUT_LENGTH)
     (\outcome. match outcome {
-      Err False |-> host_pure APartial ExitCode (ExitCode.Failure 23);
-      Err True |-> host_pure APartial ExitCode (ExitCode.Failure 24);
-      Ok _byte |-> host_pure APartial ExitCode (ExitCode.Failure 25)
+      Err False |-> host_pure ReadOnly ExitCode (ExitCode.Failure 23);
+      Err True |-> host_pure ReadOnly ExitCode (ExitCode.Failure 24);
+      Ok _byte |-> host_pure ReadOnly ExitCode (ExitCode.Failure 25)
     })
 "#;
 
 const MATCH: &str = r#"match intToUInt64 length {
-    None |-> host_pure APartial (Result Bool UInt8) (Err Bool UInt8 False);
-    Some _bounded |-> host_bind APartial Unit (Result Bool UInt8)
-      (host_console APartial Unit (print_line "unselected"))
-      (\_unit. host_pure APartial (Result Bool UInt8) (Ok Bool UInt8 7))
+    None |-> host_pure ReadOnly (Result Bool UInt8) (Err Bool UInt8 False);
+    Some _bounded |-> host_bind ReadOnly Unit (Result Bool UInt8)
+      (host_console ReadOnly Unit (print_line "unselected"))
+      (\_unit. host_pure ReadOnly (Result Bool UInt8) (Ok Bool UInt8 7))
   }"#;
 
 const IF: &str = r#"if (leq_int length 255) then
-    host_bind APartial Unit (Result Bool UInt8)
-      (host_console APartial Unit (print_line "unselected"))
-      (\_unit. host_pure APartial (Result Bool UInt8) (Ok Bool UInt8 7))
+    host_bind ReadOnly Unit (Result Bool UInt8)
+      (host_console ReadOnly Unit (print_line "unselected"))
+      (\_unit. host_pure ReadOnly (Result Bool UInt8) (Ok Bool UInt8 7))
   else
-    host_pure APartial (Result Bool UInt8) (Err Bool UInt8 False)"#;
+    host_pure ReadOnly (Result Bool UInt8) (Err Bool UInt8 False)"#;
 
 // Durable invariant. MEASURED: identical complete observations of exit 23
 // and no console visit. CLAIMED: compile-time exclusion of the Vis preserves

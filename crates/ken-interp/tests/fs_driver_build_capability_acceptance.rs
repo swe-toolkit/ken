@@ -12,7 +12,7 @@
 
 use std::path::PathBuf;
 
-use ken_elaborator::capabilities::{attenuate, Cap, AUTH_FULL, AUTH_NONE, AUTH_PARTIAL};
+use ken_elaborator::capabilities::{attenuate, Cap, AUTH_FULL_ACCESS, AUTH_NO_ACCESS, AUTH_READ_ONLY};
 
 fn fixture_path(name: &str) -> PathBuf {
     PathBuf::from("conformance/fs/fixtures").join(name)
@@ -47,9 +47,9 @@ fn mk_env() -> FsEnv {
     let fs_ids = ken_interp::FSIds::from_elab(&elab_env.prelude_env).expect("FS ABI");
     FsEnv {
         read_bytes_id: get("read_bytes"),
-        anone_id: get("ANone"),
-        apartial_id: get("APartial"),
-        afull_id: get("AFull"),
+        anone_id: get("NoAccess"),
+        apartial_id: get("ReadOnly"),
+        afull_id: get("FullAccess"),
         ok_id: console_ids.ok_id,
         err_id: console_ids.err_id,
         capabilitydenied_id: console_ids.capabilitydenied_id,
@@ -76,11 +76,11 @@ fn auth_ctor_id(
     env: &FsEnv,
     authority: ken_elaborator::capabilities::Authority,
 ) -> ken_kernel::GlobalId {
-    use ken_elaborator::capabilities::{AUTH_FULL, AUTH_NONE, AUTH_PARTIAL};
+    use ken_elaborator::capabilities::{AUTH_FULL_ACCESS, AUTH_NO_ACCESS, AUTH_READ_ONLY};
     match authority {
-        AUTH_NONE => env.anone_id,
-        AUTH_PARTIAL => env.apartial_id,
-        AUTH_FULL => env.afull_id,
+        AUTH_NO_ACCESS => env.anone_id,
+        AUTH_READ_ONLY => env.apartial_id,
+        AUTH_FULL_ACCESS => env.afull_id,
         other => panic!("no Auth ctor for authority level {:?}", other),
     }
 }
@@ -116,7 +116,7 @@ fn read_via_real_driver(
     )
 }
 
-/// R1 — a cap attenuated to a SUFFICIENT authority (`AUTH_PARTIAL`, "read-only,
+/// R1 — a cap attenuated to a SUFFICIENT authority (`AUTH_READ_ONLY`, "read-only,
 /// single dir") reaches the driver and reads the fixture.
 #[test]
 fn r1_sufficient_cap_reads_fixture() {
@@ -124,8 +124,8 @@ fn r1_sufficient_cap_reads_fixture() {
     let path = fixture_path("three-lines.txt");
     let expected = std::fs::read(repo_root().join(&path)).expect("fixture file exists");
 
-    let parent = ken_interp::PosixHost::new_at(repo_root()).mint_fs_cap(AUTH_FULL);
-    let (cap, _obl) = attenuate(&parent, AUTH_PARTIAL);
+    let parent = ken_interp::PosixHost::new_at(repo_root()).mint_fs_cap(AUTH_FULL_ACCESS);
+    let (cap, _obl) = attenuate(&parent, AUTH_READ_ONLY);
 
     let result = read_via_real_driver(&mut env, &cap, path.to_str().unwrap());
 
@@ -143,7 +143,7 @@ fn r1_sufficient_cap_reads_fixture() {
 
 /// R2 — the SAME op, on the SAME existing fixture path (so a denial can only
 /// be the capability gate, never `NotFound`), with the cap attenuated to
-/// `AUTH_NONE` ⇒ `CapabilityDenied` at the driver, no read. Outcome flips
+/// `AUTH_NO_ACCESS` ⇒ `CapabilityDenied` at the driver, no read. Outcome flips
 /// purely on the carried authority — proves `authorizes` is load-bearing, not
 /// a no-op (a no-op always-true gate would return `Ok` here too).
 #[test]
@@ -155,8 +155,8 @@ fn r2_insufficient_cap_denied_before_read() {
         "fixture harness precondition: path must exist (isolates capability denial from NotFound)"
     );
 
-    let parent = ken_interp::PosixHost::new_at(repo_root()).mint_fs_cap(AUTH_FULL);
-    let (cap, _obl) = attenuate(&parent, AUTH_NONE);
+    let parent = ken_interp::PosixHost::new_at(repo_root()).mint_fs_cap(AUTH_FULL_ACCESS);
+    let (cap, _obl) = attenuate(&parent, AUTH_NO_ACCESS);
 
     let result = read_via_real_driver(&mut env, &cap, path.to_str().unwrap());
 

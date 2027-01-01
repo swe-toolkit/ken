@@ -5220,7 +5220,7 @@ mod tests {
         let root = ken_host::open_root(&ken_host::RootPath::new(&semantic_root).unwrap()).unwrap();
         let root_metadata = ken_host::metadata(&root).unwrap();
         let cap = ken_host::Cap::mint_scoped(
-            ken_host::AUTH_FULL,
+            ken_host::AUTH_FULL_ACCESS,
             "FS",
             ken_host::FsScope::root(
                 ken_host::RightSet::METADATA,

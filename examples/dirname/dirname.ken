@@ -1,4 +1,4 @@
-program capabilities FS APartial, RootExecution Allow
+program capabilities FS ReadOnly, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -11,8 +11,8 @@ import Capability.Process.Exit (host_bind, host_console, host_pure)
 -- of the operand's bytes. Each result ends in LF, or in NUL under -z. The tool
 -- never reads the filesystem.
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   match caps {
     ProgramCaps.MkProgramCaps _ ↦
@@ -115,15 +115,15 @@ fn one_byte (byte : UInt8) : Bytes = list_to_bytes (Cons UInt8 byte (Nil UInt8))
 fn is_byte (b : UInt8) (code : Int) : Bool = eq_int (uint8_to_int b) code
 
 -- Writes every result to stdout at once; exits with 3 if the write fails.
-proc emit (output : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc emit (output : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout output))
+    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout output))
     (λwritten.
       host_pure
-        APartial
+        ReadOnly
         ExitCode
         (match written {
           Err _ ↦ ExitCode.Failure 3;
@@ -132,20 +132,20 @@ proc emit (output : Bytes) : HostIO APartial ExitCode visits [Console] =
 
 -- Writes `dirname: PROBLEM` to stderr and exits with 2, or with 3 if the
 -- write fails.
-proc complain (problem : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc complain (problem : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write
         ConsoleStream.Stderr
         (bytes_concat (t "dirname: ") (bytes_concat problem (t "\n")))))
     (λwritten.
       host_pure
-        APartial
+        ReadOnly
         ExitCode
         (match written {
           Err _ ↦ ExitCode.Failure 3;

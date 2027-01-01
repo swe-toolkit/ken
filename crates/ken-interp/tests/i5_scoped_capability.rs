@@ -3,7 +3,7 @@
 
 use ken_elaborator::capabilities::{
     attenuate, discharge_attenuation, AttenuationWindow, Cap, RightSet, SymlinkPolicy,
-    AUTH_FULL, AUTH_PARTIAL,
+    AUTH_FULL_ACCESS, AUTH_READ_ONLY,
 };
 use ken_elaborator::prover::Verdict;
 use ken_interp::{
@@ -60,7 +60,7 @@ fn fs_env() -> FsEnv {
         rename_file: get("rename_file"),
         create_symbolic_link: get("create_symbolic_link"),
         create_hard_link: get("create_hard_link"),
-        afull: get("AFull"),
+        afull: get("FullAccess"),
         create_or_truncate: get("CreatePolicy.CreateOrTruncate"),
         ok: console.ok_id,
         err: console.err_id,
@@ -215,7 +215,7 @@ fn traversal_denies_while_sibling_accepts_through_real_dispatch() {
     host.insert_file(b"dir1/sub/ok".to_vec(), b"ok".to_vec());
     host.insert_file(b"dir1/secret".to_vec(), b"secret".to_vec());
     let cap = host
-        .mint_scoped_fs_cap(AUTH_FULL, b"dir1/sub", RightSet::READ, SymlinkPolicy::NoFollow)
+        .mint_scoped_fs_cap(AUTH_FULL_ACCESS, b"dir1/sub", RightSet::READ, SymlinkPolicy::NoFollow)
         .unwrap();
 
     let denied = drive(&env, &mut host, &cap, b"../secret", DriverOp::Read);
@@ -238,7 +238,7 @@ fn symlink_policy_pairs_reach_the_real_dispatch_and_resolver() {
     host.insert_symlink(b"dir1/loop".to_vec(), b"loop".to_vec());
 
     let no_follow = host
-        .mint_scoped_fs_cap(AUTH_FULL, b"dir1", RightSet::READ, SymlinkPolicy::NoFollow)
+        .mint_scoped_fs_cap(AUTH_FULL_ACCESS, b"dir1", RightSet::READ, SymlinkPolicy::NoFollow)
         .unwrap();
     let denied = drive(&env, &mut host, &no_follow, b"link/passwd", DriverOp::Read);
     assert_err(&env, &denied);
@@ -248,7 +248,7 @@ fn symlink_policy_pairs_reach_the_real_dispatch_and_resolver() {
 
     let follow = host
         .mint_scoped_fs_cap(
-            AUTH_FULL,
+            AUTH_FULL_ACCESS,
             b"dir1",
             RightSet::READ,
             SymlinkPolicy::FollowWithinScope,
@@ -373,10 +373,10 @@ fn metadata_reports_a_final_link_itself_under_either_policy_on_both_hosts() {
         ),
     ] {
         let model = capture
-            .mint_scoped_fs_cap(AUTH_FULL, b"dir1", RightSet::METADATA, policy)
+            .mint_scoped_fs_cap(AUTH_FULL_ACCESS, b"dir1", RightSet::METADATA, policy)
             .unwrap();
         let real = posix
-            .mint_scoped_fs_cap(AUTH_FULL, b"dir1", RightSet::METADATA, policy)
+            .mint_scoped_fs_cap(AUTH_FULL_ACCESS, b"dir1", RightSet::METADATA, policy)
             .unwrap();
         for (path, expected) in rows {
             // A directory's size is the host's own, so only its kind is compared.
@@ -421,7 +421,7 @@ fn a_followed_link_to_a_held_directory_reads_as_a_directory() {
     let mut posix = ken_interp::PosixHost::new_at(&directory);
     let cap = posix
         .mint_scoped_fs_cap(
-            AUTH_FULL,
+            AUTH_FULL_ACCESS,
             b"dir1",
             RightSet::ALL,
             SymlinkPolicy::FollowWithinScope,
@@ -564,10 +564,10 @@ fn a_link_in_scope_answers_as_the_kernel_does() {
     let mut posix = ken_interp::PosixHost::new_at(&directory);
     let policy = SymlinkPolicy::FollowWithinScope;
     let model = capture
-        .mint_scoped_fs_cap(AUTH_FULL, b"dir1", RightSet::READ, policy)
+        .mint_scoped_fs_cap(AUTH_FULL_ACCESS, b"dir1", RightSet::READ, policy)
         .unwrap();
     let real = posix
-        .mint_scoped_fs_cap(AUTH_FULL, b"dir1", RightSet::READ, policy)
+        .mint_scoped_fs_cap(AUTH_FULL_ACCESS, b"dir1", RightSet::READ, policy)
         .unwrap();
     let mut wrong = Vec::new();
     for path in [
@@ -614,7 +614,7 @@ fn a_write_through_a_followed_link_acts_on_its_target() {
     let mut posix = ken_interp::PosixHost::new_at(&directory);
     let cap = posix
         .mint_scoped_fs_cap(
-            AUTH_FULL,
+            AUTH_FULL_ACCESS,
             b"dir1",
             RightSet::ALL,
             SymlinkPolicy::FollowWithinScope,
@@ -638,7 +638,7 @@ fn absolute_and_right_pairs_have_exact_pre_operation_denials() {
     host.insert_directory(b"dir1".to_vec());
     host.insert_file(b"dir1/x".to_vec(), b"x".to_vec());
     let cap = host
-        .mint_scoped_fs_cap(AUTH_FULL, b"dir1", RightSet::READ, SymlinkPolicy::NoFollow)
+        .mint_scoped_fs_cap(AUTH_FULL_ACCESS, b"dir1", RightSet::READ, SymlinkPolicy::NoFollow)
         .unwrap();
 
     let denied = drive(&env, &mut host, &cap, b"/dir1/x", DriverOp::Read);
@@ -664,7 +664,7 @@ fn coarse_authority_is_a_named_real_dispatch_backstop() {
     host.insert_file(b"dir1/x".to_vec(), b"x".to_vec());
     let cap = host
         .mint_scoped_fs_cap(
-            AUTH_PARTIAL,
+            AUTH_READ_ONLY,
             b"dir1",
             RightSet::WRITE.union(RightSet::CREATE),
             SymlinkPolicy::NoFollow,
@@ -683,7 +683,7 @@ fn resolved_virtual_handle_stays_pinned_across_parent_replacement() {
     host.insert_directory(b"dir1/sub".to_vec());
     host.insert_file(b"dir1/sub/file".to_vec(), b"old".to_vec());
     let cap = host
-        .mint_scoped_fs_cap(AUTH_FULL, b"dir1", RightSet::ALL, SymlinkPolicy::NoFollow)
+        .mint_scoped_fs_cap(AUTH_FULL_ACCESS, b"dir1", RightSet::ALL, SymlinkPolicy::NoFollow)
         .unwrap();
     host.replace_subtree_after_next_resolve(
         b"dir1/sub".to_vec(),
@@ -710,7 +710,7 @@ fn resolved_virtual_handle_stays_pinned_across_parent_replacement() {
     control.insert_directory(b"dir1/sub".to_vec());
     control.insert_file(b"dir1/sub/file".to_vec(), b"old".to_vec());
     let control_cap = control
-        .mint_scoped_fs_cap(AUTH_FULL, b"dir1", RightSet::ALL, SymlinkPolicy::NoFollow)
+        .mint_scoped_fs_cap(AUTH_FULL_ACCESS, b"dir1", RightSet::ALL, SymlinkPolicy::NoFollow)
         .unwrap();
     assert_ok(
         &env,
@@ -732,21 +732,21 @@ fn product_attenuation_narrows_and_deviant_widenings_are_unknown() {
     host.insert_directory(b"dir2".to_vec());
     let parent = host
         .mint_scoped_fs_cap(
-            AUTH_FULL,
+            AUTH_FULL_ACCESS,
             b"dir1",
             RightSet::ALL,
             SymlinkPolicy::FollowWithinScope,
         )
         .unwrap();
     let child_scope = host
-        .mint_scoped_fs_cap(AUTH_FULL, b"dir1/sub", RightSet::READ, SymlinkPolicy::NoFollow)
+        .mint_scoped_fs_cap(AUTH_FULL_ACCESS, b"dir1/sub", RightSet::READ, SymlinkPolicy::NoFollow)
         .unwrap()
         .scope()
         .clone();
     let (child, obligation) = attenuate(
         &parent,
         AttenuationWindow {
-            authority: AUTH_FULL,
+            authority: AUTH_FULL_ACCESS,
             rights: RightSet::READ,
             scope: Some(child_scope),
             symlink: SymlinkPolicy::NoFollow,
@@ -758,7 +758,7 @@ fn product_attenuation_narrows_and_deviant_widenings_are_unknown() {
         ken_host::check_fs_capability(
             &child,
             ken_host::FsCapabilityOperation::ChangeMode,
-            AUTH_FULL,
+            AUTH_FULL_ACCESS,
         ),
         Err(ken_host::CapabilityDenied::RightNotHeld {
             op: ken_host::FsCapabilityOperation::ChangeMode,
@@ -780,14 +780,14 @@ fn product_attenuation_narrows_and_deviant_widenings_are_unknown() {
     ));
 
     let outside = host
-        .mint_scoped_fs_cap(AUTH_FULL, b"dir2", RightSet::READ, SymlinkPolicy::NoFollow)
+        .mint_scoped_fs_cap(AUTH_FULL_ACCESS, b"dir2", RightSet::READ, SymlinkPolicy::NoFollow)
         .unwrap()
         .scope()
         .clone();
     let (_, disjoint) = attenuate(
         &parent,
         AttenuationWindow {
-            authority: AUTH_FULL,
+            authority: AUTH_FULL_ACCESS,
             rights: RightSet::READ,
             scope: Some(outside.clone()),
             symlink: SymlinkPolicy::NoFollow,
@@ -831,11 +831,11 @@ fn an_attenuation_never_gains_the_names_of_the_whole_system() {
         (FsNames::FromRoot, &[1], Some(whole()), false),
     ] {
         let what = format!("{parent:?} {lineage:?} {names:?}");
-        let parent = ken_host::Cap::mint_scoped(AUTH_FULL, "FS", scope(&[1], parent));
+        let parent = ken_host::Cap::mint_scoped(AUTH_FULL_ACCESS, "FS", scope(&[1], parent));
         let (child, obligation) = attenuate(
             &parent,
             AttenuationWindow {
-                authority: AUTH_FULL,
+                authority: AUTH_FULL_ACCESS,
                 rights: RightSet::ALL,
                 scope: names.map(|names| scope(lineage, names)),
                 symlink: SymlinkPolicy::NoFollow,
@@ -862,7 +862,7 @@ fn change_mode_is_distinct_handle_bound_and_validated_before_dispatch() {
 
     let write_only = host
         .mint_scoped_fs_cap(
-            AUTH_FULL,
+            AUTH_FULL_ACCESS,
             b"dir1",
             RightSet::WRITE.union(RightSet::CREATE),
             SymlinkPolicy::NoFollow,
@@ -887,7 +887,7 @@ fn change_mode_is_distinct_handle_bound_and_validated_before_dispatch() {
 
     let change_only = host
         .mint_scoped_fs_cap(
-            AUTH_FULL,
+            AUTH_FULL_ACCESS,
             b"dir1",
             RightSet::CHANGE_MODE,
             SymlinkPolicy::NoFollow,
@@ -945,7 +945,7 @@ fn a_mode_change_of_the_entry_and_of_the_root_in_the_model() {
         host.insert_file(b"dir/file".to_vec(), b"old".to_vec());
         host.insert_symlink(b"dir/link".to_vec(), b"file".to_vec());
         let cap = host
-            .mint_scoped_fs_cap(AUTH_FULL, b"dir", RightSet::CHANGE_MODE, policy)
+            .mint_scoped_fs_cap(AUTH_FULL_ACCESS, b"dir", RightSet::CHANGE_MODE, policy)
             .unwrap();
         let change = DriverOp::ChangeEntryMode(0o600);
         let refused = drive(&env, &mut host, &cap, b"link", change);
@@ -994,7 +994,7 @@ fn times_of_a_link_and_of_the_root_in_the_model() {
         host.insert_file(b"dir/file".to_vec(), b"old".to_vec());
         host.insert_symlink(b"dir/link".to_vec(), b"file".to_vec());
         let cap = host
-            .mint_scoped_fs_cap(AUTH_FULL, b"dir", RightSet::WRITE, policy)
+            .mint_scoped_fs_cap(AUTH_FULL_ACCESS, b"dir", RightSet::WRITE, policy)
             .unwrap();
         let mut reached = Vec::new();
         for (path, op, changed) in [
@@ -1020,7 +1020,7 @@ fn times_of_a_link_and_of_the_root_in_the_model() {
         }
         let rights = RightSet::from_bits(RightSet::ALL.bits() & !RightSet::WRITE.bits());
         let cap = host
-            .mint_scoped_fs_cap(AUTH_FULL, b"dir", rights, policy)
+            .mint_scoped_fs_cap(AUTH_FULL_ACCESS, b"dir", rights, policy)
             .unwrap();
         assert_err(
             &env,
@@ -1056,7 +1056,7 @@ fn an_owner_of_a_link_and_of_the_root_in_the_model() {
         host.insert_file(b"dir/file".to_vec(), b"old".to_vec());
         host.insert_symlink(b"dir/link".to_vec(), b"file".to_vec());
         let cap = host
-            .mint_scoped_fs_cap(AUTH_FULL, b"dir", RightSet::CHANGE_OWNER, policy)
+            .mint_scoped_fs_cap(AUTH_FULL_ACCESS, b"dir", RightSet::CHANGE_OWNER, policy)
             .unwrap();
         let mut reached = Vec::new();
         for (path, op, changed) in [
@@ -1082,7 +1082,7 @@ fn an_owner_of_a_link_and_of_the_root_in_the_model() {
         }
         let rights = RightSet::from_bits(RightSet::ALL.bits() & !RightSet::CHANGE_OWNER.bits());
         let cap = host
-            .mint_scoped_fs_cap(AUTH_FULL, b"dir", rights, policy)
+            .mint_scoped_fs_cap(AUTH_FULL_ACCESS, b"dir", rights, policy)
             .unwrap();
         assert_err(
             &env,
@@ -1144,7 +1144,7 @@ fn the_text_of_a_link_in_the_model() {
             host.insert_symlink(link.as_bytes().to_vec(), text.to_vec());
         }
         let cap = host
-            .mint_scoped_fs_cap(AUTH_FULL, b"dir", RightSet::METADATA, policy)
+            .mint_scoped_fs_cap(AUTH_FULL_ACCESS, b"dir", RightSet::METADATA, policy)
             .unwrap();
         let followed = |answer| match policy {
             SymlinkPolicy::NoFollow => "! CapabilityDenied",
@@ -1178,7 +1178,7 @@ fn the_text_of_a_link_in_the_model() {
         }
         let others = RightSet::from_bits(RightSet::ALL.bits() & !RightSet::METADATA.bits());
         let cap = host
-            .mint_scoped_fs_cap(AUTH_FULL, b"dir", others, policy)
+            .mint_scoped_fs_cap(AUTH_FULL_ACCESS, b"dir", others, policy)
             .unwrap();
         let resolved = host.fs_resolve_count();
         assert_err(&env, &drive(&env, &mut host, &cap, b"lf", DriverOp::ReadLink));
@@ -1214,7 +1214,7 @@ fn the_in_memory_host_gives_one_node_several_names() {
     host.insert_file(b"f".to_vec(), b"one".to_vec());
     host.insert_directory(b"d".to_vec());
     let cap = host
-        .mint_scoped_fs_cap(AUTH_FULL, b"", RightSet::ALL, SymlinkPolicy::FollowWithinScope)
+        .mint_scoped_fs_cap(AUTH_FULL_ACCESS, b"", RightSet::ALL, SymlinkPolicy::FollowWithinScope)
         .unwrap();
     let long = [b'x'; 4096];
     for (path, op, expected) in [
@@ -1284,7 +1284,7 @@ fn posix_resolution_is_descriptor_relative_and_nofollow() {
 
     let mut host = ken_interp::PosixHost::new_at(&root);
     let cap = host
-        .mint_scoped_fs_cap(AUTH_FULL, b"dir1", RightSet::READ, SymlinkPolicy::NoFollow)
+        .mint_scoped_fs_cap(AUTH_FULL_ACCESS, b"dir1", RightSet::READ, SymlinkPolicy::NoFollow)
         .unwrap();
     let denied = host.fs_resolve(
         &cap.scope().root,

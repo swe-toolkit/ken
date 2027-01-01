@@ -1,25 +1,25 @@
 -- `keep` stores the answer of a pure function; the loop performs its own step.
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-fn leave (n : Int) : HostIO AFull ExitCode =
-  host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw n))
+fn leave (n : Int) : HostIO FullAccess ExitCode =
+  host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw n))
 
 proc say
-      (text : Bytes) (m : HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (text : Bytes) (m : HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
     (λ_. m)
 
-proc act (k : Nat) (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
+proc act (k : Nat) (n : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
   match k {
     Zero ↦ say b"s\n" (leave (add_int n (div_int 12 n)));
     Suc j ↦ act j n
@@ -27,7 +27,7 @@ proc act (k : Nat) (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
 
 proc keep
       (e : Type) (turns : List UInt8) (n : Int) (step : Int → e)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match turns {
     Nil ↦
@@ -43,7 +43,7 @@ proc keep
     Cons _ rest ↦ keep e rest n step
   }
 
-proc loop (turns : List UInt8) (n : Int) (step : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [FS, Console] =
+proc loop (turns : List UInt8) (n : Int) (step : Int → HostIO FullAccess ExitCode) : HostIO FullAccess ExitCode visits [FS, Console] =
   match turns {
     Nil ↦ keep Int (Nil UInt8) n (λv. add_int v n);
     Cons b rest ↦
@@ -51,8 +51,8 @@ proc loop (turns : List UInt8) (n : Int) (step : Int → HostIO AFull ExitCode) 
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match input {
     MkProcessInput arguments _ _ ↦

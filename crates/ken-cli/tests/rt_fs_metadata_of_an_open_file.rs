@@ -110,13 +110,13 @@ fn held_text (answer : Result ResourceError FileMetadata) : Bytes =
 fn named_text (answer : Result FileError FileMetadata) : Bytes =
   match answer { Err _ |-> bytes_encode "error"; Ok found |-> record_text found }
 
-proc say (text : Bytes) : HostIO AFull ExitCode visits [Console] =
-  host_bind AFull (Result IOError Unit) ExitCode
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
-    (\_. host_pure AFull ExitCode ExitCode.Success)
+proc say (text : Bytes) : HostIO FullAccess ExitCode visits [Console] =
+  host_bind FullAccess (Result IOError Unit) ExitCode
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (\_. host_pure FullAccess ExitCode ExitCode.Success)
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
       match input {
@@ -141,56 +141,56 @@ fn bracket_text (outcome : Result FileError (ResourceBracketResult Unit Bytes)) 
 
 /// Prints the record of the path, by its name.
 const NAMED: &str = r#"
-proc perform (cap : Cap AFull) (path : Bytes)
-  : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull (Result FileError FileMetadata) ExitCode
-    (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap path))
+proc perform (cap : Cap FullAccess) (path : Bytes)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result FileError FileMetadata) ExitCode
+    (host_fs FullAccess (Result FileError FileMetadata) (file_metadata FullAccess cap path))
     (\answer. say (named_text answer))
 "#;
 
 /// Opens the path in `MODE` and prints the record of the open file.
 const OPENED: &str = r#"
 proc described (file : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult Unit Bytes) visits [FS] =
-  host_bind AFull (Result ResourceError FileMetadata) (ResourceBodyResult Unit Bytes)
-    (resourceMetadata AFull file)
-    (\answer. host_pure AFull (ResourceBodyResult Unit Bytes)
+  : HostIO FullAccess (ResourceBodyResult Unit Bytes) visits [FS] =
+  host_bind FullAccess (Result ResourceError FileMetadata) (ResourceBodyResult Unit Bytes)
+    (resourceMetadata FullAccess file)
+    (\answer. host_pure FullAccess (ResourceBodyResult Unit Bytes)
       (ResourceBodyOk Unit Bytes (held_text answer)))
 
-proc perform (cap : Cap AFull) (path : Bytes)
-  : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull (Result FileError (ResourceBracketResult Unit Bytes)) ExitCode
-    (withResource AFull Unit Bytes cap path MODE described)
+proc perform (cap : Cap FullAccess) (path : Bytes)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result FileError (ResourceBracketResult Unit Bytes)) ExitCode
+    (withResource FullAccess Unit Bytes cap path MODE described)
     (\outcome. say (bracket_text outcome))
 "#;
 
 /// Opens the path in `MODE`, gives its name to the file `other`, and prints the
 /// record of the open file and then the one of the name.
 const SWAPPED: &str = r#"
-proc both_records (cap : Cap AFull) (path : Bytes) (file : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult Unit Bytes) visits [FS] =
-  host_bind AFull (Result ResourceError FileMetadata) (ResourceBodyResult Unit Bytes)
-    (resourceMetadata AFull file)
-    (\held. host_bind AFull (Result FileError FileMetadata) (ResourceBodyResult Unit Bytes)
-      (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap path))
-      (\named. host_pure AFull (ResourceBodyResult Unit Bytes)
+proc both_records (cap : Cap FullAccess) (path : Bytes) (file : Resource ResourceKind.FsHandle)
+  : HostIO FullAccess (ResourceBodyResult Unit Bytes) visits [FS] =
+  host_bind FullAccess (Result ResourceError FileMetadata) (ResourceBodyResult Unit Bytes)
+    (resourceMetadata FullAccess file)
+    (\held. host_bind FullAccess (Result FileError FileMetadata) (ResourceBodyResult Unit Bytes)
+      (host_fs FullAccess (Result FileError FileMetadata) (file_metadata FullAccess cap path))
+      (\named. host_pure FullAccess (ResourceBodyResult Unit Bytes)
         (ResourceBodyOk Unit Bytes (joined (held_text held) "\n" (named_text named)))))
 
-proc swapped (cap : Cap AFull) (path : Bytes) (file : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult Unit Bytes) visits [FS] =
-  host_bind AFull (Result FileError Unit) (ResourceBodyResult Unit Bytes)
-    (host_fs AFull (Result FileError Unit)
-      (rename_file AFull cap (bytes_encode "other") path))
+proc swapped (cap : Cap FullAccess) (path : Bytes) (file : Resource ResourceKind.FsHandle)
+  : HostIO FullAccess (ResourceBodyResult Unit Bytes) visits [FS] =
+  host_bind FullAccess (Result FileError Unit) (ResourceBodyResult Unit Bytes)
+    (host_fs FullAccess (Result FileError Unit)
+      (rename_file FullAccess cap (bytes_encode "other") path))
     (\renamed. match renamed {
-      Err _ |-> host_pure AFull (ResourceBodyResult Unit Bytes)
+      Err _ |-> host_pure FullAccess (ResourceBodyResult Unit Bytes)
         (ResourceBodyErr Unit Bytes MkUnit);
       Ok _ |-> both_records cap path file
     })
 
-proc perform (cap : Cap AFull) (path : Bytes)
-  : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull (Result FileError (ResourceBracketResult Unit Bytes)) ExitCode
-    (withResource AFull Unit Bytes cap path MODE (swapped cap path))
+proc perform (cap : Cap FullAccess) (path : Bytes)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result FileError (ResourceBracketResult Unit Bytes)) ExitCode
+    (withResource FullAccess Unit Bytes cap path MODE (swapped cap path))
     (\outcome. say (bracket_text outcome))
 "#;
 
@@ -198,23 +198,23 @@ proc perform (cap : Cap AFull) (path : Bytes)
 /// for its record then.
 const KEPT: &str = r#"
 proc after_bracket (bracket : ResourceBracketResult Unit (Resource ResourceKind.FsHandle))
-  : HostIO AFull ExitCode visits [FS, Console] =
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match bracket {
     ResourceBracketOk file |->
-      host_bind AFull (Result ResourceError FileMetadata) ExitCode
-        (resourceMetadata AFull file)
+      host_bind FullAccess (Result ResourceError FileMetadata) ExitCode
+        (resourceMetadata FullAccess file)
         (\answer. say (held_text answer));
     ResourceBracketBodyError _ |-> say (bytes_encode "body error");
     ResourceBracketReleaseError _ |-> say (bytes_encode "release error");
     ResourceBracketBodyAndReleaseError _ _ |-> say (bytes_encode "both errors")
   }
 
-proc perform (cap : Cap AFull) (path : Bytes)
-  : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull
+proc perform (cap : Cap FullAccess) (path : Bytes)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess
     (Result FileError (ResourceBracketResult Unit (Resource ResourceKind.FsHandle))) ExitCode
-    (withResource AFull Unit (Resource ResourceKind.FsHandle) cap path MODE
-      (\file. host_pure AFull (ResourceBodyResult Unit (Resource ResourceKind.FsHandle))
+    (withResource FullAccess Unit (Resource ResourceKind.FsHandle) cap path MODE
+      (\file. host_pure FullAccess (ResourceBodyResult Unit (Resource ResourceKind.FsHandle))
         (ResourceBodyOk Unit (Resource ResourceKind.FsHandle) file)))
     (\outcome. match outcome {
       Err _ |-> say (bytes_encode "not opened");
@@ -240,7 +240,7 @@ fn build(authority: &str, parts: &[&str], mode: &str) -> impl Fn(&str, &Path, &s
     let build = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let source = build.path().join("program.ken");
     let header = format!(
-        "program capabilities FS AFull FollowWithinScope\n\
+        "program capabilities FS FullAccess FollowWithinScope\n\
          import Capability.Console.Text (write)\n{authority}\
          import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)\n\
          import Capability.System.Resource\n  \

@@ -28,7 +28,7 @@ fn deep_program(with_main: bool) -> (tempfile::TempDir, PathBuf) {
     let mut source = String::with_capacity(6 * depth + 400);
     if with_main {
         source.push_str(
-            "program capabilities FS APartial\n\
+            "program capabilities FS ReadOnly\n\
                          import Capability.Console.Text (print_line)\n\
                          import Capability.Process.Exit (host_program)\n",
         );
@@ -44,7 +44,7 @@ fn deep_program(with_main: bool) -> (tempfile::TempDir, PathBuf) {
     source.push('\n');
     if with_main {
         source.push_str(
-            "proc main (_input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial ExitCode visits [Console] = host_program APartial (print_line \"effect after supervisor kill\")\n",
+            "proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly) : HostIO ReadOnly ExitCode visits [Console] = host_program ReadOnly (print_line \"effect after supervisor kill\")\n",
         );
     }
     std::fs::write(&path, source).expect("write deep program");

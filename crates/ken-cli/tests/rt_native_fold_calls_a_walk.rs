@@ -26,7 +26,7 @@ const SECONDS: u64 = 5;
 
 /// `(chain args)` has the number 5 on each level and one child, down to a leaf with 3.
 /// `(pairs args)` has a second child with 2 beside each.
-const HEAD: &str = r#"program capabilities FS AFull
+const HEAD: &str = r#"program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_pure)
 import Data.Collections.List (foldl)
@@ -48,9 +48,9 @@ fn pairs (args : List Bytes) : Rose = match args {
 "#;
 
 const MAIN: &str = r#"
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   match input { MkProcessInput args _ _ ↦
-    host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (ANSWER))) }
+    host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (ANSWER))) }
 "#;
 
 /// `total`, whose arm for a tree with the number `x` and a first child `k` is `arm`.

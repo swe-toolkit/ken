@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 fn run (fuel : Nat) (n : Int) (next : Int → Int → Int) : Int =
@@ -6,12 +6,12 @@ fn run (fuel : Nat) (n : Int) (next : Int → Int → Int) : Int =
     Zero |-> next n (add_int n (2 : Int));
     Suc smaller |-> run smaller (add_int n (1 : Int)) next
   }
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure AFull ExitCode ExitCode.Success;
-      Cons argv0 _rest |-> host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw
+      Nil |-> host_pure FullAccess ExitCode ExitCode.Success;
+      Cons argv0 _rest |-> host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw
         (run (Suc (Suc Zero)) (bytes_length argv0) (\a. \b. add_int (add_int a b) (bytes_length argv0)))))
     }
   }

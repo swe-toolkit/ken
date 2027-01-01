@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 // room for a shared CI runner and stops the exponential form.
 const LIMIT: Duration = Duration::from_secs(60);
 
-const COMMON: &str = "program capabilities FS APartial
+const COMMON: &str = "program capabilities FS ReadOnly
 
 import Capability.Process.Exit (host_pure)
 
@@ -49,15 +49,15 @@ impl Program {
 
 fn holds (first : Int) : Bool = {condition}
 
-proc main (input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps ReadOnly) : HostIO ReadOnly ExitCode visits [FS] =
   match input {{
     MkProcessInput arguments _ _ ↦
       match arguments {{
-        Nil ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+        Nil ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 3);
         Cons argument _ ↦
           match holds (bytes_length argument) {{
-            True ↦ host_pure APartial ExitCode ExitCode.Success;
-            False ↦ host_pure APartial ExitCode (ExitCode.Failure 5)
+            True ↦ host_pure ReadOnly ExitCode ExitCode.Success;
+            False ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 5)
           }}
       }}
   }}

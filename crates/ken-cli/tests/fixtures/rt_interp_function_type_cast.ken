@@ -1,4 +1,4 @@
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 import Capability.Console.Text (print_line)
 
@@ -177,68 +177,68 @@ const respelled : Nat =
 
 theorem respelled_is : Equal Nat respelled (Suc Zero) = same (Suc Zero)
 
-proc ticks (n : Nat) : HostIO APartial Unit visits [Console] =
+proc ticks (n : Nat) : HostIO ReadOnly Unit visits [Console] =
   match n {
-    Zero ↦ host_pure APartial Unit MkUnit;
+    Zero ↦ host_pure ReadOnly Unit MkUnit;
     Suc m ↦
       host_bind
-        APartial
+        ReadOnly
         Unit
         Unit
-        (host_console APartial Unit (print_line "tick"))
+        (host_console ReadOnly Unit (print_line "tick"))
         (λ_. ticks m)
   }
 
-proc show (name : String) (n : Nat) : HostIO APartial Unit visits [Console] =
-  host_bind APartial Unit Unit (host_console APartial Unit (print_line name)) (λ_. ticks n)
+proc show (name : String) (n : Nat) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly Unit Unit (host_console ReadOnly Unit (print_line name)) (λ_. ticks n)
 
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     Unit
     ExitCode
     (show "framed" framed)
     (λ_.
       host_bind
-        APartial
+        ReadOnly
         Unit
         ExitCode
         (show "twin" twin)
         (λ_.
           host_bind
-            APartial
+            ReadOnly
             Unit
             ExitCode
             (show "both sides" both_sides)
             (λ_.
               host_bind
-                APartial
+                ReadOnly
                 Unit
                 ExitCode
                 (show "proof argument" proof_argument)
                 (λ_.
                   host_bind
-                    APartial
+                    ReadOnly
                     Unit
                     ExitCode
                     (show "in option" in_option)
                     (λ_.
                       host_bind
-                        APartial
+                        ReadOnly
                         Unit
                         ExitCode
                         (show "in two options" in_two_options)
                         (λ_.
                           host_bind
-                            APartial
+                            ReadOnly
                             Unit
                             ExitCode
                             (show "respelled" respelled)
                             (λ_.
                               host_program_then
-                                APartial
+                                ReadOnly
                                 (print_line "end")
                                 ExitCode.Success)))))))

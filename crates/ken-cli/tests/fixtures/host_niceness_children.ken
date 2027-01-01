@@ -1,4 +1,4 @@
-program capabilities FS AFull, Process, RootExecution Allow
+program capabilities FS FullAccess, Process, RootExecution Allow
 
 -- Says the niceness of the program, and then starts one child after the other. The
 -- arguments are the executable of the children, the file in which each notes its
@@ -46,35 +46,35 @@ fn decimal (number : Int) : Bytes =
     False ↦ bytes_concat (t "-") (digits (sub_int (0 : Int) number))
   }
 
-proc say (text : Bytes) : HostIO AFull Unit visits [Console] =
+proc say (text : Bytes) : HostIO FullAccess Unit visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     Unit
     (host_console
-      AFull
+      FullAccess
       (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_concat text (t "\n"))))
-    (λ_. host_pure AFull Unit MkUnit)
+    (λ_. host_pure FullAccess Unit MkUnit)
 
-proc read_and_say : HostIO AFull Unit visits [Console, System] =
+proc read_and_say : HostIO FullAccess Unit visits [Console, System] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Int)
     Unit
-    (niceness AFull)
+    (niceness FullAccess)
     (λanswer.
       match answer {
         Err _ ↦ say (t "no niceness");
         Ok number ↦ say (decimal number)
       })
 
-proc add_and_say (cap : Cap AFull) : HostIO AFull Unit visits [Console, Process] =
+proc add_and_say (cap : Cap FullAccess) : HostIO FullAccess Unit visits [Console, Process] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Unit)
     Unit
-    (change_niceness AFull cap (3 : Int))
+    (change_niceness FullAccess cap (3 : Int))
     (λanswer.
       match answer {
         Err _ ↦ say (t "refused");
@@ -110,61 +110,61 @@ fn ended_well (answer : Result ResourceError ChildExit) : Bool =
     Err _ ↦ False
   }
 
-proc waited (child : Resource ResourceKind.ChildProcess) : HostIO AFull Body visits [Process] =
+proc waited (child : Resource ResourceKind.ChildProcess) : HostIO FullAccess Body visits [Process] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError ChildExit)
     Body
-    (wait_child AFull child)
-    (λanswer. host_pure AFull Body (body_of (ended_well answer)))
+    (wait_child FullAccess child)
+    (λanswer. host_pure FullAccess Body (body_of (ended_well answer)))
 
 proc released_and_waited
       (child : Resource ResourceKind.ChildProcess)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [Process] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (Resource ResourceKind.PipeWrite))
     Body
-    (take_stdin AFull child)
+    (take_stdin FullAccess child)
     (λtaken.
       match taken {
-        Err _ ↦ host_pure AFull Body (body_of False);
+        Err _ ↦ host_pure FullAccess Body (body_of False);
         Ok pipe ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError Unit)
             Body
-            (close_pipe_write AFull pipe)
+            (close_pipe_write FullAccess pipe)
             (λ_. waited child)
       })
 
 proc changed_beside
-      (cap : Cap AFull) (child : Resource ResourceKind.ChildProcess)
-    : HostIO AFull Body
+      (cap : Cap FullAccess) (child : Resource ResourceKind.ChildProcess)
+    : HostIO FullAccess Body
     visits [Console, Process, System] =
   host_bind
-    AFull
+    FullAccess
     Unit
     Body
     (add_and_say cap)
     (λ_.
       host_bind
-        AFull
+        FullAccess
         Unit
         Body
         read_and_say
         (λ_.
           host_bind
-            AFull
+            FullAccess
             Unit
             Body
             (add_and_say cap)
-            (λ_. host_bind AFull Unit Body read_and_say (λ_. released_and_waited child))))
+            (λ_. host_bind FullAccess Unit Body read_and_say (λ_. released_and_waited child))))
 
 proc beside
-      (cap : Cap AFull) (name : Bytes) (child : Resource ResourceKind.ChildProcess)
-    : HostIO AFull Body
+      (cap : Cap FullAccess) (name : Bytes) (child : Resource ResourceKind.ChildProcess)
+    : HostIO FullAccess Body
     visits [Console, Process, System] =
   match bytes_deceq_eq name (t "held") {
     True ↦ changed_beside cap child;
@@ -172,18 +172,18 @@ proc beside
   }
 
 proc children
-      (cap : Cap AFull) (executable : Bytes) (notes : Bytes) (names : List Bytes)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (executable : Bytes) (notes : Bytes) (names : List Bytes)
+    : HostIO FullAccess ExitCode
     visits [Console, Process, System] =
   match names {
-    Nil ↦ host_pure AFull ExitCode ExitCode.Success;
+    Nil ↦ host_pure FullAccess ExitCode ExitCode.Success;
     Cons name rest ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError (ResourceBracketResult Unit Unit))
         ExitCode
         (withChild
-          AFull
+          FullAccess
           Unit
           Unit
           cap
@@ -192,14 +192,14 @@ proc children
         (λoutcome.
           match outcome {
             Ok (ResourceBracketOk _) ↦ children cap executable notes rest;
-            Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (3 : UInt8));
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (4 : UInt8))
+            Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (3 : UInt8));
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (4 : UInt8))
           })
   }
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [Console, Process, System] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -208,13 +208,13 @@ proc main
           match arguments {
             Cons executable (Cons notes names) ↦
               host_bind
-                AFull
+                FullAccess
                 Unit
                 ExitCode
                 read_and_say
                 (λ_. children cap executable notes names);
-            Cons _ Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (2 : UInt8));
-            Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (2 : UInt8))
+            Cons _ Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure (2 : UInt8));
+            Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure (2 : UInt8))
           }
       }
   }

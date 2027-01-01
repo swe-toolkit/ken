@@ -1,4 +1,4 @@
-program capabilities FS APartial
+program capabilities FS ReadOnly
 import Capability.Process.Exit (host_pure)
 
 data Bag (a : Type) : Type where {
@@ -41,6 +41,6 @@ fn pick (a : Type) (x : a) (y : a) (r : LiftRose) : a = match r {
 
 const tree : LiftRose = LiftNode (One LiftRose LiftLeaf)
 
-fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode =
-  host_pure APartial ExitCode (ExitCode.Failure (code (pick Nat Zero (Suc (Suc (Suc Zero))) tree)))
+fn main (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode =
+  host_pure ReadOnly ExitCode (ExitCode.Failure (code (pick Nat Zero (Suc (Suc (Suc Zero))) tree)))

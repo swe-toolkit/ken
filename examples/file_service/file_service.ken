@@ -1,4 +1,4 @@
-program capabilities FS APartial, Net Loopback
+program capabilities FS ReadOnly, Net Loopback
 
 import Application.Service.Connection (Wire, http1_reader, visible_text)
 
@@ -118,21 +118,21 @@ fn route (request : Request) : Option Bytes =
     NoRoute ↦ None Bytes
   }
 
-fn answered (wire : Wire) : HostIO APartial (Pair Unit Wire) =
-  host_pure APartial (Pair Unit Wire) (mk_pair Unit Wire MkUnit wire)
+fn answered (wire : Wire) : HostIO ReadOnly (Pair Unit Wire) =
+  host_pure ReadOnly (Pair Unit Wire) (mk_pair Unit Wire MkUnit wire)
 
 proc handle
-      (cap : Cap APartial) (state : Unit) (request : Request)
-    : HostIO APartial (Pair Unit Wire)
+      (cap : Cap ReadOnly) (state : Unit) (request : Request)
+    : HostIO ReadOnly (Pair Unit Wire)
     visits [FS] =
   match route request {
     None ↦ answered (reply StatusBadRequest empty);
     Some path ↦
       host_bind
-        APartial
+        ReadOnly
         (Result FileError Bytes)
         (Pair Unit Wire)
-        (host_fs APartial (Result FileError Bytes) (read_bytes APartial cap path))
+        (host_fs ReadOnly (Result FileError Bytes) (read_bytes ReadOnly cap path))
         (λreadback.
           match readback {
             Err _ ↦ answered (reply StatusNotFound empty);
@@ -165,11 +165,11 @@ fn port_number (raw : Bytes) : Option UInt16 =
 
 const idle_allowance_ns : Int = 2000000000
 
-const usage : HostIO APartial ExitCode = host_pure APartial ExitCode (ExitCode.Failure 2)
+const usage : HostIO ReadOnly ExitCode = host_pure ReadOnly ExitCode (ExitCode.Failure 2)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [FS, Net, Clock, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -181,7 +181,7 @@ proc main
                 None ↦ usage;
                 Some port ↦
                   serve
-                    APartial
+                    ReadOnly
                     Unit
                     Request
                     Refusal

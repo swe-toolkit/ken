@@ -28,7 +28,7 @@ privilege to lower its numeric niceness, with `RLIMIT_NICE` set to zero.
 Use the existing grant, attenuated-Cap, and host-managed revocation
 fixtures from `seed-spawn-plan-wait.md`; do not invent a public Cap
 constructor or a Ken-callable `revoke`. Child-process cases also declare
-`FS AFull` for the absolute-path fixture. A client calling both niceness
+`FS FullAccess` for the absolute-path fixture. A client calling both niceness
 operations declares both `Process` and `System` in its effect row. The
 harness records its initial value `b` and starts each lane's program at
 `n = min(19, b + 4)` in `pre_exec`. The program reads `n` with `niceness`

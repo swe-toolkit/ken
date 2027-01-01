@@ -4,7 +4,7 @@
 //!
 //! The program takes pairs of an act and a stream, performs each through a bracket
 //! of its own, and writes what it found as one line to standard error. It has the
-//! authority `ANone`. `take` and `say` are the ordinary read of standard input, two
+//! authority `NoAccess`. `take` and `say` are the ordinary read of standard input, two
 //! octets at a time, and the ordinary write of `more` to standard output.
 #![cfg(target_os = "linux")]
 
@@ -555,7 +555,7 @@ fn a_held_stream_is_no_folder() {
     ] {
         let source = folder.path().join("lists.ken");
         let text = format!(
-            "program capabilities FS ANone\n\n\
+            "program capabilities FS NoAccess\n\n\
              import Capability.Process.Exit (host_bind, host_pure)\n\n\
              import Capability.System.{home} ({operation})\n\n\
              import Capability.System.Resource\n  \
@@ -563,15 +563,15 @@ fn a_held_stream_is_no_folder() {
              const Body : Type = ResourceBodyResult Unit Unit\n\n\
              const Held : Type = Result IOError (ResourceBracketResult Unit Unit)\n\n\
              proc asks (held : Resource ResourceKind.FsHandle)\n  \
-             : HostIO ANone Body visits [FS] =\n  \
-             host_bind ANone (Result ResourceError {answer}) Body\n    \
-             ({operation} ANone held)\n    \
-             (λ_. host_pure ANone Body (ResourceBodyOk Unit Unit MkUnit))\n\n\
-             proc main (_input : ProcessInput) (_caps : ProgramCaps ANone)\n  \
-             : HostIO ANone ExitCode visits [Console, FS] =\n  \
-             host_bind ANone Held ExitCode\n    \
-             (withStandardStream ANone Unit Unit ConsoleStream.Stdin asks)\n    \
-             (λ_. host_pure ANone ExitCode ExitCode.Success)\n"
+             : HostIO NoAccess Body visits [FS] =\n  \
+             host_bind NoAccess (Result ResourceError {answer}) Body\n    \
+             ({operation} NoAccess held)\n    \
+             (λ_. host_pure NoAccess Body (ResourceBodyOk Unit Unit MkUnit))\n\n\
+             proc main (_input : ProcessInput) (_caps : ProgramCaps NoAccess)\n  \
+             : HostIO NoAccess ExitCode visits [Console, FS] =\n  \
+             host_bind NoAccess Held ExitCode\n    \
+             (withStandardStream NoAccess Unit Unit ConsoleStream.Stdin asks)\n    \
+             (λ_. host_pure NoAccess ExitCode ExitCode.Success)\n"
         );
         std::fs::write(&source, text).unwrap();
         let checked = bounded(Path::new(KEN), RUN_DEADLINE)
@@ -613,19 +613,19 @@ fn a_caller_names_both_effects() {
     ] {
         let source = folder.path().join("caller.ken");
         let text = format!(
-            "program capabilities FS ANone\n\n\
+            "program capabilities FS NoAccess\n\n\
              import Capability.Process.Exit (host_bind, host_pure)\n\n\
              import Capability.System.Resource\n  \
              (ResourceBodyOk, ResourceBodyResult, ResourceBracketResult{import})\n\n\
              const Held : Type = Result IOError (ResourceBracketResult Unit Unit)\n\n\
-             proc caller : HostIO ANone Held visits [{row}] =\n  \
-             withStandardStream ANone Unit Unit ConsoleStream.Stdin\n    \
-             (λ_. host_pure ANone (ResourceBodyResult Unit Unit)\n      \
+             proc caller : HostIO NoAccess Held visits [{row}] =\n  \
+             withStandardStream NoAccess Unit Unit ConsoleStream.Stdin\n    \
+             (λ_. host_pure NoAccess (ResourceBodyResult Unit Unit)\n      \
              (ResourceBodyOk Unit Unit MkUnit))\n\n\
-             proc main (_input : ProcessInput) (_caps : ProgramCaps ANone)\n  \
-             : HostIO ANone ExitCode visits [Console, FS] =\n  \
-             host_bind ANone Held ExitCode caller\n    \
-             (λ_. host_pure ANone ExitCode ExitCode.Success)\n"
+             proc main (_input : ProcessInput) (_caps : ProgramCaps NoAccess)\n  \
+             : HostIO NoAccess ExitCode visits [Console, FS] =\n  \
+             host_bind NoAccess Held ExitCode caller\n    \
+             (λ_. host_pure NoAccess ExitCode ExitCode.Success)\n"
         );
         std::fs::write(&source, text).unwrap();
         let checked = bounded(Path::new(KEN), RUN_DEADLINE)

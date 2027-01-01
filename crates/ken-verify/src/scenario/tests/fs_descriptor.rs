@@ -17,8 +17,8 @@ fn descriptor_scenario(mode: &str, body: &str, position: &str) -> Scenario {
     let entry = if matches!(body, "resize_sequence" | "max_length_then_shrink") {
         format!("{body} cap")
     } else {
-        format!("host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode \
-                  (withResource AFull Unit Unit cap (bytes_encode \"subject\") {mode} {body}) final_exit")
+        format!("host_bind FullAccess (Result FileError (ResourceBracketResult Unit Unit)) ExitCode \
+                  (withResource FullAccess Unit Unit cap (bytes_encode \"subject\") {mode} {body}) final_exit")
     };
     let mut profile = ken_runtime::boundary_resource_profile::starter_smoke_profile();
     // The resize sequence crosses four file brackets and two buffer brackets.

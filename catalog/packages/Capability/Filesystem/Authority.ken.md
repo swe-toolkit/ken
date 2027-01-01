@@ -38,15 +38,15 @@ proc capability_read
   read_bytes a cap path
 
 proc full_authority_write
-      (cap : Cap AFull) (path : Bytes) (policy : CreatePolicy) (contents : Bytes)
-    : FS AFull (Result FileError Unit)
+      (cap : Cap FullAccess) (path : Bytes) (policy : CreatePolicy) (contents : Bytes)
+    : FS FullAccess (Result FileError Unit)
     visits [FS] =
-  write_file AFull cap path policy contents
+  write_file FullAccess cap path policy contents
 ```
 
-`full_authority_write` makes the authority index load-bearing: `Cap AFull` and
-`Cap APartial` are distinct opaque types. The package's acceptance test supplies
-each in turn through otherwise identical callers; only the `AFull` caller
+`full_authority_write` makes the authority index load-bearing: `Cap FullAccess` and
+`Cap ReadOnly` are distinct opaque types. The package's acceptance test supplies
+each in turn through otherwise identical callers; only the `FullAccess` caller
 elaborates.
 
 ## A capability at a directory
@@ -63,23 +63,23 @@ import Capability.Process.Exit (host_fs)
 
 -- Reads `name` in the directory `directory`, and nothing that a link leads to.
 proc read_inside
-      (cap : Cap AFull) (directory : Bytes) (name : Bytes)
-    : HostIO AFull
+      (cap : Cap FullAccess) (directory : Bytes) (name : Bytes)
+    : HostIO FullAccess
         (Result
           FileError
           (ResourceBracketResult (Result FileError Bytes) (Result FileError Bytes)))
     visits [FS] =
   withCapabilityAt
-    AFull
+    FullAccess
     (Result FileError Bytes)
     (Result FileError Bytes)
     cap
     directory
     (λinner.
       resource_as_error
-        AFull
+        FullAccess
         (Result FileError Bytes)
-        (host_fs AFull (Result FileError Bytes) (read_bytes AFull inner name)))
+        (host_fs FullAccess (Result FileError Bytes) (read_bytes FullAccess inner name)))
 ```
 
 **It leads nowhere else.** The capability of the body follows no link, and
@@ -110,7 +110,7 @@ defines no constructor and no management binding for `Cap`.
 The catalog can exhibit and check:
 
 - an explicit `Cap a` parameter beside the declared `[FS]` effect row;
-- authority-index separation between `Cap AFull` and `Cap APartial`;
+- authority-index separation between `Cap FullAccess` and `Cap ReadOnly`;
 - rejection of a filesystem program whose boundary supplies no FS capability;
 - acceptance of the identical program when its boundary supplies that
   capability.

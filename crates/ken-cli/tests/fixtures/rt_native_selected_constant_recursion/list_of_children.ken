@@ -1,4 +1,4 @@
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 import Capability.Process.Exit (host_pure)
 
@@ -20,5 +20,5 @@ fn status (n : Nat) : ExitCode =
 fn fromInput (input : ProcessInput) : Json =
   match input { MkProcessInput args _ _ ↦ match args { Nil ↦ JNull; Cons a _ ↦ JArr (Cons Json JNull (Nil Json)) } }
 
-fn main (input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial ExitCode =
-  host_pure APartial ExitCode (status (items (fromInput input)))
+fn main (input : ProcessInput) (_caps : ProgramCaps ReadOnly) : HostIO ReadOnly ExitCode =
+  host_pure ReadOnly ExitCode (status (items (fromInput input)))

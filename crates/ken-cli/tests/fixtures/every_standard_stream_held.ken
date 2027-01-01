@@ -1,4 +1,4 @@
-program capabilities FS ANone, RootExecution Allow
+program capabilities FS NoAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_bind, host_clock, host_pure)
 
@@ -11,45 +11,45 @@ const Body : Type = ResourceBodyResult Unit Unit
 
 const Held : Type = Result IOError (ResourceBracketResult Unit Unit)
 
-const passed : HostIO ANone Body = host_pure ANone Body (ResourceBodyOk Unit Unit MkUnit)
+const passed : HostIO NoAccess Body = host_pure NoAccess Body (ResourceBodyOk Unit Unit MkUnit)
 
-proc sleeps : HostIO ANone Body visits [Clock] =
+proc sleeps : HostIO NoAccess Body visits [Clock] =
   host_bind
-    ANone
+    NoAccess
     Unit
     Body
     (host_clock
-      ANone
+      NoAccess
       Unit
       (sleep_until
         (Deadline.MkDeadline
           (MonotonicInstant.MkMonotonicInstant (9000000000000000000 : Int)))))
     (λ_. passed)
 
-proc holds_errors : HostIO ANone Body visits [Clock, Console, FS] =
+proc holds_errors : HostIO NoAccess Body visits [Clock, Console, FS] =
   host_bind
-    ANone
+    NoAccess
     Held
     Body
-    (withStandardStream ANone Unit Unit ConsoleStream.Stderr (λ_. sleeps))
+    (withStandardStream NoAccess Unit Unit ConsoleStream.Stderr (λ_. sleeps))
     (λ_. passed)
 
-proc holds_output : HostIO ANone Body visits [Clock, Console, FS] =
+proc holds_output : HostIO NoAccess Body visits [Clock, Console, FS] =
   host_bind
-    ANone
+    NoAccess
     Held
     Body
-    (withStandardStream ANone Unit Unit ConsoleStream.Stdout (λ_. holds_errors))
+    (withStandardStream NoAccess Unit Unit ConsoleStream.Stdout (λ_. holds_errors))
     (λ_. passed)
 
 -- The program holds its three standard streams until somebody ends it.
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps ANone)
-    : HostIO ANone ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps NoAccess)
+    : HostIO NoAccess ExitCode
     visits [Clock, Console, FS] =
   host_bind
-    ANone
+    NoAccess
     Held
     ExitCode
-    (withStandardStream ANone Unit Unit ConsoleStream.Stdin (λ_. holds_output))
-    (λ_. host_pure ANone ExitCode (ExitCode.Failure 2))
+    (withStandardStream NoAccess Unit Unit ConsoleStream.Stdin (λ_. holds_output))
+    (λ_. host_pure NoAccess ExitCode (ExitCode.Failure 2))

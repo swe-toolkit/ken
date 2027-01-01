@@ -17,7 +17,7 @@ fn ken_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_ken"))
 }
 
-const FIXTURE: &str = r#"program capabilities FS APartial
+const FIXTURE: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_program)
 fn list_append (a : Type) (xs : List a) (ys : List a) : List a =
@@ -26,7 +26,7 @@ fn list_append (a : Type) (xs : List a) (ys : List a) : List a =
 fn shout (s : String) : String =
   list_char_to_string (list_append Char (string_to_list_char s) (string_to_list_char "!"))
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial ExitCode visits [Console] = host_program APartial (print_line (shout "hi"))
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly) : HostIO ReadOnly ExitCode visits [Console] = host_program ReadOnly (print_line (shout "hi"))
 "#;
 
 #[test]

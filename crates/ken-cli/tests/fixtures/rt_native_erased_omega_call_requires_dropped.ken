@@ -1,4 +1,4 @@
-program capabilities FS APartial
+program capabilities FS ReadOnly
 import Capability.Process.Exit (host_pure)
 def AnyNat = { x : Nat | Top }
 fn classify (n : Nat) : ExitCode = match n {
@@ -18,6 +18,6 @@ fn classify (n : Nat) : ExitCode = match n {
   }
 }
 fn fw (n : Nat) : Nat requires Top = match n { Zero |-> Zero ; Suc m |-> Suc (Suc Zero) }
-fn main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode =
-  host_pure APartial ExitCode (classify (fw (Suc (Suc Zero))))
+fn main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode =
+  host_pure ReadOnly ExitCode (classify (fw (Suc (Suc Zero))))

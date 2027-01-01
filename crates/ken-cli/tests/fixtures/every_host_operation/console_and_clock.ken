@@ -1,4 +1,4 @@
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (flush, is_terminal, read, write)
 
@@ -18,15 +18,15 @@ const ReadAnswer : Type = Result IOError ReadResult
 
 const Taken : Type = Result IOError Bytes
 
-fn leave (code : UInt8) : HostIO AFull ExitCode =
-  host_pure AFull ExitCode (ExitCode.Failure code)
+fn leave (code : UInt8) : HostIO FullAccess ExitCode =
+  host_pure FullAccess ExitCode (ExitCode.Failure code)
 
 proc and_then
-      (action : HostIO AFull Done) (code : UInt8) (next : Unit → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (action : HostIO FullAccess Done) (code : UInt8) (next : Unit → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Clock, Entropy] =
   host_bind
-    AFull
+    FullAccess
     Done
     ExitCode
     action
@@ -37,23 +37,23 @@ proc and_then
       })
 
 -- The sleep must last until its deadline.
-proc slept (before : Int) : HostIO AFull ExitCode visits [FS, Console, Clock, Entropy] =
+proc slept (before : Int) : HostIO FullAccess ExitCode visits [FS, Console, Clock, Entropy] =
   host_bind
-    AFull
+    FullAccess
     Unit
     ExitCode
     (host_clock
-      AFull
+      FullAccess
       Unit
       (sleep_until
         (Deadline.MkDeadline
           (MonotonicInstant.MkMonotonicInstant (add_int before (20000000 : Int))))))
     (λ_.
       host_bind
-        AFull
+        FullAccess
         MonotonicInstant
         ExitCode
-        (host_clock AFull MonotonicInstant monotonic_now)
+        (host_clock FullAccess MonotonicInstant monotonic_now)
         (λlater.
           match later {
             MonotonicInstant.MkMonotonicInstant after ↦
@@ -62,24 +62,24 @@ proc slept (before : Int) : HostIO AFull ExitCode visits [FS, Console, Clock, En
                 True ↦
                   and_then
                     (host_console
-                      AFull
+                      FullAccess
                       Done
                       (write ConsoleStream.Stdout (bytes_encode "done\n")))
                     (8 : UInt8)
                     (λ_.
                       and_then
-                        (host_console AFull Done (flush ConsoleStream.Stdout))
+                        (host_console FullAccess Done (flush ConsoleStream.Stdout))
                         (9 : UInt8)
-                        (λ_. host_pure AFull ExitCode ExitCode.Success))
+                        (λ_. host_pure FullAccess ExitCode ExitCode.Success))
               }
           }))
 
-proc timed : HostIO AFull ExitCode visits [FS, Console, Clock, Entropy] =
+proc timed : HostIO FullAccess ExitCode visits [FS, Console, Clock, Entropy] =
   host_bind
-    AFull
+    FullAccess
     Instant
     ExitCode
-    (host_clock AFull Instant wall_now)
+    (host_clock FullAccess Instant wall_now)
     (λnow.
       match now {
         Instant.MkInstant stamp ↦
@@ -88,10 +88,10 @@ proc timed : HostIO AFull ExitCode visits [FS, Console, Clock, Entropy] =
             False ↦ leave (5 : UInt8);
             True ↦
               host_bind
-                AFull
+                FullAccess
                 MonotonicInstant
                 ExitCode
-                (host_clock AFull MonotonicInstant monotonic_now)
+                (host_clock FullAccess MonotonicInstant monotonic_now)
                 (λearlier.
                   match earlier {
                     MonotonicInstant.MkMonotonicInstant before ↦ slept before
@@ -99,12 +99,12 @@ proc timed : HostIO AFull ExitCode visits [FS, Console, Clock, Entropy] =
           }
       })
 
-proc drawn : HostIO AFull ExitCode visits [FS, Console, Clock, Entropy] =
+proc drawn : HostIO FullAccess ExitCode visits [FS, Console, Clock, Entropy] =
   host_bind
-    AFull
+    FullAccess
     Taken
     ExitCode
-    (host_entropy AFull Taken (random_bytes 16))
+    (host_entropy FullAccess Taken (random_bytes 16))
     (λanswer.
       match answer {
         Err _ ↦ leave (4 : UInt8);
@@ -116,23 +116,23 @@ proc drawn : HostIO AFull ExitCode visits [FS, Console, Clock, Entropy] =
       })
 
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Clock, Entropy] =
   host_bind
-    AFull
+    FullAccess
     Bool
     ExitCode
-    (host_console AFull Bool (is_terminal ConsoleStream.Stdin))
+    (host_console FullAccess Bool (is_terminal ConsoleStream.Stdin))
     (λterminal.
       match terminal {
         True ↦ leave (1 : UInt8);
         False ↦
           host_bind
-            AFull
+            FullAccess
             ReadAnswer
             ExitCode
-            (host_console AFull ReadAnswer (read ConsoleStream.Stdin (64 : Int)))
+            (host_console FullAccess ReadAnswer (read ConsoleStream.Stdin (64 : Int)))
             (λanswer.
               match answer {
                 Err _ ↦ leave (2 : UInt8);

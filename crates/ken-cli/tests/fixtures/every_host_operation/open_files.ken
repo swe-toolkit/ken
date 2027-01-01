@@ -1,4 +1,4 @@
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Filesystem.Authority (withDirectory)
 
@@ -33,20 +33,20 @@ const Bracket : Type = ResourceBracketResult UInt8 Unit
 
 fn t (text : String) : Bytes = bytes_encode text
 
-const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk UInt8 Unit MkUnit)
+const passed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk UInt8 Unit MkUnit)
 
-fn failed (code : UInt8) : HostIO AFull Body =
-  host_pure AFull Body (ResourceBodyErr UInt8 Unit code)
+fn failed (code : UInt8) : HostIO FullAccess Body =
+  host_pure FullAccess Body (ResourceBodyErr UInt8 Unit code)
 
 proc checked
       (r : Type)
-      (action : HostIO AFull (Result ResourceError r))
+      (action : HostIO FullAccess (Result ResourceError r))
       (code : UInt8)
-      (next : r → HostIO AFull Body)
-    : HostIO AFull Body
+      (next : r → HostIO FullAccess Body)
+    : HostIO FullAccess Body
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError r)
     Body
     action
@@ -64,11 +64,11 @@ fn size_of (found : FileMetadata) : Int =
 -- The six octets go into the file, which is then cut to four and synced.
 proc written
       (file : File) (buffer : BufferHandle) (span : BufferSpan)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS] =
   checked
     WriteProgress
-    (writeAt AFull file (0 : Int) buffer span)
+    (writeAt FullAccess file (0 : Int) buffer span)
     (12 : UInt8)
     (λprogress.
       match progress {
@@ -78,17 +78,17 @@ proc written
             True ↦
               checked
                 Unit
-                (setLength AFull file (4 : Int))
+                (setLength FullAccess file (4 : Int))
                 (13 : UInt8)
                 (λ_.
                   checked
                     Unit
-                    (sync AFull file)
+                    (sync FullAccess file)
                     (14 : UInt8)
                     (λ_.
                       checked
                         FileMetadata
-                        (resourceMetadata AFull file)
+                        (resourceMetadata FullAccess file)
                         (15 : UInt8)
                         (λfound.
                           match eq_int (size_of found) (4 : Int) {
@@ -98,34 +98,34 @@ proc written
           }
       })
 
-proc filled (file : File) (buffer : BufferHandle) : HostIO AFull Body visits [FS] =
+proc filled (file : File) (buffer : BufferHandle) : HostIO FullAccess Body visits [FS] =
   checked
     BufferSpan
-    (thaw AFull buffer (0 : Int) (t "abcdef"))
+    (thaw FullAccess buffer (0 : Int) (t "abcdef"))
     (11 : UInt8)
     (λspan.
       checked
         WriteProgress
-        (writeNext AFull file buffer span)
+        (writeNext FullAccess file buffer span)
         (10 : UInt8)
         (λ_. written file buffer span))
 
 -- The transfer at the offset leaves the position at 0 for the one in order.
-proc read_back (file : File) (buffer : BufferHandle) : HostIO AFull Body visits [FS] =
+proc read_back (file : File) (buffer : BufferHandle) : HostIO FullAccess Body visits [FS] =
   four_octets
-    (readAt AFull file (0 : Int) buffer (MkBufferWindow (0 : Int) (8 : Int)))
+    (readAt FullAccess file (0 : Int) buffer (MkBufferWindow (0 : Int) (8 : Int)))
     buffer
     (λ_.
       four_octets
-        (readNext AFull file buffer (MkBufferWindow (0 : Int) (8 : Int)))
+        (readNext FullAccess file buffer (MkBufferWindow (0 : Int) (8 : Int)))
         buffer
         (λ_. passed))
 
 proc four_octets
-      (transfer : HostIO AFull (Result ResourceError ReadProgress))
+      (transfer : HostIO FullAccess (Result ResourceError ReadProgress))
       (buffer : BufferHandle)
-      (next : Unit → HostIO AFull Body)
-    : HostIO AFull Body
+      (next : Unit → HostIO FullAccess Body)
+    : HostIO FullAccess Body
     visits [FS] =
   checked
     ReadProgress
@@ -140,7 +140,7 @@ proc four_octets
             True ↦
               checked
                 Bytes
-                (spanBytes AFull buffer span)
+                (spanBytes FullAccess buffer span)
                 (19 : UInt8)
                 (λbytes.
                   match bytes_deceq_eq bytes (t "abcd") {
@@ -180,10 +180,10 @@ fn holds_the_file (entries : List DirEntry) : Bool =
       }
   }
 
-proc listed (directory : DirectoryHandle) : HostIO AFull Body visits [FS] =
+proc listed (directory : DirectoryHandle) : HostIO FullAccess Body visits [FS] =
   checked
     DirectoryProgress
-    (readDirectoryBatch AFull directory)
+    (readDirectoryBatch FullAccess directory)
     (21 : UInt8)
     (λprogress.
       match progress {
@@ -196,18 +196,18 @@ proc listed (directory : DirectoryHandle) : HostIO AFull Body visits [FS] =
       })
 
 proc opened
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (mode : ResourceOpenMode)
-      (step : File → BufferHandle → HostIO AFull Body)
-      (next : Unit → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (step : File → BufferHandle → HostIO FullAccess Body)
+      (next : Unit → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError Bracket)
     ExitCode
     (withResource
-      AFull
+      FullAccess
       UInt8
       Unit
       cap
@@ -215,10 +215,10 @@ proc opened
       mode
       (λfile.
         host_bind
-          AFull
+          FullAccess
           (Result ResourceError Bracket)
           Body
-          (withBuffer AFull UInt8 Unit (8 : Int) (λbuffer. step file buffer))
+          (withBuffer FullAccess UInt8 Unit (8 : Int) (λbuffer. step file buffer))
           (λended.
             match ended {
               Ok (ResourceBracketOk _) ↦ passed;
@@ -230,36 +230,36 @@ proc opened
     (λended.
       match ended {
         Ok (ResourceBracketOk _) ↦ next MkUnit;
-        Ok (ResourceBracketBodyError code) ↦ host_pure AFull ExitCode (ExitCode.Failure code);
-        Ok (ResourceBracketReleaseError _) ↦ host_pure AFull ExitCode (ExitCode.Failure 24);
+        Ok (ResourceBracketBodyError code) ↦ host_pure FullAccess ExitCode (ExitCode.Failure code);
+        Ok (ResourceBracketReleaseError _) ↦ host_pure FullAccess ExitCode (ExitCode.Failure 24);
         Ok (ResourceBracketBodyAndReleaseError _ _) ↦
-          host_pure AFull ExitCode (ExitCode.Failure 24);
-        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 25)
+          host_pure FullAccess ExitCode (ExitCode.Failure 24);
+        Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 25)
       })
 
-proc described (file : File) : HostIO AFull Body visits [FS] =
-  checked FileMetadata (resourceMetadata AFull file) (28 : UInt8) (λ_. passed)
+proc described (file : File) : HostIO FullAccess Body visits [FS] =
+  checked FileMetadata (resourceMetadata FullAccess file) (28 : UInt8) (λ_. passed)
 
 -- Standard input, held as the file that it stands for.
-proc input_held : HostIO AFull ExitCode visits [Console, FS] =
+proc input_held : HostIO FullAccess ExitCode visits [Console, FS] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Bracket)
     ExitCode
-    (withStandardStream AFull UInt8 Unit ConsoleStream.Stdin described)
+    (withStandardStream FullAccess UInt8 Unit ConsoleStream.Stdin described)
     (λended.
       match ended {
-        Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
-        Ok (ResourceBracketBodyError code) ↦ host_pure AFull ExitCode (ExitCode.Failure code);
-        Ok (ResourceBracketReleaseError _) ↦ host_pure AFull ExitCode (ExitCode.Failure 29);
+        Ok (ResourceBracketOk _) ↦ host_pure FullAccess ExitCode ExitCode.Success;
+        Ok (ResourceBracketBodyError code) ↦ host_pure FullAccess ExitCode (ExitCode.Failure code);
+        Ok (ResourceBracketReleaseError _) ↦ host_pure FullAccess ExitCode (ExitCode.Failure 29);
         Ok (ResourceBracketBodyAndReleaseError _ _) ↦
-          host_pure AFull ExitCode (ExitCode.Failure 29);
-        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 30)
+          host_pure FullAccess ExitCode (ExitCode.Failure 29);
+        Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 30)
       })
 
 proc main
-      (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [Console, FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -274,19 +274,19 @@ proc main
             (λfile. λbuffer. read_back file buffer)
             (λ_.
               host_bind
-                AFull
+                FullAccess
                 (Result FileError Bracket)
                 ExitCode
-                (withDirectory AFull UInt8 Unit cap (t ".") listed)
+                (withDirectory FullAccess UInt8 Unit cap (t ".") listed)
                 (λended.
                   match ended {
                     Ok (ResourceBracketOk _) ↦ input_held;
                     Ok (ResourceBracketBodyError code) ↦
-                      host_pure AFull ExitCode (ExitCode.Failure code);
+                      host_pure FullAccess ExitCode (ExitCode.Failure code);
                     Ok (ResourceBracketReleaseError _) ↦
-                      host_pure AFull ExitCode (ExitCode.Failure 26);
+                      host_pure FullAccess ExitCode (ExitCode.Failure 26);
                     Ok (ResourceBracketBodyAndReleaseError _ _) ↦
-                      host_pure AFull ExitCode (ExitCode.Failure 26);
-                    Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 27)
+                      host_pure FullAccess ExitCode (ExitCode.Failure 26);
+                    Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 27)
                   })))
   }

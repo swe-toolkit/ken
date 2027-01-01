@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 import Capability.Console.Text (write)
 
@@ -21,18 +21,18 @@ const Outcome : Type = Result ResourceError (ResourceBracketResult Int Nat)
 
 const Said : Type = Result IOError Unit
 
-proc say (text : String) : HostIO AFull Said visits [FS, Console] =
-  host_console AFull Said (write ConsoleStream.Stdout (bytes_encode text))
+proc say (text : String) : HostIO FullAccess Said visits [FS, Console] =
+  host_console FullAccess Said (write ConsoleStream.Stdout (bytes_encode text))
 
-proc good (n : Nat) : HostIO AFull Body visits [FS, Console] =
-  host_pure AFull Body (ResourceBodyOk Int Nat n)
+proc good (n : Nat) : HostIO FullAccess Body visits [FS, Console] =
+  host_pure FullAccess Body (ResourceBodyOk Int Nat n)
 
-proc bad (n : Int) : HostIO AFull Body visits [FS, Console] =
-  host_pure AFull Body (ResourceBodyErr Int Nat n)
+proc bad (n : Int) : HostIO FullAccess Body visits [FS, Console] =
+  host_pure FullAccess Body (ResourceBodyErr Int Nat n)
 
-proc after (text : String) (next : HostIO AFull Body) : HostIO AFull Body visits [FS, Console] =
+proc after (text : String) (next : HostIO FullAccess Body) : HostIO FullAccess Body visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     Said
     Body
     (say text)
@@ -43,8 +43,8 @@ proc after (text : String) (next : HostIO AFull Body) : HostIO AFull Body visits
       })
 
 proc settle
-      (outcome : Outcome) (next : Nat → HostIO AFull Body)
-    : HostIO AFull Body
+      (outcome : Outcome) (next : Nat → HostIO FullAccess Body)
+    : HostIO FullAccess Body
     visits [FS, Console] =
   match outcome {
     Err _ ↦ bad (5 : Int);
@@ -60,26 +60,26 @@ proc settle
 const two : Nat = Suc (Suc Zero)
 
 proc once
-      (state : Nat) (next : Nat → HostIO AFull Body)
-    : HostIO AFull Body
+      (state : Nat) (next : Nat → HostIO FullAccess Body)
+    : HostIO FullAccess Body
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     Outcome
     Body
-    (withBuffer AFull Int Nat (8 : Int) (λ_. after "b\n" (good (Suc state))))
+    (withBuffer FullAccess Int Nat (8 : Int) (λ_. after "b\n" (good (Suc state))))
     (λoutcome. settle outcome next)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     Body
     ExitCode
     (host_bind
-      AFull
+      FullAccess
       Said
       Body
       (say "q\n")
@@ -90,6 +90,6 @@ proc main
         }))
     (λanswer.
       match answer {
-        ResourceBodyOk n ↦ host_pure AFull ExitCode ExitCode.Success;
-        ResourceBodyErr e ↦ host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw e))
+        ResourceBodyOk n ↦ host_pure FullAccess ExitCode ExitCode.Success;
+        ResourceBodyErr e ↦ host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw e))
       })

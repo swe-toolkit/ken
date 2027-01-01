@@ -1,4 +1,4 @@
-program capabilities FS APartial
+program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_program)
 
@@ -22,9 +22,9 @@ fn zipS (v : Seq String) (w : Seq String) : Seq String =
     }
   }
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_program APartial (print_line (match SCons String "seven" (filler (Suc Zero)) {
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_program ReadOnly (print_line (match SCons String "seven" (filler (Suc Zero)) {
     SCons head _ |-> head;
     SNil |-> "none"
   }))

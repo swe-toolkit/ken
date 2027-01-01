@@ -43,14 +43,14 @@ replacement is what was asked for.
 
 ## The entry point
 
-The program declares `program capabilities FS AFull "/" FollowWithinScope`,
+The program declares `program capabilities FS FullAccess "/" FollowWithinScope`,
 since a rename is a write, and moves files wherever its user may. `RootExecution
 Allow` lets root run it. A rename acts on a link itself; the links on the way to
 a name are followed. The environment matters for one name only: if
 `POSIXLY_CORRECT` is there, even empty, the first operand ends the options.
 
 ```ken
-program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
+program capabilities FS FullAccess "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -86,8 +86,8 @@ import Data.Sums.Combinators (is_some)
 import Data.Text.ShellEscape (shell_escape_always_bytes)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -415,8 +415,8 @@ data Manner = MkManner Bool Bool Bytes
 data Target = IntoDirectory Bytes | OntoName Bytes
 
 proc mv_settled
-      (cap : Cap AFull) (working : Bytes) (settings : Settings)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (working : Bytes) (settings : Settings)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match settings {
     MkSettings replace verbose exact directory operands ↦
@@ -450,8 +450,12 @@ proc mv_settled
   }
 
 proc mv_onto_last
-      (cap : Cap AFull) (manner : Manner) (exact : Bool) (last : Bytes) (sources : List Bytes)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess)
+      (manner : Manner)
+      (exact : Bool)
+      (last : Bytes)
+      (sources : List Bytes)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match sources {
     Nil ↦
@@ -481,7 +485,7 @@ proc mv_onto_last
             Cons _ _ ↦ mv_into cap manner b"target " last sources;
             Nil ↦
               host_bind
-                AFull
+                FullAccess
                 (Result IOError Entry)
                 ExitCode
                 (examine_target cap last)
@@ -504,15 +508,15 @@ fn two_operand_target (last : Bytes) (found : Result IOError Entry) : Target =
   }
 
 proc mv_into
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (manner : Manner)
       (role : Bytes)
       (directory : Bytes)
       (sources : List Bytes)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Entry)
     ExitCode
     (examine_target cap directory)
@@ -555,18 +559,18 @@ data Progress = MkProgress Bool (List Bytes) LostOutput
 const nothing_done : Progress = MkProgress False (Nil Bytes) NoneLost
 
 proc mv_sources
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (manner : Manner)
       (target : Target)
       (sources : List Bytes)
       (progress : Progress)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match sources {
     Nil ↦ finish progress;
     Cons source rest ↦
       host_bind
-        AFull
+        FullAccess
         Progress
         ExitCode
         (mv_source cap manner target source progress)
@@ -574,15 +578,15 @@ proc mv_sources
   }
 
 proc mv_source
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (manner : Manner)
       (target : Target)
       (source : Bytes)
       (progress : Progress)
-    : HostIO AFull Progress
+    : HostIO FullAccess Progress
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Entry)
     Progress
     (examine_named cap source)
@@ -598,16 +602,16 @@ proc mv_source
       })
 
 proc mv_entry
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (manner : Manner)
       (source : Bytes)
       (entry : Entry)
       (destination : Bytes)
       (progress : Progress)
-    : HostIO AFull Progress
+    : HostIO FullAccess Progress
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Entry)
     Progress
     (examine cap destination)
@@ -628,10 +632,10 @@ proc mv_entry
           };
         Ok existing ↦
           match keeps manner {
-            True ↦ host_pure AFull Progress progress;
+            True ↦ host_pure FullAccess Progress progress;
             False ↦
               host_bind
-                AFull
+                FullAccess
                 Bool
                 Progress
                 (leads_to cap manner source entry destination existing)
@@ -671,33 +675,33 @@ the link would lead to itself. It may replace another name of that file. So
 
 ```ken
 proc leads_to
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (manner : Manner)
       (source : Bytes)
       (entry : Entry)
       (destination : Bytes)
       (existing : Entry)
-    : HostIO AFull Bool
+    : HostIO FullAccess Bool
     visits [FS] =
   match bool_and (is_link entry) (bool_not (is_link existing)) {
-    False ↦ host_pure AFull Bool False;
+    False ↦ host_pure FullAccess Bool False;
     True ↦
       match manner {
         MkManner _ _ working ↦
           host_bind
-            AFull
+            FullAccess
             (Option Bytes)
             Bool
             (place_of cap working source)
             (λled.
               host_bind
-                AFull
+                FullAccess
                 (Option Bytes)
                 Bool
                 (place_of cap working destination)
                 (λthere.
                   host_pure
-                    AFull
+                    FullAccess
                     Bool
                     (match led {
                       None ↦ False;
@@ -711,17 +715,17 @@ proc leads_to
   }
 
 proc place_of
-      (cap : Cap AFull) (working : Bytes) (path : Bytes)
-    : HostIO AFull (Option Bytes)
+      (cap : Cap FullAccess) (working : Bytes) (path : Bytes)
+    : HostIO FullAccess (Option Bytes)
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     Answer
     (Option Bytes)
-    (resolve AFull (job_in AFull cap LastMayMiss working) Follow path)
+    (resolve FullAccess (job_in FullAccess cap LastMayMiss working) Follow path)
     (λanswer.
       host_pure
-        AFull
+        FullAccess
         (Option Bytes)
         (match answer {
           Resolved place _ ↦ Some Bytes (whole_text (reverse Name place));
@@ -769,26 +773,26 @@ fn entry_kind (entry : Entry) : EntryKind =
   }
 
 proc examine_named
-      (cap : Cap AFull) (path : Bytes)
-    : HostIO AFull (Result IOError Entry)
+      (cap : Cap FullAccess) (path : Bytes)
+    : HostIO FullAccess (Result IOError Entry)
     visits [FS] =
   match path {
-    b"" ↦ host_pure AFull (Result IOError Entry) (Err IOError Entry IOError.NotFound);
+    b"" ↦ host_pure FullAccess (Result IOError Entry) (Err IOError Entry IOError.NotFound);
     _ ↦ examine cap path
   }
 
 proc examine_target
-      (cap : Cap AFull) (path : Bytes)
-    : HostIO AFull (Result IOError Entry)
+      (cap : Cap FullAccess) (path : Bytes)
+    : HostIO FullAccess (Result IOError Entry)
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError FileMetadata)
     (Result IOError Entry)
-    (target_metadata AFull cap path)
+    (target_metadata FullAccess cap path)
     (λobserved.
       host_pure
-        AFull
+        FullAccess
         (Result IOError Entry)
         (match observed {
           Ok metadata ↦ Ok IOError Entry (entry_of metadata);
@@ -796,17 +800,17 @@ proc examine_target
         }))
 
 proc examine
-      (cap : Cap AFull) (path : Bytes)
-    : HostIO AFull (Result IOError Entry)
+      (cap : Cap FullAccess) (path : Bytes)
+    : HostIO FullAccess (Result IOError Entry)
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError FileMetadata)
     (Result IOError Entry)
-    (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap path))
+    (host_fs FullAccess (Result FileError FileMetadata) (file_metadata FullAccess cap path))
     (λobserved.
       host_pure
-        AFull
+        FullAccess
         (Result IOError Entry)
         (match observed {
           Ok metadata ↦ Ok IOError Entry (entry_of metadata);
@@ -969,23 +973,26 @@ not at all, so a failure leaves both names as they were.
 ```ken
 -- Reports the problem, or renames and notes what happened.
 proc attempt
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (manner : Manner)
       (source : Bytes)
       (entry : Entry)
       (destination : Bytes)
       (problem : Option Bytes)
       (progress : Progress)
-    : HostIO AFull Progress
+    : HostIO FullAccess Progress
     visits [FS, Console] =
   match problem {
     Some message ↦ fail message progress;
     None ↦
       host_bind
-        AFull
+        FullAccess
         (Result FileError Unit)
         Progress
-        (host_fs AFull (Result FileError Unit) (rename_file AFull cap source destination))
+        (host_fs
+          FullAccess
+          (Result FileError Unit)
+          (rename_file FullAccess cap source destination))
         (λrenamed.
           match renamed {
             Err failure ↦
@@ -1195,15 +1202,15 @@ only if no message came after the last lost line.
 ```ken
 proc announce
       (manner : Manner) (source : Bytes) (destination : Bytes) (progress : Progress)
-    : HostIO AFull Progress
+    : HostIO FullAccess Progress
     visits [Console] =
   match manner {
     MkManner _ verbose _ ↦
       match verbose {
-        False ↦ host_pure AFull Progress progress;
+        False ↦ host_pure FullAccess Progress progress;
         True ↦
           host_bind
-            AFull
+            FullAccess
             (Result IOError Unit)
             Progress
             (put
@@ -1215,7 +1222,7 @@ proc announce
                     b" -> "
                     (shell_escape_always_bytes destination))
                   b"\n")))
-            (λwritten. host_pure AFull Progress (with_write written progress))
+            (λwritten. host_pure FullAccess Progress (with_write written progress))
       }
   }
 
@@ -1224,27 +1231,30 @@ fn with_write (written : Result IOError Unit) (progress : Progress) : Progress =
     MkProgress failed names output ↦ MkProgress failed names (after_write written output)
   }
 
-proc fail (message : Bytes) (progress : Progress) : HostIO AFull Progress visits [Console] =
+proc fail
+      (message : Bytes) (progress : Progress)
+    : HostIO FullAccess Progress
+    visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     Progress
     (report message)
     (λ_.
       host_pure
-        AFull
+        FullAccess
         Progress
         (match progress {
           MkProgress _ names output ↦ MkProgress True names (after_message output)
         }))
 
-proc put (text : Bytes) : HostIO AFull (Result IOError Unit) visits [Console] =
-  host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text)
+proc put (text : Bytes) : HostIO FullAccess (Result IOError Unit) visits [Console] =
+  host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text)
 
 -- Writes `mv: ` and the message to stderr.
-proc report (message : Bytes) : HostIO AFull (Result IOError Unit) visits [Console] =
+proc report (message : Bytes) : HostIO FullAccess (Result IOError Unit) visits [Console] =
   host_console
-    AFull
+    FullAccess
     (Result IOError Unit)
     (write ConsoleStream.Stderr (around b"mv: " message b"\n"))
 
@@ -1282,25 +1292,25 @@ fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
 These are GNU's codes.
 
 ```ken
-proc finish (progress : Progress) : HostIO AFull ExitCode visits [Console] =
+proc finish (progress : Progress) : HostIO FullAccess ExitCode visits [Console] =
   match progress {
     MkProgress failed _ output ↦
       match write_error_text output {
         Some problem ↦ complain problem;
         None ↦
           match failed {
-            True ↦ host_pure AFull ExitCode (ExitCode.Failure 1);
-            False ↦ host_pure AFull ExitCode ExitCode.Success
+            True ↦ host_pure FullAccess ExitCode (ExitCode.Failure 1);
+            False ↦ host_pure FullAccess ExitCode ExitCode.Success
           }
       }
   }
 
-proc finish_early (ending : Ending) : HostIO AFull ExitCode visits [Console] =
+proc finish_early (ending : Ending) : HostIO FullAccess ExitCode visits [Console] =
   match ending {
     Refusal problem ↦ complain problem;
     OwnText text ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError Unit)
         ExitCode
         (put text)
@@ -1308,13 +1318,13 @@ proc finish_early (ending : Ending) : HostIO AFull ExitCode visits [Console] =
   }
 
 -- Reports the message and exits with 1, whether or not it could be written.
-proc complain (message : Bytes) : HostIO AFull ExitCode visits [Console] =
+proc complain (message : Bytes) : HostIO FullAccess ExitCode visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
     (report message)
-    (λ_. host_pure AFull ExitCode (ExitCode.Failure 1))
+    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure 1))
 ```
 
 ## Checks that another process can overtake

@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 -- Folds the octets of a decimal argument into a length, then gives a new
 -- out.bin that length.
@@ -24,18 +24,18 @@ const Body : Type = ResourceBodyResult Unit Bytes
 
 fn t (text : String) : Bytes = bytes_encode text
 
-fn body_done (text : Bytes) : HostIO AFull Body =
-  host_pure AFull Body (ResourceBodyOk Unit Bytes text)
+fn body_done (text : Bytes) : HostIO FullAccess Body =
+  host_pure FullAccess Body (ResourceBodyOk Unit Bytes text)
 
 proc file_body
       (offset : Int) (file : Resource ResourceKind.FsHandle)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Unit)
     Body
-    (setLength AFull file offset)
+    (setLength FullAccess file offset)
     (λoutcome.
       match outcome {
         Err _ ↦ body_done (t "length error");
@@ -50,22 +50,22 @@ fn line (outcome : Result FileError (ResourceBracketResult Unit Bytes)) : Bytes 
   }
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput arguments _ _ ↦
           match arguments {
-            Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
+            Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 2);
             Cons text _ ↦
               host_bind
-                AFull
+                FullAccess
                 (Result FileError (ResourceBracketResult Unit Bytes))
                 ExitCode
                 (withResource
-                  AFull
+                  FullAccess
                   Unit
                   Bytes
                   cap
@@ -74,14 +74,14 @@ proc main
                   (file_body (parse_offset text)))
                 (λoutcome.
                   host_bind
-                    AFull
+                    FullAccess
                     (Result IOError Unit)
                     ExitCode
                     (host_console
-                      AFull
+                      FullAccess
                       (Result IOError Unit)
                       (write ConsoleStream.Stdout (line outcome)))
-                    (λ_. host_pure AFull ExitCode ExitCode.Success))
+                    (λ_. host_pure FullAccess ExitCode ExitCode.Success))
           }
       }
   }

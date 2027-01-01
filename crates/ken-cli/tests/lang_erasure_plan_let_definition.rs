@@ -24,14 +24,14 @@ const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"
 
 /// `work length` is the exit status.
 const MAIN: &str = r#"
-proc main (input : ProcessInput) (caps : ProgramCaps APartial) : HostIO APartial ExitCode visits [FS] =
+proc main (input : ProcessInput) (caps : ProgramCaps ReadOnly) : HostIO ReadOnly ExitCode visits [FS] =
   match input { MkProcessInput arguments _ _ ↦ match arguments {
-    Nil ↦ host_pure APartial ExitCode (ExitCode.Failure 9);
+    Nil ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 9);
     Cons first _ ↦
-      host_pure APartial ExitCode (ExitCode.Failure (int_to_uint8_raw (work (bytes_length first)))) } }
+      host_pure ReadOnly ExitCode (ExitCode.Failure (int_to_uint8_raw (work (bytes_length first)))) } }
 "#;
 
-const HEAD: &str = r#"program capabilities FS APartial
+const HEAD: &str = r#"program capabilities FS ReadOnly
 
 import Capability.Process.Exit (host_pure)
 "#;

@@ -30,14 +30,14 @@ three values.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial`, as the other
+The program declares `program capabilities FS ReadOnly`, as the other
 coreutils examples do, and never uses the filesystem. `RootExecution
 Allow` lets root run it. It uses the interpreter and makes no native
 parity claim. `main` reads the options and the operands, and anything it
 cannot accept ends with the usage line and exit 2.
 
 ```ken
-program capabilities FS APartial, RootExecution Allow
+program capabilities FS ReadOnly, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -59,8 +59,8 @@ import Data.Numeric.Nat.Arithmetic (add, mul)
 import Data.Numeric.Nat.Order (max, sub)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   match caps {
     ProgramCaps.MkProgramCaps _ ↦
@@ -78,16 +78,16 @@ proc main
   }
 
 -- Writes the usage line to stderr and exits with 2.
-proc usage : HostIO APartial ExitCode visits [Console] =
+proc usage : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stderr b"usage: seq [-s SEP] [-w] [FIRST [INCREMENT]] LAST\n"))
-    (λ_. host_pure APartial ExitCode (ExitCode.Failure 2))
+    (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 2))
 ```
 
 ## Options
@@ -328,7 +328,7 @@ data Cursor = Going Int Bool | Ended Bool | Broken IOError
 -- Every printed value lies between FIRST and LAST. With L the width of the
 -- wider operand text, there are at most 2 * 10^L + 1 values, so a block of
 -- depth L, which prints up to 100 * 10^L values, reaches past LAST.
-proc seq_run (options : Options) (found : Bounds) : HostIO APartial ExitCode visits [Console] =
+proc seq_run (options : Options) (found : Bounds) : HostIO ReadOnly ExitCode visits [Console] =
   match found {
     MkBounds first step last ↦
       match eq_int (number_value step) (0 : Int) {
@@ -336,7 +336,7 @@ proc seq_run (options : Options) (found : Bounds) : HostIO APartial ExitCode vis
           match step {
             MkNumber _ text _ ↦
               stop
-                APartial
+                ReadOnly
                 b"seq"
                 (bytes_concat b"invalid Zero increment value: '" (bytes_concat text b"'"))
           };
@@ -344,7 +344,7 @@ proc seq_run (options : Options) (found : Bounds) : HostIO APartial ExitCode vis
           match options {
             MkOptions sep wide ↦
               host_bind
-                APartial
+                ReadOnly
                 Cursor
                 ExitCode
                 (block
@@ -374,11 +374,11 @@ fn plan (sep : Bytes) (wide : Bool) (first : Number) (step : Number) (last : Num
 -- does nothing once the cursor has left Going.
 proc block
       (p : Plan) (depth : Nat) (cursor : Cursor)
-    : HostIO APartial Cursor
+    : HostIO ReadOnly Cursor
     visits [Console] =
   match cursor {
-    Ended _ ↦ host_pure APartial Cursor cursor;
-    Broken _ ↦ host_pure APartial Cursor cursor;
+    Ended _ ↦ host_pure ReadOnly Cursor cursor;
+    Broken _ ↦ host_pure ReadOnly Cursor cursor;
     Going _ _ ↦
       match depth {
         Zero ↦ flush (steps p hundred (MkBatch (t "") cursor));
@@ -387,12 +387,12 @@ proc block
   }
 
 proc repeat
-      (times : Nat) (body : Cursor → HostIO APartial Cursor) (cursor : Cursor)
-    : HostIO APartial Cursor
+      (times : Nat) (body : Cursor → HostIO ReadOnly Cursor) (cursor : Cursor)
+    : HostIO ReadOnly Cursor
     visits [Console] =
   match times {
-    Zero ↦ host_pure APartial Cursor cursor;
-    Suc more ↦ host_bind APartial Cursor Cursor (body cursor) (λnext. repeat more body next)
+    Zero ↦ host_pure ReadOnly Cursor cursor;
+    Suc more ↦ host_bind ReadOnly Cursor Cursor (body cursor) (λnext. repeat more body next)
   }
 
 const ten : Nat = Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero)))))))))
@@ -404,17 +404,17 @@ data Batch = MkBatch Bytes Cursor
 
 -- Writes a batch's output and gives its cursor, or Broken if the write
 -- fails.
-proc flush (batch : Batch) : HostIO APartial Cursor visits [Console] =
+proc flush (batch : Batch) : HostIO ReadOnly Cursor visits [Console] =
   match batch {
     MkBatch output cursor ↦
       host_bind
-        APartial
+        ReadOnly
         (Result IOError Unit)
         Cursor
         (put output)
         (λwritten.
           host_pure
-            APartial
+            ReadOnly
             Cursor
             (match written {
               Ok _ ↦ cursor;
@@ -523,28 +523,28 @@ sequence as complete.
 
 ```ken
 -- One LF ends the output when a value was printed.
-proc seq_end (end : Cursor) : HostIO APartial ExitCode visits [Console] =
+proc seq_end (end : Cursor) : HostIO ReadOnly ExitCode visits [Console] =
   match end {
-    Broken cause ↦ finish APartial b"seq" (report_write (Err IOError Unit cause) no_report);
-    Going _ _ ↦ stop APartial b"seq" b"sequence exceeds the block bound";
+    Broken cause ↦ finish ReadOnly b"seq" (report_write (Err IOError Unit cause) no_report);
+    Going _ _ ↦ stop ReadOnly b"seq" b"sequence exceeds the block bound";
     Ended printed ↦
       match printed {
-        False ↦ host_pure APartial ExitCode ExitCode.Success;
+        False ↦ host_pure ReadOnly ExitCode ExitCode.Success;
         True ↦
           host_bind
-            APartial
+            ReadOnly
             Report
             ExitCode
-            (put_text APartial b"\n" no_report)
-            (finish APartial b"seq")
+            (put_text ReadOnly b"\n" no_report)
+            (finish ReadOnly b"seq")
       }
   }
 
 -- Writes to stdout. Empty output is not written, so it cannot fail.
-proc put (output : Bytes) : HostIO APartial (Result IOError Unit) visits [Console] =
+proc put (output : Bytes) : HostIO ReadOnly (Result IOError Unit) visits [Console] =
   match output {
-    b"" ↦ host_pure APartial (Result IOError Unit) (Ok IOError Unit MkUnit);
-    _ ↦ host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout output)
+    b"" ↦ host_pure ReadOnly (Result IOError Unit) (Ok IOError Unit MkUnit);
+    _ ↦ host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout output)
   }
 
 fn is_byte (b : UInt8) (code : Int) : Bool = eq_int (uint8_to_int b) code

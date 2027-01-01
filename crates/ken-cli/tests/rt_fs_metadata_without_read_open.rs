@@ -20,7 +20,7 @@ const NATIVE: Duration = Duration::from_secs(20);
 const RESOURCE_PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
 /// The imports every program shares; each adds its own operation's.
-const IMPORTS: &str = r#"program capabilities FS AFull
+const IMPORTS: &str = r#"program capabilities FS FullAccess
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 "#;
@@ -48,11 +48,11 @@ fn cause_text (error : IOError) : String =
 fn error_text (error : FileError) : String =
   match error { MkFileError _ _ cause |-> cause_text cause }
 
-proc say (text : String) : HostIO AFull ExitCode visits [Console] =
-  host_bind AFull (Result IOError Unit) ExitCode
-    (host_console AFull (Result IOError Unit)
+proc say (text : String) : HostIO FullAccess ExitCode visits [Console] =
+  host_bind FullAccess (Result IOError Unit) ExitCode
+    (host_console FullAccess (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode text)))
-    (\_. host_pure AFull ExitCode ExitCode.Success)
+    (\_. host_pure FullAccess ExitCode ExitCode.Success)
 "#;
 
 const DESCRIPTIONS: &str = r#"
@@ -80,8 +80,8 @@ fn metadata_text (metadata : FileMetadata) : String =
 
 /// Runs the program's own `perform` on its first argument.
 const MAIN: &str = r#"
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
       match input {
@@ -95,10 +95,10 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
 "#;
 
 const FILE_METADATA: &str = r#"
-proc perform (cap : Cap AFull) (path : Bytes)
-  : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull (Result FileError FileMetadata) ExitCode
-    (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap path))
+proc perform (cap : Cap FullAccess) (path : Bytes)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result FileError FileMetadata) ExitCode
+    (host_fs FullAccess (Result FileError FileMetadata) (file_metadata FullAccess cap path))
     (\answer. match answer {
       Err error |-> say (error_text error);
       Ok metadata |-> say (metadata_text metadata)
@@ -107,20 +107,20 @@ proc perform (cap : Cap AFull) (path : Bytes)
 
 const RESOURCE_METADATA: &str = r#"
 proc held (resource : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult ResourceError FileMetadata) visits [FS] =
-  host_bind AFull (Result ResourceError FileMetadata)
+  : HostIO FullAccess (ResourceBodyResult ResourceError FileMetadata) visits [FS] =
+  host_bind FullAccess (Result ResourceError FileMetadata)
     (ResourceBodyResult ResourceError FileMetadata)
-    (resourceMetadata AFull resource)
+    (resourceMetadata FullAccess resource)
     (\answer. match answer {
-      Err error |-> host_pure AFull (ResourceBodyResult ResourceError FileMetadata)
+      Err error |-> host_pure FullAccess (ResourceBodyResult ResourceError FileMetadata)
         (ResourceBodyErr ResourceError FileMetadata error);
-      Ok metadata |-> host_pure AFull (ResourceBodyResult ResourceError FileMetadata)
+      Ok metadata |-> host_pure FullAccess (ResourceBodyResult ResourceError FileMetadata)
         (ResourceBodyOk ResourceError FileMetadata metadata)
     })
 
 proc finish
   (outcome : Result FileError (ResourceBracketResult ResourceError FileMetadata))
-  : HostIO AFull ExitCode visits [Console] =
+  : HostIO FullAccess ExitCode visits [Console] =
   match outcome {
     Err error |-> say (error_text error);
     Ok bracket |-> match bracket {
@@ -131,20 +131,20 @@ proc finish
     }
   }
 
-proc perform (cap : Cap AFull) (path : Bytes)
-  : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull (Result FileError (ResourceBracketResult ResourceError FileMetadata))
+proc perform (cap : Cap FullAccess) (path : Bytes)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result FileError (ResourceBracketResult ResourceError FileMetadata))
     ExitCode
-    (withResource AFull ResourceError FileMetadata cap path
+    (withResource FullAccess ResourceError FileMetadata cap path
       ResourceOpenMode.ResourceMetadata held)
     (\outcome. finish outcome)
 "#;
 
 const READ_BYTES: &str = r#"
-proc perform (cap : Cap AFull) (path : Bytes)
-  : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull (Result FileError Bytes) ExitCode
-    (host_fs AFull (Result FileError Bytes) (read_bytes AFull cap path))
+proc perform (cap : Cap FullAccess) (path : Bytes)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result FileError Bytes) ExitCode
+    (host_fs FullAccess (Result FileError Bytes) (read_bytes FullAccess cap path))
     (\answer. match answer {
       Err error |-> say (error_text error);
       Ok _ |-> say "done"
@@ -152,10 +152,10 @@ proc perform (cap : Cap AFull) (path : Bytes)
 "#;
 
 const CHANGE_MODE: &str = r#"
-proc perform (cap : Cap AFull) (path : Bytes)
-  : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull (Result FileError Unit) ExitCode
-    (host_fs AFull (Result FileError Unit) (change_mode AFull cap path (420 : Int)))
+proc perform (cap : Cap FullAccess) (path : Bytes)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result FileError Unit) ExitCode
+    (host_fs FullAccess (Result FileError Unit) (change_mode FullAccess cap path (420 : Int)))
     (\answer. match answer {
       Err error |-> say (error_text error);
       Ok _ |-> say "done"

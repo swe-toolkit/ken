@@ -43,7 +43,7 @@ The tool touches no file, so it declares no right to any. Nothing it does is
 dangerous as root, and `RootExecution Allow` lets root run it.
 
 ```ken
-program capabilities FS ANone, RootExecution Allow
+program capabilities FS NoAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_bind)
 
@@ -72,13 +72,13 @@ import Data.Binary.BytesJoin (bytes_join)
 import Data.Collections.Derived (list_append)
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps ANone)
-    : HostIO ANone ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps NoAccess)
+    : HostIO NoAccess ExitCode
     visits [System, Console] =
   match input {
     MkProcessInput argv env _ ↦
       match read_operands b"groups" help_text version_text (first_operand_ends env) argv {
-        Err ending ↦ finish_early ANone b"groups" ending;
+        Err ending ↦ finish_early NoAccess b"groups" ending;
         Ok operands ↦
           match operands {
             Nil ↦ of_process;
@@ -103,22 +103,22 @@ others. No group is lost on the way: `Capability.System.Groups` proves it for th
 order, and `separated` keeps every number that it gets.
 
 ```ken
-proc of_process : HostIO ANone ExitCode visits [System, Console] =
+proc of_process : HostIO NoAccess ExitCode visits [System, Console] =
   host_bind
-    ANone
+    NoAccess
     (Result Bytes ProcessIdentity)
     ExitCode
-    (this_process ANone)
+    (this_process NoAccess)
     (λanswer.
       match answer {
-        Err problem ↦ stop ANone b"groups" problem;
+        Err problem ↦ stop NoAccess b"groups" problem;
         Ok identity ↦
           host_bind
-            ANone
+            NoAccess
             Report
             ExitCode
-            (put_line ANone b"groups" (names_of (groups_of_process identity)) no_report)
-            (finish ANone b"groups")
+            (put_line NoAccess b"groups" (names_of (groups_of_process identity)) no_report)
+            (finish NoAccess b"groups")
       })
 
 fn groups_of_process (identity : ProcessIdentity) : List Int =
@@ -139,37 +139,44 @@ line with some of the groups would look like a whole one.
 ```ken
 proc of_users
       (names : List Bytes) (report : Report)
-    : HostIO ANone ExitCode
+    : HostIO NoAccess ExitCode
     visits [System, Console] =
   match names {
-    Nil ↦ finish ANone b"groups" report;
+    Nil ↦ finish NoAccess b"groups" report;
     Cons name rest ↦
-      host_bind ANone Report ExitCode (of_user name report) (λlater. of_users rest later)
+      host_bind NoAccess Report ExitCode (of_user name report) (λlater. of_users rest later)
   }
 
-proc of_user (name : Bytes) (report : Report) : HostIO ANone Report visits [System, Console] =
+proc of_user
+      (name : Bytes) (report : Report)
+    : HostIO NoAccess Report
+    visits [System, Console] =
   host_bind
-    ANone
+    NoAccess
     (Result Bytes (Option UserAccount))
     Report
-    (user_named ANone name)
+    (user_named NoAccess name)
     (λanswer.
       match answer {
-        Err problem ↦ complain ANone b"groups" problem report;
+        Err problem ↦ complain NoAccess b"groups" problem report;
         Ok found ↦
           match found {
-            None ↦ complain ANone b"groups" (no_such_user name) report;
+            None ↦ complain NoAccess b"groups" (no_such_user name) report;
             Some user ↦
               host_bind
-                ANone
+                NoAccess
                 (Result Bytes (List Int))
                 Report
-                (groups_of_user ANone name user)
+                (groups_of_user NoAccess name user)
                 (λgroups.
                   match groups {
-                    Err problem ↦ complain ANone b"groups" problem report;
+                    Err problem ↦ complain NoAccess b"groups" problem report;
                     Ok numbers ↦
-                      put_line ANone b"groups" (line_for name (user_group user) numbers) report
+                      put_line
+                        NoAccess
+                        b"groups"
+                        (line_for name (user_group user) numbers)
+                        report
                   })
           }
       })

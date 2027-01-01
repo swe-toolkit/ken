@@ -98,13 +98,13 @@ fn all_new_home_identities_select_only_their_own_provider() {
 fn strict_hostio_composition_uses_checked_exit_import_without_new_trust() {
     let imports = "import Capability.Console.Text (print_line)\n\
                    import Capability.Process.Exit (host_bind, host_pure, host_console)\n";
-    let body = "proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)\n\
-                : HostIO APartial ExitCode visits [Console] =\n\
-                  host_bind APartial Unit ExitCode\n\
-                    (host_console APartial Unit (print_line \"one\"))\n\
-                    (\\u. host_bind APartial Unit ExitCode\n\
-                      (host_console APartial Unit (print_line \"two\"))\n\
-                      (\\v. host_pure APartial ExitCode ExitCode.Success))\n";
+    let body = "proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)\n\
+                : HostIO ReadOnly ExitCode visits [Console] =\n\
+                  host_bind ReadOnly Unit ExitCode\n\
+                    (host_console ReadOnly Unit (print_line \"one\"))\n\
+                    (\\u. host_bind ReadOnly Unit ExitCode\n\
+                      (host_console ReadOnly Unit (print_line \"two\"))\n\
+                      (\\v. host_pure ReadOnly ExitCode ExitCode.Success))\n";
     let mut env = ElabEnv::new().unwrap();
     let baseline = env.env.trusted_base();
     let host_bind = env.globals["host_bind"];
@@ -117,7 +117,7 @@ fn strict_hostio_composition_uses_checked_exit_import_without_new_trust() {
         env.env.lookup(host_pure),
         Some(Decl::Transparent { .. })
     ));
-    let source = format!("program capabilities FS APartial\n{imports}{body}");
+    let source = format!("program capabilities FS ReadOnly\n{imports}{body}");
     env.elaborate_isolated_file_strict_v1(&[catalog()], &source)
         .expect("strict imported HostIO sequencing");
     let (_, main) = env.env.transparent_body(env.globals["main"]).unwrap();
@@ -129,7 +129,7 @@ fn strict_hostio_composition_uses_checked_exit_import_without_new_trust() {
         "HostIO trio adds no trust"
     );
     let absent = format!(
-        "program capabilities FS APartial\n\
+        "program capabilities FS ReadOnly\n\
         import Capability.Console.Text (print_line)\n{body}"
     );
     match strict(&absent) {
@@ -208,7 +208,7 @@ fn scoped_family_and_state_bindings_are_checked_and_non_generic() {
         ("ReadProgress", "ReadEof"),
         ("WriteProgress", "Wrote"),
         ("ResourceOpenMode", "ResourceRead"),
-        ("MappingProt", "ReadOnly"),
+        ("MappingProt", "ReadWrite"),
         ("ChildExit", "Exited"),
     ] {
         let parent = env.globals[family];
@@ -218,4 +218,8 @@ fn scoped_family_and_state_bindings_are_checked_and_non_generic() {
         strict(&format!("const {leaf} : Nat = Zero\n"))
             .unwrap_or_else(|err| panic!("unrelated local {leaf} refused: {err:?}"));
     }
+    // The bare name is the authority level, another constructor of another family.
+    let level = env.globals["ReadOnly"];
+    assert_eq!(env.env.constructor(level).unwrap().0.id, env.globals["Auth"]);
+    assert_ne!(level, env.globals["MappingProt.ReadOnly"]);
 }

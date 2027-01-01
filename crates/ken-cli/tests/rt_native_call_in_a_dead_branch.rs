@@ -23,7 +23,7 @@ const KEN: &str = env!("CARGO_BIN_EXE_ken");
 /// The starter profile.
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
-const SHARED: &str = r#"program capabilities FS AFull
+const SHARED: &str = r#"program capabilities FS FullAccess
 
 import Capability.Console.Text (write)
 
@@ -38,32 +38,32 @@ const Body : Type = ResourceBodyResult Unit Unit
 
 const Bracket : Type = Result ResourceError (ResourceBracketResult Unit Unit)
 
-proc say : HostIO AFull Written visits [Console] =
-  host_console AFull Written (write ConsoleStream.Stdout b"x\n")
+proc say : HostIO FullAccess Written visits [Console] =
+  host_console FullAccess Written (write ConsoleStream.Stdout b"x\n")
 
-fn code (value : Int) : HostIO AFull ExitCode =
-  host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw value))
+fn code (value : Int) : HostIO FullAccess ExitCode =
+  host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw value))
 
 const three : Nat = Suc (Suc (Suc Zero))
 "#;
 
 /// Its bind starts with a match that is decided only when the program runs.
 const LOOP: &str = r#"
-proc loop (fuel : Nat) (seen : Int) : HostIO AFull Int visits [FS, Console] =
+proc loop (fuel : Nat) (seen : Int) : HostIO FullAccess Int visits [FS, Console] =
   match fuel {
-    Zero ↦ host_pure AFull Int seen;
+    Zero ↦ host_pure FullAccess Int seen;
     Suc rest ↦
       host_bind
-        AFull
+        FullAccess
         Written
         Int
         (match leq_int seen (50 : Int) {
           True ↦ say;
-          False ↦ host_pure AFull Written (Err IOError Unit IOError.InvalidInput)
+          False ↦ host_pure FullAccess Written (Err IOError Unit IOError.InvalidInput)
         })
         (λanswer.
           match answer {
-            Err _ ↦ host_pure AFull Int (70 : Int);
+            Err _ ↦ host_pure FullAccess Int (70 : Int);
             Ok _ ↦ loop rest (add_int seen (1 : Int))
           })
   }
@@ -71,38 +71,38 @@ proc loop (fuel : Nat) (seen : Int) : HostIO AFull Int visits [FS, Console] =
 
 /// Its bind starts with a plain effect.
 const PLAIN_LOOP: &str = r#"
-proc loop (fuel : Nat) (seen : Int) : HostIO AFull Int visits [FS, Console] =
+proc loop (fuel : Nat) (seen : Int) : HostIO FullAccess Int visits [FS, Console] =
   match fuel {
-    Zero ↦ host_pure AFull Int seen;
-    Suc rest ↦ host_bind AFull Written Int say (λ_. loop rest (add_int seen (1 : Int)))
+    Zero ↦ host_pure FullAccess Int seen;
+    Suc rest ↦ host_bind FullAccess Written Int say (λ_. loop rest (add_int seen (1 : Int)))
   }
 "#;
 
 const BRACKET_LOOP: &str = r#"
-proc loop (fuel : Nat) (seen : Int) : HostIO AFull Int visits [FS, Console] =
+proc loop (fuel : Nat) (seen : Int) : HostIO FullAccess Int visits [FS, Console] =
   match fuel {
-    Zero ↦ host_pure AFull Int seen;
+    Zero ↦ host_pure FullAccess Int seen;
     Suc rest ↦
       host_bind
-        AFull
+        FullAccess
         Bracket
         Int
-        (withBuffer AFull Unit Unit (8 : Int)
+        (withBuffer FullAccess Unit Unit (8 : Int)
           (λ_.
-            host_bind AFull Written Body say
-              (λ_. host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit))))
+            host_bind FullAccess Written Body say
+              (λ_. host_pure FullAccess Body (ResourceBodyOk Unit Unit MkUnit))))
         (λ_. loop rest (add_int seen (1 : Int)))
   }
 "#;
 
 /// Calls `loop` only in a branch that is never taken.
 const OUTER_WITH_A_DEAD_CALL: &str = r#"
-proc outer (fuel : Nat) (seen : Int) : HostIO AFull Int visits [FS, Console] =
+proc outer (fuel : Nat) (seen : Int) : HostIO FullAccess Int visits [FS, Console] =
   match fuel {
-    Zero ↦ host_pure AFull Int seen;
+    Zero ↦ host_pure FullAccess Int seen;
     Suc rest ↦
       host_bind
-        AFull
+        FullAccess
         Written
         Int
         say
@@ -115,11 +115,11 @@ proc outer (fuel : Nat) (seen : Int) : HostIO AFull Int visits [FS, Console] =
 "#;
 
 const OUTER: &str = r#"
-proc outer (fuel : Nat) (seen : Int) : HostIO AFull Int visits [FS, Console] =
+proc outer (fuel : Nat) (seen : Int) : HostIO FullAccess Int visits [FS, Console] =
   match fuel {
-    Zero ↦ host_pure AFull Int seen;
+    Zero ↦ host_pure FullAccess Int seen;
     Suc rest ↦
-      host_bind AFull Int Int (loop rest seen) (λnext. outer rest (add_int next (1 : Int)))
+      host_bind FullAccess Int Int (loop rest seen) (λnext. outer rest (add_int next (1 : Int)))
   }
 "#;
 
@@ -127,10 +127,10 @@ proc outer (fuel : Nat) (seen : Int) : HostIO AFull Int visits [FS, Console] =
 fn program(procedures: &[&str], low: u8, called: &str) -> String {
     format!(
         r#"{SHARED}{}
-proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match leq_int ({low} : Int) (0 : Int) {{
-    True ↦ host_bind AFull Int ExitCode ({called} three (0 : Int)) code;
+    True ↦ host_bind FullAccess Int ExitCode ({called} three (0 : Int)) code;
     False ↦ code (5 : Int)
   }}
 "#,

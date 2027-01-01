@@ -12,7 +12,7 @@ call is observed under a finite host-fixture deadline. The repeated-send
 cases also have a finite operation budget, so a blocking regression fails
 rather than hanging. The cases do not pin socket queue sizes, transfer
 counts, or the iteration at which a queue becomes full. Programs
-that allocate buffers include the `[FS]` effect row and `FS AFull`; socket
+that allocate buffers include the `[FS]` effect row and `FS FullAccess`; socket
 operations use the stated `Net` class.
 
 ## Receive and accept
@@ -24,7 +24,7 @@ operations use the stated `Net` class.
 - given: use two fresh connected-stream fixtures with a peer that remains
   open and silent until the first call returns. One fixture uses an IPv4
   loopback address under `Net Loopback`; the other uses an absolute Unix
-  path under `Net Unix` with the fixture's `FS AFull` root. In each, call
+  path under `Net Unix` with the fixture's `FS FullAccess` root. In each, call
   `receive_socket_nonblocking` with a positive effective window and a
   bounded first-call observation. After the first result, have the peer
   write the three fixed bytes `ABC`, then call the same operation on the
@@ -122,7 +122,7 @@ operations use the stated `Net` class.
 
 - promise class: durable invariant.
 - spec: §1.13.4 and §1.7.2.
-- given: under `Net Unix` and `FS AFull`, connect a Unix stream sender to
+- given: under `Net Unix` and `FS FullAccess`, connect a Unix stream sender to
   a live peer that does not read.
   Repeatedly call `send_socket_nonblocking` with the remaining bytes of a
   finite known payload long enough to exceed the unread peer queue. On each
@@ -144,7 +144,7 @@ operations use the stated `Net` class.
 - promise class: durable invariant.
 - spec: §1.13.4 and §1.13.1.
 - given: bind a Unix datagram receiver and sender under `Net Unix` and
-  `FS AFull`. Keep the receiver open and unread. Repeatedly send one fixed,
+  `FS FullAccess`. Keep the receiver open and unread. Repeatedly send one fixed,
   nonempty datagram with `send_datagram_nonblocking` under a finite operation
   budget long enough for the undrained queue to fill; time-bound each call.
   Stop at the first `WouldBlock`, then drain
@@ -198,7 +198,7 @@ operations use the stated `Net` class.
 
 - promise class: durable invariant.
 - spec: §1.13.4 and the existing blocking receive contract in §1.13.
-- given: under `Net Unix` and `FS AFull`, use one live connected stream with
+- given: under `Net Unix` and `FS FullAccess`, use one live connected stream with
   no queued bytes. First call
   `receive_socket_nonblocking` with a positive window and a bounded
   observation; it returns `WouldBlock`. Without replacing or reacquiring the

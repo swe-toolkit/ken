@@ -35,7 +35,7 @@ pub fn pace (length : Int) : Pace =
 "#;
 /// With an argument of seven letters the exit code is a division by zero, after
 /// the greeting. The last claim is wrong and stays open.
-const PROGRAM: &str = r#"program capabilities FS AFull
+const PROGRAM: &str = r#"program capabilities FS FullAccess
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 import Capability.Filesystem.Authority (writeFile)
 import Capability.Console.Text (write)
@@ -44,22 +44,22 @@ import Near (code, line, pace)
 
 fn slow (x : Pace) : Bool = match x { Slow ↦ True ; Fast _ ↦ False }
 
-proc greet (cap : Cap AFull) (name : Bytes) : HostIO AFull ExitCode visits [Console, FS] =
-  host_bind AFull (Result FileError Unit) ExitCode
-    (host_fs AFull (Result FileError Unit)
+proc greet (cap : Cap FullAccess) (name : Bytes) : HostIO FullAccess ExitCode visits [Console, FS] =
+  host_bind FullAccess (Result FileError Unit) ExitCode
+    (host_fs FullAccess (Result FileError Unit)
       (writeFile cap (bytes_encode "said") CreatePolicy.CreateOrTruncate (line name)))
-    (\_. host_bind AFull (Result IOError Unit) ExitCode
-      (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (line name)))
-      (\_. host_pure AFull ExitCode (ExitCode.Failure (code (bytes_length name)))))
+    (\_. host_bind FullAccess (Result IOError Unit) ExitCode
+      (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (line name)))
+      (\_. host_pure FullAccess ExitCode (ExitCode.Failure (code (bytes_length name)))))
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [Console, FS] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [Console, FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput arguments _ _ ↦
           match arguments {
-            Nil ↦ host_pure AFull ExitCode ExitCode.Success ;
+            Nil ↦ host_pure FullAccess ExitCode ExitCode.Success ;
             Cons name _ ↦ greet cap name
           }
       }
@@ -225,7 +225,7 @@ fn a_program_is_refused_as_from_source() {
         ("Fast _ ↦ False", "Fast _ ↦ spare"),
         ("Near (code, line, pace)", "Near (code, line, place)"),
         ("proc main ", "proc other "),
-        ("FS AFull\n", "FS ANone\n"),
+        ("FS FullAccess\n", "FS NoAccess\n"),
     ] {
         assert_eq!(PROGRAM.matches(from).count(), 1, "{from}");
         place.write("program.ken", &PROGRAM.replace(from, to));

@@ -65,7 +65,7 @@ fn registering_a_released_member_refuses_closed() {
 }
 
 const PIPE_CHILD: &str = r#"
-program capabilities FS AFull, Process, RootExecution Allow
+program capabilities FS FullAccess, Process, RootExecution Allow
 
 import Capability.Process.Child
   (ChildPipe,
@@ -127,9 +127,9 @@ const Writer : Type = Resource ResourceKind.PipeWrite
 
 const Child : Type = Resource ResourceKind.ChildProcess
 
-const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+const failed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyErr Unit Unit MkUnit)
 
-const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+const passed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk Unit Unit MkUnit)
 
 const now_or_expired : Deadline =
   Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant (0 : Int))
@@ -137,11 +137,11 @@ const now_or_expired : Deadline =
 const window : BufferWindow = MkBufferWindow (0 : Int) (1 : Int)
 
 proc on_ok
-      (a : Type) (action : HostIO AFull (Result ResourceError a)) (next : a → HostIO AFull Body)
-    : HostIO AFull Body
+      (a : Type) (action : HostIO FullAccess (Result ResourceError a)) (next : a → HostIO FullAccess Body)
+    : HostIO FullAccess Body
     visits [FS, Process, Clock] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError a)
     Body
     action
@@ -152,8 +152,8 @@ proc on_ok
       })
 
 proc as_body
-      (action : HostIO AFull (Result ResourceError (ResourceBracketResult Unit Unit)))
-    : HostIO AFull Body
+      (action : HostIO FullAccess (Result ResourceError (ResourceBracketResult Unit Unit)))
+    : HostIO FullAccess Body
     visits [FS, Process, Clock] =
   on_ok
     (ResourceBracketResult Unit Unit)
@@ -168,25 +168,25 @@ proc as_body
 
 proc retire_stdout
       (set : Set) (stdout : Reader)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS, Process, Clock] =
   on_ok
     Unit
-    (readiness_deregister AFull set (2 : UInt16))
+    (readiness_deregister FullAccess set (2 : UInt16))
     (λ_.
       on_ok
         Unit
-        (close_pipe_read AFull stdout)
+        (close_pipe_read FullAccess stdout)
         (λ_.
           on_ok
             ReadinessOutcome
-            (readiness_wait AFull set now_or_expired)
+            (readiness_wait FullAccess set now_or_expired)
             (λreleased.
               match released {
                 ReadinessReady (MemberReleased 3) Nil ↦
                   on_ok
                     ReadinessOutcome
-                    (readiness_wait AFull set now_or_expired)
+                    (readiness_wait FullAccess set now_or_expired)
                     (λagain.
                       match again {
                         ReadinessExpired ↦ passed;
@@ -198,11 +198,11 @@ proc retire_stdout
 
 proc after_exit
       (set : Set) (buffer : BufferHandle) (stdout : Reader) (stderr : Reader)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS, Process, Clock] =
   on_ok
     ReadinessOutcome
-    (readiness_wait AFull set now_or_expired)
+    (readiness_wait FullAccess set now_or_expired)
     (λevents.
       match events {
         ReadinessReady
@@ -210,19 +210,19 @@ proc after_exit
           (Cons (MemberReady 3 PeerClosedInterest) Nil) ↦
           on_ok
             ReadProgress
-            (read_pipe AFull stdout buffer window)
+            (read_pipe FullAccess stdout buffer window)
             (λeof.
               match eof {
                 ReadProgress.ReadEof ↦
                   on_ok
                     ReadProgress
-                    (read_pipe AFull stderr buffer window)
+                    (read_pipe FullAccess stderr buffer window)
                     (λread.
                       match read {
                         ReadProgress.ReadSome span _ ↦
                           on_ok
                             Bytes
-                            (spanBytes AFull buffer span)
+                            (spanBytes FullAccess buffer span)
                             (λbytes.
                               match bytes_to_list bytes {
                                 Cons byte Nil ↦
@@ -249,16 +249,16 @@ proc send_stdout_back
       (stderr : Reader)
       (stdin : Writer)
       (span : BufferSpan)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS, Process, Clock] =
   on_ok
     Unit
-    (readiness_deregister AFull set (1 : UInt16))
+    (readiness_deregister FullAccess set (1 : UInt16))
     (λ_.
       on_ok
         Unit
         (readiness_register
-          AFull
+          FullAccess
           set
           ResourceKind.PipeRead
           stdout
@@ -269,7 +269,7 @@ proc send_stdout_back
           on_ok
             Unit
             (readiness_register
-              AFull
+              FullAccess
               set
               ResourceKind.PipeWrite
               stdin
@@ -279,25 +279,25 @@ proc send_stdout_back
             (λ_.
               on_ok
                 ReadinessOutcome
-                (readiness_wait AFull set now_or_expired)
+                (readiness_wait FullAccess set now_or_expired)
                 (λevents.
                   match events {
                     ReadinessReady (MemberReady 4 WritableInterest) Nil ↦
                       on_ok
                         WriteProgress
-                        (write_pipe AFull stdin buffer span)
+                        (write_pipe FullAccess stdin buffer span)
                         (λ_.
                           on_ok
                             Unit
-                            (readiness_deregister AFull set (4 : UInt16))
+                            (readiness_deregister FullAccess set (4 : UInt16))
                             (λ_.
                               on_ok
                                 Unit
-                                (close_pipe_write AFull stdin)
+                                (close_pipe_write FullAccess stdin)
                                 (λ_.
                                   on_ok
                                     ChildExit
-                                    (wait_child AFull child)
+                                    (wait_child FullAccess child)
                                     (λstatus.
                                       match status {
                                         ChildExit.Exited code ↦
@@ -318,12 +318,12 @@ proc watch_pipes
       (stderr : Reader)
       (stdin : Writer)
       (set : Set)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS, Process, Clock] =
   on_ok
     Unit
     (readiness_register
-      AFull
+      FullAccess
       set
       ResourceKind.PipeRead
       stdout
@@ -334,7 +334,7 @@ proc watch_pipes
       on_ok
         Unit
         (readiness_register
-          AFull
+          FullAccess
           set
           ResourceKind.PipeRead
           stderr
@@ -343,17 +343,17 @@ proc watch_pipes
           (2 : UInt16))
         (λ_.
           host_bind
-            AFull
+            FullAccess
             MonotonicInstant
             Body
-            (host_clock AFull MonotonicInstant monotonic_now)
+            (host_clock FullAccess MonotonicInstant monotonic_now)
             (λnow.
               match now {
                 MonotonicInstant.MkMonotonicInstant n ↦
                   on_ok
                     ReadinessOutcome
                     (readiness_wait
-                      AFull
+                      FullAccess
                       set
                       (Deadline.MkDeadline
                         (MonotonicInstant.MkMonotonicInstant (add_int n (5000000000 : Int)))))
@@ -362,7 +362,7 @@ proc watch_pipes
                         ReadinessReady (MemberReady 1 ReadableInterest) Nil ↦
                           on_ok
                             ReadProgress
-                            (read_pipe AFull stdout buffer window)
+                            (read_pipe FullAccess stdout buffer window)
                             (λread.
                               match read {
                                 ReadProgress.ReadSome span _ ↦
@@ -376,34 +376,34 @@ proc watch_pipes
 
 proc child_body
       (buffer : BufferHandle) (child : Child)
-    : HostIO AFull Body
+    : HostIO FullAccess Body
     visits [FS, Process, Clock] =
   on_ok
     Reader
-    (take_stdout AFull child)
+    (take_stdout FullAccess child)
     (λstdout.
       on_ok
         Reader
-        (take_stderr AFull child)
+        (take_stderr FullAccess child)
         (λstderr.
           on_ok
             Writer
-            (take_stdin AFull child)
+            (take_stdin FullAccess child)
             (λstdin.
               as_body
                 (with_readiness_set
-                  AFull
+                  FullAccess
                   Unit
                   Unit
                   (watch_pipes child buffer stdout stderr stdin)))))
 
 proc buffer_body
-      (cap : Cap AFull) (buffer : BufferHandle)
-    : HostIO AFull Body
+      (cap : Cap FullAccess) (buffer : BufferHandle)
+    : HostIO FullAccess Body
     visits [FS, Process, Clock] =
   as_body
     (withChild
-      AFull
+      FullAccess
       Unit
       Unit
       cap
@@ -429,21 +429,21 @@ proc buffer_body
       (child_body buffer))
 
 proc main
-      (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Process, Clock] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError (ResourceBracketResult Unit Unit))
         ExitCode
-        (withBuffer AFull Unit Unit (1 : Int) (buffer_body cap))
+        (withBuffer FullAccess Unit Unit (1 : Int) (buffer_body cap))
         (λobserved.
           match observed {
-            Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
-            Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure 71);
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 72)
+            Ok (ResourceBracketOk _) ↦ host_pure FullAccess ExitCode ExitCode.Success;
+            Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 71);
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 72)
           })
   }
 "#;

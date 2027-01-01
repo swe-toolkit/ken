@@ -20,7 +20,7 @@
 //!   a unit and wrapped by the root (`R`), or the code produced inside a
 //!   generated continuation context (`X`).
 //! - **Wrapped-answer rows** (`W`): a recursive non-root `walk` typed
-//!   `HostIO APartial ExitCode` answers through `host_pure`, so its result
+//!   `HostIO ReadOnly ExitCode` answers through `host_pure`, so its result
 //!   reaches the root inside a checked `ITree.Ret`. `main` returns it
 //!   directly, unstepped (`fuel` Zero) or after recursion.
 //!
@@ -118,14 +118,14 @@ fn carried_code_helper(payload: &str) -> String {
 fn inspect(fuel: &str) -> String {
     format!(
         "match pick ({fuel}) argv0 {{
-        ExitCode.Success |-> host_pure AFull ExitCode (ExitCode.Failure 7);
-        ExitCode.Failure code |-> host_pure AFull ExitCode (ExitCode.Failure 9)
+        ExitCode.Success |-> host_pure FullAccess ExitCode (ExitCode.Failure 7);
+        ExitCode.Failure code |-> host_pure FullAccess ExitCode (ExitCode.Failure 9)
       }}"
     )
 }
 
 fn direct(fuel: &str) -> String {
-    format!("host_pure AFull ExitCode (pick ({fuel}) argv0)")
+    format!("host_pure FullAccess ExitCode (pick ({fuel}) argv0)")
 }
 
 /// `codeof` beside a `pick` that the root never calls, so the `R` rows differ
@@ -139,19 +139,19 @@ fn root_carried_code_units(payload: &str) -> String {
 }
 
 fn root_carried_code() -> String {
-    "host_pure AFull ExitCode (ExitCode.Failure (codeof (Suc Zero) argv0))".to_string()
+    "host_pure FullAccess ExitCode (ExitCode.Failure (codeof (Suc Zero) argv0))".to_string()
 }
 
 fn program(units: String, cons_arm: String) -> String {
     format!(
-        "program capabilities FS AFull
+        "program capabilities FS FullAccess
 import Capability.Process.Exit (host_pure)
 {units}
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match input {{
     MkProcessInput arguments _environment _cwd |-> match arguments {{
-      Nil |-> host_pure AFull ExitCode ExitCode.Success;
+      Nil |-> host_pure FullAccess ExitCode ExitCode.Success;
       Cons argv0 _rest |-> {cons_arm}
     }}
   }}
@@ -163,17 +163,17 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
 /// `host_bind`, after one console effect.
 fn context_program(payload: &str) -> String {
     format!(
-        "program capabilities FS APartial
+        "program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
-proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   match input {{
     MkProcessInput arguments _environment _cwd |-> match arguments {{
-      Nil |-> host_pure APartial ExitCode ExitCode.Success;
-      Cons argv0 _rest |-> host_bind APartial Unit ExitCode
-        (host_console APartial Unit (print_line \"seed\"))
-        (\\_. host_pure APartial ExitCode (ExitCode.Failure (int_to_uint8_raw ({payload}))))
+      Nil |-> host_pure ReadOnly ExitCode ExitCode.Success;
+      Cons argv0 _rest |-> host_bind ReadOnly Unit ExitCode
+        (host_console ReadOnly Unit (print_line \"seed\"))
+        (\\_. host_pure ReadOnly ExitCode (ExitCode.Failure (int_to_uint8_raw ({payload}))))
     }}
   }}
 "
@@ -378,13 +378,13 @@ fn x264_context_non_immediate_failure_traps_malformed() {
 /// and otherwise recurses with one less fuel and the flag negated.
 fn walk_program(fuel: &str, flag: &str) -> String {
     format!(
-        "program capabilities FS APartial
+        "program capabilities FS ReadOnly
 import Capability.Process.Exit (host_pure)
-fn walk (fuel : Nat) (flag : Bool) : HostIO APartial ExitCode =
+fn walk (fuel : Nat) (flag : Bool) : HostIO ReadOnly ExitCode =
   match fuel {{
     Zero |-> match flag {{
-      True |-> host_pure APartial ExitCode ExitCode.Success;
-      False |-> host_pure APartial ExitCode (ExitCode.Failure 7)
+      True |-> host_pure ReadOnly ExitCode ExitCode.Success;
+      False |-> host_pure ReadOnly ExitCode (ExitCode.Failure 7)
     }};
     Suc smaller |-> walk smaller (match flag {{
       True |-> False;
@@ -392,8 +392,8 @@ fn walk (fuel : Nat) (flag : Bool) : HostIO APartial ExitCode =
     }})
   }}
 
-fn main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode =
+fn main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode =
   walk ({fuel}) {flag}
 "
     )

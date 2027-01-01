@@ -7,7 +7,7 @@ use std::process::Command;
 
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
-const HEADER: &str = r#"program capabilities FS AFull
+const HEADER: &str = r#"program capabilities FS FullAccess
 import Capability.Process.Exit (host_pure)
 fn code (n : Nat) : UInt8 =
   match n {
@@ -39,9 +39,9 @@ fn check_row(definitions: &str, exit_byte: &str, refusal: Option<&str>) {
         &source,
         format!(
             "{HEADER}{definitions}\n\
-             proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)\n  \
-               : HostIO AFull ExitCode visits [FS] =\n  \
-               host_pure AFull ExitCode (ExitCode.Failure ({exit_byte}))\n"
+             proc main (_input : ProcessInput) (_caps : ProgramCaps FullAccess)\n  \
+               : HostIO FullAccess ExitCode visits [FS] =\n  \
+               host_pure FullAccess ExitCode (ExitCode.Failure ({exit_byte}))\n"
         ),
     )
     .unwrap();

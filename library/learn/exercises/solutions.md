@@ -63,8 +63,8 @@ the answer yourself rather than take it on this page's authority.
    resolution enforces confinement
    (`catalog/packages/Capability/Filesystem/Errors.ken.md`).
 2. False. The checked filesystem authority fragment now carries explicit
-   `Cap a` and `Cap AFull` parameters beside `[FS]`, and its acceptance
-   controls distinguish `Cap AFull` from `Cap APartial`. It deliberately
+   `Cap a` and `Cap FullAccess` parameters beside `[FS]`, and its acceptance
+   controls distinguish `Cap FullAccess` from `Cap ReadOnly`. It deliberately
    contains no `attenuate`, `revoke`, or `strengthen` call: those management
    operations remain host/runner-side and unbound in Ken. Nor does the
    fragment compare authorities at runtime, and the authority index in `Cap a`

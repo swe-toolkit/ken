@@ -1,6 +1,6 @@
 -- PX11 Inc A: exercise the accepted side, not the connected outbound
 -- side. Fresh NoDelay reads False and reads True after the True set.
-program capabilities FS AFull, Net Loopback Unix, RootExecution Allow
+program capabilities FS FullAccess, Net Loopback Unix, RootExecution Allow
 
 import Capability.Net.Stream
   (SocketAddress,
@@ -79,11 +79,11 @@ fn select_address (selector : Bytes) (unix_path : Bytes) : Result IOError Socket
       }
   }
 
-const failed_at : UInt8 -> HostIO AFull (ResourceBodyResult UInt8 Unit) =
-  λcode. host_pure AFull (ResourceBodyResult UInt8 Unit) (ResourceBodyErr UInt8 Unit code)
+const failed_at : UInt8 -> HostIO FullAccess (ResourceBodyResult UInt8 Unit) =
+  λcode. host_pure FullAccess (ResourceBodyResult UInt8 Unit) (ResourceBodyErr UInt8 Unit code)
 
-const passed : HostIO AFull (ResourceBodyResult UInt8 Unit) =
-  host_pure AFull (ResourceBodyResult UInt8 Unit) (ResourceBodyOk UInt8 Unit MkUnit)
+const passed : HostIO FullAccess (ResourceBodyResult UInt8 Unit) =
+  host_pure FullAccess (ResourceBodyResult UInt8 Unit) (ResourceBodyOk UInt8 Unit MkUnit)
 
 fn same_bool (left : Bool) (right : Bool) : Bool =
   match left {
@@ -132,13 +132,13 @@ fn is_zero (code : UInt8) : Bool = eq_int (uint8_to_int code) (0 : Int)
 proc check_ip
       (outbound : Resource ResourceKind.SocketStream)
       (accepted : Resource ResourceKind.SocketStream)
-    : HostIO AFull (ResourceBodyResult UInt8 Unit)
+    : HostIO FullAccess (ResourceBodyResult UInt8 Unit)
     visits [Net] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Bool)
     (ResourceBodyResult UInt8 Unit)
-    (stream_option AFull accepted NoDelay)
+    (stream_option FullAccess accepted NoDelay)
     (λread.
       match read {
         Err _ ↦ failed_at (10 : UInt8);
@@ -147,19 +147,19 @@ proc check_ip
             True ↦ failed_at (11 : UInt8);
             False ↦
               host_bind
-                AFull
+                FullAccess
                 (Result ResourceError Unit)
                 (ResourceBodyResult UInt8 Unit)
-                (set_stream_option AFull accepted NoDelay True)
+                (set_stream_option FullAccess accepted NoDelay True)
                 (λon.
                   match on {
                     Err _ ↦ failed_at (12 : UInt8);
                     Ok _ ↦
                       host_bind
-                        AFull
+                        FullAccess
                         (Result ResourceError Bool)
                         (ResourceBodyResult UInt8 Unit)
-                        (stream_option AFull accepted NoDelay)
+                        (stream_option FullAccess accepted NoDelay)
                         (λagain.
                           match again {
                             Err _ ↦ failed_at (13 : UInt8);
@@ -176,7 +176,7 @@ proc check_ip
 proc check_unix
       (outbound : Resource ResourceKind.SocketStream)
       (accepted : Resource ResourceKind.SocketStream)
-    : HostIO AFull (ResourceBodyResult UInt8 Unit)
+    : HostIO FullAccess (ResourceBodyResult UInt8 Unit)
     visits [Net] =
   passed
 
@@ -184,7 +184,7 @@ proc accepted_body
       (ip : Bool)
       (outbound : Resource ResourceKind.SocketStream)
       (accepted : Resource ResourceKind.SocketStream)
-    : HostIO AFull (ResourceBodyResult UInt8 Unit)
+    : HostIO FullAccess (ResourceBodyResult UInt8 Unit)
     visits [Net] =
   match ip {
     True ↦ check_ip outbound accepted;
@@ -195,13 +195,13 @@ proc outbound_body
       (ip : Bool)
       (listener : Resource ResourceKind.SocketListener)
       (outbound : Resource ResourceKind.SocketStream)
-    : HostIO AFull (ResourceBodyResult UInt8 Unit)
+    : HostIO FullAccess (ResourceBodyResult UInt8 Unit)
     visits [Net] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult UInt8 Unit))
     (ResourceBodyResult UInt8 Unit)
-    (with_socket_accept AFull UInt8 Unit listener (accepted_body ip outbound))
+    (with_socket_accept FullAccess UInt8 Unit listener (accepted_body ip outbound))
     (λoutcome.
       match outcome {
         Ok (ResourceBracketOk _) ↦ passed;
@@ -211,25 +211,25 @@ proc outbound_body
       })
 
 proc listener_body
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (ip : Bool)
       (listener : Resource ResourceKind.SocketListener)
-    : HostIO AFull (ResourceBodyResult UInt8 Unit)
+    : HostIO FullAccess (ResourceBodyResult UInt8 Unit)
     visits [Net] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError SocketAddress)
     (ResourceBodyResult UInt8 Unit)
-    (socket_local_address AFull (ListeningSocket listener))
+    (socket_local_address FullAccess (ListeningSocket listener))
     (λlocal.
       match local {
         Err _ ↦ failed_at (54 : UInt8);
         Ok address ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError (ResourceBracketResult UInt8 Unit))
             (ResourceBodyResult UInt8 Unit)
-            (with_socket_connection AFull UInt8 Unit cap address (outbound_body ip listener))
+            (with_socket_connection FullAccess UInt8 Unit cap address (outbound_body ip listener))
             (λoutcome.
               match outcome {
                 Ok (ResourceBracketOk _) ↦ passed;
@@ -255,34 +255,34 @@ fn reversed_arguments (arguments : List Bytes) (reversed : List Bytes) : List By
 
 -- Arguments are read from the end: selector, then the Unix path.
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [Net] =
   match input {
     MkProcessInput arguments _ _ ↦
       match reversed_arguments arguments (Nil Bytes) {
-        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 73);
+        Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 73);
         Cons unix_path rest ↦
           match rest {
-            Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 74);
+            Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 74);
             Cons selector _ ↦
               match select_address selector unix_path {
-                Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 75);
+                Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 75);
                 Ok address ↦
                   match caps {
                     ProgramCaps.MkProgramCaps cap ↦
                       host_bind
-                        AFull
+                        FullAccess
                         (Result ResourceError (ResourceBracketResult UInt8 Unit))
                         ExitCode
                         (with_socket_listener
-                          AFull
+                          FullAccess
                           UInt8
                           Unit
                           cap
                           address
                           (listener_body cap (is_ip selector)))
-                        (λoutcome. host_pure AFull ExitCode (exit_for outcome))
+                        (λoutcome. host_pure FullAccess ExitCode (exit_for outcome))
                   }
               }
           }

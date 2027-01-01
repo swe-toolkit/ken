@@ -1,4 +1,4 @@
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_bind, host_clock, host_pure)
 
@@ -41,20 +41,20 @@ const Set : Type = Resource ResourceKind.ReadinessSet
 
 const Counter : Type = Resource ResourceKind.EventCounter
 
-fn fail (code : UInt8) : HostIO AFull Body =
-  host_pure AFull Body (ResourceBodyErr UInt8 Unit code)
+fn fail (code : UInt8) : HostIO FullAccess Body =
+  host_pure FullAccess Body (ResourceBodyErr UInt8 Unit code)
 
-const pass : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk UInt8 Unit MkUnit)
+const pass : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk UInt8 Unit MkUnit)
 
 proc on_ok
       (a : Type)
-      (action : HostIO AFull (Result ResourceError a))
+      (action : HostIO FullAccess (Result ResourceError a))
       (code : UInt8)
-      (next : a → HostIO AFull Body)
-    : HostIO AFull Body
+      (next : a → HostIO FullAccess Body)
+    : HostIO FullAccess Body
     visits [FS, Clock] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError a)
     Body
     action
@@ -71,19 +71,19 @@ fn deadline (now : MonotonicInstant) : Deadline =
   }
 
 proc wait
-      (set : Set) (code : UInt8) (next : ReadinessOutcome → HostIO AFull Body)
-    : HostIO AFull Body
+      (set : Set) (code : UInt8) (next : ReadinessOutcome → HostIO FullAccess Body)
+    : HostIO FullAccess Body
     visits [FS, Clock] =
   host_bind
-    AFull
+    FullAccess
     MonotonicInstant
     Body
-    (host_clock AFull MonotonicInstant monotonic_now)
-    (λnow. on_ok ReadinessOutcome (readiness_wait AFull set (deadline now)) code next)
+    (host_clock FullAccess MonotonicInstant monotonic_now)
+    (λnow. on_ok ReadinessOutcome (readiness_wait FullAccess set (deadline now)) code next)
 
 proc expect_expiry
-      (set : Set) (code : UInt8) (next : HostIO AFull Body)
-    : HostIO AFull Body
+      (set : Set) (code : UInt8) (next : HostIO FullAccess Body)
+    : HostIO FullAccess Body
     visits [FS, Clock] =
   wait
     set
@@ -95,8 +95,8 @@ proc expect_expiry
       })
 
 proc expect_ready
-      (set : Set) (next : HostIO AFull Body)
-    : HostIO AFull Body
+      (set : Set) (next : HostIO FullAccess Body)
+    : HostIO FullAccess Body
     visits [FS, Clock] =
   wait
     set
@@ -125,10 +125,10 @@ proc expect_ready
           }
       })
 
-proc check_drain (counter : Counter) (set : Set) : HostIO AFull Body visits [FS, Clock] =
+proc check_drain (counter : Counter) (set : Set) : HostIO FullAccess Body visits [FS, Clock] =
   on_ok
     (Nonblocking UInt64)
-    (event_counter_take AFull counter)
+    (event_counter_take FullAccess counter)
     15
     (λtaken.
       match taken {
@@ -139,7 +139,7 @@ proc check_drain (counter : Counter) (set : Set) : HostIO AFull Body visits [FS,
             True ↦
               on_ok
                 (Nonblocking UInt64)
-                (event_counter_take AFull counter)
+                (event_counter_take FullAccess counter)
                 16
                 (λempty.
                   match empty {
@@ -149,11 +149,11 @@ proc check_drain (counter : Counter) (set : Set) : HostIO AFull Body visits [FS,
           }
       })
 
-proc check_counter (counter : Counter) (set : Set) : HostIO AFull Body visits [FS, Clock] =
+proc check_counter (counter : Counter) (set : Set) : HostIO FullAccess Body visits [FS, Clock] =
   on_ok
     Unit
     (readiness_register
-      AFull
+      FullAccess
       set
       ResourceKind.EventCounter
       counter
@@ -167,7 +167,7 @@ proc check_counter (counter : Counter) (set : Set) : HostIO AFull Body visits [F
         12
         (on_ok
           (Nonblocking Unit)
-          (event_counter_add AFull counter 3)
+          (event_counter_add FullAccess counter 3)
           13
           (λadded.
             match added {
@@ -175,10 +175,10 @@ proc check_counter (counter : Counter) (set : Set) : HostIO AFull Body visits [F
               Nonblocking.Completed _ ↦ expect_ready set (check_drain counter set)
             })))
 
-proc with_set (counter : Counter) : HostIO AFull Body visits [FS, Clock] =
+proc with_set (counter : Counter) : HostIO FullAccess Body visits [FS, Clock] =
   on_ok
     Bracket
-    (with_readiness_set AFull UInt8 Unit (check_counter counter))
+    (with_readiness_set FullAccess UInt8 Unit (check_counter counter))
     21
     (λbracket.
       match bracket {
@@ -189,17 +189,17 @@ proc with_set (counter : Counter) : HostIO AFull Body visits [FS, Clock] =
       })
 
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Clock] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Bracket)
     ExitCode
-    (with_event_counter AFull UInt8 Unit with_set)
+    (with_event_counter FullAccess UInt8 Unit with_set)
     (λobserved.
       host_pure
-        AFull
+        FullAccess
         ExitCode
         (match observed {
           Ok bracket ↦

@@ -27,26 +27,26 @@ const PROFILE: &str = include_str!("fixtures/rt_native_result_join_phase/profile
 const REFUSAL: &str =
     "a step taken out of a data value is performed before code that needs local values";
 
-const PRELUDE: &str = r#"program capabilities FS AFull
+const PRELUDE: &str = r#"program capabilities FS FullAccess
 
 import Capability.Console.Text (print_line)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-const Act : Type = HostIO AFull Int
+const Act : Type = HostIO FullAccess Int
 
 data Box = Empty | Full Act
 
-fn leave (n : Int) : HostIO AFull ExitCode =
-  host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw n))
+fn leave (n : Int) : HostIO FullAccess ExitCode =
+  host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw n))
 
 proc say (text : String) (n : Int) : Act visits [Console] =
-  host_bind AFull Unit Int (host_console AFull Unit (print_line text)) (λ_. host_pure AFull Int n)
+  host_bind FullAccess Unit Int (host_console FullAccess Unit (print_line text)) (λ_. host_pure FullAccess Int n)
 
-proc finish (k : Nat) (n : Int) : HostIO AFull ExitCode visits [Console] =
+proc finish (k : Nat) (n : Int) : HostIO FullAccess ExitCode visits [Console] =
   match k {
     Zero ↦ leave n;
-    Suc j ↦ host_bind AFull Int ExitCode (say "f" n) (λv. finish j v)
+    Suc j ↦ host_bind FullAccess Int ExitCode (say "f" n) (λv. finish j v)
   }
 "#;
 
@@ -66,11 +66,11 @@ fn walking(step: &str) -> String {
 fn given(formal: &str, empty: &str, full: &str, step: &str) -> String {
     format!(
         "{PRELUDE}
-proc walk (k : Nat) (n : Int) {formal} : HostIO AFull ExitCode visits [Console] =
+proc walk (k : Nat) (n : Int) {formal} : HostIO FullAccess ExitCode visits [Console] =
   match k {{ Zero ↦ leave n; Suc j ↦ {step} }}
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [Console] =
   match input {{
     MkProcessInput arguments _ _ ↦ match arguments {{
       Nil ↦ walk (Suc Zero) (0 : Int) {empty};
@@ -92,7 +92,7 @@ fn given_an_option(step: &str) -> String {
 
 /// Performs `action`, and goes on with `rest`, which has the answer as `v`.
 fn perform(action: &str, rest: &str) -> String {
-    format!("host_bind AFull Int ExitCode ({action}) (λv. {rest})")
+    format!("host_bind FullAccess Int ExitCode ({action}) (λv. {rest})")
 }
 
 /// Takes the action out of `kept` as `a`. `none` stands for an empty one.
@@ -101,8 +101,8 @@ fn taken(kept: &str, none: &str, some: &str) -> String {
 }
 
 const SAY_NONE: &str = r#"say "none" 6"#;
-const PURE_SIX: &str = "host_pure AFull Int (6 : Int)";
-const THEN_AFTER: &str = r#"host_bind AFull Int Int a (λv. say "after" v)"#;
+const PURE_SIX: &str = "host_pure FullAccess Int (6 : Int)";
+const THEN_AFTER: &str = r#"host_bind FullAccess Int Int a (λv. say "after" v)"#;
 
 struct Built {
     folder: tempfile::TempDir,
@@ -246,22 +246,22 @@ fn refused_a_write_after_the_action_beside_no_action() {
 
 #[test]
 fn refused_a_pure_value_after_the_action() {
-    let some = "host_bind AFull Int Int a (λv. host_pure AFull Int v)";
+    let some = "host_bind FullAccess Int Int a (λv. host_pure FullAccess Int v)";
     let step = perform(&taken(KEPT, SAY_NONE, some), AGAIN);
     assert_refused(&walking(&step), ("none\n", 6), ("x\n", 5));
 }
 
 #[test]
 fn refused_two_steps_around_the_action() {
-    let some = r#"host_bind AFull Int Int
-        (host_bind AFull Int Int a (λv. host_pure AFull Int v)) (λu. say "up" u)"#;
+    let some = r#"host_bind FullAccess Int Int
+        (host_bind FullAccess Int Int a (λv. host_pure FullAccess Int v)) (λu. say "up" u)"#;
     let step = perform(&taken(KEPT, SAY_NONE, some), AGAIN);
     assert_refused(&walking(&step), ("none\n", 6), ("x\nup\n", 5));
 }
 
 #[test]
 fn refused_the_action_twice() {
-    let some = "host_bind AFull Int Int a (λ_. a)";
+    let some = "host_bind FullAccess Int Int a (λ_. a)";
     let step = perform(&taken(KEPT, SAY_NONE, some), AGAIN);
     assert_refused(&walking(&step), ("none\n", 6), ("x\nx\n", 5));
 }
@@ -304,14 +304,14 @@ fn built_the_action_is_not_performed() {
 /// What the data value holds has no step.
 #[test]
 fn built_a_pure_value_in_the_data_value() {
-    let kept = KEPT.replace(r#"(say "x" 5)"#, "(host_pure AFull Int (5 : Int))");
+    let kept = KEPT.replace(r#"(say "x" 5)"#, "(host_pure FullAccess Int (5 : Int))");
     let step = perform(&taken(&kept, SAY_NONE, "a"), AGAIN);
     assert_built(&walking(&step), ("none\n", 6), ("", 5));
 }
 
 #[test]
 fn built_a_write_after_a_pure_value_in_the_data_value() {
-    let kept = KEPT.replace(r#"(say "x" 5)"#, "(host_pure AFull Int (5 : Int))");
+    let kept = KEPT.replace(r#"(say "x" 5)"#, "(host_pure FullAccess Int (5 : Int))");
     let step = perform(&taken(&kept, SAY_NONE, THEN_AFTER), AGAIN);
     assert_built(&walking(&step), ("none\n", 6), ("after\n", 5));
 }

@@ -30,7 +30,7 @@ set_entry_times : (a : Auth) -> Cap a -> Bytes -> FileTime -> FileTime
 
 - promise class: durable invariant.
 - spec: `38 §1.12`, the `FileTime` operands and metadata times.
-- given: Under `FS AFull`, create a regular file in `R`. Use distinct,
+- given: Under `FS FullAccess`, create a regular file in `R`. Use distinct,
   supported timestamps to set both times, then set only the access time to a
   representable value before 1970 with `FileTime.At`, leaving modification
   time `FileTime.Unchanged`. Read both fields with `file_metadata`. Next set
@@ -118,7 +118,7 @@ set_entry_times : (a : Auth) -> Cap a -> Bytes -> FileTime -> FileTime
 
 - promise class: durable host-behavior invariant.
 - spec: `38 §1.12` and `33 §3.2.1`.
-- given: Under `FS AFull`, use fresh roots to set times on a directory and on
+- given: Under `FS FullAccess`, use fresh roots to set times on a directory and on
   the FS root itself (`b"."`) with both wrappers. Separately try a missing
   path, a path through an intermediate symlink whose text would leave `R`,
   and a regular file with a trailing `/.`. For each refusal, capture the full
@@ -160,18 +160,18 @@ set_entry_times : (a : Auth) -> Cap a -> Bytes -> FileTime -> FileTime
 - promise class: durable invariant.
 - spec: `38 §1.12`, `36 §1.4`, and `62 §4.2`.
 - given: At source level, call `set_times` with `FileTime.Now` from a program
-  declaring `visits [FS]` and holding `Cap AFull`, without a `Clock` grant.
+  declaring `visits [FS]` and holding `Cap FullAccess`, without a `Clock` grant.
   Pair it with an otherwise identical procedure declaring `visits []`. At the
-  host dispatcher, use valid owned paths and compare an `AFull` grant with
-  `WRITE` to the same grant without `WRITE`, and with an `APartial` grant
+  host dispatcher, use valid owned paths and compare a `FullAccess` grant with
+  `WRITE` to the same grant without `WRITE`, and with a `ReadOnly` grant
   holding `WRITE`. Keep `CHANGE_MODE`, `READ`, and `CREATE` absent in the
-  accepted `AFull`/`WRITE` arm.
+  accepted `FullAccess`/`WRITE` arm.
 - expect: The `[FS]` source call accepts and the empty-row call refuses with
-  `EFFECT-ESCAPE` naming `FS`. The host call with `AFull` and `WRITE` reaches
+  `EFFECT-ESCAPE` naming `FS`. The host call with `FullAccess` and `WRITE` reaches
   the backend without `CHANGE_MODE`, `READ`, or `CREATE`. Removing `WRITE` or
-  supplying only `APartial` refuses before the backend; the file remains
+  supplying only `ReadOnly` refuses before the backend; the file remains
   unchanged. No more specific dispatcher refusal identity is pinned here.
-- controls: The valid `AFull`/`WRITE` call is the positive control for each
+- controls: The valid `FullAccess`/`WRITE` call is the positive control for each
   host refusal. The `[FS]` program is the positive control for the empty-row
   refusal.
 - why: Timestamp changes require full FS authority, the write right, and the

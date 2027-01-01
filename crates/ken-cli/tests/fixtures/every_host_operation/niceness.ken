@@ -1,4 +1,4 @@
-program capabilities FS AFull, Process, RootExecution Allow
+program capabilities FS FullAccess, Process, RootExecution Allow
 
 -- Adds nothing to the niceness of the program, which every user may do, and reads
 -- it before and after.
@@ -19,35 +19,35 @@ fn same (before : Int) (after : Result IOError Int) : ExitCode =
   }
 
 proc main
-      (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [Process, System] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError Int)
         ExitCode
-        (niceness AFull)
+        (niceness FullAccess)
         (λread.
           match read {
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (1 : UInt8));
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (1 : UInt8));
             Ok before ↦
               host_bind
-                AFull
+                FullAccess
                 (Result ResourceError Unit)
                 ExitCode
-                (change_niceness AFull cap (0 : Int))
+                (change_niceness FullAccess cap (0 : Int))
                 (λchanged.
                   match changed {
-                    Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (2 : UInt8));
+                    Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (2 : UInt8));
                     Ok _ ↦
                       host_bind
-                        AFull
+                        FullAccess
                         (Result IOError Int)
                         ExitCode
-                        (niceness AFull)
-                        (λafter. host_pure AFull ExitCode (same before after))
+                        (niceness FullAccess)
+                        (λafter. host_pure FullAccess ExitCode (same before after))
                   })
           })
   }

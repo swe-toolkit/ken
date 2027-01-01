@@ -104,7 +104,7 @@ fn assert_stops_at_the_first_step(source: &str) {
     });
 }
 
-const PRELUDE: &str = r#"program capabilities FS AFull, RootExecution Allow
+const PRELUDE: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -119,21 +119,21 @@ const Outcome : Type = Result ResourceError (ResourceBracketResult Unit Unit)
 
 const Said : Type = Result IOError Unit
 
-proc say (text : String) : HostIO AFull Said visits [Console] =
-  host_console AFull Said (write ConsoleStream.Stdout (bytes_encode text))
+proc say (text : String) : HostIO FullAccess Said visits [Console] =
+  host_console FullAccess Said (write ConsoleStream.Stdout (bytes_encode text))
 
-const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+const passed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk Unit Unit MkUnit)
 
-const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+const failed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyErr Unit Unit MkUnit)
 
-fn stop (code : UInt8) : HostIO AFull ExitCode = host_pure AFull ExitCode (ExitCode.Failure code)
+fn stop (code : UInt8) : HostIO FullAccess ExitCode = host_pure FullAccess ExitCode (ExitCode.Failure code)
 
-proc said_body (text : String) (next : HostIO AFull Body) : HostIO AFull Body visits [Console] =
-  host_bind AFull Said Body (say text) (λ_. next)
+proc said_body (text : String) (next : HostIO FullAccess Body) : HostIO FullAccess Body visits [Console] =
+  host_bind FullAccess Said Body (say text) (λ_. next)
 
 proc given
-      (input : ProcessInput) (none : HostIO AFull Body) (some : HostIO AFull Body)
-    : HostIO AFull Body
+      (input : ProcessInput) (none : HostIO FullAccess Body) (some : HostIO FullAccess Body)
+    : HostIO FullAccess Body
     visits [FS, Console] =
   match input { MkProcessInput args _ _ ↦ match args { Nil ↦ none; Cons _ _ ↦ some } }
 "#;
@@ -141,20 +141,20 @@ proc given
 /// A bracket around `body`, and then `next`, which may read the outcome `seen`.
 fn bracket(body: &str, next: &str) -> String {
     format!(
-        "host_bind AFull Outcome ExitCode (withBuffer AFull Unit Unit (8 : Int) (λ_. {body})) \
+        "host_bind FullAccess Outcome ExitCode (withBuffer FullAccess Unit Unit (8 : Int) (λ_. {body})) \
          (λseen. {next})"
     )
 }
 
 /// Says `text`, and then goes on with `next`.
 fn say(text: &str, next: &str) -> String {
-    format!("host_bind AFull Said ExitCode (say \"{text}\") (λ_. {next})")
+    format!("host_bind FullAccess Said ExitCode (say \"{text}\") (λ_. {next})")
 }
 
 /// Says `text`, stops with `code` if that failed, and goes on with `next`.
 fn say_or_stop(text: &str, code: u8, next: &str) -> String {
     format!(
-        "host_bind AFull Said ExitCode (say \"{text}\") \
+        "host_bind FullAccess Said ExitCode (say \"{text}\") \
          (λdone. match done {{ Err _ ↦ stop ({code} : UInt8); Ok _ ↦ {next} }})"
     )
 }
@@ -171,24 +171,24 @@ fn prepare(next: &str) -> String {
 
 /// A bind that waits for the whole of `answer`.
 fn wait_for(answer: &str) -> String {
-    format!("host_bind AFull ExitCode ExitCode ({answer}) (λcode. host_pure AFull ExitCode code)")
+    format!("host_bind FullAccess ExitCode ExitCode ({answer}) (λcode. host_pure FullAccess ExitCode code)")
 }
 
 /// `turns` takes `turn` three times, `run` is `prepared` and `main` is `whole`.
 fn program(turn: &str, prepared: &str, whole: &str) -> String {
     format!(
         "{PRELUDE}
-proc turns (left : Nat) (input : ProcessInput) : HostIO AFull ExitCode visits [FS, Console] =
+proc turns (left : Nat) (input : ProcessInput) : HostIO FullAccess ExitCode visits [FS, Console] =
   match left {{
-    Zero ↦ host_pure AFull ExitCode ExitCode.Success;
+    Zero ↦ host_pure FullAccess ExitCode ExitCode.Success;
     Suc rest ↦ {turn}
   }}
 
-proc run (input : ProcessInput) : HostIO AFull ExitCode visits [FS, Console] =
+proc run (input : ProcessInput) : HostIO FullAccess ExitCode visits [FS, Console] =
   {prepared}
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   {whole}
 "
     )
@@ -288,8 +288,8 @@ fn answer_with_writes_in_the_bracket_and_after_it() {
 
 #[test]
 fn answer_with_a_bracket_in_the_bracket() {
-    let inner = "host_bind AFull Outcome Body \
-                 (withBuffer AFull Unit Unit (8 : Int) (λ_. said_body \"i\" passed)) \
+    let inner = "host_bind FullAccess Outcome Body \
+                 (withBuffer FullAccess Unit Unit (8 : Int) (λ_. said_body \"i\" passed)) \
                  (λ_. said_body \"o\" passed)";
     let turn = bracket(inner, &say("w\\n", AGAIN));
     assert_always(&served(&turn), &after_preparation("iow\niow\niow\n"));
@@ -298,8 +298,8 @@ fn answer_with_a_bracket_in_the_bracket() {
 #[test]
 fn answer_with_a_write_after_the_loop() {
     let whole = format!(
-        "host_bind AFull ExitCode ExitCode ({RUN}) (λcode. {})",
-        say("end\\n", "host_pure AFull ExitCode code")
+        "host_bind FullAccess ExitCode ExitCode ({RUN}) (λcode. {})",
+        say("end\\n", "host_pure FullAccess ExitCode code")
     );
     assert_always(
         &program(&serving_turn(), &prepare(LOOP), &whole),
@@ -311,7 +311,7 @@ fn answer_with_a_write_after_the_loop() {
 fn answer_of_two_loops_in_turn() {
     let turn = bracket("said_body \"b\" passed", AGAIN);
     let both = format!(
-        "host_bind AFull ExitCode ExitCode ({LOOP}) (λ_. {})",
+        "host_bind FullAccess ExitCode ExitCode ({LOOP}) (λ_. {})",
         say("again\\n", LOOP)
     );
     assert_always(
@@ -323,8 +323,8 @@ fn answer_of_two_loops_in_turn() {
 #[test]
 fn answer_inside_an_outer_bracket() {
     let whole = bracket(
-        &format!("host_bind AFull ExitCode Body ({RUN}) (λ_. said_body \"z\" passed)"),
-        "host_pure AFull ExitCode ExitCode.Success",
+        &format!("host_bind FullAccess ExitCode Body ({RUN}) (λ_. said_body \"z\" passed)"),
+        "host_pure FullAccess ExitCode ExitCode.Success",
     );
     assert_always(
         &program(&serving_turn(), &prepare(LOOP), &whole),
@@ -370,7 +370,7 @@ fn neighbour_after_steps_that_cannot_stop() {
 
 #[test]
 fn neighbour_with_one_bracket_and_no_loop() {
-    let once = bracket("passed", "host_pure AFull ExitCode ExitCode.Success");
+    let once = bracket("passed", "host_pure FullAccess ExitCode ExitCode.Success");
     assert_always(
         &program(&quiet_turn(), &prepare(&once), &wait_for(RUN)),
         &after_preparation(""),
@@ -379,17 +379,17 @@ fn neighbour_with_one_bracket_and_no_loop() {
 
 #[test]
 fn neighbour_prepared_by_a_function_of_its_own() {
-    let ready = "host_bind AFull Said ExitCode ready \
+    let ready = "host_bind FullAccess Said ExitCode ready \
                  (λdone. match done { Err _ ↦ stop (4 : UInt8); Ok _ ↦ turns (Suc (Suc (Suc Zero))) input })";
     let source = program(&quiet_turn(), ready, &wait_for(RUN)).replace(
         "\nproc turns ",
         "
-proc ready : HostIO AFull Said visits [Console] =
-  host_bind AFull Said Said (say \"one\\n\")
+proc ready : HostIO FullAccess Said visits [Console] =
+  host_bind FullAccess Said Said (say \"one\\n\")
     (λdone.
       match done {
-        Err bad ↦ host_pure AFull Said (Err IOError Unit bad);
-        Ok _ ↦ host_bind AFull Said Said (say \"two\\n\") (λ_. say \"three\\n\")
+        Err bad ↦ host_pure FullAccess Said (Err IOError Unit bad);
+        Ok _ ↦ host_bind FullAccess Said Said (say \"two\\n\") (λ_. say \"three\\n\")
       })
 
 proc turns ",
@@ -445,7 +445,7 @@ fn neighbour_server_that_accepts_on_each_turn() {
 /// recursive function writes the arguments. `taken` is what follows `freeze`.
 fn frozen(taken: &str, turn: &str) -> String {
     format!(
-        r#"program capabilities FS AFull
+        r#"program capabilities FS FullAccess
 
 import Capability.Console.Text (write)
 
@@ -462,45 +462,45 @@ const Said : Type = Result IOError Unit
 
 const Octets : Type = Result ResourceError Bytes
 
-const lost : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit UInt8 MkUnit)
+const lost : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyErr Unit UInt8 MkUnit)
 
-proc put (octets : Bytes) : HostIO AFull Said visits [Console] =
-  host_console AFull Said (write ConsoleStream.Stdout octets)
+proc put (octets : Bytes) : HostIO FullAccess Said visits [Console] =
+  host_console FullAccess Said (write ConsoleStream.Stdout octets)
 
-proc spin (words : List Bytes) : HostIO AFull Body visits [Console] =
+proc spin (words : List Bytes) : HostIO FullAccess Body visits [Console] =
   match words {{
-    Nil ↦ host_pure AFull Body (ResourceBodyOk Unit UInt8 (7 : UInt8));
+    Nil ↦ host_pure FullAccess Body (ResourceBodyOk Unit UInt8 (7 : UInt8));
     Cons word rest ↦ {turn}
   }}
 
-proc body (words : List Bytes) (buffer : BufferHandle) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull (Result ResourceError BufferSpan) Body
-    (thaw AFull buffer (0 : Int) b"ab")
+proc body (words : List Bytes) (buffer : BufferHandle) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess (Result ResourceError BufferSpan) Body
+    (thaw FullAccess buffer (0 : Int) b"ab")
     (λstaged.
       match staged {{
         Err _ ↦ lost;
-        Ok span ↦ host_bind AFull Octets Body (freeze AFull buffer span) (λfrozen. {taken})
+        Ok span ↦ host_bind FullAccess Octets Body (freeze FullAccess buffer span) (λfrozen. {taken})
       }})
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {{
     MkProcessInput words _ _ ↦
-      host_bind AFull (Result ResourceError (ResourceBracketResult Unit UInt8)) ExitCode
-        (withBuffer AFull Unit UInt8 (64 : Int) (body words))
+      host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit UInt8)) ExitCode
+        (withBuffer FullAccess Unit UInt8 (64 : Int) (body words))
         (λclosed.
           match closed {{
-            Ok (ResourceBracketOk code) ↦ host_pure AFull ExitCode (ExitCode.Failure code);
-            Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (71 : UInt8));
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (72 : UInt8))
+            Ok (ResourceBracketOk code) ↦ host_pure FullAccess ExitCode (ExitCode.Failure code);
+            Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (71 : UInt8));
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (72 : UInt8))
           }})
   }}
 "#
     )
 }
 
-const SPIN_ALOUD: &str = "host_bind AFull Said Body (put word) (λ_. spin rest)";
-const PUT_THEN_SPIN: &str = "host_bind AFull Said Body (put b\"p\") (λ_. spin words)";
+const SPIN_ALOUD: &str = "host_bind FullAccess Said Body (put word) (λ_. spin rest)";
+const PUT_THEN_SPIN: &str = "host_bind FullAccess Said Body (put b\"p\") (λ_. spin words)";
 
 fn if_taken(next: &str) -> String {
     format!("match frozen {{ Err _ ↦ lost; Ok octets ↦ {next} }}")
@@ -517,13 +517,13 @@ fn frozen_then_a_write_and_a_loop() {
 
 #[test]
 fn frozen_octets_are_written_before_the_loop() {
-    let next = "host_bind AFull Said Body (put octets) (λ_. spin words)";
+    let next = "host_bind FullAccess Said Body (put octets) (λ_. spin words)";
     assert_frozen(&frozen(&if_taken(next), SPIN_ALOUD), "ab", "abxyz");
 }
 
 #[test]
 fn frozen_twice_before_the_loop() {
-    let next = "host_bind AFull Octets Body (freeze AFull buffer span) (λ_. spin words)";
+    let next = "host_bind FullAccess Octets Body (freeze FullAccess buffer span) (λ_. spin words)";
     assert_frozen(&frozen(&if_taken(next), SPIN_ALOUD), "", "xyz");
 }
 

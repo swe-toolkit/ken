@@ -24,7 +24,7 @@ ken run examples/tee/tee.ken.md -- [-a] [-p] [FILE]...
 
 ## The entry point
 
-The program declares `program capabilities FS AFull "/" FollowWithinScope`: it
+The program declares `program capabilities FS FullAccess "/" FollowWithinScope`: it
 creates and writes files wherever its user may, and follows symbolic links.
 `RootExecution Allow` lets root run it. It uses the interpreter and makes no
 native parity claim.
@@ -33,7 +33,7 @@ native parity claim.
 opened, in order, before the first read.
 
 ```ken
-program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
+program capabilities FS FullAccess "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -75,8 +75,8 @@ import Data.Collections.Derived (reverse)
 import Data.Text.ShellEscape (shell_escape_bytes)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -87,21 +87,21 @@ proc main
               complain
                 ExitCode
                 (t "usage: tee [-a] [-p] [FILE]...")
-                (host_pure AFull ExitCode (ExitCode.Failure 1));
+                (host_pure FullAccess ExitCode (ExitCode.Failure 1));
             Run settings names ↦
               host_bind
-                AFull
+                FullAccess
                 Progress
                 ExitCode
                 (run cap settings names)
-                (λended. host_pure AFull ExitCode (exit_code ended))
+                (λended. host_pure FullAccess ExitCode (exit_code ended))
           }
       }
   }
 
 proc run
-      (cap : Cap AFull) (settings : Settings) (names : List Bytes)
-    : HostIO AFull Progress
+      (cap : Cap FullAccess) (settings : Settings) (names : List Bytes)
+    : HostIO FullAccess Progress
     visits [FS, Console] =
   match settings {
     MkSettings append pipe ↦
@@ -206,17 +206,17 @@ a chunk of the input. Standard output is number
 ```ken
 data Written = Kept | Lost Bytes | ReaderGone
 
-data Output = MkOutput Int Bytes (Bytes → HostIO AFull Written)
+data Output = MkOutput Int Bytes (Bytes → HostIO FullAccess Written)
 
-proc write_stdout (chunk : Bytes) : HostIO AFull Written visits [Console] =
+proc write_stdout (chunk : Bytes) : HostIO FullAccess Written visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     Written
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout chunk))
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout chunk))
     (λwritten.
       host_pure
-        AFull
+        FullAccess
         Written
         (match written {
           Err cause ↦ stdout_failure cause;
@@ -242,16 +242,16 @@ fn stdout_failure (cause : IOError) : Written =
 
 proc write_replaced
       (buffer : BufferHandle) (file : Resource ResourceKind.FsHandle) (chunk : Bytes)
-    : HostIO AFull Written
+    : HostIO FullAccess Written
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Unit)
     Written
-    (writeNextBytes AFull file buffer chunk)
+    (writeNextBytes FullAccess file buffer chunk)
     (λwritten.
       host_pure
-        AFull
+        FullAccess
         Written
         (match written {
           Err e ↦ Lost (resource_reason e);
@@ -259,17 +259,17 @@ proc write_replaced
         }))
 
 proc write_appended
-      (cap : Cap AFull) (name : Bytes) (chunk : Bytes)
-    : HostIO AFull Written
+      (cap : Cap FullAccess) (name : Bytes) (chunk : Bytes)
+    : HostIO FullAccess Written
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError Unit)
     Written
-    (host_fs AFull (Result FileError Unit) (append_file AFull cap name chunk))
+    (host_fs FullAccess (Result FileError Unit) (append_file FullAccess cap name chunk))
     (λwritten.
       host_pure
-        AFull
+        FullAccess
         Written
         (match written {
           Err (MkFileError _ _ cause) ↦ Lost (io_error_text cause);
@@ -296,18 +296,18 @@ fn exit_code (progress : Progress) : ExitCode =
 
 -- `opened` holds the outputs opened so far, the last one first.
 proc open_appended
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (pipe : Bool)
       (names : List Bytes)
       (opened : List Output)
       (code : ExitCode)
-    : HostIO AFull Progress
+    : HostIO FullAccess Progress
     visits [FS, Console] =
   match names {
     Nil ↦ copy_input pipe opened code;
     Cons name rest ↦
       host_bind
-        AFull
+        FullAccess
         Written
         Progress
         (append_nothing cap name)
@@ -329,9 +329,12 @@ proc open_appended
           })
   }
 
-proc append_nothing (cap : Cap AFull) (name : Bytes) : HostIO AFull Written visits [FS] =
+proc append_nothing
+      (cap : Cap FullAccess) (name : Bytes)
+    : HostIO FullAccess Written
+    visits [FS] =
   match is_empty name {
-    True ↦ host_pure AFull Written (Lost (io_error_text IOError.NotFound));
+    True ↦ host_pure FullAccess Written (Lost (io_error_text IOError.NotFound));
     False ↦ write_appended cap name (t "")
   }
 
@@ -355,14 +358,14 @@ for which it would name the working directory.
 ```ken
 -- `number` is the number of the next output.
 proc open_replaced
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (pipe : Bool)
       (number : Int)
       (names : List Bytes)
       (opened : List Output)
       (code : ExitCode)
       (buffer : BufferHandle)
-    : HostIO AFull Progress
+    : HostIO FullAccess Progress
     visits [FS, Console] =
   match names {
     Nil ↦ copy_input pipe opened code;
@@ -375,11 +378,11 @@ proc open_replaced
             (open_replaced cap pipe number rest opened failed buffer);
         False ↦
           host_bind
-            AFull
+            FullAccess
             (Result FileError (ResourceBracketResult Progress Progress))
             Progress
             (withResource
-              AFull
+              FullAccess
               Progress
               Progress
               cap
@@ -387,7 +390,7 @@ proc open_replaced
               (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrTruncate)
               (λfile.
                 resource_as_error
-                  AFull
+                  FullAccess
                   Progress
                   (open_replaced
                     cap
@@ -411,16 +414,16 @@ proc open_replaced
 
 proc closed
       (number : Int) (name : Bytes) (bracket : ResourceBracketResult Progress Progress)
-    : HostIO AFull Progress
+    : HostIO FullAccess Progress
     visits [Console] =
   match resource_bracket_end Progress bracket {
-    ResourceReleased progress ↦ host_pure AFull Progress progress;
+    ResourceReleased progress ↦ host_pure FullAccess Progress progress;
     ResourceNoValue e ↦ not_closed name e (Nil Output);
     ResourceUnreleased progress e ↦
       match progress {
         MkProgress working _ ↦
           match has_number number working {
-            False ↦ host_pure AFull Progress progress;
+            False ↦ host_pure FullAccess Progress progress;
             True ↦ not_closed name e working
           }
       }
@@ -428,12 +431,12 @@ proc closed
 
 proc not_closed
       (name : Bytes) (e : ResourceError) (working : List Output)
-    : HostIO AFull Progress
+    : HostIO FullAccess Progress
     visits [Console] =
   complain
     Progress
     (about name (resource_reason e))
-    (host_pure AFull Progress (MkProgress working failed))
+    (host_pure FullAccess Progress (MkProgress working failed))
 
 fn has_number (number : Int) (outputs : List Output) : Bool =
   match outputs {
@@ -452,35 +455,35 @@ release of the buffer loses no output and is ignored.
 
 ```ken
 proc with_write_buffer
-      (body : ExitCode → BufferHandle → HostIO AFull Progress)
-    : HostIO AFull Progress
+      (body : ExitCode → BufferHandle → HostIO FullAccess Progress)
+    : HostIO FullAccess Progress
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult Progress Progress))
     Progress
     (withBuffer
-      AFull
+      FullAccess
       Progress
       Progress
       chunk_capacity
-      (λbuffer. resource_as_error AFull Progress (body ExitCode.Success buffer)))
+      (λbuffer. resource_as_error FullAccess Progress (body ExitCode.Success buffer)))
     (λdone.
       match done {
         Err e ↦ no_buffer e;
         Ok bracket ↦
           match resource_bracket_end Progress bracket {
-            ResourceReleased progress ↦ host_pure AFull Progress progress;
-            ResourceUnreleased progress _ ↦ host_pure AFull Progress progress;
+            ResourceReleased progress ↦ host_pure FullAccess Progress progress;
+            ResourceUnreleased progress _ ↦ host_pure FullAccess Progress progress;
             ResourceNoValue e ↦ no_buffer e
           }
       })
 
-proc no_buffer (e : ResourceError) : HostIO AFull Progress visits [Console] =
+proc no_buffer (e : ResourceError) : HostIO FullAccess Progress visits [Console] =
   complain
     Progress
     (bytes_concat (t "tee: ") (resource_reason e))
-    (host_pure AFull Progress (MkProgress (Nil Output) failed))
+    (host_pure FullAccess Progress (MkProgress (Nil Output) failed))
 
 -- The size of the buffer, and the most octets that a read gives.
 const chunk_capacity : Int = 4096
@@ -502,14 +505,14 @@ processor time, so the bound is over 50 million years away.
 ```ken
 proc copy_input
       (pipe : Bool) (opened : List Output) (code : ExitCode)
-    : HostIO AFull Progress
+    : HostIO FullAccess Progress
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Turn Progress Progress)
     Progress
     (repeat_turns
-      AFull
+      FullAccess
       Progress
       Progress
       (copy_chunk pipe)
@@ -522,37 +525,37 @@ proc copy_input
         code))
     (λturn.
       match turn {
-        Done progress ↦ host_pure AFull Progress progress;
+        Done progress ↦ host_pure FullAccess Progress progress;
         Again (MkProgress outputs _) ↦ read_failed outputs file_too_large
       })
 
 proc copy_chunk
       (pipe : Bool) (progress : Progress)
-    : HostIO AFull (Turn Progress Progress)
+    : HostIO FullAccess (Turn Progress Progress)
     visits [FS, Console] =
   match progress {
     MkProgress outputs code ↦
       match outputs {
-        Nil ↦ stop (host_pure AFull Progress progress);
+        Nil ↦ stop (host_pure FullAccess Progress progress);
         Cons _ _ ↦
           host_bind
-            AFull
+            FullAccess
             InputChunk
             (Turn Progress Progress)
-            (readStdinChunk AFull)
+            (readStdinChunk FullAccess)
             (λchunk.
               match chunk {
                 InputFailed e ↦ stop (read_failed outputs (resource_reason e));
-                InputEnd ↦ stop (host_pure AFull Progress progress);
+                InputEnd ↦ stop (host_pure FullAccess Progress progress);
                 InputOctets octets ↦
                   host_bind
-                    AFull
+                    FullAccess
                     Progress
                     (Turn Progress Progress)
                     (write_each pipe octets outputs code)
                     (λwritten.
                       host_pure
-                        AFull
+                        FullAccess
                         (Turn Progress Progress)
                         (Again Progress Progress written))
               })
@@ -560,24 +563,24 @@ proc copy_chunk
   }
 
 proc stop
-      (ending : HostIO AFull Progress)
-    : HostIO AFull (Turn Progress Progress)
+      (ending : HostIO FullAccess Progress)
+    : HostIO FullAccess (Turn Progress Progress)
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     Progress
     (Turn Progress Progress)
     ending
-    (λprogress. host_pure AFull (Turn Progress Progress) (Done Progress Progress progress))
+    (λprogress. host_pure FullAccess (Turn Progress Progress) (Done Progress Progress progress))
 
 proc read_failed
       (outputs : List Output) (why : Bytes)
-    : HostIO AFull Progress
+    : HostIO FullAccess Progress
     visits [Console] =
   complain
     Progress
     (bytes_concat (t "tee: read error: ") why)
-    (host_pure AFull Progress (MkProgress outputs failed))
+    (host_pure FullAccess Progress (MkProgress outputs failed))
 ```
 
 `write_each` writes one chunk to the outputs in turn. An output that fails
@@ -591,15 +594,15 @@ list of outputs ends the copy.
 ```ken
 proc write_each
       (pipe : Bool) (chunk : Bytes) (outputs : List Output) (code : ExitCode)
-    : HostIO AFull Progress
+    : HostIO FullAccess Progress
     visits [FS, Console] =
   match outputs {
-    Nil ↦ host_pure AFull Progress (MkProgress (Nil Output) code);
+    Nil ↦ host_pure FullAccess Progress (MkProgress (Nil Output) code);
     Cons output rest ↦
       match output {
         MkOutput _ name write_chunk ↦
           host_bind
-            AFull
+            FullAccess
             Written
             Progress
             (write_chunk chunk)
@@ -607,17 +610,17 @@ proc write_each
               match written {
                 Kept ↦
                   host_bind
-                    AFull
+                    FullAccess
                     Progress
                     Progress
                     (write_each pipe chunk rest code)
-                    (λothers. host_pure AFull Progress (with_output output others));
+                    (λothers. host_pure FullAccess Progress (with_output output others));
                 Lost why ↦
                   complain Progress (about name why) (write_each pipe chunk rest failed);
                 ReaderGone ↦
                   match pipe {
                     True ↦ write_each pipe chunk rest code;
-                    False ↦ host_pure AFull Progress (MkProgress (Nil Output) reader_gone)
+                    False ↦ host_pure FullAccess Progress (MkProgress (Nil Output) reader_gone)
                   }
               })
       }
@@ -642,15 +645,15 @@ be written is dropped and the copy goes on, as in GNU.
 ```ken
 -- Writes one line to stderr, then goes on with `next`.
 proc complain
-      (a : Type) (line : Bytes) (next : HostIO AFull a)
-    : HostIO AFull a
+      (a : Type) (line : Bytes) (next : HostIO FullAccess a)
+    : HostIO FullAccess a
     visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     a
     (host_console
-      AFull
+      FullAccess
       (Result IOError Unit)
       (write ConsoleStream.Stderr (bytes_concat line (t "\n"))))
     (λ_. next)

@@ -22,7 +22,7 @@ const KEN: &str = env!("CARGO_BIN_EXE_ken");
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
 /// The program runs `body` in a buffer bracket. `BODY` is its text.
-const PROGRAM: &str = r#"program capabilities FS AFull
+const PROGRAM: &str = r#"program capabilities FS FullAccess
 
 import Capability.Console.Text (write)
 
@@ -44,38 +44,38 @@ const Bracket : Type = ResourceBracketResult Unit Unit
 
 const Written : Type = Result IOError Unit
 
-const done : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+const done : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk Unit Unit MkUnit)
 
-proc say (text : Bytes) : HostIO AFull Written visits [Console] =
-  host_console AFull Written (write ConsoleStream.Stdout text)
+proc say (text : Bytes) : HostIO FullAccess Written visits [Console] =
+  host_console FullAccess Written (write ConsoleStream.Stdout text)
 
-proc last (text : Bytes) : HostIO AFull Body visits [Console] =
-  host_bind AFull Written Body (say text) (λ_. done)
+proc last (text : Bytes) : HostIO FullAccess Body visits [Console] =
+  host_bind FullAccess Written Body (say text) (λ_. done)
 
-proc synced (file : Resource ResourceKind.FsHandle) : HostIO AFull Body visits [FS, Console] =
+proc synced (file : Resource ResourceKind.FsHandle) : HostIO FullAccess Body visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Unit)
     Body
-    (sync AFull file)
+    (sync FullAccess file)
     (λanswer. match answer { Err _ ↦ last b"not synced\n"; Ok _ ↦ last b"synced\n" })
 
-proc body (cap : Cap AFull) : HostIO AFull Body visits [FS, Console] = BODY
+proc body (cap : Cap FullAccess) : HostIO FullAccess Body visits [FS, Console] = BODY
 
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError Bracket)
         ExitCode
-        (withBuffer AFull Unit Unit (8 : Int) (λ_. body cap))
+        (withBuffer FullAccess Unit Unit (8 : Int) (λ_. body cap))
         (λoutcome.
           match outcome {
-            Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
-            Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8));
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (8 : UInt8))
+            Ok (ResourceBracketOk _) ↦ host_pure FullAccess ExitCode ExitCode.Success;
+            Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (7 : UInt8));
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (8 : UInt8))
           })
   }
 "#;
@@ -124,7 +124,7 @@ fn assert_prints(body: &str, output: &str) {
 /// Writes a line and goes on with `rest`.
 fn first(rest: &str) -> String {
     format!(
-        "host_bind AFull Written Body (say b\"first\\n\") (λanswer. match answer {{ \
+        "host_bind FullAccess Written Body (say b\"first\\n\") (λanswer. match answer {{ \
          Err _ ↦ last b\"not written\\n\"; Ok _ ↦ {rest} }})"
     )
 }
@@ -132,7 +132,7 @@ fn first(rest: &str) -> String {
 /// Creates `name` in a bracket, syncs it there, and goes on with `rest`.
 fn created(name: &str, rest: &str) -> String {
     format!(
-        "host_bind AFull (Result FileError Bracket) Body (withResource AFull Unit Unit cap \
+        "host_bind FullAccess (Result FileError Bracket) Body (withResource FullAccess Unit Unit cap \
          b\"{name}\" (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateNew) synced) \
          (λ_. {rest})"
     )
@@ -141,14 +141,14 @@ fn created(name: &str, rest: &str) -> String {
 /// Runs `inner` in a buffer bracket and goes on with `rest`.
 fn buffered(inner: &str, rest: &str) -> String {
     format!(
-        "host_bind AFull (Result ResourceError Bracket) Body (withBuffer AFull Unit Unit \
+        "host_bind FullAccess (Result ResourceError Bracket) Body (withBuffer FullAccess Unit Unit \
          (4 : Int) (λ_. {inner})) (λ_. {rest})"
     )
 }
 
 /// Runs `inner`, which is a whole body, and goes on with `rest`.
 fn wrapped(inner: &str, rest: &str) -> String {
-    format!("host_bind AFull Body Body ({inner}) (λ_. {rest})")
+    format!("host_bind FullAccess Body Body ({inner}) (λ_. {rest})")
 }
 
 const LAST: &str = r#"last b"last\n""#;

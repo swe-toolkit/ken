@@ -1,4 +1,4 @@
-program capabilities FS APartial
+program capabilities FS ReadOnly
 import Capability.Process.Exit (host_pure)
 
 data Vec (A : Type) : Nat -> Type where {
@@ -24,9 +24,9 @@ fn zip3 (n : Nat) (v : Vec Int n) (w : Vec Int n) (u : Vec Int n) : Vec Int n =
 
 const checkResult : Bool = eq_int (sumV (Suc (Suc Zero)) (zip3 (Suc (Suc Zero)) (VCons Int (Suc Zero) 1 (VCons Int Zero 2 (VNil Int))) (VCons Int (Suc Zero) 3 (VCons Int Zero 4 (VNil Int))) (VCons Int (Suc Zero) 5 (VCons Int Zero 6 (VNil Int))))) 21
 
-fn main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode =
+fn main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode =
   match checkResult {
-    True |-> host_pure APartial ExitCode ExitCode.Success;
-    False |-> host_pure APartial ExitCode (ExitCode.Failure 1)
+    True |-> host_pure ReadOnly ExitCode ExitCode.Success;
+    False |-> host_pure ReadOnly ExitCode (ExitCode.Failure 1)
   }

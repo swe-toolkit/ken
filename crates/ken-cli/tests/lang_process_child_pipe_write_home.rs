@@ -47,8 +47,8 @@ fn interpreter_writes_child_stdin_closes_early_then_observes_exit() {
 /// accepted client is run separately above.
 #[test]
 fn write_pipe_rejects_a_read_end_at_type_checking() {
-    let old = "write_pipe AFull writable buffer span";
-    let replacement = "write_pipe AFull readable buffer span";
+    let old = "write_pipe FullAccess writable buffer span";
+    let replacement = "write_pipe FullAccess readable buffer span";
     assert_eq!(CLIENT.matches(old).count(), 1, "one write call to perturb");
     let wrong = CLIENT.replacen(old, replacement, 1);
     let mut env = ElabEnv::new().expect("prelude");

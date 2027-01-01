@@ -57,13 +57,13 @@ import Capability.Process.Exit (host_clock, host_bind, host_console)
 import Capability.Console.Text (flush)
 import Capability.Time.WallClock (wall_now)
 proc after_flush (_outcome : Result IOError Unit)
-  : HostIO AFull Instant visits [Clock] =
-  host_clock AFull Instant wall_now
+  : HostIO FullAccess Instant visits [Clock] =
+  host_clock FullAccess Instant wall_now
 
 proc {target_name} (_value : Unit)
-  : HostIO AFull Instant visits [Console, Clock] =
-  host_bind AFull (Result IOError Unit) Instant
-    (host_console AFull (Result IOError Unit) (flush ConsoleStream.Stdout))
+  : HostIO FullAccess Instant visits [Console, Clock] =
+  host_bind FullAccess (Result IOError Unit) Instant
+    (host_console FullAccess (Result IOError Unit) (flush ConsoleStream.Stdout))
     (\outcome. after_flush outcome)
 "#
     );
@@ -856,8 +856,8 @@ fn temporal_symbols_consume_the_one_checked_b1_alphabet() {
 import Capability.Process.Exit (host_console)
 import Capability.Console.Text (flush)
 proc target (_value : Unit)
-  : HostIO AFull (Result IOError Unit) visits [Console] =
-  host_console AFull (Result IOError Unit) (flush ConsoleStream.Stdout)
+  : HostIO FullAccess (Result IOError Unit) visits [Console] =
+  host_console FullAccess (Result IOError Unit) (flush ConsoleStream.Stdout)
 "#,
         )
         .with_roots(catalog_roots::roots()),

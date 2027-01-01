@@ -42,7 +42,7 @@ a FILE is to be followed, [Operands](#operands) finds the place without links
 first.
 
 ```ken
-program capabilities FS AFull "/", RootExecution Allow
+program capabilities FS FullAccess "/", RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -99,8 +99,8 @@ import Data.Sums.Combinators (is_some)
 import Data.Text.ShellEscape (shell_escape_always_bytes, shell_escape_bytes)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -111,17 +111,22 @@ proc main
             (MkOptions False False False False)
             argv {
             Refused problem ↦
-              host_bind AFull Bytes ExitCode (hint cap argv) (λadvice. refuse problem advice);
+              host_bind
+                FullAccess
+                Bytes
+                ExitCode
+                (hint cap argv)
+                (λadvice. refuse problem advice);
             Parsed options operands ↦
               match operands {
                 Nil ↦
                   match forced options {
-                    True ↦ host_pure AFull ExitCode ExitCode.Success;
+                    True ↦ host_pure FullAccess ExitCode ExitCode.Success;
                     False ↦ refuse (t "missing operand") b""
                   };
                 Cons _ _ ↦
                   host_bind
-                    AFull
+                    FullAccess
                     Status
                     ExitCode
                     (remove_operands
@@ -141,19 +146,19 @@ proc main
 data Status = MkStatus Bool LostOutput
 
 proc remove_operands
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (working : Bytes)
       (options : Options)
       (limit : Nat)
       (operands : List Bytes)
       (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [FS, Console] =
   match operands {
-    Nil ↦ host_pure AFull Status status;
+    Nil ↦ host_pure FullAccess Status status;
     Cons operand rest ↦
       host_bind
-        AFull
+        FullAccess
         Status
         Status
         (remove_operand cap working options limit operand status)
@@ -281,9 +286,9 @@ fn parse (posix : Bool) (options : Options) (args : List Bytes) : Parse =
   }
 
 -- The advice for a refused option, or nothing.
-proc hint (cap : Cap AFull) (args : List Bytes) : HostIO AFull Bytes visits [FS] =
+proc hint (cap : Cap FullAccess) (args : List Bytes) : HostIO FullAccess Bytes visits [FS] =
   match args {
-    Nil ↦ host_pure AFull Bytes b"";
+    Nil ↦ host_pure FullAccess Bytes b"";
     Cons argument rest ↦
       match argument_kind argument {
         Operand ↦ hint cap rest;
@@ -294,20 +299,20 @@ proc hint (cap : Cap AFull) (args : List Bytes) : HostIO AFull Bytes visits [FS]
   }
 
 proc hint_file
-      (cap : Cap AFull) (argument : Bytes) (rest : List Bytes)
-    : HostIO AFull Bytes
+      (cap : Cap FullAccess) (argument : Bytes) (rest : List Bytes)
+    : HostIO FullAccess Bytes
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError FileMetadata)
     Bytes
-    (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap argument))
+    (host_fs FullAccess (Result FileError FileMetadata) (file_metadata FullAccess cap argument))
     (λfound.
       match found {
         Err _ ↦ hint cap rest;
         Ok _ ↦
           host_pure
-            AFull
+            FullAccess
             Bytes
             (bytes_concat
               (around b"Try 'rm ./" (shell_escape_bytes argument) b"' to remove the file ")
@@ -350,13 +355,13 @@ to a directory that GNU would empty, and the tool does not hide that it did not.
 
 ```ken
 proc remove_operand
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (working : Bytes)
       (options : Options)
       (limit : Nat)
       (operand : Bytes)
       (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [FS, Console] =
   let label : Bytes =
     one_last_slash operand
@@ -373,7 +378,7 @@ proc remove_operand
             match ending segments {
               Plain ↦
                 host_bind
-                  AFull
+                  FullAccess
                   Found
                   Status
                   (find cap working (recursive options) absolute segments)
@@ -402,7 +407,7 @@ proc remove_operand
 -- An operand of slashes alone.
 proc keep_root
       (options : Options) (label : Bytes) (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [Console] =
   match recursive options {
     True ↦ refuse_root label status;
@@ -418,41 +423,41 @@ proc keep_root
 data Found = At Bytes | IsRoot | Nowhere IOError
 
 proc find
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (working : Bytes)
       (keep : Bool)
       (absolute : Bool)
       (segments : List (List UInt8))
-    : HostIO AFull Found
+    : HostIO FullAccess Found
     visits [FS] =
   let path : Bytes =
     path_render (MkPath absolute segments)
   in
     host_bind
-      AFull
+      FullAccess
       (Result IOError FileMetadata)
       Found
-      (entry_metadata AFull cap path)
+      (entry_metadata FullAccess cap path)
       (λseen.
         match seen {
           Ok metadata ↦ unless_root cap keep path metadata;
           Err reason ↦
             match is_barred reason {
-              False ↦ host_pure AFull Found (Nowhere reason);
+              False ↦ host_pure FullAccess Found (Nowhere reason);
               True ↦
                 host_bind
-                  AFull
+                  FullAccess
                   Answer
                   Found
                   (resolve
-                    AFull
-                    (job_in AFull cap AllPresent working)
+                    FullAccess
+                    (job_in FullAccess cap AllPresent working)
                     Follow
                     (path_render (MkPath absolute (all_but_last segments))))
                   (λanswer.
                     match answer {
-                      Fails problem ↦ host_pure AFull Found (Nowhere problem);
-                      CannotTell ↦ host_pure AFull Found (Nowhere reason);
+                      Fails problem ↦ host_pure FullAccess Found (Nowhere problem);
+                      CannotTell ↦ host_pure FullAccess Found (Nowhere reason);
                       Resolved place _ ↦
                         find_in
                           cap
@@ -462,34 +467,37 @@ proc find
             }
         })
 
-proc find_in (cap : Cap AFull) (keep : Bool) (path : Bytes) : HostIO AFull Found visits [FS] =
+proc find_in
+      (cap : Cap FullAccess) (keep : Bool) (path : Bytes)
+    : HostIO FullAccess Found
+    visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError FileMetadata)
     Found
-    (entry_metadata AFull cap path)
+    (entry_metadata FullAccess cap path)
     (λseen.
       match seen {
-        Err reason ↦ host_pure AFull Found (Nowhere reason);
+        Err reason ↦ host_pure FullAccess Found (Nowhere reason);
         Ok metadata ↦ unless_root cap keep path metadata
       })
 
 -- Only `-r` keeps the root by its device and inode, as in GNU.
 proc unless_root
-      (cap : Cap AFull) (keep : Bool) (path : Bytes) (metadata : FileMetadata)
-    : HostIO AFull Found
+      (cap : Cap FullAccess) (keep : Bool) (path : Bytes) (metadata : FileMetadata)
+    : HostIO FullAccess Found
     visits [FS] =
   match keep {
-    False ↦ host_pure AFull Found (At path);
+    False ↦ host_pure FullAccess Found (At path);
     True ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError FileMetadata)
         Found
-        (entry_metadata AFull cap b"/")
+        (entry_metadata FullAccess cap b"/")
         (λroot.
           host_pure
-            AFull
+            FullAccess
             Found
             (match root {
               Err reason ↦ Nowhere reason;
@@ -564,7 +572,7 @@ there is something in it, and refuses otherwise, also if it may not be read. A
 
 ```ken
 proc keep_dots
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (working : Bytes)
       (options : Options)
       (parent : Bool)
@@ -572,10 +580,10 @@ proc keep_dots
       (segments : List (List UInt8))
       (label : Bytes)
       (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     Found
     Status
     (find cap working False absolute segments)
@@ -599,11 +607,15 @@ proc keep_dots
       })
 
 proc keep_directory
-      (cap : Cap AFull) (options : Options) (path : Bytes) (label : Bytes) (status : Status)
-    : HostIO AFull Status
+      (cap : Cap FullAccess)
+      (options : Options)
+      (path : Bytes)
+      (label : Bytes)
+      (status : Status)
+    : HostIO FullAccess Status
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     Listing
     Status
     (list_directory cap path)
@@ -666,7 +678,7 @@ const sixty_four : Nat = mul four (mul four four)
 const bound : Nat = mul sixty_four sixty_four
 
 proc remove_entry
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (options : Options)
       (limit : Nat)
       (rounds : Nat)
@@ -675,10 +687,10 @@ proc remove_entry
       (path : Bytes)
       (label : Bytes)
       (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Kind)
     Status
     (look cap path)
@@ -702,27 +714,34 @@ proc remove_entry
       })
 
 proc remove_leaf
-      (cap : Cap AFull) (options : Options) (path : Bytes) (label : Bytes) (status : Status)
-    : HostIO AFull Status
+      (cap : Cap FullAccess)
+      (options : Options)
+      (path : Bytes)
+      (label : Bytes)
+      (status : Status)
+    : HostIO FullAccess Status
     visits [FS, Console] =
   removal
     options
     b"removed "
     label
-    (remove_file AFull cap path)
+    (remove_file FullAccess cap path)
     (λreason. fail options label reason status)
     status
 
 -- What the entry itself is.
-proc look (cap : Cap AFull) (path : Bytes) : HostIO AFull (Result IOError Kind) visits [FS] =
+proc look
+      (cap : Cap FullAccess) (path : Bytes)
+    : HostIO FullAccess (Result IOError Kind)
+    visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError FileMetadata)
     (Result IOError Kind)
-    (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap path))
+    (host_fs FullAccess (Result FileError FileMetadata) (file_metadata FullAccess cap path))
     (λfound.
       host_pure
-        AFull
+        FullAccess
         (Result IOError Kind)
         (match found {
           Err problem ↦ Err IOError Kind (cause problem);
@@ -745,7 +764,7 @@ fn entry_kind (kind : FileKind) : Kind =
   }
 
 proc remove_tree
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (options : Options)
       (limit : Nat)
       (rounds : Nat)
@@ -754,13 +773,13 @@ proc remove_tree
       (path : Bytes)
       (label : Bytes)
       (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [FS, Console] =
   match bool_or (recursive options) (empty_too options) {
     False ↦ fail options label IOError.IsDirectory status;
     True ↦
       host_bind
-        AFull
+        FullAccess
         Listing
         Status
         (list_directory cap path)
@@ -827,13 +846,13 @@ proc remove_tree
 -- not be removed then. Only `answer` says that it is not there any more.
 proc fail_unread
       (options : Options) (label : Bytes) (reason : Bytes) (answer : IOError) (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [Console] =
   match finding answer {
     Missing ↦ fail options label answer status;
     NoDirectory ↦
       match forced options {
-        True ↦ host_pure AFull Status status;
+        True ↦ host_pure FullAccess Status status;
         False ↦ report label reason status
       };
     Barred ↦ report label reason status;
@@ -841,25 +860,25 @@ proc fail_unread
   }
 
 proc remove_emptied
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (options : Options)
       (path : Bytes)
       (label : Bytes)
-      (failed : IOError → HostIO AFull Status)
+      (failed : IOError → HostIO FullAccess Status)
       (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [FS, Console] =
   removal
     options
     b"removed directory "
     label
-    (remove_directory AFull cap False path)
+    (remove_directory FullAccess cap False path)
     failed
     status
 
 -- The entries first. Their own status says whether one of them stayed.
 proc remove_full
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (options : Options)
       (limit : Nat)
       (rounds : Nat)
@@ -869,12 +888,12 @@ proc remove_full
       (prefix : Bytes)
       (names : List Bytes)
       (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [FS, Console] =
   match status {
     MkStatus before output ↦
       host_bind
-        AFull
+        FullAccess
         Status
         Status
         (remove_entries
@@ -891,7 +910,7 @@ proc remove_full
           match inside {
             MkStatus stayed now ↦
               match stayed {
-                True ↦ host_pure AFull Status inside;
+                True ↦ host_pure FullAccess Status inside;
                 False ↦
                   remove_emptied
                     cap
@@ -905,7 +924,7 @@ proc remove_full
   }
 
 proc remove_entries
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (options : Options)
       (limit : Nat)
       (rounds : Nat)
@@ -914,13 +933,13 @@ proc remove_entries
       (label_prefix : Bytes)
       (names : List Bytes)
       (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [FS, Console] =
   match names {
-    Nil ↦ host_pure AFull Status status;
+    Nil ↦ host_pure FullAccess Status status;
     Cons name rest ↦
       host_bind
-        AFull
+        FullAccess
         Status
         Status
         (remove_entry
@@ -967,15 +986,18 @@ data Listing = Names (List Bytes) | Unread Bytes
 
 const batch_doublings : Nat = mul four (Suc (Suc four))
 
-proc list_directory (cap : Cap AFull) (path : Bytes) : HostIO AFull Listing visits [FS] =
+proc list_directory
+      (cap : Cap FullAccess) (path : Bytes)
+    : HostIO FullAccess Listing
+    visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError (ResourceBracketResult Listing Listing))
     Listing
-    (withDirectory AFull Listing Listing cap path read_names)
+    (withDirectory FullAccess Listing Listing cap path read_names)
     (λopened.
       host_pure
-        AFull
+        FullAccess
         Listing
         (match opened {
           Err problem ↦ unopened (cause problem);
@@ -1000,13 +1022,13 @@ fn unopened (reason : IOError) : Listing =
 
 proc read_names
       (dir : DirectoryHandle)
-    : HostIO AFull (ResourceBodyResult Listing Listing)
+    : HostIO FullAccess (ResourceBodyResult Listing Listing)
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     DirectoryListing
     (ResourceBodyResult Listing Listing)
-    (readDirectoryEntries AFull dir batch_doublings)
+    (readDirectoryEntries FullAccess dir batch_doublings)
     (λread.
       listed
         (match read {
@@ -1015,8 +1037,11 @@ proc read_names
           DirectoryExceeded _ ↦ Unread file_too_large
         }))
 
-fn listed (listing : Listing) : HostIO AFull (ResourceBodyResult Listing Listing) =
-  host_pure AFull (ResourceBodyResult Listing Listing) (ResourceBodyErr Listing Listing listing)
+fn listed (listing : Listing) : HostIO FullAccess (ResourceBodyResult Listing Listing) =
+  host_pure
+    FullAccess
+    (ResourceBodyResult Listing Listing)
+    (ResourceBodyErr Listing Listing listing)
 
 fn entry_name (entry : DirEntry) : Bytes =
   match entry {
@@ -1042,35 +1067,35 @@ proc removal
       (options : Options)
       (done : Bytes)
       (label : Bytes)
-      (operation : FS AFull (Result FileError Unit))
-      (failed : IOError → HostIO AFull Status)
+      (operation : FS FullAccess (Result FileError Unit))
+      (failed : IOError → HostIO FullAccess Status)
       (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError Unit)
     Status
-    (host_fs AFull (Result FileError Unit) operation)
+    (host_fs FullAccess (Result FileError Unit) operation)
     (λremoved.
       match removed {
         Err problem ↦ failed (cause problem);
         Ok _ ↦
           match verbose options {
-            False ↦ host_pure AFull Status status;
+            False ↦ host_pure FullAccess Status status;
             True ↦ announce (around done (shell_escape_always_bytes label) b"\n") status
           }
       })
 
-proc announce (line : Bytes) (status : Status) : HostIO AFull Status visits [Console] =
+proc announce (line : Bytes) (status : Status) : HostIO FullAccess Status visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     Status
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout line))
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout line))
     (λwritten.
       host_pure
-        AFull
+        FullAccess
         Status
         (match status {
           MkStatus stayed output ↦ MkStatus stayed (after_write written output)
@@ -1078,10 +1103,10 @@ proc announce (line : Bytes) (status : Status) : HostIO AFull Status visits [Con
 
 proc fail
       (options : Options) (label : Bytes) (reason : IOError) (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [Console] =
   match bool_and (forced options) (is_absence reason) {
-    True ↦ host_pure AFull Status status;
+    True ↦ host_pure FullAccess Status status;
     False ↦ report label (io_error_text reason) status
   }
 
@@ -1124,13 +1149,13 @@ fn finding (reason : IOError) : Finding =
 
 proc report
       (label : Bytes) (reason : Bytes) (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [Console] =
   complain
     (bytes_concat (around b"cannot remove " (shell_escape_always_bytes label) b": ") reason)
     status
 
-proc refuse_root (label : Bytes) (status : Status) : HostIO AFull Status visits [Console] =
+proc refuse_root (label : Bytes) (status : Status) : HostIO FullAccess Status visits [Console] =
   complain
     (bytes_concat
       (around
@@ -1143,25 +1168,25 @@ proc refuse_root (label : Bytes) (status : Status) : HostIO AFull Status visits 
       b"\nrm: use --no-preserve-root to override this failsafe")
     status
 
-proc refuse_dots (label : Bytes) (status : Status) : HostIO AFull Status visits [Console] =
+proc refuse_dots (label : Bytes) (status : Status) : HostIO FullAccess Status visits [Console] =
   complain
     (bytes_concat
       b"refusing to remove '.' or '..' directory: skipping "
       (shell_escape_always_bytes label))
     status
 
-proc complain (message : Bytes) (status : Status) : HostIO AFull Status visits [Console] =
+proc complain (message : Bytes) (status : Status) : HostIO FullAccess Status visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     Status
     (host_console
-      AFull
+      FullAccess
       (Result IOError Unit)
       (write ConsoleStream.Stderr (around b"rm: " message b"\n")))
     (λ_.
       match status {
-        MkStatus _ output ↦ host_pure AFull Status (MkStatus True (after_message output))
+        MkStatus _ output ↦ host_pure FullAccess Status (MkStatus True (after_message output))
       })
 
 fn cause (problem : FileError) : IOError =
@@ -1197,14 +1222,14 @@ A message on stderr after the last lost line makes GNU forget it, and the line
 is then `rm: write error`.
 
 ```ken
-proc finish (status : Status) : HostIO AFull ExitCode visits [Console] =
+proc finish (status : Status) : HostIO FullAccess ExitCode visits [Console] =
   match status {
     MkStatus stayed output ↦
       match write_error_text output {
         Some problem ↦ say (around b"rm: " problem b"\n");
         None ↦
           host_pure
-            AFull
+            FullAccess
             ExitCode
             (match stayed {
               True ↦ ExitCode.Failure 1;
@@ -1213,7 +1238,7 @@ proc finish (status : Status) : HostIO AFull ExitCode visits [Console] =
       }
   }
 
-proc refuse (problem : Bytes) (advice : Bytes) : HostIO AFull ExitCode visits [Console] =
+proc refuse (problem : Bytes) (advice : Bytes) : HostIO FullAccess ExitCode visits [Console] =
   say
     (bytes_concat
       (around b"rm: " problem b"\n")
@@ -1221,13 +1246,13 @@ proc refuse (problem : Bytes) (advice : Bytes) : HostIO AFull ExitCode visits [C
 
 -- Writes `message` to stderr and exits with 1. A failure to write it is not
 -- reported.
-proc say (message : Bytes) : HostIO AFull ExitCode visits [Console] =
+proc say (message : Bytes) : HostIO FullAccess ExitCode visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stderr message))
-    (λ_. host_pure AFull ExitCode (ExitCode.Failure 1))
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stderr message))
+    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure 1))
 
 fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
   bytes_concat before (bytes_concat text after)

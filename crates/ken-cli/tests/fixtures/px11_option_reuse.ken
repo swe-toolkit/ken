@@ -1,4 +1,4 @@
-program capabilities FS AFull, Net Loopback Unix, RootExecution Allow
+program capabilities FS FullAccess, Net Loopback Unix, RootExecution Allow
 
 import Capability.Net.Stream
   (SocketAddress,
@@ -66,21 +66,21 @@ fn classify (outcome : Result ResourceError (ResourceBracketResult UInt8 Unit)) 
     Err _ ↦ ExitCode.Failure 90
   }
 
-const settled : HostIO AFull (ResourceBodyResult UInt8 Unit) =
-  host_pure AFull (ResourceBodyResult UInt8 Unit) (ResourceBodyOk UInt8 Unit MkUnit)
+const settled : HostIO FullAccess (ResourceBodyResult UInt8 Unit) =
+  host_pure FullAccess (ResourceBodyResult UInt8 Unit) (ResourceBodyOk UInt8 Unit MkUnit)
 
 fn listener_settled (_listener : Resource ResourceKind.SocketListener)
-    : HostIO AFull (ResourceBodyResult UInt8 Unit) = settled
+    : HostIO FullAccess (ResourceBodyResult UInt8 Unit) = settled
 
 fn accepted_settled (_accepted : Resource ResourceKind.SocketStream)
-    : HostIO AFull (ResourceBodyResult UInt8 Unit) = settled
+    : HostIO FullAccess (ResourceBodyResult UInt8 Unit) = settled
 
-proc listen_and_settle (reuse : Bool) (cap : Cap AFull) (address : SocketAddress)
-    : HostIO AFull (Result ResourceError (ResourceBracketResult UInt8 Unit))
+proc listen_and_settle (reuse : Bool) (cap : Cap FullAccess) (address : SocketAddress)
+    : HostIO FullAccess (Result ResourceError (ResourceBracketResult UInt8 Unit))
     visits [Net] =
   match reuse {
-    True ↦ with_reusable_socket_listener AFull UInt8 Unit cap address listener_settled;
-    False ↦ with_socket_listener AFull UInt8 Unit cap address listener_settled
+    True ↦ with_reusable_socket_listener FullAccess UInt8 Unit cap address listener_settled;
+    False ↦ with_socket_listener FullAccess UInt8 Unit cap address listener_settled
   }
 
 -- The accepted stream is released inside the client's bracket, so the
@@ -88,82 +88,82 @@ proc listen_and_settle (reuse : Bool) (cap : Cap AFull) (address : SocketAddress
 proc connected_body
       (listener : Resource ResourceKind.SocketListener)
       (_client : Resource ResourceKind.SocketStream)
-    : HostIO AFull (ResourceBodyResult UInt8 Unit)
+    : HostIO FullAccess (ResourceBodyResult UInt8 Unit)
     visits [Net] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult UInt8 Unit))
     (ResourceBodyResult UInt8 Unit)
-    (with_socket_accept AFull UInt8 Unit listener accepted_settled)
+    (with_socket_accept FullAccess UInt8 Unit listener accepted_settled)
     (λoutcome.
       match outcome {
         Ok (ResourceBracketOk _) ↦ settled;
-        Ok _ ↦ host_pure AFull (ResourceBodyResult UInt8 Unit) (ResourceBodyErr UInt8 Unit (61 : UInt8));
-        Err _ ↦ host_pure AFull (ResourceBodyResult UInt8 Unit) (ResourceBodyErr UInt8 Unit (62 : UInt8))
+        Ok _ ↦ host_pure FullAccess (ResourceBodyResult UInt8 Unit) (ResourceBodyErr UInt8 Unit (61 : UInt8));
+        Err _ ↦ host_pure FullAccess (ResourceBodyResult UInt8 Unit) (ResourceBodyErr UInt8 Unit (62 : UInt8))
       })
 
 -- The first listener's body returns the bound address after one
 -- connection has been accepted and both of its streams released.
-proc first_body (cap : Cap AFull) (listener : Resource ResourceKind.SocketListener)
-    : HostIO AFull (ResourceBodyResult UInt8 SocketAddress)
+proc first_body (cap : Cap FullAccess) (listener : Resource ResourceKind.SocketListener)
+    : HostIO FullAccess (ResourceBodyResult UInt8 SocketAddress)
     visits [Net] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError SocketAddress)
     (ResourceBodyResult UInt8 SocketAddress)
-    (socket_local_address AFull (ListeningSocket listener))
+    (socket_local_address FullAccess (ListeningSocket listener))
     (λlocal.
       match local {
         Err _ ↦
           host_pure
-            AFull
+            FullAccess
             (ResourceBodyResult UInt8 SocketAddress)
             (ResourceBodyErr UInt8 SocketAddress (63 : UInt8));
         Ok bound ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError (ResourceBracketResult UInt8 Unit))
             (ResourceBodyResult UInt8 SocketAddress)
-            (with_socket_connection AFull UInt8 Unit cap bound (connected_body listener))
+            (with_socket_connection FullAccess UInt8 Unit cap bound (connected_body listener))
             (λoutcome.
               match outcome {
                 Ok (ResourceBracketOk _) ↦
                   host_pure
-                    AFull
+                    FullAccess
                     (ResourceBodyResult UInt8 SocketAddress)
                     (ResourceBodyOk UInt8 SocketAddress bound);
                 Ok (ResourceBracketResult.ResourceBracketBodyError code) ↦
                   host_pure
-                    AFull
+                    FullAccess
                     (ResourceBodyResult UInt8 SocketAddress)
                     (ResourceBodyErr UInt8 SocketAddress code);
                 Ok _ ↦
                   host_pure
-                    AFull
+                    FullAccess
                     (ResourceBodyResult UInt8 SocketAddress)
                     (ResourceBodyErr UInt8 SocketAddress (64 : UInt8));
                 Err _ ↦
                   host_pure
-                    AFull
+                    FullAccess
                     (ResourceBodyResult UInt8 SocketAddress)
                     (ResourceBodyErr UInt8 SocketAddress (65 : UInt8))
               })
       })
 
-proc first_round (reuse : Bool) (cap : Cap AFull)
-    : HostIO AFull (Result ResourceError (ResourceBracketResult UInt8 SocketAddress))
+proc first_round (reuse : Bool) (cap : Cap FullAccess)
+    : HostIO FullAccess (Result ResourceError (ResourceBracketResult UInt8 SocketAddress))
     visits [Net] =
   match reuse {
-    True ↦ with_reusable_socket_listener AFull UInt8 SocketAddress cap address4 (first_body cap);
-    False ↦ with_socket_listener AFull UInt8 SocketAddress cap address4 (first_body cap)
+    True ↦ with_reusable_socket_listener FullAccess UInt8 SocketAddress cap address4 (first_body cap);
+    False ↦ with_socket_listener FullAccess UInt8 SocketAddress cap address4 (first_body cap)
   }
 
 -- Modes "rr", "pp" and "pr": the first listener (r reusable, p plain)
 -- accepts one connection and is released; the second rebinds its port.
 -- The exit code classifies the second acquisition.
-proc rebind (mode : Bytes) (cap : Cap AFull) : HostIO AFull ExitCode visits [Net] =
+proc rebind (mode : Bytes) (cap : Cap FullAccess) : HostIO FullAccess ExitCode visits [Net] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult UInt8 SocketAddress))
     ExitCode
     (first_round (reusable_at mode (0 : Int)) cap)
@@ -171,73 +171,73 @@ proc rebind (mode : Bytes) (cap : Cap AFull) : HostIO AFull ExitCode visits [Net
       match first {
         Ok (ResourceBracketOk bound) ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError (ResourceBracketResult UInt8 Unit))
             ExitCode
             (listen_and_settle (reusable_at mode (1 : Int)) cap bound)
-            (λsecond. host_pure AFull ExitCode (classify second));
+            (λsecond. host_pure FullAccess ExitCode (classify second));
         Ok (ResourceBracketResult.ResourceBracketBodyError code) ↦
-          host_pure AFull ExitCode (ExitCode.Failure code);
-        Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure 66);
-        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 67)
+          host_pure FullAccess ExitCode (ExitCode.Failure code);
+        Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 66);
+        Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 67)
       })
 
 -- Mode "live": a second reusable listener on a live reusable listener's
 -- port, inside the first one's bracket.
-proc live_body (cap : Cap AFull) (listener : Resource ResourceKind.SocketListener)
-    : HostIO AFull (ResourceBodyResult UInt8 ExitCode)
+proc live_body (cap : Cap FullAccess) (listener : Resource ResourceKind.SocketListener)
+    : HostIO FullAccess (ResourceBodyResult UInt8 ExitCode)
     visits [Net] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError SocketAddress)
     (ResourceBodyResult UInt8 ExitCode)
-    (socket_local_address AFull (ListeningSocket listener))
+    (socket_local_address FullAccess (ListeningSocket listener))
     (λlocal.
       match local {
         Err _ ↦
           host_pure
-            AFull
+            FullAccess
             (ResourceBodyResult UInt8 ExitCode)
             (ResourceBodyErr UInt8 ExitCode (63 : UInt8));
         Ok bound ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError (ResourceBracketResult UInt8 Unit))
             (ResourceBodyResult UInt8 ExitCode)
             (listen_and_settle True cap bound)
             (λsecond.
               host_pure
-                AFull
+                FullAccess
                 (ResourceBodyResult UInt8 ExitCode)
                 (ResourceBodyOk UInt8 ExitCode (classify second)))
       })
 
-proc live (cap : Cap AFull) : HostIO AFull ExitCode visits [Net] =
+proc live (cap : Cap FullAccess) : HostIO FullAccess ExitCode visits [Net] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult UInt8 ExitCode))
     ExitCode
-    (with_reusable_socket_listener AFull UInt8 ExitCode cap address4 (live_body cap))
+    (with_reusable_socket_listener FullAccess UInt8 ExitCode cap address4 (live_body cap))
     (λfirst.
       match first {
-        Ok (ResourceBracketOk exit) ↦ host_pure AFull ExitCode exit;
+        Ok (ResourceBracketOk exit) ↦ host_pure FullAccess ExitCode exit;
         Ok (ResourceBracketResult.ResourceBracketBodyError code) ↦
-          host_pure AFull ExitCode (ExitCode.Failure code);
-        Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure 66);
-        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 67)
+          host_pure FullAccess ExitCode (ExitCode.Failure code);
+        Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 66);
+        Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 67)
       })
 
 -- Mode "unix": a reusable listener on the Unix path.
-proc unix_listen (cap : Cap AFull) (path : Bytes) : HostIO AFull ExitCode visits [Net] =
+proc unix_listen (cap : Cap FullAccess) (path : Bytes) : HostIO FullAccess ExitCode visits [Net] =
   match socket_unix_path path {
-    Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 75);
+    Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 75);
     Ok address ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError (ResourceBracketResult UInt8 Unit))
         ExitCode
         (listen_and_settle True cap address)
-        (λoutcome. host_pure AFull ExitCode (classify outcome))
+        (λoutcome. host_pure FullAccess ExitCode (classify outcome))
   }
 
 fn reversed_arguments (arguments : List Bytes) (reversed : List Bytes) : List Bytes =
@@ -248,16 +248,16 @@ fn reversed_arguments (arguments : List Bytes) (reversed : List Bytes) : List By
 
 -- Arguments are read from the end: mode, then the Unix path.
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [Net] =
   match input {
     MkProcessInput arguments _ _ ↦
       match reversed_arguments arguments (Nil Bytes) {
-        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 73);
+        Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 73);
         Cons unix_path rest ↦
           match rest {
-            Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 74);
+            Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 74);
             Cons mode _ ↦
               match caps {
                 ProgramCaps.MkProgramCaps cap ↦

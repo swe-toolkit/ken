@@ -282,7 +282,7 @@ fn go_on(input: &mut ChildStdin) {
 /// second process that shares the stream is the test itself.
 #[test]
 fn a_regular_file_has_one_position_for_each_opening() {
-    let program = Program::new("FS AFull", "plain");
+    let program = Program::new("FS FullAccess", "plain");
     for lane in LANES {
         let folder = Folder::new();
         let lines = |words: &str| program.lines(lane, folder.path(), words).join(" ");
@@ -339,7 +339,7 @@ fn a_regular_file_has_one_position_for_each_opening() {
 /// THE GAP: that a program waits is seen for 0.4 s.
 #[test]
 fn a_named_pipe_is_read_and_written_in_order() {
-    let program = Program::new("FS AFull", "plain");
+    let program = Program::new("FS FullAccess", "plain");
     for lane in LANES {
         let folder = Folder::new();
         let start = |words: &str| Run::of(program.command(lane, folder.path(), words));
@@ -441,7 +441,7 @@ fn a_named_pipe_is_read_and_written_in_order() {
 /// program waits is seen for 0.4 s.
 #[test]
 fn a_claimed_signal_ends_no_wait() {
-    let program = Program::new("FS AFull", "claimed");
+    let program = Program::new("FS FullAccess", "claimed");
     for lane in LANES {
         let folder = Folder::new();
         let start = |words: &str| Run::of(program.command(lane, folder.path(), words));
@@ -511,7 +511,7 @@ fn terminal() -> (File, File, String) {
 /// run` is not the leader of its session, so it cannot show the last point.
 #[test]
 fn links_on_proc_and_terminals_are_read_and_written_in_order() {
-    let program = Program::new(r#"FS AFull "/" FollowWithinScope"#, "plain");
+    let program = Program::new(r#"FS FullAccess "/" FollowWithinScope"#, "plain");
     let folder = Folder::new();
     let long = "0123456789".repeat(20_000);
     for lane in LANES {

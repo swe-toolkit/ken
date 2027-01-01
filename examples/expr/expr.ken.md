@@ -51,7 +51,7 @@ and they bind tighter than any operator:
 
 ## The entry point
 
-The program declares `program capabilities FS APartial`, as the other coreutils
+The program declares `program capabilities FS ReadOnly`, as the other coreutils
 examples do, and never uses the filesystem. `RootExecution Allow` lets root run
 it. `main` prints the outcome of `evaluate` and exits with `exit_code`, which
 are both pure.
@@ -62,7 +62,7 @@ proved to be the longest one at the start of the text. The numbers are read by
 numbers of its own.
 
 ```ken
-program capabilities FS APartial, RootExecution Allow
+program capabilities FS ReadOnly, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -101,60 +101,60 @@ import Data.Text.OperandQuote (quote_operand_bytes)
 import Data.Text.Translate (byte_member)
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   match input {
     MkProcessInput argv _ _ ↦ finish (evaluate argv)
   }
 
-proc finish (outcome : Outcome) : HostIO APartial ExitCode visits [Console] =
+proc finish (outcome : Outcome) : HostIO ReadOnly ExitCode visits [Console] =
   match outcome {
     Refusal problem ↦
       host_bind
-        APartial
+        ReadOnly
         (Result IOError Unit)
         ExitCode
         (report problem)
-        (λ_. host_pure APartial ExitCode (exit_code outcome (None IOError)));
+        (λ_. host_pure ReadOnly ExitCode (exit_code outcome (None IOError)));
     Answer text ↦
       host_bind
-        APartial
+        ReadOnly
         (Option IOError)
         ExitCode
         (print (bytes_concat text b"\n"))
         (λunwritten.
           match unwritten {
-            None ↦ host_pure APartial ExitCode (exit_code outcome unwritten);
+            None ↦ host_pure ReadOnly ExitCode (exit_code outcome unwritten);
             Some cause ↦
               host_bind
-                APartial
+                ReadOnly
                 (Result IOError Unit)
                 ExitCode
                 (report (bytes_concat b"write error: " (io_error_text cause)))
-                (λ_. host_pure APartial ExitCode (exit_code outcome unwritten))
+                (λ_. host_pure ReadOnly ExitCode (exit_code outcome unwritten))
           })
   }
 
 -- Why the text could not be written, if it could not.
-proc print (text : Bytes) : HostIO APartial (Option IOError) visits [Console] =
+proc print (text : Bytes) : HostIO ReadOnly (Option IOError) visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     (Option IOError)
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout text))
     (λwritten.
       host_pure
-        APartial
+        ReadOnly
         (Option IOError)
         (match written {
           Err cause ↦ Some IOError cause;
           Ok _ ↦ None IOError
         }))
 
-proc report (problem : Bytes) : HostIO APartial (Result IOError Unit) visits [Console] =
+proc report (problem : Bytes) : HostIO ReadOnly (Result IOError Unit) visits [Console] =
   host_console
-    APartial
+    ReadOnly
     (Result IOError Unit)
     (write ConsoleStream.Stderr (bytes_concat b"expr: " (bytes_concat problem b"\n")))
 ```

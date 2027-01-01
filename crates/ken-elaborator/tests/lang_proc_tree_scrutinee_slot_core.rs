@@ -15,20 +15,20 @@ use ken_kernel::{convert, Context, Decl};
 
 // Inline Ken input: adding an isolated .ken file would widen the strict
 // isolated-source census without changing the property this test measures.
-const PRE: &str = r#"program capabilities FS APartial
+const PRE: &str = r#"program capabilities FS ReadOnly
 import Capability.Process.Exit (host_bind, host_console, host_pure, host_program)
 import Capability.Console.Text (write, print_line)
-proc action (x : Unit) : HostIO APartial Unit visits [Console] =
-  host_bind APartial (Result IOError Unit) Unit
-    (host_console APartial (Result IOError Unit)
+proc action (x : Unit) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Unit
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "a")))
-    (\_. host_pure APartial Unit MkUnit)
-fn quiet (x : Unit) : HostIO APartial Unit = host_pure APartial Unit MkUnit
-data Box = MkBox (Unit ->[Console] HostIO APartial Unit)
-data PBox = MkPBox (Unit -> HostIO APartial Unit)
+    (\_. host_pure ReadOnly Unit MkUnit)
+fn quiet (x : Unit) : HostIO ReadOnly Unit = host_pure ReadOnly Unit MkUnit
+data Box = MkBox (Unit ->[Console] HostIO ReadOnly Unit)
+data PBox = MkPBox (Unit -> HostIO ReadOnly Unit)
 data Flag = On | Off
 record Slot { bx : Box }
-def Callback = Unit ->[Console] HostIO APartial Unit
+def Callback = Unit ->[Console] HostIO ReadOnly Unit
 data Bag (a : Type) : Type where { Empty : Bag a ; One : a -> Bag a ; Join : Bag a -> Bag a -> Bag a }
 data Rose = Leaf | Node (Bag Rose)
 proc pick (r : Rose) : Box visits [Console] = match r {
@@ -72,7 +72,7 @@ fn verdict(pair: &str, decls: &str, slot: &str, twin: &str) -> &'static str {
 #[test]
 fn slot_bodies_against_let_twins() {
     let use_g =
-        "match bx { MkBox g ↦ let ignored = g MkUnit in host_program APartial (print_line msg_b) }";
+        "match bx { MkBox g ↦ let ignored = g MkUnit in host_program ReadOnly (print_line msg_b) }";
     let pairs = [
         (
             "P1-callee-check",
@@ -90,16 +90,16 @@ fn slot_bodies_against_let_twins() {
         (
             "P3-main-check",
             "const msg_b : String = \"b\"\n\
-             proc usep (u : Unit) : HostIO APartial ExitCode visits [Console] = match pick (Node (One Rose Leaf)) { MkBox f ↦ let ignored = f MkUnit in host_program APartial (print_line msg_b) }\n\
-             proc uset (u : Unit) : HostIO APartial ExitCode visits [Console] = let s = pick (Node (One Rose Leaf)) in match s { MkBox f ↦ let ignored = f MkUnit in host_program APartial (print_line msg_b) }\n"
+             proc usep (u : Unit) : HostIO ReadOnly ExitCode visits [Console] = match pick (Node (One Rose Leaf)) { MkBox f ↦ let ignored = f MkUnit in host_program ReadOnly (print_line msg_b) }\n\
+             proc uset (u : Unit) : HostIO ReadOnly ExitCode visits [Console] = let s = pick (Node (One Rose Leaf)) in match s { MkBox f ↦ let ignored = f MkUnit in host_program ReadOnly (print_line msg_b) }\n"
                 .to_owned(),
         ),
         (
             "P4-main-infer",
             format!(
                 "const msg_b : String = \"b\"\n\
-                 proc usep (u : Unit) : HostIO APartial ExitCode visits [Console] = let bx = match pick (Node (One Rose Leaf)) {{ MkBox f ↦ MkBox f }} in {use_g}\n\
-                 proc uset (u : Unit) : HostIO APartial ExitCode visits [Console] = let bx = (let s = pick (Node (One Rose Leaf)) in match s {{ MkBox f ↦ MkBox f }}) in {use_g}\n"
+                 proc usep (u : Unit) : HostIO ReadOnly ExitCode visits [Console] = let bx = match pick (Node (One Rose Leaf)) {{ MkBox f ↦ MkBox f }} in {use_g}\n\
+                 proc uset (u : Unit) : HostIO ReadOnly ExitCode visits [Console] = let bx = (let s = pick (Node (One Rose Leaf)) in match s {{ MkBox f ↦ MkBox f }}) in {use_g}\n"
             ),
         ),
     ];

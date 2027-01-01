@@ -11,15 +11,15 @@ mod catalog_roots;
 use ken_elaborator::ElabEnv;
 use ken_kernel::{convert, Context, Decl, Term};
 
-const PRE: &str = r#"program capabilities FS APartial
+const PRE: &str = r#"program capabilities FS ReadOnly
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 import Capability.Console.Text (write)
-proc action (x : Unit) : HostIO APartial Unit visits [Console] =
-  host_bind APartial (Result IOError Unit) Unit
-    (host_console APartial (Result IOError Unit)
+proc action (x : Unit) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Unit
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "a")))
-    (\_. host_pure APartial Unit MkUnit)
-data Box = MkBox (Unit ->[Console] HostIO APartial Unit)
+    (\_. host_pure ReadOnly Unit MkUnit)
+data Box = MkBox (Unit ->[Console] HostIO ReadOnly Unit)
 data Bag (a : Type) : Type where { Empty : Bag a ; One : a -> Bag a ; Join : Bag a -> Bag a -> Bag a }
 data Rose = Leaf | Node (Bag Rose)
 "#;

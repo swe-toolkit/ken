@@ -77,12 +77,12 @@ fn parity_source(entry: &str) -> String {
     };
     let chosen = r#"proc rt_read_chosen
   (rt_source : Int) (file : Resource ResourceKind.FsHandle) (offset : Int) (buffer : BufferHandle)
-  : HostIO AFull (Result ResourceError ReadProgress) visits [FS] =
+  : HostIO FullAccess (Result ResourceError ReadProgress) visits [FS] =
   match leq_int rt_source (0 : Int) {
-    True |-> host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) (Result ResourceError ReadProgress)
-      (withBuffer AFull Unit Unit (1 : Int) rt_body_ok)
-      (\_. host_pure AFull (Result ResourceError ReadProgress) (Ok ResourceError ReadProgress ReadProgress.ReadEof));
-    False |-> readAt AFull file offset buffer (MkBufferWindow (0 : Int) (1 : Int))
+    True |-> host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit)) (Result ResourceError ReadProgress)
+      (withBuffer FullAccess Unit Unit (1 : Int) rt_body_ok)
+      (\_. host_pure FullAccess (Result ResourceError ReadProgress) (Ok ResourceError ReadProgress ReadProgress.ReadEof));
+    False |-> readAt FullAccess file offset buffer (MkBufferWindow (0 : Int) (1 : Int))
   }
 
 proc rt_read_offset_body"#;
@@ -91,11 +91,11 @@ proc rt_read_offset_body"#;
     for (read, read_chosen) in [
         ("proc rt_read_offset_body".to_owned(), chosen),
         (
-            format!("(readAt AFull file (rt_negative_from rt_source) {window}"),
+            format!("(readAt FullAccess file (rt_negative_from rt_source) {window}"),
             "(rt_read_chosen rt_source file (rt_negative_from rt_source) buffer)",
         ),
         (
-            format!("(readAt AFull source (rt_zero_from rt_source) {window}"),
+            format!("(readAt FullAccess source (rt_zero_from rt_source) {window}"),
             "(rt_read_chosen rt_source source (rt_zero_from rt_source) buffer)",
         ),
     ] {
@@ -6744,13 +6744,13 @@ fn suppressing_both_materialization_authorities_refuses_at_the_relay_edge() {
 
 // -- BufferFreeze --------------------------------------------------------
 
-const SPAN_PROBE: &str = r#"program capabilities FS AFull
+const SPAN_PROBE: &str = r#"program capabilities FS FullAccess
 const rt_probe_span : BufferSpan = __RT_PARITY_SPAN__
 
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match caps {
-ProgramCaps.MkProgramCaps cap |-> host_pure AFull ExitCode ExitCode.Success
+ProgramCaps.MkProgramCaps cap |-> host_pure FullAccess ExitCode ExitCode.Success
   }
 "#;
 
@@ -6763,8 +6763,8 @@ fn elaborates(
         .replace("__RT_PARITY_SPAN__", span_expression)
         .replace(": BufferSpan", &format!(": {result_type}"))
         .replacen(
-            "program capabilities FS AFull\n",
-            &format!("program capabilities FS AFull\n{imports}"),
+            "program capabilities FS FullAccess\n",
+            &format!("program capabilities FS FullAccess\n{imports}"),
             1,
         );
     ken_cli::run_program_effect_observation(
@@ -7011,8 +7011,8 @@ fn px10_native_process_operation_pairs_match_fresh_interpreter() {
         .spawn(|| {
             let root = tempfile::tempdir().expect("isolated Process root");
             let source = SOURCE.replacen(
-                "program capabilities FS AFull, Process\n",
-                "program capabilities FS AFull, Process, RootExecution Allow\n",
+                "program capabilities FS FullAccess, Process\n",
+                "program capabilities FS FullAccess, Process, RootExecution Allow\n",
                 1,
             );
             assert_ne!(source, SOURCE, "the smoke capability header moved");

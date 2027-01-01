@@ -147,7 +147,7 @@ fabricated capability.
 - promise class: durable capability invariant.
 - spec: §1.12 (`read_link` metadata right).
 - given: At the host dispatcher, issue `FsReadLink` for the same readable
-  final symlink under the same root and `AUTH_PARTIAL` authority. Use grants
+  final symlink under the same root and `AUTH_READ_ONLY` authority. Use grants
   holding `METADATA` alone, all available FS rights, and the same full set
   with only `METADATA` removed. Keep the grant's other fields fixed. Repeat
   under both symlink policies.
@@ -175,10 +175,10 @@ fabricated capability.
   ```ken
   import Capability.Filesystem.Authority (FS, read_link)
 
-  proc link_text (cap : Cap APartial) (path : Bytes)
-      : FS APartial (Result FileError Bytes)
+  proc link_text (cap : Cap ReadOnly) (path : Bytes)
+      : FS ReadOnly (Result FileError Bytes)
       visits [FS] =
-    read_link APartial cap path
+    read_link ReadOnly cap path
   ```
 
   Check a second client in the same environment, removing only `FS` from

@@ -6,7 +6,7 @@ Reference: <https://rosettacode.org/wiki/Read_a_file_line_by_line>
 
 ## Status
 
-`main` declares `Cap APartial` on its own signature (the manifest
+`main` declares `Cap ReadOnly` on its own signature (the manifest
 IS the signature); `ken run` reads that declaration, mints exactly that
 authority (never full, never ambient), and binds it before running the
 program. `read_bytes` carries the cap into a real `[FS]` effect
@@ -18,7 +18,7 @@ trailing empty line), and prints each line via `[Console]` from *inside*
 the program.
 
 `main` composes its `[FS]` read and `[Console]` printing in one checked
-`HostIO APartial` tree. `host_fs` lifts `read_bytes`, `host_console` lifts
+`HostIO ReadOnly` tree. `host_fs` lifts `read_bytes`, `host_console` lifts
 `print_line`, and `host_bind` sequences their responses. The interpreter
 handles the resulting effect tree without requiring source to name its
 internal coproduct operation types. On a missing file or denied capability,

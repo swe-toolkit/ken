@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_pure, host_bind, host_console)
 import Capability.Console.Text (write)
@@ -7,7 +7,7 @@ data S = MkS (Option Bool) Int
 fn opt (n : Int) : Option Bool = match eq_int n 1 { True ↦ None Bool; False ↦ Some Bool (eq_int n 2) }
 fn rel (p : S) : Int = match p { MkS None _ ↦ 7; MkS (Some True) y ↦ y; MkS (Some False) y ↦ add_int y 1 }
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
-  match input { MkProcessInput arguments _ _ ↦ match arguments { Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 9); Cons first _ ↦
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS, Console] =
+  match input { MkProcessInput arguments _ _ ↦ match arguments { Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 9); Cons first _ ↦
       let n : Int = bytes_length first in
-      match eq_int (rel (MkS (opt n) n)) 7 { True ↦ host_pure AFull ExitCode ExitCode.Success; False ↦ host_pure AFull ExitCode (ExitCode.Failure 5) } } }
+      match eq_int (rel (MkS (opt n) n)) 7 { True ↦ host_pure FullAccess ExitCode ExitCode.Success; False ↦ host_pure FullAccess ExitCode (ExitCode.Failure 5) } } }

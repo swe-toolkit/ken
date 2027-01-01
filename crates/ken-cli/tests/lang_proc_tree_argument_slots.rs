@@ -12,9 +12,9 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-const HEAD: &str = "program capabilities FS APartial\n";
+const HEAD: &str = "program capabilities FS ReadOnly\n";
 const EMIT: &str = "proc emit (msg : String) : Unit visits [Console] =\n  let r = print_line msg in MkUnit\nfn two (x : Unit) (y : Unit) : Unit = MkUnit\n";
-const MAIN: &str = "proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)\n  : HostIO APartial ExitCode visits [Console] =\n";
+const MAIN: &str = "proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)\n  : HostIO ReadOnly ExitCode visits [Console] =\n";
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":64},"invocation":{"nodes":64,"words":256,"data_bytes":512,"native_int_limbs":64},"persistent":{"nodes":64,"words":256,"data_bytes":512,"native_int_limbs":64}}"#;
 
 fn invoke(command: &str, source: &Path, extra: &[&Path]) -> Output {
@@ -89,23 +89,23 @@ fn assert_run(name: &str, source: &str, expected: &[u8], native: bool) {
 
 #[test]
 fn two_performing_arguments_run_left_to_right_on_both_backends() {
-    let src = format!("{HEAD}{EMIT}{MAIN}  let u = two (emit \"1\") (emit \"2\") in\n  host_program APartial (print_line \"b\")\n");
+    let src = format!("{HEAD}{EMIT}{MAIN}  let u = two (emit \"1\") (emit \"2\") in\n  host_program ReadOnly (print_line \"b\")\n");
     assert_run("a0 arguments", &src, b"1\n2\nb\n", true);
 }
 
 #[test]
 fn two_performing_arguments_in_changed_callee_run_left_to_right() {
-    let src = format!("{HEAD}{EMIT}proc both (z : Unit) : Unit visits [Console] =\n  two (emit \"1\") (emit \"2\")\n{MAIN}  let u : Unit = both MkUnit in host_program APartial (print_line \"b\")\n");
+    let src = format!("{HEAD}{EMIT}proc both (z : Unit) : Unit visits [Console] =\n  two (emit \"1\") (emit \"2\")\n{MAIN}  let u : Unit = both MkUnit in host_program ReadOnly (print_line \"b\")\n");
     assert_run("a2 changed callee", &src, b"1\n2\nb\n", false);
 }
 
 #[test]
 fn held_tree_argument_does_not_suppress_later_performed_slot() {
-    let held = "host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode \"held\"))";
+    let held = "host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode \"held\"))";
     let definitions =
-        "fn take (tree : HostIO APartial (Result IOError Unit)) (unit : Unit) : Unit = unit\n";
-    let direct = format!("{HEAD}{EMIT}{definitions}{MAIN}  let u = take ({held}) (emit \"later\") in host_program APartial (print_line \"done\")\n");
-    let explicit = format!("{HEAD}{EMIT}{definitions}{MAIN}  let unit = emit \"later\" in let u = take ({held}) unit in host_program APartial (print_line \"done\")\n");
+        "fn take (tree : HostIO ReadOnly (Result IOError Unit)) (unit : Unit) : Unit = unit\n";
+    let direct = format!("{HEAD}{EMIT}{definitions}{MAIN}  let u = take ({held}) (emit \"later\") in host_program ReadOnly (print_line \"done\")\n");
+    let explicit = format!("{HEAD}{EMIT}{definitions}{MAIN}  let unit = emit \"later\" in let u = take ({held}) unit in host_program ReadOnly (print_line \"done\")\n");
     assert_run(
         "held tree before performed argument",
         &direct,
@@ -124,7 +124,7 @@ fn held_tree_argument_does_not_suppress_later_performed_slot() {
 /// checked value result and would refuse before locality can be observed.
 #[test]
 fn untaken_branch_does_not_hoist_argument_action() {
-    let src = format!("{HEAD}{EMIT}data Flag = On | Off\n{MAIN}  match On {{ On ↦ host_program APartial (print_line \"b\") ; Off ↦ let u = two (emit \"1\") MkUnit in host_program APartial (print_line \"x\") }}\n");
+    let src = format!("{HEAD}{EMIT}data Flag = On | Off\n{MAIN}  match On {{ On ↦ host_program ReadOnly (print_line \"b\") ; Off ↦ let u = two (emit \"1\") MkUnit in host_program ReadOnly (print_line \"x\") }}\n");
     assert_run("untaken result branch", &src, b"b\n", true);
 }
 
@@ -132,12 +132,12 @@ fn untaken_branch_does_not_hoist_argument_action() {
 /// perform in its body even when that closure is never applied.
 #[test]
 fn unapplied_lambda_does_not_run_argument_action() {
-    let src = format!("{HEAD}{EMIT}{MAIN}  let k : Unit -> HostIO APartial ExitCode = \\v. let u = two (emit \"1\") v in host_program APartial (print_line \"x\") in\n  host_program APartial (print_line \"b\")\n");
+    let src = format!("{HEAD}{EMIT}{MAIN}  let k : Unit -> HostIO ReadOnly ExitCode = \\v. let u = two (emit \"1\") v in host_program ReadOnly (print_line \"x\") in\n  host_program ReadOnly (print_line \"b\")\n");
     assert_run("unapplied tree-result lambda", &src, b"b\n", false);
 }
 
 #[test]
 fn returned_closure_can_pass_through_argument_slot() {
-    let src = format!("{HEAD}data CBox = MkCBox (Unit ->[Console] HostIO APartial Unit)\nproc say (msg : String) : HostIO APartial Unit visits [Console] =\n  host_bind APartial (Result IOError Unit) Unit\n    (host_console APartial (Result IOError Unit)\n      (write ConsoleStream.Stdout (bytes_encode msg)))\n    (\\_. host_pure APartial Unit MkUnit)\nproc mk (msg : String) : CBox visits [Console] =\n  let r = print_line \"m\" in MkCBox (\\u. say msg)\nproc useb (c : CBox) (n : Unit) : CBox visits [Console] = c\n{MAIN}  let cb : CBox = useb (mk \"q\") MkUnit in match cb {{ MkCBox f ↦ let u = f MkUnit in\n    host_program APartial (print_line \"b\") }}\n");
+    let src = format!("{HEAD}data CBox = MkCBox (Unit ->[Console] HostIO ReadOnly Unit)\nproc say (msg : String) : HostIO ReadOnly Unit visits [Console] =\n  host_bind ReadOnly (Result IOError Unit) Unit\n    (host_console ReadOnly (Result IOError Unit)\n      (write ConsoleStream.Stdout (bytes_encode msg)))\n    (\\_. host_pure ReadOnly Unit MkUnit)\nproc mk (msg : String) : CBox visits [Console] =\n  let r = print_line \"m\" in MkCBox (\\u. say msg)\nproc useb (c : CBox) (n : Unit) : CBox visits [Console] = c\n{MAIN}  let cb : CBox = useb (mk \"q\") MkUnit in match cb {{ MkCBox f ↦ let u = f MkUnit in\n    host_program ReadOnly (print_line \"b\") }}\n");
     assert_run("c1 returned closure argument", &src, b"m\nqb\n", true);
 }

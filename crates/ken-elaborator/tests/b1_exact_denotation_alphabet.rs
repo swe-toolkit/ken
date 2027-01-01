@@ -11,33 +11,33 @@ use ken_host::{HostOpV1, ResourceBindingRole};
 
 const RESOURCE_PRODUCER: &str = r#"
 fn after_metadata (outcome : Result ResourceError FileMetadata)
-  : HostIO AFull (ResourceBodyResult Unit Unit) =
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) =
   match outcome {
-    Err _ |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
-    Ok _ |-> host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
+    Err _ |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+    Ok _ |-> host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
   }
 
 proc body (resource : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit)
+  : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [FS, FsHandleMetadata] =
-  host_bind AFull (Result ResourceError FileMetadata) (ResourceBodyResult Unit Unit)
-    (resourceMetadata AFull resource) (\outcome. after_metadata outcome)
+  host_bind FullAccess (Result ResourceError FileMetadata) (ResourceBodyResult Unit Unit)
+    (resourceMetadata FullAccess resource) (\outcome. after_metadata outcome)
 
-proc target (cap : Cap AFull) (path : Bytes)
-  : HostIO AFull (Result FileError (ResourceBracketResult Unit Unit))
+proc target (cap : Cap FullAccess) (path : Bytes)
+  : HostIO FullAccess (Result FileError (ResourceBracketResult Unit Unit))
     visits [FS, FsOpen, FsHandleMetadata, ResourceRelease] =
-  withResource AFull Unit Unit cap path ResourceOpenMode.ResourceMetadata body
+  withResource FullAccess Unit Unit cap path ResourceOpenMode.ResourceMetadata body
 "#;
 
 const DECLARED_HEADROOM_WITHOUT_METADATA: &str = r#"
 fn body (resource : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) =
-  host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) =
+  host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
 
-proc target (cap : Cap AFull) (path : Bytes)
-  : HostIO AFull (Result FileError (ResourceBracketResult Unit Unit))
+proc target (cap : Cap FullAccess) (path : Bytes)
+  : HostIO FullAccess (Result FileError (ResourceBracketResult Unit Unit))
     visits [FS, FsOpen, FsHandleMetadata, ResourceRelease] =
-  withResource AFull Unit Unit cap path ResourceOpenMode.ResourceMetadata body
+  withResource FullAccess Unit Unit cap path ResourceOpenMode.ResourceMetadata body
 "#;
 
 fn export(source: &str) -> Result<ken_elaborator::BehavioralExport, ExportError> {
@@ -136,8 +136,8 @@ proc target (value : Unit) : Unit visits [Console] = value
     let performed = export(
         r#"
 proc target (_value : Unit)
-  : HostIO AFull (Result IOError Unit) visits [Console] =
-  host_console AFull (Result IOError Unit) (flush ConsoleStream.Stdout)
+  : HostIO FullAccess (Result IOError Unit) visits [Console] =
+  host_console FullAccess (Result IOError Unit) (flush ConsoleStream.Stdout)
 "#,
     )
     .expect("real ordinary perform");
@@ -181,16 +181,16 @@ fn same_family_host_operations_have_distinct_signatures_and_hashes() {
     let flush = export(
         r#"
 proc target (_value : Unit)
-  : HostIO AFull (Result IOError Unit) visits [Console] =
-  host_console AFull (Result IOError Unit) (flush ConsoleStream.Stdout)
+  : HostIO FullAccess (Result IOError Unit) visits [Console] =
+  host_console FullAccess (Result IOError Unit) (flush ConsoleStream.Stdout)
 "#,
     )
     .expect("ConsoleFlush export");
     let terminal = export(
         r#"
 proc target (_value : Unit)
-  : HostIO AFull Bool visits [Console] =
-  host_console AFull Bool (is_terminal ConsoleStream.Stdout)
+  : HostIO FullAccess Bool visits [Console] =
+  host_console FullAccess Bool (is_terminal ConsoleStream.Stdout)
 "#,
     )
     .expect("ConsoleIsTerminal export");
@@ -275,23 +275,23 @@ proc target (boxed : CallbackBox)
 fn target_closure_follows_callback_and_excludes_unused_sibling() {
     let closure = r#"
 proc after_flush (_outcome : Result IOError Unit)
-  : HostIO AFull Bool visits [Console] =
-  host_console AFull Bool (is_terminal ConsoleStream.Stdout)
+  : HostIO FullAccess Bool visits [Console] =
+  host_console FullAccess Bool (is_terminal ConsoleStream.Stdout)
 
 proc unused_sibling (_value : Unit)
-  : HostIO AFull Instant visits [Clock] =
-  host_clock AFull Instant wall_now
+  : HostIO FullAccess Instant visits [Clock] =
+  host_clock FullAccess Instant wall_now
 
 proc target (_value : Unit)
-  : HostIO AFull Bool visits [Console] =
-  host_bind AFull (Result IOError Unit) Bool
-    (host_console AFull (Result IOError Unit) (flush ConsoleStream.Stdout))
+  : HostIO FullAccess Bool visits [Console] =
+  host_bind FullAccess (Result IOError Unit) Bool
+    (host_console FullAccess (Result IOError Unit) (flush ConsoleStream.Stdout))
     (\outcome. after_flush outcome)
 "#;
     let without_unused = closure.replace(
         r#"proc unused_sibling (_value : Unit)
-  : HostIO AFull Instant visits [Clock] =
-  host_clock AFull Instant wall_now
+  : HostIO FullAccess Instant visits [Clock] =
+  host_clock FullAccess Instant wall_now
 
 "#,
         "",
@@ -316,16 +316,16 @@ fn recursive_cases_contribute_each_static_perform_identity_as_a_set() {
     let export = export(
         r#"
 proc walk (fuel : Nat)
-  : HostIO AFull Instant visits [Console, Clock] =
+  : HostIO FullAccess Instant visits [Console, Clock] =
   match fuel {
-    Zero |-> host_clock AFull Instant wall_now;
-    Suc smaller |-> host_bind AFull (Result IOError Unit) Instant
-      (host_console AFull (Result IOError Unit) (flush ConsoleStream.Stdout))
+    Zero |-> host_clock FullAccess Instant wall_now;
+    Suc smaller |-> host_bind FullAccess (Result IOError Unit) Instant
+      (host_console FullAccess (Result IOError Unit) (flush ConsoleStream.Stdout))
       (\_outcome. walk smaller)
   }
 
 proc target (fuel : Nat)
-  : HostIO AFull Instant visits [Console, Clock] = walk fuel
+  : HostIO FullAccess Instant visits [Console, Clock] = walk fuel
 "#,
     )
     .expect("finite recursive checked graph");

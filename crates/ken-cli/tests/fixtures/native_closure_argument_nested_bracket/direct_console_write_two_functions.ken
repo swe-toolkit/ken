@@ -1,4 +1,4 @@
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -20,18 +20,18 @@ const B : Type = ResourceBodyResult Unit UInt8
 fn ok (v : UInt8) : B = ResourceBodyOk Unit UInt8 v
 
 proc stage
-      (cap : Cap AFull) (n : Nat) (acc : UInt8) (f : UInt8 → UInt8)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (n : Nat) (acc : UInt8) (f : UInt8 → UInt8)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match n {
-    Zero ↦ host_pure AFull ExitCode (ExitCode.Failure (f acc));
+    Zero ↦ host_pure FullAccess ExitCode (ExitCode.Failure (f acc));
     Suc m ↦
       host_bind
-        AFull
+        FullAccess
         (Result FileError (ResourceBracketResult Unit UInt8))
         ExitCode
         (withResource
-          AFull
+          FullAccess
           Unit
           UInt8
           cap
@@ -39,23 +39,23 @@ proc stage
           ResourceOpenMode.ResourceRead
           (λfile.
             host_bind
-              AFull
+              FullAccess
               (Result ResourceError (ResourceBracketResult Unit UInt8))
               B
               (withBuffer
-                AFull
+                FullAccess
                 Unit
                 UInt8
                 (16 : Int)
                 (λbuffer.
                   host_bind
-                    AFull
+                    FullAccess
                     (Result IOError Unit)
                     B
-                    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode "x")))
+                    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode "x")))
                     (λa.
                       host_pure
-                        AFull
+                        FullAccess
                         B
                         (match a {
                           Err _ ↦ ok (90 : UInt8);
@@ -63,7 +63,7 @@ proc stage
                         }))))
               (λo.
                 host_pure
-                  AFull
+                  FullAccess
                   B
                   (match o {
                     Ok (ResourceBracketOk v) ↦ ok v;
@@ -73,14 +73,14 @@ proc stage
         (λo.
           match o {
             Ok (ResourceBracketOk v) ↦ stage cap m v f;
-            Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (71 : UInt8));
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (72 : UInt8))
+            Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (71 : UInt8));
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (72 : UInt8))
           })
   }
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match input {
     MkProcessInput arguments _ _ ↦

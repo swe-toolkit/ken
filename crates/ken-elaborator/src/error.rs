@@ -109,6 +109,8 @@ pub enum ElabError {
     InvalidCapabilityAuthority {
         family: String,
         authority: String,
+        /// The words that the family takes.
+        allowed: &'static [&'static str],
         span: Span,
     },
     /// A program declared two authorities for the same effect family.
@@ -537,11 +539,12 @@ impl fmt::Display for ElabError {
             ElabError::InvalidCapabilityAuthority {
                 family,
                 authority,
+                allowed,
                 span,
             } => write!(
                 f,
-                "invalid authority '{}' for capability family '{}' at {}-{}",
-                authority, family, span.start, span.end,
+                "invalid authority '{}' for capability family '{}' at {}-{}: it takes {}",
+                authority, family, span.start, span.end, allowed.join(", "),
             ),
             ElabError::DuplicateCapabilityFamily { family, span } => write!(
                 f,

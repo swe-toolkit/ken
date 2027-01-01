@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 import Capability.Console.Text (write)
 
@@ -15,29 +15,29 @@ import Capability.System.Resource
 -- arguments. A native program whose memory runs out stops there, and the buffer
 -- is left to the end of the run.
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult Unit Unit))
     ExitCode
-    (withBuffer AFull Unit Unit (16 : Int) (write_many (process_arguments input)))
-    (λdone. host_pure AFull ExitCode ExitCode.Success)
+    (withBuffer FullAccess Unit Unit (16 : Int) (write_many (process_arguments input)))
+    (λdone. host_pure FullAccess ExitCode ExitCode.Success)
 
 proc write_many
       (arguments : List Bytes) (_buffer : BufferHandle)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     (ResourceBodyResult Unit Unit)
     (host_console
-      AFull
+      FullAccess
       (Result IOError Unit)
       (write ConsoleStream.Stdout (doubled arguments b"y")))
-    (λ_. host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit))
+    (λ_. host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit))
 
 fn doubled (arguments : List Bytes) (octets : Bytes) : Bytes =
   match arguments {

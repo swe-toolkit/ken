@@ -1,8 +1,8 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [Console] =
-  host_bind AFull Unit ExitCode (host_console AFull Unit (print_line "x"))
-    (\_u. host_bind AFull Unit ExitCode (host_console AFull Unit (print_line "y"))
-      (\_v. host_pure AFull ExitCode ExitCode.Success))
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [Console] =
+  host_bind FullAccess Unit ExitCode (host_console FullAccess Unit (print_line "x"))
+    (\_u. host_bind FullAccess Unit ExitCode (host_console FullAccess Unit (print_line "y"))
+      (\_v. host_pure FullAccess ExitCode ExitCode.Success))

@@ -13,30 +13,30 @@ use std::path::Path;
 use std::process::Command;
 
 const PURE: &str = "\
-program capabilities FS AFull
+program capabilities FS FullAccess
 import Capability.Process.Exit (host_pure)
 ";
 
 const PURE_START: &str = "
-proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console] =
-  host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (answer n)))
+proc start (n : Int) (_second : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (answer n)))
 ";
 
 /// `put` writes and goes on. `say` writes and exits.
 const EFFECT: &str = "\
-program capabilities FS AFull
+program capabilities FS FullAccess
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
-proc put (t : String) : HostIO AFull (Result IOError Unit) visits [Console] =
-  host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode t))
-proc say (t : String) (code : Int) : HostIO AFull ExitCode visits [Console] =
-  host_bind AFull (Result IOError Unit) ExitCode (put t)
-    (λ_. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw code)))
+proc put (t : String) : HostIO FullAccess (Result IOError Unit) visits [Console] =
+  host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode t))
+proc say (t : String) (code : Int) : HostIO FullAccess ExitCode visits [Console] =
+  host_bind FullAccess (Result IOError Unit) ExitCode (put t)
+    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw code)))
 ";
 
 /// `body` runs in a buffer bracket, so its effects have a response.
 const RESPONSE: &str = "\
-program capabilities FS AFull
+program capabilities FS FullAccess
 import Capability.Process.Exit (host_bind, host_pure)
 import Capability.System.Buffer (BufferHandle, thaw)
 import Capability.System.Resource
@@ -45,24 +45,24 @@ import Capability.System.Resource
 ";
 
 const RESPONSE_START: &str = "
-proc start (first : Int) (second : Int) : HostIO AFull ExitCode visits [FS] =
-  host_bind AFull (Result ResourceError (ResourceBracketResult Unit UInt8)) ExitCode
-    (withBuffer AFull Unit UInt8 (16 : Int) (body first second))
+proc start (first : Int) (second : Int) : HostIO FullAccess ExitCode visits [FS] =
+  host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit UInt8)) ExitCode
+    (withBuffer FullAccess Unit UInt8 (16 : Int) (body first second))
     (λo. match o {
-      Ok (ResourceBracketOk v) ↦ host_pure AFull ExitCode (ExitCode.Failure v);
-      Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (71 : UInt8));
-      Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (72 : UInt8)) })
+      Ok (ResourceBracketOk v) ↦ host_pure FullAccess ExitCode (ExitCode.Failure v);
+      Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (71 : UInt8));
+      Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (72 : UInt8)) })
 ";
 
 /// Runs `start` on the lengths of the two arguments.
 const MAIN: &str = "
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {
     MkProcessInput arguments _environment _cwd ↦ match arguments {
-      Nil ↦ host_pure AFull ExitCode ExitCode.Success;
+      Nil ↦ host_pure FullAccess ExitCode ExitCode.Success;
       Cons first later ↦ match later {
-        Nil ↦ host_pure AFull ExitCode ExitCode.Success;
+        Nil ↦ host_pure FullAccess ExitCode ExitCode.Success;
         Cons second _ ↦ start (bytes_length first) (bytes_length second)
       }
     }
@@ -249,12 +249,12 @@ fn every_argument_is_computed_before_the_closure_runs() {
         ("first argument", "k (divide (Suc Zero) n) (2 : Int)"),
     ] {
         let source = effect_program(&format!(
-            "{divide}proc go (fuel : Nat) (n : Int) (k : Int → Int → HostIO AFull ExitCode)
-  : HostIO AFull ExitCode visits [Console] =
+            "{divide}proc go (fuel : Nat) (n : Int) (k : Int → Int → HostIO FullAccess ExitCode)
+  : HostIO FullAccess ExitCode visits [Console] =
   match fuel {{ Zero ↦ {call};
-    Suc s ↦ go s n (λa. λb. host_bind AFull (Result IOError Unit) ExitCode (put \"x\")
+    Suc s ↦ go s n (λa. λb. host_bind FullAccess (Result IOError Unit) ExitCode (put \"x\")
       (λ_. k (3 : Int) (4 : Int))) }}
-proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console] =
+proc start (n : Int) (_second : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
   go (Suc (Suc Zero)) n (λa. λb. say \"end\" (7 : Int))
 "
         ));
@@ -321,14 +321,14 @@ fn answer (n : Int) : Int = go {} n (λa. λb. add_int a b)",
 fn a_closure_of_several_arguments_performs_its_effects() {
     let go = |k: &str, call: &str, changed: &str| {
         format!(
-            "proc go (fuel : Nat) (n : Int) (k : {k} → HostIO AFull ExitCode)
-  : HostIO AFull ExitCode visits [Console] =
+            "proc go (fuel : Nat) (n : Int) (k : {k} → HostIO FullAccess ExitCode)
+  : HostIO FullAccess ExitCode visits [Console] =
   match fuel {{ Zero ↦ {call}; Suc s ↦ go s n ({changed}) }}
-proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console] =
+proc start (n : Int) (_second : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
   go (Suc (Suc Zero)) n "
         )
     };
-    let bind = "host_bind AFull (Result IOError Unit) ExitCode (put \"x\")";
+    let bind = "host_bind FullAccess (Result IOError Unit) ExitCode (put \"x\")";
     for (name, stdout, status, declarations) in [
         (
             "writes, then calls on",
@@ -347,7 +347,7 @@ proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console
             go(
                 "Int → Int",
                 "k n (2 : Int)",
-                &format!("λa. λb. {bind} (λ_. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw b)))"),
+                &format!("λa. λb. {bind} (λ_. host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw b)))"),
             ) + "(λa. λb. say \"end\" a)",
         ),
         (
@@ -377,7 +377,7 @@ proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console
             go(
                 "Int → Int",
                 "k n (2 : Int)",
-                "λa. λb. host_bind AFull ExitCode ExitCode (say \"mid\" a) (λ_. k (add_int a (1 : Int)) b)",
+                "λa. λb. host_bind FullAccess ExitCode ExitCode (say \"mid\" a) (λ_. k (add_int a (1 : Int)) b)",
             ) + "(λa. λb. say \"end\" a)",
         ),
     ] {
@@ -386,17 +386,17 @@ proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console
     }
 
     let body = "proc loop (buffer : BufferHandle) (fuel : Nat) (acc : Int)
-    (k : Int → Int → HostIO AFull (ResourceBodyResult Unit UInt8))
-  : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+    (k : Int → Int → HostIO FullAccess (ResourceBodyResult Unit UInt8))
+  : HostIO FullAccess (ResourceBodyResult Unit UInt8) visits [FS] =
   match fuel {
-    Zero ↦ host_bind AFull (Result ResourceError BufferSpan) (ResourceBodyResult Unit UInt8)
-      (thaw AFull buffer (0 : Int) (bytes_encode \"ab\"))
+    Zero ↦ host_bind FullAccess (Result ResourceError BufferSpan) (ResourceBodyResult Unit UInt8)
+      (thaw FullAccess buffer (0 : Int) (bytes_encode \"ab\"))
       (λa. match a { Err _ ↦ k (90 : Int) (3 : Int); Ok _ ↦ k (add_int acc (1 : Int)) (3 : Int) });
     Suc s ↦ loop buffer s acc (λv. λi. loop buffer s (add_int v i) k)
   }
 proc body (first : Int) (_second : Int) (buffer : BufferHandle)
-  : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
-  loop buffer (Suc (Suc Zero)) first (λv. λi. host_pure AFull (ResourceBodyResult Unit UInt8)
+  : HostIO FullAccess (ResourceBodyResult Unit UInt8) visits [FS] =
+  loop buffer (Suc (Suc Zero)) first (λv. λi. host_pure FullAccess (ResourceBodyResult Unit UInt8)
     (ResourceBodyOk Unit UInt8 (int_to_uint8_raw (add_int (mul_int v (2 : Int)) i))))";
     let source = format!("{RESPONSE}{body}{RESPONSE_START}{MAIN}");
     assert_agrees(

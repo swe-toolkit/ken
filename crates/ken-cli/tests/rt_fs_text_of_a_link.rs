@@ -22,7 +22,7 @@ const RESOURCE_PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709
 /// Reads the link that each argument names and prints `= TEXT`, or
 /// `! OPERATION OPERAND CAUSE` from the error, and then `MARK`. An empty
 /// argument waits for an octet instead. `POLICY` stands for what is done with links.
-const PROGRAM: &str = r#"program capabilities FS AFull POLICY
+const PROGRAM: &str = r#"program capabilities FS FullAccess POLICY
 import Capability.Console.Text (read, write)
 import Capability.Filesystem.Authority (read_link)
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
@@ -76,38 +76,38 @@ fn answer_text (answer : Result FileError Bytes) : Bytes =
     }
   }
 
-proc say (text : Bytes) : HostIO AFull (Result IOError Unit) visits [Console] =
-  host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text)
+proc say (text : Bytes) : HostIO FullAccess (Result IOError Unit) visits [Console] =
+  host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text)
 
-proc wait : HostIO AFull (Result IOError Unit) visits [Console] =
-  host_bind AFull (Result IOError ReadResult) (Result IOError Unit)
-    (host_console AFull (Result IOError ReadResult) (read ConsoleStream.Stdin (1 : Int)))
-    (\_. host_pure AFull (Result IOError Unit) (Ok IOError Unit MkUnit))
+proc wait : HostIO FullAccess (Result IOError Unit) visits [Console] =
+  host_bind FullAccess (Result IOError ReadResult) (Result IOError Unit)
+    (host_console FullAccess (Result IOError ReadResult) (read ConsoleStream.Stdin (1 : Int)))
+    (\_. host_pure FullAccess (Result IOError Unit) (Ok IOError Unit MkUnit))
 
-proc show_link (cap : Cap AFull) (path : Bytes)
-  : HostIO AFull (Result IOError Unit) visits [FS, Console] =
-  host_bind AFull (Result FileError Bytes) (Result IOError Unit)
-    (host_fs AFull (Result FileError Bytes) (read_link AFull cap path))
+proc show_link (cap : Cap FullAccess) (path : Bytes)
+  : HostIO FullAccess (Result IOError Unit) visits [FS, Console] =
+  host_bind FullAccess (Result FileError Bytes) (Result IOError Unit)
+    (host_fs FullAccess (Result FileError Bytes) (read_link FullAccess cap path))
     (\answer. say (bytes_concat (answer_text answer) (bytes_encode "\n--\n")))
 
-proc act (cap : Cap AFull) (argument : Bytes)
-  : HostIO AFull (Result IOError Unit) visits [FS, Console] =
+proc act (cap : Cap FullAccess) (argument : Bytes)
+  : HostIO FullAccess (Result IOError Unit) visits [FS, Console] =
   match eq_int (bytes_length argument) (0 : Int) {
     True |-> wait;
     False |-> show_link cap argument
   }
 
-proc rows (cap : Cap AFull) (arguments : List Bytes)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc rows (cap : Cap FullAccess) (arguments : List Bytes)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match arguments {
-    Nil |-> host_pure AFull ExitCode ExitCode.Success;
+    Nil |-> host_pure FullAccess ExitCode ExitCode.Success;
     Cons argument rest |->
-      host_bind AFull (Result IOError Unit) ExitCode (act cap argument)
+      host_bind FullAccess (Result IOError Unit) ExitCode (act cap argument)
         (\_. rows cap rest)
   }
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
       match input { MkProcessInput argv _ _ |-> rows cap argv }
@@ -409,9 +409,9 @@ fn a_replaced_link_gives_its_new_text() {
 #[test]
 fn a_caller_must_declare_the_effect() {
     const CLIENT: &str = "import Capability.Filesystem.Authority (FS, read_link)\n\n\
-        proc link_text (cap : Cap APartial) (path : Bytes)\n    \
-        : FS APartial (Result FileError Bytes)\n    visits [ROW] =\n  \
-        read_link APartial cap path\n";
+        proc link_text (cap : Cap ReadOnly) (path : Bytes)\n    \
+        : FS ReadOnly (Result FileError Bytes)\n    visits [ROW] =\n  \
+        read_link ReadOnly cap path\n";
     let scratch = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let checked = |row: &str| {
         let source = scratch.path().join("client.ken");

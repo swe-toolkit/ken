@@ -11,20 +11,20 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-const PRE: &str = r#"program capabilities FS APartial
+const PRE: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line, write)
 import Capability.Process.Exit (host_bind, host_console, host_program, host_pure)
-proc action (x : Unit) : HostIO APartial Unit visits [Console] =
-  host_bind APartial (Result IOError Unit) Unit
-    (host_console APartial (Result IOError Unit)
+proc action (x : Unit) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Unit
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "a")))
-    (\_. host_pure APartial Unit MkUnit)
-fn quiet (x : Unit) : HostIO APartial Unit = host_pure APartial Unit MkUnit
-data Box = MkBox (Unit ->[Console] HostIO APartial Unit)
-data PBox = MkPBox (Unit -> HostIO APartial Unit)
+    (\_. host_pure ReadOnly Unit MkUnit)
+fn quiet (x : Unit) : HostIO ReadOnly Unit = host_pure ReadOnly Unit MkUnit
+data Box = MkBox (Unit ->[Console] HostIO ReadOnly Unit)
+data PBox = MkPBox (Unit -> HostIO ReadOnly Unit)
 data Flag = On | Off
 record Slot { bx : Box }
-def Callback = Unit ->[Console] HostIO APartial Unit
+def Callback = Unit ->[Console] HostIO ReadOnly Unit
 data Bag (a : Type) : Type where { Empty : Bag a ; One : a -> Bag a ; Join : Bag a -> Bag a -> Bag a }
 data Rose = Leaf | Node (Bag Rose)
 proc pick (r : Rose) : Box visits [Console] = match r {
@@ -34,8 +34,8 @@ proc pick (r : Rose) : Box visits [Console] = match r {
     One x ↦ pick x ;
     Join xs ys ↦ MkBox action } }
 "#;
-const MAIN_HEAD: &str = "proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)\n  : HostIO APartial ExitCode visits [Console] =\n";
-const MAIN_USE: &str = "  let bx = usep (Node (One Rose Leaf)) in\n  match bx { MkBox g ↦ let ignored = g MkUnit in host_program APartial (print_line \"b\") }\n";
+const MAIN_HEAD: &str = "proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)\n  : HostIO ReadOnly ExitCode visits [Console] =\n";
+const MAIN_USE: &str = "  let bx = usep (Node (One Rose Leaf)) in\n  match bx { MkBox g ↦ let ignored = g MkUnit in host_program ReadOnly (print_line \"b\") }\n";
 const RESOURCE_PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":64},"invocation":{"nodes":64,"words":256,"data_bytes":512,"native_int_limbs":64},"persistent":{"nodes":64,"words":256,"data_bytes":512,"native_int_limbs":64}}"#;
 
 fn invoke(cmd: &str, source: &Path, extra: &[&Path]) -> Output {
@@ -89,7 +89,7 @@ fn assert_run(case: &str, source: &str, expected: &[u8], native: bool) {
 fn main_scrutinee_sequences_before_match_on_both_backends() {
     let source = format!(
         "{PRE}{MAIN_HEAD}  match pick (Node (One Rose Leaf)) {{ MkBox f ↦ \
-         let ignored = f MkUnit in host_program APartial (print_line \"b\") }}\n"
+         let ignored = f MkUnit in host_program ReadOnly (print_line \"b\") }}\n"
     );
     assert_run("s12 main scrutinee", &source, b"ab\n", true);
 }
@@ -108,7 +108,7 @@ fn inferred_main_scrutinee_sequences_before_callback() {
     let source = format!(
         "{PRE}{MAIN_HEAD}  let bx = match pick (Node (One Rose Leaf)) \
          {{ MkBox f ↦ MkBox f }} in\n  match bx {{ MkBox g ↦ \
-         let ignored = g MkUnit in host_program APartial (print_line \"b\") }}\n"
+         let ignored = g MkUnit in host_program ReadOnly (print_line \"b\") }}\n"
     );
     assert_run("e1 inferred main scrutinee", &source, b"ab\n", false);
 }
@@ -134,7 +134,7 @@ fn recursive_result_program(join_body: &str) -> String {
     );
     assert_ne!(pre, PRE, "Join arm for recursive-result fixture");
     format!(
-        "{pre}{MAIN_HEAD}  let bx = pick (Node (Join Rose (One Rose Leaf) (One Rose Leaf))) in\n  host_program APartial (print_line \"b\")\n"
+        "{pre}{MAIN_HEAD}  let bx = pick (Node (Join Rose (One Rose Leaf) (One Rose Leaf))) in\n  host_program ReadOnly (print_line \"b\")\n"
     )
 }
 

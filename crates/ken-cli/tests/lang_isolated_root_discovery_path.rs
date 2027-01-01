@@ -7,17 +7,17 @@ use ken_elaborator::program_admission::{admit_selected_main, MainSelection};
 use ken_elaborator::{ElabEnv, ElabError};
 
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":64},"invocation":{"nodes":64,"words":256,"data_bytes":512,"native_int_limbs":64},"persistent":{"nodes":64,"words":256,"data_bytes":512,"native_int_limbs":64}}"#;
-const ENTRY: &str = r#"program capabilities FS APartial
+const ENTRY: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_program)
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_program APartial (print_line "catalog-main")
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_program ReadOnly (print_line "catalog-main")
 "#;
-const PURE_MAIN: &str = r#"program capabilities FS APartial
+const PURE_MAIN: &str = r#"program capabilities FS ReadOnly
 import Capability.Process.Exit (host_pure)
-fn main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode = host_pure APartial ExitCode ExitCode.Success
+fn main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode = host_pure ReadOnly ExitCode ExitCode.Success
 "#;
 
 fn write(parent: &Path, relative: &str, source: &str) -> PathBuf {
@@ -264,7 +264,7 @@ fn catalog_unit_without_main_refuses_run_at_admission() {
     let source = write(
         &root,
         "Demo/NoMain.ken",
-        "program capabilities FS APartial\nconst x : Nat = Zero\n",
+        "program capabilities FS ReadOnly\nconst x : Nat = Zero\n",
     );
     let output = invoke("run", &source, dir.path(), None);
     assert_eq!(output.status.code(), Some(1));
@@ -287,16 +287,16 @@ fn dependency_main_cannot_replace_entry_main() {
         &root,
         "Demo/Helper.ken",
         "import Capability.Process.Exit (host_pure)\n\
-pub fn main (_input : ProcessInput) (_caps : ProgramCaps APartial)\n\
-  : HostIO APartial ExitCode = host_pure APartial ExitCode (ExitCode.Failure 7)\n",
+pub fn main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)\n\
+  : HostIO ReadOnly ExitCode = host_pure ReadOnly ExitCode (ExitCode.Failure 7)\n",
     );
     let entry = write(
         &root,
         "Demo/App.ken",
         &format!(
             "{}{}",
-            "program capabilities FS APartial\nimport Demo.Helper (main as helper_main)\n",
-            &PURE_MAIN["program capabilities FS APartial\n".len()..]
+            "program capabilities FS ReadOnly\nimport Demo.Helper (main as helper_main)\n",
+            &PURE_MAIN["program capabilities FS ReadOnly\n".len()..]
         ),
     );
     let mut env = ElabEnv::new().unwrap();
@@ -362,7 +362,7 @@ fn all_routes_report_entry_rooted_catalog_cycle() {
     let entry = write(
         &root,
         "Demo/App.ken",
-        "program capabilities FS APartial\nimport Demo.Helper\n",
+        "program capabilities FS ReadOnly\nimport Demo.Helper\n",
     );
     write(
         &root,
@@ -399,7 +399,7 @@ fn symlinked_parent_and_leaf_are_canonical_on_check_and_run() {
     let (dir, root) = fixture_root();
     write(&root, "SourceChoice.ken", "pub const value : Nat = Zero\n");
     let outside = tempfile::tempdir().unwrap();
-    let header = "program capabilities FS APartial\n";
+    let header = "program capabilities FS ReadOnly\n";
     let source = format!(
         "{header}import SourceChoice (value)\n{}",
         &PURE_MAIN[header.len()..]

@@ -3,65 +3,65 @@ fn output_dir(name: &str) -> tempfile::TempDir {
     tempfile::Builder::new().prefix(&prefix).tempdir().unwrap()
 }
 
-const PROGRAM: &str = r#"program capabilities FS APartial
+const PROGRAM: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (flush, is_terminal, print_line)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 proc selected_body (terminal : Bool) (message : String)
-  : Unit -> HostIO APartial Unit visits [Console] =
+  : Unit -> HostIO ReadOnly Unit visits [Console] =
   \_. match terminal {
-    False |-> host_console APartial Unit (print_line message) ;
-    True |-> host_bind APartial (Result IOError Unit) Unit
-      (host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout))
-      (\_. host_pure APartial Unit MkUnit)
+    False |-> host_console ReadOnly Unit (print_line message) ;
+    True |-> host_bind ReadOnly (Result IOError Unit) Unit
+      (host_console ReadOnly (Result IOError Unit) (flush ConsoleStream.Stdout))
+      (\_. host_pure ReadOnly Unit MkUnit)
   }
 
-proc delayed (body : Unit -> HostIO APartial Unit)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial Unit ExitCode
+proc delayed (body : Unit -> HostIO ReadOnly Unit)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly Unit ExitCode
     (body MkUnit)
-    (\_. host_bind APartial (Result IOError Unit) ExitCode
-      (host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout))
-      (\_. host_pure APartial ExitCode ExitCode.Success))
+    (\_. host_bind ReadOnly (Result IOError Unit) ExitCode
+      (host_console ReadOnly (Result IOError Unit) (flush ConsoleStream.Stdout))
+      (\_. host_pure ReadOnly ExitCode ExitCode.Success))
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial Bool ExitCode
-    (host_console APartial Bool (is_terminal ConsoleStream.Stdout))
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly Bool ExitCode
+    (host_console ReadOnly Bool (is_terminal ConsoleStream.Stdout))
     (\terminal. delayed (selected_body terminal "captured"))
 "#;
 
-const STATIC_DIRECT_VIS: &str = r#"program capabilities FS APartial
+const STATIC_DIRECT_VIS: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_program)
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_program APartial (print_line "static")
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_program ReadOnly (print_line "static")
 "#;
 
-const CONSUMED_RUNTIME_RESPONSE: &str = r#"program capabilities FS APartial
+const CONSUMED_RUNTIME_RESPONSE: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (flush, is_terminal, print_line, write)
 import Capability.Process.Exit (host_bind, host_console, host_program)
 proc selected_result (terminal : Bool) (message : String)
-  : Unit -> HostIO APartial (Result IOError Unit) visits [Console] =
+  : Unit -> HostIO ReadOnly (Result IOError Unit) visits [Console] =
   \_. match terminal {
-    False |-> host_console APartial (Result IOError Unit)
+    False |-> host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode message)) ;
-    True |-> host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout)
+    True |-> host_console ReadOnly (Result IOError Unit) (flush ConsoleStream.Stdout)
   }
 
-proc delayed_result (body : Unit -> HostIO APartial (Result IOError Unit))
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial (Result IOError Unit) ExitCode
+proc delayed_result (body : Unit -> HostIO ReadOnly (Result IOError Unit))
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) ExitCode
     (body MkUnit)
     (\written. match written {
-      Err _ |-> host_program APartial (print_line "write-error") ;
-      Ok _ |-> host_program APartial (print_line "write-ok")
+      Err _ |-> host_program ReadOnly (print_line "write-error") ;
+      Ok _ |-> host_program ReadOnly (print_line "write-ok")
     })
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial Bool ExitCode
-    (host_console APartial Bool (is_terminal ConsoleStream.Stdout))
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly Bool ExitCode
+    (host_console ReadOnly Bool (is_terminal ConsoleStream.Stdout))
     (\terminal. delayed_result (selected_result terminal "probe"))
 "#;
 

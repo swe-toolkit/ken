@@ -2286,6 +2286,11 @@ enum TemporalFrame {
     Paren,
 }
 
+/// The words that a `capabilities` item takes after its family. A refusal names them.
+const FS_LEVELS: [&str; 3] = ["NoAccess", "ReadOnly", "FullAccess"];
+const NET_CLASSES: [&str; 3] = ["Loopback", "Inet", "Unix"];
+const RESOLVE_SOURCES: [&str; 1] = ["Table"];
+
 type TemporalBinary = fn(Box<TemporalExpr>, Box<TemporalExpr>) -> TemporalExpr;
 
 /// The left-associative temporal operators, loosest first (`72 §4`).
@@ -3037,10 +3042,11 @@ impl Parser {
                 let mut follow_within_scope = false;
                 let (authority, root, classes) = if family == "FS" {
                     let (authority, authority_span) = self.expect_con()?;
-                    if !matches!(authority.as_str(), "ANone" | "APartial" | "AFull") {
+                    if !FS_LEVELS.contains(&authority.as_str()) {
                         return Err(ElabError::InvalidCapabilityAuthority {
                             family,
                             authority,
+                            allowed: &FS_LEVELS,
                             span: authority_span,
                         });
                     }
@@ -3084,10 +3090,11 @@ impl Parser {
                     let (class, span) = self.expect_con()?;
                     let mut current = (class, span);
                     loop {
-                        if !matches!(current.0.as_str(), "Loopback" | "Inet" | "Unix") {
+                        if !NET_CLASSES.contains(&current.0.as_str()) {
                             return Err(ElabError::InvalidCapabilityAuthority {
                                 family,
                                 authority: current.0,
+                                allowed: &NET_CLASSES,
                                 span: current.1,
                             });
                         }
@@ -3110,10 +3117,11 @@ impl Parser {
                     // the only trust source; its path takes the FS-root
                     // declared forms. The runner, not the program, reads it.
                     let (source, source_span) = self.expect_con()?;
-                    if source != "Table" {
+                    if !RESOLVE_SOURCES.contains(&source.as_str()) {
                         return Err(ElabError::InvalidCapabilityAuthority {
                             family,
                             authority: source,
+                            allowed: &RESOLVE_SOURCES,
                             span: source_span,
                         });
                     }

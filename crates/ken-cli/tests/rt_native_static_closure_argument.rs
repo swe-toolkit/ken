@@ -285,19 +285,19 @@ fn flow_of(members: usize) -> String {
         entry = format!("go Zero ({entry}) (\\m. m)");
     }
     format!(
-        "program capabilities FS AFull
+        "program capabilities FS FullAccess
 import Capability.Process.Exit (host_pure)
 fn go (fuel : Nat) (n : Int) (k : Int → Int) : Int =
   match fuel {{
     Zero |-> k n;
     Suc smaller |-> go smaller n (\\m. k (add_int m (1 : Int)))
   }}
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match input {{
     MkProcessInput arguments _environment _cwd |-> match arguments {{
-      Nil |-> host_pure AFull ExitCode ExitCode.Success;
-      Cons argv0 _rest |-> host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw
+      Nil |-> host_pure FullAccess ExitCode ExitCode.Success;
+      Cons argv0 _rest |-> host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw
         ({entry})))
     }}
   }}

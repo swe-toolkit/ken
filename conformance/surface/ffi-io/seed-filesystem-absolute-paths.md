@@ -8,7 +8,7 @@ and seed-7 correction `evt_3jtnpr30jrzkg`.
 These are authored contract expectations, not execution evidence. Run
 source-level behavior in both the checked interpreter and native lane on Linux
 when those paths are available. Use a fresh test-owned directory tree `T` and
-an unprivileged user. Use `FS AFull` with the root and symlink policy
+an unprivileged user. Use `FS FullAccess` with the root and symlink policy
 stated in each case. Fixture changes stay inside `T`; `/` itself is only
 read. The proc-link case uses only the process's standard input and output
 descriptors. Each case observes public results and resulting filesystem
@@ -167,7 +167,7 @@ row checks the operation, original operand, and cause.
 
 - promise class: normative compatibility vector for the Linux reference host.
 - spec: `38 §1.12`, `§1.7.1`, `§1.12.1`, and `§1.18`.
-- given: Under root `/`, `FS AFull`, and `FollowWithinScope`, run two
+- given: Under root `/`, `FS FullAccess`, and `FollowWithinScope`, run two
   fixtures. In the regular-file fixture, attach distinct one-byte regular
   files as stdin and stdout, opened without `O_APPEND`; fd 0 is readable and
   fd 1 writable. Retain host handles and unlink both names before the program

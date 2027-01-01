@@ -91,45 +91,45 @@ fn only_an_fs_declaration_asks_to_follow_links() {
     };
     let fs = |asks| ("FS".to_string(), asks);
     let process = ("Process".to_string(), false);
-    assert_eq!(follows("program capabilities FS AFull"), [fs(false)]);
-    assert_eq!(follows("program capabilities FS AFull FollowWithinScope"), [fs(true)]);
+    assert_eq!(follows("program capabilities FS FullAccess"), [fs(false)]);
+    assert_eq!(follows("program capabilities FS FullAccess FollowWithinScope"), [fs(true)]);
     assert_eq!(
-        follows(r#"program capabilities FS AFull "./data" FollowWithinScope, Process"#),
+        follows(r#"program capabilities FS FullAccess "./data" FollowWithinScope, Process"#),
         [fs(true), process]
     );
     for (source, word) in [
-        ("program capabilities FS AFull NoFollow", "'NoFollow'"),
-        ("program capabilities FS AFull Follow", "'Follow'"),
+        ("program capabilities FS FullAccess NoFollow", "'NoFollow'"),
+        ("program capabilities FS FullAccess Follow", "'Follow'"),
         (
-            "program capabilities FS AFull, Net Loopback FollowWithinScope",
+            "program capabilities FS FullAccess, Net Loopback FollowWithinScope",
             "FollowWithinScope",
         ),
     ] {
         let error = parser::parse_decls(source).expect_err(source);
         assert!(format!("{error:?}").contains(word), "{source}: {error:?}");
     }
-    let misplaced = r#"program capabilities FS AFull FollowWithinScope "./data""#;
+    let misplaced = r#"program capabilities FS FullAccess FollowWithinScope "./data""#;
     assert!(parser::parse_decls(misplaced).is_err());
-    let process = "program capabilities FS AFull, Process FollowWithinScope";
+    let process = "program capabilities FS FullAccess, Process FollowWithinScope";
     assert!(parser::parse_decls(process).is_err());
 }
 
 #[test]
 fn filesystem_root_is_checked_boundary_metadata() {
-    let header = parsed_header(r#"program capabilities FS AFull "./data""#);
+    let header = parsed_header(r#"program capabilities FS FullAccess "./data""#);
     let declaration = &header.capabilities.unwrap()[0];
     assert_eq!(declaration.root.as_deref(), Some(&b"./data"[..]));
-    let home = parsed_header(r#"program capabilities FS AFull "~/data""#);
+    let home = parsed_header(r#"program capabilities FS FullAccess "~/data""#);
     assert_eq!(
         home.capabilities.unwrap()[0].root.as_deref(),
         Some(&b"~/data"[..])
     );
     assert!(matches!(
-        parser::parse_decls(r#"program capabilities FS AFull "data""#),
+        parser::parse_decls(r#"program capabilities FS FullAccess "data""#),
         Err(ElabError::ParseError { msg, .. }) if msg.contains("absolute or begin with './' or '~/'")
     ));
     assert!(matches!(
-        parser::parse_decls(r#"program capabilities FS AFull "~""#),
+        parser::parse_decls(r#"program capabilities FS FullAccess "~""#),
         Err(ElabError::ParseError { msg, .. }) if msg.contains("begin with './' or '~/'")
     ));
 }
@@ -171,20 +171,20 @@ fn boundary_keywords_are_reserved_and_four_program_shapes_are_independent() {
         }
     );
     assert_eq!(
-        parsed_header("program capabilities FS APartial"),
+        parsed_header("program capabilities FS ReadOnly"),
         BoundaryHeader {
             kind: BoundaryKind::Program,
             admits: None,
-            capabilities: Some(fs("APartial")),
+            capabilities: Some(fs("ReadOnly")),
             allow_root_execution: false,
         }
     );
     assert_eq!(
-        parsed_header("program admits P capabilities FS AFull"),
+        parsed_header("program admits P capabilities FS FullAccess"),
         BoundaryHeader {
             kind: BoundaryKind::Program,
             admits: Some(vec!["P".to_string()]),
-            capabilities: Some(fs("AFull")),
+            capabilities: Some(fs("FullAccess")),
             allow_root_execution: false,
         }
     );
@@ -193,16 +193,16 @@ fn boundary_keywords_are_reserved_and_four_program_shapes_are_independent() {
 #[test]
 fn root_execution_marker_is_checked_header_metadata() {
     assert_eq!(
-        parsed_header("program capabilities FS AFull, RootExecution Allow"),
+        parsed_header("program capabilities FS FullAccess, RootExecution Allow"),
         BoundaryHeader {
             kind: BoundaryKind::Program,
             admits: None,
-            capabilities: Some(fs("AFull")),
+            capabilities: Some(fs("FullAccess")),
             allow_root_execution: true,
         }
     );
     assert!(matches!(
-        parser::parse_decls("program capabilities FS AFull, RootExecution Deny"),
+        parser::parse_decls("program capabilities FS FullAccess, RootExecution Deny"),
         Err(ElabError::ParseError { msg, .. }) if msg.contains("expected 'Allow'")
     ));
 }
@@ -247,11 +247,11 @@ fn package_boundary_has_admission_only_and_capabilities_fail_closed() {
         }
     );
     assert!(matches!(
-        parser::parse_decls("package capabilities FS AFull"),
+        parser::parse_decls("package capabilities FS FullAccess"),
         Err(ElabError::PackageCapabilitiesNotAllowed { .. })
     ));
     assert!(matches!(
-        parser::parse_decls("package admits P capabilities FS AFull"),
+        parser::parse_decls("package admits P capabilities FS FullAccess"),
         Err(ElabError::PackageCapabilitiesNotAllowed { .. })
     ));
 }
@@ -263,9 +263,9 @@ fn every_boundary_surface_failure_has_its_named_diagnostic() {
         Err(ElabError::NamedBoundaryHeader { name, .. }) if name == "App"
     ));
     assert!(matches!(
-        parser::parse_decls("program capabilities Net AFull"),
+        parser::parse_decls("program capabilities Net FullAccess"),
         Err(ElabError::InvalidCapabilityAuthority { family, authority, .. })
-            if family == "Net" && authority == "AFull"
+            if family == "Net" && authority == "FullAccess"
     ));
     assert!(matches!(
         parser::parse_decls("program capabilities FS ARoot"),
@@ -276,7 +276,7 @@ fn every_boundary_surface_failure_has_its_named_diagnostic() {
         }) if family == "FS" && authority == "ARoot"
     ));
     assert!(matches!(
-        parser::parse_decls("program capabilities FS APartial, FS AFull"),
+        parser::parse_decls("program capabilities FS ReadOnly, FS FullAccess"),
         Err(ElabError::DuplicateCapabilityFamily { family, .. })
             if family == "FS"
     ));
@@ -284,18 +284,36 @@ fn every_boundary_surface_failure_has_its_named_diagnostic() {
     // The invalid family is behind a valid admission clause: this cannot pass
     // merely because the parser stopped after its first recognised clause.
     assert!(matches!(
-        parser::parse_decls("program admits P capabilities Net AFull"),
+        parser::parse_decls("program admits P capabilities Net FullAccess"),
         Err(ElabError::InvalidCapabilityAuthority { family, authority, .. })
-            if family == "Net" && authority == "AFull"
+            if family == "Net" && authority == "FullAccess"
     ));
+}
+
+/// LANG-AUTHORITY-LEVELS-SAY-WHAT-THEY-ALLOW, AC-3. Promise class: normative compatibility
+/// vector. MEASURED: the refusal of a level that does not exist, in the form that `ken` prints
+/// and in the written one. CLAIMED: a name that a level had before is no second spelling, and
+/// the message says which levels there are. THE GAP: that of `FS`; `Net` and `Resolve` get their
+/// words in the same way.
+#[test]
+fn a_former_level_is_refused_and_the_message_names_the_levels() {
+    for former in ["None", "Partial", "Full"].map(|end| format!("A{end}")) {
+        let refused = parser::parse_decls(&format!("program capabilities FS {former}"));
+        let error = refused.expect_err("a level that does not exist");
+        for text in [format!("{error:?}"), error.to_string()] {
+            for word in [&former[..], "NoAccess", "ReadOnly", "FullAccess"] {
+                assert!(text.contains(word), "{word} is missing: {text}");
+            }
+        }
+    }
 }
 
 #[test]
 fn px11_net_header_admits_exactly_closed_classes() {
-    let header = parsed_header("program capabilities FS AFull, Net Loopback Inet Unix");
+    let header = parsed_header("program capabilities FS FullAccess, Net Loopback Inet Unix");
     let net = header.capabilities.unwrap().into_iter().find(|cap| cap.family == "Net").unwrap();
     assert_eq!(net.classes, ["Loopback", "Inet", "Unix"]);
-    for source in ["program capabilities Net", "program capabilities Net AFull",
+    for source in ["program capabilities Net", "program capabilities Net FullAccess",
                    "program capabilities Net Loopback Unknown", "program capabilities Net Loopback Loopback"] {
         assert!(parser::parse_decls(source).is_err(), "malformed Net classes accepted: {source}");
     }
@@ -317,7 +335,7 @@ fn write_entry(root: &FixtureRoot, admits: bool) {
         &format!(
             "program\n\
              {admits_clause}\
-             capabilities FS AFull\n\
+             capabilities FS FullAccess\n\
              import P (Mark)\n\
              fn useP (x : Int) : Int where Mark Int = x\n"
         ),
@@ -338,7 +356,7 @@ fn loader_projects_both_readers_and_admits_clause_changes_real_dispatch() {
         Some(&BoundaryHeader {
             kind: BoundaryKind::Program,
             admits: Some(vec!["P".to_string()]),
-            capabilities: Some(fs("AFull")),
+            capabilities: Some(fs("FullAccess")),
             allow_root_execution: false,
         })
     );
@@ -374,7 +392,7 @@ fn direct_file_reader_preserves_manifest_without_minting_or_trust_growth() {
     let mut env = ElabEnv::new().expect("base environment");
     let before: BTreeSet<_> = env.env.trusted_base().into_iter().collect();
     env.elaborate_file(
-        "program capabilities FS ANone\n\
+        "program capabilities FS NoAccess\n\
          fn keep (x : Int) : Int = x\n",
     )
     .expect("direct source file elaborates");
@@ -383,7 +401,7 @@ fn direct_file_reader_preserves_manifest_without_minting_or_trust_growth() {
         Some(&BoundaryHeader {
             kind: BoundaryKind::Program,
             admits: None,
-            capabilities: Some(fs("ANone")),
+            capabilities: Some(fs("NoAccess")),
             allow_root_execution: false,
         })
     );

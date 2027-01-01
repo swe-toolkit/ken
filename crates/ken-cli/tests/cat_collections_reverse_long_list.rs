@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-const PROGRAM: &str = r#"program capabilities FS APartial
+const PROGRAM: &str = r#"program capabilities FS ReadOnly
 
 import Capability.Console.Text (write)
 
@@ -31,26 +31,26 @@ import Capability.Process.Exit (host_bind, host_console, host_pure)
 import Data.Collections.Derived (reverse)
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   match input {
     MkProcessInput arguments _ _ ↦
       match arguments {
-        Nil ↦ host_pure APartial ExitCode (ExitCode.Failure (2 : UInt8));
+        Nil ↦ host_pure ReadOnly ExitCode (ExitCode.Failure (2 : UInt8));
         Cons text _ ↦
           host_bind
-            APartial
+            ReadOnly
             (Result IOError Unit)
             ExitCode
             (host_console
-              APartial
+              ReadOnly
               (Result IOError Unit)
               (write ConsoleStream.Stdout (list_to_bytes (reverse UInt8 (bytes_to_list text)))))
             (λwritten.
               match written {
-                Ok _ ↦ host_pure APartial ExitCode ExitCode.Success;
-                Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure (3 : UInt8))
+                Ok _ ↦ host_pure ReadOnly ExitCode ExitCode.Success;
+                Err _ ↦ host_pure ReadOnly ExitCode (ExitCode.Failure (3 : UInt8))
               })
       }
   }

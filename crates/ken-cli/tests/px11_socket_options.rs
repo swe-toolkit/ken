@@ -142,7 +142,7 @@ fn px11_option_ipv6_streams_read_back_computed_true() {
 }
 
 /// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2 (AC-1 R4).
-/// Promise class: durable invariant. MEASURED: under Net Unix plus FS AFull,
+/// Promise class: durable invariant. MEASURED: under Net Unix plus FS FullAccess,
 /// on the Unix outbound stream and the stream accepted from it, set and get
 /// of NoDelay and KeepAlive each return ResourceHostIO InvalidInput, and the
 /// program exits 0; the listener's pathname exists, so the streams were
@@ -203,7 +203,7 @@ fn px11_option_reusable_listener_never_takes_a_live_port() {
 }
 
 /// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2 (AC-1 R5).
-/// Promise class: durable invariant. MEASURED: under Net Unix plus FS AFull,
+/// Promise class: durable invariant. MEASURED: under Net Unix plus FS FullAccess,
 /// a reusable listener on a Unix path beneath the root exits 22, the
 /// classified ResourceHostIO InvalidInput, and no inode exists at the path.
 /// CLAIMED: the reusable acquisition is IP only and its Unix refusal precedes

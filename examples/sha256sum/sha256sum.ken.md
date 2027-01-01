@@ -28,13 +28,13 @@ stays one line.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+The program declares `program capabilities FS ReadOnly "/" FollowWithinScope`:
 it can read any file that its user can read and cannot write one, and it follows
 every symbolic link. `RootExecution Allow` lets root run it. `main` collects the
 operands, then digests them in order.
 
 ```ken
-program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
+program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -56,8 +56,8 @@ import Data.Text.ShellEscape (shell_escape_bytes)
 import Protocol.Encoding.Varint (Octet, from_host, octet_value)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -125,13 +125,13 @@ be opened or read yields the reason the host gave.
 -- A read file holds its octets; a failure holds the reason to print.
 data Outcome = Digested (List Octet) | Unreadable Bytes
 
-proc read_file (cap : Cap APartial) (path : Bytes) : HostIO APartial Outcome visits [FS] =
+proc read_file (cap : Cap ReadOnly) (path : Bytes) : HostIO ReadOnly Outcome visits [FS] =
   host_bind
-    APartial
+    ReadOnly
     (FileFold (List Bytes))
     Outcome
     (foldFile
-      APartial
+      ReadOnly
       (List Bytes)
       cap
       path
@@ -139,7 +139,7 @@ proc read_file (cap : Cap APartial) (path : Bytes) : HostIO APartial Outcome vis
       (λchunks octets. Cons Bytes octets chunks))
     (λended.
       host_pure
-        APartial
+        ReadOnly
         Outcome
         (match ended {
           FileFolded chunks ↦ Digested (sha256 (from_host (joined chunks (Nil UInt8))));
@@ -170,13 +170,13 @@ written as it is.
 
 ```ken
 proc digest_each
-      (cap : Cap APartial) (failed : Bool) (files : List Bytes)
-    : HostIO APartial ExitCode
+      (cap : Cap ReadOnly) (failed : Bool) (files : List Bytes)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match files {
     Nil ↦
       host_pure
-        APartial
+        ReadOnly
         ExitCode
         (match failed {
           False ↦ ExitCode.Success;
@@ -184,7 +184,7 @@ proc digest_each
         });
     Cons file rest ↦
       host_bind
-        APartial
+        ReadOnly
         Outcome
         ExitCode
         (read_file cap file)
@@ -265,14 +265,14 @@ fn needs_escape (octet : UInt8) : Bool =
 -- Writes one digest line to stdout, then runs `next`. A failed write ends
 -- the run with `sha256sum: write error` and exit 1.
 proc report
-      (text : Bytes) (next : HostIO APartial ExitCode)
-    : HostIO APartial ExitCode
+      (text : Bytes) (next : HostIO ReadOnly ExitCode)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout text))
     (λwritten.
       match written {
         Err _ ↦ complain (t "sha256sum: write error") (ExitCode.Failure 1);
@@ -317,30 +317,30 @@ fn resource_reason (failure : ResourceError) : Bytes =
 -- Writes one line to stderr, then runs `next`. A failure to write it is not
 -- reported.
 proc warn
-      (message : Bytes) (next : HostIO APartial ExitCode)
-    : HostIO APartial ExitCode
+      (message : Bytes) (next : HostIO ReadOnly ExitCode)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
     (λ_. next)
 
 -- Writes one line to stderr and exits with `code`.
-proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode visits [Console] =
+proc complain (message : Bytes) (code : ExitCode) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
-    (λ_. host_pure APartial ExitCode code)
+    (λ_. host_pure ReadOnly ExitCode code)
 
 fn any_byte (p : UInt8 → Bool) (octets : List UInt8) : Bool =
   match octets {

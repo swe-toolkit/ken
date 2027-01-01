@@ -22,54 +22,54 @@ import Capability.System.Resource (ResourceBodyResult, ResourceBodyOk, ResourceB
 import Capability.Process.Exit (host_pure, host_bind, host_fs)
 import Capability.Filesystem.Authority (FS)
 fn px8p_ok_body (_resource : BufferHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) =
-  host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) =
+  host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
 
 fn px8p_error_body (_resource : BufferHandle)
-  : HostIO AFull (ResourceBodyResult ResourceError Unit) =
-  host_pure AFull (ResourceBodyResult ResourceError Unit)
+  : HostIO FullAccess (ResourceBodyResult ResourceError Unit) =
+  host_pure FullAccess (ResourceBodyResult ResourceError Unit)
     (ResourceBodyErr ResourceError Unit ResourceError.InvalidBounds)
 
 fn px8p_escape_body (resource : BufferHandle)
-  : HostIO AFull (ResourceBodyResult Unit (BufferHandle)) =
-  host_pure AFull (ResourceBodyResult Unit (BufferHandle))
+  : HostIO FullAccess (ResourceBodyResult Unit (BufferHandle)) =
+  host_pure FullAccess (ResourceBodyResult Unit (BufferHandle))
     (ResourceBodyOk Unit (BufferHandle) resource)
 
 proc px8p_after_escape_bracket
-  (release : BufferHandle → FS AFull (Result ResourceError Unit))
+  (release : BufferHandle → FS FullAccess (Result ResourceError Unit))
   (bracket : ResourceBracketResult Unit (BufferHandle))
-  : HostIO AFull (Result ResourceError Unit) visits [FS] =
+  : HostIO FullAccess (Result ResourceError Unit) visits [FS] =
   match bracket {
     ResourceBracketOk resource |->
-      host_fs AFull (Result ResourceError Unit) (release resource);
-    ResourceBracketBodyError error |-> host_pure AFull (Result ResourceError Unit)
+      host_fs FullAccess (Result ResourceError Unit) (release resource);
+    ResourceBracketBodyError error |-> host_pure FullAccess (Result ResourceError Unit)
       (Err ResourceError Unit ResourceError.MalformedResource);
-    ResourceBracketReleaseError error |-> host_pure AFull (Result ResourceError Unit)
+    ResourceBracketReleaseError error |-> host_pure FullAccess (Result ResourceError Unit)
       (Err ResourceError Unit error);
     ResourceBracketBodyAndReleaseError body_error release_error |->
-      host_pure AFull (Result ResourceError Unit) (Err ResourceError Unit release_error)
+      host_pure FullAccess (Result ResourceError Unit) (Err ResourceError Unit release_error)
   }
 
 proc px8p_after_escape_outer
-  (release : BufferHandle → FS AFull (Result ResourceError Unit))
+  (release : BufferHandle → FS FullAccess (Result ResourceError Unit))
   (outcome : Result ResourceError
     (ResourceBracketResult Unit (BufferHandle)))
-  : HostIO AFull (Result ResourceError Unit) visits [FS] =
+  : HostIO FullAccess (Result ResourceError Unit) visits [FS] =
   match outcome {
-    Err acquire_error |-> host_pure AFull (Result ResourceError Unit)
+    Err acquire_error |-> host_pure FullAccess (Result ResourceError Unit)
       (Err ResourceError Unit acquire_error);
     Ok bracket |-> px8p_after_escape_bracket release bracket
   }
 
 proc px8p_escape_then_release
-  (release : BufferHandle → FS AFull (Result ResourceError Unit))
+  (release : BufferHandle → FS FullAccess (Result ResourceError Unit))
   (capacity : Int)
-  : HostIO AFull (Result ResourceError Unit)
+  : HostIO FullAccess (Result ResourceError Unit)
     visits [FS, BufferAllocate, ResourceRelease] =
-  host_bind AFull
+  host_bind FullAccess
     (Result ResourceError (ResourceBracketResult Unit (BufferHandle)))
     (Result ResourceError Unit)
-    (withBuffer AFull Unit (BufferHandle) capacity px8p_escape_body)
+    (withBuffer FullAccess Unit (BufferHandle) capacity px8p_escape_body)
     (\outcome. px8p_after_escape_outer release outcome)
 "#,
     )
@@ -91,7 +91,7 @@ fn private_release(env: &ken_elaborator::ElabEnv) -> Term {
     assert!(!env.globals.values().any(|id| *id == release));
     let handle = env.prelude_env.buffer_handle_resource_id;
     assert!(!env.globals.values().any(|id| *id == handle));
-    let afull = Term::constructor(env.globals["AFull"], vec![]);
+    let afull = Term::constructor(env.globals["FullAccess"], vec![]);
     let op = Term::app(Term::indformer(env.globals["FSOp"], vec![]), afull.clone());
     let resp = Term::app(Term::const_(env.globals["fs_resp"], vec![]), afull.clone());
     let result = Term::app(
@@ -167,7 +167,7 @@ fn with_buffer(
         function,
         eval(
             &[],
-            &Term::constructor(env.globals["AFull"], vec![]),
+            &Term::constructor(env.globals["FullAccess"], vec![]),
             &env.env,
             store,
         ),

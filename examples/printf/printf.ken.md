@@ -28,7 +28,7 @@ It is used again while arguments remain, so `printf '%s-%s\n' a b c` writes
 
 ## The entry point
 
-The program declares `program capabilities FS APartial`, as the other
+The program declares `program capabilities FS ReadOnly`, as the other
 coreutils examples do, and never uses the filesystem. `RootExecution Allow`
 lets root run it. It runs in the interpreter only, because `ken
 native-build` [refuses it](#authoring-findings). A pure function lists
@@ -38,7 +38,7 @@ The tool has no options. One `--` before FORMAT is dropped, and anything else
 in that place is the FORMAT, so `printf -x` writes `-x`.
 
 ```ken
-program capabilities FS APartial, RootExecution Allow
+program capabilities FS ReadOnly, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -134,8 +134,8 @@ import Data.Text.ShellEscape (shell_escape_operand_bytes)
 import Data.Text.Translate (byte_member)
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   match input {
     MkProcessInput argv _ _ ↦ emit (events argv)
@@ -741,11 +741,11 @@ came after the last output, in the order of the events. `Capability.System.Error
 holds that rule, and `lost_output` applies it to one event after another.
 
 ```ken
-proc emit (all : List Event) : HostIO APartial ExitCode visits [Console] =
+proc emit (all : List Event) : HostIO ReadOnly ExitCode visits [Console] =
   match sorted_events all {
     MkReport output messages failed ↦
       host_bind
-        APartial
+        ReadOnly
         (Result IOError Unit)
         ExitCode
         (write_output (bytes_join output))
@@ -784,18 +784,18 @@ fn lost_output
         })
   }
 
-proc write_output (text : Bytes) : HostIO APartial (Result IOError Unit) visits [Console] =
-  host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout text)
+proc write_output (text : Bytes) : HostIO ReadOnly (Result IOError Unit) visits [Console] =
+  host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout text)
 
-proc finish (messages : Bytes) (failed : Bool) : HostIO APartial ExitCode visits [Console] =
+proc finish (messages : Bytes) (failed : Bool) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stderr messages))
+    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stderr messages))
     (λ_.
       host_pure
-        APartial
+        ReadOnly
         ExitCode
         (match failed {
           True ↦ ExitCode.Failure 1;

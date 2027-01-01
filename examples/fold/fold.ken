@@ -1,4 +1,4 @@
-program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
+program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -23,8 +23,8 @@ import Data.Text.Fold (FoldState, FoldStep, MkFoldStep, fold_finish, fold_start,
 -- line that crosses a read boundary folds as one line; fold_chunked makes the
 -- boundaries invisible, and fold_finish writes the pending bytes at the end.
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -267,15 +267,15 @@ fn seen_with (seen : Seen) (chunk : Bytes) : Seen =
   }
 
 proc fold_file
-      (cap : Cap APartial) (at_blanks : Bool) (requested : Int) (path : Bytes)
-    : HostIO APartial ExitCode
+      (cap : Cap ReadOnly) (at_blanks : Bool) (requested : Int) (path : Bytes)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   host_bind
-    APartial
+    ReadOnly
     (FileFold Seen)
     ExitCode
     (foldFile
-      APartial
+      ReadOnly
       Seen
       cap
       path
@@ -297,17 +297,17 @@ proc fold_file
             (reverse Bytes chunks)
       })
 
-proc unreadable (path : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc unreadable (path : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   complain (bytes_concat (t "cannot read file: ") path) (ExitCode.Failure 1)
 
 -- Writes what each chunk gives, and the pending bytes of the last state at the end.
 -- Exits with 3 at the first write that fails.
 proc fold_chunks
       (at_blanks : Bool) (width : Nat) (state : FoldState) (chunks : List Bytes)
-    : HostIO APartial ExitCode
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   match chunks {
-    Nil ↦ emit_then (fold_finish state) (λ_. host_pure APartial ExitCode ExitCode.Success);
+    Nil ↦ emit_then (fold_finish state) (λ_. host_pure ReadOnly ExitCode ExitCode.Success);
     Cons chunk rest ↦
       match fold_step at_blanks width state (bytes_to_list chunk) {
         MkFoldStep emitted next ↦ emit_then emitted (λ_. fold_chunks at_blanks width next rest)
@@ -316,45 +316,45 @@ proc fold_chunks
 
 -- `next` is a function, so that a chunk is folded after the ones before it are written.
 proc emit_then
-      (bytes : List UInt8) (next : Unit → HostIO APartial ExitCode)
-    : HostIO APartial ExitCode
+      (bytes : List UInt8) (next : Unit → HostIO ReadOnly ExitCode)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (emit bytes)
     (λwritten.
       match written {
-        Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+        Err _ ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 3);
         Ok _ ↦ next MkUnit
       })
 
 -- Writes `bytes` to stdout; an empty list is not written.
-proc emit (bytes : List UInt8) : HostIO APartial (Result IOError Unit) visits [Console] =
+proc emit (bytes : List UInt8) : HostIO ReadOnly (Result IOError Unit) visits [Console] =
   match bytes {
-    Nil ↦ host_pure APartial (Result IOError Unit) (Ok IOError Unit MkUnit);
+    Nil ↦ host_pure ReadOnly (Result IOError Unit) (Ok IOError Unit MkUnit);
     Cons _ _ ↦
       host_console
-        APartial
+        ReadOnly
         (Result IOError Unit)
         (write ConsoleStream.Stdout (list_to_bytes bytes))
   }
 
 -- Writes one line to stderr and exits with `code`, or with 3 if the write
 -- fails.
-proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode visits [Console] =
+proc complain (message : Bytes) (code : ExitCode) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
     (λwritten.
       host_pure
-        APartial
+        ReadOnly
         ExitCode
         (match written {
           Err _ ↦ ExitCode.Failure 3;

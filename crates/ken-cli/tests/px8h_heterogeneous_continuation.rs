@@ -3,60 +3,60 @@ fn output_dir(name: &str) -> tempfile::TempDir {
     tempfile::Builder::new().prefix(&prefix).tempdir().unwrap()
 }
 
-const PROGRAM: &str = r#"program capabilities FS APartial
+const PROGRAM: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (flush, write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 fn retain_tree
-  (tree : HostIO APartial (Result Int Bool))
+  (tree : HostIO ReadOnly (Result Int Bool))
   (_written : Result IOError Unit)
-  : HostIO APartial (Result Int Bool) = tree
+  : HostIO ReadOnly (Result Int Bool) = tree
 
-proc step (marker : Bytes) (tree : HostIO APartial (Result Int Bool))
-  : HostIO APartial (Result Int Bool) visits [Console] =
-  host_bind APartial (Result IOError Unit) (Result Int Bool)
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout marker))
+proc step (marker : Bytes) (tree : HostIO ReadOnly (Result Int Bool))
+  : HostIO ReadOnly (Result Int Bool) visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) (Result Int Bool)
+    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout marker))
     (retain_tree tree)
 
-fn zero_tree (_unit : Unit) : HostIO APartial (Result Int Bool) =
-  host_pure APartial (Result Int Bool) (Ok Int Bool True)
+fn zero_tree (_unit : Unit) : HostIO ReadOnly (Result Int Bool) =
+  host_pure ReadOnly (Result Int Bool) (Ok Int Bool True)
 
 proc multi_tree (_unit : Unit)
-  : HostIO APartial (Result Int Bool) visits [Console] =
+  : HostIO ReadOnly (Result Int Bool) visits [Console] =
   step (bytes_encode "A")
     (step (bytes_encode "B")
       (step (bytes_encode "C")
-        (host_pure APartial (Result Int Bool) (Err Int Bool (7 : Int)))))
+        (host_pure ReadOnly (Result Int Bool) (Err Int Bool (7 : Int)))))
 
 fn exit_with (code : ExitCode) (_flushed : Result IOError Unit)
-  : HostIO APartial ExitCode = host_pure APartial ExitCode code
+  : HostIO ReadOnly ExitCode = host_pure ReadOnly ExitCode code
 
 proc flush_then_exit (code : ExitCode) (_written : Result IOError Unit)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial (Result IOError Unit) ExitCode
-    (host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout))
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) ExitCode
+    (host_console ReadOnly (Result IOError Unit) (flush ConsoleStream.Stdout))
     (exit_with code)
 
 proc finish (outcome : Result Int Bool)
-  : HostIO APartial ExitCode visits [Console] =
+  : HostIO ReadOnly ExitCode visits [Console] =
   match outcome {
-    Err value |-> host_bind APartial (Result IOError Unit) ExitCode
-      (host_console APartial (Result IOError Unit)
+    Err value |-> host_bind ReadOnly (Result IOError Unit) ExitCode
+      (host_console ReadOnly (Result IOError Unit)
         (write ConsoleStream.Stdout (bytes_encode ":final-E")))
       (flush_then_exit (ExitCode.Failure 7));
-    Ok value |-> host_bind APartial (Result IOError Unit) ExitCode
-      (host_console APartial (Result IOError Unit)
+    Ok value |-> host_bind ReadOnly (Result IOError Unit) ExitCode
+      (host_console ReadOnly (Result IOError Unit)
         (write ConsoleStream.Stdout (bytes_encode ":final-O")))
       (flush_then_exit ExitCode.Success)
   }
 
-proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
-      Nil |-> host_pure APartial ExitCode (ExitCode.Failure 99);
+      Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 99);
       Cons _argv0 rest |-> match rest {
-        Nil |-> host_bind APartial (Result Int Bool) ExitCode (zero_tree MkUnit) (\outcome. finish outcome);
-        Cons _argument _tail |-> host_bind APartial (Result Int Bool) ExitCode (multi_tree MkUnit) (\outcome. finish outcome)
+        Nil |-> host_bind ReadOnly (Result Int Bool) ExitCode (zero_tree MkUnit) (\outcome. finish outcome);
+        Cons _argument _tail |-> host_bind ReadOnly (Result Int Bool) ExitCode (multi_tree MkUnit) (\outcome. finish outcome)
       }
     }
   }

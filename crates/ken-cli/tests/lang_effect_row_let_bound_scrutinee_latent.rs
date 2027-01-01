@@ -12,54 +12,54 @@
 
 use std::process::{Command, Output};
 
-const HEADER: &str = r#"program capabilities FS APartial
+const HEADER: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line, write)
 import Capability.Process.Exit (host_bind, host_console, host_program, host_pure)
-proc action (x : Unit) : HostIO APartial Unit visits [Console] =
-  host_bind APartial (Result IOError Unit) Unit
-    (host_console APartial (Result IOError Unit)
+proc action (x : Unit) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Unit
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "a")))
-    (\_. host_pure APartial Unit MkUnit)
-fn quiet (x : Unit) : HostIO APartial Unit = host_pure APartial Unit MkUnit
-data Box = MkBox (Unit ->[Console] HostIO APartial Unit)
-data PBox = MkPBox (Unit -> HostIO APartial Unit)
+    (\_. host_pure ReadOnly Unit MkUnit)
+fn quiet (x : Unit) : HostIO ReadOnly Unit = host_pure ReadOnly Unit MkUnit
+data Box = MkBox (Unit ->[Console] HostIO ReadOnly Unit)
+data PBox = MkPBox (Unit -> HostIO ReadOnly Unit)
 data Flag = On | Off
-def Callback = Unit ->[Console] HostIO APartial Unit
-record Carrier { cb : Unit ->[Console] HostIO APartial Unit }
-proc get_box (x : Unit) : HostIO APartial Box visits [Console] =
-  host_pure APartial Box (MkBox action)
-proc mk_tree (x : Unit) : HostIO APartial (HostIO APartial Unit) visits [Console] =
-  host_pure APartial (HostIO APartial Unit) (action MkUnit)
-proc get_cb (x : Unit) : HostIO APartial Callback visits [Console] =
-  host_pure APartial Callback action
-proc use_c (r : Carrier) : HostIO APartial ExitCode visits [Console] =
+def Callback = Unit ->[Console] HostIO ReadOnly Unit
+record Carrier { cb : Unit ->[Console] HostIO ReadOnly Unit }
+proc get_box (x : Unit) : HostIO ReadOnly Box visits [Console] =
+  host_pure ReadOnly Box (MkBox action)
+proc mk_tree (x : Unit) : HostIO ReadOnly (HostIO ReadOnly Unit) visits [Console] =
+  host_pure ReadOnly (HostIO ReadOnly Unit) (action MkUnit)
+proc get_cb (x : Unit) : HostIO ReadOnly Callback visits [Console] =
+  host_pure ReadOnly Callback action
+proc use_c (r : Carrier) : HostIO ReadOnly ExitCode visits [Console] =
   let k = r.cb in
   let ignored = k MkUnit in
-  host_program APartial (print_line "b")
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+  host_program ReadOnly (print_line "b")
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
 "#;
 
-const MATCH_B: &str = "  match b { MkBox f ↦ let ignored = f MkUnit in\n    host_program APartial (print_line \"b\") }\n";
+const MATCH_B: &str = "  match b { MkBox f ↦ let ignored = f MkUnit in\n    host_program ReadOnly (print_line \"b\") }\n";
 
-const SPACE_HEADER: &str = r#"program capabilities FS APartial
+const SPACE_HEADER: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line, write)
 import Capability.Process.Exit (host_bind, host_console, host_program, host_pure)
-proc action (x : Unit) : HostIO APartial Unit visits [Console] =
-  host_bind APartial (Result IOError Unit) Unit
-    (host_console APartial (Result IOError Unit)
+proc action (x : Unit) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Unit
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "a")))
-    (\_. host_pure APartial Unit MkUnit)
-data Box = MkBox (Unit ->[Console] HostIO APartial Unit)
+    (\_. host_pure ReadOnly Unit MkUnit)
+data Box = MkBox (Unit ->[Console] HostIO ReadOnly Unit)
 space Holder {
   mut held : Box = MkBox action
   proc fire () : Unit visits [Holder, Console] =
 "#;
 
 const SPACE_TAIL: &str = r#"}
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_program APartial (print_line "b")
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_program ReadOnly (print_line "b")
 "#;
 
 fn cli(name: &str, verb: &str, source: &str) -> Output {
@@ -111,7 +111,7 @@ fn q01_unannotated_constructor_application_releases_callback() {
 #[test]
 fn q02_pure_callback_same_application_stays_pure() {
     let src = format!(
-        "{HEADER}  let b = MkPBox quiet in\n  match b {{ MkPBox f ↦ let ignored = f MkUnit in\n    host_program APartial (print_line \"b\") }}\n"
+        "{HEADER}  let b = MkPBox quiet in\n  match b {{ MkPBox f ↦ let ignored = f MkUnit in\n    host_program ReadOnly (print_line \"b\") }}\n"
     );
     assert_run("q02-pure", &src, b"b\n");
 }
@@ -175,7 +175,7 @@ fn q11_sequenced_tree_result_is_not_performed_twice() {
     assert_run(
         "q11-sequenced-tree",
         &format!(
-            "{HEADER}  let t = mk_tree MkUnit in\n  let s = t in\n  host_program APartial (print_line \"b\")\n"
+            "{HEADER}  let t = mk_tree MkUnit in\n  let s = t in\n  host_program ReadOnly (print_line \"b\")\n"
         ),
         b"b\n",
     );
@@ -186,7 +186,7 @@ fn q12_sequenced_arrow_result_releases_callback() {
     assert_run(
         "q12-sequenced-arrow",
         &format!(
-            "{HEADER}  let k = get_cb MkUnit in\n  let ignored = k MkUnit in\n  host_program APartial (print_line \"b\")\n"
+            "{HEADER}  let k = get_cb MkUnit in\n  let ignored = k MkUnit in\n  host_program ReadOnly (print_line \"b\")\n"
         ),
         b"ab\n",
     );

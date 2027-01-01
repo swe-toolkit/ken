@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_pure)
 import Core.Classes.LawfulClasses (DecEq, DecEq_instance_List, DecEq_instance_UInt8, IsTrue)
@@ -76,17 +76,17 @@ theorem contradict_decision
     False ↦ λis_false. λis_true. is_true
   }
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   let
     sought = Cons UInt8 1 (Nil UInt8);
     other = Cons UInt8 2 (Nil UInt8);
     ids = Cons RequestId sought (Nil RequestId)
   in
     match decide_member sought ids {
-      IdAbsent _ ↦ host_pure AFull ExitCode (ExitCode.Failure 41);
+      IdAbsent _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 41);
       IdPresent _ ↦
         match decide_member other ids {
-          IdPresent _ ↦ host_pure AFull ExitCode (ExitCode.Failure 42);
-          IdAbsent _ ↦ host_pure AFull ExitCode (ExitCode.Failure 12)
+          IdPresent _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 42);
+          IdAbsent _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 12)
         }
     }

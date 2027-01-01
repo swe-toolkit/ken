@@ -12,16 +12,16 @@ use std::process::Command;
 /// Strict entry pin establishes the imported name and checked identity.
 #[test]
 fn host_bind_drives_two_print_lines_before_host_pure_exit() {
-    let source = r#"program capabilities FS APartial
+    let source = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial Unit ExitCode
-    (host_console APartial Unit (print_line "one"))
-    (\u. host_bind APartial Unit ExitCode
-      (host_console APartial Unit (print_line "two"))
-      (\v. host_pure APartial ExitCode ExitCode.Success))
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly Unit ExitCode
+    (host_console ReadOnly Unit (print_line "one"))
+    (\u. host_bind ReadOnly Unit ExitCode
+      (host_console ReadOnly Unit (print_line "two"))
+      (\v. host_pure ReadOnly ExitCode ExitCode.Success))
 "#;
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("isolated-inc2-host-bind");
     std::fs::create_dir_all(&dir).unwrap();

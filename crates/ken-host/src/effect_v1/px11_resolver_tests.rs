@@ -62,7 +62,7 @@ impl Resolver {
     }
 
     fn grant(&mut self, resolver: Option<crate::ResolverGrantV1>) -> CapabilityTokenV1 {
-        let cap = crate::Cap::mint(crate::AUTH_FULL, "FS")
+        let cap = crate::Cap::mint(crate::AUTH_FULL_ACCESS, "FS")
             .with_declared_net_grant(&[crate::NetClassV1::Loopback]);
         let cap = match resolver {
             Some(grant) => cap.with_declared_resolver(grant),

@@ -948,8 +948,8 @@ The application supplies a reader, handler, refusal reply, initial state,
 event budget and an idle allowance in nanoseconds. `serve` is parametric in
 the authority index. Its socket, buffer, readiness, signal, clock and console
 operations add no authority.
-The program's declaration fixes `a`: `kv_service` instantiates `AFull` (its
-Unix listener requires `FS AFull`), and `file_service` instantiates `APartial`
+The program's declaration fixes `a`: `kv_service` instantiates `FullAccess` (its
+Unix listener requires `FS FullAccess`), and `file_service` instantiates `ReadOnly`
 with `Net Loopback`.
 
 ## 4. Laws & proofs

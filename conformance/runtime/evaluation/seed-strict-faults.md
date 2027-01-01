@@ -17,12 +17,12 @@ refusal or an unrelated trap does not satisfy any fault row.
 - given: a `let` initializer divides by zero; the body does not read it.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 import Capability.Process.Exit (host_pure)
 
-fn main (_input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial ExitCode =
-  let quotient = div_int 6 0 in host_pure APartial ExitCode ExitCode.Success
+fn main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly) : HostIO ReadOnly ExitCode =
+  let quotient = div_int 6 0 in host_pure ReadOnly ExitCode ExitCode.Success
 ```
 
 - expect: **both lanes fault at runtime** on the zero divisor. Neither
@@ -38,17 +38,17 @@ fn main (_input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial
 - given: the same initializer, now used to select the exit result.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 import Capability.Process.Exit (host_pure)
 
-fn main (_input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial ExitCode =
+fn main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly) : HostIO ReadOnly ExitCode =
   let quotient =
     div_int 6 0
   in
     match eq_int quotient 3 {
-      True ↦ host_pure APartial ExitCode ExitCode.Success;
-      False ↦ host_pure APartial ExitCode (ExitCode.Failure 2)
+      True ↦ host_pure ReadOnly ExitCode ExitCode.Success;
+      False ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 2)
     }
 ```
 
@@ -68,22 +68,22 @@ fn main (_input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial
   it two.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 import Capability.Process.Exit (host_pure)
 import Core.Classes.LawfulClasses (bool_and)
 
-proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode visits [FS] =
   match input {
     MkProcessInput arguments _ _ ↦
       match arguments {
-        Nil ↦ host_pure APartial ExitCode (ExitCode.Failure 255);
+        Nil ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 255);
         Cons first _ ↦
           let divisor = sub_int (bytes_length first) 1 in
           match bool_and False (eq_int (div_int 14 divisor) 7) {
-            True ↦ host_pure APartial ExitCode (ExitCode.Failure 1);
-            False ↦ host_pure APartial ExitCode ExitCode.Success
+            True ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 1);
+            False ↦ host_pure ReadOnly ExitCode ExitCode.Success
           }
       }
   }
@@ -104,22 +104,22 @@ proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
   it two.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 import Capability.Process.Exit (host_pure)
 import Core.Classes.LawfulClasses (bool_or)
 
-proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode visits [FS] =
   match input {
     MkProcessInput arguments _ _ ↦
       match arguments {
-        Nil ↦ host_pure APartial ExitCode (ExitCode.Failure 255);
+        Nil ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 255);
         Cons first _ ↦
           let divisor = sub_int (bytes_length first) 1 in
           match bool_or True (eq_int (div_int 14 divisor) 7) {
-            True ↦ host_pure APartial ExitCode ExitCode.Success;
-            False ↦ host_pure APartial ExitCode (ExitCode.Failure 2)
+            True ↦ host_pure ReadOnly ExitCode ExitCode.Success;
+            False ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 2)
           }
       }
   }
@@ -141,28 +141,28 @@ proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
   uses its result only after the write.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 import Capability.Console.Text (write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   let quotient =
     div_int 6 0
   in
     host_bind
-      APartial
+      ReadOnly
       (Result IOError Unit)
       ExitCode
       (host_console
-        APartial
+        ReadOnly
         (Result IOError Unit)
         (write ConsoleStream.Stdout (bytes_encode "x")))
-      (λ_written. host_pure APartial ExitCode (ExitCode.Failure (int_to_uint8_raw quotient)))
+      (λ_written. host_pure ReadOnly ExitCode (ExitCode.Failure (int_to_uint8_raw quotient)))
 ```
 
 - expect: both lanes fault at runtime on the zero divisor, with empty
@@ -180,22 +180,22 @@ proc main
   initializer and later write as the preceding case.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 import Capability.Console.Text (write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "p")))
     (λ_prefix.
@@ -203,15 +203,15 @@ proc main
         div_int 6 0
       in
         host_bind
-          APartial
+          ReadOnly
           (Result IOError Unit)
           ExitCode
           (host_console
-            APartial
+            ReadOnly
             (Result IOError Unit)
             (write ConsoleStream.Stdout (bytes_encode "x")))
           (λ_written.
-            host_pure APartial ExitCode (ExitCode.Failure (int_to_uint8_raw quotient))))
+            host_pure ReadOnly ExitCode (ExitCode.Failure (int_to_uint8_raw quotient))))
 ```
 
 - expect: both lanes write exactly `p` (no newline), then fault on the zero
@@ -229,7 +229,7 @@ proc main
   Use writable stdout and capture its bytes in both lanes.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 import Capability.Console.Text (write)
 
@@ -242,18 +242,18 @@ data Indexed : Int → Type where {
 fn pick (_t : Type) (_n : Int) : Int = 1
 
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   let answer =
     pick (Indexed (div_int 6 0)) (div_int 6 2)
   in
     host_bind
-      APartial
+      ReadOnly
       (Result IOError Unit)
       ExitCode
       (host_console
-        APartial
+        ReadOnly
         (Result IOError Unit)
         (write
           ConsoleStream.Stdout
@@ -262,7 +262,7 @@ proc main
               True ↦ "1";
               False ↦ "wrong"
             }))))
-      (λ_. host_pure APartial ExitCode ExitCode.Success)
+      (λ_. host_pure ReadOnly ExitCode ExitCode.Success)
 ```
 
 - expect: both lanes complete normally and write exactly `1` (no newline).

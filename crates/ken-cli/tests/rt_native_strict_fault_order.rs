@@ -25,7 +25,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const PRELUDE: &str = r#"program capabilities FS APartial
+const PRELUDE: &str = r#"program capabilities FS ReadOnly
 
 import Capability.Console.Text (write)
 
@@ -33,14 +33,14 @@ import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 data Two = MkTwo Int Int
 
-proc put (text : String) : HostIO APartial (Result IOError Unit) visits [Console] =
-  host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode text))
+proc put (text : String) : HostIO ReadOnly (Result IOError Unit) visits [Console] =
+  host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode text))
 
-proc after (m : HostIO APartial ExitCode) : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial (Result IOError Unit) ExitCode (put "x") (λ_. m)
+proc after (m : HostIO ReadOnly ExitCode) : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) ExitCode (put "x") (λ_. m)
 
-fn leave (q : Int) : HostIO APartial ExitCode =
-  host_pure APartial ExitCode (ExitCode.Failure (int_to_uint8_raw q))
+fn leave (q : Int) : HostIO ReadOnly ExitCode =
+  host_pure ReadOnly ExitCode (ExitCode.Failure (int_to_uint8_raw q))
 
 fn quotient_of (divisor : Int) : Int = div_int (6 : Int) divisor
 "#;
@@ -53,14 +53,14 @@ enum Place {
     Procedure,
 }
 
-/// `body` is a `HostIO APartial ExitCode` over `d`, the divisor, `flag`, the
+/// `body` is a `HostIO ReadOnly ExitCode` over `d`, the divisor, `flag`, the
 /// length of the second argument, and `text`, the second argument's octets.
 fn program(place: Place, helpers: &str, body: &str) -> String {
     let (declared, chosen) = match place {
         Place::Procedure => (
             format!(
                 "proc body (d : Int) (flag : Int) (text : List UInt8) : \
-                 HostIO APartial ExitCode visits [Console] =\n  {body}\n"
+                 HostIO ReadOnly ExitCode visits [Console] =\n  {body}\n"
             ),
             "body (bytes_length first) (bytes_length second) (bytes_to_list second)".to_owned(),
         ),
@@ -73,8 +73,8 @@ fn program(place: Place, helpers: &str, body: &str) -> String {
     };
     format!(
         "{PRELUDE}\n{helpers}\n{declared}
-proc main (input : ProcessInput) (_caps : ProgramCaps APartial) : \
-         HostIO APartial ExitCode visits [Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps ReadOnly) : \
+         HostIO ReadOnly ExitCode visits [Console] =
   match input {{
     MkProcessInput arguments _ _ ↦
       match arguments {{
@@ -238,7 +238,7 @@ fn a_let_read_in_one_branch_faults_whichever_branch_is_taken() {
 fn an_argument_faults_before_the_body_writes() {
     let source = program(
         Place::Main,
-        "proc finish (q : Int) : HostIO APartial ExitCode visits [Console] = after (leave q)\n",
+        "proc finish (q : Int) : HostIO ReadOnly ExitCode visits [Console] = after (leave q)\n",
         "finish (div_int (6 : Int) {d})",
     );
     assert_faults_after("", &source, "x", 3);
@@ -296,7 +296,7 @@ fn a_fault_after_a_write_keeps_that_write() {
     let source = program(
         Place::Procedure,
         "",
-        "host_bind APartial (Result IOError Unit) ExitCode (put \"p\")
+        "host_bind ReadOnly (Result IOError Unit) ExitCode (put \"p\")
     (λ_. let q : Int = div_int (6 : Int) d in after (leave q))",
     );
     assert_faults_after("p", &source, "px", 3);
@@ -370,7 +370,7 @@ fn a_host_computation_passed_as_an_argument_faults_before_the_callee_writes() {
         Place::Procedure,
         "",
         "after (let q : Int = div_int (6 : Int) d in
-    host_bind APartial (Result IOError Unit) ExitCode (put \"m\") (λ_. leave q))",
+    host_bind ReadOnly (Result IOError Unit) ExitCode (put \"m\") (λ_. leave q))",
     );
     assert_faults_after("", &source, "xm", 3);
 }
@@ -437,7 +437,7 @@ fn by (n : Int) : Made = { low = mul_int n 3, high = add_int n 4, unread = div_i
         let source = program(Place::Procedure, helpers, &format!("after (leave {value})"));
         assert_faults_after("", &source, "x", status);
         let later = format!(
-            "host_bind APartial (Result IOError Unit) ExitCode (put \"x\") (λ_. leave {value})"
+            "host_bind ReadOnly (Result IOError Unit) ExitCode (put \"x\") (λ_. leave {value})"
         );
         let source = program(Place::Procedure, helpers, &later);
         assert_faults_after("x", &source, "x", status);
@@ -450,7 +450,7 @@ fn a_function_value_faults_only_when_it_is_called() {
         Place::Procedure,
         "",
         "let f : Int → Int = λv. div_int (6 : Int) v in
-    host_bind APartial (Result IOError Unit) ExitCode (put \"x\") (λ_. leave (f d))",
+    host_bind ReadOnly (Result IOError Unit) ExitCode (put \"x\") (λ_. leave (f d))",
     );
     assert_faults_after("x", &source, "x", 3);
 }
@@ -480,7 +480,7 @@ fn total (f : Int → Int) (left : List UInt8) (a : Int) : Int =
   }
 ";
 
-const AFTER_X: &str = "host_bind APartial (Result IOError Unit) ExitCode (put \"x\")";
+const AFTER_X: &str = "host_bind ReadOnly (Result IOError Unit) ExitCode (put \"x\")";
 
 #[test]
 fn a_call_that_returns_a_function_nobody_reads_still_faults() {
@@ -538,7 +538,7 @@ fn a_recursive_call_that_returns_an_unread_function_still_faults() {
 fn a_computed_continuation_faults_before_the_write_it_follows() {
     let source = program(
         Place::Procedure,
-        "fn next (d : Int) : Result IOError Unit → HostIO APartial ExitCode =
+        "fn next (d : Int) : Result IOError Unit → HostIO ReadOnly ExitCode =
   let q : Int = div_int (6 : Int) d in λ_. leave q
 ",
         &format!("{AFTER_X} (next d)"),
@@ -632,7 +632,7 @@ fn a_division_in_a_later_continuation_of_an_arm_waits_for_it() {
         "",
         "after (match eq_int flag (0 : Int) {
     True ↦ leave (5 : Int);
-    False ↦ host_bind APartial (Result IOError Unit) ExitCode (put \"b\")
+    False ↦ host_bind ReadOnly (Result IOError Unit) ExitCode (put \"b\")
       (λ_. leave (div_int (6 : Int) d))
   })",
     );
@@ -668,10 +668,10 @@ fn a_host_computation_in_an_untaken_branch_does_not_fault() {
     let source = program(
         Place::Procedure,
         "",
-        "host_bind APartial Int ExitCode
+        "host_bind ReadOnly Int ExitCode
     (match eq_int flag (0 : Int) {
-      True ↦ host_pure APartial Int (5 : Int);
-      False ↦ host_pure APartial Int (div_int (6 : Int) d)
+      True ↦ host_pure ReadOnly Int (5 : Int);
+      False ↦ host_pure ReadOnly Int (div_int (6 : Int) d)
     })
     (λr. after (leave r))",
     );
@@ -716,7 +716,7 @@ fn a_chosen_host_computation_that_can_fault_is_refused_not_reordered() {
     let source = program(
         Place::Procedure,
         "",
-        "let m : HostIO APartial ExitCode = match eq_int flag (0 : Int) {
+        "let m : HostIO ReadOnly ExitCode = match eq_int flag (0 : Int) {
       True ↦ leave (5 : Int);
       False ↦ leave (div_int (6 : Int) d)
     } in after m",
@@ -737,7 +737,7 @@ fn a_chosen_host_computation_that_can_fault_is_refused_not_reordered() {
 /// `cell` writes one item, and a new line after it when `i` is a multiple of
 /// `width`.
 const CELL: &str = r#"
-proc cell (i : Int) (width : Int) : HostIO APartial (Result IOError Unit) visits [Console] =
+proc cell (i : Int) (width : Int) : HostIO ReadOnly (Result IOError Unit) visits [Console] =
   match eq_int (mod_int i width) (0 : Int) { True ↦ put "o\n"; False ↦ put "o" }
 "#;
 
@@ -746,7 +746,7 @@ proc cell (i : Int) (width : Int) : HostIO APartial (Result IOError Unit) visits
 #[track_caller]
 fn assert_one_write_chosen_by_a_quotient(helpers: &str, write: &str) {
     let body =
-        format!("host_bind APartial (Result IOError Unit) ExitCode ({write}) (λ_. leave (3 : Int))");
+        format!("host_bind ReadOnly (Result IOError Unit) ExitCode ({write}) (λ_. leave (3 : Int))");
     let source = program(Place::Main, helpers, &body);
     assert_rows(
         &source,
@@ -774,7 +774,7 @@ fn a_quotient_in_a_pure_helper_that_chooses_a_write_faults_before_it() {
     let helpers = r#"
 fn multiple (i : Int) (width : Int) : Bool = eq_int (mod_int i width) (0 : Int)
 
-proc cell (i : Int) (width : Int) : HostIO APartial (Result IOError Unit) visits [Console] =
+proc cell (i : Int) (width : Int) : HostIO ReadOnly (Result IOError Unit) visits [Console] =
   match multiple i width { True ↦ put "o\n"; False ↦ put "o" }
 "#;
     assert_one_write_chosen_by_a_quotient(helpers, "cell {flag} {d}");
@@ -783,7 +783,7 @@ proc cell (i : Int) (width : Int) : HostIO APartial (Result IOError Unit) visits
 #[test]
 fn a_let_bound_quotient_that_chooses_a_write_faults_before_it() {
     let helpers = r#"
-proc cell (i : Int) (width : Int) : HostIO APartial (Result IOError Unit) visits [Console] =
+proc cell (i : Int) (width : Int) : HostIO ReadOnly (Result IOError Unit) visits [Console] =
   let left : Int = mod_int i width in
   match eq_int left (0 : Int) { True ↦ put "o\n"; False ↦ put "o" }
 "#;
@@ -795,10 +795,10 @@ proc cell (i : Int) (width : Int) : HostIO APartial (Result IOError Unit) visits
 fn a_loop_that_starts_a_new_line_by_a_quotient_faults_before_its_first_write() {
     let helpers = format!(
         r#"{CELL}
-proc cells (items : List UInt8) (i : Int) (width : Int) : HostIO APartial ExitCode visits [Console] =
+proc cells (items : List UInt8) (i : Int) (width : Int) : HostIO ReadOnly ExitCode visits [Console] =
   match items {{
     Nil ↦ leave (3 : Int);
-    Cons _ rest ↦ host_bind APartial (Result IOError Unit) ExitCode (cell i width)
+    Cons _ rest ↦ host_bind ReadOnly (Result IOError Unit) ExitCode (cell i width)
       (λ_. cells rest (add_int i (1 : Int)) width)
   }}
 "#
@@ -823,8 +823,8 @@ fn assert_conformance_case(before: &str, body: &str, completed: &str, status: i3
     ] {
         let source = format!(
             "{PRELUDE}
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial) : \
-             HostIO APartial ExitCode visits [Console] =
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly) : \
+             HostIO ReadOnly ExitCode visits [Console] =
   {}
 ",
             body.replace("{divisor}", divisor)
@@ -837,7 +837,7 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps APartial) : \
 fn conformance_unread_strict_division_faults() {
     assert_conformance_case(
         "",
-        "let quotient = div_int 6 {divisor} in host_pure APartial ExitCode ExitCode.Success",
+        "let quotient = div_int 6 {divisor} in host_pure ReadOnly ExitCode ExitCode.Success",
         "",
         0,
     );
@@ -849,8 +849,8 @@ fn conformance_read_strict_division_faults() {
         "",
         "let quotient = div_int 6 {divisor} in
     match eq_int quotient 3 {
-      True ↦ host_pure APartial ExitCode ExitCode.Success;
-      False ↦ host_pure APartial ExitCode (ExitCode.Failure 2)
+      True ↦ host_pure ReadOnly ExitCode ExitCode.Success;
+      False ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 2)
     }",
         "",
         0,
@@ -862,8 +862,8 @@ fn conformance_strict_fault_precedes_later_effect() {
     assert_conformance_case(
         "",
         "let quotient = div_int 6 {divisor} in
-    host_bind APartial (Result IOError Unit) ExitCode (put \"x\")
-      (λ_. host_pure APartial ExitCode (ExitCode.Failure (int_to_uint8_raw quotient)))",
+    host_bind ReadOnly (Result IOError Unit) ExitCode (put \"x\")
+      (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure (int_to_uint8_raw quotient)))",
         "x",
         3,
     );
@@ -873,10 +873,10 @@ fn conformance_strict_fault_precedes_later_effect() {
 fn conformance_strict_fault_preserves_prior_effect() {
     assert_conformance_case(
         "p",
-        "host_bind APartial (Result IOError Unit) ExitCode (put \"p\")
+        "host_bind ReadOnly (Result IOError Unit) ExitCode (put \"p\")
     (λ_. let quotient = div_int 6 {divisor} in
-      host_bind APartial (Result IOError Unit) ExitCode (put \"x\")
-        (λ_. host_pure APartial ExitCode (ExitCode.Failure (int_to_uint8_raw quotient))))",
+      host_bind ReadOnly (Result IOError Unit) ExitCode (put \"x\")
+        (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure (int_to_uint8_raw quotient))))",
         "px",
         3,
     );

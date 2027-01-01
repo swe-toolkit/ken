@@ -1,6 +1,6 @@
 //! Native/reference parity for indexed Vec convoys and indexed octet matches.
 
-const INDEXED_INT_CONVOY: &str = r#"program capabilities FS APartial
+const INDEXED_INT_CONVOY: &str = r#"program capabilities FS ReadOnly
 import Capability.Process.Exit (host_pure)
 
 data Vec (A : Type) : Nat -> Type where {
@@ -23,11 +23,11 @@ const checkResult : Bool =
     VCons _ head _ |-> eq_int head 7
   }
 
-fn main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode =
+fn main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode =
   match checkResult {
-    True |-> host_pure APartial ExitCode ExitCode.Success;
-    False |-> host_pure APartial ExitCode (ExitCode.Failure 1)
+    True |-> host_pure ReadOnly ExitCode ExitCode.Success;
+    False |-> host_pure ReadOnly ExitCode (ExitCode.Failure 1)
   }
 "#;
 

@@ -12,7 +12,7 @@ use std::io::{self, Write};
 
 use crate::revocation_v1::RevocationDomain;
 use crate::{
-    AUTH_FULL, AUTH_NONE, AUTH_PARTIAL, CanonicalOutcomeV1, CanonicalReplyV1, CanonicalRequestV1,
+    AUTH_FULL_ACCESS, AUTH_NO_ACCESS, AUTH_READ_ONLY, CanonicalOutcomeV1, CanonicalReplyV1, CanonicalRequestV1,
     Cap, CapabilityGrantV1, CapabilityTableV1, CapabilityTokenV1, ConsoleStreamV1, CreatePolicyV1,
     EffectEvent, FileErrorCauseV1, FsHandle, FsIdentity, FsRootSpec, HostEffectBackendV1,
     HostOpV1, HeldTreeV1, IoErrorIdentityV1, LastLinkV1, LeafSuffixV1, OpenRequest, OperandV1,
@@ -1570,9 +1570,9 @@ fn host_error(error: crate::HostError) -> FileErrorCauseV1 {
 
 fn authority(tag: u64) -> Option<crate::Authority> {
     match tag {
-        0 => Some(AUTH_NONE),
-        1 => Some(AUTH_PARTIAL),
-        2 => Some(AUTH_FULL),
+        0 => Some(AUTH_NO_ACCESS),
+        1 => Some(AUTH_READ_ONLY),
+        2 => Some(AUTH_FULL_ACCESS),
         _ => None,
     }
 }
@@ -1746,9 +1746,9 @@ pub unsafe extern "C" fn ken_host_invocation_v1_init(
     if plan_hash == 0
         || allow_root_execution > 1
         || process_declared > 1
-        || (process_declared != 0 && authority != crate::AUTH_FULL)
+        || (process_declared != 0 && authority != crate::AUTH_FULL_ACCESS)
         || net_scope > 7
-        || (net_scope & 4 != 0 && authority != crate::AUTH_FULL)
+        || (net_scope & 4 != 0 && authority != crate::AUTH_FULL_ACCESS)
         || target_abi_hash.is_null()
         || host_effect_abi_hash.is_null()
     {
@@ -5033,7 +5033,7 @@ mod tests {
                 },
                 policy,
             );
-            let capability = Cap::mint_scoped(AUTH_FULL, "FS", scope);
+            let capability = Cap::mint_scoped(AUTH_FULL_ACCESS, "FS", scope);
             let grant = CapabilityGrantV1::mint_root(
                 crate::program_caps_fs_trace_identity_v1(),
                 capability,
@@ -7111,7 +7111,7 @@ mod tests {
             let mut capabilities = CapabilityTableV1::default();
             let token = capabilities.insert(CapabilityGrantV1::mint_root(
                 crate::program_caps_fs_trace_identity_v1(),
-                Cap::mint_scoped(crate::AUTH_PARTIAL, "FS", scope),
+                Cap::mint_scoped(crate::AUTH_READ_ONLY, "FS", scope),
                 &mut revocation,
             ));
             for (user, followed) in [(owner, owners_answer), (owner + 1, others_answer)] {
@@ -8192,7 +8192,7 @@ mod tests {
             root,
             FsRootSpec::default(),
             SymlinkPolicy::NoFollow,
-            AUTH_FULL,
+            AUTH_FULL_ACCESS,
             1,
             false,
             crate::NetScopeV1::default(),
@@ -8280,7 +8280,7 @@ mod tests {
                 cwd.clone(),
                 FsRootSpec::EffectiveUserHome(b"data".to_vec()),
                 SymlinkPolicy::NoFollow,
-                AUTH_FULL,
+                AUTH_FULL_ACCESS,
                 31,
                 false,
                 crate::NetScopeV1::default(),
@@ -8356,7 +8356,7 @@ mod tests {
             RootPath::new(&cwd).unwrap(),
             FsRootSpec::EffectiveUserHome(b"data".to_vec()),
             SymlinkPolicy::NoFollow,
-            AUTH_FULL,
+            AUTH_FULL_ACCESS,
             41,
             false,
             crate::NetScopeV1::default(),

@@ -24,7 +24,7 @@ use End::{Exit, Fault};
 /// `find` answers `Ok 5` at an argument of five octets, and else `Err` with the
 /// length of the last one. `split` answers `Ok` with the arguments before one
 /// of five octets, and else `Err` with the last one.
-const HEAD: &str = r#"program capabilities FS AFull
+const HEAD: &str = r#"program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 import Capability.Console.Text (print_line)
@@ -34,8 +34,8 @@ fn quiet (xs : List Bytes) : Bool =
 
 fn len (xs : List Bytes) : Int = match xs { Nil ↦ (0 : Int); Cons _ r ↦ add_int (1 : Int) (len r) }
 
-fn leave (q : Int) : HostIO AFull ExitCode =
-  host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw q))
+fn leave (q : Int) : HostIO FullAccess ExitCode =
+  host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw q))
 
 fn find (xs : List Bytes) (k : Int) : Result Int Int =
   match xs {
@@ -76,12 +76,12 @@ const BY_LENGTH: &str = "match r {
       Err e ↦ leave (add_int (20 : Int) (len e)) }";
 
 fn pure(answer: &str, value: &str) -> String {
-    format!("host_pure AFull ({answer}) ({value})")
+    format!("host_pure FullAccess ({answer}) ({value})")
 }
 
 fn say(answer: &str, line: &str, next: &str) -> String {
     format!(
-        "host_bind AFull Unit ({answer}) (host_console AFull Unit (print_line \"{line}\")) (λ_. {next})"
+        "host_bind FullAccess Unit ({answer}) (host_console FullAccess Unit (print_line \"{line}\")) (λ_. {next})"
     )
 }
 
@@ -97,12 +97,12 @@ fn program(helpers: &str, answer: &str, quiet_arm: &str, loud: &str, after: &str
 fn around(helpers: &str, answer: &str, step: &str, after: &str) -> String {
     format!(
         "{HEAD}{helpers}
-proc step (xs : List Bytes) (b : Bool) : HostIO AFull ({answer}) visits [Console] =
+proc step (xs : List Bytes) (b : Bool) : HostIO FullAccess ({answer}) visits [Console] =
   {step}
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {{ MkProcessInput arguments _ _ ↦
-    host_bind AFull ({answer}) ExitCode (step arguments (quiet arguments)) (λr. {after}) }}
+    host_bind FullAccess ({answer}) ExitCode (step arguments (quiet arguments)) (λr. {after}) }}
 "
     )
 }
@@ -258,7 +258,7 @@ fn within(program: &str, around: &str) -> String {
         "\nproc main ",
         &format!(
             "
-proc step (xs : List Bytes) (b : Bool) : HostIO AFull ({NUMBERS}) visits [Console] = {around}
+proc step (xs : List Bytes) (b : Bool) : HostIO FullAccess ({NUMBERS}) visits [Console] = {around}
 
 proc main "
         ),

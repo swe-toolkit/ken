@@ -14,35 +14,35 @@ use ken_elaborator::program_admission::{admit_checked_main, ProgramAdmissionErro
 use ken_elaborator::ElabEnv;
 use tempfile::{tempdir, tempdir_in, TempDir};
 
-const FULL_EXAMPLE: &str = "program capabilities FS AFull\nconst zz_example_probe : Nat = Zero";
+const FULL_EXAMPLE: &str = "program capabilities FS FullAccess\nconst zz_example_probe : Nat = Zero";
 const BARE_EXAMPLE: &str = "const zz_example_probe : Nat = Zero";
-const WRONG_ABI: &str = "program capabilities FS ANone\n\
+const WRONG_ABI: &str = "program capabilities FS NoAccess\n\
     import Capability.Process.Exit (host_pure)\n\
-    fn main (_input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode = host_pure AFull ExitCode ExitCode.Success";
-const OWN_ABI: &str = "program capabilities FS ANone\n\
+    fn main (_input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode = host_pure FullAccess ExitCode ExitCode.Success";
+const OWN_ABI: &str = "program capabilities FS NoAccess\n\
     import Capability.Process.Exit (host_pure)\n\
-    fn main (_input : ProcessInput) (_caps : ProgramCaps ANone) : HostIO ANone ExitCode = host_pure ANone ExitCode ExitCode.Success";
-const PRINT_OWN_ABI: &str = "program capabilities FS ANone\n\
+    fn main (_input : ProcessInput) (_caps : ProgramCaps NoAccess) : HostIO NoAccess ExitCode = host_pure NoAccess ExitCode ExitCode.Success";
+const PRINT_OWN_ABI: &str = "program capabilities FS NoAccess\n\
     import Capability.Console.Text (print_line)\n\
     import Capability.Process.Exit (host_program)\n\
-    proc main (_input : ProcessInput) (_caps : ProgramCaps ANone) : HostIO ANone ExitCode visits [Console] = host_program ANone (print_line \"own authority\")";
-const HEADERLESS_ABI: &str = "import Capability.Process.Exit (host_pure)\nfn main (_input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode = host_pure AFull ExitCode ExitCode.Success";
-const FULL_WRITER_UNDER_ANONE: &str = r#"program capabilities FS ANone
+    proc main (_input : ProcessInput) (_caps : ProgramCaps NoAccess) : HostIO NoAccess ExitCode visits [Console] = host_program NoAccess (print_line \"own authority\")";
+const HEADERLESS_ABI: &str = "import Capability.Process.Exit (host_pure)\nfn main (_input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode = host_pure FullAccess ExitCode ExitCode.Success";
+const FULL_WRITER_UNDER_ANONE: &str = r#"program capabilities FS NoAccess
 import Capability.Filesystem.Authority (writeFile)
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match input {
     MkProcessInput arguments _environment _cwd |->
       match arguments {
-        Nil |-> host_pure AFull ExitCode (ExitCode.Failure 30) ;
+        Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 30) ;
         Cons path _ |-> match caps {
           ProgramCaps.MkProgramCaps cap |->
-            host_bind AFull (Result FileError Unit) ExitCode
-              (host_fs AFull (Result FileError Unit) (writeFile cap path CreatePolicy.CreateNew path))
+            host_bind FullAccess (Result FileError Unit) ExitCode
+              (host_fs FullAccess (Result FileError Unit) (writeFile cap path CreatePolicy.CreateNew path))
               (\written. match written {
-                Err _ |-> host_pure AFull ExitCode (ExitCode.Failure 31) ;
-                Ok _ |-> host_pure AFull ExitCode ExitCode.Success
+                Err _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 31) ;
+                Ok _ |-> host_pure FullAccess ExitCode ExitCode.Success
               })
         }
       }
@@ -82,8 +82,8 @@ fn assert_same_run(without: &Output, with: &Output) {
     assert_eq!(with.stderr, without.stderr, "stderr");
 }
 
-/// MEASURED: a real filesystem write requiring AFull cannot execute under
-/// an ANone program boundary, with or without an AFull checked fence.
+/// MEASURED: a real filesystem write requiring FullAccess cannot execute under
+/// a NoAccess program boundary, with or without a FullAccess checked fence.
 /// CLAIMED: example authority cannot be minted into a runner capability.
 /// THE GAP: InvalidMainAbi is the narrow observable; the guarded path's
 /// absence makes an incidental exit error unable to mask a live write.
@@ -104,25 +104,25 @@ fn ken_run_example_header_cannot_mint_a_full_fs_write() {
             .expect("run writer through CLI")
     };
     let control = run_writer(None);
-    assert!(!target.exists(), "ANone control must not write the target");
+    assert!(!target.exists(), "NoAccess control must not write the target");
     let with = run_writer(Some(FULL_EXAMPLE));
     assert!(
         !target.exists(),
-        "checked-only AFull must not write the target"
+        "checked-only FullAccess must not write the target"
     );
-    assert!(!control.status.success(), "ANone cannot admit AFull writer");
+    assert!(!control.status.success(), "NoAccess cannot admit FullAccess writer");
     assert!(
-        String::from_utf8_lossy(&control.stderr).contains("ProgramCaps ANone"),
+        String::from_utf8_lossy(&control.stderr).contains("ProgramCaps NoAccess"),
         "the mismatch must name the program boundary: {:?}",
         control.stderr
     );
     assert_same_run(&control, &with);
 }
 
-/// MEASURED: a runnable ANone header with an AFull-shaped main stays an
-/// InvalidMainAbi refusal despite an AFull checked fence. CLAIMED: the
+/// MEASURED: a runnable NoAccess header with a FullAccess-shaped main stays an
+/// InvalidMainAbi refusal despite a FullAccess checked fence. CLAIMED: the
 /// checked fence cannot mint the runner's authority. THE GAP: the paired
-/// positive row also measures a valid ANone main so unconditional rejection
+/// positive row also measures a valid NoAccess main so unconditional rejection
 /// cannot satisfy both.
 #[test]
 fn ken_run_cannot_admit_a_full_main_from_an_example_header() {
@@ -130,19 +130,19 @@ fn ken_run_cannot_admit_a_full_main_from_an_example_header() {
     let path = dir.path().join("entry.ken.md");
     let control = run(&path, &literate(WRONG_ABI, None));
     let with = run(&path, &literate(WRONG_ABI, Some(FULL_EXAMPLE)));
-    assert!(!control.status.success(), "unmatched ANone ABI must refuse");
+    assert!(!control.status.success(), "unmatched NoAccess ABI must refuse");
     assert!(
-        String::from_utf8_lossy(&control.stderr).contains("ProgramCaps ANone"),
-        "refusal must name the program's ANone ABI: {:?}",
+        String::from_utf8_lossy(&control.stderr).contains("ProgramCaps NoAccess"),
+        "refusal must name the program's NoAccess ABI: {:?}",
         control.stderr
     );
     assert_same_run(&control, &with);
 }
 
-/// MEASURED: an ANone main with an AFull checked fence runs identically to
+/// MEASURED: a NoAccess main with a FullAccess checked fence runs identically to
 /// the no-example program. CLAIMED: checked-only authority does not widen
 /// the runner's own authority. THE GAP: the mismatched-main row above is the
-/// opposing discriminator for an illegitimate AFull substitution.
+/// opposing discriminator for an illegitimate FullAccess substitution.
 #[test]
 fn ken_run_keeps_its_own_anone_main_with_a_full_example() {
     let dir = rooted_tempdir();
@@ -180,8 +180,8 @@ fn native_error(program: &str, example: Option<&str>, dependency: bool) -> Nativ
         .expect_err("native admission must refuse without a valid program boundary")
 }
 
-/// MEASURED: native preparation refuses the AFull main under the ANone
-/// program header both with and without a checked AFull header. CLAIMED:
+/// MEASURED: native preparation refuses the FullAccess main under the NoAccess
+/// program header both with and without a checked FullAccess header. CLAIMED:
 /// native authority follows the program, not the example. THE GAP: the
 /// second native row catches laundering a header from a dependency.
 #[test]
@@ -190,8 +190,8 @@ fn native_refuses_a_full_main_under_anone_despite_a_full_example() {
         assert!(
             matches!(native_error(WRONG_ABI, example, false),
                 NativeProgramBuildError::Admission(ProgramAdmissionError::InvalidMainAbi { authority })
-                    if authority == "ANone"),
-            "native must report the program's ANone authority"
+                    if authority == "NoAccess"),
+            "native must report the program's NoAccess authority"
         );
     }
 }
@@ -214,7 +214,7 @@ fn native_dependency_example_cannot_supply_missing_program_boundary() {
 }
 
 /// MEASURED: roots loading plus executing the entry's checked fences leaves
-/// its program header equal to the header before the fence, even with AFull
+/// its program header equal to the header before the fence, even with FullAccess
 /// in the fence. CLAIMED: the catalog-path route reaches the restoration
 /// choke. THE GAP: root names are qualified and cannot use the direct CLI's
 /// unqualified main admission; that admission is covered by the CLI rows.
@@ -240,25 +240,25 @@ fn roots_entry_checked_example_cannot_replace_entry_boundary() {
         fs::write(&path, literate(OWN_ABI, example)).expect("write catalog-like entry");
         let mut env = ElabEnv::new().expect("prelude");
         env.elaborate_module_from_roots_v1(&[root.path().to_path_buf()], "Entry")
-            .expect("entry with its own ANone program header");
+            .expect("entry with its own NoAccess program header");
         let program_header = env
             .boundary_header()
             .cloned()
             .expect("root program boundary");
         assert_eq!(
             program_header.capabilities.as_ref().expect("FS manifest")[0].authority,
-            "ANone"
+            "NoAccess"
         );
         let results = env
             .execute_loaded_entry_checked_fences_v1("Entry")
-            .expect("a checked AFull example is legal and executed");
+            .expect("a checked FullAccess example is legal and executed");
         assert_eq!(results.len(), usize::from(example.is_some()));
         assert_eq!(env.boundary_header(), Some(&program_header));
     }
 }
 
 /// MEASURED: an example without a header preserves CLI exit/stdout/stderr,
-/// including the successful ANone run. CLAIMED: restoration does not change
+/// including the successful NoAccess run. CLAIMED: restoration does not change
 /// ordinary checked examples. THE GAP: this is one direct literate route;
 /// the roots route above exercises another caller of the shared executor.
 #[test]
@@ -267,14 +267,14 @@ fn headerless_example_keeps_ken_run_result_unchanged() {
     let path = dir.path().join("entry.ken.md");
     let control = run(&path, &literate(PRINT_OWN_ABI, None));
     let with = run(&path, &literate(PRINT_OWN_ABI, Some(BARE_EXAMPLE)));
-    assert!(control.status.success(), "valid ANone program must run");
+    assert!(control.status.success(), "valid NoAccess program must run");
     assert_same_run(&control, &with);
 }
 
 /// MEASURED: when a successfully checked headed example precedes a failing
-/// example, the environment still retains the ANone program descriptor.
+/// example, the environment still retains the NoAccess program descriptor.
 /// CLAIMED: restoration surrounds both Ok and Err executor exits. THE GAP:
-/// the first example must succeed and write AFull before the second fails;
+/// the first example must succeed and write FullAccess before the second fails;
 /// a single failing headed example would leave the header untouched anyway.
 #[test]
 fn failed_after_headed_example_restores_program_boundary() {
@@ -292,5 +292,5 @@ fn failed_after_headed_example_restores_program_boundary() {
         other => panic!("expected the appended example fence to fail, got {other:?}"),
     }
     let descriptor = admit_checked_main(&env).expect("retained program authority");
-    assert_eq!(descriptor.authority_name, "ANone");
+    assert_eq!(descriptor.authority_name, "NoAccess");
 }

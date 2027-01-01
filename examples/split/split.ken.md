@@ -43,7 +43,7 @@ unless it is given.
 
 ## The entry point
 
-The program declares `program capabilities FS AFull "/" FollowWithinScope,
+The program declares `program capabilities FS FullAccess "/" FollowWithinScope,
 Process`: it reads and writes files wherever its user may, follows every
 symbolic link, and runs commands. A command that it runs is outside Ken's
 capability confinement; the declaration acknowledges that. `RootExecution Allow`
@@ -53,7 +53,7 @@ lets root run it.
 first piece.
 
 ```ken
-program capabilities FS AFull "/" FollowWithinScope, Process, RootExecution Allow
+program capabilities FS FullAccess "/" FollowWithinScope, Process, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -131,8 +131,8 @@ import Data.Text.Translate (byte_member)
 const Env : Type = List (Prod Bytes Bytes)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Process, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -758,33 +758,33 @@ is.
 const chunk_capacity : Int = 4096
 
 -- Reads the next chunk.
-const Source : Type = HostIO AFull InputChunk
+const Source : Type = HostIO FullAccess InputChunk
 
 -- Octets that were read and are not used yet.
 data Supply = MkSupply Bytes
 
 data Pull = Drained | Pulled Bytes | PullFailed Bytes
 
-proc pull (source : Source) (supply : Supply) : HostIO AFull Pull visits [FS, Console] =
+proc pull (source : Source) (supply : Supply) : HostIO FullAccess Pull visits [FS, Console] =
   match supply {
     MkSupply held ↦
       match held {
         b"" ↦
           host_bind
-            AFull
+            FullAccess
             InputChunk
             Pull
             source
             (λobserved.
               host_pure
-                AFull
+                FullAccess
                 Pull
                 (match observed {
                   InputEnd ↦ Drained;
                   InputFailed e ↦ PullFailed (resource_reason e);
                   InputOctets octets ↦ Pulled octets
                 }));
-        _ ↦ host_pure AFull Pull (Pulled held)
+        _ ↦ host_pure FullAccess Pull (Pulled held)
       }
   }
 ```
@@ -800,25 +800,25 @@ answers for one itself.
 
 ```ken
 proc with_buffer
-      (body : BufferHandle → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (body : BufferHandle → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS, Process, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult ExitCode ExitCode))
     ExitCode
     (withBuffer
-      AFull
+      FullAccess
       ExitCode
       ExitCode
       chunk_capacity
-      (λbuffer. resource_as_error AFull ExitCode (body buffer)))
+      (λbuffer. resource_as_error FullAccess ExitCode (body buffer)))
     (λdone.
       match done {
         Err e ↦ complain (message (resource_reason e)) (ExitCode.Failure 1);
         Ok bracket ↦
           host_pure
-            AFull
+            FullAccess
             ExitCode
             (match resource_bracket_end ExitCode bracket {
               ResourceReleased code ↦ code;
@@ -828,28 +828,31 @@ proc with_buffer
       })
 
 proc split_input
-      (cap : Cap AFull) (env : Env) (job : Job) (buffer : BufferHandle)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (env : Env) (job : Job) (buffer : BufferHandle)
+    : HostIO FullAccess ExitCode
     visits [FS, Process, Console] =
   match job {
     MkJob _ _ _ _ _ file ↦
       match file {
-        b"-" ↦ split_source cap env job buffer (readStdinChunk AFull) (None FileKey);
+        b"-" ↦ split_source cap env job buffer (readStdinChunk FullAccess) (None FileKey);
         b"" ↦ complain (cannot_open file IOError.NotFound) (ExitCode.Failure 1);
         _ ↦
           host_bind
-            AFull
+            FullAccess
             (Result FileError (ResourceBracketResult ExitCode ExitCode))
             ExitCode
             (withResource
-              AFull
+              FullAccess
               ExitCode
               ExitCode
               cap
               file
               ResourceOpenMode.ResourceRead
               (λopened.
-                resource_as_error AFull ExitCode (split_file cap env job file buffer opened)))
+                resource_as_error
+                  FullAccess
+                  ExitCode
+                  (split_file cap env job file buffer opened)))
             (λdone.
               match done {
                 Err (MkFileError _ _ cause) ↦
@@ -861,28 +864,28 @@ proc split_input
 
 proc input_closed
       (file : Bytes) (ended : ResourceEnd ExitCode)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [Console] =
   match ended {
-    ResourceReleased code ↦ host_pure AFull ExitCode code;
+    ResourceReleased code ↦ host_pure FullAccess ExitCode code;
     ResourceUnreleased _ e ↦ complain (about file (resource_reason e)) (ExitCode.Failure 1);
     ResourceNoValue e ↦ complain (about file (resource_reason e)) (ExitCode.Failure 1)
   }
 
 proc split_file
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (env : Env)
       (job : Job)
       (name : Bytes)
       (buffer : BufferHandle)
       (file : Resource ResourceKind.FsHandle)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Process, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError FileMetadata)
     ExitCode
-    (resourceMetadata AFull file)
+    (resourceMetadata FullAccess file)
     (λobserved.
       match observed {
         Err failure ↦ complain (about name (resource_reason failure)) (ExitCode.Failure 1);
@@ -895,7 +898,7 @@ proc split_file
                 env
                 job
                 buffer
-                (readNextChunk AFull file buffer)
+                (readNextChunk FullAccess file buffer)
                 (Some FileKey key)
           }
       })
@@ -949,7 +952,7 @@ fn part (octets : Bytes) (start : Int) (length : Int) : Bytes =
 ```ken
 data Written = Kept | ReaderGone | Lost Bytes
 
-const Writer : Type = Bytes → HostIO AFull Written
+const Writer : Type = Bytes → HostIO FullAccess Written
 
 -- Where the next piece starts, or the message that ends the run.
 data Feed = Fed Supply | FeedFailed Bytes
@@ -964,7 +967,7 @@ proc feed
       (writer : Writer)
       (left : Measure)
       (supply : Supply)
-    : HostIO AFull Feed
+    : HostIO FullAccess Feed
     visits [FS, Process, Console] =
   repeat
     Feeding
@@ -972,16 +975,16 @@ proc feed
     (feed_chunk input name source writer)
     loop_doublings
     (MkFeeding left True supply)
-    (λ_. host_pure AFull Feed (FeedFailed (about input (errno_text 27))))
+    (λ_. host_pure FullAccess Feed (FeedFailed (about input (errno_text 27))))
 
 proc feed_chunk
       (input : Bytes) (name : Bytes) (source : Source) (writer : Writer) (feeding : Feeding)
-    : HostIO AFull (Turn Feeding Feed)
+    : HostIO FullAccess (Turn Feeding Feed)
     visits [FS, Process, Console] =
   match feeding {
     MkFeeding left listening supply ↦
       host_bind
-        AFull
+        FullAccess
         Pull
         (Turn Feeding Feed)
         (pull source supply)
@@ -1021,19 +1024,19 @@ proc feed_part
       (listening : Bool)
       (octets : Bytes)
       (after : Bool → Turn Feeding Feed)
-    : HostIO AFull (Turn Feeding Feed)
+    : HostIO FullAccess (Turn Feeding Feed)
     visits [FS, Process, Console] =
   match listening {
-    False ↦ host_pure AFull (Turn Feeding Feed) (after False);
+    False ↦ host_pure FullAccess (Turn Feeding Feed) (after False);
     True ↦
       host_bind
-        AFull
+        FullAccess
         Written
         (Turn Feeding Feed)
         (writer octets)
         (λwritten.
           host_pure
-            AFull
+            FullAccess
             (Turn Feeding Feed)
             (match written {
               Kept ↦ after True;
@@ -1056,13 +1059,13 @@ data Splitting = MkSplitting (Option Names) Supply
 data Piece = PieceDone Supply | PieceFailed Bytes ExitCode
 
 proc split_source
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (env : Env)
       (job : Job)
       (buffer : BufferHandle)
       (source : Source)
       (origin : Option FileKey)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Process, Console] =
   match job {
     MkJob measure names prefix extra command file ↦
@@ -1089,14 +1092,14 @@ proc split_piece
       (extra : Bytes)
       (file : Bytes)
       (source : Source)
-      (make : Bytes → Supply → HostIO AFull Piece)
+      (make : Bytes → Supply → HostIO FullAccess Piece)
       (splitting : Splitting)
-    : HostIO AFull (Turn Splitting ExitCode)
+    : HostIO FullAccess (Turn Splitting ExitCode)
     visits [FS, Process, Console] =
   match splitting {
     MkSplitting names supply ↦
       host_bind
-        AFull
+        FullAccess
         Pull
         (Turn Splitting ExitCode)
         (pull source supply)
@@ -1109,7 +1112,7 @@ proc split_piece
                 None ↦ stopped (message b"output file suffixes exhausted") (ExitCode.Failure 1);
                 Some current ↦
                   host_bind
-                    AFull
+                    FullAccess
                     Piece
                     (Turn Splitting ExitCode)
                     (make (around prefix (suffix_text current) extra) (MkSupply chunk))
@@ -1118,7 +1121,7 @@ proc split_piece
                         PieceFailed refusal code ↦ stopped refusal code;
                         PieceDone rest ↦
                           host_pure
-                            AFull
+                            FullAccess
                             (Turn Splitting ExitCode)
                             (Again Splitting ExitCode (MkSplitting (next_names current) rest))
                       })
@@ -1128,10 +1131,10 @@ proc split_piece
 
 proc stopped
       (refusal : Bytes) (code : ExitCode)
-    : HostIO AFull (Turn Splitting ExitCode)
+    : HostIO FullAccess (Turn Splitting ExitCode)
     visits [Console] =
   host_bind
-    AFull
+    FullAccess
     ExitCode
     (Turn Splitting ExitCode)
     (complain refusal code)
@@ -1204,7 +1207,7 @@ fn objection (origin : Option FileKey) (name : Bytes) (piece : FileMetadata) : O
   }
 
 proc piece_to_file
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (buffer : BufferHandle)
       (origin : Option FileKey)
       (input : Bytes)
@@ -1212,14 +1215,14 @@ proc piece_to_file
       (measure : Measure)
       (name : Bytes)
       (supply : Supply)
-    : HostIO AFull Piece
+    : HostIO FullAccess Piece
     visits [FS, Process, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError (ResourceBracketResult Feed Feed))
     Piece
     (withResource
-      AFull
+      FullAccess
       Feed
       Feed
       cap
@@ -1227,12 +1230,12 @@ proc piece_to_file
       (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrKeep)
       (λfile.
         resource_as_error
-          AFull
+          FullAccess
           Feed
           (fill_piece buffer origin input source measure name supply file)))
     (λdone_with.
       host_pure
-        AFull
+        FullAccess
         Piece
         (match done_with {
           Err (MkFileError _ _ cause) ↦ failed (about name (io_error_text cause));
@@ -1248,28 +1251,29 @@ proc fill_piece
       (name : Bytes)
       (supply : Supply)
       (file : Resource ResourceKind.FsHandle)
-    : HostIO AFull Feed
+    : HostIO FullAccess Feed
     visits [FS, Process, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError FileMetadata)
     Feed
-    (resourceMetadata AFull file)
+    (resourceMetadata FullAccess file)
     (λobserved.
       match observed {
-        Err e ↦ host_pure AFull Feed (FeedFailed (about name (resource_reason e)));
+        Err e ↦ host_pure FullAccess Feed (FeedFailed (about name (resource_reason e)));
         Ok metadata ↦
           match objection origin name metadata {
-            Some refusal ↦ host_pure AFull Feed (FeedFailed refusal);
+            Some refusal ↦ host_pure FullAccess Feed (FeedFailed refusal);
             None ↦
               host_bind
-                AFull
+                FullAccess
                 (Result ResourceError Unit)
                 Feed
                 (emptied file (metadata_kind metadata))
                 (λdone.
                   match done {
-                    Err e ↦ host_pure AFull Feed (FeedFailed (about name (resource_reason e)));
+                    Err e ↦
+                      host_pure FullAccess Feed (FeedFailed (about name (resource_reason e)));
                     Ok _ ↦ feed input name source (write_file_part buffer file) measure supply
                   })
           }
@@ -1277,11 +1281,11 @@ proc fill_piece
 
 proc emptied
       (file : Resource ResourceKind.FsHandle) (kind : FileKind)
-    : HostIO AFull (Result ResourceError Unit)
+    : HostIO FullAccess (Result ResourceError Unit)
     visits [FS] =
   match is_regular kind {
-    True ↦ setLength AFull file 0;
-    False ↦ host_pure AFull (Result ResourceError Unit) (Ok ResourceError Unit MkUnit)
+    True ↦ setLength FullAccess file 0;
+    False ↦ host_pure FullAccess (Result ResourceError Unit) (Ok ResourceError Unit MkUnit)
   }
 
 fn is_regular (kind : FileKind) : Bool =
@@ -1311,16 +1315,16 @@ fn failed (refusal : Bytes) : Piece = PieceFailed refusal (ExitCode.Failure 1)
 
 proc write_file_part
       (buffer : BufferHandle) (file : Resource ResourceKind.FsHandle) (octets : Bytes)
-    : HostIO AFull Written
+    : HostIO FullAccess Written
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Unit)
     Written
-    (writeNextBytes AFull file buffer octets)
+    (writeNextBytes FullAccess file buffer octets)
     (λwritten.
       host_pure
-        AFull
+        FullAccess
         Written
         (match written {
           Err e ↦ Lost (resource_reason e);
@@ -1342,7 +1346,7 @@ waits too, so a command may print as much as it likes before it reads.
 
 ```ken
 proc piece_to_command
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (env : Env)
       (buffer : BufferHandle)
       (command : Bytes)
@@ -1351,7 +1355,7 @@ proc piece_to_command
       (measure : Measure)
       (name : Bytes)
       (supply : Supply)
-    : HostIO AFull Piece
+    : HostIO FullAccess Piece
     visits [FS, Process, Console] =
   let shell : Bytes =
     match environment_value b"SHELL" env {
@@ -1360,23 +1364,23 @@ proc piece_to_command
     }
   in
     host_bind
-      AFull
+      FullAccess
       (Result ResourceError (ResourceBracketResult Piece Piece))
       Piece
       (withChild
-        AFull
+        FullAccess
         Piece
         Piece
         cap
         (shell_plan shell command (with_file name env))
         (λchild.
           resource_as_error
-            AFull
+            FullAccess
             Piece
             (feed_command buffer command input source measure name supply child)))
       (λspawned.
         host_pure
-          AFull
+          FullAccess
           Piece
           (match spawned {
             Err e ↦
@@ -1446,40 +1450,40 @@ proc feed_command
       (name : Bytes)
       (supply : Supply)
       (child : Resource ResourceKind.ChildProcess)
-    : HostIO AFull Piece
+    : HostIO FullAccess Piece
     visits [FS, Process, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (Resource ResourceKind.PipeWrite))
     Piece
-    (take_stdin AFull child)
+    (take_stdin FullAccess child)
     (λtaken.
       match taken {
-        Err e ↦ host_pure AFull Piece (failed (about name (resource_reason e)));
+        Err e ↦ host_pure FullAccess Piece (failed (about name (resource_reason e)));
         Ok pipe ↦
           host_bind
-            AFull
+            FullAccess
             Feed
             Piece
             (feed input name source (write_pipe_part buffer pipe) measure supply)
             (λfed.
               match fed {
-                FeedFailed refusal ↦ host_pure AFull Piece (failed refusal);
+                FeedFailed refusal ↦ host_pure FullAccess Piece (failed refusal);
                 Fed rest ↦
                   host_bind
-                    AFull
+                    FullAccess
                     (Result ResourceError Unit)
                     Piece
-                    (close_pipe_write AFull pipe)
+                    (close_pipe_write FullAccess pipe)
                     (λ_.
                       host_bind
-                        AFull
+                        FullAccess
                         (Result ResourceError ChildExit)
                         Piece
-                        (wait_child AFull child)
+                        (wait_child FullAccess child)
                         (λwaited.
                           host_pure
-                            AFull
+                            FullAccess
                             Piece
                             (match waited {
                               Err e ↦ failed (about name (resource_reason e));
@@ -1500,7 +1504,7 @@ until nothing is. Each write takes at least one octet, and a chunk has at most
 ```ken
 proc write_pipe_part
       (buffer : BufferHandle) (pipe : Resource ResourceKind.PipeWrite) (octets : Bytes)
-    : HostIO AFull Written
+    : HostIO FullAccess Written
     visits [FS, Process, Console] =
   repeat
     Bytes
@@ -1508,29 +1512,29 @@ proc write_pipe_part
     (write_pipe_once buffer pipe)
     twelve
     octets
-    (λ_. host_pure AFull Written Kept)
+    (λ_. host_pure FullAccess Written Kept)
 
 proc write_pipe_once
       (buffer : BufferHandle) (pipe : Resource ResourceKind.PipeWrite) (octets : Bytes)
-    : HostIO AFull (Turn Bytes Written)
+    : HostIO FullAccess (Turn Bytes Written)
     visits [FS, Process] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError BufferSpan)
     (Turn Bytes Written)
-    (thaw AFull buffer 0 octets)
+    (thaw FullAccess buffer 0 octets)
     (λstaged.
       match staged {
         Err e ↦ done Bytes Written (Lost (resource_reason e));
         Ok span ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError WriteProgress)
             (Turn Bytes Written)
-            (write_pipe AFull pipe buffer span)
+            (write_pipe FullAccess pipe buffer span)
             (λwritten.
               host_pure
-                AFull
+                FullAccess
                 (Turn Bytes Written)
                 (match written {
                   Err e ↦ Done Bytes Written (pipe_failure e);
@@ -1663,25 +1667,25 @@ than 2^54 octets never gets there.
 proc repeat
       (s : Type)
       (r : Type)
-      (step : s → HostIO AFull (Turn s r))
+      (step : s → HostIO FullAccess (Turn s r))
       (doublings : Nat)
       (state : s)
-      (otherwise : s → HostIO AFull r)
-    : HostIO AFull r
+      (otherwise : s → HostIO FullAccess r)
+    : HostIO FullAccess r
     visits [FS, Process, Console] =
   host_bind
-    AFull
+    FullAccess
     (Turn s r)
     r
-    (repeat_turns AFull s r step doublings state)
+    (repeat_turns FullAccess s r step doublings state)
     (λturn.
       match turn {
-        Done value ↦ host_pure AFull r value;
+        Done value ↦ host_pure FullAccess r value;
         Again reached ↦ otherwise reached
       })
 
-fn done (s : Type) (r : Type) (value : r) : HostIO AFull (Turn s r) =
-  host_pure AFull (Turn s r) (Done s r value)
+fn done (s : Type) (r : Type) (value : r) : HostIO FullAccess (Turn s r) =
+  host_pure FullAccess (Turn s r) (Done s r value)
 
 const twelve : Nat = mul six two
 
@@ -1700,13 +1704,13 @@ operand are quoted by `Data.Text.OperandQuote`. A message that cannot be written
 does not change the exit code.
 
 ```ken
-proc complain (text : Bytes) (code : ExitCode) : HostIO AFull ExitCode visits [Console] =
+proc complain (text : Bytes) (code : ExitCode) : HostIO FullAccess ExitCode visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stderr text))
-    (λ_. host_pure AFull ExitCode code)
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stderr text))
+    (λ_. host_pure FullAccess ExitCode code)
 
 fn message (text : Bytes) : Bytes = around b"split: " text b"\n"
 

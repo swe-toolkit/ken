@@ -1,17 +1,17 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 import Capability.Process.Exit (host_bind, host_pure)
 import Capability.System.Buffer (BufferHandle)
 import Capability.System.Resource (ResourceBodyOk, ResourceBodyResult, ResourceBracketResult, withBuffer)
 proc buffer_body (buffer : BufferHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
-  host_pure AFull (ResourceBodyResult Unit Unit)
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
+  host_pure FullAccess (ResourceBodyResult Unit Unit)
     (ResourceBodyOk Unit Unit MkUnit)
 
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
-      host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
-        (withBuffer AFull Unit Unit (1 : Int) buffer_body)
-        (\first. host_pure AFull ExitCode ExitCode.Success)
+      host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
+        (withBuffer FullAccess Unit Unit (1 : Int) buffer_body)
+        (\first. host_pure FullAccess ExitCode ExitCode.Success)
   }

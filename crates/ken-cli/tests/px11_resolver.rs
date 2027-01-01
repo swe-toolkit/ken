@@ -165,7 +165,7 @@ fn px11_resolver_absent_name_is_not_found() {
 
 /// SOURCE: spec/30-surface/38-ffi-io.md §1.13.3 (AC-1 admission twin).
 /// Promise class: durable invariant. MEASURED: `px11_resolver_no_grant.ken`,
-/// which declares only `FS APartial` and whose main visits Resolve, exits 1
+/// which declares only `FS ReadOnly` and whose main visits Resolve, exits 1
 /// with `error[X0008]` invalid entrypoint 'main'. So does
 /// `px11_resolver_net_no_resolve.ken`, byte-identical but for
 /// `, Net Loopback`. The twin, byte-identical but for
@@ -257,23 +257,23 @@ fn px11_resolver_declaration_admits_only_the_table_spelling() {
         std::fs::write(&path, format!("{header}\n{body}")).unwrap();
         ken(dir.path(), &["check", path.to_str().unwrap()])
     };
-    let accepted = check(r#"program capabilities FS APartial, Resolve Table "./t.hosts""#);
+    let accepted = check(r#"program capabilities FS ReadOnly, Resolve Table "./t.hosts""#);
     assert_eq!(accepted.status.code(), Some(0), "{}", describe(&accepted));
     for (header, expected) in [
         (
-            r#"program capabilities FS APartial, Resolve System "./t.hosts""#,
+            r#"program capabilities FS ReadOnly, Resolve System "./t.hosts""#,
             r#"InvalidCapabilityAuthority { family: "Resolve", authority: "System""#,
         ),
         (
-            r#"program capabilities FS APartial, Resolve Table "./a", Resolve Table "./b""#,
+            r#"program capabilities FS ReadOnly, Resolve Table "./a", Resolve Table "./b""#,
             r#"DuplicateCapabilityFamily { family: "Resolve""#,
         ),
         (
-            r#"program capabilities FS APartial, Resolve Table "t.hosts""#,
+            r#"program capabilities FS ReadOnly, Resolve Table "t.hosts""#,
             "Resolve table path must be absolute or begin with './' or '~/'",
         ),
         (
-            r#"program capabilities FS APartial, Resolve Table"#,
+            r#"program capabilities FS ReadOnly, Resolve Table"#,
             "Resolve Table needs a table path",
         ),
     ] {

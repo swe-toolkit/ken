@@ -273,16 +273,16 @@ fn clock_entropy_and_multilabel_inclusions_use_checked_helpers() {
             "clock_to_host",
             "import Capability.Time.WallClock (wall_now)\n\
              import Capability.Process.Exit (host_pure)\n\
-             proc clock_to_host : HostIO APartial Instant visits [Clock] = \
-             let x = wall_now in host_pure APartial Instant x",
+             proc clock_to_host : HostIO ReadOnly Instant visits [Clock] = \
+             let x = wall_now in host_pure ReadOnly Instant x",
             "host_clock",
         ),
         (
             "entropy_to_host",
             "import Capability.Process.Exit (host_pure)\n\
              proc entropy_value : Int visits [Entropy] = 1\n\
-             proc entropy_to_host : HostIO APartial Int visits [Entropy] = \
-             let x = entropy_value in host_pure APartial Int x",
+             proc entropy_to_host : HostIO ReadOnly Int visits [Entropy] = \
+             let x = entropy_value in host_pure ReadOnly Int x",
             "host_entropy",
         ),
         (
@@ -323,9 +323,9 @@ fn valid_console_inclusion_injects_into_host_before_binding() {
     ]);
     let id = env
         .elaborate_decl(
-            "proc cross : HostIO APartial ExitCode visits [Console] = \
+            "proc cross : HostIO ReadOnly ExitCode visits [Console] = \
          let x = write ConsoleStream.Stdout (bytes_encode \"a\") in \
-           host_program APartial (print_line \"b\")",
+           host_program ReadOnly (print_line \"b\")",
         )
         .expect("checked IO->HostIO inclusion");
     let (_, core) = checked_def(&env, id);
@@ -348,9 +348,9 @@ fn fs_row_cannot_inject_into_declared_io_result() {
     ]);
     let error = env
         .elaborate_decl(
-            "proc cross (cap : Cap APartial) : IO (Result FileError Bytes) \
+            "proc cross (cap : Cap ReadOnly) : IO (Result FileError Bytes) \
                visits [FS, Console] = \
-             let x = readFile APartial cap (bytes_encode \"p\") in \
+             let x = readFile ReadOnly cap (bytes_encode \"p\") in \
                ITree.Ret ConsoleOp console_resp (Result FileError Bytes) x",
         )
         .expect_err("FS has no summand in IO");
@@ -371,11 +371,11 @@ fn annotated_action_type_is_result_type_mismatch() {
     ]);
     let error = env
         .elaborate_decl(
-            "proc wrong_result : HostIO APartial ExitCode visits [Console] = \
-         let p : HostIO APartial (Result IOError Unit) = \
-           host_console APartial (Result IOError Unit) \
+            "proc wrong_result : HostIO ReadOnly ExitCode visits [Console] = \
+         let p : HostIO ReadOnly (Result IOError Unit) = \
+           host_console ReadOnly (Result IOError Unit) \
              (write ConsoleStream.Stdout (bytes_encode \"a\")) in \
-           host_program APartial (print_line \"b\")",
+           host_program ReadOnly (print_line \"b\")",
         )
         .expect_err("annotation names the action, not its result");
     assert!(matches!(error, ElabError::TypeMismatch { reason, .. }
@@ -390,12 +390,12 @@ fn annotated_action_type_is_result_type_mismatch() {
 fn an_annotated_result_type_may_use_an_enclosing_let_value() {
     let source = |name: &str, value: &str| {
         format!(
-            "proc {name} : HostIO APartial ExitCode visits [Console] = \
+            "proc {name} : HostIO ReadOnly ExitCode visits [Console] = \
              let o : Type = {value} in \
              let p : Result IOError o = \
-               host_console APartial (Result IOError Unit) \
+               host_console ReadOnly (Result IOError Unit) \
                  (write ConsoleStream.Stdout (bytes_encode \"a\")) in \
-               host_program APartial (print_line \"b\")"
+               host_program ReadOnly (print_line \"b\")"
         )
     };
     let mut env = selected_env(&[
@@ -423,15 +423,15 @@ fn a_performed_result_typed_by_an_enclosing_let_is_matched_by_a_nested_pattern()
     let source = |name: &str, value: &str| {
         format!(
             "proc {name} (p : Result (Triple Bool Bool) Int) : \
-             HostIO APartial Int visits [Console] = \
+             HostIO ReadOnly Int visits [Console] = \
              let U : Type 1 = Type 0 in \
              let o : U = {value} in \
              let q : Result (Triple o Bool) Int = \
-               host_bind APartial (Result IOError Unit) (Result (Triple Bool Bool) Int) \
-                 (host_console APartial (Result IOError Unit) \
+               host_bind ReadOnly (Result IOError Unit) (Result (Triple Bool Bool) Int) \
+                 (host_console ReadOnly (Result IOError Unit) \
                    (write ConsoleStream.Stdout (bytes_encode \"a\"))) \
-                 (\\_. host_pure APartial (Result (Triple Bool Bool) Int) p) in \
-               host_pure APartial Int (match q {{ \
+                 (\\_. host_pure ReadOnly (Result (Triple Bool Bool) Int) p) in \
+               host_pure ReadOnly Int (match q {{ \
                  Err (MkTriple n _ _) |-> n; Err (Other _) |-> (1 : Int); Ok n |-> n }})"
         )
     };
@@ -582,20 +582,20 @@ fn annotated_tree_result_is_bound_by_one_outer_bind() {
     ]);
     let producer = env
         .elaborate_decl(
-            "proc make_outer : HostIO APartial (HostIO APartial Unit) visits [Console] = \
-         host_bind APartial (Result IOError Unit) (HostIO APartial Unit) \
-           (host_console APartial (Result IOError Unit) \
+            "proc make_outer : HostIO ReadOnly (HostIO ReadOnly Unit) visits [Console] = \
+         host_bind ReadOnly (Result IOError Unit) (HostIO ReadOnly Unit) \
+           (host_console ReadOnly (Result IOError Unit) \
              (write ConsoleStream.Stdout (bytes_encode \"a\"))) \
-           (\\_. host_pure APartial (HostIO APartial Unit) \
-             (host_pure APartial Unit MkUnit))",
+           (\\_. host_pure ReadOnly (HostIO ReadOnly Unit) \
+             (host_pure ReadOnly Unit MkUnit))",
         )
         .expect("producer returns a tree as its value");
     let consumer = env
         .elaborate_decl(
-            "proc consumer : HostIO APartial ExitCode visits [Console] = \
-         let t : HostIO APartial Unit = make_outer in \
-           host_bind APartial Unit ExitCode t \
-             (\\_. host_pure APartial ExitCode ExitCode.Success)",
+            "proc consumer : HostIO ReadOnly ExitCode visits [Console] = \
+         let t : HostIO ReadOnly Unit = make_outer in \
+           host_bind ReadOnly Unit ExitCode t \
+             (\\_. host_pure ReadOnly ExitCode ExitCode.Success)",
         )
         .expect("annotated tree names the result, not the performed action");
     let (_, core) = checked_def(&env, consumer);
@@ -655,8 +655,8 @@ fn both_module_body_routes_and_pure_let_controls_preserve_their_core_shapes() {
     );
     let pure_tree = env
         .elaborate_decl(
-            "fn pure_host_tree (x : ExitCode) : HostIO APartial ExitCode = \
-         let a = host_pure APartial ExitCode x in a",
+            "fn pure_host_tree (x : ExitCode) : HostIO ReadOnly ExitCode = \
+         let a = host_pure ReadOnly ExitCode x in a",
         )
         .expect("pure tree value remains an ordinary let");
     let (_, pure_body) = checked_def(&env, pure_tree);

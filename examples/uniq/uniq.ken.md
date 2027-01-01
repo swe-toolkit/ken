@@ -46,7 +46,7 @@ ken run examples/uniq/uniq.ken.md -- [OPTION]... [INPUT [OUTPUT]]
 
 ## The entry point
 
-The program declares `program capabilities FS AFull "/" FollowWithinScope`: it
+The program declares `program capabilities FS FullAccess "/" FollowWithinScope`: it
 reads INPUT and creates or empties OUTPUT, wherever its user may, and it follows
 every symbolic link. `RootExecution Allow` lets root run it. Two names in the
 environment matter. If `POSIXLY_CORRECT` is there, even empty, the first operand
@@ -54,7 +54,7 @@ ends the options. If `_POSIX2_VERSION` is a number from 200112 to 200808, `+N`
 is a file name.
 
 ```ken
-program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
+program capabilities FS FullAccess "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -104,8 +104,8 @@ import Data.Text.OperandQuote (quote_operand_bytes)
 import Data.Text.ShellEscape (shell_escape_always_bytes, shell_escape_bytes)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -1187,23 +1187,23 @@ share one loop, `repeat_turns` from `Capability.System.IO`.
 
 ```ken
 -- Reads the next chunk.
-const Source : Type = HostIO AFull InputChunk
+const Source : Type = HostIO FullAccess InputChunk
 
 -- None if all was written, or else the reason.
-const Writer : Type = Bytes → HostIO AFull (Option Bytes)
+const Writer : Type = Bytes → HostIO FullAccess (Option Bytes)
 
 data Outcome = Copied | Unreadable Bytes | Unwritable Bytes
 
 proc copy_all
       (plan : Plan) (source : Source) (writer : Writer)
-    : HostIO AFull Outcome
+    : HostIO FullAccess Outcome
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Turn Carry Outcome)
     Outcome
     (repeat_turns
-      AFull
+      FullAccess
       Carry
       Outcome
       (copy_chunk plan source writer)
@@ -1211,7 +1211,7 @@ proc copy_all
       nothing_seen)
     (λturn.
       host_pure
-        AFull
+        FullAccess
         Outcome
         (match turn {
           Done outcome ↦ outcome;
@@ -1220,10 +1220,10 @@ proc copy_all
 
 proc copy_chunk
       (plan : Plan) (source : Source) (writer : Writer) (carry : Carry)
-    : HostIO AFull (Turn Carry Outcome)
+    : HostIO FullAccess (Turn Carry Outcome)
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     InputChunk
     (Turn Carry Outcome)
     source
@@ -1244,19 +1244,19 @@ proc copy_chunk
 -- Goes on with `turn` once `text` is written.
 proc send
       (writer : Writer) (text : Bytes) (turn : Turn Carry Outcome)
-    : HostIO AFull (Turn Carry Outcome)
+    : HostIO FullAccess (Turn Carry Outcome)
     visits [FS, Console] =
   match eq_int (bytes_length text) 0 {
-    True ↦ host_pure AFull (Turn Carry Outcome) turn;
+    True ↦ host_pure FullAccess (Turn Carry Outcome) turn;
     False ↦
       host_bind
-        AFull
+        FullAccess
         (Option Bytes)
         (Turn Carry Outcome)
         (writer text)
         (λfailed.
           host_pure
-            AFull
+            FullAccess
             (Turn Carry Outcome)
             (match failed {
               None ↦ turn;
@@ -1285,25 +1285,25 @@ as an error, with `resource_as_error` from `Capability.System.Resource`.
 
 ```ken
 proc with_buffer
-      (body : BufferHandle → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (body : BufferHandle → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult ExitCode ExitCode))
     ExitCode
     (withBuffer
-      AFull
+      FullAccess
       ExitCode
       ExitCode
       chunk_capacity
-      (λbuffer. resource_as_error AFull ExitCode (body buffer)))
+      (λbuffer. resource_as_error FullAccess ExitCode (body buffer)))
     (λdone.
       match done {
         Err e ↦ complain (resource_reason e);
         Ok bracket ↦
           host_pure
-            AFull
+            FullAccess
             ExitCode
             (match resource_bracket_end ExitCode bracket {
               ResourceReleased code ↦ code;
@@ -1313,21 +1313,21 @@ proc with_buffer
       })
 
 proc uniq_job
-      (cap : Cap AFull) (job : Job) (buffer : BufferHandle)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (job : Job) (buffer : BufferHandle)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match job {
     MkJob plan input output ↦
       match input {
-        b"-" ↦ to_output cap plan input output buffer (readStdinChunk AFull);
+        b"-" ↦ to_output cap plan input output buffer (readStdinChunk FullAccess);
         b"" ↦ complain (about input (io_error_text IOError.NotFound));
         _ ↦
           host_bind
-            AFull
+            FullAccess
             (Result FileError (ResourceBracketResult ExitCode ExitCode))
             ExitCode
             (withResource
-              AFull
+              FullAccess
               ExitCode
               ExitCode
               cap
@@ -1335,15 +1335,21 @@ proc uniq_job
               ResourceOpenMode.ResourceRead
               (λfile.
                 resource_as_error
-                  AFull
+                  FullAccess
                   ExitCode
-                  (to_output cap plan input output buffer (readNextChunk AFull file buffer))))
+                  (to_output
+                    cap
+                    plan
+                    input
+                    output
+                    buffer
+                    (readNextChunk FullAccess file buffer))))
             (λdone.
               match done {
                 Err (MkFileError _ _ cause) ↦ complain (about input (io_error_text cause));
                 Ok bracket ↦
                   match resource_bracket_end ExitCode bracket {
-                    ResourceReleased code ↦ host_pure AFull ExitCode code;
+                    ResourceReleased code ↦ host_pure FullAccess ExitCode code;
                     ResourceUnreleased _ e ↦ complain (read_error input (resource_reason e));
                     ResourceNoValue e ↦ complain (read_error input (resource_reason e))
                   }
@@ -1352,18 +1358,18 @@ proc uniq_job
   }
 
 proc to_output
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (plan : Plan)
       (input : Bytes)
       (output : Bytes)
       (buffer : BufferHandle)
       (source : Source)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match output {
     b"-" ↦
       host_bind
-        AFull
+        FullAccess
         Outcome
         ExitCode
         (copy_all plan source put)
@@ -1371,18 +1377,21 @@ proc to_output
     b"" ↦ complain (about output (io_error_text IOError.NotFound));
     _ ↦
       host_bind
-        AFull
+        FullAccess
         (Result FileError (ResourceBracketResult Outcome Outcome))
         ExitCode
         (withResource
-          AFull
+          FullAccess
           Outcome
           Outcome
           cap
           output
           (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrTruncate)
           (λfile.
-            resource_as_error AFull Outcome (copy_all plan source (write_file file buffer))))
+            resource_as_error
+              FullAccess
+              Outcome
+              (copy_all plan source (write_file file buffer))))
         (λdone.
           match done {
             Err (MkFileError _ _ cause) ↦ complain (about output (io_error_text cause));
@@ -1403,9 +1412,9 @@ fn closed_output (ended : ResourceEnd Outcome) : Outcome =
       }
   }
 
-proc finish (input : Bytes) (outcome : Outcome) : HostIO AFull ExitCode visits [Console] =
+proc finish (input : Bytes) (outcome : Outcome) : HostIO FullAccess ExitCode visits [Console] =
   match outcome {
-    Copied ↦ host_pure AFull ExitCode ExitCode.Success;
+    Copied ↦ host_pure FullAccess ExitCode ExitCode.Success;
     Unreadable why ↦ complain (read_error input why);
     Unwritable why ↦ complain (bytes_concat b"write error: " why)
   }
@@ -1417,16 +1426,16 @@ text, so `write_file` cuts it into pieces and repeats `write_piece`.
 ```ken
 proc write_file
       (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle) (text : Bytes)
-    : HostIO AFull (Option Bytes)
+    : HostIO FullAccess (Option Bytes)
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Turn Bytes (Option Bytes))
     (Option Bytes)
-    (repeat_turns AFull Bytes (Option Bytes) (write_piece file buffer) loop_doublings text)
+    (repeat_turns FullAccess Bytes (Option Bytes) (write_piece file buffer) loop_doublings text)
     (λturn.
       host_pure
-        AFull
+        FullAccess
         (Option Bytes)
         (match turn {
           Done failed ↦ failed;
@@ -1435,18 +1444,18 @@ proc write_file
 
 proc write_piece
       (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle) (text : Bytes)
-    : HostIO AFull (Turn Bytes (Option Bytes))
+    : HostIO FullAccess (Turn Bytes (Option Bytes))
     visits [FS] =
   let
     left : Int = sub_int (bytes_length text) chunk_capacity;
     last : Bool = leq_int left 0
   in
     host_bind
-      AFull
+      FullAccess
       (Result ResourceError Unit)
       (Turn Bytes (Option Bytes))
       (writeNextBytes
-        AFull
+        FullAccess
         file
         buffer
         (match last {
@@ -1455,7 +1464,7 @@ proc write_piece
         }))
       (λwritten.
         host_pure
-          AFull
+          FullAccess
           (Turn Bytes (Option Bytes))
           (match written {
             Err e ↦ Done Bytes (Option Bytes) (Some Bytes (resource_reason e));
@@ -1466,15 +1475,15 @@ proc write_piece
               }
           }))
 
-proc put (text : Bytes) : HostIO AFull (Option Bytes) visits [Console] =
+proc put (text : Bytes) : HostIO FullAccess (Option Bytes) visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     (Option Bytes)
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
     (λwritten.
       host_pure
-        AFull
+        FullAccess
         (Option Bytes)
         (match written {
           Ok _ ↦ None Bytes;
@@ -1488,12 +1497,12 @@ A name is printed bare in a message unless it needs quotes, but always in quotes
 after `error reading`. The reason is the C library's text for the host's error.
 
 ```ken
-proc finish_early (ending : Ending) : HostIO AFull ExitCode visits [Console] =
+proc finish_early (ending : Ending) : HostIO FullAccess ExitCode visits [Console] =
   match ending {
     Refusal problem ↦ complain problem;
     OwnText text ↦
       host_bind
-        AFull
+        FullAccess
         (Option Bytes)
         ExitCode
         (put text)
@@ -1508,16 +1517,16 @@ proc finish_early (ending : Ending) : HostIO AFull ExitCode visits [Console] =
 
 -- Writes `uniq: ` and the message to stderr and exits with 1, whether or not it
 -- could be written.
-proc complain (message : Bytes) : HostIO AFull ExitCode visits [Console] =
+proc complain (message : Bytes) : HostIO FullAccess ExitCode visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
     (host_console
-      AFull
+      FullAccess
       (Result IOError Unit)
       (write ConsoleStream.Stderr (around b"uniq: " message b"\n")))
-    (λ_. host_pure AFull ExitCode (ExitCode.Failure 1))
+    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure 1))
 
 fn about (name : Bytes) (why : Bytes) : Bytes = around (shell_escape_bytes name) b": " why
 

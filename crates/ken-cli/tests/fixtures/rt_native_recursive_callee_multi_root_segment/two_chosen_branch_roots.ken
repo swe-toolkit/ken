@@ -1,4 +1,4 @@
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_bind, host_pure)
 
@@ -22,12 +22,12 @@ fn empty (xs : List Bytes) : Bool =
 -- A nested pattern chooses the operation, so the choice stays data.
 proc chosen_thaw
       (buffer : BufferHandle) (n : Nat)
-    : HostIO AFull (Result ResourceError BufferSpan)
+    : HostIO FullAccess (Result ResourceError BufferSpan)
     visits [FS] =
   match n {
-    Suc (Suc _) ↦ thaw AFull buffer (2 : Int) (bytes_encode "hello");
-    Suc Zero ↦ thaw AFull buffer (2 : Int) (bytes_encode "hell");
-    Zero ↦ thaw AFull buffer (2 : Int) (bytes_encode "hel")
+    Suc (Suc _) ↦ thaw FullAccess buffer (2 : Int) (bytes_encode "hello");
+    Suc Zero ↦ thaw FullAccess buffer (2 : Int) (bytes_encode "hell");
+    Zero ↦ thaw FullAccess buffer (2 : Int) (bytes_encode "hel")
   }
 
 -- Each arm of the Bool match holds its own root oriented match: the `match
@@ -38,15 +38,15 @@ proc chosen_thaw
 -- the last recursive call entered.
 proc loop
       (buffer : BufferHandle) (flag : Bool) (n : Nat) (acc : UInt8)
-    : HostIO AFull (ResourceBodyResult Unit UInt8)
+    : HostIO FullAccess (ResourceBodyResult Unit UInt8)
     visits [FS] =
   match flag {
     True ↦
       match n {
-        Zero ↦ host_pure AFull (ResourceBodyResult Unit UInt8) (ResourceBodyOk Unit UInt8 acc);
+        Zero ↦ host_pure FullAccess (ResourceBodyResult Unit UInt8) (ResourceBodyOk Unit UInt8 acc);
         Suc m ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError BufferSpan)
             (ResourceBodyResult Unit UInt8)
             (chosen_thaw buffer m)
@@ -58,10 +58,10 @@ proc loop
       };
     False ↦
       match n {
-        Zero ↦ host_pure AFull (ResourceBodyResult Unit UInt8) (ResourceBodyOk Unit UInt8 acc);
+        Zero ↦ host_pure FullAccess (ResourceBodyResult Unit UInt8) (ResourceBodyOk Unit UInt8 acc);
         Suc m ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError BufferSpan)
             (ResourceBodyResult Unit UInt8)
             (chosen_thaw buffer m)
@@ -76,29 +76,29 @@ proc loop
 -- No further argument starts in the True arm with n = 2; two more start in the
 -- False arm with n = 4. Either way the recursive calls pass through both roots.
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match input {
     MkProcessInput arguments _environment _cwd ↦
       match arguments {
-        Nil ↦ host_pure AFull ExitCode ExitCode.Success;
+        Nil ↦ host_pure FullAccess ExitCode ExitCode.Success;
         Cons _argv0 rest ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError (ResourceBracketResult Unit UInt8))
             ExitCode
             (withBuffer
-              AFull
+              FullAccess
               Unit
               UInt8
               (16 : Int)
               (λbuffer. loop buffer (empty rest) (Suc (Suc (count rest))) (7 : UInt8)))
             (λanswer.
               match answer {
-                Ok (ResourceBracketOk v) ↦ host_pure AFull ExitCode (ExitCode.Failure v);
-                Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (1 : UInt8));
-                Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (2 : UInt8))
+                Ok (ResourceBracketOk v) ↦ host_pure FullAccess ExitCode (ExitCode.Failure v);
+                Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (1 : UInt8));
+                Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (2 : UInt8))
               })
       }
   }

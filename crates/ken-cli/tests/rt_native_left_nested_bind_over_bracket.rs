@@ -31,7 +31,7 @@ use std::process::{Command, Output, Stdio};
 
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
-const COMMON: &str = r#"program capabilities FS AFull
+const COMMON: &str = r#"program capabilities FS FullAccess
 
 import Capability.Console.Text (read, write)
 import Capability.Filesystem.Authority (FS)
@@ -58,22 +58,22 @@ fn num (o : Out) : Int =
       ResourceBracketReleaseError _ ↦ (5 : Int);
       ResourceBracketBodyAndReleaseError _ _ ↦ (6 : Int) } }
 
-proc pure (n : Int) : HostIO AFull Int visits [FS, Console] = host_pure AFull Int n
-proc exit (n : Int) : HostIO AFull ExitCode visits [FS, Console] = host_pure AFull ExitCode (code n)
-proc gives (n : Int) : HostIO AFull Body visits [FS, Console] =
-  host_pure AFull Body (ResourceBodyOk Int Int n)
-proc fails (n : Int) : HostIO AFull Body visits [FS, Console] =
-  host_pure AFull Body (ResourceBodyErr Int Int n)
-proc buffer (body : HostIO AFull Body) : HostIO AFull Out visits [FS, Console] =
-  withBuffer AFull Int Int (8 : Int) (λ_. body)
-proc say (s : String) : HostIO AFull Unit visits [Console] =
-  host_bind AFull (Result IOError Unit) Unit
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (text s)))
-    (λ_. host_pure AFull Unit MkUnit)
-proc ticks (n : Nat) (v : Int) : HostIO AFull Int visits [FS, Console] =
+proc pure (n : Int) : HostIO FullAccess Int visits [FS, Console] = host_pure FullAccess Int n
+proc exit (n : Int) : HostIO FullAccess ExitCode visits [FS, Console] = host_pure FullAccess ExitCode (code n)
+proc gives (n : Int) : HostIO FullAccess Body visits [FS, Console] =
+  host_pure FullAccess Body (ResourceBodyOk Int Int n)
+proc fails (n : Int) : HostIO FullAccess Body visits [FS, Console] =
+  host_pure FullAccess Body (ResourceBodyErr Int Int n)
+proc buffer (body : HostIO FullAccess Body) : HostIO FullAccess Out visits [FS, Console] =
+  withBuffer FullAccess Int Int (8 : Int) (λ_. body)
+proc say (s : String) : HostIO FullAccess Unit visits [Console] =
+  host_bind FullAccess (Result IOError Unit) Unit
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (text s)))
+    (λ_. host_pure FullAccess Unit MkUnit)
+proc ticks (n : Nat) (v : Int) : HostIO FullAccess Int visits [FS, Console] =
   match n {
-    Zero ↦ host_pure AFull Int v;
-    Suc m ↦ host_bind AFull Unit Int (say "t") (λ_. ticks m (plus v (1 : Int))) }
+    Zero ↦ host_pure FullAccess Int v;
+    Suc m ↦ host_bind FullAccess Unit Int (say "t") (λ_. ticks m (plus v (1 : Int))) }
 "#;
 
 struct Row {
@@ -196,15 +196,15 @@ fn agrees(program: &str, status: i32, stdout: &str) {
 fn passes_its_outcome_on(size: &str, body: &str) -> String {
     format!(
         r#"
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull Out ExitCode
-    (host_bind AFull Out Out (withBuffer AFull Int Int ({size}) (λ_. {body}))
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess Out ExitCode
+    (host_bind FullAccess Out Out (withBuffer FullAccess Int Int ({size}) (λ_. {body}))
       (λo. match o {{
         Ok (ResourceBracketOk v) ↦
-          host_pure AFull Out (Ok ResourceError Settled (ResourceBracketOk Int Int (plus v (1 : Int))));
-        Ok settled ↦ host_pure AFull Out (Ok ResourceError Settled settled);
-        Err e ↦ host_pure AFull Out (Err ResourceError Settled e) }}))
+          host_pure FullAccess Out (Ok ResourceError Settled (ResourceBracketOk Int Int (plus v (1 : Int))));
+        Ok settled ↦ host_pure FullAccess Out (Ok ResourceError Settled settled);
+        Err e ↦ host_pure FullAccess Out (Err ResourceError Settled e) }}))
     (λo. exit (num o))
 "#
     )
@@ -229,11 +229,11 @@ fn the_outer_bind_sees_a_failed_acquire() {
 fn the_inner_bind_may_be_in_a_helper_over_an_action() {
     agrees(
         r#"
-proc settled (action : HostIO AFull Out) : HostIO AFull Int visits [FS, Console] =
-  host_bind AFull Out Int action (λo. pure (num o))
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull Int ExitCode (settled (buffer (gives (10 : Int)))) exit
+proc settled (action : HostIO FullAccess Out) : HostIO FullAccess Int visits [FS, Console] =
+  host_bind FullAccess Out Int action (λo. pure (num o))
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess Int ExitCode (settled (buffer (gives (10 : Int)))) exit
 "#,
         10,
         "",
@@ -245,18 +245,18 @@ fn a_file_bracket_settles_in_a_helper() {
     agrees(
         r#"
 const FileOut : Type = Result FileError Settled
-proc size_of (cap : Cap AFull) (size : Int) : HostIO AFull Int visits [FS, Console] =
-  host_bind AFull FileOut Int
-    (withResource AFull Int Int cap (text "out")
+proc size_of (cap : Cap FullAccess) (size : Int) : HostIO FullAccess Int visits [FS, Console] =
+  host_bind FullAccess FileOut Int
+    (withResource FullAccess Int Int cap (text "out")
       (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateNew) (λ_. gives size))
     (λo. match o {
       Ok (ResourceBracketOk v) ↦ pure v;
       Ok _ ↦ pure (4 : Int);
       Err _ ↦ pure (5 : Int) })
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match caps { ProgramCaps.MkProgramCaps cap ↦
-    host_bind AFull Int ExitCode (size_of cap (10 : Int)) exit }
+    host_bind FullAccess Int ExitCode (size_of cap (10 : Int)) exit }
 "#,
         10,
         "",
@@ -269,13 +269,13 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
 fn the_inner_step_ends_in_a_bracket() {
     agrees(
         r#"
-proc prints (s : String) (n : Int) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Unit Body (say s) (λ_. gives n)
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull Out ExitCode
-    (host_bind AFull Out Out (buffer (prints "a" (1 : Int))) (λ_. buffer (prints "b" (2 : Int))))
-    (λo. host_bind AFull Unit ExitCode (say "end") (λ_. exit (num o)))
+proc prints (s : String) (n : Int) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Unit Body (say s) (λ_. gives n)
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess Out ExitCode
+    (host_bind FullAccess Out Out (buffer (prints "a" (1 : Int))) (λ_. buffer (prints "b" (2 : Int))))
+    (λo. host_bind FullAccess Unit ExitCode (say "end") (λ_. exit (num o)))
 "#,
         2,
         "abend",
@@ -287,13 +287,13 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
 fn a_chain_of_three_ends_in_a_bracket() {
     agrees(
         r#"
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull Out ExitCode
-    (host_bind AFull Int Out
-      (host_bind AFull Out Int (buffer (gives (1 : Int))) (λo. pure (plus (num o) (1 : Int))))
-      (λn. host_bind AFull Unit Out (say "m") (λ_. buffer (gives (plus n (4 : Int))))))
-    (λo. host_bind AFull Unit ExitCode (say "end") (λ_. exit (num o)))
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess Out ExitCode
+    (host_bind FullAccess Int Out
+      (host_bind FullAccess Out Int (buffer (gives (1 : Int))) (λo. pure (plus (num o) (1 : Int))))
+      (λn. host_bind FullAccess Unit Out (say "m") (λ_. buffer (gives (plus n (4 : Int))))))
+    (λo. host_bind FullAccess Unit ExitCode (say "end") (λ_. exit (num o)))
 "#,
         6,
         "mend",
@@ -305,13 +305,13 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
 fn the_inner_step_runs_a_bracket_and_then_a_call() {
     agrees(
         r#"
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull Int ExitCode
-    (host_bind AFull Out Int (buffer (gives (1 : Int)))
-      (λo. host_bind AFull Out Int (buffer (gives (plus (1 : Int) (num o))))
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess Int ExitCode
+    (host_bind FullAccess Out Int (buffer (gives (1 : Int)))
+      (λo. host_bind FullAccess Out Int (buffer (gives (plus (1 : Int) (num o))))
         (λp. ticks (Suc (Suc Zero)) (num p))))
-    (λz. host_bind AFull Unit ExitCode (say "end") (λ_. exit z))
+    (λz. host_bind FullAccess Unit ExitCode (say "end") (λ_. exit z))
 "#,
         4,
         "ttend",
@@ -324,15 +324,15 @@ fn the_inner_step_branches_to_a_call_or_a_bracket() {
         agrees(
             &format!(
                 r#"
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull Int ExitCode
-    (host_bind AFull Out Int (buffer (gives ({first} : Int)))
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess Int ExitCode
+    (host_bind FullAccess Out Int (buffer (gives ({first} : Int)))
       (λo. match eq_int (num o) (1 : Int) {{
         True ↦ ticks (Suc (Suc Zero)) (num o);
-        False ↦ host_bind AFull Out Int (buffer (gives (plus (1 : Int) (num o))))
+        False ↦ host_bind FullAccess Out Int (buffer (gives (plus (1 : Int) (num o))))
           (λp. pure (num p)) }}))
-    (λz. host_bind AFull Unit ExitCode (say "end") (λ_. exit z))
+    (λz. host_bind FullAccess Unit ExitCode (say "end") (λ_. exit z))
 "#
             ),
             status,
@@ -347,15 +347,15 @@ fn the_inner_step_runs_a_bracket_and_then_branches() {
         agrees(
             &format!(
                 r#"
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull Int ExitCode
-    (host_bind AFull Out Int (buffer (gives ({first} : Int)))
-      (λo. host_bind AFull Out Int (buffer (gives (plus (1 : Int) (num o))))
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess Int ExitCode
+    (host_bind FullAccess Out Int (buffer (gives ({first} : Int)))
+      (λo. host_bind FullAccess Out Int (buffer (gives (plus (1 : Int) (num o))))
         (λp. match eq_int (num o) (1 : Int) {{
           True ↦ pure (num p);
           False ↦ ticks (Suc (Suc Zero)) (num p) }})))
-    (λz. host_bind AFull Unit ExitCode (say "end") (λ_. exit z))
+    (λz. host_bind FullAccess Unit ExitCode (say "end") (λ_. exit z))
 "#
             ),
             status,
@@ -371,21 +371,21 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
 fn a_chain_of_three_reads_a_variable_bound_outside() {
     let row = Row::new(&format!(
         r#"{COMMON}
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull (Result IOError ReadResult) ExitCode
-    (host_console AFull (Result IOError ReadResult) (read ConsoleStream.Stdin (64 : Int)))
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result IOError ReadResult) ExitCode
+    (host_console FullAccess (Result IOError ReadResult) (read ConsoleStream.Stdin (64 : Int)))
     (λr. match r {{
       Err _ ↦ exit (90 : Int);
       Ok chunk ↦ match chunk {{
         ReadResult.Eof ↦ exit (91 : Int);
         ReadResult.Chunk k ↦
-          host_bind AFull Int ExitCode
-            (host_bind AFull Int Int
-              (host_bind AFull Out Int (buffer (gives (10 : Int)))
+          host_bind FullAccess Int ExitCode
+            (host_bind FullAccess Int Int
+              (host_bind FullAccess Out Int (buffer (gives (10 : Int)))
                 (λo. pure (plus (num o) (bytes_length k))))
               (λn. pure (plus n (mul_int (10 : Int) (bytes_length k)))))
-            (λn. host_bind AFull Unit ExitCode (say "end") (λ_. exit (plus n (1 : Int)))) }} }})
+            (λn. host_bind FullAccess Unit ExitCode (say "end") (λ_. exit (plus n (1 : Int)))) }} }})
 "#
     ));
     row.agrees(b"abc", 44, "end");
@@ -400,15 +400,15 @@ fn answers(answer: &str, value: &str, used: &str) -> String {
 data Two = MkTwo Int Int
 fn sum2 (p : Two) : Int = match p {{ MkTwo a b ↦ add_int a b }}
 const five : Int = add_int (2 : Int) (3 : Int)
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull Int ExitCode
-    (host_bind AFull ({answer}) Int
-      (host_bind AFull Out ({answer}) (buffer (gives (3 : Int)))
-        (λo. host_pure AFull ({answer}) ({value})))
-      (λy. host_bind AFull Out Int (buffer (gives (add_int ({used}) (1 : Int))))
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess Int ExitCode
+    (host_bind FullAccess ({answer}) Int
+      (host_bind FullAccess Out ({answer}) (buffer (gives (3 : Int)))
+        (λo. host_pure FullAccess ({answer}) ({value})))
+      (λy. host_bind FullAccess Out Int (buffer (gives (add_int ({used}) (1 : Int))))
         (λp. pure (add_int (num p) ({used})))))
-    (λz. host_bind AFull Unit ExitCode (say "end") (λ_. exit z))
+    (λz. host_bind FullAccess Unit ExitCode (say "end") (λ_. exit z))
 "#
     )
 }
@@ -445,17 +445,17 @@ fn a_later_bracket_captures_a_constructor() {
 fn a_later_bracket_opens_in_an_arm_over_the_answer() {
     agrees(
         r#"
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull Int ExitCode
-    (host_bind AFull (Option Int) Int
-      (host_bind AFull Out (Option Int) (buffer (gives (3 : Int)))
-        (λo. host_pure AFull (Option Int) (Some Int (num o))))
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess Int ExitCode
+    (host_bind FullAccess (Option Int) Int
+      (host_bind FullAccess Out (Option Int) (buffer (gives (3 : Int)))
+        (λo. host_pure FullAccess (Option Int) (Some Int (num o))))
       (λy. match y {
         None ↦ pure (0 : Int);
-        Some v ↦ host_bind AFull Out Int (buffer (gives (add_int v (1 : Int))))
+        Some v ↦ host_bind FullAccess Out Int (buffer (gives (add_int v (1 : Int))))
           (λp. pure (add_int (num p) v)) }))
-    (λz. host_bind AFull Unit ExitCode (say "end") (λ_. exit z))
+    (λz. host_bind FullAccess Unit ExitCode (say "end") (λ_. exit z))
 "#,
         7,
         "end",
@@ -469,20 +469,20 @@ fn a_loop_captures_a_constructor_on_every_turn() {
         r#"
 data Two = MkTwo Int Int
 fn sum2 (p : Two) : Int = match p { MkTwo a b ↦ add_int a b }
-proc go (n : Nat) (v : Int) : HostIO AFull Int visits [FS, Console] =
+proc go (n : Nat) (v : Int) : HostIO FullAccess Int visits [FS, Console] =
   match n {
-    Zero ↦ host_pure AFull Int v;
+    Zero ↦ host_pure FullAccess Int v;
     Suc m ↦
-      host_bind AFull Two Int
-        (host_bind AFull Out Two (buffer (gives v))
-          (λo. host_pure AFull Two (MkTwo (num o) (1 : Int))))
-        (λy. host_bind AFull Out Int (buffer (gives (sum2 y)))
-          (λp. host_bind AFull Unit Int (say "s")
+      host_bind FullAccess Two Int
+        (host_bind FullAccess Out Two (buffer (gives v))
+          (λo. host_pure FullAccess Two (MkTwo (num o) (1 : Int))))
+        (λy. host_bind FullAccess Out Int (buffer (gives (sum2 y)))
+          (λp. host_bind FullAccess Unit Int (say "s")
             (λ_. go m (add_int (num p) (sum2 y))))) }
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull Int ExitCode (go (Suc (Suc (Suc Zero))) (1 : Int))
-    (λz. host_bind AFull Unit ExitCode (say "end") (λ_. exit z))
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess Int ExitCode (go (Suc (Suc (Suc Zero))) (1 : Int))
+    (λz. host_bind FullAccess Unit ExitCode (say "end") (λ_. exit z))
 "#,
         22,
         "sssend",
@@ -493,7 +493,7 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
 /// So the loop's answer goes to the last step and not to the end of the bracket.
 #[test]
 fn a_loop_with_left_nested_binds_in_a_bracket_body() {
-    let source = r#"program capabilities FS AFull
+    let source = r#"program capabilities FS FullAccess
 
 import Capability.Filesystem.Authority (readFile)
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
@@ -501,32 +501,32 @@ import Capability.System.Resource
   (withBuffer, ResourceBodyResult, ResourceBodyOk, ResourceBodyErr, ResourceBracketResult)
 
 const Body : Type = ResourceBodyResult Unit Unit
-const ok : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
-const no : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+const ok : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk Unit Unit MkUnit)
+const no : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyErr Unit Unit MkUnit)
 
-proc step (cap : Cap AFull) : HostIO AFull Body visits [FS] =
-  host_bind AFull (Result FileError Bytes) Body
-    (host_fs AFull (Result FileError Bytes) (readFile AFull cap (bytes_encode "missing.bin")))
+proc step (cap : Cap FullAccess) : HostIO FullAccess Body visits [FS] =
+  host_bind FullAccess (Result FileError Bytes) Body
+    (host_fs FullAccess (Result FileError Bytes) (readFile FullAccess cap (bytes_encode "missing.bin")))
     (λread. match read { Err _ ↦ ok; Ok _ ↦ no })
 
-proc loop (cap : Cap AFull) (steps : List Bytes) : HostIO AFull Body visits [FS] =
+proc loop (cap : Cap FullAccess) (steps : List Bytes) : HostIO FullAccess Body visits [FS] =
   match steps {
     Nil ↦ ok;
     Cons _ rest ↦
-      host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) Body
-        (withBuffer AFull Unit Unit (8 : Int)
-          (λ_. host_bind AFull Body Body
-            (host_bind AFull Body Body (step cap) (λ_. loop cap rest))
-            (λlast. host_pure AFull Body last)))
+      host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit)) Body
+        (withBuffer FullAccess Unit Unit (8 : Int)
+          (λ_. host_bind FullAccess Body Body
+            (host_bind FullAccess Body Body (step cap) (λ_. loop cap rest))
+            (λlast. host_pure FullAccess Body last)))
         (λanswer. match answer { Ok _ ↦ ok; Err _ ↦ no }) }
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   match caps { ProgramCaps.MkProgramCaps cap ↦
     match input { MkProcessInput arguments _ _ ↦
-      host_bind AFull Body ExitCode (loop cap arguments)
+      host_bind FullAccess Body ExitCode (loop cap arguments)
         (λanswer. match answer {
-          ResourceBodyOk _ ↦ host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8));
-          ResourceBodyErr _ ↦ host_pure AFull ExitCode (ExitCode.Failure (9 : UInt8)) }) } }
+          ResourceBodyOk _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (7 : UInt8));
+          ResourceBodyErr _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (9 : UInt8)) }) } }
 "#;
     let row = Row::new(source);
     row.agrees_for_each_count(&row.executable(), &[], [(7, ""); 4]);
@@ -536,7 +536,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitC
 /// file is there; so each arm of the match on it runs once.
 #[test]
 fn a_loop_with_the_step_in_a_bracket_body() {
-    let source = r#"program capabilities FS AFull
+    let source = r#"program capabilities FS FullAccess
 
 import Capability.Filesystem.Authority (readFile)
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
@@ -544,32 +544,32 @@ import Capability.System.Resource
   (withBuffer, ResourceBodyResult, ResourceBodyOk, ResourceBodyErr, ResourceBracketResult)
 
 const Body : Type = ResourceBodyResult Unit Unit
-const ok : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
-const no : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+const ok : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk Unit Unit MkUnit)
+const no : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyErr Unit Unit MkUnit)
 
-proc loop (cap : Cap AFull) (steps : List Bytes) : HostIO AFull Body visits [FS] =
+proc loop (cap : Cap FullAccess) (steps : List Bytes) : HostIO FullAccess Body visits [FS] =
   match steps {
     Nil ↦ ok;
     Cons _ rest ↦
-      host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) Body
-        (withBuffer AFull Unit Unit (8 : Int)
-          (λ_. host_bind AFull Body Body
-            (host_bind AFull Body Body
-              (host_bind AFull (Result FileError Bytes) Body
-                (host_fs AFull (Result FileError Bytes)
-                  (readFile AFull cap (bytes_encode "missing.bin")))
+      host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit)) Body
+        (withBuffer FullAccess Unit Unit (8 : Int)
+          (λ_. host_bind FullAccess Body Body
+            (host_bind FullAccess Body Body
+              (host_bind FullAccess (Result FileError Bytes) Body
+                (host_fs FullAccess (Result FileError Bytes)
+                  (readFile FullAccess cap (bytes_encode "missing.bin")))
                 (λread. match read { Err _ ↦ ok; Ok _ ↦ no }))
               (λ_. loop cap rest))
-            (λlast. host_pure AFull Body last)))
+            (λlast. host_pure FullAccess Body last)))
         (λanswer. match answer { Ok _ ↦ ok; Err _ ↦ no }) }
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   match caps { ProgramCaps.MkProgramCaps cap ↦
     match input { MkProcessInput arguments _ _ ↦
-      host_bind AFull Body ExitCode (loop cap arguments)
+      host_bind FullAccess Body ExitCode (loop cap arguments)
         (λanswer. match answer {
-          ResourceBodyOk _ ↦ host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8));
-          ResourceBodyErr _ ↦ host_pure AFull ExitCode (ExitCode.Failure (9 : UInt8)) }) } }
+          ResourceBodyOk _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (7 : UInt8));
+          ResourceBodyErr _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (9 : UInt8)) }) } }
 "#;
     let row = Row::new(source);
     let executable = row.executable();
@@ -588,11 +588,11 @@ fn a_loop_over_files(answered: &str, last: &str, body: &str) -> String {
     format!(
         r#"{head}
 const FileOut : Type = Result FileError Settled
-proc step (cap : Cap AFull) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull (Result FileError Bytes) Body
-    (host_fs AFull (Result FileError Bytes) (readFile AFull cap (text "missing.bin")))
+proc step (cap : Cap FullAccess) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess (Result FileError Bytes) Body
+    (host_fs FullAccess (Result FileError Bytes) (readFile FullAccess cap (text "missing.bin")))
     (λread. match read {{ Err _ ↦ {answered}; Ok _ ↦ gives 1 }})
-proc settle (o : FileOut) : HostIO AFull Body visits [FS, Console] =
+proc settle (o : FileOut) : HostIO FullAccess Body visits [FS, Console] =
   match o {{
     Ok b ↦ match b {{
       ResourceBracketOk v ↦ gives v;
@@ -606,21 +606,21 @@ fn both (a : Body) (b : Body) : Body =
       ResourceBodyOk y ↦ ResourceBodyOk Int Int (plus x y);
       ResourceBodyErr y ↦ ResourceBodyErr Int Int y }};
     ResourceBodyErr x ↦ ResourceBodyErr Int Int x }}
-proc loop (cap : Cap AFull) (names : List Bytes) : HostIO AFull Body visits [FS, Console] =
+proc loop (cap : Cap FullAccess) (names : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match names {{
     Nil ↦ {last};
     Cons name rest ↦
-      host_bind AFull FileOut Body
-        (withResource AFull Int Int cap name
+      host_bind FullAccess FileOut Body
+        (withResource FullAccess Int Int cap name
           (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrTruncate)
           (λ_. {body}))
-        (λanswer. host_bind AFull Unit Body (say ".") (λ_. settle answer)) }}
+        (λanswer. host_bind FullAccess Unit Body (say ".") (λ_. settle answer)) }}
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match caps {{ ProgramCaps.MkProgramCaps cap ↦
     match input {{ MkProcessInput arguments _ _ ↦
-      host_bind AFull Body ExitCode (loop cap arguments)
+      host_bind FullAccess Body ExitCode (loop cap arguments)
         (λanswer. match answer {{
           ResourceBodyOk v ↦ exit v;
           ResourceBodyErr v ↦ exit (plus v (100 : Int)) }}) }} }}
@@ -640,11 +640,11 @@ fn a_file_is_closed_before_the_next_step_of_a_loop_that_runs_twice() {
     let source = a_loop_over_files(
         "gives 1",
         "gives 3",
-        r#"host_bind AFull Body Body
-            (host_bind AFull Body Body (step cap) (λ_. loop cap rest))
-            (λlast. host_bind AFull Body Body (loop cap rest)
-              (λagain. host_bind AFull Unit Body (say ">")
-                (λ_. host_pure AFull Body (both last again))))"#,
+        r#"host_bind FullAccess Body Body
+            (host_bind FullAccess Body Body (step cap) (λ_. loop cap rest))
+            (λlast. host_bind FullAccess Body Body (loop cap rest)
+              (λagain. host_bind FullAccess Unit Body (say ">")
+                (λ_. host_pure FullAccess Body (both last again))))"#,
     );
     let row = Row::new(&source);
     let names = ["aa", "bb", "cc"];
@@ -695,9 +695,9 @@ fn a_loop_under_left_nested_binds_hands_an_error_on() {
     let source = a_loop_over_files(
         "fails 2",
         "fails 3",
-        r#"host_bind AFull Body Body
-            (host_bind AFull Body Body (step cap) (λ_. loop cap rest))
-            (λlast. host_pure AFull Body last)"#,
+        r#"host_bind FullAccess Body Body
+            (host_bind FullAccess Body Body (step cap) (λ_. loop cap rest))
+            (λlast. host_pure FullAccess Body last)"#,
     );
     let row = Row::new(&source);
     let runs = [(103, ""), (103, "."), (103, ".."), (103, "...")];
@@ -711,12 +711,12 @@ fn a_loop_under_left_nested_binds_hands_an_error_on() {
 fn a_call_under_left_nested_binds_in_a_bracket_body_is_refused() {
     Row::new(&format!(
         r#"{COMMON}
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull Out ExitCode
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess Out ExitCode
     (buffer
-      (host_bind AFull Int Body
-        (host_bind AFull Out Int (buffer (gives (10 : Int)))
+      (host_bind FullAccess Int Body
+        (host_bind FullAccess Out Int (buffer (gives (10 : Int)))
           (λo. ticks (Suc (Suc Zero)) (num o)))
         gives))
     (λo. exit (num o))

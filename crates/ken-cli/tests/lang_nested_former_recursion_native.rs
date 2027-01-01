@@ -14,7 +14,7 @@
 // nsize counts the NLeaf leaves reachable through the `List (Pair String Self)`
 // object nesting; `two_leaves` has exactly two, so `exactNatTwo` exits Success
 // (0) only when the fold consumes the Pair-nested recursive result.
-const NESTED_TWO_LEAVES: &str = r#"program capabilities FS APartial
+const NESTED_TWO_LEAVES: &str = r#"program capabilities FS ReadOnly
 import Capability.Process.Exit (host_pure)
 
 data NRose : Type where { NLeaf : NRose ; NNode : List (Pair String NRose) -> NRose }
@@ -44,16 +44,16 @@ fn exactNatTwo (value : Nat) : ExitCode = match value {
   }
 }
 
-fn main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode =
-  host_pure APartial ExitCode (exactNatTwo (nsize two_leaves))
+fn main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode =
+  host_pure ReadOnly ExitCode (exactNatTwo (nsize two_leaves))
 "#;
 
 // The reaching source mutation: the SAME program whose fold DROPS the nested-IH
 // consumption (`recursive result for member`). It can only ever return the list
 // tail's accumulated result, so it cannot count the Pair-nested leaves — nsize
 // becomes 0 and the process exits Failure 20 instead of Success.
-const NESTED_DROPPED_IH: &str = r#"program capabilities FS APartial
+const NESTED_DROPPED_IH: &str = r#"program capabilities FS ReadOnly
 import Capability.Process.Exit (host_pure)
 
 data NRose : Type where { NLeaf : NRose ; NNode : List (Pair String NRose) -> NRose }
@@ -83,9 +83,9 @@ fn exactNatTwo (value : Nat) : ExitCode = match value {
   }
 }
 
-fn main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode =
-  host_pure APartial ExitCode (exactNatTwo (nsize two_leaves))
+fn main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode =
+  host_pure ReadOnly ExitCode (exactNatTwo (nsize two_leaves))
 "#;
 
 fn output_dir() -> tempfile::TempDir {

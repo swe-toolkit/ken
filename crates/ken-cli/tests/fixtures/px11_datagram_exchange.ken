@@ -1,4 +1,4 @@
-program capabilities FS AFull, Net Loopback Unix, RootExecution Allow
+program capabilities FS FullAccess, Net Loopback Unix, RootExecution Allow
 
 import Capability.Net.Datagram
   (SocketAddress,
@@ -86,11 +86,11 @@ fn receive_window (selector : Bytes) : Int =
     False ↦ 16 : Int
   }
 
-const failed_at : UInt8 -> HostIO AFull (ResourceBodyResult UInt8 Unit) =
-  λcode. host_pure AFull (ResourceBodyResult UInt8 Unit) (ResourceBodyErr UInt8 Unit code)
+const failed_at : UInt8 -> HostIO FullAccess (ResourceBodyResult UInt8 Unit) =
+  λcode. host_pure FullAccess (ResourceBodyResult UInt8 Unit) (ResourceBodyErr UInt8 Unit code)
 
-const passed : HostIO AFull (ResourceBodyResult UInt8 Unit) =
-  host_pure AFull (ResourceBodyResult UInt8 Unit) (ResourceBodyOk UInt8 Unit MkUnit)
+const passed : HostIO FullAccess (ResourceBodyResult UInt8 Unit) =
+  host_pure FullAccess (ResourceBodyResult UInt8 Unit) (ResourceBodyOk UInt8 Unit MkUnit)
 
 fn octets_equal (left : List UInt8) (right : List UInt8) : Bool =
   match left {
@@ -145,13 +145,13 @@ fn whole_from_some (fit : DatagramFit) (sender : Option SocketAddress) : Bool =
 -- receiver sends back to it, and the sender must receive that datagram.
 proc check_reply
       (sender : Resource ResourceKind.SocketDatagram) (buffer : BufferHandle)
-    : HostIO AFull (ResourceBodyResult UInt8 Unit)
+    : HostIO FullAccess (ResourceBodyResult UInt8 Unit)
     visits [Net] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError DatagramReceipt)
     (ResourceBodyResult UInt8 Unit)
-    (receive_datagram AFull sender buffer (MkBufferWindow (0 : Int) (16 : Int)))
+    (receive_datagram FullAccess sender buffer (MkBufferWindow (0 : Int) (16 : Int)))
     (λreply.
       match reply {
         Err _ ↦ failed_at (61 : UInt8);
@@ -174,16 +174,16 @@ proc check_received
       (span : BufferSpan)
       (fit : DatagramFit)
       (from : SocketAddress)
-    : HostIO AFull (ResourceBodyResult UInt8 Unit)
+    : HostIO FullAccess (ResourceBodyResult UInt8 Unit)
     visits [FS, Net] =
   match fit_matches selector fit {
     False ↦ failed_at (54 : UInt8);
     True ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError Bytes)
         (ResourceBodyResult UInt8 Unit)
-        (spanBytes AFull buffer span)
+        (spanBytes FullAccess buffer span)
         (λfrozen.
           match frozen {
             Err _ ↦ failed_at (55 : UInt8);
@@ -192,10 +192,10 @@ proc check_received
                 False ↦ failed_at (56 : UInt8);
                 True ↦
                   host_bind
-                    AFull
+                    FullAccess
                     (Result ResourceError Unit)
                     (ResourceBodyResult UInt8 Unit)
-                    (send_datagram AFull receiver from buffer span)
+                    (send_datagram FullAccess receiver from buffer span)
                     (λreplied.
                       match replied {
                         Err _ ↦ failed_at (57 : UInt8);
@@ -210,14 +210,14 @@ proc receive_body
       (receiver : Resource ResourceKind.SocketDatagram)
       (sender : Resource ResourceKind.SocketDatagram)
       (incoming : BufferHandle)
-    : HostIO AFull (ResourceBodyResult UInt8 Unit)
+    : HostIO FullAccess (ResourceBodyResult UInt8 Unit)
     visits [FS, Net] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError DatagramReceipt)
     (ResourceBodyResult UInt8 Unit)
     (receive_datagram
-      AFull
+      FullAccess
       receiver
       incoming
       (MkBufferWindow (0 : Int) (receive_window selector)))
@@ -242,22 +242,22 @@ proc sender_body
       (payload : BufferHandle)
       (payload_span : BufferSpan)
       (sender : Resource ResourceKind.SocketDatagram)
-    : HostIO AFull (ResourceBodyResult UInt8 Unit)
+    : HostIO FullAccess (ResourceBodyResult UInt8 Unit)
     visits [FS, Net] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Unit)
     (ResourceBodyResult UInt8 Unit)
-    (send_datagram AFull sender receiver_address payload payload_span)
+    (send_datagram FullAccess sender receiver_address payload payload_span)
     (λsent.
       match sent {
         Err _ ↦ failed_at (45 : UInt8);
         Ok _ ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError (ResourceBracketResult UInt8 Unit))
             (ResourceBodyResult UInt8 Unit)
-            (withBuffer AFull UInt8 Unit (16 : Int) (receive_body selector receiver sender))
+            (withBuffer FullAccess UInt8 Unit (16 : Int) (receive_body selector receiver sender))
             (λoutcome.
               match outcome {
                 Ok (ResourceBracketOk _) ↦ passed;
@@ -268,29 +268,29 @@ proc sender_body
       })
 
 proc receiver_body
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (selector : Bytes)
       (sender_address : SocketAddress)
       (payload : BufferHandle)
       (payload_span : BufferSpan)
       (receiver : Resource ResourceKind.SocketDatagram)
-    : HostIO AFull (ResourceBodyResult UInt8 Unit)
+    : HostIO FullAccess (ResourceBodyResult UInt8 Unit)
     visits [FS, Net] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError SocketAddress)
     (ResourceBodyResult UInt8 Unit)
-    (datagram_local_address AFull receiver)
+    (datagram_local_address FullAccess receiver)
     (λlocal.
       match local {
         Err _ ↦ failed_at (40 : UInt8);
         Ok receiver_address ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError (ResourceBracketResult UInt8 Unit))
             (ResourceBodyResult UInt8 Unit)
             (with_datagram_socket
-              AFull
+              FullAccess
               UInt8
               Unit
               cap
@@ -306,30 +306,30 @@ proc receiver_body
       })
 
 proc buffer_body
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (selector : Bytes)
       (receiver_address : SocketAddress)
       (sender_address : SocketAddress)
       (file : Resource ResourceKind.FsHandle)
       (payload : BufferHandle)
-    : HostIO AFull (ResourceBodyResult UInt8 Unit)
+    : HostIO FullAccess (ResourceBodyResult UInt8 Unit)
     visits [FS, Net] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError ReadProgress)
     (ResourceBodyResult UInt8 Unit)
-    (readAt AFull file (0 : Int) payload (MkBufferWindow (0 : Int) (7 : Int)))
+    (readAt FullAccess file (0 : Int) payload (MkBufferWindow (0 : Int) (7 : Int)))
     (λread_result.
       match read_result {
         Err _ ↦ failed_at (30 : UInt8);
         Ok ReadProgress.ReadEof ↦ failed_at (31 : UInt8);
         Ok (ReadProgress.ReadSome span _) ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError (ResourceBracketResult UInt8 Unit))
             (ResourceBodyResult UInt8 Unit)
             (with_datagram_socket
-              AFull
+              FullAccess
               UInt8
               Unit
               cap
@@ -345,19 +345,19 @@ proc buffer_body
       })
 
 proc file_body
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (selector : Bytes)
       (receiver_address : SocketAddress)
       (sender_address : SocketAddress)
       (file : Resource ResourceKind.FsHandle)
-    : HostIO AFull (ResourceBodyResult UInt8 Unit)
+    : HostIO FullAccess (ResourceBodyResult UInt8 Unit)
     visits [FS, Net] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult UInt8 Unit))
     (ResourceBodyResult UInt8 Unit)
     (withBuffer
-      AFull
+      FullAccess
       UInt8
       Unit
       (16 : Int)
@@ -386,41 +386,41 @@ fn exit_for (outcome : Result FileError (ResourceBracketResult UInt8 Unit)) : Ex
 
 -- Arguments are read from the end: selector, receiver path, sender path.
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Net] =
   match input {
     MkProcessInput arguments _ _ ↦
       match reversed_arguments arguments (Nil Bytes) {
-        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 73);
+        Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 73);
         Cons sender_path rest ↦
           match rest {
-            Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 74);
+            Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 74);
             Cons receiver_path rest_two ↦
               match rest_two {
-                Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 75);
+                Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 75);
                 Cons selector _ ↦
                   match select_address selector receiver_path {
-                    Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 76);
+                    Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 76);
                     Ok receiver_address ↦
                       match select_address selector sender_path {
-                        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 77);
+                        Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 77);
                         Ok sender_address ↦
                           match caps {
                             ProgramCaps.MkProgramCaps cap ↦
                               host_bind
-                                AFull
+                                FullAccess
                                 (Result FileError (ResourceBracketResult UInt8 Unit))
                                 ExitCode
                                 (withResource
-                                  AFull
+                                  FullAccess
                                   UInt8
                                   Unit
                                   cap
                                   (bytes_encode "px11-payload.bin")
                                   ResourceOpenMode.ResourceRead
                                   (file_body cap selector receiver_address sender_address))
-                                (λoutcome. host_pure AFull ExitCode (exit_for outcome))
+                                (λoutcome. host_pure FullAccess ExitCode (exit_for outcome))
                           }
                       }
                   }

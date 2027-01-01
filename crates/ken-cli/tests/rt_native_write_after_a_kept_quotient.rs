@@ -102,24 +102,24 @@ fn held(n: i16) -> Option<i16> {
 /// `main` for one constructor: `q` is kept, then `first` and `last` are written.
 fn program(kept: &Kept, shape: &str, first: &str, last: &str) -> String {
     format!(
-        "program capabilities FS AFull
+        "program capabilities FS FullAccess
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 fn even (n : Int) : Bool = eq_int (mod_int n 2) 0
 fn held (n : Int) : Option Int = match eq_int n 3 {{ True ↦ None Int; False ↦ Some Int n }}
 {shape}
-proc put (n : Int) : HostIO AFull (Result IOError Unit) visits [Console] =
-  host_console AFull (Result IOError Unit)
+proc put (n : Int) : HostIO FullAccess (Result IOError Unit) visits [Console] =
+  host_console FullAccess (Result IOError Unit)
     (write ConsoleStream.Stdout (list_to_bytes (Cons UInt8 (int_to_uint8_raw n) (Nil UInt8))))
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {{ MkProcessInput arguments _ _ ↦ match arguments {{
-    Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 9);
+    Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 9);
     Cons argument _ ↦
       let n : Int = bytes_length argument in
       let q : Int = {} in
-      host_bind AFull (Result IOError Unit) ExitCode (put ({first})) (λ_.
-        host_bind AFull (Result IOError Unit) ExitCode (put ({last})) (λ_.
-          host_pure AFull ExitCode (ExitCode.Failure 5))) }} }}
+      host_bind FullAccess (Result IOError Unit) ExitCode (put ({first})) (λ_.
+        host_bind FullAccess (Result IOError Unit) ExitCode (put ({last})) (λ_.
+          host_pure FullAccess ExitCode (ExitCode.Failure 5))) }} }}
 ",
         kept.source
     )
@@ -232,8 +232,8 @@ fn two_kept_quotients() {
     let text = program(&QUOTIENT, OPTION, "q", last);
     let binding = "let r : Int = mod_int (add_int n 9) (mod_int n 4) in\n      host_bind";
     let text = text.replacen(
-        "host_bind AFull (Result",
-        &format!("{binding} AFull (Result"),
+        "host_bind FullAccess (Result",
+        &format!("{binding} FullAccess (Result"),
         1,
     );
     assert!(text.contains(binding));

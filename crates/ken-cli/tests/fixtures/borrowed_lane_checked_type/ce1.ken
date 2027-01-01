@@ -1,4 +1,4 @@
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_pure)
 
@@ -9,8 +9,8 @@ fn r (os : List Bool) : Int =
       add_int (match o { True |-> (1 : Int); False |-> (0 : Int) }) (r rest)
   }
 
-fn main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode =
-  host_pure AFull ExitCode (match eq_int (r (Cons Bool True (Nil Bool))) (1 : Int) {
+fn main (input : ProcessInput) (caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode =
+  host_pure FullAccess ExitCode (match eq_int (r (Cons Bool True (Nil Bool))) (1 : Int) {
     True |-> ExitCode.Failure 12;
     False |-> ExitCode.Failure 11
   })

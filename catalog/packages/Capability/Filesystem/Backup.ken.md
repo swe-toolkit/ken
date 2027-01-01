@@ -369,29 +369,29 @@ free if it has to be, and renames.
 
 ```ken example
 proc old_name_for
-      (cap : Cap AFull) (environment : List (Prod Bytes Bytes)) (name : Bytes)
-    : HostIO AFull (Option Bytes)
+      (cap : Cap FullAccess) (environment : List (Prod Bytes Bytes)) (name : Bytes)
+    : HostIO FullAccess (Option Bytes)
     visits [FS] =
   match backup_choice b"save" environment (None Bytes) (None Bytes) {
-    Err _ ↦ host_pure AFull (Option Bytes) (None Bytes);
+    Err _ ↦ host_pure FullAccess (Option Bytes) (None Bytes);
     Ok choice ↦
       match choice {
-        NoBackup ↦ host_pure AFull (Option Bytes) (None Bytes);
+        NoBackup ↦ host_pure FullAccess (Option Bytes) (None Bytes);
         MakeBackup numbering suffix ↦
           host_bind
-            AFull
+            FullAccess
             OldName
             (Option Bytes)
-            (backup_name AFull cap numbering suffix name)
+            (backup_name FullAccess cap numbering suffix name)
             (λbackup.
               host_bind
-                AFull
+                FullAccess
                 Bool
                 (Option Bytes)
-                (name_is_taken AFull cap backup)
+                (name_is_taken FullAccess cap backup)
                 (λtaken.
                   host_pure
-                    AFull
+                    FullAccess
                     (Option Bytes)
                     (match backup {
                       MkOldName chosen _ ↦

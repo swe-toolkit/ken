@@ -1,4 +1,4 @@
-program capabilities FS AFull, Net Loopback Unix
+program capabilities FS FullAccess, Net Loopback Unix
 
 import Application.Service.Connection (Wire, http1_reader, visible_text)
 
@@ -661,19 +661,19 @@ const ReadLog : Type = ResourceBodyResult Unit Wire
 
 proc log_chunk
       (buffer : BufferHandle) (offset : Int) (later_first : List Wire) (span : BufferSpan)
-    : HostIO AFull (Result Unit (List Wire))
+    : HostIO FullAccess (Result Unit (List Wire))
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Bytes)
     (Result Unit (List Wire))
-    (freeze AFull buffer span)
+    (freeze FullAccess buffer span)
     (λfrozen.
       match frozen {
-        Err _ ↦ host_pure AFull (Result Unit (List Wire)) (Err Unit (List Wire) MkUnit);
+        Err _ ↦ host_pure FullAccess (Result Unit (List Wire)) (Err Unit (List Wire) MkUnit);
         Ok bytes ↦
           host_pure
-            AFull
+            FullAccess
             (Result Unit (List Wire))
             (Ok Unit (List Wire) (Cons Wire (from_host (bytes_to_list bytes)) later_first))
       })
@@ -687,16 +687,25 @@ fn joined_windows (later_first : List Wire) : Wire =
 -- count premise, and startup refuses it.
 proc read_log
       (file : File) (buffer : BufferHandle) (size : Int)
-    : HostIO AFull ReadLog
+    : HostIO FullAccess ReadLog
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result (ReadRangeError (List Wire) Unit) (ReadRangeEnd (List Wire)))
     ReadLog
-    (readRange AFull Unit (List Wire) file buffer (0 : Int) size (Nil Wire) (log_chunk buffer))
+    (readRange
+      FullAccess
+      Unit
+      (List Wire)
+      file
+      buffer
+      (0 : Int)
+      size
+      (Nil Wire)
+      (log_chunk buffer))
     (λread.
       host_pure
-        AFull
+        FullAccess
         ReadLog
         (match read {
           Err _ ↦ ResourceBodyErr Unit Wire MkUnit;
@@ -707,26 +716,26 @@ proc read_log
 
 proc append_synced
       (file : File) (buffer : BufferHandle) (offset : Int) (bytes : Bytes)
-    : HostIO AFull Bool
+    : HostIO FullAccess Bool
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Unit)
     Bool
-    (writeBytesAt AFull file offset buffer bytes)
+    (writeBytesAt FullAccess file offset buffer bytes)
     (λwritten.
       match written {
-        Err _ ↦ host_pure AFull Bool False;
+        Err _ ↦ host_pure FullAccess Bool False;
         Ok _ ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError Unit)
             Bool
-            (sync AFull file)
+            (sync FullAccess file)
             (λsynced.
               match synced {
-                Err _ ↦ host_pure AFull Bool False;
-                Ok _ ↦ host_pure AFull Bool True
+                Err _ ↦ host_pure FullAccess Bool False;
+                Ok _ ↦ host_pure FullAccess Bool True
               })
       })
 
@@ -736,8 +745,8 @@ const Handled : Type = Pair ServiceState Wire
 
 fn respond
       (state : ServiceState) (status : ReplyStatus) (payload : Wire)
-    : HostIO AFull Handled =
-  host_pure AFull Handled (mk_pair ServiceState Wire state (reply status payload))
+    : HostIO FullAccess Handled =
+  host_pure FullAccess Handled (mk_pair ServiceState Wire state (reply status payload))
 
 -- Pre-log refusals never call append_synced. A write or sync failure keeps
 -- the old entries and offset and gates every later PUT in this run.
@@ -748,7 +757,7 @@ proc commit
       (offset : Int)
       (key : Wire)
       (value : JsonText)
-    : HostIO AFull Handled
+    : HostIO FullAccess Handled
     visits [FS] =
   match to_host (encode_record (encode_write key value)) {
     None ↦
@@ -766,7 +775,7 @@ proc commit
               (response_body Absent Absent);
           True ↦
             host_bind
-              AFull
+              FullAccess
               Bool
               Handled
               (append_synced file buffer offset bytes)
@@ -791,7 +800,7 @@ proc commit
 
 proc handle
       (file : File) (buffer : BufferHandle) (state : ServiceState) (request : Request)
-    : HostIO AFull Handled
+    : HostIO FullAccess Handled
     visits [FS] =
   match state {
     Running entries offset latched ↦
@@ -805,8 +814,8 @@ const idle_allowance_ns : Int = 2000000000
 
 const Session : Type = ResourceBodyResult Unit ExitCode
 
-const startup_error : HostIO AFull Session =
-  host_pure AFull Session (ResourceBodyErr Unit ExitCode MkUnit)
+const startup_error : HostIO FullAccess Session =
+  host_pure FullAccess Session (ResourceBodyErr Unit ExitCode MkUnit)
 
 fn exit_from_bracket (b : ResourceBracketResult Unit ExitCode) : ExitCode =
   match b {
@@ -823,38 +832,38 @@ fn nat_offset (n : Nat) (offset : Int) : Int =
   }
 
 proc start_recovered
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (address : SocketAddress)
       (file : File)
       (buffer : BufferHandle)
       (entries : Store)
       (offset : Int)
-    : HostIO AFull Session
+    : HostIO FullAccess Session
     visits [FS, Net, Clock, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Unit)
     Session
-    (setLength AFull file offset)
+    (setLength FullAccess file offset)
     (λtruncated.
       match truncated {
         Err _ ↦ startup_error;
         Ok _ ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError Unit)
             Session
-            (sync AFull file)
+            (sync FullAccess file)
             (λsynced.
               match synced {
                 Err _ ↦ startup_error;
                 Ok _ ↦
                   host_bind
-                    AFull
+                    FullAccess
                     ExitCode
                     Session
                     (serve
-                      AFull
+                      FullAccess
                       ServiceState
                       Request
                       Refusal
@@ -866,25 +875,25 @@ proc start_recovered
                       idle_allowance_ns
                       cap
                       address)
-                    (λcode. host_pure AFull Session (ResourceBodyOk Unit ExitCode code))
+                    (λcode. host_pure FullAccess Session (ResourceBodyOk Unit ExitCode code))
               })
       })
 
 proc open_reader
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (log : Bytes)
       (address : SocketAddress)
       (file : File)
       (buffer : BufferHandle)
       (size : Int)
-    : HostIO AFull Session
+    : HostIO FullAccess Session
     visits [FS, Net, Clock, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError (ResourceBracketResult Unit Wire))
     Session
     (withResource
-      AFull
+      FullAccess
       Unit
       Wire
       cap
@@ -918,14 +927,14 @@ proc open_reader
 -- existing root capability after CreateOrKeep and before allocating the
 -- buffer, which must hold the whole log.
 proc read_sized_log
-      (cap : Cap AFull) (log : Bytes) (address : SocketAddress) (file : File)
-    : HostIO AFull Session
+      (cap : Cap FullAccess) (log : Bytes) (address : SocketAddress) (file : File)
+    : HostIO FullAccess Session
     visits [FS, Net, Clock, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError FileMetadata)
     Session
-    (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap log))
+    (host_fs FullAccess (Result FileError FileMetadata) (file_metadata FullAccess cap log))
     (λobserved.
       match observed {
         Err _ ↦ startup_error;
@@ -933,15 +942,15 @@ proc read_sized_log
       })
 
 proc open_buffer
-      (cap : Cap AFull) (log : Bytes) (address : SocketAddress) (file : File) (size : Int)
-    : HostIO AFull Session
+      (cap : Cap FullAccess) (log : Bytes) (address : SocketAddress) (file : File) (size : Int)
+    : HostIO FullAccess Session
     visits [FS, Net, Clock, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult Unit ExitCode))
     Session
     (withBuffer
-      AFull
+      FullAccess
       Unit
       ExitCode
       log_capacity
@@ -950,19 +959,22 @@ proc open_buffer
       match allocated {
         Err _ ↦ startup_error;
         Ok bracket ↦
-          host_pure AFull Session (ResourceBodyOk Unit ExitCode (exit_from_bracket bracket))
+          host_pure
+            FullAccess
+            Session
+            (ResourceBodyOk Unit ExitCode (exit_from_bracket bracket))
       })
 
 proc run_service
-      (cap : Cap AFull) (log : Bytes) (address : SocketAddress)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (log : Bytes) (address : SocketAddress)
+    : HostIO FullAccess ExitCode
     visits [FS, Net, Clock, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError (ResourceBracketResult Unit ExitCode))
     ExitCode
     (withResource
-      AFull
+      FullAccess
       Unit
       ExitCode
       cap
@@ -971,7 +983,7 @@ proc run_service
       (read_sized_log cap log address))
     (λopened.
       host_pure
-        AFull
+        FullAccess
         ExitCode
         (match opened {
           Err _ ↦ ExitCode.Failure 2;
@@ -979,8 +991,8 @@ proc run_service
         }))
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Net, Clock, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -989,12 +1001,12 @@ proc main
           match arguments {
             Cons path (Cons log Nil) ↦
               match socket_unix_path path {
-                Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
+                Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 2);
                 Ok address ↦ run_service cap log address
               };
-            Cons _ Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
-            Cons _ (Cons _ (Cons _ _)) ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
-            Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 2)
+            Cons _ Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 2);
+            Cons _ (Cons _ (Cons _ _)) ↦ host_pure FullAccess ExitCode (ExitCode.Failure 2);
+            Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 2)
           }
       }
   }

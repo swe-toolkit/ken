@@ -38,7 +38,7 @@ The helper observes the target but never waits for or reaps it. It writes no
 other stdout data. `watcher-ready` is emitted only after the exit witness is
 armed, and the target cannot exit normally until the Ken client closes stdin.
 
-Each client declares `Process` and `FS AFull`, imports the required names from
+Each client declares `Process` and `FS FullAccess`, imports the required names from
 `Capability.Process.Child`, and explicitly imports every other package-home
 name it uses from its owning Buffer, Resource, or IO module. In particular,
 `BufferHandle`, `BufferWindow`, `withBuffer`, `spanBytes`, and `read_pipe` are

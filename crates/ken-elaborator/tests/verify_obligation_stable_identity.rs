@@ -12,16 +12,16 @@ use ken_elaborator::compiler_driver::{
 use ken_elaborator::{ElabEnv, v2_extract};
 
 const PKG: &str = "verify_stable_identity_ac0";
-const TARGET: &str = r#"program capabilities FS APartial
+const TARGET: &str = r#"program capabilities FS ReadOnly
 import Capability.Process.Exit (host_program)
 import Capability.Console.Text (print_line)
 const ac0_need : String requires Equal Int 0 0 = "ac0-run"
 const ac0_use : String = ac0_need
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
-  host_program APartial (print_line ac0_use)
+  host_program ReadOnly (print_line ac0_use)
 "#;
 const UNRELATED: &str = "const unrelated_stable_shift : Nat = Suc (Suc Zero)\n";
 const HOLE: &str = "ac0_use#0";

@@ -85,13 +85,13 @@ fn declaration_refs(
     }
 }
 
-const PROGRAM: &str = r#"program capabilities FS APartial
+const PROGRAM: &str = r#"program capabilities FS ReadOnly
 import Capability.Process.Exit (host_pure)
-fn walk (fuel : Nat) (state : Bool) : HostIO APartial ExitCode =
+fn walk (fuel : Nat) (state : Bool) : HostIO ReadOnly ExitCode =
   match fuel {
     Zero |-> match state {
-      False |-> host_pure APartial ExitCode (ExitCode.Failure 7);
-      True |-> host_pure APartial ExitCode ExitCode.Success
+      False |-> host_pure ReadOnly ExitCode (ExitCode.Failure 7);
+      True |-> host_pure ReadOnly ExitCode ExitCode.Success
     };
     Suc smaller |-> walk smaller (match state {
       False |-> True;
@@ -110,8 +110,8 @@ fn seed (input : ProcessInput) : Nat =
     }
   }
 
-fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode =
+fn main (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode =
   walk (seed input) True
 "#;
 
@@ -254,10 +254,10 @@ fn dynamic_multistep_seed_preserves_updated_parameter_order() {
 
 #[test]
 fn nondecreasing_cycle_is_rejected_before_native_lowering() {
-    let source = r#"program capabilities FS APartial
-fn spin (fuel : Nat) : HostIO APartial ExitCode = spin fuel
-fn main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode = spin Zero
+    let source = r#"program capabilities FS ReadOnly
+fn spin (fuel : Nat) : HostIO ReadOnly ExitCode = spin fuel
+fn main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode = spin Zero
 "#;
     let dir = output_dir("nondecreasing");
     let error = ken_cli::build_native_program_with_roots(

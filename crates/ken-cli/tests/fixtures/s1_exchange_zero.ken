@@ -1,4 +1,4 @@
-program capabilities FS AFull, Net Loopback Unix, RootExecution Allow
+program capabilities FS FullAccess, Net Loopback Unix, RootExecution Allow
 
 import Capability.Net.Stream
   (SocketAddress,
@@ -68,11 +68,11 @@ fn select_address (selector : Bytes) (unix_path : Bytes) : Result IOError Socket
       }
   }
 
-const failed : HostIO AFull (ResourceBodyResult Unit Unit) =
-  host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+const failed : HostIO FullAccess (ResourceBodyResult Unit Unit) =
+  host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
 
-const passed : HostIO AFull (ResourceBodyResult Unit Unit) =
-  host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
+const passed : HostIO FullAccess (ResourceBodyResult Unit Unit) =
+  host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
 
 fn octets_equal (left : List UInt8) (right : List UInt8) : Bool =
   match left {
@@ -97,13 +97,13 @@ fn matched_chunk (bytes : Bytes) : Bool =
 
 proc check_eof
       (stream : Resource ResourceKind.SocketStream) (buffer : BufferHandle)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [Net] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError ReadProgress)
     (ResourceBodyResult Unit Unit)
-    (receive_socket AFull stream buffer (MkBufferWindow (0 : Int) (0 : Int)))
+    (receive_socket FullAccess stream buffer (MkBufferWindow (0 : Int) (0 : Int)))
     (λafter_shutdown.
       match after_shutdown {
         Ok ReadProgress.ReadEof ↦ passed;
@@ -116,40 +116,40 @@ proc drain_full
       (buffer : BufferHandle)
       (accumulated : Bytes)
       (fuel : Nat)
-    : HostIO AFull (Result ResourceError Bytes)
+    : HostIO FullAccess (Result ResourceError Bytes)
     visits [FS, Net] =
   match fuel {
     Zero ↦
       host_pure
-        AFull
+        FullAccess
         (Result ResourceError Bytes)
         (Err ResourceError Bytes ResourceError.NoProgress);
     Suc remaining ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError ReadProgress)
         (Result ResourceError Bytes)
-        (receive_socket AFull stream buffer (MkBufferWindow (0 : Int) (7 : Int)))
+        (receive_socket FullAccess stream buffer (MkBufferWindow (0 : Int) (7 : Int)))
         (λprogress.
           match progress {
             Err cause ↦
-              host_pure AFull (Result ResourceError Bytes) (Err ResourceError Bytes cause);
+              host_pure FullAccess (Result ResourceError Bytes) (Err ResourceError Bytes cause);
             Ok ReadProgress.ReadEof ↦
               host_pure
-                AFull
+                FullAccess
                 (Result ResourceError Bytes)
                 (Err ResourceError Bytes ResourceError.NoProgress);
             Ok (ReadProgress.ReadSome next_span _) ↦
               host_bind
-                AFull
+                FullAccess
                 (Result ResourceError Bytes)
                 (Result ResourceError Bytes)
-                (spanBytes AFull buffer next_span)
+                (spanBytes FullAccess buffer next_span)
                 (λfrozen.
                   match frozen {
                     Err cause ↦
                       host_pure
-                        AFull
+                        FullAccess
                         (Result ResourceError Bytes)
                         (Err ResourceError Bytes cause);
                     Ok chunk ↦
@@ -159,14 +159,14 @@ proc drain_full
                         match leq_int (bytes_length combined) (7 : Int) {
                           False ↦
                             host_pure
-                              AFull
+                              FullAccess
                               (Result ResourceError Bytes)
                               (Err ResourceError Bytes ResourceError.InvalidBounds);
                           True ↦
                             match eq_int (bytes_length combined) (7 : Int) {
                               True ↦
                                 host_pure
-                                  AFull
+                                  FullAccess
                                   (Result ResourceError Bytes)
                                   (Ok ResourceError Bytes combined);
                               False ↦ drain_full stream buffer combined remaining
@@ -178,37 +178,37 @@ proc drain_full
 
 proc bounded_receive
       (stream : Resource ResourceKind.SocketStream) (buffer : BufferHandle)
-    : HostIO AFull (Result ResourceError Bytes)
+    : HostIO FullAccess (Result ResourceError Bytes)
     visits [FS, Net] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError ReadProgress)
     (Result ResourceError Bytes)
-    (receive_socket AFull stream buffer (MkBufferWindow (0 : Int) (4 : Int)))
+    (receive_socket FullAccess stream buffer (MkBufferWindow (0 : Int) (4 : Int)))
     (λfirst.
       match first {
         Err cause ↦
-          host_pure AFull (Result ResourceError Bytes) (Err ResourceError Bytes cause);
+          host_pure FullAccess (Result ResourceError Bytes) (Err ResourceError Bytes cause);
         Ok ReadProgress.ReadEof ↦
           host_pure
-            AFull
+            FullAccess
             (Result ResourceError Bytes)
             (Err ResourceError Bytes ResourceError.NoProgress);
         Ok (ReadProgress.ReadSome first_span _) ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError Bytes)
             (Result ResourceError Bytes)
-            (spanBytes AFull buffer first_span)
+            (spanBytes FullAccess buffer first_span)
             (λfrozen.
               match frozen {
                 Err cause ↦
-                  host_pure AFull (Result ResourceError Bytes) (Err ResourceError Bytes cause);
+                  host_pure FullAccess (Result ResourceError Bytes) (Err ResourceError Bytes cause);
                 Ok chunk ↦
                   match leq_int (bytes_length chunk) (4 : Int) {
                     False ↦
                       host_pure
-                        AFull
+                        FullAccess
                         (Result ResourceError Bytes)
                         (Err ResourceError Bytes ResourceError.InvalidBounds);
                     True ↦
@@ -223,10 +223,10 @@ proc bounded_receive
 
 proc check_reply
       (stream : Resource ResourceKind.SocketStream) (buffer : BufferHandle)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [FS, Net] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Bytes)
     (ResourceBodyResult Unit Unit)
     (drain_full
@@ -249,16 +249,16 @@ proc finish_exchange
       (accepted : Resource ResourceKind.SocketStream)
       (buffer : BufferHandle)
       (received : Bytes)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [FS, Net] =
   match matched_chunk received {
     False ↦ failed;
     True ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError Unit)
         (ResourceBodyResult Unit Unit)
-        (shutdown_socket AFull accepted ShutdownWrite)
+        (shutdown_socket FullAccess accepted ShutdownWrite)
         (λshut.
           match shut {
             Err _ ↦ failed;
@@ -271,28 +271,28 @@ proc accepted_body
       (buffer : BufferHandle)
       (span : BufferSpan)
       (accepted : Resource ResourceKind.SocketStream)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [FS, Net] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError WriteProgress)
     (ResourceBodyResult Unit Unit)
-    (send_socket AFull accepted buffer span)
+    (send_socket FullAccess accepted buffer span)
     (λsent_reply.
       match sent_reply {
         Err _ ↦ failed;
         Ok (WriteProgress.Wrote _) ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError WriteProgress)
             (ResourceBodyResult Unit Unit)
-            (send_socket AFull connected buffer span)
+            (send_socket FullAccess connected buffer span)
             (λsent.
               match sent {
                 Err _ ↦ failed;
                 Ok (WriteProgress.Wrote _) ↦
                   host_bind
-                    AFull
+                    FullAccess
                     (Result ResourceError Bytes)
                     (ResourceBodyResult Unit Unit)
                     (bounded_receive accepted buffer)
@@ -309,13 +309,13 @@ proc connected_body
       (buffer : BufferHandle)
       (span : BufferSpan)
       (connected : Resource ResourceKind.SocketStream)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [FS, Net] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult Unit Unit))
     (ResourceBodyResult Unit Unit)
-    (with_socket_accept AFull Unit Unit listener (accepted_body connected buffer span))
+    (with_socket_accept FullAccess Unit Unit listener (accepted_body connected buffer span))
     (λoutcome.
       match outcome {
         Ok (ResourceBracketOk _) ↦ passed;
@@ -324,27 +324,27 @@ proc connected_body
       })
 
 proc listener_body
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (buffer : BufferHandle)
       (span : BufferSpan)
       (listener : Resource ResourceKind.SocketListener)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [FS, Net] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError SocketAddress)
     (ResourceBodyResult Unit Unit)
-    (socket_local_address AFull (ListeningSocket listener))
+    (socket_local_address FullAccess (ListeningSocket listener))
     (λlocal.
       match local {
         Err _ ↦ failed;
         Ok address ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError (ResourceBracketResult Unit Unit))
             (ResourceBodyResult Unit Unit)
             (with_socket_connection
-              AFull
+              FullAccess
               Unit
               Unit
               cap
@@ -359,27 +359,27 @@ proc listener_body
       })
 
 proc buffer_body
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (address : SocketAddress)
       (file : Resource ResourceKind.FsHandle)
       (buffer : BufferHandle)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [FS, Net] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError ReadProgress)
     (ResourceBodyResult Unit Unit)
-    (readAt AFull file (0 : Int) buffer (MkBufferWindow (0 : Int) (7 : Int)))
+    (readAt FullAccess file (0 : Int) buffer (MkBufferWindow (0 : Int) (7 : Int)))
     (λread_result.
       match read_result {
         Err _ ↦ failed;
         Ok ReadProgress.ReadEof ↦ failed;
         Ok (ReadProgress.ReadSome span _) ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError (ResourceBracketResult Unit Unit))
             (ResourceBodyResult Unit Unit)
-            (with_socket_listener AFull Unit Unit cap address (listener_body cap buffer span))
+            (with_socket_listener FullAccess Unit Unit cap address (listener_body cap buffer span))
             (λoutcome.
               match outcome {
                 Ok (ResourceBracketOk _) ↦ passed;
@@ -389,14 +389,14 @@ proc buffer_body
       })
 
 proc file_body
-      (cap : Cap AFull) (address : SocketAddress) (file : Resource ResourceKind.FsHandle)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+      (cap : Cap FullAccess) (address : SocketAddress) (file : Resource ResourceKind.FsHandle)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [FS, Net] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult Unit Unit))
     (ResourceBodyResult Unit Unit)
-    (withBuffer AFull Unit Unit (16 : Int) (buffer_body cap address file))
+    (withBuffer FullAccess Unit Unit (16 : Int) (buffer_body cap address file))
     (λoutcome.
       match outcome {
         Ok (ResourceBracketOk _) ↦ passed;
@@ -411,28 +411,28 @@ fn reversed_arguments (arguments : List Bytes) (reversed : List Bytes) : List By
   }
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Net] =
   match input {
     MkProcessInput arguments _ _ ↦
       match reversed_arguments arguments (Nil Bytes) {
-        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 73);
+        Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 73);
         Cons unix_path rest ↦
           match rest {
-            Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 74);
+            Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 74);
             Cons selector _ ↦
               match select_address selector unix_path {
-                Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 75);
+                Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 75);
                 Ok address ↦
                   match caps {
                     ProgramCaps.MkProgramCaps cap ↦
                       host_bind
-                        AFull
+                        FullAccess
                         (Result FileError (ResourceBracketResult Unit Unit))
                         ExitCode
                         (withResource
-                          AFull
+                          FullAccess
                           Unit
                           Unit
                           cap
@@ -442,9 +442,9 @@ proc main
                         (λoutcome.
                           match outcome {
                             Ok (ResourceBracketOk _) ↦
-                              host_pure AFull ExitCode ExitCode.Success;
-                            Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure 71);
-                            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 72)
+                              host_pure FullAccess ExitCode ExitCode.Success;
+                            Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 71);
+                            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 72)
                           })
                   }
               }

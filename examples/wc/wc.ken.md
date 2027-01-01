@@ -41,14 +41,14 @@ No option for a column means `-lwc`.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+The program declares `program capabilities FS ReadOnly "/" FollowWithinScope`:
 it can read any file that its user can read and cannot write one, and it follows
 every symbolic link. `RootExecution Allow` lets root run it. The environment
 matters for one name only, `POSIXLY_CORRECT`. If it is there, even empty, the
 first operand ends the options and the byte 0xA0 does not separate words.
 
 ```ken
-program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
+program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -82,8 +82,8 @@ import Data.Text.OperandQuote (quote_operand_bytes)
 import Data.Text.ShellEscape (shell_escape_always_bytes, shell_escape_bytes)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -737,11 +737,11 @@ read for this, so a file that cannot be opened counts too.
 data Plan = MkPlan Columns Bool When Int
 
 proc planned_width
-      (cap : Cap APartial) (least : Int) (sizes : Int) (sources : List Source)
-    : HostIO APartial Int
+      (cap : Cap ReadOnly) (least : Int) (sizes : Int) (sources : List Source)
+    : HostIO ReadOnly Int
     visits [FS] =
   match sources {
-    Nil ↦ host_pure APartial Int (larger least (bytes_length (decimal sizes)));
+    Nil ↦ host_pure ReadOnly Int (larger least (bytes_length (decimal sizes)));
     Cons source rest ↦
       match source {
         UnnamedInput ↦ planned_width cap 7 sizes rest;
@@ -751,10 +751,10 @@ proc planned_width
             b"-" ↦ planned_width cap 7 sizes rest;
             _ ↦
               host_bind
-                APartial
+                ReadOnly
                 (Result IOError FileMetadata)
                 Int
-                (target_metadata APartial cap name)
+                (target_metadata ReadOnly cap name)
                 (λobserved.
                   match regular_size observed {
                     Absent ↦ planned_width cap least sizes rest;
@@ -838,8 +838,8 @@ but the sources are still read, so that their errors are reported as well.
 
 ```ken
 proc wc_settled
-      (cap : Cap APartial) (posix : Bool) (settings : Settings)
-    : HostIO APartial ExitCode
+      (cap : Cap ReadOnly) (posix : Bool) (settings : Settings)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match settings {
     MkSettings chosen_columns when names operands ↦
@@ -870,7 +870,7 @@ proc wc_settled
                       b"\nfile operands cannot be combined with --files0-from"));
               Nil ↦
                 host_bind
-                  APartial
+                  ReadOnly
                   Listing
                   ExitCode
                   (names_from cap origin)
@@ -901,23 +901,23 @@ fn or_default (columns : Columns) : Columns =
   }
 
 proc wc_sources
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (columns : Columns)
       (posix : Bool)
       (when : When)
       (as_it_goes : Bool)
       (sources : List Source)
       (problem : Option Bytes)
-    : HostIO APartial ExitCode
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   host_bind
-    APartial
+    ReadOnly
     Int
     ExitCode
     (match either
       (either as_it_goes (is_only when))
       (both (is_single sources) (has_one_column columns)) {
-      True ↦ host_pure APartial Int 1;
+      True ↦ host_pure ReadOnly Int 1;
       False ↦ planned_width cap 1 0 sources
     })
     (λwidth.
@@ -955,19 +955,19 @@ data Progress = MkProgress Sums Bool Output
 data Counted = MkCounted (Option Sums) (Option Bytes)
 
 proc wc_each
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (plan : Plan)
       (progress : Progress)
       (total : Bool)
       (sources : List Source)
-    : HostIO APartial ExitCode
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match sources {
     Nil ↦
       match progress {
         MkProgress sums fine output ↦
           host_bind
-            APartial
+            ReadOnly
             Output
             ExitCode
             (print_total plan sums total output)
@@ -975,13 +975,13 @@ proc wc_each
       };
     Cons source rest ↦
       host_bind
-        APartial
+        ReadOnly
         Counted
         ExitCode
         (count_source cap plan source)
         (λcounted.
           host_bind
-            APartial
+            ReadOnly
             Progress
             ExitCode
             (print_counted plan source counted progress)
@@ -996,13 +996,13 @@ proc wc_each
               }))
   }
 
-proc finish (fine : Bool) (output : Output) : HostIO APartial ExitCode visits [Console] =
+proc finish (fine : Bool) (output : Output) : HostIO ReadOnly ExitCode visits [Console] =
   match output {
-    Gone ↦ host_pure APartial ExitCode (ExitCode.Failure 1);
+    Gone ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 1);
     Refused ↦ complain b"write error";
     Open ↦
       host_pure
-        APartial
+        ReadOnly
         ExitCode
         (match fine {
           True ↦ ExitCode.Success;
@@ -1012,7 +1012,7 @@ proc finish (fine : Bool) (output : Output) : HostIO APartial ExitCode visits [C
 
 proc print_counted
       (plan : Plan) (source : Source) (counted : Counted) (progress : Progress)
-    : HostIO APartial Progress
+    : HostIO ReadOnly Progress
     visits [Console] =
   match counted {
     MkCounted found problem ↦
@@ -1025,26 +1025,26 @@ proc print_counted
             })
           in
             host_bind
-              APartial
+              ReadOnly
               Output
               Progress
               (match found {
-                None ↦ host_pure APartial Output output;
+                None ↦ host_pure ReadOnly Output output;
                 Some _ ↦ print_source plan source sums output
               })
               (λsent.
                 match problem {
                   None ↦
-                    host_pure APartial Progress (MkProgress (add_sums total sums) fine sent);
+                    host_pure ReadOnly Progress (MkProgress (add_sums total sums) fine sent);
                   Some message ↦
                     host_bind
-                      APartial
+                      ReadOnly
                       (Result IOError Unit)
                       Progress
                       (report message)
                       (λ_.
                         host_pure
-                          APartial
+                          ReadOnly
                           Progress
                           (MkProgress (add_sums total sums) False sent))
                 })
@@ -1064,39 +1064,39 @@ such as a directory, has a line of zeros and a message.
 
 ```ken
 proc count_source
-      (cap : Cap APartial) (plan : Plan) (source : Source)
-    : HostIO APartial Counted
+      (cap : Cap ReadOnly) (plan : Plan) (source : Source)
+    : HostIO ReadOnly Counted
     visits [FS, Console] =
   match plan {
     MkPlan columns posix _ _ ↦
       match source {
         Reported message ↦
-          host_pure APartial Counted (MkCounted (None Sums) (Some Bytes message));
+          host_pure ReadOnly Counted (MkCounted (None Sums) (Some Bytes message));
         UnnamedInput ↦ count_stdin columns posix b"standard input";
         Named name ↦
           match name {
             b"-" ↦ count_stdin columns posix name;
             _ ↦
               host_bind
-                APartial
+                ReadOnly
                 (FileFold Tally)
                 Counted
-                (foldFile APartial Tally cap name nothing_seen (count_chunk columns posix))
-                (λfolded. host_pure APartial Counted (counted name folded))
+                (foldFile ReadOnly Tally cap name nothing_seen (count_chunk columns posix))
+                (λfolded. host_pure ReadOnly Counted (counted name folded))
           }
       }
   }
 
 proc count_stdin
       (columns : Columns) (posix : Bool) (name : Bytes)
-    : HostIO APartial Counted
+    : HostIO ReadOnly Counted
     visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (FileFold Tally)
     Counted
-    (foldStdin APartial Tally nothing_seen (count_chunk columns posix))
-    (λfolded. host_pure APartial Counted (counted name folded))
+    (foldStdin ReadOnly Tally nothing_seen (count_chunk columns posix))
+    (λfolded. host_pure ReadOnly Counted (counted name folded))
 
 fn counted (name : Bytes) (folded : FileFold Tally) : Counted =
   match folded {
@@ -1128,31 +1128,31 @@ take the comparison as their premise.
 data Listing = Listed (List Bytes) (Option Bytes) Bool | Unlisted Bytes
 
 proc names_from
-      (cap : Cap APartial) (origin : Bytes)
-    : HostIO APartial Listing
+      (cap : Cap ReadOnly) (origin : Bytes)
+    : HostIO ReadOnly Listing
     visits [FS, Console] =
   match origin {
-    b"" ↦ host_pure APartial Listing (Unlisted (cannot_open origin IOError.NotFound));
+    b"" ↦ host_pure ReadOnly Listing (Unlisted (cannot_open origin IOError.NotFound));
     b"-" ↦
       host_bind
-        APartial
+        ReadOnly
         (FileFold Names)
         Listing
-        (foldStdin APartial Names no_names read_names)
-        (λfolded. host_pure APartial Listing (listing origin folded False));
+        (foldStdin ReadOnly Names no_names read_names)
+        (λfolded. host_pure ReadOnly Listing (listing origin folded False));
     _ ↦
       host_bind
-        APartial
+        ReadOnly
         (FileFold Names)
         Listing
-        (foldFile APartial Names cap origin no_names read_names)
+        (foldFile ReadOnly Names cap origin no_names read_names)
         (λfolded.
           host_bind
-            APartial
+            ReadOnly
             (Result IOError FileMetadata)
             Listing
-            (target_metadata APartial cap origin)
-            (λmetadata. host_pure APartial Listing (listing origin folded (whole metadata))))
+            (target_metadata ReadOnly cap origin)
+            (λmetadata. host_pure ReadOnly Listing (listing origin folded (whole metadata))))
   }
 
 fn listing (origin : Bytes) (folded : FileFold Names) (read_whole : Bool) : Listing =
@@ -1254,12 +1254,12 @@ run ends at once and nothing is printed.
 ```ken
 proc print_source
       (plan : Plan) (source : Source) (sums : Sums) (output : Output)
-    : HostIO APartial Output
+    : HostIO ReadOnly Output
     visits [Console] =
   match plan {
     MkPlan columns _ when width ↦
       match is_only when {
-        True ↦ host_pure APartial Output output;
+        True ↦ host_pure ReadOnly Output output;
         False ↦
           print_line
             (bytes_concat
@@ -1275,12 +1275,12 @@ proc print_source
 
 proc print_total
       (plan : Plan) (sums : Sums) (wanted : Bool) (output : Output)
-    : HostIO APartial Output
+    : HostIO ReadOnly Output
     visits [Console] =
   match plan {
     MkPlan columns _ when width ↦
       match wanted {
-        False ↦ host_pure APartial Output output;
+        False ↦ host_pure ReadOnly Output output;
         True ↦
           print_line
             (bytes_concat
@@ -1351,22 +1351,22 @@ fn line_name (name : Bytes) : Bytes =
 
 fn decimal (value : Int) : Bytes = bytes_encode (list_char_to_string (render_decimal value))
 
-proc print_line (line : Bytes) (output : Output) : HostIO APartial Output visits [Console] =
+proc print_line (line : Bytes) (output : Output) : HostIO ReadOnly Output visits [Console] =
   match output {
-    Refused ↦ host_pure APartial Output Refused;
-    Gone ↦ host_pure APartial Output Gone;
+    Refused ↦ host_pure ReadOnly Output Refused;
+    Gone ↦ host_pure ReadOnly Output Gone;
     Open ↦ put (bytes_concat line b"\n")
   }
 
-proc put (text : Bytes) : HostIO APartial Output visits [Console] =
+proc put (text : Bytes) : HostIO ReadOnly Output visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     Output
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout text))
     (λwritten.
       host_pure
-        APartial
+        ReadOnly
         Output
         (match written {
           Ok _ ↦ Open;
@@ -1383,27 +1383,27 @@ fn is_broken_pipe (cause : IOError) : Bool =
     Some errno ↦ eq_int errno 32
   }
 
-proc finish_early (ending : Ending) : HostIO APartial ExitCode visits [Console] =
+proc finish_early (ending : Ending) : HostIO ReadOnly ExitCode visits [Console] =
   match ending {
     Refusal problem ↦ complain problem;
-    OwnText text ↦ host_bind APartial Output ExitCode (put text) (λoutput. finish True output)
+    OwnText text ↦ host_bind ReadOnly Output ExitCode (put text) (λoutput. finish True output)
   }
 
 -- Writes `wc: ` and the message to stderr.
-proc report (message : Bytes) : HostIO APartial (Result IOError Unit) visits [Console] =
+proc report (message : Bytes) : HostIO ReadOnly (Result IOError Unit) visits [Console] =
   host_console
-    APartial
+    ReadOnly
     (Result IOError Unit)
     (write ConsoleStream.Stderr (around b"wc: " message b"\n"))
 
 -- Reports the message and exits with 1, whether or not it could be written.
-proc complain (message : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc complain (message : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (report message)
-    (λ_. host_pure APartial ExitCode (ExitCode.Failure 1))
+    (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 1))
 
 fn about (name : Bytes) (why : Bytes) : Bytes = around (shell_escape_bytes name) b": " why
 

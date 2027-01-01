@@ -1,4 +1,4 @@
-program capabilities FS AFull, Process, RootExecution Allow
+program capabilities FS FullAccess, Process, RootExecution Allow
 
 import Capability.Process.Child
   (SignalTerminate, signal_child, spawn_plan, wait_child, withChild)
@@ -17,14 +17,14 @@ import Capability.System.Resource
 
 const Body : Type = ResourceBodyResult UInt8 Unit
 
-fn failed (code : UInt8) : HostIO AFull Body =
-  host_pure AFull Body (ResourceBodyErr UInt8 Unit code)
+fn failed (code : UInt8) : HostIO FullAccess Body =
+  host_pure FullAccess Body (ResourceBodyErr UInt8 Unit code)
 
-fn ended (answer : Result ResourceError ChildExit) : HostIO AFull Body =
+fn ended (answer : Result ResourceError ChildExit) : HostIO FullAccess Body =
   match answer {
     Ok (ChildExit.Signaled signal) ↦
       match eq_int (uint8_to_int signal) (15 : Int) {
-        True ↦ host_pure AFull Body (ResourceBodyOk UInt8 Unit MkUnit);
+        True ↦ host_pure FullAccess Body (ResourceBodyOk UInt8 Unit MkUnit);
         False ↦ failed (3 : UInt8)
       };
     Ok _ ↦ failed (2 : UInt8);
@@ -33,17 +33,17 @@ fn ended (answer : Result ResourceError ChildExit) : HostIO AFull Body =
 
 -- The child would sleep for longer than the test waits.
 proc main
-      (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Process] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError (ResourceBracketResult UInt8 Unit))
         ExitCode
         (withChild
-          AFull
+          FullAccess
           UInt8
           Unit
           cap
@@ -52,29 +52,29 @@ proc main
             (Cons Bytes (bytes_encode "sleep") (Cons Bytes (bytes_encode "600") (Nil Bytes))))
           (λchild.
             host_bind
-              AFull
+              FullAccess
               (Result ResourceError Unit)
               Body
-              (signal_child AFull child SignalTerminate)
+              (signal_child FullAccess child SignalTerminate)
               (λsent.
                 match sent {
                   Err _ ↦ failed (1 : UInt8);
                   Ok _ ↦
                     host_bind
-                      AFull
+                      FullAccess
                       (Result ResourceError ChildExit)
                       Body
-                      (wait_child AFull child)
+                      (wait_child FullAccess child)
                       (λwaited. ended waited)
                 })))
         (λoutcome.
           match outcome {
-            Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
+            Ok (ResourceBracketOk _) ↦ host_pure FullAccess ExitCode ExitCode.Success;
             Ok (ResourceBracketBodyError code) ↦
-              host_pure AFull ExitCode (ExitCode.Failure code);
-            Ok (ResourceBracketReleaseError _) ↦ host_pure AFull ExitCode (ExitCode.Failure 4);
+              host_pure FullAccess ExitCode (ExitCode.Failure code);
+            Ok (ResourceBracketReleaseError _) ↦ host_pure FullAccess ExitCode (ExitCode.Failure 4);
             Ok (ResourceBracketBodyAndReleaseError _ _) ↦
-              host_pure AFull ExitCode (ExitCode.Failure 4);
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 5)
+              host_pure FullAccess ExitCode (ExitCode.Failure 4);
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 5)
           })
   }

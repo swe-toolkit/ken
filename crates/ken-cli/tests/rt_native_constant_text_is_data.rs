@@ -128,7 +128,7 @@ fn characters(first: char, length: usize) -> String {
 /// second argument, `size`, and `definitions`.
 fn program(definitions: &str, answer: &str) -> String {
     format!(
-        r#"program capabilities FS AFull, RootExecution Allow
+        r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -141,12 +141,12 @@ fn second (input : ProcessInput) : Bytes =
 
 {definitions}
 
-proc say (size : Int) (argument : Bytes) : HostIO AFull (Result IOError Unit) visits [FS, Console] =
-  host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout ({answer}))
+proc say (size : Int) (argument : Bytes) : HostIO FullAccess (Result IOError Unit) visits [FS, Console] =
+  host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout ({answer}))
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull (Result IOError Unit) ExitCode (say (bytes_length (second input)) (second input))
-    (λ_. host_pure AFull ExitCode ExitCode.Success)
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result IOError Unit) ExitCode (say (bytes_length (second input)) (second input))
+    (λ_. host_pure FullAccess ExitCode ExitCode.Success)
 "#
     )
 }

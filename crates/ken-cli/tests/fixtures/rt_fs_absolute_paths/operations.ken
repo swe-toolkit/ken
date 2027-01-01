@@ -108,19 +108,19 @@ fn acquired_text (answer : Result ResourceError Bracket) : Bytes =
 
 fn shown (text : Bytes) : Body = ResourceBodyOk Unit Bytes text
 
-proc done_by (action : FS AFull (Result FileError Unit)) : HostIO AFull Bytes visits [FS] =
-  host_bind AFull (Result FileError Unit) Bytes (host_fs AFull (Result FileError Unit) action)
-    (\answer. host_pure AFull Bytes (done_text answer))
+proc done_by (action : FS FullAccess (Result FileError Unit)) : HostIO FullAccess Bytes visits [FS] =
+  host_bind FullAccess (Result FileError Unit) Bytes (host_fs FullAccess (Result FileError Unit) action)
+    (\answer. host_pure FullAccess Bytes (done_text answer))
 
-proc text_by (action : FS AFull (Result FileError Bytes)) : HostIO AFull Bytes visits [FS] =
-  host_bind AFull (Result FileError Bytes) Bytes (host_fs AFull (Result FileError Bytes) action)
-    (\answer. host_pure AFull Bytes (found_text answer))
+proc text_by (action : FS FullAccess (Result FileError Bytes)) : HostIO FullAccess Bytes visits [FS] =
+  host_bind FullAccess (Result FileError Bytes) Bytes (host_fs FullAccess (Result FileError Bytes) action)
+    (\answer. host_pure FullAccess Bytes (found_text answer))
 
-proc described (action : FS AFull (Result FileError FileMetadata))
-  : HostIO AFull Bytes visits [FS] =
-  host_bind AFull (Result FileError FileMetadata) Bytes
-    (host_fs AFull (Result FileError FileMetadata) action)
-    (\answer. host_pure AFull Bytes (described_text answer))
+proc described (action : FS FullAccess (Result FileError FileMetadata))
+  : HostIO FullAccess Bytes visits [FS] =
+  host_bind FullAccess (Result FileError FileMetadata) Bytes
+    (host_fs FullAccess (Result FileError FileMetadata) action)
+    (\answer. host_pure FullAccess Bytes (described_text answer))
 
 -- What one batch says of a directory with one entry.
 fn batch_text (answer : Result ResourceError DirectoryProgress) : Bytes =
@@ -137,25 +137,25 @@ fn batch_text (answer : Result ResourceError DirectoryProgress) : Bytes =
       }
   }
 
-proc batch (directory : DirectoryHandle) : HostIO AFull Body visits [FS] =
-  host_bind AFull (Result ResourceError DirectoryProgress) Body
-    (readDirectoryBatch AFull directory)
-    (\answer. host_pure AFull Body (shown (batch_text answer)))
+proc batch (directory : DirectoryHandle) : HostIO FullAccess Body visits [FS] =
+  host_bind FullAccess (Result ResourceError DirectoryProgress) Body
+    (readDirectoryBatch FullAccess directory)
+    (\answer. host_pure FullAccess Body (shown (batch_text answer)))
 
-proc listed (cap : Cap AFull) (path : Bytes) : HostIO AFull Bytes visits [FS] =
-  host_bind AFull (Result FileError Bracket) Bytes
-    (withDirectory AFull Unit Bytes cap path batch)
-    (\answer. host_pure AFull Bytes (opened_text answer))
+proc listed (cap : Cap FullAccess) (path : Bytes) : HostIO FullAccess Bytes visits [FS] =
+  host_bind FullAccess (Result FileError Bracket) Bytes
+    (withDirectory FullAccess Unit Bytes cap path batch)
+    (\answer. host_pure FullAccess Bytes (opened_text answer))
 
 -- What the capability at `folder` reads by `name`. The answer of the read is marked, so
 -- that it is no refusal of the bracket.
-proc within (cap : Cap AFull) (folder : Bytes) (name : Bytes) : HostIO AFull Bytes visits [FS] =
-  host_bind AFull (Result FileError Bracket) Bytes
-    (withCapabilityAt AFull Unit Bytes cap folder
-      (\inner. host_bind AFull Bytes Body
-        (text_by (read_bytes AFull inner name))
-        (\text. host_pure AFull Body (shown (bytes_concat (t "in it: ") text)))))
-    (\answer. host_pure AFull Bytes (opened_text answer))
+proc within (cap : Cap FullAccess) (folder : Bytes) (name : Bytes) : HostIO FullAccess Bytes visits [FS] =
+  host_bind FullAccess (Result FileError Bracket) Bytes
+    (withCapabilityAt FullAccess Unit Bytes cap folder
+      (\inner. host_bind FullAccess Bytes Body
+        (text_by (read_bytes FullAccess inner name))
+        (\text. host_pure FullAccess Body (shown (bytes_concat (t "in it: ") text)))))
+    (\answer. host_pure FullAccess Bytes (opened_text answer))
 
 fn chunk_text (chunk : InputChunk) : Bytes =
   match chunk {
@@ -167,34 +167,34 @@ fn chunk_text (chunk : InputChunk) : Bytes =
 fn written_text (answer : Result ResourceError Unit) : Bytes =
   match answer { Err error |-> resource_text error; Ok _ |-> t "done" }
 
-proc read_part (file : File) (buffer : BufferHandle) : HostIO AFull Body visits [FS] =
-  host_bind AFull InputChunk Body
-    (readFileChunk AFull file buffer (0 : Int))
-    (\chunk. host_pure AFull Body (shown (chunk_text chunk)))
+proc read_part (file : File) (buffer : BufferHandle) : HostIO FullAccess Body visits [FS] =
+  host_bind FullAccess InputChunk Body
+    (readFileChunk FullAccess file buffer (0 : Int))
+    (\chunk. host_pure FullAccess Body (shown (chunk_text chunk)))
 
 proc write_part (text : Bytes) (file : File) (buffer : BufferHandle)
-  : HostIO AFull Body visits [FS] =
-  host_bind AFull (Result ResourceError Unit) Body
-    (writeBytesAt AFull file (0 : Int) buffer text)
-    (\answer. host_pure AFull Body (shown (written_text answer)))
+  : HostIO FullAccess Body visits [FS] =
+  host_bind FullAccess (Result ResourceError Unit) Body
+    (writeBytesAt FullAccess file (0 : Int) buffer text)
+    (\answer. host_pure FullAccess Body (shown (written_text answer)))
 
-proc held_kind (file : File) (_buffer : BufferHandle) : HostIO AFull Body visits [FS] =
-  host_bind AFull (Result ResourceError FileMetadata) Body
-    (resourceMetadata AFull file)
-    (\answer. host_pure AFull Body (shown (match answer {
+proc held_kind (file : File) (_buffer : BufferHandle) : HostIO FullAccess Body visits [FS] =
+  host_bind FullAccess (Result ResourceError FileMetadata) Body
+    (resourceMetadata FullAccess file)
+    (\answer. host_pure FullAccess Body (shown (match answer {
       Err error |-> resource_text error;
       Ok found |-> metadata_text found
     })))
 
-proc opened (cap : Cap AFull) (path : Bytes) (mode : ResourceOpenMode)
-    (step : File -> BufferHandle -> HostIO AFull Body)
-  : HostIO AFull Bytes visits [FS] =
-  host_bind AFull (Result FileError Bracket) Bytes
-    (withResource AFull Unit Bytes cap path mode
-      (\file. host_bind AFull (Result ResourceError Bracket) Body
-        (withBuffer AFull Unit Bytes (512 : Int) (\buffer. step file buffer))
-        (\ended. host_pure AFull Body (shown (acquired_text ended)))))
-    (\answer. host_pure AFull Bytes (opened_text answer))
+proc opened (cap : Cap FullAccess) (path : Bytes) (mode : ResourceOpenMode)
+    (step : File -> BufferHandle -> HostIO FullAccess Body)
+  : HostIO FullAccess Bytes visits [FS] =
+  host_bind FullAccess (Result FileError Bracket) Bytes
+    (withResource FullAccess Unit Bytes cap path mode
+      (\file. host_bind FullAccess (Result ResourceError Bracket) Body
+        (withBuffer FullAccess Unit Bytes (512 : Int) (\buffer. step file buffer))
+        (\ended. host_pure FullAccess Body (shown (acquired_text ended)))))
+    (\answer. host_pure FullAccess Bytes (opened_text answer))
 
 fn exit_text (answer : Result ResourceError ChildExit) : Bytes =
   match answer {
@@ -202,43 +202,43 @@ fn exit_text (answer : Result ResourceError ChildExit) : Bytes =
     Ok ended |-> match ended { ChildExit.Exited _ |-> t "ended"; ChildExit.Signaled _ |-> t "killed" }
   }
 
-proc started (cap : Cap AFull) (path : Bytes) : HostIO AFull Bytes visits [Process] =
-  host_bind AFull (Result ResourceError Bracket) Bytes
-    (withChild AFull Unit Bytes cap
+proc started (cap : Cap FullAccess) (path : Bytes) : HostIO FullAccess Bytes visits [Process] =
+  host_bind FullAccess (Result ResourceError Bracket) Bytes
+    (withChild FullAccess Unit Bytes cap
       (with_stdout (spawn_plan path (Cons Bytes path (Nil Bytes))) (ChildInherit ConsoleStream.Stdout))
-      (\child. host_bind AFull (Result ResourceError ChildExit) Body
-        (wait_child AFull child)
-        (\answer. host_pure AFull Body (shown (exit_text answer)))))
-    (\answer. host_pure AFull Bytes (acquired_text answer))
+      (\child. host_bind FullAccess (Result ResourceError ChildExit) Body
+        (wait_child FullAccess child)
+        (\answer. host_pure FullAccess Body (shown (exit_text answer)))))
+    (\answer. host_pure FullAccess Bytes (acquired_text answer))
 
-proc act (cap : Cap AFull) (verb : Bytes) (first : Bytes) (second : Bytes)
-  : HostIO AFull Bytes visits [FS, Process] =
+proc act (cap : Cap FullAccess) (verb : Bytes) (first : Bytes) (second : Bytes)
+  : HostIO FullAccess Bytes visits [FS, Process] =
 VERBS
 
-proc say (line : Bytes) : HostIO AFull (Result IOError Unit) visits [Console] =
-  host_console AFull (Result IOError Unit)
+proc say (line : Bytes) : HostIO FullAccess (Result IOError Unit) visits [Console] =
+  host_console FullAccess (Result IOError Unit)
     (write ConsoleStream.Stdout (bytes_concat line (t "\n")))
 
-proc perform (cap : Cap AFull) (words : List Bytes)
-  : HostIO AFull ExitCode visits [FS, Process, Console] =
+proc perform (cap : Cap FullAccess) (words : List Bytes)
+  : HostIO FullAccess ExitCode visits [FS, Process, Console] =
   match words {
-    Nil |-> host_pure AFull ExitCode ExitCode.Success;
+    Nil |-> host_pure FullAccess ExitCode ExitCode.Success;
     Cons verb after_verb |->
       match after_verb {
-        Nil |-> host_pure AFull ExitCode ExitCode.Success;
+        Nil |-> host_pure FullAccess ExitCode ExitCode.Success;
         Cons first after_first |->
           match after_first {
-            Nil |-> host_pure AFull ExitCode ExitCode.Success;
+            Nil |-> host_pure FullAccess ExitCode ExitCode.Success;
             Cons second rest |->
-              host_bind AFull Bytes ExitCode (act cap verb first second)
-                (\line. host_bind AFull (Result IOError Unit) ExitCode (say line)
+              host_bind FullAccess Bytes ExitCode (act cap verb first second)
+                (\line. host_bind FullAccess (Result IOError Unit) ExitCode (say line)
                   (\_. perform cap rest))
           }
       }
   }
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Process, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Process, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
       match input { MkProcessInput arguments _ _ |-> perform cap arguments }

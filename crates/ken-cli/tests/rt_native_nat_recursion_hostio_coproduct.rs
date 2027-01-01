@@ -22,24 +22,24 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-const HEADER: &str = r#"program capabilities FS APartial
+const HEADER: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line, write)
 import Capability.Process.Exit (host_bind, host_console, host_program, host_pure)
-proc action (x : Unit) : HostIO APartial Unit visits [Console] =
-  host_bind APartial (Result IOError Unit) Unit
-    (host_console APartial (Result IOError Unit)
+proc action (x : Unit) : HostIO ReadOnly Unit visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) Unit
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "a")))
-    (\_. host_pure APartial Unit MkUnit)
-fn quiet (x : Unit) : HostIO APartial Unit = host_pure APartial Unit MkUnit
-data Box = MkBox (Unit ->[Console] HostIO APartial Unit)
-data PBox = MkPBox (Unit -> HostIO APartial Unit)
+    (\_. host_pure ReadOnly Unit MkUnit)
+fn quiet (x : Unit) : HostIO ReadOnly Unit = host_pure ReadOnly Unit MkUnit
+data Box = MkBox (Unit ->[Console] HostIO ReadOnly Unit)
+data PBox = MkPBox (Unit -> HostIO ReadOnly Unit)
 data Flag = On | Off
 record Slot { bx : Box }
-def Callback = Unit ->[Console] HostIO APartial Unit
+def Callback = Unit ->[Console] HostIO ReadOnly Unit
 data Bag (a : Type) : Type where { Empty : Bag a ; One : a -> Bag a ; Join : Bag a -> Bag a -> Bag a }
 data Rose = Leaf | Node (Bag Rose)
 "#;
-const MAIN: &str = "proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)\n  : HostIO APartial ExitCode visits [Console] =\n";
+const MAIN: &str = "proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)\n  : HostIO ReadOnly ExitCode visits [Console] =\n";
 const RESOURCE_PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":64},"invocation":{"nodes":64,"words":256,"data_bytes":512,"native_int_limbs":64},"persistent":{"nodes":64,"words":256,"data_bytes":512,"native_int_limbs":64}}"#;
 
 fn invoke(command: &str, input: &Path, extra: &[&Path]) -> Output {
@@ -102,7 +102,7 @@ fn nat_recursive_io_call_injected_into_main_matches_interpreter() {
         "{HEADER}proc cntn (n : Nat) : Unit visits [Console] = match n {{\n\
          Zero ↦ let p = print_line \"p\" in MkUnit ;\n\
          Suc m ↦ cntn m }}\n{MAIN}\
-         let u = cntn (Suc Zero) in host_program APartial (print_line \"b\")\n"
+         let u = cntn (Suc Zero) in host_program ReadOnly (print_line \"b\")\n"
     );
     assert_native_matches_run("s23 Nat IO", &source);
 }
@@ -110,11 +110,11 @@ fn nat_recursive_io_call_injected_into_main_matches_interpreter() {
 #[test]
 fn nat_recursive_hostio_call_matches_interpreter() {
     let source = format!(
-        "{HEADER}proc cnth (n : Nat) : HostIO APartial Unit visits [Console] = match n {{\n\
-         Zero ↦ let p = host_console APartial Unit (print_line \"p\") in \
-         host_pure APartial Unit MkUnit ;\n\
+        "{HEADER}proc cnth (n : Nat) : HostIO ReadOnly Unit visits [Console] = match n {{\n\
+         Zero ↦ let p = host_console ReadOnly Unit (print_line \"p\") in \
+         host_pure ReadOnly Unit MkUnit ;\n\
          Suc m ↦ cnth m }}\n{MAIN}\
-         let u = cnth (Suc Zero) in host_program APartial (print_line \"b\")\n"
+         let u = cnth (Suc Zero) in host_program ReadOnly (print_line \"b\")\n"
     );
     assert_native_matches_run("cnth Nat HostIO", &source);
 }
@@ -126,7 +126,7 @@ fn rose_recursive_control_matches_interpreter() {
          Leaf ↦ let p = print_line \"p\" in MkUnit ;\n\
          Node b ↦ match b {{ Empty ↦ MkUnit ; One x ↦ cnt x ; Join xs ys ↦ MkUnit }} }}\n\
          {MAIN}let u = cnt (Node (One Rose Leaf)) in \
-         host_program APartial (print_line \"b\")\n"
+         host_program ReadOnly (print_line \"b\")\n"
     );
     assert_native_matches_run("s21 Rose", &source);
 }
@@ -134,16 +134,16 @@ fn rose_recursive_control_matches_interpreter() {
 /// The s23 shape with a non-Console leaf perform in place of `print_line`.
 fn leaf_family_source(import: &str, family: &str, perform: &str, argument: &str) -> String {
     format!(
-        "program capabilities FS APartial\n\
+        "program capabilities FS ReadOnly\n\
          import Capability.Console.Text (print_line)\n\
          import Capability.Process.Exit (host_program)\n\
          import {import}\n\
          proc cntn (n : Nat) : Unit visits [{family}] = match n {{\n\
          Zero ↦ let p = {perform} in MkUnit ;\n\
          Suc m ↦ cntn m }}\n\
-         proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)\n\
-         \x20 : HostIO APartial ExitCode visits [Console, Clock, Entropy] =\n\
-         \x20 let u = cntn {argument} in host_program APartial (print_line \"b\")\n"
+         proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)\n\
+         \x20 : HostIO ReadOnly ExitCode visits [Console, Clock, Entropy] =\n\
+         \x20 let u = cntn {argument} in host_program ReadOnly (print_line \"b\")\n"
     )
 }
 

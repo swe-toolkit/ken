@@ -16,7 +16,7 @@ modes both with `file_metadata` and an independent host `stat` observation.
 - given: Import `writeFile`, `readFile`, `file_metadata`,
   `create_directory` and `create_private_directory` from
   `Capability.Filesystem.Authority`; import `resourceMetadata` from
-  `Capability.System.Resource`. Under `Cap AFull` and `[FS]`, use a Linux
+  `Capability.System.Resource`. Under `Cap FullAccess` and `[FS]`, use a Linux
   filesystem that reports `STATX_MODE` and an ordinary parent with no default
   ACL or set-group-ID bit. Run separate fresh programs with process
   masks `0000`, `0022` and `0277`. Use `writeFile` with
@@ -60,7 +60,7 @@ modes both with `file_metadata` and an independent host `stat` observation.
 - spec: `38 §1.3.1`, `38 §1.12`, and `33 §3.2.1`.
 - given: Import `writeFile`, `readFile`, `file_metadata`, `create_directory`,
   `create_private_directory` and `create_symbolic_link` from
-  `Capability.Filesystem.Authority`. Under `Cap AFull` and `[FS]`, in fresh
+  `Capability.Filesystem.Authority`. Under `Cap FullAccess` and `[FS]`, in fresh
   roots, prepare a regular file with distinct bytes and mode, a directory,
   and a dangling link `dangling -> b"missing"` with `missing` absent. Create
   the link with `create_symbolic_link`. With valid parents and no path
@@ -100,7 +100,7 @@ modes both with `file_metadata` and an independent host `stat` observation.
   creation right removed. Compare `create_private_directory` with
   `create_directory` under the same accepted and refused rights sets. At
   source type-checking, attempt `writeFile` with each policy under
-  `Cap APartial`, alongside the `Cap AFull` positives. Also compare a
+  `Cap ReadOnly`, alongside the `Cap FullAccess` positives. Also compare a
   private-directory call with `[FS]` in its row to an otherwise identical
   empty-row call.
 - expect: Each private form has the same authority and rights acceptance

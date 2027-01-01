@@ -27,10 +27,10 @@ fn cli(name: &str, verb: &str, source: &str) -> Output {
     let path = root.join(format!("{name}.ken"));
     let selected =
         if source.contains("host_pure") && !source.contains("import Capability.Process.Exit") {
-            if source.starts_with("program capabilities FS APartial\n") {
+            if source.starts_with("program capabilities FS ReadOnly\n") {
                 source.replacen(
-                "program capabilities FS APartial\n",
-                "program capabilities FS APartial\nimport Capability.Process.Exit (host_pure)\n",
+                "program capabilities FS ReadOnly\n",
+                "program capabilities FS ReadOnly\nimport Capability.Process.Exit (host_pure)\n",
                 1,
             )
             } else {
@@ -103,19 +103,19 @@ fn pure_callback_and_shadowed_pure_let_remain_accepted() {
     // A pure arrow never releases Console just because it returns HostIO.
     assert_accept(
         "pure-forward",
-        r#"fn run_pure (f : Unit -> HostIO APartial Unit)
-  : HostIO APartial Unit = f MkUnit
-fn go4 (g : Unit -> HostIO APartial Unit)
-  : HostIO APartial Unit = run_pure g
+        r#"fn run_pure (f : Unit -> HostIO ReadOnly Unit)
+  : HostIO ReadOnly Unit = f MkUnit
+fn go4 (g : Unit -> HostIO ReadOnly Unit)
+  : HostIO ReadOnly Unit = run_pure g
 "#,
     );
     // The inner f has a written pure arrow and shadows the Console parameter.
     assert_accept(
         "shadowed-let",
         r#"fn shadow
-  (f : Unit ->[Console] HostIO APartial Unit) : HostIO APartial Unit =
-  let f : Unit -> HostIO APartial Unit =
-    \x. host_pure APartial Unit MkUnit in f MkUnit
+  (f : Unit ->[Console] HostIO ReadOnly Unit) : HostIO ReadOnly Unit =
+  let f : Unit -> HostIO ReadOnly Unit =
+    \x. host_pure ReadOnly Unit MkUnit in f MkUnit
 "#,
     );
 }
@@ -126,7 +126,7 @@ fn as_pattern_alias_does_not_shift_a_pure_outer_callback() {
     // The same outer f must resolve as on the no-alias arm.
     assert_accept(
         "as-pattern-pure",
-        r#"program capabilities FS APartial
+        r#"program capabilities FS ReadOnly
 data Box = MkBox Unit
 fn good (f : Unit -> Bool) (b : Box) : Bool =
   match b { MkBox x as whole ↦ f MkUnit }
@@ -134,7 +134,7 @@ fn good (f : Unit -> Bool) (b : Box) : Bool =
     );
     assert_accept(
         "no-alias-pure",
-        r#"program capabilities FS APartial
+        r#"program capabilities FS ReadOnly
 data Box = MkBox Unit
 fn good (f : Unit -> Bool) (b : Box) : Bool =
   match b { MkBox x ↦ f MkUnit }
@@ -146,7 +146,7 @@ fn good (f : Unit -> Bool) (b : Box) : Bool =
 fn as_pattern_alias_still_releases_an_outer_console_callback() {
     assert_escape(
         "as-pattern-console",
-        r#"program capabilities FS APartial
+        r#"program capabilities FS ReadOnly
 data Box = MkBox Unit
 fn bad (f : Unit ->[Console] Bool) (b : Box) : Bool =
   match b { MkBox x as whole ↦ f MkUnit }
@@ -160,8 +160,8 @@ fn bad (f : Unit ->[Console] Bool) (b : Box) : Bool =
 fn an_unbound_written_row_variable_is_not_the_empty_row() {
     assert_escape(
         "row-tail",
-        r#"fn run_poly (f : Unit ->[e] HostIO APartial Unit)
-  : HostIO APartial Unit = f MkUnit
+        r#"fn run_poly (f : Unit ->[e] HostIO ReadOnly Unit)
+  : HostIO ReadOnly Unit = f MkUnit
 "#,
         "run_poly",
         "unknown latent row variable",
@@ -172,8 +172,8 @@ fn an_unbound_written_row_variable_is_not_the_empty_row() {
 fn a_constructor_field_carries_its_callback_row_to_the_match() {
     assert_escape(
         "box-field",
-        r#"data Box = MkBox (Unit ->[Console] HostIO APartial Unit)
-fn open (b : Box) : HostIO APartial Unit =
+        r#"data Box = MkBox (Unit ->[Console] HostIO ReadOnly Unit)
+fn open (b : Box) : HostIO ReadOnly Unit =
   match b { MkBox g ↦ g MkUnit }
 "#,
         "open",
@@ -185,11 +185,11 @@ fn open (b : Box) : HostIO APartial Unit =
 fn a_type_argument_carries_its_callback_row_to_the_match() {
     assert_escape(
         "option-argument",
-        r#"fn open_opt (o : Option (Unit ->[Console] HostIO APartial Unit))
-  : HostIO APartial Unit =
+        r#"fn open_opt (o : Option (Unit ->[Console] HostIO ReadOnly Unit))
+  : HostIO ReadOnly Unit =
   match o {
     Some g ↦ g MkUnit;
-    None ↦ host_pure APartial Unit MkUnit
+    None ↦ host_pure ReadOnly Unit MkUnit
   }
 "#,
         "open_opt",
@@ -201,16 +201,16 @@ fn a_type_argument_carries_its_callback_row_to_the_match() {
 fn record_and_alias_admission_carry_written_field_rows() {
     assert_escape(
         "record-field",
-        r#"record Carrier { cb : Unit ->[Console] HostIO APartial Unit }
-fn open_record (r : Carrier) : HostIO APartial Unit = r.cb MkUnit
+        r#"record Carrier { cb : Unit ->[Console] HostIO ReadOnly Unit }
+fn open_record (r : Carrier) : HostIO ReadOnly Unit = r.cb MkUnit
 "#,
         "open_record",
         "Console",
     );
     assert_escape(
         "alias-body",
-        r#"def Callback = Unit ->[Console] HostIO APartial Unit
-fn open_alias (f : Callback) : HostIO APartial Unit = f MkUnit
+        r#"def Callback = Unit ->[Console] HostIO ReadOnly Unit
+fn open_alias (f : Callback) : HostIO ReadOnly Unit = f MkUnit
 "#,
         "open_alias",
         "Console",
@@ -234,10 +234,10 @@ fn imported_checked_carrier_releases_its_field_row_by_identity() {
         std::fs::create_dir_all(&catalog).expect("isolated catalog root");
         std::fs::write(
             catalog.join("Carrier.ken.md"),
-            format!("# Carrier\n\n```ken\ndata Box = MkBox (Unit {arrow} HostIO APartial Unit)\nexport Box, MkBox\n```\n"),
+            format!("# Carrier\n\n```ken\ndata Box = MkBox (Unit {arrow} HostIO ReadOnly Unit)\nexport Box, MkBox\n```\n"),
         ).expect("write exported carrier");
         let user = catalog.join("User.ken.md");
-        std::fs::write(&user, "# User\n\n```ken\nimport Carrier (Box, MkBox)\nfn open (b : Box) : HostIO APartial Unit =\n  match b { MkBox g ↦ g MkUnit }\n```\n")
+        std::fs::write(&user, "# User\n\n```ken\nimport Carrier (Box, MkBox)\nfn open (b : Box) : HostIO ReadOnly Unit =\n  match b { MkBox g ↦ g MkUnit }\n```\n")
             .expect("write importing consumer");
         Command::new(env!("CARGO_BIN_EXE_ken"))
             .arg("check")

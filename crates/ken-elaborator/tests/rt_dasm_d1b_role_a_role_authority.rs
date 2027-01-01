@@ -111,7 +111,6 @@ data ShadowReadResult = Chunk | Eof
 data ShadowIoErrors = NotFound | PermissionDenied | CapabilityDenied | BrokenPipe | Interrupted | AlreadyExists | InvalidInput | IsDirectory | NotDirectory | NotEmpty | Unsupported | Revoked | Other
 data ShadowResource = ResourceKindMismatch | BufferLimit | AllocationFailed | InvalidOffset | InvalidBounds | NoProgress | MappingLimit
 data ShadowResourceOpen = ResourceRead | ResourceMetadata | ResourceWriteCreate | ResourceWriteExisting
-data ShadowMappingProtection = ReadOnly | ReadWrite
 data ShadowCreatePolicy = CreateNew | CreateOrTruncate | CreateOrKeep | CreateNewPrivate
 data ShadowFileTime = Unchanged | Now | At
 data ShadowProgress = ReadSome | ReadEof | Wrote
@@ -178,8 +177,6 @@ const SHADOWED_ROLES: &[(&str, &str)] = &[
     ("ShadowResourceOpen", "ResourceMetadata"),
     ("ShadowResourceOpen", "ResourceWriteCreate"),
     ("ShadowResourceOpen", "ResourceWriteExisting"),
-    ("ShadowMappingProtection", "ReadOnly"),
-    ("ShadowMappingProtection", "ReadWrite"),
     ("ShadowCreatePolicy", "CreateNew"),
     ("ShadowCreatePolicy", "CreateOrTruncate"),
     ("ShadowCreatePolicy", "CreateOrKeep"),
@@ -489,14 +486,19 @@ fn d1b_role_a_every_canonical_role_is_covered_by_shadowing_or_floor_immutability
                                 .constructor(*ctor_id)
                                 .is_some_and(|(parent, _)| parent.id == *parent_id)
                         })
-                        && !env.globals.contains_key(leaf)
+                        && env.globals.get(leaf) != env.globals.get(*spelling)
                 })
             })
         })
         .collect::<Vec<_>>();
     assert_eq!(
         scoped_selected,
-        ["ResourceKind.Buffer", "ResourceKind.Mapping"]
+        [
+            "ResourceKind.Buffer",
+            "ResourceKind.Mapping",
+            "MappingProt.ReadOnly",
+            "MappingProt.ReadWrite",
+        ]
     );
 
     let uncovered: Vec<&(&str, &str)> = CanonicalRuntimeRoles::spellings()

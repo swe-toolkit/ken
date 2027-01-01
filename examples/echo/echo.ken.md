@@ -24,13 +24,13 @@ looks like, so `echo -nx a` writes `-nx a`.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial`, as the other
+The program declares `program capabilities FS ReadOnly`, as the other
 coreutils examples do, and never uses the filesystem. `RootExecution
 Allow` lets root run it. It runs in the interpreter and as a native
 program.
 
 ```ken
-program capabilities FS APartial, RootExecution Allow
+program capabilities FS ReadOnly, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -50,8 +50,8 @@ import Data.Text.BackslashEscape
     decode_backslash_escapes)
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   match input {
     MkProcessInput argv _ _ ↦ emit (output (MkSettings True False) argv)
@@ -181,30 +181,30 @@ The whole output goes to one write. The reason in the message is
 written is dropped.
 
 ```ken
-proc emit (text : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc emit (text : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
-    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout text))
     (λwritten.
       match written {
         Err cause ↦ write_failed cause;
-        Ok _ ↦ host_pure APartial ExitCode ExitCode.Success
+        Ok _ ↦ host_pure ReadOnly ExitCode ExitCode.Success
       })
 
-proc write_failed (cause : IOError) : HostIO APartial ExitCode visits [Console] =
+proc write_failed (cause : IOError) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write
         ConsoleStream.Stderr
         (bytes_concat (t "echo: write error: ") (bytes_concat (io_error_text cause) (t "\n")))))
-    (λ_. host_pure APartial ExitCode (ExitCode.Failure 1))
+    (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 1))
 ```
 
 ## Exit codes

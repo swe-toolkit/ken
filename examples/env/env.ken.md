@@ -41,7 +41,7 @@ the environment from the operands that follow them, and then prints or
 runs.
 
 ```ken
-program capabilities FS AFull, Process, RootExecution Allow
+program capabilities FS FullAccess, Process, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -69,8 +69,8 @@ import Data.Collections.Derived (list_append, reverse)
 const Env : Type = List (Prod Bytes Bytes)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Process, Clock, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -93,7 +93,7 @@ proc main
       }
   }
 
-proc usage : HostIO AFull ExitCode visits [Console] =
+proc usage : HostIO FullAccess ExitCode visits [Console] =
   complain (t "usage: env [-i] [-u NAME]... [NAME=VALUE]... [COMMAND [ARG]...]") (125 : UInt8)
 ```
 
@@ -326,23 +326,23 @@ entry, in one console write.
 
 ```ken
 proc env_run
-      (cap : Cap AFull) (env : Env) (command : List Bytes)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (env : Env) (command : List Bytes)
+    : HostIO FullAccess ExitCode
     visits [FS, Process, Clock, Console] =
   match command {
     Nil ↦ print_env env;
     Cons name arguments ↦ run cap env name arguments
   }
 
-proc print_env (env : Env) : HostIO AFull ExitCode visits [Console] =
+proc print_env (env : Env) : HostIO FullAccess ExitCode visits [Console] =
   host_bind
-    AFull
+    FullAccess
     Bool
     ExitCode
     (put (list_to_bytes (env_lines env)))
     (λwritten.
       match written {
-        True ↦ host_pure AFull ExitCode ExitCode.Success;
+        True ↦ host_pure FullAccess ExitCode ExitCode.Success;
         False ↦ complain (t "env: write error") (125 : UInt8)
       })
 
@@ -378,17 +378,17 @@ COMMAND, so `env job & kill $!` ends the job.
 
 ```ken
 proc run
-      (cap : Cap AFull) (env : Env) (name : Bytes) (arguments : List Bytes)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (env : Env) (name : Bytes) (arguments : List Bytes)
+    : HostIO FullAccess ExitCode
     visits [FS, Process, Clock, Console] =
   host_bind
-    AFull
+    FullAccess
     (CommandEnd ChildExit)
     ExitCode
     (run_command cap env name arguments)
     (λend.
       match end {
-        CommandEnded status ↦ host_pure AFull ExitCode (command_exit_code status);
+        CommandEnded status ↦ host_pure FullAccess ExitCode (command_exit_code status);
         CommandNotStarted reason ↦
           complain
             (bytes_concat (t "env: ") (not_started_text (quoted name) reason))
@@ -528,18 +528,18 @@ The codes are GNU's:
 ```ken
 -- Writes to stdout and says whether the write succeeded. Empty output is
 -- not written.
-proc put (output : Bytes) : HostIO AFull Bool visits [Console] =
+proc put (output : Bytes) : HostIO FullAccess Bool visits [Console] =
   match eq_int (bytes_length output) (0 : Int) {
-    True ↦ host_pure AFull Bool True;
+    True ↦ host_pure FullAccess Bool True;
     False ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError Unit)
         Bool
-        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout output))
+        (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout output))
         (λwritten.
           host_pure
-            AFull
+            FullAccess
             Bool
             (match written {
               Err _ ↦ False;
@@ -549,16 +549,16 @@ proc put (output : Bytes) : HostIO AFull Bool visits [Console] =
 
 -- Writes one line to stderr and exits with `code`. A failure to write the
 -- line does not change the code.
-proc complain (message : Bytes) (code : UInt8) : HostIO AFull ExitCode visits [Console] =
+proc complain (message : Bytes) (code : UInt8) : HostIO FullAccess ExitCode visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
     (host_console
-      AFull
+      FullAccess
       (Result IOError Unit)
       (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
-    (λ_. host_pure AFull ExitCode (ExitCode.Failure code))
+    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure code))
 ```
 
 ## Divergences from GNU env

@@ -31,7 +31,7 @@ Shared definitions for this strand's examples. `cong`, `sym`, and `trans` are
 strand's examples are self-contained:
 
 ```ken
-program capabilities FS APartial
+program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_program)
 import Core.Classes.LawfulClasses (IsTrue)
@@ -487,8 +487,8 @@ declaration accepts the fixed process-input and capability ABI:
 
 ```ken
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
-  host_program APartial (print_line "proof techniques ok")
+  host_program ReadOnly (print_line "proof techniques ok")
 ```

@@ -47,7 +47,7 @@ const BUFFER_IN_FILE: &str =
 const PASSED: i32 = 7;
 const FAILED: i32 = 8;
 
-const PRELUDE: &str = r#"program capabilities FS AFull
+const PRELUDE: &str = r#"program capabilities FS FullAccess
 
 import Capability.Console.Text (flush, write)
 
@@ -65,9 +65,9 @@ const Bracket : Type = Result ResourceError (ResourceBracketResult Unit Unit)
 
 const Texts : Type = ResourceBodyResult Unit Bytes
 
-const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+const passed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk Unit Unit MkUnit)
 
-const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+const failed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyErr Unit Unit MkUnit)
 
 fn t (text : String) : Bytes = bytes_encode text
 
@@ -76,37 +76,37 @@ fn arguments (input : ProcessInput) : List Bytes =
 
 fn count (list : List Bytes) : Nat = match list { Nil ↦ Zero; Cons _ rest ↦ Suc (count rest) }
 
-proc say (text : Bytes) (next : HostIO AFull Body) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Said Body (host_console AFull Said (write ConsoleStream.Stdout text)) (λ_. next)
+proc say (text : Bytes) (next : HostIO FullAccess Body) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Said Body (host_console FullAccess Said (write ConsoleStream.Stdout text)) (λ_. next)
 
-proc checked (text : Bytes) (next : HostIO AFull Body) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Said Body (host_console AFull Said (write ConsoleStream.Stdout text))
+proc checked (text : Bytes) (next : HostIO FullAccess Body) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Said Body (host_console FullAccess Said (write ConsoleStream.Stdout text))
     (λdone. match done { Err _ ↦ failed; Ok _ ↦ next })
 
-proc sync (next : HostIO AFull Body) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Said Body (host_console AFull Said (flush ConsoleStream.Stdout)) (λ_. next)
+proc sync (next : HostIO FullAccess Body) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Said Body (host_console FullAccess Said (flush ConsoleStream.Stdout)) (λ_. next)
 
-proc checked_sync (next : HostIO AFull Body) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Said Body (host_console AFull Said (flush ConsoleStream.Stdout))
+proc checked_sync (next : HostIO FullAccess Body) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Said Body (host_console FullAccess Said (flush ConsoleStream.Stdout))
     (λdone. match done { Err _ ↦ failed; Ok _ ↦ next })
 
-proc then_z (action : HostIO AFull Bracket) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Bracket Body action
+proc then_z (action : HostIO FullAccess Bracket) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Bracket Body action
     (λseen. match seen { Ok (ResourceBracketOk _) ↦ say (t "z") passed; Ok _ ↦ failed; Err _ ↦ failed })
 
-proc then_nothing (action : HostIO AFull Bracket) : HostIO AFull Body visits [FS, Console] =
-  host_bind AFull Bracket Body action
+proc then_nothing (action : HostIO FullAccess Bracket) : HostIO FullAccess Body visits [FS, Console] =
+  host_bind FullAccess Bracket Body action
     (λseen. match seen { Ok (ResourceBracketOk _) ↦ passed; Ok _ ↦ failed; Err _ ↦ failed })
 
-proc steps (left : Nat) : HostIO AFull Body visits [FS, Console] =
+proc steps (left : Nat) : HostIO FullAccess Body visits [FS, Console] =
   match left { Zero ↦ passed; Suc rest ↦ say (t "s") (steps rest) }
 
-proc checked_walk (list : List Bytes) (last : Bytes) : HostIO AFull Body visits [FS, Console] =
+proc checked_walk (list : List Bytes) (last : Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match list { Nil ↦ checked last passed; Cons text rest ↦ checked text (checked_walk rest last) }
 
-proc finish (text : Bytes) (code : ExitCode) : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull Said ExitCode (host_console AFull Said (write ConsoleStream.Stdout text))
-    (λ_. host_pure AFull ExitCode code)
+proc finish (text : Bytes) (code : ExitCode) : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess Said ExitCode (host_console FullAccess Said (write ConsoleStream.Stdout text))
+    (λ_. host_pure FullAccess ExitCode code)
 "#;
 
 /// A program that runs `body` and then writes `k` if it passed, `x` if not.
@@ -114,9 +114,9 @@ proc finish (text : Bytes) (code : ExitCode) : HostIO AFull ExitCode visits [FS,
 fn program(more: &str, body: &str) -> String {
     format!(
         r#"{PRELUDE}{more}
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull Body ExitCode ({body})
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess Body ExitCode ({body})
     (λseen. match seen {{
       ResourceBodyOk _ ↦ finish (t "k") (ExitCode.Failure ({PASSED} : UInt8));
       ResourceBodyErr _ ↦ finish (t "x") (ExitCode.Failure ({FAILED} : UInt8))
@@ -135,13 +135,13 @@ fn arms(none: &str, some: &str) -> String {
 
 /// Opens a buffer, runs `body`.
 fn buffer(body: &str) -> String {
-    format!("(withBuffer AFull Unit Unit (8 : Int) (λ_. {body}))")
+    format!("(withBuffer FullAccess Unit Unit (8 : Int) (λ_. {body}))")
 }
 
 /// Opens a buffer, runs `body`, releases the buffer, runs `next`.
 fn bracket(body: &str, next: &str) -> String {
     format!(
-        r#"host_bind AFull Bracket Body {}
+        r#"host_bind FullAccess Bracket Body {}
           (λended. match ended {{ Ok (ResourceBracketOk _) ↦ {next}; Ok _ ↦ say (t "E") failed; Err _ ↦ failed }})"#,
         buffer(body)
     )
@@ -300,9 +300,9 @@ fn a_second_buffer_after_a_checked_step() {
 
 #[test]
 fn a_second_buffer_whose_first_step_is_chosen() {
-    let write = |text| format!(r#"host_console AFull Said (write ConsoleStream.Stdout {text})"#);
+    let write = |text| format!(r#"host_console FullAccess Said (write ConsoleStream.Stdout {text})"#);
     let chosen = format!(
-        "host_bind AFull Said Body ({}) (λ_. {})",
+        "host_bind FullAccess Said Body ({}) (λ_. {})",
         arms(&write(r#"(t "n")"#), &write("a")),
         say("i", "passed")
     );
@@ -336,15 +336,15 @@ fn a_loop_in_the_buffer_and_after_it() {
 #[test]
 fn the_answer_of_the_bracket_is_written() {
     let more = r#"
-proc twice (text : Bytes) : HostIO AFull Texts visits [FS, Console] =
-  host_bind AFull Said Texts (host_console AFull Said (write ConsoleStream.Stdout text))
+proc twice (text : Bytes) : HostIO FullAccess Texts visits [FS, Console] =
+  host_bind FullAccess Said Texts (host_console FullAccess Said (write ConsoleStream.Stdout text))
     (λdone. match done {
-      Ok _ ↦ host_pure AFull Texts (ResourceBodyOk Unit Bytes (bytes_concat text text));
-      Err _ ↦ host_pure AFull Texts (ResourceBodyOk Unit Bytes (t "F"))
+      Ok _ ↦ host_pure FullAccess Texts (ResourceBodyOk Unit Bytes (bytes_concat text text));
+      Err _ ↦ host_pure FullAccess Texts (ResourceBodyOk Unit Bytes (t "F"))
     })
 "#;
-    let some = "host_bind AFull (Result ResourceError (ResourceBracketResult Unit Bytes)) Body
-        (withBuffer AFull Unit Bytes (8 : Int) (λ_. twice a))
+    let some = "host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Bytes)) Body
+        (withBuffer FullAccess Unit Bytes (8 : Int) (λ_. twice a))
         (λended. match ended { Ok (ResourceBracketOk both) ↦ checked both (say a passed); Ok _ ↦ failed; Err _ ↦ failed })";
     let body = arms(&say("n", "passed"), some);
     let built = Built::new(&program(more, &body));
@@ -357,7 +357,7 @@ proc twice (text : Bytes) : HostIO AFull Texts visits [FS, Console] =
 fn brackets_that_are_given_what_follows() {
     let more = format!(
         "
-proc around (text : Bytes) (next : HostIO AFull Body) : HostIO AFull Body visits [FS, Console] =
+proc around (text : Bytes) (next : HostIO FullAccess Body) : HostIO FullAccess Body visits [FS, Console] =
   {}
 ",
         bracket("say text passed", r#"checked (t "z") next"#)
@@ -395,9 +395,9 @@ fn turns() -> String {
     let buffered = bracket("say a passed", &say("z", "passed"));
     let more = format!(
         "
-proc turns (list : List Bytes) : HostIO AFull Body visits [FS, Console] =
+proc turns (list : List Bytes) : HostIO FullAccess Body visits [FS, Console] =
   match list {{ Nil ↦ passed; Cons a rest ↦
-    host_bind AFull Body Body
+    host_bind FullAccess Body Body
       (match eq_int (bytes_length a) (1 : Int) {{ True ↦ {buffered}; False ↦ say a passed }})
       (λ_. turns rest) }}
 "

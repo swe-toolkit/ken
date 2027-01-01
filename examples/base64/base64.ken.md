@@ -34,14 +34,14 @@ removes LF before decoding and writes the result.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+The program declares `program capabilities FS ReadOnly "/" FollowWithinScope`:
 it can read any file that its user can read and cannot write one, and it follows
 every symbolic link. `RootExecution Allow` lets root run it. It uses the
 interpreter and makes no native parity claim. `main` reads the arguments, and
 anything it cannot accept ends with the usage line and exit 2.
 
 ```ken
-program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
+program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -63,8 +63,8 @@ import Protocol.Encoding.Base64 (base64_decode, base64_encode)
 import Protocol.Encoding.Varint (Octet, from_host, octet_value)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -74,7 +74,7 @@ proc main
             Usage ↦ usage;
             Run mode path ↦
               host_bind
-                APartial
+                ReadOnly
                 Outcome
                 ExitCode
                 (read_file cap path)
@@ -225,13 +225,13 @@ GNU does, and print a failed release as a read.
 -- A read file holds its octets; a failure holds the reason to print.
 data Outcome = Read (List UInt8) | Unopenable Bytes | ReadFailed Bytes
 
-proc read_file (cap : Cap APartial) (path : Bytes) : HostIO APartial Outcome visits [FS] =
+proc read_file (cap : Cap ReadOnly) (path : Bytes) : HostIO ReadOnly Outcome visits [FS] =
   host_bind
-    APartial
+    ReadOnly
     (FileFold (List Bytes))
     Outcome
     (foldFile
-      APartial
+      ReadOnly
       (List Bytes)
       cap
       path
@@ -239,7 +239,7 @@ proc read_file (cap : Cap APartial) (path : Bytes) : HostIO APartial Outcome vis
       (λchunks octets. Cons Bytes octets chunks))
     (λended.
       host_pure
-        APartial
+        ReadOnly
         Outcome
         (match ended {
           FileFolded chunks ↦ Read (joined chunks (Nil UInt8));
@@ -342,18 +342,18 @@ messages, and gives the exit code.
 -- The file is closed before anything is written.
 proc answer
       (mode : Mode) (path : Bytes) (outcome : Outcome)
-    : HostIO APartial ExitCode
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   match outcome {
     Unopenable why ↦
-      stop APartial b"base64" (bytes_concat (shell_escape_bytes path) (bytes_concat b": " why));
-    ReadFailed why ↦ stop APartial b"base64" (bytes_concat b"read error: " why);
+      stop ReadOnly b"base64" (bytes_concat (shell_escape_bytes path) (bytes_concat b": " why));
+    ReadFailed why ↦ stop ReadOnly b"base64" (bytes_concat b"read error: " why);
     Read contents ↦
       match mode {
         Encode width ↦ emit (list_to_bytes (encoded width contents));
         Decode ↦
           match decoded contents {
-            None ↦ stop APartial b"base64" b"invalid input";
+            None ↦ stop ReadOnly b"base64" b"invalid input";
             Some payload ↦ emit (list_to_bytes payload)
           }
       }
@@ -361,29 +361,29 @@ proc answer
 
 -- Writes `output` to stdout and ends the run. Empty output is not written, so
 -- it cannot fail.
-proc emit (output : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc emit (output : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   match output {
-    b"" ↦ host_pure APartial ExitCode ExitCode.Success;
+    b"" ↦ host_pure ReadOnly ExitCode ExitCode.Success;
     _ ↦
       host_bind
-        APartial
+        ReadOnly
         Report
         ExitCode
-        (put_text APartial output no_report)
-        (finish APartial b"base64")
+        (put_text ReadOnly output no_report)
+        (finish ReadOnly b"base64")
   }
 
 -- Writes the usage line to stderr and exits with 2.
-proc usage : HostIO APartial ExitCode visits [Console] =
+proc usage : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (host_console
-      APartial
+      ReadOnly
       (Result IOError Unit)
       (write ConsoleStream.Stderr b"usage: base64 [-d] [-w COLS] FILE\n"))
-    (λ_. host_pure APartial ExitCode (ExitCode.Failure 2))
+    (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 2))
 
 -- A host error carries its IOError, on open, read or release; every other
 -- resource failure is the tool's own and has no errno.

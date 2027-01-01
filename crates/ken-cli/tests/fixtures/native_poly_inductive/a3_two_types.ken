@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_pure)
 
@@ -9,21 +9,21 @@ data Color = Red | Blue
 data Shape = Circle | Square
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match nth Color Zero (Cons Color Blue (Nil Color)) {
-    None ↦ host_pure AFull ExitCode (ExitCode.Failure 9);
+    None ↦ host_pure FullAccess ExitCode (ExitCode.Failure 9);
     Some c ↦
       match c {
-        Red ↦ host_pure AFull ExitCode (ExitCode.Failure 3);
+        Red ↦ host_pure FullAccess ExitCode (ExitCode.Failure 3);
         Blue ↦
           match nth Shape (Suc Zero) (Cons Shape Circle (Cons Shape Square (Nil Shape))) {
-            None ↦ host_pure AFull ExitCode (ExitCode.Failure 8);
+            None ↦ host_pure FullAccess ExitCode (ExitCode.Failure 8);
             Some s ↦
               match s {
-                Circle ↦ host_pure AFull ExitCode (ExitCode.Failure 4);
-                Square ↦ host_pure AFull ExitCode (ExitCode.Failure 7)
+                Circle ↦ host_pure FullAccess ExitCode (ExitCode.Failure 4);
+                Square ↦ host_pure FullAccess ExitCode (ExitCode.Failure 7)
               }
           }
       }

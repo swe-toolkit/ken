@@ -148,7 +148,7 @@ impl Harness {
     fn grant(&mut self) -> CapabilityGrantV1 {
         CapabilityGrantV1::mint_root(
             CapabilityTraceIdentity("px12:test".into()),
-            crate::Cap::mint(crate::AUTH_FULL, "FS")
+            crate::Cap::mint(crate::AUTH_FULL_ACCESS, "FS")
                 .with_declared_net_grant(&[crate::NetClassV1::Loopback]),
             &mut self.revocation,
         )
@@ -1238,7 +1238,7 @@ fn registration_binds_target_then_only_a_fitting_member() {
     let mut h = Harness::default();
     let grant = CapabilityGrantV1::mint_root(
         CapabilityTraceIdentity("px12:member-binding".into()),
-        crate::Cap::mint(crate::AUTH_FULL, "FS")
+        crate::Cap::mint(crate::AUTH_FULL_ACCESS, "FS")
             .with_declared_process_grant()
             .with_declared_net_grant(&[crate::NetClassV1::Loopback]),
         &mut h.revocation,

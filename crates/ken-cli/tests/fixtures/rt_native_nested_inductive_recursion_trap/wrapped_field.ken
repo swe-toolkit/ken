@@ -1,4 +1,4 @@
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 import Capability.Process.Exit (host_pure)
 
@@ -79,8 +79,8 @@ fn int_of (n : Nat) : Int = match n { Zero ↦ 0; Suc m ↦ add_int (int_of m) 1
 
 fn count (args : List Bytes) : Nat = match args { Nil ↦ Zero; Cons _ more ↦ Suc (count more) }
 
-fn main (input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial ExitCode =
+fn main (input : ProcessInput) (_caps : ProgramCaps ReadOnly) : HostIO ReadOnly ExitCode =
   match input {
     MkProcessInput args _ _ ↦
-      host_pure APartial ExitCode (ExitCode.Failure (int_to_uint8_raw (int_of (row (count args)))))
+      host_pure ReadOnly ExitCode (ExitCode.Failure (int_to_uint8_raw (int_of (row (count args)))))
   }

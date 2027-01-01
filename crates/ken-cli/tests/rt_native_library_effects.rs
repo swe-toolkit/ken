@@ -61,15 +61,15 @@ pub proc ping (a : Auth) (n : Nat) : HostIO a Int visits [Console] =
 proc pong (a : Auth) (n : Nat) : HostIO a Int visits [Console] =
   match n { Zero ↦ line a "pong\n" 4; Suc less ↦ ping a less }
 
-pub data Job = MkJob Int (Int →[Console] HostIO AFull Int)
-pub proc act (job : Job) : HostIO AFull Int visits [Console] = match job { MkJob n k ↦ k n }
-pub record Ops { op : Int →[Console] HostIO AFull Int, start : Int }
-pub proc operate (o : Ops) : HostIO AFull Int visits [Console] = o.op o.start
-record Inner { go : Int →[Console] HostIO AFull Int, spare : Int }
-proc with_line (n : Int) : Inner visits [Console] = { go = line AFull "inner\n", spare = n }
-pub proc inner (n : Int) : HostIO AFull Inner visits [Console] =
-  let made = with_line n in host_pure AFull Inner made
-pub fn still (n : Int) : Inner = { go = λm. host_pure AFull Int m, spare = n }
+pub data Job = MkJob Int (Int →[Console] HostIO FullAccess Int)
+pub proc act (job : Job) : HostIO FullAccess Int visits [Console] = match job { MkJob n k ↦ k n }
+pub record Ops { op : Int →[Console] HostIO FullAccess Int, start : Int }
+pub proc operate (o : Ops) : HostIO FullAccess Int visits [Console] = o.op o.start
+record Inner { go : Int →[Console] HostIO FullAccess Int, spare : Int }
+proc with_line (n : Int) : Inner visits [Console] = { go = line FullAccess "inner\n", spare = n }
+pub proc inner (n : Int) : HostIO FullAccess Inner visits [Console] =
+  let made = with_line n in host_pure FullAccess Inner made
+pub fn still (n : Int) : Inner = { go = λm. host_pure FullAccess Int m, spare = n }
 
 pub data F (a : Type) (x : a) : Type where { MkF : Int → F a x }
 pub data H (a : Type) (x : a) : Type where { MkH : a → H a x }
@@ -87,15 +87,15 @@ const NAMES: &str = "import E (hello, size, twice, wide, greet, ping, act, opera
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 import Capability.Console.Text (write)
 
-proc say (n : Int) : HostIO AFull Int visits [Console] =
-  host_bind AFull (Result IOError Unit) Int
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode \"say\\n\")))
-    (λ_. host_pure AFull Int (add_int n 1))
+proc say (n : Int) : HostIO FullAccess Int visits [Console] =
+  host_bind FullAccess (Result IOError Unit) Int
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode \"say\\n\")))
+    (λ_. host_pure FullAccess Int (add_int n 1))
 ";
 
 const NOTHING: &str = "
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] = host_pure AFull ExitCode ExitCode.Success
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] = host_pure FullAccess ExitCode ExitCode.Success
 ";
 
 fn library() -> Library {
@@ -103,7 +103,7 @@ fn library() -> Library {
 }
 
 fn program(own: &str) -> String {
-    format!("program capabilities FS AFull, RootExecution Allow\n{NAMES}{own}")
+    format!("program capabilities FS FullAccess, RootExecution Allow\n{NAMES}{own}")
 }
 
 fn build(folder: &Folder, text: &str, libraries: &[(std::path::PathBuf, String)]) -> Output {
@@ -152,20 +152,20 @@ const one : F Bool True = MkF Bool True 1
 const two : Tag Int = MkTag Int 2
 const some : H Bool True = MkH Bool True False
 proc ops (n : Int) : Ops visits [Console] = { op = say, start = n }
-proc both_of (job : Job) : HostIO AFull Int visits [Console] =
-  match job { MkJob n k ↦ let first = k n; second = act job in host_pure AFull Int n }
+proc both_of (job : Job) : HostIO FullAccess Int visits [Console] =
+  match job { MkJob n k ↦ let first = k n; second = act job in host_pure FullAccess Int n }
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match input { MkProcessInput words _ _ ↦ match words {
-    Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 90);
+    Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 90);
     Cons path _ ↦ match caps { ProgramCaps.MkProgramCaps cap ↦
-      let greeting = hello AFull 0;
-          bytes = size AFull cap path;
-          said = twice AFull say 3;
-          broad = wide AFull 4;
+      let greeting = hello FullAccess 0;
+          bytes = size FullAccess cap path;
+          said = twice FullAccess say 3;
+          broad = wide FullAccess 4;
           greeted = greet 5;
-          answer = ping AFull (Suc Zero);
+          answer = ping FullAccess (Suc Zero);
           job = both_of (MkJob 7 say);
           own = ops 8;
           run = operate own;
@@ -173,7 +173,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
           gone = made.go 6;
           pure = still 5;
           kept = pure.go 4
-      in host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw
+      in host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw
         (add_int kept (add_int bytes (add_int said (add_int broad (add_int greeted (add_int job
           (add_int run (add_int made.spare (number one some two))))))))))) } } }
 ",
@@ -197,15 +197,15 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
 fn a_caller_states_the_effects_of_a_library() {
     let library = library();
     for own in [
-        "fn quiet (n : Int) : HostIO AFull Int = hello AFull n",
-        "proc quiet (n : Int) : HostIO AFull Int visits [FS] = hello AFull n",
-        "proc quiet (n : Int) : HostIO AFull Int visits [Console] = wide AFull n",
-        "proc quiet (n : Int) : HostIO AFull Int visits [FS] =
-  twice AFull (λm. host_pure AFull Int m) n",
-        "fn quiet (n : Nat) : HostIO AFull Int = ping AFull n",
-        "fn quiet (job : Job) : HostIO AFull Int = match job { MkJob n k ↦ k n }",
-        "fn quiet (o : Ops) : HostIO AFull Int = o.op 1",
-        "const plain : Job = MkJob 1 (λn. host_pure AFull Int n)
+        "fn quiet (n : Int) : HostIO FullAccess Int = hello FullAccess n",
+        "proc quiet (n : Int) : HostIO FullAccess Int visits [FS] = hello FullAccess n",
+        "proc quiet (n : Int) : HostIO FullAccess Int visits [Console] = wide FullAccess n",
+        "proc quiet (n : Int) : HostIO FullAccess Int visits [FS] =
+  twice FullAccess (λm. host_pure FullAccess Int m) n",
+        "fn quiet (n : Nat) : HostIO FullAccess Int = ping FullAccess n",
+        "fn quiet (job : Job) : HostIO FullAccess Int = match job { MkJob n k ↦ k n }",
+        "fn quiet (o : Ops) : HostIO FullAccess Int = o.op 1",
+        "const plain : Job = MkJob 1 (λn. host_pure FullAccess Int n)
 fn quiet (f : F Job plain) : Int = match f { MkF n ↦ n }",
     ] {
         let text = program(&format!("{own}\n{NOTHING}"));
@@ -405,32 +405,32 @@ fn a_program_copies_a_file_with_the_compiled_input_output_module() {
     let hash = lines.lines().last().unwrap();
     let hash = hash.strip_prefix("companion_hash ").unwrap().to_string();
 
-    let copy = "program capabilities FS AFull, RootExecution Allow
+    let copy = "program capabilities FS FullAccess, RootExecution Allow
 import Capability.System.IO
   (foldFile, FileFold, FileFolded, FileUnopenable, FileUnreadable, FileExceeded)
 import Capability.Filesystem.Authority (write_file)
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
 
-proc copy (cap : Cap AFull) (from : Bytes) (to : Bytes) : HostIO AFull ExitCode visits [FS] =
-  let read = foldFile AFull Bytes cap from b\"\" (λsum block. bytes_concat sum block) in
+proc copy (cap : Cap FullAccess) (from : Bytes) (to : Bytes) : HostIO FullAccess ExitCode visits [FS] =
+  let read = foldFile FullAccess Bytes cap from b\"\" (λsum block. bytes_concat sum block) in
   match read {
-    FileFolded octets ↦ host_bind AFull (Result FileError Unit) ExitCode
-      (host_fs AFull (Result FileError Unit)
-        (write_file AFull cap to CreatePolicy.CreateOrTruncate octets))
-      (λdone. host_pure AFull ExitCode
+    FileFolded octets ↦ host_bind FullAccess (Result FileError Unit) ExitCode
+      (host_fs FullAccess (Result FileError Unit)
+        (write_file FullAccess cap to CreatePolicy.CreateOrTruncate octets))
+      (λdone. host_pure FullAccess ExitCode
         (match done { Ok _ ↦ ExitCode.Success; Err _ ↦ ExitCode.Failure 3 }));
-    FileUnopenable _ ↦ host_pure AFull ExitCode (ExitCode.Failure 1);
-    FileUnreadable _ _ ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
-    FileExceeded _ ↦ host_pure AFull ExitCode (ExitCode.Failure 2) }
+    FileUnopenable _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 1);
+    FileUnreadable _ _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 2);
+    FileExceeded _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 2) }
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS] =
   match caps { ProgramCaps.MkProgramCaps cap ↦ match input { MkProcessInput words _ _ ↦
     match words {
       Cons from rest ↦ match rest {
         Cons to _ ↦ copy cap from to;
-        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 4) };
-      Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 4) } } }
+        Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 4) };
+      Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 4) } } }
 ";
     let companion = folder.path("lib/Capability.System.IO.kenlib");
     let built = build(&folder, copy, &[(companion, hash)]);

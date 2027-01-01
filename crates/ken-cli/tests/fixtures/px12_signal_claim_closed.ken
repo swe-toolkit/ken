@@ -1,4 +1,4 @@
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_bind, host_pure)
 
@@ -9,35 +9,35 @@ import Capability.System.Resource
 
 const Claim : Type = Resource ResourceKind.SignalClaim
 
-fn escape (claim : Claim) : HostIO AFull (ResourceBodyResult Claim Unit) =
-  host_pure AFull (ResourceBodyResult Claim Unit) (ResourceBodyErr Claim Unit claim)
+fn escape (claim : Claim) : HostIO FullAccess (ResourceBodyResult Claim Unit) =
+  host_pure FullAccess (ResourceBodyResult Claim Unit) (ResourceBodyErr Claim Unit claim)
 
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult Claim Unit))
     ExitCode
-    (with_signal_claim AFull Claim Unit (Cons Signal Signal.User1 (Nil Signal)) escape)
+    (with_signal_claim FullAccess Claim Unit (Cons Signal Signal.User1 (Nil Signal)) escape)
     (λsettled.
       match settled {
         Ok (ResourceBracketBodyError claim) ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError (Nonblocking Signal))
             ExitCode
-            (signal_claim_take AFull claim)
+            (signal_claim_take FullAccess claim)
             (λanswer.
               host_pure
-                AFull
+                FullAccess
                 ExitCode
                 (match answer {
                   Err ResourceError.Closed ↦ ExitCode.Success;
                   Err _ ↦ ExitCode.Failure 71;
                   Ok _ ↦ ExitCode.Failure 72
                 }));
-        Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure 73);
-        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 74)
+        Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 73);
+        Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 74)
       })

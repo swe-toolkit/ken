@@ -1,4 +1,4 @@
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Filesystem.Authority (remove_directory)
 
@@ -27,28 +27,28 @@ fn remove_exit (removed : Result FileError Unit) : ExitCode =
   }
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match input {
     MkProcessInput arguments _ _ ↦
       match arguments {
-        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 90);
+        Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 90);
         Cons argument _ ↦
           match bytes_at argument (0 : Int) {
-            None ↦ host_pure AFull ExitCode (ExitCode.Failure 91);
+            None ↦ host_pure FullAccess ExitCode (ExitCode.Failure 91);
             Some selector ↦
               match caps {
                 ProgramCaps.MkProgramCaps cap ↦
                   host_bind
-                    AFull
+                    FullAccess
                     (Result FileError Unit)
                     ExitCode
                     (host_fs
-                      AFull
+                      FullAccess
                       (Result FileError Unit)
-                      (remove_directory AFull cap (recursive_flag selector) (bytes_encode "d")))
-                    (λremoved. host_pure AFull ExitCode (remove_exit removed))
+                      (remove_directory FullAccess cap (recursive_flag selector) (bytes_encode "d")))
+                    (λremoved. host_pure FullAccess ExitCode (remove_exit removed))
               }
           }
       }

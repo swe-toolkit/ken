@@ -96,7 +96,7 @@ impl Program {
 /// `text` over the first argument, on standard output.
 fn shows(imports: &str, definitions: &str, text: &str) -> String {
     format!(
-        "program capabilities FS AFull, RootExecution Allow
+        "program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -104,15 +104,15 @@ import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 {imports}
 {definitions}
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   match input {{
     MkProcessInput arguments _ _ ↦ match arguments {{
-      Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 99);
+      Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 99);
       Cons argument _ ↦
-        host_bind AFull (Result IOError Unit) ExitCode
-          (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout ({text})))
-          (λ_. host_pure AFull ExitCode ExitCode.Success)
+        host_bind FullAccess (Result IOError Unit) ExitCode
+          (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout ({text})))
+          (λ_. host_pure FullAccess ExitCode ExitCode.Success)
     }}
   }}
 "

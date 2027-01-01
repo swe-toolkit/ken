@@ -43,7 +43,7 @@ that is proved here for any numbers.
 
 ## The entry point
 
-The program declares `program capabilities FS AFull "/" FollowWithinScope`: it
+The program declares `program capabilities FS FullAccess "/" FollowWithinScope`: it
 reads FILE and creates or empties the file of `-o`, wherever its user may, and
 it follows every symbolic link. `RootExecution Allow` lets root run it. If
 `POSIXLY_CORRECT` is in the environment, even empty, the first operand ends the
@@ -53,7 +53,7 @@ FILE is read before the output is opened, so `shuf f -o f` works. With `-n 0`
 nothing is read, not even opened, but the output is.
 
 ```ken
-program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
+program capabilities FS FullAccess "/" FollowWithinScope, RootExecution Allow
 
 import Algorithm.Sorting.Dedup (dedup)
 
@@ -112,8 +112,8 @@ import Data.Text.OperandQuote (quote_operand_bytes)
 import Data.Text.ShellEscape (shell_escape_bytes)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Entropy] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -131,17 +131,17 @@ proc main
   }
 
 proc run_job
-      (cap : Cap AFull) (job : Job)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (job : Job)
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Entropy] =
   match job {
     MkJob source wanted repeated ending output ↦
       host_bind
-        AFull
+        FullAccess
         Gathered
         ExitCode
         (match none_wanted wanted {
-          True ↦ host_pure AFull Gathered (Found (Lines (Nil Bytes)));
+          True ↦ host_pure FullAccess Gathered (Found (Lines (Nil Bytes)));
           False ↦ gather cap (line_end ending) source
         })
         (λgathered.
@@ -153,7 +153,7 @@ proc run_job
                 output
                 (λwriter.
                   match none_wanted wanted {
-                    True ↦ host_pure AFull Outcome Written;
+                    True ↦ host_pure FullAccess Outcome Written;
                     False ↦
                       match repeated {
                         True ↦ write_repeated writer (one_octet (line_end ending)) wanted items;
@@ -795,41 +795,44 @@ It ends as soon as there are enough draws.
 data Drawn = Drew (List Bytes) | NotDrawn Bytes
 
 -- `left` more draws of `width` octets each.
-proc draw (width : Int) (left : Int) : HostIO AFull Drawn visits [Entropy] =
+proc draw (width : Int) (left : Int) : HostIO FullAccess Drawn visits [Entropy] =
   draw_more
     width
     loop_doublings
     left
     (Nil Bytes)
-    (λ_ _. host_pure AFull Drawn (NotDrawn (no_numbers b"File too large")))
+    (λ_ _. host_pure FullAccess Drawn (NotDrawn (no_numbers b"File too large")))
 
 proc draw_more
       (width : Int)
       (depth : Nat)
       (left : Int)
       (found : List Bytes)
-      (next : Int → List Bytes → HostIO AFull Drawn)
-    : HostIO AFull Drawn
+      (next : Int → List Bytes → HostIO FullAccess Drawn)
+    : HostIO FullAccess Drawn
     visits [Entropy] =
   match depth {
     Suc half ↦
       draw_more width half left found (λstill more. draw_more width half still more next);
     Zero ↦
       match leq_int left 0 {
-        True ↦ host_pure AFull Drawn (Drew found);
+        True ↦ host_pure FullAccess Drawn (Drew found);
         False ↦
           let now : Int =
             smaller left (div_int most_octets width)
           in
             host_bind
-              AFull
+              FullAccess
               (Result IOError Bytes)
               Drawn
-              (host_entropy AFull (Result IOError Bytes) (random_bytes (mul_int now width)))
+              (host_entropy
+                FullAccess
+                (Result IOError Bytes)
+                (random_bytes (mul_int now width)))
               (λgiven.
                 match given {
                   Err cause ↦
-                    host_pure AFull Drawn (NotDrawn (no_numbers (io_error_text cause)));
+                    host_pure FullAccess Drawn (NotDrawn (no_numbers (io_error_text cause)));
                   Ok octets ↦ next (sub_int left now) (pieces width octets now found)
                 })
       }
@@ -883,7 +886,7 @@ data Items = Lines (List Bytes) | Numbers Range
 
 proc write_once
       (writer : Writer) (ending : Bytes) (wanted : Option Int) (items : Items)
-    : HostIO AFull Outcome
+    : HostIO FullAccess Outcome
     visits [FS, Console, Entropy] =
   match items {
     Lines lines ↦ write_shuffled Bytes writer ending (λline. line) wanted lines;
@@ -897,7 +900,7 @@ proc write_once
             }
           in
             match leq_int too_many most {
-              True ↦ host_pure AFull Outcome (Trouble b"memory exhausted");
+              True ↦ host_pure FullAccess Outcome (Trouble b"memory exhausted");
               False ↦
                 match is_short_choice most size {
                   False ↦
@@ -910,13 +913,13 @@ proc write_once
                       (counted Int sixty_four (λnumber. number) low size (Nil Int));
                   True ↦
                     host_bind
-                      AFull
+                      FullAccess
                       Chosen
                       Outcome
                       (choose size most)
                       (λchosen.
                         match chosen {
-                          NotChosen problem ↦ host_pure AFull Outcome (Trouble problem);
+                          NotChosen problem ↦ host_pure FullAccess Outcome (Trouble problem);
                           Chose places ↦
                             write_shuffled
                               Int
@@ -949,16 +952,16 @@ proc write_shuffled
       (text_of : a → Bytes)
       (wanted : Option Int)
       (items : List a)
-    : HostIO AFull Outcome
+    : HostIO FullAccess Outcome
     visits [FS, Console, Entropy] =
   host_bind
-    AFull
+    FullAccess
     Drawn
     Outcome
     (draw draw_width (how_many a 0 items))
     (λanswer.
       match answer {
-        NotDrawn problem ↦ host_pure AFull Outcome (Trouble problem);
+        NotDrawn problem ↦ host_pure FullAccess Outcome (Trouble problem);
         Drew draws ↦
           write_lines
             a
@@ -998,14 +1001,14 @@ likely.
 ```ken
 data Chosen = Chose (List Int) | NotChosen Bytes
 
-proc choose (size : Int) (wanted : Int) : HostIO AFull Chosen visits [Entropy] =
+proc choose (size : Int) (wanted : Int) : HostIO FullAccess Chosen visits [Entropy] =
   choose_more
     size
     (div_int two_to_64 size)
     wanted
     rounds
     (Nil Int)
-    (λ_. host_pure AFull Chosen (NotChosen b"the random numbers keep repeating"))
+    (λ_. host_pure FullAccess Chosen (NotChosen b"the random numbers keep repeating"))
 
 -- `seen` holds the different places so far, in increasing order.
 proc choose_more
@@ -1014,8 +1017,8 @@ proc choose_more
       (wanted : Int)
       (depth : Nat)
       (seen : List Int)
-      (next : List Int → HostIO AFull Chosen)
-    : HostIO AFull Chosen
+      (next : List Int → HostIO FullAccess Chosen)
+    : HostIO FullAccess Chosen
     visits [Entropy] =
   match depth {
     Suc half ↦
@@ -1031,16 +1034,16 @@ proc choose_more
         sub_int wanted (how_many Int 0 seen)
       in
         match leq_int missing 0 {
-          True ↦ host_pure AFull Chosen (Chose seen);
+          True ↦ host_pure FullAccess Chosen (Chose seen);
           False ↦
             host_bind
-              AFull
+              FullAccess
               Drawn
               Chosen
               (draw 8 missing)
               (λanswer.
                 match answer {
-                  NotDrawn problem ↦ host_pure AFull Chosen (NotChosen problem);
+                  NotDrawn problem ↦ host_pure FullAccess Chosen (NotChosen problem);
                   Drew draws ↦
                     next
                       (dedup
@@ -1095,7 +1098,7 @@ a late line takes no longer to find than an early one.
 ```ken
 proc write_repeated
       (writer : Writer) (ending : Bytes) (wanted : Option Int) (items : Items)
-    : HostIO AFull Outcome
+    : HostIO FullAccess Outcome
     visits [FS, Console, Entropy] =
   match items {
     Lines lines ↦
@@ -1118,10 +1121,10 @@ proc repeat_places
       (wanted : Option Int)
       (size : Int)
       (text_at : Int → Bytes)
-    : HostIO AFull Outcome
+    : HostIO FullAccess Outcome
     visits [FS, Console, Entropy] =
   match leq_int size 0 {
-    True ↦ host_pure AFull Outcome (Trouble b"no lines to repeat");
+    True ↦ host_pure FullAccess Outcome (Trouble b"no lines to repeat");
     False ↦
       repeat_more
         writer
@@ -1130,7 +1133,7 @@ proc repeat_places
         (div_int two_to_64 size)
         loop_doublings
         wanted
-        (λ_. host_pure AFull Outcome (Trouble (write_error b"File too large")))
+        (λ_. host_pure FullAccess Outcome (Trouble (write_error b"File too large")))
   }
 
 -- Writes up to 128 lines, whose draws fill one call.
@@ -1141,8 +1144,8 @@ proc repeat_more
       (share : Int)
       (depth : Nat)
       (left : Option Int)
-      (next : Option Int → HostIO AFull Outcome)
-    : HostIO AFull Outcome
+      (next : Option Int → HostIO FullAccess Outcome)
+    : HostIO FullAccess Outcome
     visits [FS, Console, Entropy] =
   match depth {
     Suc half ↦
@@ -1156,10 +1159,10 @@ proc repeat_more
         (λstill. repeat_more writer line_of size share half still next);
     Zero ↦
       match none_wanted left {
-        True ↦ host_pure AFull Outcome Written;
+        True ↦ host_pure FullAccess Outcome Written;
         False ↦
           host_bind
-            AFull
+            FullAccess
             Drawn
             Outcome
             (draw
@@ -1170,20 +1173,20 @@ proc repeat_more
               }))
             (λanswer.
               match answer {
-                NotDrawn problem ↦ host_pure AFull Outcome (Trouble problem);
+                NotDrawn problem ↦ host_pure FullAccess Outcome (Trouble problem);
                 Drew draws ↦
                   let
                     now : List Int = places size share draws;
                     text : Bytes = texts_at line_of now b""
                   in
                     host_bind
-                      AFull
+                      FullAccess
                       (Option Bytes)
                       Outcome
                       (writer text)
                       (λfailed.
                         match failed {
-                          Some why ↦ host_pure AFull Outcome (Trouble (write_error why));
+                          Some why ↦ host_pure FullAccess Outcome (Trouble (write_error why));
                           None ↦
                             next
                               (match left {
@@ -1253,29 +1256,30 @@ an empty name for the working directory, so the tool answers for one itself.
 data Gathered = Found Items | NotRead Bytes
 
 proc gather
-      (cap : Cap AFull) (end : UInt8) (source : Source)
-    : HostIO AFull Gathered
+      (cap : Cap FullAccess) (end : UInt8) (source : Source)
+    : HostIO FullAccess Gathered
     visits [FS, Console] =
   match source {
-    Given lines ↦ host_pure AFull Gathered (Found (Lines lines));
-    Between range ↦ host_pure AFull Gathered (Found (Numbers range));
+    Given lines ↦ host_pure FullAccess Gathered (Found (Lines lines));
+    Between range ↦ host_pure FullAccess Gathered (Found (Numbers range));
     Contents name ↦
       match name {
         b"-" ↦
           host_bind
-            AFull
+            FullAccess
             (FileFold Text)
             Gathered
-            (foldStdin AFull Text nothing_read (with_chunk end))
-            (λended. host_pure AFull Gathered (gathered name ended));
-        b"" ↦ host_pure AFull Gathered (NotRead (about name (io_error_text IOError.NotFound)));
+            (foldStdin FullAccess Text nothing_read (with_chunk end))
+            (λended. host_pure FullAccess Gathered (gathered name ended));
+        b"" ↦
+          host_pure FullAccess Gathered (NotRead (about name (io_error_text IOError.NotFound)));
         _ ↦
           host_bind
-            AFull
+            FullAccess
             (FileFold Text)
             Gathered
-            (foldFile AFull Text cap name nothing_read (with_chunk end))
-            (λended. host_pure AFull Gathered (gathered name ended))
+            (foldFile FullAccess Text cap name nothing_read (with_chunk end))
+            (λended. host_pure FullAccess Gathered (gathered name ended))
       }
   }
 
@@ -1355,7 +1359,7 @@ every body here returns its result as an error.
 
 ```ken
 -- None if all was written, or else the reason.
-const Writer : Type = Bytes → HostIO AFull (Option Bytes)
+const Writer : Type = Bytes → HostIO FullAccess (Option Bytes)
 
 -- Trouble holds the message.
 data Outcome = Written | Trouble Bytes
@@ -1367,13 +1371,13 @@ proc write_lines
       (text_of : a → Bytes)
       (items : List a)
       (text : Bytes)
-    : HostIO AFull Outcome
+    : HostIO FullAccess Outcome
     visits [FS, Console] =
   match items {
     Nil ↦
       match eq_int (bytes_length text) 0 {
-        True ↦ host_pure AFull Outcome Written;
-        False ↦ write_then writer text (host_pure AFull Outcome Written)
+        True ↦ host_pure FullAccess Outcome Written;
+        False ↦ write_then writer text (host_pure FullAccess Outcome Written)
       };
     Cons item rest ↦
       let more : Bytes =
@@ -1386,36 +1390,36 @@ proc write_lines
   }
 
 proc write_then
-      (writer : Writer) (text : Bytes) (later : HostIO AFull Outcome)
-    : HostIO AFull Outcome
+      (writer : Writer) (text : Bytes) (later : HostIO FullAccess Outcome)
+    : HostIO FullAccess Outcome
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Option Bytes)
     Outcome
     (writer text)
     (λfailed.
       match failed {
         None ↦ later;
-        Some why ↦ host_pure AFull Outcome (Trouble (write_error why))
+        Some why ↦ host_pure FullAccess Outcome (Trouble (write_error why))
       })
 
 proc to_output
-      (cap : Cap AFull) (output : Option Bytes) (body : Writer → HostIO AFull Outcome)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (output : Option Bytes) (body : Writer → HostIO FullAccess Outcome)
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Entropy] =
   match output {
-    None ↦ host_bind AFull Outcome ExitCode (body put) (λoutcome. finish outcome);
+    None ↦ host_bind FullAccess Outcome ExitCode (body put) (λoutcome. finish outcome);
     Some name ↦
       match name {
         b"" ↦ complain (about name (io_error_text IOError.NotFound));
         _ ↦
           host_bind
-            AFull
+            FullAccess
             (Result FileError (ResourceBracketResult Outcome Outcome))
             ExitCode
             (withResource
-              AFull
+              FullAccess
               Outcome
               Outcome
               cap
@@ -1423,7 +1427,7 @@ proc to_output
               (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrTruncate)
               (λfile.
                 resource_as_error
-                  AFull
+                  FullAccess
                   Outcome
                   (with_buffer (λbuffer. body (write_file file buffer)))))
             (λdone.
@@ -1435,22 +1439,22 @@ proc to_output
   }
 
 proc with_buffer
-      (body : BufferHandle → HostIO AFull Outcome)
-    : HostIO AFull Outcome
+      (body : BufferHandle → HostIO FullAccess Outcome)
+    : HostIO FullAccess Outcome
     visits [FS, Console, Entropy] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult Outcome Outcome))
     Outcome
     (withBuffer
-      AFull
+      FullAccess
       Outcome
       Outcome
       chunk_capacity
-      (λbuffer. resource_as_error AFull Outcome (body buffer)))
+      (λbuffer. resource_as_error FullAccess Outcome (body buffer)))
     (λdone.
       host_pure
-        AFull
+        FullAccess
         Outcome
         (match done {
           Err e ↦ Trouble (write_error (resource_reason e));
@@ -1469,15 +1473,15 @@ fn closed (ended : ResourceEnd Outcome) : Outcome =
       }
   }
 
-proc put (text : Bytes) : HostIO AFull (Option Bytes) visits [Console] =
+proc put (text : Bytes) : HostIO FullAccess (Option Bytes) visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     (Option Bytes)
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
     (λwritten.
       host_pure
-        AFull
+        FullAccess
         (Option Bytes)
         (match written {
           Ok _ ↦ None Bytes;
@@ -1491,22 +1495,22 @@ text, so `write_file` cuts it into pieces, with a loop like the one in `draw`.
 ```ken
 proc write_file
       (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle) (text : Bytes)
-    : HostIO AFull (Option Bytes)
+    : HostIO FullAccess (Option Bytes)
     visits [FS] =
   write_pieces
     file
     buffer
     loop_doublings
     text
-    (λ_. host_pure AFull (Option Bytes) (Some Bytes b"File too large"))
+    (λ_. host_pure FullAccess (Option Bytes) (Some Bytes b"File too large"))
 
 proc write_pieces
       (file : Resource ResourceKind.FsHandle)
       (buffer : BufferHandle)
       (depth : Nat)
       (text : Bytes)
-      (next : Bytes → HostIO AFull (Option Bytes))
-    : HostIO AFull (Option Bytes)
+      (next : Bytes → HostIO FullAccess (Option Bytes))
+    : HostIO FullAccess (Option Bytes)
     visits [FS] =
   match depth {
     Suc half ↦
@@ -1516,7 +1520,8 @@ proc write_pieces
         sub_int (bytes_length text) chunk_capacity
       in
         match leq_int left 0 {
-          True ↦ write_piece file buffer text (host_pure AFull (Option Bytes) (None Bytes));
+          True ↦
+            write_piece file buffer text (host_pure FullAccess (Option Bytes) (None Bytes));
           False ↦
             write_piece
               file
@@ -1530,17 +1535,17 @@ proc write_piece
       (file : Resource ResourceKind.FsHandle)
       (buffer : BufferHandle)
       (piece : Bytes)
-      (later : HostIO AFull (Option Bytes))
-    : HostIO AFull (Option Bytes)
+      (later : HostIO FullAccess (Option Bytes))
+    : HostIO FullAccess (Option Bytes)
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Unit)
     (Option Bytes)
-    (writeNextBytes AFull file buffer piece)
+    (writeNextBytes FullAccess file buffer piece)
     (λwritten.
       match written {
-        Err e ↦ host_pure AFull (Option Bytes) (Some Bytes (resource_reason e));
+        Err e ↦ host_pure FullAccess (Option Bytes) (Some Bytes (resource_reason e));
         Ok _ ↦ later
       })
 ```
@@ -1551,24 +1556,24 @@ A name is printed bare in a message unless it needs quotes. The reason is the C
 library's text for the host's error.
 
 ```ken
-proc finish (outcome : Outcome) : HostIO AFull ExitCode visits [Console] =
+proc finish (outcome : Outcome) : HostIO FullAccess ExitCode visits [Console] =
   match outcome {
-    Written ↦ host_pure AFull ExitCode ExitCode.Success;
+    Written ↦ host_pure FullAccess ExitCode ExitCode.Success;
     Trouble problem ↦ complain problem
   }
 
 -- Writes `shuf: ` and the message to stderr and exits with 1, whether or not it
 -- could be written.
-proc complain (problem : Bytes) : HostIO AFull ExitCode visits [Console] =
+proc complain (problem : Bytes) : HostIO FullAccess ExitCode visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
     (host_console
-      AFull
+      FullAccess
       (Result IOError Unit)
       (write ConsoleStream.Stderr (around b"shuf: " problem b"\n")))
-    (λ_. host_pure AFull ExitCode (ExitCode.Failure 1))
+    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure 1))
 
 fn misuse (problem : Bytes) : Bytes =
   bytes_concat problem b"\nTry 'shuf --help' for more information."

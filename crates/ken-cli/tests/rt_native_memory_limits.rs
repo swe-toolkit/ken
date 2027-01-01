@@ -21,7 +21,7 @@ use std::process::Command;
 const PROFILE: &str = r#"{"stack":{"bytes":8388608},"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":4194304,"words":33554432,"data_bytes":67108864,"native_int_limbs":4194304},"persistent":{"nodes":4194304,"words":33554432,"data_bytes":67108864,"native_int_limbs":4194304}}"#;
 
 /// Counts its arguments through a list of its own.
-const PROGRAM: &str = r#"program capabilities FS AFull, RootExecution Allow
+const PROGRAM: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_pure)
 
@@ -31,12 +31,12 @@ fn lengths (words : List Bytes) : List Int =
 fn sum (numbers : List Int) (total : Int) : Int =
   match numbers { Nil ↦ total; Cons number rest ↦ sum rest (add_int total number) }
 
-fn main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode =
+fn main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode =
   match input {
     MkProcessInput arguments _ _ ↦
       match eq_int (sum (lengths arguments) (0 : Int)) (6 : Int) {
-        True ↦ host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8));
-        False ↦ host_pure AFull ExitCode (ExitCode.Failure (9 : UInt8))
+        True ↦ host_pure FullAccess ExitCode (ExitCode.Failure (7 : UInt8));
+        False ↦ host_pure FullAccess ExitCode (ExitCode.Failure (9 : UInt8))
       }
   }
 "#;

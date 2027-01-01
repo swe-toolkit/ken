@@ -37,12 +37,12 @@ shells, and all others are not. The last option for a shell wins.
 
 ## The program
 
-The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+The program declares `program capabilities FS ReadOnly "/" FollowWithinScope`:
 it reads one file, which may be any that its user can read. `RootExecution
 Allow` lets root run it. `main` reads the options and then decides on one job.
 
 ```ken
-program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
+program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Terminals (coloured_terminals)
 
@@ -104,8 +104,8 @@ data Form = AsCommand Shell | AsTable
 data Job = WriteDatabase | WriteColours Form (Option Bytes)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -114,10 +114,10 @@ proc main
           match read_valued_arguments Flag Settings b"dircolors" long_names no_letter_takes
             (first_operand_ends environment)
             after_argument no_settings argv {
-            Err ending ↦ finish_early APartial b"dircolors" ending;
+            Err ending ↦ finish_early ReadOnly b"dircolors" ending;
             Ok settings ↦
               match job_of environment settings {
-                Err ending ↦ finish_early APartial b"dircolors" ending;
+                Err ending ↦ finish_early ReadOnly b"dircolors" ending;
                 Ok job ↦ do_job cap (terminal_of environment) job
               }
           }
@@ -125,8 +125,8 @@ proc main
   }
 
 proc do_job
-      (cap : Cap APartial) (terminal : Terminal) (job : Job)
-    : HostIO APartial ExitCode
+      (cap : Cap ReadOnly) (terminal : Terminal) (job : Job)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match job {
     WriteDatabase ↦ print_all database;
@@ -135,30 +135,30 @@ proc do_job
         None ↦ print_all (written form (settings_in (read_database terminal b"" database)));
         Some name ↦
           host_bind
-            APartial
+            ReadOnly
             (Result Bytes Bytes)
             ExitCode
             (contents_of cap name)
             (λread.
               match read {
-                Err problem ↦ stop APartial b"dircolors" problem;
+                Err problem ↦ stop ReadOnly b"dircolors" problem;
                 Ok text ↦ print_or_complain form (read_database terminal name text)
               })
       }
   }
 
-proc print_all (text : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc print_all (text : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     Report
     ExitCode
-    (put_text APartial text no_report)
-    (finish APartial b"dircolors")
+    (put_text ReadOnly text no_report)
+    (finish ReadOnly b"dircolors")
 
 -- One line that is wrong is enough to print no colours at all.
 proc print_or_complain
       (form : Form) (reading : Reading)
-    : HostIO APartial ExitCode
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   match problems_in reading {
     Nil ↦ print_all (written form (settings_in reading));
@@ -167,16 +167,16 @@ proc print_or_complain
 
 proc complain_of_all
       (problems : List Bytes) (report : Report)
-    : HostIO APartial ExitCode
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   match problems {
-    Nil ↦ finish APartial b"dircolors" report;
+    Nil ↦ finish ReadOnly b"dircolors" report;
     Cons first rest ↦
       host_bind
-        APartial
+        ReadOnly
         Report
         ExitCode
-        (complain APartial b"dircolors" first report)
+        (complain ReadOnly b"dircolors" first report)
         (complain_of_all rest)
   }
 ```
@@ -829,29 +829,29 @@ one itself.
 
 ```ken
 proc contents_of
-      (cap : Cap APartial) (name : Bytes)
-    : HostIO APartial (Result Bytes Bytes)
+      (cap : Cap ReadOnly) (name : Bytes)
+    : HostIO ReadOnly (Result Bytes Bytes)
     visits [FS, Console] =
   match name {
     b"" ↦
       host_pure
-        APartial
+        ReadOnly
         (Result Bytes Bytes)
         (Err Bytes Bytes (about name (io_error_text IOError.NotFound)));
     b"-" ↦
       host_bind
-        APartial
+        ReadOnly
         (FileFold (List Bytes))
         (Result Bytes Bytes)
-        (foldStdin APartial (List Bytes) (Nil Bytes) with_chunk)
-        (λended. host_pure APartial (Result Bytes Bytes) (text_or_problem name ended));
+        (foldStdin ReadOnly (List Bytes) (Nil Bytes) with_chunk)
+        (λended. host_pure ReadOnly (Result Bytes Bytes) (text_or_problem name ended));
     _ ↦
       host_bind
-        APartial
+        ReadOnly
         (FileFold (List Bytes))
         (Result Bytes Bytes)
-        (foldFile APartial (List Bytes) cap name (Nil Bytes) with_chunk)
-        (λended. host_pure APartial (Result Bytes Bytes) (text_or_problem name ended))
+        (foldFile ReadOnly (List Bytes) cap name (Nil Bytes) with_chunk)
+        (λended. host_pure ReadOnly (Result Bytes Bytes) (text_or_problem name ended))
   }
 
 -- The last chunk comes first.

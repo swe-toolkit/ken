@@ -47,7 +47,7 @@ The tool may change what its user may, wherever that is. `FollowWithinScope`
 lets the host follow a link, as an operand such as `l` in `chmod 600 l` needs.
 
 ```ken
-program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
+program capabilities FS FullAccess "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -114,8 +114,8 @@ import Data.Text.OperandQuote (quote_operand_bytes)
 import Data.Text.ShellEscape (shell_escape_always_bytes)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -154,8 +154,8 @@ proc main
   }
 
 proc with_mode
-      (cap : Cap AFull) (options : Options) (mode : Bytes) (files : List Bytes)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (options : Options) (mode : Bytes) (files : List Bytes)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match read_mode mode {
     NoMode ↦ misuse (bytes_concat b"invalid mode: " (quote_operand_bytes mode));
@@ -168,7 +168,7 @@ proc with_mode
             options
             (λkept.
               host_bind
-                AFull
+                FullAccess
                 Status
                 ExitCode
                 (change_operands
@@ -186,22 +186,22 @@ fn needs_umask (action : Bytes) : Bytes =
 
 -- What stays the same for all files. The number is the bound of a walk, and the last part
 -- is the root if it is to be kept.
-data Job = MkJob (Cap AFull) Options (List Action) Nat (Option FileMetadata)
+data Job = MkJob (Cap FullAccess) Options (List Action) Nat (Option FileMetadata)
 
 proc with_root
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (options : Options)
-      (go_on : Option FileMetadata → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (go_on : Option FileMetadata → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match keeps_root options {
     False ↦ go_on (None FileMetadata);
     True ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError FileMetadata)
         ExitCode
-        (entry_metadata AFull cap b"/")
+        (entry_metadata FullAccess cap b"/")
         (λfound.
           match found {
             Ok root ↦ go_on (Some FileMetadata root);
@@ -228,13 +228,13 @@ data Status = MkStatus Bool LostOutput
 
 proc change_operands
       (job : Job) (operands : List Bytes) (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [FS, Console] =
   match operands {
-    Nil ↦ host_pure AFull Status status;
+    Nil ↦ host_pure FullAccess Status status;
     Cons operand rest ↦
       host_bind
-        AFull
+        FullAccess
         Status
         Status
         (change_operand job (one_last_slash operand) status)
@@ -432,7 +432,7 @@ it:
 ```ken
 proc change_operand
       (job : Job) (name : Bytes) (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [FS, Console] =
   match name {
     b"" ↦ inaccessible job name IOError.NotFound status;
@@ -440,10 +440,10 @@ proc change_operand
       match job {
         MkJob cap _ _ _ _ ↦
           host_bind
-            AFull
+            FullAccess
             (Result IOError Entry)
             Status
-            (look (MkPlace AFull cap name))
+            (look (MkPlace FullAccess cap name))
             (λfound.
               match found {
                 Err reason ↦ inaccessible job name reason status;
@@ -460,10 +460,10 @@ proc change_operand
                         status;
                     Link ↦
                       host_bind
-                        AFull
+                        FullAccess
                         (Result IOError Entry)
                         Status
-                        (follow (MkPlace AFull cap name))
+                        (follow (MkPlace FullAccess cap name))
                         (λled. change_target job name led status)
                   }
               })
@@ -472,7 +472,7 @@ proc change_operand
 
 proc change_target
       (job : Job) (name : Bytes) (led : Result IOError Entry) (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [FS, Console] =
   match led {
     Err reason ↦
@@ -505,7 +505,7 @@ proc change_operand_or_tree
       (directory : Bool)
       (before : ModeBits)
       (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [FS, Console] =
   match job {
     MkJob cap options _ limit _ ↦
@@ -515,7 +515,7 @@ proc change_operand_or_tree
             job
             limit
             limit
-            (MkPlace AFull cap name)
+            (MkPlace FullAccess cap name)
             name
             source
             directory
@@ -523,20 +523,21 @@ proc change_operand_or_tree
             status;
         True ↦
           host_bind
-            AFull
+            FullAccess
             (Result FileError (ResourceBracketResult Status Status))
             Status
             (at_folder
-              AFull
+              FullAccess
               Status
               through
               cap
               name
-              (λinner. change_opened job limit (MkPlace AFull inner b".") name source status))
+              (λinner.
+                change_opened job limit (MkPlace FullAccess inner b".") name source status))
             (λleft.
               match left {
                 Err problem ↦ inaccessible job name (cause problem) status;
-                Ok bracket ↦ host_pure AFull Status (body_value Status status bracket)
+                Ok bracket ↦ host_pure FullAccess Status (body_value Status status bracket)
               })
       }
   }
@@ -544,14 +545,14 @@ proc change_operand_or_tree
 proc change_opened
       (job : Job)
       (limit : Nat)
-      (place : Place AFull)
+      (place : Place FullAccess)
       (name : Bytes)
       (source : Source)
       (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Entry)
     Status
     (look place)
@@ -604,20 +605,20 @@ fn file_entry (directory : Bool) (metadata : FileMetadata) : Result IOError Entr
   }
 
 -- What the entry itself is.
-proc look (place : Place AFull) : HostIO AFull (Result IOError Entry) visits [FS] =
+proc look (place : Place FullAccess) : HostIO FullAccess (Result IOError Entry) visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError FileMetadata)
     (Result IOError Entry)
     (host_fs
-      AFull
+      FullAccess
       (Result FileError FileMetadata)
       (match place {
-        MkPlace cap asked ↦ file_metadata AFull cap asked
+        MkPlace cap asked ↦ file_metadata FullAccess cap asked
       }))
     (λfound.
       host_pure
-        AFull
+        FullAccess
         (Result IOError Entry)
         (match found {
           Err problem ↦ Err IOError Entry (cause problem);
@@ -625,24 +626,24 @@ proc look (place : Place AFull) : HostIO AFull (Result IOError Entry) visits [FS
         }))
 
 -- What a link leads to. Opening for metadata needs no permission on the file.
-proc follow (place : Place AFull) : HostIO AFull (Result IOError Entry) visits [FS] =
+proc follow (place : Place FullAccess) : HostIO FullAccess (Result IOError Entry) visits [FS] =
   match place {
     MkPlace cap asked ↦ follow_name cap asked
   }
 
 proc follow_name
-      (cap : Cap AFull) (name : Bytes)
-    : HostIO AFull (Result IOError Entry)
+      (cap : Cap FullAccess) (name : Bytes)
+    : HostIO FullAccess (Result IOError Entry)
     visits [FS] =
   let failed : Result IOError Entry =
     Err IOError Entry input_output
   in
     host_bind
-      AFull
+      FullAccess
       (Result FileError (ResourceBracketResult (Result IOError Entry) (Result IOError Entry)))
       (Result IOError Entry)
       (withResource
-        AFull
+        FullAccess
         (Result IOError Entry)
         (Result IOError Entry)
         cap
@@ -650,10 +651,10 @@ proc follow_name
         ResourceOpenMode.ResourceMetadata
         (λfile.
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError FileMetadata)
             (ResourceBodyResult (Result IOError Entry) (Result IOError Entry))
-            (resourceMetadata AFull file)
+            (resourceMetadata FullAccess file)
             (λfound.
               as_error
                 (Result IOError Entry)
@@ -663,7 +664,7 @@ proc follow_name
                 }))))
       (λopened.
         host_pure
-          AFull
+          FullAccess
           (Result IOError Entry)
           (match opened {
             Err problem ↦ Err IOError Entry (cause problem);
@@ -680,8 +681,8 @@ A `withResource` or `withDirectory` whose release fails keeps the body's error b
 not its value, so every body returns its result as an error.
 
 ```ken
-fn as_error (r : Type) (value : r) : HostIO AFull (ResourceBodyResult r r) =
-  host_pure AFull (ResourceBodyResult r r) (ResourceBodyErr r r value)
+fn as_error (r : Type) (value : r) : HostIO FullAccess (ResourceBodyResult r r) =
+  host_pure FullAccess (ResourceBodyResult r r) (ResourceBodyErr r r value)
 
 fn body_value (r : Type) (lost : r) (bracket : ResourceBracketResult r r) : r =
   match bracket {
@@ -733,28 +734,28 @@ proc change_entry
       (job : Job)
       (rounds : Nat)
       (levels : Nat)
-      (place : Place AFull)
+      (place : Place FullAccess)
       (name : Bytes)
       (source : Source)
       (directory : Bool)
       (before : ModeBits)
       (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [FS, Console] =
   match job {
     MkJob cap options actions _ _ ↦
       let
         after : ModeBits = changed_mode directory actions before;
-        walked : Status → HostIO AFull Status =
+        walked : Status → HostIO FullAccess Status =
           λnext.
             match bool_and directory (recursive options) {
-              False ↦ host_pure AFull Status next;
+              False ↦ host_pure FullAccess Status next;
               True ↦
                 walk job rounds levels place (place_to_read cap source place name) name next
             }
       in
         host_bind
-          AFull
+          FullAccess
           Change
           Status
           (change place source after)
@@ -763,14 +764,14 @@ proc change_entry
               IsLink ↦ leave_link options name status;
               Changed ↦
                 host_bind
-                  AFull
+                  FullAccess
                   Status
                   Status
                   (tell_done job source place name before after status)
                   walked;
               NotChanged reason ↦
                 host_bind
-                  AFull
+                  FullAccess
                   Status
                   Status
                   (tell_failure job name before after reason status)
@@ -781,19 +782,19 @@ proc change_entry
 -- An operand is listed, and looked at a second time, by its own name. To list the open
 -- directory from inside would need the right to search it.
 fn place_to_read
-      (cap : Cap AFull) (source : Source) (place : Place AFull) (name : Bytes)
-    : Place AFull =
+      (cap : Cap FullAccess) (source : Source) (place : Place FullAccess) (name : Bytes)
+    : Place FullAccess =
   match source {
-    Asked ↦ MkPlace AFull cap name;
-    AskedLink ↦ MkPlace AFull cap name;
+    Asked ↦ MkPlace FullAccess cap name;
+    AskedLink ↦ MkPlace FullAccess cap name;
     InTree ↦ place
   }
 
 -- Changes an entry of a tree only if it is no link. The host says `Unsupported` for
 -- a link, but a file system without modes can say so too. So the tool looks again.
 proc change
-      (place : Place AFull) (source : Source) (mode : ModeBits)
-    : HostIO AFull Change
+      (place : Place FullAccess) (source : Source) (mode : ModeBits)
+    : HostIO FullAccess Change
     visits [FS] =
   match place {
     MkPlace cap asked ↦
@@ -805,45 +806,48 @@ proc change
   }
 
 proc change_in_tree
-      (cap : Cap AFull) (name : Bytes) (mode : ModeBits)
-    : HostIO AFull Change
+      (cap : Cap FullAccess) (name : Bytes) (mode : ModeBits)
+    : HostIO FullAccess Change
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError Unit)
     Change
     (host_fs
-      AFull
+      FullAccess
       (Result FileError Unit)
-      (change_entry_mode AFull cap name (mode_number mode)))
+      (change_entry_mode FullAccess cap name (mode_number mode)))
     (λdone.
       match done {
-        Ok _ ↦ host_pure AFull Change Changed;
+        Ok _ ↦ host_pure FullAccess Change Changed;
         Err problem ↦
           match has_errno 95 (cause problem) {
-            False ↦ host_pure AFull Change (NotChanged (cause problem));
+            False ↦ host_pure FullAccess Change (NotChanged (cause problem));
             True ↦
               host_bind
-                AFull
+                FullAccess
                 (Result IOError Entry)
                 Change
-                (look (MkPlace AFull cap name))
-                (λseen. host_pure AFull Change (refused_for (cause problem) seen))
+                (look (MkPlace FullAccess cap name))
+                (λseen. host_pure FullAccess Change (refused_for (cause problem) seen))
           }
       })
 
 proc change_followed
-      (cap : Cap AFull) (name : Bytes) (mode : ModeBits)
-    : HostIO AFull Change
+      (cap : Cap FullAccess) (name : Bytes) (mode : ModeBits)
+    : HostIO FullAccess Change
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError Unit)
     Change
-    (host_fs AFull (Result FileError Unit) (change_mode AFull cap name (mode_number mode)))
+    (host_fs
+      FullAccess
+      (Result FileError Unit)
+      (change_mode FullAccess cap name (mode_number mode)))
     (λdone.
       host_pure
-        AFull
+        FullAccess
         Change
         (match done {
           Ok _ ↦ Changed;
@@ -862,10 +866,10 @@ fn refused_for (reason : IOError) (seen : Result IOError Entry) : Change =
 
 proc leave_link
       (options : Options) (name : Bytes) (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [Console] =
   match verbose options {
-    False ↦ host_pure AFull Status status;
+    False ↦ host_pure FullAccess Status status;
     True ↦
       announce
         (around
@@ -878,12 +882,12 @@ proc leave_link
 proc tell_done
       (job : Job)
       (source : Source)
-      (place : Place AFull)
+      (place : Place FullAccess)
       (name : Bytes)
       (before : ModeBits)
       (after : ModeBits)
       (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [FS, Console] =
   match job {
     MkJob _ options _ _ _ ↦
@@ -891,7 +895,7 @@ proc tell_done
         False ↦ tell_change job name (same_mode before after) before after status;
         True ↦
           host_bind
-            AFull
+            FullAccess
             (Result IOError Entry)
             Status
             (match source {
@@ -921,7 +925,7 @@ proc tell_seen
       (after : ModeBits)
       (seen : Result IOError Entry)
       (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [Console] =
   match seen {
     Err reason ↦ tell_unseen job name before after (io_error_text reason) status;
@@ -939,10 +943,10 @@ proc tell_unseen
       (after : ModeBits)
       (reason : Bytes)
       (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [Console] =
   host_bind
-    AFull
+    FullAccess
     Status
     Status
     (warn job (because b"getting new attributes of " name reason) status)
@@ -992,16 +996,16 @@ proc walk
       (job : Job)
       (rounds : Nat)
       (levels : Nat)
-      (place : Place AFull)
-      (to_read : Place AFull)
+      (place : Place FullAccess)
+      (to_read : Place FullAccess)
       (directory : Bytes)
       (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [FS, Console] =
   match job {
     MkJob _ _ _ limit _ ↦
       host_bind
-        AFull
+        FullAccess
         Listing
         Status
         (list_place limit to_read)
@@ -1030,27 +1034,27 @@ proc change_entries
       (job : Job)
       (rounds : Nat)
       (levels : Nat)
-      (folder : Place AFull)
+      (folder : Place FullAccess)
       (directory : Bytes)
       (names : List Bytes)
       (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [FS, Console] =
   match names {
-    Nil ↦ host_pure AFull Status status;
+    Nil ↦ host_pure FullAccess Status status;
     Cons first rest ↦
       let
         name : Bytes = name_inside directory first;
-        place : Place AFull = place_inside folder first
+        place : Place FullAccess = place_inside folder first
       in
         host_bind
-          AFull
+          FullAccess
           Status
           Status
           (match job {
             MkJob _ options _ _ _ ↦
               host_bind
-                AFull
+                FullAccess
                 (Result IOError Entry)
                 Status
                 (look place)
@@ -1081,9 +1085,9 @@ proc change_entries
           (λnext. change_entries job rounds levels folder directory rest next)
   }
 
-fn place_inside (folder : Place AFull) (name : Bytes) : Place AFull =
+fn place_inside (folder : Place FullAccess) (name : Bytes) : Place FullAccess =
   match folder {
-    MkPlace cap asked ↦ MkPlace AFull cap (asked_inside asked name)
+    MkPlace cap asked ↦ MkPlace FullAccess cap (asked_inside asked name)
   }
 ```
 
@@ -1104,21 +1108,24 @@ seconds of processor time with 117 names of 250 octets in it, and longer with
 ```ken
 data Listing = Names (List Bytes) | Unread Bytes
 
-proc list_place (limit : Nat) (place : Place AFull) : HostIO AFull Listing visits [FS] =
+proc list_place
+      (limit : Nat) (place : Place FullAccess)
+    : HostIO FullAccess Listing
+    visits [FS] =
   match place {
     MkPlace cap asked ↦ list_directory cap limit asked
   }
 
 proc list_directory
-      (cap : Cap AFull) (limit : Nat) (path : Bytes)
-    : HostIO AFull Listing
+      (cap : Cap FullAccess) (limit : Nat) (path : Bytes)
+    : HostIO FullAccess Listing
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError (ResourceBracketResult Listing Listing))
     Listing
     (withDirectory
-      AFull
+      FullAccess
       Listing
       Listing
       cap
@@ -1126,7 +1133,7 @@ proc list_directory
       (λdir. read_names dir limit limit limit (Nil Bytes)))
     (λopened.
       host_pure
-        AFull
+        FullAccess
         Listing
         (match opened {
           Err problem ↦ Unread (io_error_text (cause problem));
@@ -1136,7 +1143,7 @@ proc list_directory
 -- `names` holds the names so far, newest first.
 proc read_names
       (dir : DirectoryHandle) (limit : Nat) (rounds : Nat) (batches : Nat) (names : List Bytes)
-    : HostIO AFull (ResourceBodyResult Listing Listing)
+    : HostIO FullAccess (ResourceBodyResult Listing Listing)
     visits [FS] =
   match batches {
     Zero ↦
@@ -1146,10 +1153,10 @@ proc read_names
       };
     Suc fewer ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError DirectoryProgress)
         (ResourceBodyResult Listing Listing)
-        (readDirectoryBatch AFull dir)
+        (readDirectoryBatch FullAccess dir)
         (λread.
           match read {
             Err problem ↦ as_error Listing (Unread (resource_reason problem));
@@ -1200,7 +1207,7 @@ proc tell_change
       (before : ModeBits)
       (after : ModeBits)
       (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [Console] =
   match job {
     MkJob _ options _ _ _ ↦
@@ -1212,8 +1219,8 @@ proc tell_change
             match same {
               True ↦
                 match report {
-                  Silent ↦ host_pure AFull Status status;
-                  Changes ↦ host_pure AFull Status status;
+                  Silent ↦ host_pure FullAccess Status status;
+                  Changes ↦ host_pure FullAccess Status status;
                   Everything ↦
                     announce
                       (around mode_of b" retained as " (bytes_concat (in_full after) b"\n"))
@@ -1221,7 +1228,7 @@ proc tell_change
                 };
               False ↦
                 match report {
-                  Silent ↦ host_pure AFull Status status;
+                  Silent ↦ host_pure FullAccess Status status;
                   Changes ↦ announce (around mode_of b" changed" (from_to before after)) status;
                   Everything ↦
                     announce (around mode_of b" changed" (from_to before after)) status
@@ -1237,7 +1244,7 @@ proc tell_failure
       (after : ModeBits)
       (reason : IOError)
       (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [Console] =
   fail_with
     job
@@ -1272,13 +1279,13 @@ fn letters_of (mode : ModeBits) : Bytes =
 
 proc inaccessible
       (job : Job) (name : Bytes) (reason : IOError) (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [Console] =
   fail job name (because b"cannot access " name (io_error_text reason)) status
 
 proc fail
       (job : Job) (name : Bytes) (message : Bytes) (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [Console] =
   fail_with
     job
@@ -1287,9 +1294,9 @@ proc fail
     status
 
 -- This message comes under -f too, and has no line under -v.
-proc keep_root (name : Bytes) (status : Status) : HostIO AFull Status visits [Console] =
+proc keep_root (name : Bytes) (status : Status) : HostIO FullAccess Status visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     Status
     (report_problem
@@ -1304,7 +1311,7 @@ proc keep_root (name : Bytes) (status : Status) : HostIO AFull Status visits [Co
         b"\nchmod: use --no-preserve-root to override this failsafe\n"))
     (λ_.
       host_pure
-        AFull
+        FullAccess
         Status
         (match status {
           MkStatus _ output ↦ MkStatus True (after_message output)
@@ -1313,21 +1320,21 @@ proc keep_root (name : Bytes) (status : Status) : HostIO AFull Status visits [Co
 -- The message for stderr, but not under -f.
 proc warn
       (job : Job) (message : Bytes) (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [Console] =
   match job {
     MkJob _ options _ _ _ ↦
       match quiet options {
-        True ↦ host_pure AFull Status status;
+        True ↦ host_pure FullAccess Status status;
         False ↦
           host_bind
-            AFull
+            FullAccess
             (Result IOError Unit)
             Status
             (report_problem (around b"chmod: " message b"\n"))
             (λ_.
               host_pure
-                AFull
+                FullAccess
                 Status
                 (match status {
                   MkStatus failed output ↦ MkStatus failed (after_message output)
@@ -1338,12 +1345,12 @@ proc warn
 -- The message for stderr, and the line for stdout under -v.
 proc fail_with
       (job : Job) (message : Bytes) (line : Bytes) (status : Status)
-    : HostIO AFull Status
+    : HostIO FullAccess Status
     visits [Console] =
   match job {
     MkJob _ options _ _ _ ↦
       host_bind
-        AFull
+        FullAccess
         Status
         Status
         (warn
@@ -1354,27 +1361,27 @@ proc fail_with
           }))
         (λnext.
           match verbose options {
-            False ↦ host_pure AFull Status next;
+            False ↦ host_pure FullAccess Status next;
             True ↦ announce line next
           })
   }
 
-proc announce (line : Bytes) (status : Status) : HostIO AFull Status visits [Console] =
+proc announce (line : Bytes) (status : Status) : HostIO FullAccess Status visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     Status
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout line))
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout line))
     (λwritten.
       host_pure
-        AFull
+        FullAccess
         Status
         (match status {
           MkStatus failed output ↦ MkStatus failed (after_write written output)
         }))
 
-proc report_problem (text : Bytes) : HostIO AFull (Result IOError Unit) visits [Console] =
-  host_console AFull (Result IOError Unit) (write ConsoleStream.Stderr text)
+proc report_problem (text : Bytes) : HostIO FullAccess (Result IOError Unit) visits [Console] =
+  host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stderr text)
 
 fn because (what : Bytes) (name : Bytes) (reason : Bytes) : Bytes =
   bytes_concat (around what (shell_escape_always_bytes name) b": ") reason
@@ -1398,14 +1405,14 @@ A message on stderr after the last lost line makes GNU forget it, and the line
 is then `chmod: write error`.
 
 ```ken
-proc finish (status : Status) : HostIO AFull ExitCode visits [Console] =
+proc finish (status : Status) : HostIO FullAccess ExitCode visits [Console] =
   match status {
     MkStatus failed output ↦
       match write_error_text output {
         Some problem ↦ say (around b"chmod: " problem b"\n");
         None ↦
           host_pure
-            AFull
+            FullAccess
             ExitCode
             (match failed {
               True ↦ ExitCode.Failure 1;
@@ -1414,18 +1421,18 @@ proc finish (status : Status) : HostIO AFull ExitCode visits [Console] =
       }
   }
 
-proc misuse (problem : Bytes) : HostIO AFull ExitCode visits [Console] =
+proc misuse (problem : Bytes) : HostIO FullAccess ExitCode visits [Console] =
   say (around b"chmod: " problem b"\nTry 'chmod --help' for more information.\n")
 
 -- Writes `text` to stderr and exits with 1. A failure to write it is not
 -- reported.
-proc say (text : Bytes) : HostIO AFull ExitCode visits [Console] =
+proc say (text : Bytes) : HostIO FullAccess ExitCode visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
     (report_problem text)
-    (λ_. host_pure AFull ExitCode (ExitCode.Failure 1))
+    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure 1))
 ```
 
 ## Divergences from GNU

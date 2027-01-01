@@ -11,9 +11,9 @@ only; they do not execute this seed. Full-workspace CI, publication, landing,
 native parity and trusted-base measurement are not claimed by this seed.
 
 For valid Unix addresses the harness uses a fresh short canonical scratch CWD
-`D` and its spelling `R` as the default `FS AFull` root, keeping valid path
+`D` and its spelling `R` as the default `FS FullAccess` root, keeping valid path
 spellings within 2–107 bytes. For the confinement fixture, use canonical CWD
-`D`, `FS AFull "./jail"`, and `R = canonicalize(D/jail)`, with a pre-created
+`D`, `FS FullAccess "./jail"`, and `R = canonicalize(D/jail)`, with a pre-created
 sibling `D/outside`. A fixed seven-byte payload `P` is read into a checked
 buffer to obtain a `BufferSpan`. Fixtures read their arguments from the end
 and match carried error identities by pattern. The abstract namespace is not
@@ -38,7 +38,7 @@ used in these rows.
 
 - promise class: durable invariant.
 - spec: §1.13 `program capabilities Net <class>+`; §1.13.1 bind.
-- given: a program declaring `FS AFull` and no `Net` class whose `main`
+- given: a program declaring `FS FullAccess` and no `Net` class whose `main`
   visits `[Net]` and binds a Unix datagram socket at `R/none.sock`.
 - expect: the program is refused at program admission before `main` runs;
   no inode exists at `R/none.sock`. At the host boundary, a bind presented
@@ -90,7 +90,7 @@ used in these rows.
   admits its bind: IPv4 receiver and sender both bound at `127.0.0.1` port 0
   under `Net Loopback`; IPv6 receiver and sender both bound at `::1` port 0
   under `Net Loopback`; Unix receiver `R/max-receiver.sock` and sender
-  `R/max-sender.sock` under `Net Unix` with the default `FS AFull` root `R`
+  `R/max-sender.sock` under `Net Unix` with the default `FS FullAccess` root `R`
   of the Unix fixture above. Both binds of each family must acquire
   `ResourceKind.SocketDatagram`; a refused bind fails the case rather than
   reaching the payload oracle. Read the receiver's address with

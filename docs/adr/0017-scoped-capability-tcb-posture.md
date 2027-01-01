@@ -30,7 +30,7 @@
 ## Context
 
 FS write/delete currently ship **functional but honestly over-privileged**:
-coarse authority (`ANone`/`APartial`/`AFull`) confines *nothing to a path* —
+coarse authority (`NoAccess`/`ReadOnly`/`FullAccess`) confines *nothing to a path* —
 `authorizes(cap, path)` (`eval.rs:2859`) receives the path and ignores it. Until
 a scoped model lands, Ken cannot advertise least-privilege confinement. The
 Program I contract §3.2 fixes *what* the capability must carry and the
@@ -119,7 +119,7 @@ Stated plainly, what is and is not guaranteed:
 - **Guaranteed:** the surface type discipline (`Cap` is opaque and unforgeable
   from Ken; the sole entry is the untrusted runner mint at the program boundary,
   bounded by the declared authority); the coarse static gate (write requires
-  `AFull` monomorphically); and — *once the driver is built and its
+  `FullAccess` monomorphically); and — *once the driver is built and its
   discriminators pass* — that FS operations are confined to the granted subtree,
   rights, and symlink policy at runtime.
 - **NOT guaranteed by the kernel:** least-privilege **path confinement is a
@@ -138,7 +138,7 @@ Stated plainly, what is and is not guaranteed:
 surface type index.** The surface type stays `Cap : Auth -> Type0` (coarse). The
 type system already cannot destruct the opaque `Cap`, so a richer *value* is
 invisible to it → **zero surface-type change, zero kernel change**, and the
-static write⇒`AFull` gate is preserved. Rights × scope confinement is the
+static write⇒`FullAccess` gate is preserved. Rights × scope confinement is the
 **runtime** refinement `authorizes` enforces.
 
 - *Deferred alternative, named so it is not re-litigated mid-build:*
@@ -194,7 +194,7 @@ checking in order, all fail-closed:
 
 1. decode `EvalVal::Cap` (non-`Cap` → deny, as today);
 2. **rights:** `op.required_right() ∈ scope.rights` else `RightNotHeld`;
-3. **coarse authority** (defense-in-depth: write still requires `AFull`);
+3. **coarse authority** (defense-in-depth: write still requires `FullAccess`);
 4. **Scope:** resolve `target` one component at a time, relative to
    `scope.root`, never by string concatenation or normalization. An absolute
    operand, a `..` in the operand, an absolute link text, and a `..` in a
@@ -368,7 +368,7 @@ inverts both.
 No kernel rule and no new trusted primitive (§1 confirms none is needed). The
 I-4 wrapper surface and its Option (ii) are **not** reopened — attenuation stays
 runner/elaborator-side, there is no Ken-callable `attenuate`, and write stays
-`AFull`-gated and monomorphic. CLI grants and OS sandboxing remain out of scope
+`FullAccess`-gated and monomorphic. CLI grants and OS sandboxing remain out of scope
 — this ADR is about what the driver enforces on a *minted* cap, not how the
 operator grants one.
 

@@ -1,4 +1,4 @@
-program capabilities FS AFull, Process, RootExecution Allow
+program capabilities FS FullAccess, Process, RootExecution Allow
 
 import Capability.Process.Child
   (ChildPipe, spawn_plan, take_stdin, wait_child, withChild, with_stdin)
@@ -12,16 +12,16 @@ import Capability.System.Resource
     ResourceBracketOk,
     ResourceBracketResult)
 
-const failed : HostIO AFull (ResourceBodyResult Unit Unit) =
-  host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+const failed : HostIO FullAccess (ResourceBodyResult Unit Unit) =
+  host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
 
 fn after_wait
       (outcome : Result ResourceError ChildExit)
-    : HostIO AFull (ResourceBodyResult Unit Unit) =
+    : HostIO FullAccess (ResourceBodyResult Unit Unit) =
   match outcome {
     Ok (ChildExit.Exited code) ↦
       match code {
-        0 ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+        0 ↦ host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
         _ ↦ failed
       };
     Ok _ ↦ failed;
@@ -30,37 +30,37 @@ fn after_wait
 
 proc child_body
       (child : Resource ResourceKind.ChildProcess)
-    : HostIO AFull (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
     visits [Process] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (Resource ResourceKind.PipeWrite))
     (ResourceBodyResult Unit Unit)
-    (take_stdin AFull child)
+    (take_stdin FullAccess child)
     (λtaken.
       match taken {
         Ok _ ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError ChildExit)
             (ResourceBodyResult Unit Unit)
-            (wait_child AFull child)
+            (wait_child FullAccess child)
             (λwaited. after_wait waited);
         Err _ ↦ failed
       })
 
 proc main
-      (_input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Process] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError (ResourceBracketResult Unit Unit))
         ExitCode
         (withChild
-          AFull
+          FullAccess
           Unit
           Unit
           cap
@@ -75,8 +75,8 @@ proc main
           child_body)
         (λoutcome.
           match outcome {
-            Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
-            Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure 73);
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 74)
+            Ok (ResourceBracketOk _) ↦ host_pure FullAccess ExitCode ExitCode.Success;
+            Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 73);
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure 74)
           })
   }

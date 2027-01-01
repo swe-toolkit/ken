@@ -1,4 +1,4 @@
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_pure)
 
@@ -30,10 +30,10 @@ fn digest (texts : List String) (seen : Int) : Int =
     Cons text rest ↦ digest rest (mix (octets (bytes_to_list (bytes_encode text)) seen) (7 : Int))
   }
 
-fn main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode =
+fn main (input : ProcessInput) (caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode =
   match input {
     MkProcessInput arguments _ _ ↦
-      host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (match arguments {
+      host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (match arguments {
         Nil ↦ digest written (1 : Int);
         Cons _ _ ↦ digest (decoded arguments) (1 : Int)
       })))

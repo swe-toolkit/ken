@@ -394,7 +394,7 @@ fn rosetta_program_source(slug: &str, ken_src_path: &Path) -> String {
         return own_src;
     }
     let mut body = own_src
-        .strip_prefix("program capabilities FS APartial\n")
+        .strip_prefix("program capabilities FS ReadOnly\n")
         .expect("runnable Rosetta source starts with its program header")
         .to_owned();
     if slug == "merge-sort" {
@@ -410,7 +410,7 @@ fn rosetta_program_source(slug: &str, ken_src_path: &Path) -> String {
     // flattened provider still needs DecEq and leqChar before its declarations.
     let other_imports = "import Core.Classes.LawfulClasses (DecEq, leqChar)\n";
     format!(
-        "program capabilities FS APartial\n\
+        "program capabilities FS ReadOnly\n\
          import Core.Logic.Conjunction (And, and_intro, and_fst, and_snd)\n\
          {other_imports}{}\n{body}",
         collections_prelude()

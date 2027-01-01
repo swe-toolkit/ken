@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 -- Folds the octets of a decimal argument into a size, performs one read of
 -- standard input with that size, and prints the octets it answers.
@@ -23,31 +23,31 @@ fn chunk (outcome : Result IOError ReadResult) : Bytes =
   }
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match input {
     MkProcessInput arguments _ _ ↦
       match arguments {
-        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
+        Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 2);
         Cons text _ ↦
           host_bind
-            AFull
+            FullAccess
             (Result IOError ReadResult)
             ExitCode
             (host_console
-              AFull
+              FullAccess
               (Result IOError ReadResult)
               (read ConsoleStream.Stdin (parse_size text)))
             (λoutcome.
               host_bind
-                AFull
+                FullAccess
                 (Result IOError Unit)
                 ExitCode
                 (host_console
-                  AFull
+                  FullAccess
                   (Result IOError Unit)
                   (write ConsoleStream.Stdout (chunk outcome)))
-                (λ_. host_pure AFull ExitCode ExitCode.Success))
+                (λ_. host_pure FullAccess ExitCode ExitCode.Success))
       }
   }

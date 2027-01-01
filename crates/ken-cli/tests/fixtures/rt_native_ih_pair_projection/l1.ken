@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_pure)
 
@@ -23,11 +23,11 @@ fn find (entries : List (Pair Nat UInt8)) : UInt8 =
   }
 
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   host_pure
-    AFull
+    FullAccess
     ExitCode
     (ExitCode.Failure
       (find

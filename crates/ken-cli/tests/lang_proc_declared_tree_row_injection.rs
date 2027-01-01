@@ -57,7 +57,7 @@ fn refuses_label(case: &str, source: &str, label: &str) {
 fn auth_index_a_two_caps_ambient_console_is_accepted() {
     accepts(
         "A ambient Console",
-        "proc p (src : Cap APartial) (dst : Cap AFull) : Nat visits [Console] = Suc Zero",
+        "proc p (src : Cap ReadOnly) (dst : Cap FullAccess) : Nat visits [Console] = Suc Zero",
     );
 }
 
@@ -66,8 +66,8 @@ fn auth_index_b_two_caps_declared_host_tree_is_accepted() {
     accepts(
         "B declared HostIO",
         "import Capability.Process.Exit (host_pure)\n\
-         proc copy (src : Cap AFull) (dst : Cap APartial) : HostIO AFull Unit \
-         visits [FS, Console] = host_pure AFull Unit MkUnit",
+         proc copy (src : Cap FullAccess) (dst : Cap ReadOnly) : HostIO FullAccess Unit \
+         visits [FS, Console] = host_pure FullAccess Unit MkUnit",
     );
 }
 
@@ -76,8 +76,8 @@ fn auth_index_c_two_caps_declared_fs_tree_is_accepted() {
     accepts(
         "C declared FS",
         "import Capability.Filesystem.Authority (FS)\n\
-         proc copy (src : Cap AFull) (dst : Cap APartial) (t : FS AFull Unit) \
-         : FS AFull Unit visits [FS] = t",
+         proc copy (src : Cap FullAccess) (dst : Cap ReadOnly) (t : FS FullAccess Unit) \
+         : FS FullAccess Unit visits [FS] = t",
     );
 }
 
@@ -85,7 +85,7 @@ fn auth_index_c_two_caps_declared_fs_tree_is_accepted() {
 fn auth_index_d_two_caps_ambient_clock_is_accepted() {
     accepts(
         "D ambient Clock",
-        "proc p (src : Cap APartial) (dst : Cap AFull) : Nat visits [Clock] = Suc Zero",
+        "proc p (src : Cap ReadOnly) (dst : Cap FullAccess) : Nat visits [Clock] = Suc Zero",
     );
 }
 
@@ -104,14 +104,14 @@ fn r1_clock_cannot_inject_into_console_tree() {
     );
 }
 
-const HOST_RET: &str = "host_pure APartial Unit MkUnit";
+const HOST_RET: &str = "host_pure ReadOnly Unit MkUnit";
 
 #[test]
 fn r2_host_operation_labels_inject_only_into_their_family() {
     for (case, row) in [("R2 host family", "FS, FsOpen"), ("R2 FS", "FS")] {
         accepts(
             case,
-            &format!("import Capability.Process.Exit (host_pure)\nproc h : HostIO APartial Unit visits [{row}] = {HOST_RET}"),
+            &format!("import Capability.Process.Exit (host_pure)\nproc h : HostIO ReadOnly Unit visits [{row}] = {HOST_RET}"),
         );
     }
     refuses_label(
@@ -175,10 +175,10 @@ fn host_tree_source(tree: HostTree, label: &str) -> String {
         HostTree::Clock => ("import Capability.Time.WallClock (ClockIO)\n", "ClockIO"),
         // No public EntropyIO exists. HostIO is the narrowest public tree
         // signature containing EntropyOp through its AmbientOp summand.
-        HostTree::Entropy => ("", "HostIO APartial"),
+        HostTree::Entropy => ("", "HostIO ReadOnly"),
         HostTree::Fs => (
             "import Capability.Filesystem.Authority (FS)\n",
-            "FS APartial",
+            "FS ReadOnly",
         ),
     };
     format!("{import}proc p (t : {signature} Unit) : {signature} Unit visits [{label}] = t")
@@ -227,14 +227,14 @@ fn r4_fs_tree_does_not_admit_an_ambient_label() {
     accepts(
         "R4 FS and FsOpen",
         "import Capability.Filesystem.Authority (FS, read_bytes)\n\
-         proc r (c : Cap AFull) : FS AFull (Result FileError Bytes) \
-         visits [FS, FsOpen] = read_bytes AFull c (bytes_encode \"x\")",
+         proc r (c : Cap FullAccess) : FS FullAccess (Result FileError Bytes) \
+         visits [FS, FsOpen] = read_bytes FullAccess c (bytes_encode \"x\")",
     );
     refuses_label(
         "R4 Console in FS",
         "import Capability.Filesystem.Authority (FS, read_bytes)\n\
-         proc r (c : Cap AFull) : FS AFull (Result FileError Bytes) \
-         visits [FS, Console] = read_bytes AFull c (bytes_encode \"x\")",
+         proc r (c : Cap FullAccess) : FS FullAccess (Result FileError Bytes) \
+         visits [FS, Console] = read_bytes FullAccess c (bytes_encode \"x\")",
         "Console",
     );
 }
@@ -303,8 +303,8 @@ fn r6c_local_label_cannot_inject_into_host_tree() {
         "R6 user label in HostIO",
         "import Capability.Console.Text (flush)\n\
          import Capability.Process.Exit (host_console)\n\
-         proc target (_value : Unit) : HostIO AFull (Result IOError Unit) \
-         visits [Console, Local] = host_console AFull (Result IOError Unit) \
+         proc target (_value : Unit) : HostIO FullAccess (Result IOError Unit) \
+         visits [Console, Local] = host_console FullAccess (Result IOError Unit) \
          (flush ConsoleStream.Stdout)",
         "Local",
     );

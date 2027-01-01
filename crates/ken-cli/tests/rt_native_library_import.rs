@@ -549,7 +549,7 @@ fn a_source_outside_a_catalog_can_import_a_library() {
     let folder = Folder(tempfile::tempdir().unwrap());
     folder.write(
         "main.ken",
-        "program capabilities FS AFull, RootExecution Allow
+        "program capabilities FS FullAccess, RootExecution Allow
 
 import L (f)
 

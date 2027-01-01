@@ -13,7 +13,7 @@ use std::process::{Command, Output};
 
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":64},"invocation":{"nodes":4096,"words":16384,"data_bytes":65536,"native_int_limbs":4096},"persistent":{"nodes":4096,"words":16384,"data_bytes":65536,"native_int_limbs":4096}}"#;
 
-const TYPES: &str = r#"program capabilities FS APartial
+const TYPES: &str = r#"program capabilities FS ReadOnly
 
 import Capability.Process.Exit (host_pure)
 
@@ -34,17 +34,17 @@ fn line (d : Nat) (z : Int) : Line =
 "#;
 
 const MAIN: &str = r#"
-proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode visits [FS] =
   match input {
     MkProcessInput arguments _ _ ↦
       match arguments {
-        Nil ↦ host_pure APartial ExitCode (ExitCode.Failure 9);
+        Nil ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 9);
         Cons first _ ↦
           let n : Int = sub_int (bytes_length first) 1 in
           match ANSWER {
-            True ↦ host_pure APartial ExitCode ExitCode.Success;
-            False ↦ host_pure APartial ExitCode (ExitCode.Failure 5)
+            True ↦ host_pure ReadOnly ExitCode ExitCode.Success;
+            False ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 5)
           }
       }
   }

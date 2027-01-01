@@ -117,7 +117,7 @@ the range case.
 
   ```ken
   theorem fs_type_probe
-      (computation : FS AFull (Result FileError Bytes)) : Top = Proved
+      (computation : FS FullAccess (Result FileError Bytes)) : Top = Proved
 
   const window_probe : BufferWindow = MkBufferWindow 1 2
 

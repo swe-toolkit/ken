@@ -1,6 +1,6 @@
 //! I-3 CA3 FS floor: non-constant surface, total values, and capture seam.
 
-use ken_elaborator::capabilities::{Cap, AUTH_FULL, AUTH_PARTIAL};
+use ken_elaborator::capabilities::{Cap, AUTH_FULL_ACCESS, AUTH_READ_ONLY};
 use ken_interp::{CaptureHost, ConsoleIds, EvalStore, EvalVal, FSIds, FsTrace};
 use ken_kernel::{GlobalId, Term};
 
@@ -55,10 +55,10 @@ fn drive(
         &env.elab.env,
         &mut store,
     );
-    let auth_name = if authority == AUTH_FULL {
-        "AFull"
+    let auth_name = if authority == AUTH_FULL_ACCESS {
+        "FullAccess"
     } else {
-        "APartial"
+        "ReadOnly"
     };
     function = ken_interp::apply(
         function,
@@ -159,14 +159,14 @@ fn full_authority_drives_virtual_fs_path_arms_with_exact_state_and_trace() {
         &env,
         &mut host,
         "create_directory",
-        AUTH_FULL,
+        AUTH_FULL_ACCESS,
         vec![bytes(b"root/sub")],
     ));
     ok(&drive(
         &env,
         &mut host,
         "write_file",
-        AUTH_FULL,
+        AUTH_FULL_ACCESS,
         vec![
             bytes(b"root/sub/a\xff"),
             EvalVal::Ctor {
@@ -180,42 +180,42 @@ fn full_authority_drives_virtual_fs_path_arms_with_exact_state_and_trace() {
         &env,
         &mut host,
         "append_file",
-        AUTH_FULL,
+        AUTH_FULL_ACCESS,
         vec![bytes(b"root/sub/a\xff"), bytes(b"-two")],
     ));
     ok(&drive(
         &env,
         &mut host,
         "read_bytes",
-        AUTH_FULL,
+        AUTH_FULL_ACCESS,
         vec![bytes(b"root/sub/a\xff")],
     ));
     ok(&drive(
         &env,
         &mut host,
         "file_metadata",
-        AUTH_FULL,
+        AUTH_FULL_ACCESS,
         vec![bytes(b"root/sub/a\xff")],
     ));
     ok(&drive(
         &env,
         &mut host,
         "rename_file",
-        AUTH_FULL,
+        AUTH_FULL_ACCESS,
         vec![bytes(b"root/sub/a\xff"), bytes(b"root/sub/b\xff")],
     ));
     ok(&drive(
         &env,
         &mut host,
         "remove_file",
-        AUTH_FULL,
+        AUTH_FULL_ACCESS,
         vec![bytes(b"root/sub/b\xff")],
     ));
     ok(&drive(
         &env,
         &mut host,
         "remove_directory",
-        AUTH_FULL,
+        AUTH_FULL_ACCESS,
         vec![
             EvalVal::Ctor {
                 id: env.console.false_id,
@@ -281,7 +281,7 @@ fn named_errors_and_write_gate_are_total_and_discriminating() {
         &env,
         &mut host,
         "write_file",
-        AUTH_FULL,
+        AUTH_FULL_ACCESS,
         vec![
             bytes(b"root/existing"),
             EvalVal::Ctor {
@@ -297,7 +297,7 @@ fn named_errors_and_write_gate_are_total_and_discriminating() {
         &env,
         &mut host,
         "remove_directory",
-        AUTH_FULL,
+        AUTH_FULL_ACCESS,
         vec![
             EvalVal::Ctor {
                 id: env.console.false_id,
@@ -313,7 +313,7 @@ fn named_errors_and_write_gate_are_total_and_discriminating() {
         &env,
         &mut host,
         "write_file",
-        AUTH_PARTIAL,
+        AUTH_READ_ONLY,
         vec![
             bytes(b"root/denied"),
             EvalVal::Ctor {

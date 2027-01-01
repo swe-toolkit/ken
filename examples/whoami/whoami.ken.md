@@ -33,7 +33,7 @@ The tool touches no file, so it declares no right to any. Nothing it does is
 dangerous as root, and `RootExecution Allow` lets root run it.
 
 ```ken
-program capabilities FS ANone, RootExecution Allow
+program capabilities FS NoAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_bind)
 
@@ -50,19 +50,19 @@ import Data.Binary.BytesJoin (bytes_join)
 import Data.Text.OperandQuote (quote_operand_bytes)
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps ANone)
-    : HostIO ANone ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps NoAccess)
+    : HostIO NoAccess ExitCode
     visits [System, Console] =
   match input {
     MkProcessInput argv env _ ↦
       match read_operands b"whoami" help_text version_text (first_operand_ends env) argv {
-        Err ending ↦ finish_early ANone b"whoami" ending;
+        Err ending ↦ finish_early NoAccess b"whoami" ending;
         Ok operands ↦
           match operands {
             Nil ↦ print_user;
             Cons first _ ↦
               finish_early
-                ANone
+                NoAccess
                 b"whoami"
                 (misuse b"whoami" (bytes_concat b"extra operand " (quote_operand_bytes first)))
           }
@@ -77,34 +77,34 @@ number without a name gives a message and no output. If the database fails, the
 message has the reason, so the two can be told apart.
 
 ```ken
-proc print_user : HostIO ANone ExitCode visits [System, Console] =
+proc print_user : HostIO NoAccess ExitCode visits [System, Console] =
   host_bind
-    ANone
+    NoAccess
     (Result Bytes ProcessIdentity)
     ExitCode
-    (this_process ANone)
+    (this_process NoAccess)
     (λanswer.
       match answer {
-        Err problem ↦ stop ANone b"whoami" problem;
+        Err problem ↦ stop NoAccess b"whoami" problem;
         Ok identity ↦ print_name (identity_effective_user identity)
       })
 
-proc print_name (user : Int) : HostIO ANone ExitCode visits [System, Console] =
+proc print_name (user : Int) : HostIO NoAccess ExitCode visits [System, Console] =
   host_bind
-    ANone
+    NoAccess
     (Result IOError (Option Bytes))
     ExitCode
-    (name_of ANone OfUser user)
+    (name_of NoAccess OfUser user)
     (λfound.
       match name_or_problem OfUser user found {
-        Err problem ↦ stop ANone b"whoami" problem;
+        Err problem ↦ stop NoAccess b"whoami" problem;
         Ok name ↦
           host_bind
-            ANone
+            NoAccess
             Report
             ExitCode
-            (put_text ANone (bytes_concat name b"\n") no_report)
-            (finish ANone b"whoami")
+            (put_text NoAccess (bytes_concat name b"\n") no_report)
+            (finish NoAccess b"whoami")
       })
 ```
 

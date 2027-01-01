@@ -20,7 +20,7 @@ const RESOURCE_PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709
 /// Performs a step for every three arguments, and prints `= OCTETS` or
 /// `! OPERATION OPERAND CAUSE` from the error, and then `MARK`. `POLICY` stands for
 /// what is done with links. The steps are those of `Step`.
-const PROGRAM: &str = r#"program capabilities FS AFull POLICY
+const PROGRAM: &str = r#"program capabilities FS FullAccess POLICY
 import Capability.Console.Text (write)
 import Capability.Filesystem.Authority
   (append_file, create_hard_link, create_symbolic_link, read_bytes, read_link, remove_file)
@@ -80,23 +80,23 @@ fn failure_text (failure : FileError) : Bytes =
         (bytes_concat (operand_text operand) (bytes_encode (cause_text cause)))
   }
 
-proc say (text : Bytes) : HostIO AFull Unit visits [Console] =
-  host_bind AFull (Result IOError Unit) Unit
-    (host_console AFull (Result IOError Unit)
+proc say (text : Bytes) : HostIO FullAccess Unit visits [Console] =
+  host_bind FullAccess (Result IOError Unit) Unit
+    (host_console FullAccess (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_concat text (bytes_encode "\n--\n"))))
-    (\_. host_pure AFull Unit MkUnit)
+    (\_. host_pure FullAccess Unit MkUnit)
 
-proc say_octets (action : HostIO AFull (Result FileError Bytes))
-  : HostIO AFull Unit visits [FS, Console] =
-  host_bind AFull (Result FileError Bytes) Unit action
+proc say_octets (action : HostIO FullAccess (Result FileError Bytes))
+  : HostIO FullAccess Unit visits [FS, Console] =
+  host_bind FullAccess (Result FileError Bytes) Unit action
     (\answer. match answer {
       Ok text |-> say (bytes_concat (bytes_encode "= ") text);
       Err failure |-> say (failure_text failure)
     })
 
-proc say_done (action : HostIO AFull (Result FileError Unit))
-  : HostIO AFull Unit visits [FS, Console] =
-  host_bind AFull (Result FileError Unit) Unit action
+proc say_done (action : HostIO FullAccess (Result FileError Unit))
+  : HostIO FullAccess Unit visits [FS, Console] =
+  host_bind FullAccess (Result FileError Unit) Unit action
     (\answer. match answer {
       Ok _ |-> say (bytes_encode "= ");
       Err failure |-> say (failure_text failure)
@@ -104,21 +104,21 @@ proc say_done (action : HostIO AFull (Result FileError Unit))
 
 fn is (step : Bytes) (name : String) : Bool = bytes_deceq_eq step (bytes_encode name)
 
-proc act (cap : Cap AFull) (step : Bytes) (first : Bytes) (second : Bytes)
-  : HostIO AFull Unit visits [FS, Console] =
+proc act (cap : Cap FullAccess) (step : Bytes) (first : Bytes) (second : Bytes)
+  : HostIO FullAccess Unit visits [FS, Console] =
   match is step "symbolic" {
-    True |-> say_done (host_fs AFull (Result FileError Unit) (create_symbolic_link AFull cap first second));
+    True |-> say_done (host_fs FullAccess (Result FileError Unit) (create_symbolic_link FullAccess cap first second));
     False |-> match is step "zero" {
-      True |-> say_done (host_fs AFull (Result FileError Unit) (create_symbolic_link AFull cap b"a\x00b" second));
+      True |-> say_done (host_fs FullAccess (Result FileError Unit) (create_symbolic_link FullAccess cap b"a\x00b" second));
       False |-> match is step "hard" {
-        True |-> say_done (host_fs AFull (Result FileError Unit) (create_hard_link AFull cap first second));
+        True |-> say_done (host_fs FullAccess (Result FileError Unit) (create_hard_link FullAccess cap first second));
         False |-> match is step "append" {
-          True |-> say_done (host_fs AFull (Result FileError Unit) (append_file AFull cap second first));
+          True |-> say_done (host_fs FullAccess (Result FileError Unit) (append_file FullAccess cap second first));
           False |-> match is step "remove" {
-            True |-> say_done (host_fs AFull (Result FileError Unit) (remove_file AFull cap second));
+            True |-> say_done (host_fs FullAccess (Result FileError Unit) (remove_file FullAccess cap second));
             False |-> match is step "text" {
-              True |-> say_octets (host_fs AFull (Result FileError Bytes) (read_link AFull cap second));
-              False |-> say_octets (host_fs AFull (Result FileError Bytes) (read_bytes AFull cap second))
+              True |-> say_octets (host_fs FullAccess (Result FileError Bytes) (read_link FullAccess cap second));
+              False |-> say_octets (host_fs FullAccess (Result FileError Bytes) (read_bytes FullAccess cap second))
             }
           }
         }
@@ -126,22 +126,22 @@ proc act (cap : Cap AFull) (step : Bytes) (first : Bytes) (second : Bytes)
     }
   }
 
-proc steps (cap : Cap AFull) (arguments : List Bytes)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc steps (cap : Cap FullAccess) (arguments : List Bytes)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match arguments {
-    Nil |-> host_pure AFull ExitCode ExitCode.Success;
+    Nil |-> host_pure FullAccess ExitCode ExitCode.Success;
     Cons step operands |-> match operands {
-      Nil |-> host_pure AFull ExitCode (ExitCode.Failure 2);
+      Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 2);
       Cons first others |-> match others {
-        Nil |-> host_pure AFull ExitCode (ExitCode.Failure 2);
+        Nil |-> host_pure FullAccess ExitCode (ExitCode.Failure 2);
         Cons second rest |->
-          host_bind AFull Unit ExitCode (act cap step first second) (\_. steps cap rest)
+          host_bind FullAccess Unit ExitCode (act cap step first second) (\_. steps cap rest)
       }
     }
   }
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
       match input { MkProcessInput argv _ _ |-> steps cap argv }
@@ -593,9 +593,9 @@ fn a_caller_must_declare_the_effect() {
             let source = scratch.path().join("client.ken");
             let client = format!(
                 "import Capability.Filesystem.Authority (FS, {operation})\n\n\
-                 proc make (cap : Cap AFull) (first : Bytes) (second : Bytes)\n    \
-                 : FS AFull (Result FileError Unit)\n    visits [{row}] =\n  \
-                 {operation} AFull cap first second\n"
+                 proc make (cap : Cap FullAccess) (first : Bytes) (second : Bytes)\n    \
+                 : FS FullAccess (Result FileError Unit)\n    visits [{row}] =\n  \
+                 {operation} FullAccess cap first second\n"
             );
             std::fs::write(&source, client).unwrap();
             let output = Command::new(env!("CARGO_BIN_EXE_ken"))

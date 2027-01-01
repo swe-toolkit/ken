@@ -46,14 +46,14 @@ do not show](#where-the-reads-split-does-not-show), is proved here.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial "/" FollowWithinScope`:
+The program declares `program capabilities FS ReadOnly "/" FollowWithinScope`:
 it can read any file that its user can read and cannot write one, and it follows
 every symbolic link. `RootExecution Allow` lets root run it. If
 `POSIXLY_CORRECT` is in the environment, even empty, the first operand ends the
 options.
 
 ```ken
-program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
+program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -113,8 +113,8 @@ import Data.Text.OperandQuote (quote_operand_bytes)
 import Data.Text.ShellEscape (shell_escape_bytes)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -1658,23 +1658,23 @@ data Progress = MkProgress Bool Output
 
 -- One buffer serves every file.
 proc cut_buffered
-      (cap : Cap APartial) (job : Job)
-    : HostIO APartial ExitCode
+      (cap : Cap ReadOnly) (job : Job)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match job {
     MkJob plan names ↦
       host_bind
-        APartial
+        ReadOnly
         (Result ResourceError (ResourceBracketResult ExitCode ExitCode))
         ExitCode
         (withBuffer
-          APartial
+          ReadOnly
           ExitCode
           ExitCode
           chunk_capacity
           (λbuffer.
             resource_as_error
-              APartial
+              ReadOnly
               ExitCode
               (cut_each cap plan buffer (MkProgress True nothing_written) names)))
         (λdone.
@@ -1682,7 +1682,7 @@ proc cut_buffered
             Err e ↦ complain (resource_reason e);
             Ok bracket ↦
               match resource_bracket_end ExitCode bracket {
-                ResourceReleased code ↦ host_pure APartial ExitCode code;
+                ResourceReleased code ↦ host_pure ReadOnly ExitCode code;
                 ResourceUnreleased _ e ↦ complain (resource_reason e);
                 ResourceNoValue e ↦ complain (resource_reason e)
               }
@@ -1690,12 +1690,12 @@ proc cut_buffered
   }
 
 proc cut_each
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (plan : Plan)
       (buffer : BufferHandle)
       (progress : Progress)
       (names : List Bytes)
-    : HostIO APartial ExitCode
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match names {
     Nil ↦
@@ -1704,7 +1704,7 @@ proc cut_each
       };
     Cons name rest ↦
       host_bind
-        APartial
+        ReadOnly
         Went
         ExitCode
         (cut_operand cap plan buffer progress name)
@@ -1718,23 +1718,23 @@ proc cut_each
 data Went = GoneOn Progress | Halted Halt
 
 proc cut_operand
-      (cap : Cap APartial)
+      (cap : Cap ReadOnly)
       (plan : Plan)
       (buffer : BufferHandle)
       (progress : Progress)
       (name : Bytes)
-    : HostIO APartial Went
+    : HostIO ReadOnly Went
     visits [FS, Console] =
   match name {
-    b"-" ↦ cut_source plan (readStdinChunk APartial) name progress;
+    b"-" ↦ cut_source plan (readStdinChunk ReadOnly) name progress;
     b"" ↦ failed name (io_error_text IOError.NotFound) progress;
     _ ↦
       host_bind
-        APartial
+        ReadOnly
         (Result FileError (ResourceBracketResult Went Went))
         Went
         (withResource
-          APartial
+          ReadOnly
           Went
           Went
           cap
@@ -1742,15 +1742,15 @@ proc cut_operand
           ResourceOpenMode.ResourceRead
           (λfile.
             resource_as_error
-              APartial
+              ReadOnly
               Went
-              (cut_source plan (readNextChunk APartial file buffer) name progress)))
+              (cut_source plan (readNextChunk ReadOnly file buffer) name progress)))
         (λdone.
           match done {
             Err (MkFileError _ _ cause) ↦ failed name (io_error_text cause) progress;
             Ok bracket ↦
               match resource_bracket_end Went bracket {
-                ResourceReleased went ↦ host_pure APartial Went went;
+                ResourceReleased went ↦ host_pure ReadOnly Went went;
                 ResourceUnreleased went e ↦ not_closed name e went;
                 ResourceNoValue e ↦ not_closed name e (GoneOn progress)
               }
@@ -1760,30 +1760,30 @@ proc cut_operand
 -- Failing to close a file is reported as failing to read it.
 proc not_closed
       (name : Bytes) (e : ResourceError) (went : Went)
-    : HostIO APartial Went
+    : HostIO ReadOnly Went
     visits [Console] =
   match went {
-    Halted halt ↦ host_pure APartial Went (Halted halt);
+    Halted halt ↦ host_pure ReadOnly Went (Halted halt);
     GoneOn progress ↦ failed name (resource_reason e) progress
   }
 
 proc cut_source
       (plan : Plan) (source : Source) (name : Bytes) (progress : Progress)
-    : HostIO APartial Went
+    : HostIO ReadOnly Went
     visits [FS, Console] =
   match progress {
     MkProgress fine output ↦
       host_bind
-        APartial
+        ReadOnly
         Copied
         Went
         (copy plan source (MkCopying (first_place plan) output))
         (λcopied.
           match copied {
-            CopyHalted halt ↦ host_pure APartial Went (Halted halt);
+            CopyHalted halt ↦ host_pure ReadOnly Went (Halted halt);
             MkCopied last problem ↦
               match problem {
-                None ↦ host_pure APartial Went (GoneOn (MkProgress fine last));
+                None ↦ host_pure ReadOnly Went (GoneOn (MkProgress fine last));
                 Some why ↦ failed name why (MkProgress fine last)
               }
           })
@@ -1791,16 +1791,16 @@ proc cut_source
 
 proc failed
       (name : Bytes) (why : Bytes) (progress : Progress)
-    : HostIO APartial Went
+    : HostIO ReadOnly Went
     visits [Console] =
   match progress {
     MkProgress _ output ↦
       host_bind
-        APartial
+        ReadOnly
         (Result IOError Unit)
         Went
         (report (around (shell_escape_bytes name) b": " why))
-        (λ_. host_pure APartial Went (GoneOn (MkProgress False (with_message output))))
+        (λ_. host_pure ReadOnly Went (GoneOn (MkProgress False (with_message output))))
   }
 ```
 
@@ -1815,7 +1815,7 @@ its value, so every body here returns its result with `resource_as_error`.
 const chunk_capacity : Int = 4096
 
 -- Reads the next chunk.
-const Source : Type = HostIO APartial InputChunk
+const Source : Type = HostIO ReadOnly InputChunk
 
 -- Where the last chunk ended, and the record of standard output.
 data Copying = MkCopying Place Output
@@ -1854,16 +1854,16 @@ fn cut_end (plan : Plan) (place : Place) : Bytes =
 
 proc copy
       (plan : Plan) (source : Source) (copying : Copying)
-    : HostIO APartial Copied
+    : HostIO ReadOnly Copied
     visits [FS, Console] =
   host_bind
-    APartial
+    ReadOnly
     (Turn Copying Copied)
     Copied
-    (repeat_turns APartial Copying Copied (copy_turn plan source) loop_doublings copying)
+    (repeat_turns ReadOnly Copying Copied (copy_turn plan source) loop_doublings copying)
     (λturn.
       host_pure
-        APartial
+        ReadOnly
         Copied
         (match turn {
           Done copied ↦ copied;
@@ -1872,12 +1872,12 @@ proc copy
 
 proc copy_turn
       (plan : Plan) (source : Source) (copying : Copying)
-    : HostIO APartial (Turn Copying Copied)
+    : HostIO ReadOnly (Turn Copying Copied)
     visits [FS, Console] =
   match copying {
     MkCopying place output ↦
       host_bind
-        APartial
+        ReadOnly
         InputChunk
         (Turn Copying Copied)
         source
@@ -1890,13 +1890,13 @@ proc copy_turn
               match cut_chunk plan place chunk {
                 MkSelected text next ↦
                   host_bind
-                    APartial
+                    ReadOnly
                     (Result Halt Output)
                     (Turn Copying Copied)
                     (put text output)
                     (λsent.
                       host_pure
-                        APartial
+                        ReadOnly
                         (Turn Copying Copied)
                         (match sent {
                           Err halt ↦ Done Copying Copied (CopyHalted halt);
@@ -1908,16 +1908,16 @@ proc copy_turn
 
 proc copy_end
       (text : Bytes) (output : Output) (problem : Option Bytes)
-    : HostIO APartial (Turn Copying Copied)
+    : HostIO ReadOnly (Turn Copying Copied)
     visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result Halt Output)
     (Turn Copying Copied)
     (put text output)
     (λsent.
       host_pure
-        APartial
+        ReadOnly
         (Turn Copying Copied)
         (Done
           Copying
@@ -1956,19 +1956,19 @@ data Halt = ReaderGone | Refused IOError
 
 proc put
       (text : Bytes) (output : Output)
-    : HostIO APartial (Result Halt Output)
+    : HostIO ReadOnly (Result Halt Output)
     visits [Console] =
   match text {
-    b"" ↦ host_pure APartial (Result Halt Output) (Ok Halt Output output);
+    b"" ↦ host_pure ReadOnly (Result Halt Output) (Ok Halt Output output);
     _ ↦
       host_bind
-        APartial
+        ReadOnly
         (Result IOError Unit)
         (Result Halt Output)
-        (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout text))
+        (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout text))
         (λsent.
           host_pure
-            APartial
+            ReadOnly
             (Result Halt Output)
             (match output {
               MkOutput before lost ↦
@@ -2003,14 +2003,14 @@ fn with_message (output : Output) : Output =
     MkOutput _ lost ↦ MkOutput 0 (after_message lost)
   }
 
-proc finish (fine : Bool) (output : Output) : HostIO APartial ExitCode visits [Console] =
+proc finish (fine : Bool) (output : Output) : HostIO ReadOnly ExitCode visits [Console] =
   match output {
     MkOutput _ lost ↦
       match write_error_text lost {
         Some problem ↦ complain problem;
         None ↦
           host_pure
-            APartial
+            ReadOnly
             ExitCode
             (match fine {
               True ↦ ExitCode.Success;
@@ -2019,18 +2019,18 @@ proc finish (fine : Bool) (output : Output) : HostIO APartial ExitCode visits [C
       }
   }
 
-proc give_up (halt : Halt) : HostIO APartial ExitCode visits [Console] =
+proc give_up (halt : Halt) : HostIO ReadOnly ExitCode visits [Console] =
   match halt {
-    ReaderGone ↦ host_pure APartial ExitCode (ExitCode.Failure 1);
+    ReaderGone ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 1);
     Refused cause ↦ complain (bytes_concat b"write error: " (io_error_text cause))
   }
 
-proc finish_early (ending : Ending) : HostIO APartial ExitCode visits [Console] =
+proc finish_early (ending : Ending) : HostIO ReadOnly ExitCode visits [Console] =
   match ending {
     Refusal problem ↦ complain problem;
     OwnText text ↦
       host_bind
-        APartial
+        ReadOnly
         (Result Halt Output)
         ExitCode
         (put text nothing_written)
@@ -2042,20 +2042,20 @@ proc finish_early (ending : Ending) : HostIO APartial ExitCode visits [Console] 
   }
 
 -- Writes `cut: ` and the message to stderr.
-proc report (message : Bytes) : HostIO APartial (Result IOError Unit) visits [Console] =
+proc report (message : Bytes) : HostIO ReadOnly (Result IOError Unit) visits [Console] =
   host_console
-    APartial
+    ReadOnly
     (Result IOError Unit)
     (write ConsoleStream.Stderr (around b"cut: " message b"\n"))
 
 -- Reports the message and exits with 1, whether or not it could be written.
-proc complain (message : Bytes) : HostIO APartial ExitCode visits [Console] =
+proc complain (message : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     (Result IOError Unit)
     ExitCode
     (report message)
-    (λ_. host_pure APartial ExitCode (ExitCode.Failure 1))
+    (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 1))
 
 -- A host error has the C library's text. Every other resource failure is the
 -- tool's own and has no errno.

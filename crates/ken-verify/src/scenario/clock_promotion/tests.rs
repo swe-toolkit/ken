@@ -33,19 +33,19 @@ fn run(source: String) -> CanonicalDifferentialRun {
 }
 
 fn domain_source(deadline: &str) -> String {
-    r#"program capabilities FS AFull
+    r#"program capabilities FS FullAccess
 import Capability.Process.Exit (host_bind, host_clock, host_console, host_pure)
 import Capability.Console.Text (print)
 import Capability.Time.Monotonic (monotonic_now, sleep_until)
-proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [Clock, Console] =
-  host_bind AFull MonotonicInstant ExitCode
-    (host_clock AFull MonotonicInstant monotonic_now)
-    (\_reading. host_bind AFull (Result IOError Unit) ExitCode
-      (host_console AFull (Result IOError Unit) (print "x"))
-      (\_marker. host_bind AFull Unit ExitCode
-        (host_clock AFull Unit (sleep_until (Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant DEADLINE))))
-        (\_unit. host_pure AFull ExitCode ExitCode.Success)))
+proc main (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [Clock, Console] =
+  host_bind FullAccess MonotonicInstant ExitCode
+    (host_clock FullAccess MonotonicInstant monotonic_now)
+    (\_reading. host_bind FullAccess (Result IOError Unit) ExitCode
+      (host_console FullAccess (Result IOError Unit) (print "x"))
+      (\_marker. host_bind FullAccess Unit ExitCode
+        (host_clock FullAccess Unit (sleep_until (Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant DEADLINE))))
+        (\_unit. host_pure FullAccess ExitCode ExitCode.Success)))
 "#.replace("DEADLINE", deadline)
 }
 
@@ -161,22 +161,22 @@ fn domain_comparison_rejects_each_transport_perturbation() {
 #[test]
 fn real_monotonic_now_confirms_promotion() {
     use MonotonicNowDifferentialError as Error;
-    let mut run = run(r#"program capabilities FS AFull
+    let mut run = run(r#"program capabilities FS FullAccess
 import Capability.Process.Exit (host_bind, host_clock, host_pure)
 import Capability.Time.Monotonic (monotonic_now)
-proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [Clock] =
-  host_bind AFull MonotonicInstant ExitCode
-    (host_clock AFull MonotonicInstant monotonic_now)
+proc main (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [Clock] =
+  host_bind FullAccess MonotonicInstant ExitCode
+    (host_clock FullAccess MonotonicInstant monotonic_now)
     (\first. match first {
       MonotonicInstant.MkMonotonicInstant a |->
-        host_bind AFull MonotonicInstant ExitCode
-          (host_clock AFull MonotonicInstant monotonic_now)
+        host_bind FullAccess MonotonicInstant ExitCode
+          (host_clock FullAccess MonotonicInstant monotonic_now)
           (\second. match second {
             MonotonicInstant.MkMonotonicInstant b |->
               match leq_int a b {
-                False |-> host_pure AFull ExitCode (ExitCode.Failure 32);
-                True |-> host_pure AFull ExitCode ExitCode.Success
+                False |-> host_pure FullAccess ExitCode (ExitCode.Failure 32);
+                True |-> host_pure FullAccess ExitCode ExitCode.Success
               }
           })
     })
@@ -221,20 +221,20 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
 #[test]
 fn real_sleep_honours_deadline_and_confirms_promotion() {
     let mut run = run(format!(
-        r#"program capabilities FS AFull
+        r#"program capabilities FS FullAccess
 import Capability.Process.Exit (host_bind, host_clock, host_pure)
 import Capability.Time.Monotonic (monotonic_now, sleep_until)
-proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [Clock] =
-  host_bind AFull MonotonicInstant ExitCode
-    (host_clock AFull MonotonicInstant monotonic_now)
+proc main (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [Clock] =
+  host_bind FullAccess MonotonicInstant ExitCode
+    (host_clock FullAccess MonotonicInstant monotonic_now)
     (\first. match first {{
       MonotonicInstant.MkMonotonicInstant a |->
-        host_bind AFull Unit ExitCode
-          (host_clock AFull Unit (sleep_until (Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant (add_int a {DELAY})))))
-          (\_unit. host_bind AFull MonotonicInstant ExitCode
-            (host_clock AFull MonotonicInstant monotonic_now)
-            (\_second. host_pure AFull ExitCode ExitCode.Success))
+        host_bind FullAccess Unit ExitCode
+          (host_clock FullAccess Unit (sleep_until (Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant (add_int a {DELAY})))))
+          (\_unit. host_bind FullAccess MonotonicInstant ExitCode
+            (host_clock FullAccess MonotonicInstant monotonic_now)
+            (\_second. host_pure FullAccess ExitCode ExitCode.Success))
     }})
 "#
     ));
@@ -267,41 +267,41 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
 fn real_entropy_checks_exact_lengths_and_confirms_promotion() {
     let excess = MAX_ENTROPY_REQUEST_BYTES_V1 + 1;
     let mut run = run(format!(
-        r#"program capabilities FS AFull
+        r#"program capabilities FS FullAccess
 import Capability.Process.Exit (host_bind, host_entropy, host_pure)
 import Capability.System.Entropy (random_bytes)
-proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [Entropy] =
-  host_bind AFull (Result IOError Bytes) ExitCode
-    (host_entropy AFull (Result IOError Bytes) (random_bytes 32))
-    (\_a. host_bind AFull (Result IOError Bytes) ExitCode
-      (host_entropy AFull (Result IOError Bytes) (random_bytes 32))
-      (\_b. host_bind AFull (Result IOError Bytes) ExitCode
-        (host_entropy AFull (Result IOError Bytes) (random_bytes 0))
-        (\_empty. host_bind AFull (Result IOError Bytes) ExitCode
-          (host_entropy AFull (Result IOError Bytes) (random_bytes {excess}))
+proc main (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [Entropy] =
+  host_bind FullAccess (Result IOError Bytes) ExitCode
+    (host_entropy FullAccess (Result IOError Bytes) (random_bytes 32))
+    (\_a. host_bind FullAccess (Result IOError Bytes) ExitCode
+      (host_entropy FullAccess (Result IOError Bytes) (random_bytes 32))
+      (\_b. host_bind FullAccess (Result IOError Bytes) ExitCode
+        (host_entropy FullAccess (Result IOError Bytes) (random_bytes 0))
+        (\_empty. host_bind FullAccess (Result IOError Bytes) ExitCode
+          (host_entropy FullAccess (Result IOError Bytes) (random_bytes {excess}))
           (\high. match high {{
-            Err _ |-> host_bind AFull (Result IOError Bytes) ExitCode
-              (host_entropy AFull (Result IOError Bytes) (random_bytes (sub_int 0 1)))
+            Err _ |-> host_bind FullAccess (Result IOError Bytes) ExitCode
+              (host_entropy FullAccess (Result IOError Bytes) (random_bytes (sub_int 0 1)))
               (\negative. match negative {{
                 Err err |-> match err {{
-                  IOError.InvalidInput |-> host_pure AFull ExitCode ExitCode.Success;
-                  IOError.NotFound |-> host_pure AFull ExitCode (ExitCode.Failure 34);
-                  IOError.PermissionDenied |-> host_pure AFull ExitCode (ExitCode.Failure 34);
-                  IOError.CapabilityDenied |-> host_pure AFull ExitCode (ExitCode.Failure 34);
-                  IOError.BrokenPipe |-> host_pure AFull ExitCode (ExitCode.Failure 34);
-                  IOError.Interrupted |-> host_pure AFull ExitCode (ExitCode.Failure 34);
-                  IOError.AlreadyExists |-> host_pure AFull ExitCode (ExitCode.Failure 34);
-                  IOError.IsDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 34);
-                  IOError.NotDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 34);
-                  IOError.NotEmpty |-> host_pure AFull ExitCode (ExitCode.Failure 34);
-                  IOError.Unsupported |-> host_pure AFull ExitCode (ExitCode.Failure 34);
-                  IOError.Revoked |-> host_pure AFull ExitCode (ExitCode.Failure 34);
-                  IOError.Other _ |-> host_pure AFull ExitCode (ExitCode.Failure 34)
+                  IOError.InvalidInput |-> host_pure FullAccess ExitCode ExitCode.Success;
+                  IOError.NotFound |-> host_pure FullAccess ExitCode (ExitCode.Failure 34);
+                  IOError.PermissionDenied |-> host_pure FullAccess ExitCode (ExitCode.Failure 34);
+                  IOError.CapabilityDenied |-> host_pure FullAccess ExitCode (ExitCode.Failure 34);
+                  IOError.BrokenPipe |-> host_pure FullAccess ExitCode (ExitCode.Failure 34);
+                  IOError.Interrupted |-> host_pure FullAccess ExitCode (ExitCode.Failure 34);
+                  IOError.AlreadyExists |-> host_pure FullAccess ExitCode (ExitCode.Failure 34);
+                  IOError.IsDirectory |-> host_pure FullAccess ExitCode (ExitCode.Failure 34);
+                  IOError.NotDirectory |-> host_pure FullAccess ExitCode (ExitCode.Failure 34);
+                  IOError.NotEmpty |-> host_pure FullAccess ExitCode (ExitCode.Failure 34);
+                  IOError.Unsupported |-> host_pure FullAccess ExitCode (ExitCode.Failure 34);
+                  IOError.Revoked |-> host_pure FullAccess ExitCode (ExitCode.Failure 34);
+                  IOError.Other _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 34)
                 }};
-                Ok _ |-> host_pure AFull ExitCode (ExitCode.Failure 35)
+                Ok _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 35)
               }});
-            Ok _ |-> host_pure AFull ExitCode (ExitCode.Failure 33)
+            Ok _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 33)
           }}))))
 "#
     ));

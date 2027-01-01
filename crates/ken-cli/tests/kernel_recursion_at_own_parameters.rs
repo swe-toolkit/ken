@@ -87,13 +87,13 @@ fn as_bytes (n : Int) : Bytes = J (λz _. Pick z) (number n) false_is_true\n",
 fn a_match_on_a_family_that_grows() {
     let program = |data: &str| {
         format!(
-            "program capabilities FS AFull
+            "program capabilities FS FullAccess
 import Capability.Process.Exit (host_pure)
 {data}
 fn first (t : Up Zero) : Int = match t {{ Stop NUMBER x ↦ x; More NUMBER x _ ↦ x }}
 const answer : Int = first (More Zero 7 (Stop (Suc Zero) 5))
-proc main (_i : ProcessInput) (_c : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
-  host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw answer))
+proc main (_i : ProcessInput) (_c : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
+  host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw answer))
 "
         )
     };

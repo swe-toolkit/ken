@@ -27,7 +27,7 @@ use std::process::{Command, Output, Stdio};
 const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
 const TEMPORAL: &str = "temporal response { always wanted_event }\n";
 
-const HEAD: &str = "program capabilities FS ANone, RootExecution Allow
+const HEAD: &str = "program capabilities FS NoAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -37,11 +37,11 @@ import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 /// Writes a line and leaves with `status`.
 const MAIN: &str = r#"
-proc main (_input : ProcessInput) (_caps : ProgramCaps ANone)
-    : HostIO ANone ExitCode visits [Console] =
-  host_bind ANone (Result IOError Unit) ExitCode
-    (host_console ANone (Result IOError Unit) (write ConsoleStream.Stdout b"wanted\n"))
-    (λ_. host_pure ANone ExitCode (ExitCode.Failure (int_to_uint8_raw status)))
+proc main (_input : ProcessInput) (_caps : ProgramCaps NoAccess)
+    : HostIO NoAccess ExitCode visits [Console] =
+  host_bind NoAccess (Result IOError Unit) ExitCode
+    (host_console NoAccess (Result IOError Unit) (write ConsoleStream.Stdout b"wanted\n"))
+    (λ_. host_pure NoAccess ExitCode (ExitCode.Failure (int_to_uint8_raw status)))
 "#;
 
 const LIBRARY: &str = "pub fn one (x : Int) : Int = add_int x (1 : Int)\n";

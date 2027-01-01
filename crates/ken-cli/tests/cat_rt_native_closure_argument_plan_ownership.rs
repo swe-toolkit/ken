@@ -647,7 +647,7 @@ fn line_service_refusal_moves_past_closure_argument_continuation_lowering() {
 /// specializations replace it. Its body performs a bracketed effect whose
 /// response continuation it owns, which gives each specialization both a
 /// response row and a marked bracket row.
-const TWO_SPECIALIZATION_BRACKET: &str = r#"program capabilities FS AFull, RootExecution Allow
+const TWO_SPECIALIZATION_BRACKET: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_bind, host_pure)
 
@@ -662,39 +662,39 @@ import Capability.System.Resource
     withBuffer)
 
 proc run_actions
-      (actions : List Unit) (next : Unit → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (actions : List Unit) (next : Unit → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match actions {
     Nil ↦ next MkUnit;
     Cons _ rest ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError (ResourceBracketResult Unit Unit))
         ExitCode
         (withBuffer
-          AFull
+          FullAccess
           Unit
           Unit
           (16 : Int)
           (λbuffer.
             host_bind
-              AFull
+              FullAccess
               (Result ResourceError BufferSpan)
               (ResourceBodyResult Unit Unit)
-              (thaw AFull buffer (2 : Int) (bytes_encode "hello"))
+              (thaw FullAccess buffer (2 : Int) (bytes_encode "hello"))
               (λanswer.
                 match answer {
-                  Ok _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+                  Ok _ ↦ host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
                   Err _ ↦
-                    host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+                    host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
                 })))
         (λ_. run_actions rest next)
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match input {
     MkProcessInput arguments _ _ ↦
@@ -702,11 +702,11 @@ proc main
         Nil ↦
           run_actions
             (Cons Unit MkUnit (Nil Unit))
-            (λ_. host_pure AFull ExitCode ExitCode.Success);
+            (λ_. host_pure FullAccess ExitCode ExitCode.Success);
         Cons _ _ ↦
           run_actions
             (Cons Unit MkUnit (Nil Unit))
-            (λ_. host_pure AFull ExitCode (ExitCode.Failure (1 : UInt8)))
+            (λ_. host_pure FullAccess ExitCode (ExitCode.Failure (1 : UInt8)))
       }
   }
 "#;
@@ -721,7 +721,7 @@ fn two_specialization_bracket_with_a_write() -> String {
         ("import Capability.Process.Exit (host_bind, host_pure)", "import Capability.Console.Text (write)\n\nimport Capability.Process.Exit (host_bind, host_console, host_pure)"),
         ("\n\nimport Capability.System.Buffer (BufferHandle, thaw)", ""),
         ("(Result ResourceError BufferSpan)", "(Result IOError Unit)"),
-        ("(thaw AFull buffer (2 : Int) (bytes_encode \"hello\"))", "(host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode \"hello\")))"),
+        ("(thaw FullAccess buffer (2 : Int) (bytes_encode \"hello\"))", "(host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode \"hello\")))"),
         ("λbuffer.", "λ_."),
     ] {
         assert_eq!(source.matches(old).count(), 1, "{old}");
@@ -733,7 +733,7 @@ fn two_specialization_bracket_with_a_write() -> String {
 /// `TWO_SPECIALIZATION_BRACKET` called with one closure, so exactly one
 /// declaration specialization replaces `run_actions`, with the same recursive,
 /// bracketed body and re-issued response and bracket continuations.
-const ONE_SPECIALIZATION_BRACKET: &str = r#"program capabilities FS AFull, RootExecution Allow
+const ONE_SPECIALIZATION_BRACKET: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_bind, host_pure)
 
@@ -748,49 +748,49 @@ import Capability.System.Resource
     withBuffer)
 
 proc run_actions
-      (actions : List Unit) (next : Unit → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (actions : List Unit) (next : Unit → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match actions {
     Nil ↦ next MkUnit;
     Cons _ rest ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError (ResourceBracketResult Unit Unit))
         ExitCode
         (withBuffer
-          AFull
+          FullAccess
           Unit
           Unit
           (16 : Int)
           (λbuffer.
             host_bind
-              AFull
+              FullAccess
               (Result ResourceError BufferSpan)
               (ResourceBodyResult Unit Unit)
-              (thaw AFull buffer (2 : Int) (bytes_encode "hello"))
+              (thaw FullAccess buffer (2 : Int) (bytes_encode "hello"))
               (λanswer.
                 match answer {
-                  Ok _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+                  Ok _ ↦ host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
                   Err _ ↦
-                    host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+                    host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
                 })))
         (λ_. run_actions rest next)
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   run_actions
     (Cons Unit MkUnit (Nil Unit))
-    (λ_. host_pure AFull ExitCode ExitCode.Success)
+    (λ_. host_pure FullAccess ExitCode ExitCode.Success)
 "#;
 
 /// `ONE_SPECIALIZATION_BRACKET`'s `run_actions`, run once per program
 /// argument: a self tail call from a bracket's continuation. `units` turns
 /// each argument into a unit; its own recursion is not a tail call.
-const BRACKET_PER_ARGUMENT: &str = r#"program capabilities FS AFull, RootExecution Allow
+const BRACKET_PER_ARGUMENT: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_bind, host_pure)
 
@@ -805,45 +805,45 @@ import Capability.System.Resource
     withBuffer)
 
 proc run_actions
-      (actions : List Unit) (next : Unit → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (actions : List Unit) (next : Unit → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match actions {
     Nil ↦ next MkUnit;
     Cons _ rest ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError (ResourceBracketResult Unit Unit))
         ExitCode
         (withBuffer
-          AFull
+          FullAccess
           Unit
           Unit
           (16 : Int)
           (λbuffer.
             host_bind
-              AFull
+              FullAccess
               (Result ResourceError BufferSpan)
               (ResourceBodyResult Unit Unit)
-              (thaw AFull buffer (2 : Int) (bytes_encode "hello"))
+              (thaw FullAccess buffer (2 : Int) (bytes_encode "hello"))
               (λanswer.
                 match answer {
-                  Ok _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+                  Ok _ ↦ host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
                   Err _ ↦
-                    host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+                    host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
                 })))
         (λ_. run_actions rest next)
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match input {
     MkProcessInput arguments _ _ ↦
       run_actions
         (units arguments)
-        (λ_. host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8)))
+        (λ_. host_pure FullAccess ExitCode (ExitCode.Failure (7 : UInt8)))
   }
 
 fn units (xs : List Bytes) : List Unit =
@@ -852,27 +852,27 @@ fn units (xs : List Bytes) : List Unit =
 
 /// A self tail call with no bracket, once per program argument. It walks the
 /// argument list itself, so nothing else in the program recurses.
-const LOOP_PER_ARGUMENT: &str = r#"program capabilities FS AFull, RootExecution Allow
+const LOOP_PER_ARGUMENT: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_bind, host_pure)
 
 proc run_actions
-      (actions : List Bytes) (next : Unit → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (actions : List Bytes) (next : Unit → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match actions {
     Nil ↦ next MkUnit;
     Cons _ rest ↦
-      host_bind AFull Unit ExitCode (host_pure AFull Unit MkUnit) (λ_. run_actions rest next)
+      host_bind FullAccess Unit ExitCode (host_pure FullAccess Unit MkUnit) (λ_. run_actions rest next)
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match input {
     MkProcessInput arguments _ _ ↦
-      run_actions arguments (λ_. host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8)))
+      run_actions arguments (λ_. host_pure FullAccess ExitCode (ExitCode.Failure (7 : UInt8)))
   }
 "#;
 
@@ -883,72 +883,72 @@ proc main
 /// constructs that result in both arms with differing bodies. Two arms share the
 /// constructor `MkFileError`, so one stops at the inner choice and the bind stays
 /// data: the shape a selected pending call validates by its response owner.
-const TWO_SPECIALIZATION_NESTED_PENDING: &str = r#"program capabilities FS APartial
+const TWO_SPECIALIZATION_NESTED_PENDING: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (flush, print_line)
 import Capability.Filesystem.Authority (readFile)
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 proc selected_body (read : Result FileError Bytes) (message : String)
-  : Unit -> HostIO APartial Unit visits [Console] =
+  : Unit -> HostIO ReadOnly Unit visits [Console] =
   \_. match read {
-    Err (MkFileError _ (Some _) _) |-> host_console APartial Unit (print_line message) ;
-    Err (MkFileError _ None _) |-> host_pure APartial Unit MkUnit ;
-    Ok _ |-> host_bind APartial (Result IOError Unit) Unit
-      (host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout))
-      (\_. host_pure APartial Unit MkUnit)
+    Err (MkFileError _ (Some _) _) |-> host_console ReadOnly Unit (print_line message) ;
+    Err (MkFileError _ None _) |-> host_pure ReadOnly Unit MkUnit ;
+    Ok _ |-> host_bind ReadOnly (Result IOError Unit) Unit
+      (host_console ReadOnly (Result IOError Unit) (flush ConsoleStream.Stdout))
+      (\_. host_pure ReadOnly Unit MkUnit)
   }
 
-proc delayed (actions : List Unit) (read : Result FileError Bytes) (done : Unit -> HostIO APartial ExitCode)
-  : HostIO APartial ExitCode visits [Console] =
+proc delayed (actions : List Unit) (read : Result FileError Bytes) (done : Unit -> HostIO ReadOnly ExitCode)
+  : HostIO ReadOnly ExitCode visits [Console] =
   match actions {
     Nil |-> done MkUnit ;
-    Cons _ rest |-> host_bind APartial Unit ExitCode
+    Cons _ rest |-> host_bind ReadOnly Unit ExitCode
       (selected_body read "captured" MkUnit)
       (\_. delayed rest read done)
   }
 
-proc main (_input : ProcessInput) (caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [FS, Console] =
+proc main (_input : ProcessInput) (caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
-      host_bind APartial (Result FileError Bytes) ExitCode
-        (host_fs APartial (Result FileError Bytes)
-          (readFile APartial cap (bytes_encode "missing.bin")))
+      host_bind ReadOnly (Result FileError Bytes) ExitCode
+        (host_fs ReadOnly (Result FileError Bytes)
+          (readFile ReadOnly cap (bytes_encode "missing.bin")))
         (\read. match read {
-          Err _ |-> delayed (Cons Unit MkUnit (Nil Unit)) read (\_. host_pure APartial ExitCode ExitCode.Success) ;
-          Ok _ |-> delayed (Cons Unit MkUnit (Nil Unit)) read (\_. host_pure APartial ExitCode (ExitCode.Failure (1 : UInt8)))
+          Err _ |-> delayed (Cons Unit MkUnit (Nil Unit)) read (\_. host_pure ReadOnly ExitCode ExitCode.Success) ;
+          Ok _ |-> delayed (Cons Unit MkUnit (Nil Unit)) read (\_. host_pure ReadOnly ExitCode (ExitCode.Failure (1 : UInt8)))
         })
   }
 "#;
 
 /// The same without a nested pattern. The choice is performed where it stands.
-const TWO_SPECIALIZATION_SELECTED_PENDING: &str = r#"program capabilities FS APartial
+const TWO_SPECIALIZATION_SELECTED_PENDING: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (flush, is_terminal, print_line)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 proc selected_body (terminal : Bool) (message : String)
-  : Unit -> HostIO APartial Unit visits [Console] =
+  : Unit -> HostIO ReadOnly Unit visits [Console] =
   \_. match terminal {
-    False |-> host_console APartial Unit (print_line message) ;
-    True |-> host_bind APartial (Result IOError Unit) Unit
-      (host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout))
-      (\_. host_pure APartial Unit MkUnit)
+    False |-> host_console ReadOnly Unit (print_line message) ;
+    True |-> host_bind ReadOnly (Result IOError Unit) Unit
+      (host_console ReadOnly (Result IOError Unit) (flush ConsoleStream.Stdout))
+      (\_. host_pure ReadOnly Unit MkUnit)
   }
 
-proc delayed (actions : List Unit) (terminal : Bool) (done : Unit -> HostIO APartial ExitCode)
-  : HostIO APartial ExitCode visits [Console] =
+proc delayed (actions : List Unit) (terminal : Bool) (done : Unit -> HostIO ReadOnly ExitCode)
+  : HostIO ReadOnly ExitCode visits [Console] =
   match actions {
     Nil |-> done MkUnit ;
-    Cons _ rest |-> host_bind APartial Unit ExitCode
+    Cons _ rest |-> host_bind ReadOnly Unit ExitCode
       (selected_body terminal "captured" MkUnit)
       (\_. delayed rest terminal done)
   }
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial Bool ExitCode
-    (host_console APartial Bool (is_terminal ConsoleStream.Stdout))
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly Bool ExitCode
+    (host_console ReadOnly Bool (is_terminal ConsoleStream.Stdout))
     (\terminal. match terminal {
-      False |-> delayed (Cons Unit MkUnit (Nil Unit)) terminal (\_. host_pure APartial ExitCode ExitCode.Success) ;
-      True |-> delayed (Cons Unit MkUnit (Nil Unit)) terminal (\_. host_pure APartial ExitCode (ExitCode.Failure (1 : UInt8)))
+      False |-> delayed (Cons Unit MkUnit (Nil Unit)) terminal (\_. host_pure ReadOnly ExitCode ExitCode.Success) ;
+      True |-> delayed (Cons Unit MkUnit (Nil Unit)) terminal (\_. host_pure ReadOnly ExitCode (ExitCode.Failure (1 : UInt8)))
     })
 "#;
 
@@ -1490,7 +1490,7 @@ fn one_specialization_bracket_moves_past_worker_disposition() {
 /// its continuation are template-only worker bodies the declaration copy
 /// overrides, selected only by continuations emitted under the bracketing
 /// sibling's own `ClosureArgument` root.
-const SAME_SCOPE_SIBLING_TEMPLATE: &str = r#"program capabilities FS AFull, RootExecution Allow
+const SAME_SCOPE_SIBLING_TEMPLATE: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Process.Exit (host_bind, host_pure)
 
@@ -1505,8 +1505,8 @@ import Capability.System.Resource
     withBuffer)
 
 proc after
-      (xs : List Unit) (k : Unit → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (xs : List Unit) (k : Unit → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match xs {
     Nil ↦ k MkUnit;
@@ -1514,8 +1514,8 @@ proc after
   }
 
 proc run_actions
-      (actions : List Unit) (flag : Bool) (next : Unit → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (actions : List Unit) (flag : Bool) (next : Unit → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match actions {
     Nil ↦ next MkUnit;
@@ -1526,25 +1526,25 @@ proc run_actions
             rest
             (λ_.
               host_bind
-                AFull
+                FullAccess
                 (Result ResourceError (ResourceBracketResult Unit Unit))
                 ExitCode
                 (withBuffer
-                  AFull
+                  FullAccess
                   Unit
                   Unit
                   (16 : Int)
                   (λbuffer.
                     host_bind
-                      AFull
+                      FullAccess
                       (Result ResourceError BufferSpan)
                       (ResourceBodyResult Unit Unit)
-                      (thaw AFull buffer (2 : Int) (bytes_encode "hello"))
+                      (thaw FullAccess buffer (2 : Int) (bytes_encode "hello"))
                       (λanswer.
                         match answer {
-                          Ok _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+                          Ok _ ↦ host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
                           Err _ ↦
-                            host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+                            host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
                         })))
                 (λ_. run_actions rest flag next));
         False ↦ after rest (λ_. next MkUnit)
@@ -1552,8 +1552,8 @@ proc run_actions
   }
 
 proc main
-      (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS] =
   match input {
     MkProcessInput arguments _ _ ↦
@@ -1562,12 +1562,12 @@ proc main
           run_actions
             (Cons Unit MkUnit (Nil Unit))
             True
-            (λ_. host_pure AFull ExitCode ExitCode.Success);
+            (λ_. host_pure FullAccess ExitCode ExitCode.Success);
         Cons _ _ ↦
           run_actions
             (Cons Unit MkUnit (Nil Unit))
             False
-            (λ_. host_pure AFull ExitCode (ExitCode.Failure (1 : UInt8)))
+            (λ_. host_pure FullAccess ExitCode (ExitCode.Failure (1 : UInt8)))
       }
   }
 "#;

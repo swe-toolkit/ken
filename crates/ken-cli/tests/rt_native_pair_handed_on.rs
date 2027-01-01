@@ -31,15 +31,15 @@ impl Program {
         let folder = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
         let source = folder.path().join("program.ken");
         let text = format!(
-            "program capabilities FS AFull
+            "program capabilities FS FullAccess
 import Capability.Process.Exit (host_pure)
 fn count (xs : List Bytes) : Nat = match xs {{ Nil ↦ Zero; Cons _ r ↦ Suc (count r) }}
 fn weigh (xs : List Int) (w : Int) : Int =
   match xs {{ Nil ↦ 0; Cons h r ↦ add_int (mul_int w h) (weigh r (add_int w 1)) }}
 {declarations}
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [Console] =
   match input {{ MkProcessInput arguments _ _ ↦
-    host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (answer (count arguments)))) }}
+    host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (answer (count arguments)))) }}
 "
         );
         std::fs::write(&source, text).unwrap();

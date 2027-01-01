@@ -1,33 +1,33 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 import Capability.Process.Exit (host_bind, host_pure)
 import Capability.System.Resource (ResourceBodyOk, ResourceBodyResult, ResourceBracketResult, release, withResource)
 
 fn body_done (_second : Result ResourceError Unit)
-  : HostIO AFull (ResourceBodyResult Unit Unit) =
-  host_pure AFull (ResourceBodyResult Unit Unit)
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) =
+  host_pure FullAccess (ResourceBodyResult Unit Unit)
     (ResourceBodyOk Unit Unit MkUnit)
 
 proc release_twice (resource : Resource ResourceKind.FsHandle)
-  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
-  host_bind AFull (Result ResourceError Unit) (ResourceBodyResult Unit Unit)
-    (release AFull resource)
-    (\first. host_bind AFull (Result ResourceError Unit) (ResourceBodyResult Unit Unit)
-      (release AFull resource)
+  : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind FullAccess (Result ResourceError Unit) (ResourceBodyResult Unit Unit)
+    (release FullAccess resource)
+    (\first. host_bind FullAccess (Result ResourceError Unit) (ResourceBodyResult Unit Unit)
+      (release FullAccess resource)
       (\second. body_done second))
 
 fn done (outcome : Result FileError (ResourceBracketResult Unit Unit))
-  : HostIO AFull ExitCode =
+  : HostIO FullAccess ExitCode =
   match outcome {
-    Ok _ |-> host_pure AFull ExitCode ExitCode.Success;
-    Err _ |-> host_pure AFull ExitCode (ExitCode.Failure 75)
+    Ok _ |-> host_pure FullAccess ExitCode ExitCode.Success;
+    Err _ |-> host_pure FullAccess ExitCode (ExitCode.Failure 75)
   }
 
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
-  : HostIO AFull ExitCode visits [FS] =
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
+  : HostIO FullAccess ExitCode visits [FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap |->
-      host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
-        (withResource AFull Unit Unit cap (bytes_encode "held.bin")
+      host_bind FullAccess (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
+        (withResource FullAccess Unit Unit cap (bytes_encode "held.bin")
           ResourceOpenMode.ResourceMetadata release_twice)
         (\outcome. done outcome)
   }

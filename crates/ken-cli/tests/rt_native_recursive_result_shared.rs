@@ -29,14 +29,14 @@ const SECONDS: libc::rlim_t = 10;
 
 /// `answer` of the length of the first argument, below 200, is the exit status.
 const MAIN: &str = r#"
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   match input { MkProcessInput arguments _ _ ↦ match arguments {
-    Nil ↦ host_pure AFull ExitCode ExitCode.Success;
-    Cons text _ ↦ host_pure AFull ExitCode
+    Nil ↦ host_pure FullAccess ExitCode ExitCode.Success;
+    Cons text _ ↦ host_pure FullAccess ExitCode
       (ExitCode.Failure (int_to_uint8_raw (mod_int (answer (bytes_length text)) (200 : Int)))) } }
 "#;
 
-const HEAD: &str = r#"program capabilities FS AFull
+const HEAD: &str = r#"program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_pure)
 
@@ -126,7 +126,7 @@ fn answer (n : Int) : Int = total (chain {levels} n)"
 /// AC-1. The profile has 65,536 nodes, and doubled work needs more at 14 levels.
 #[test]
 fn a_helper_that_reads_a_result_twice_fits_the_profile_at_every_depth() {
-    let program = r#"program capabilities FS AFull
+    let program = r#"program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_pure)
 
@@ -159,9 +159,9 @@ fn count (r : Rose) : Out = match r {
     Nil ↦ none;
     Cons _ rest ↦ keep MkUnit (recursive result for rest) } }
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   match input { MkProcessInput arguments _ _ ↦ match count (tree (units arguments)) { MkOut a b ↦
-    host_pure AFull ExitCode (ExitCode.Failure
+    host_pure FullAccess ExitCode (ExitCode.Failure
       (int_to_uint8_raw (add_int (20 : Int) (add_int (size a) (mul_int (10 : Int) (size b)))))) } }
 "#;
     let built = Built::new(program);

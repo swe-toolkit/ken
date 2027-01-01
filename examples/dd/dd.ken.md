@@ -70,7 +70,7 @@ All operands are read before any file is touched. An operand that is refused
 leaves every file as it was and makes none.
 
 ```ken
-program capabilities FS AFull "/" FollowWithinScope, RootExecution Allow
+program capabilities FS FullAccess "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -141,8 +141,8 @@ import Data.Text.OperandQuote (quote_operand_bytes)
 import Data.Text.ShellEscape (shell_escape_always_bytes, shell_escape_operand_bytes)
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Clock] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
@@ -158,14 +158,14 @@ proc main
               match read_operands (MkRead (Nil Bytes) (Nil Setting)) operands {
                 BadOperand warnings problem ↦
                   host_bind
-                    AFull
+                    FullAccess
                     (Result IOError Unit)
                     ExitCode
                     (report_each warnings)
                     (λ_. complain problem);
                 GoodOperands warnings settings ↦
                   host_bind
-                    AFull
+                    FullAccess
                     (Result IOError Unit)
                     ExitCode
                     (report_each warnings)
@@ -2130,8 +2130,8 @@ data Facts = MkFacts FileKind Identity Int
 const File : Type = Resource ResourceKind.FsHandle
 
 proc open_files
-      (cap : Cap AFull) (settings : List Setting)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (settings : List Setting)
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Clock] =
   match input_name settings {
     None ↦ open_output cap settings (None Input);
@@ -2146,7 +2146,7 @@ proc open_files
 data Input = MkInput Bytes File
 
 -- The last part says whether the file is written in order.
-data Output = MkOutput (Cap AFull) Bytes File Bool
+data Output = MkOutput (Cap FullAccess) Bytes File Bool
 
 -- Whether a file has no offsets. Such a file is read and written in order.
 fn has_no_offsets (facts : Facts) : Bool =
@@ -2165,27 +2165,27 @@ fn has_no_offsets (facts : Facts) : Bool =
   }
 
 proc with_file
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (name : Bytes)
       (mode : ResourceOpenMode)
-      (body : File → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (body : File → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Clock] =
   match name {
     b"" ↦ complain (cannot_open name IOError.NotFound);
     _ ↦
       host_bind
-        AFull
+        FullAccess
         (Result FileError (ResourceBracketResult ExitCode ExitCode))
         ExitCode
         (withResource
-          AFull
+          FullAccess
           ExitCode
           ExitCode
           cap
           name
           mode
-          (λfile. resource_as_error AFull ExitCode (body file)))
+          (λfile. resource_as_error FullAccess ExitCode (body file)))
         (λdone.
           match done {
             Err (MkFileError _ _ cause) ↦ complain (cannot_open name cause);
@@ -2195,10 +2195,10 @@ proc with_file
 
 proc closed
       (name : Bytes) (ending : ResourceEnd ExitCode)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [Console] =
   match ending {
-    ResourceReleased code ↦ host_pure AFull ExitCode code;
+    ResourceReleased code ↦ host_pure FullAccess ExitCode code;
     ResourceUnreleased _ e ↦ complain (not_closed name e);
     ResourceNoValue e ↦ complain (not_closed name e)
   }
@@ -2215,8 +2215,8 @@ fn cannot_open (name : Bytes) (cause : IOError) : Bytes =
   bytes_concat (around (failed_to_open name) b": " b"") (io_error_text cause)
 
 proc open_output
-      (cap : Cap AFull) (settings : List Setting) (input : Option Input)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (settings : List Setting) (input : Option Input)
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Clock] =
   match output_name settings {
     None ↦ with_two_buffers (copy_all settings input (None Output));
@@ -2239,14 +2239,17 @@ proc open_output
 -- Linux does not make a file for a name with a slash at its end. The reason is the slash,
 -- unless the folder that the name is in cannot be reached.
 proc refuse_folder
-      (cap : Cap AFull) (name : Bytes)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (name : Bytes)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError FileMetadata)
     ExitCode
-    (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap (inside_of name)))
+    (host_fs
+      FullAccess
+      (Result FileError FileMetadata)
+      (file_metadata FullAccess cap (inside_of name)))
     (λfound.
       complain
         (cannot_open
@@ -2338,15 +2341,15 @@ fn number_or_0 (amount : Option Amount) : Int =
 -- A file that cannot be cut there is reported, and the copy goes on, as in GNU. But the
 -- exit code is 1 then, whatever follows. Only a regular file has a length to cut.
 proc cut_output
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (settings : List Setting)
       (input : Option Input)
       (name : Bytes)
       (file : File)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Clock] =
   host_bind
-    AFull
+    FullAccess
     Facts
     ExitCode
     (facts_of file)
@@ -2358,16 +2361,16 @@ proc cut_output
           True ↦ copy_to settings input output;
           False ↦
             host_bind
-              AFull
+              FullAccess
               (Result ResourceError Unit)
               ExitCode
-              (setLength AFull file (cut_offset settings))
+              (setLength FullAccess file (cut_offset settings))
               (λcut_there.
                 match cut_there {
                   Ok _ ↦ copy_to settings input output;
                   Err e ↦
                     host_bind
-                      AFull
+                      FullAccess
                       (Result IOError Unit)
                       ExitCode
                       (report
@@ -2381,17 +2384,17 @@ proc cut_output
                           (Nil Bytes)))))))))
                       (λ_.
                         host_bind
-                          AFull
+                          FullAccess
                           ExitCode
                           ExitCode
                           (copy_to settings input output)
-                          (λ_. host_pure AFull ExitCode (ExitCode.Failure 1)))
+                          (λ_. host_pure FullAccess ExitCode (ExitCode.Failure 1)))
                 })
         })
 
 proc copy_to
       (settings : List Setting) (input : Option Input) (output : Output)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Clock] =
   with_two_buffers (copy_all settings input (Some Output output))
 
@@ -2399,31 +2402,31 @@ proc copy_to
 data Buffers = MkBuffers BufferHandle BufferHandle
 
 proc with_two_buffers
-      (body : Buffers → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (body : Buffers → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Clock] =
   with_buffer (λfirst. with_buffer (λsecond. body (MkBuffers first second)))
 
 proc with_buffer
-      (body : BufferHandle → HostIO AFull ExitCode)
-    : HostIO AFull ExitCode
+      (body : BufferHandle → HostIO FullAccess ExitCode)
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Clock] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError (ResourceBracketResult ExitCode ExitCode))
     ExitCode
     (withBuffer
-      AFull
+      FullAccess
       ExitCode
       ExitCode
       buffer_size
-      (λbuffer. resource_as_error AFull ExitCode (body buffer)))
+      (λbuffer. resource_as_error FullAccess ExitCode (body buffer)))
     (λdone.
       match done {
         Err e ↦ complain (resource_reason e);
         Ok bracket ↦
           match resource_bracket_end ExitCode bracket {
-            ResourceReleased code ↦ host_pure AFull ExitCode code;
+            ResourceReleased code ↦ host_pure FullAccess ExitCode code;
             ResourceUnreleased _ e ↦ complain (resource_reason e);
             ResourceNoValue e ↦ complain (resource_reason e)
           }
@@ -2432,15 +2435,15 @@ proc with_buffer
 -- 1 MiB, the most that the host gives.
 const buffer_size : Int = 1048576
 
-proc facts_of (file : File) : HostIO AFull Facts visits [FS] =
+proc facts_of (file : File) : HostIO FullAccess Facts visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError FileMetadata)
     Facts
-    (resourceMetadata AFull file)
+    (resourceMetadata FullAccess file)
     (λdescribed.
       host_pure
-        AFull
+        FullAccess
         Facts
         (match described {
           Err _ ↦ MkFacts FileKind.KOther (MkIdentity 0 0 (None Int)) 0;
@@ -2491,39 +2494,39 @@ data Source = FromStream | FromFile File BufferHandle | InOrder File BufferHandl
 -- Reads at most so many octets, of a file with offsets at one.
 proc read_some
       (source : Source) (offset : Int) (count : Int)
-    : HostIO AFull InputChunk
+    : HostIO FullAccess InputChunk
     visits [FS, Console] =
   match source {
-    FromStream ↦ readStdinUpTo AFull count;
+    FromStream ↦ readStdinUpTo FullAccess count;
     FromFile file buffer ↦ read_file file buffer offset count;
-    InOrder file buffer ↦ readNextUpTo AFull file buffer count
+    InOrder file buffer ↦ readNextUpTo FullAccess file buffer count
   }
 
 proc read_file
       (file : File) (buffer : BufferHandle) (offset : Int) (count : Int)
-    : HostIO AFull InputChunk
+    : HostIO FullAccess InputChunk
     visits [FS] =
   match leq_int buffer_size count {
-    True ↦ readFileChunk AFull file buffer offset;
+    True ↦ readFileChunk FullAccess file buffer offset;
     False ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError ReadProgress)
         InputChunk
-        (readAt AFull file offset buffer (MkBufferWindow 0 count))
+        (readAt FullAccess file offset buffer (MkBufferWindow 0 count))
         (λobserved.
           match observed {
-            Err error ↦ host_pure AFull InputChunk (InputFailed error);
-            Ok ReadProgress.ReadEof ↦ host_pure AFull InputChunk InputEnd;
+            Err error ↦ host_pure FullAccess InputChunk (InputFailed error);
+            Ok ReadProgress.ReadEof ↦ host_pure FullAccess InputChunk InputEnd;
             Ok (ReadProgress.ReadSome span _) ↦
               host_bind
-                AFull
+                FullAccess
                 (Result ResourceError Bytes)
                 InputChunk
-                (spanBytes AFull buffer span)
+                (spanBytes FullAccess buffer span)
                 (λfrozen.
                   host_pure
-                    AFull
+                    FullAccess
                     InputChunk
                     (match frozen {
                       Err error ↦ InputFailed error;
@@ -2547,10 +2550,10 @@ data Gathered = MkGathered (List Bytes) Int Int
 -- Reads a block of `wanted` octets. `needed` is what the output block still needs.
 proc read_block
       (reading : Reading) (offset : Int) (wanted : Int) (needed : Int)
-    : HostIO AFull Got
+    : HostIO FullAccess Got
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Turn Gathered Got)
     Got
     (repeat_growing
@@ -2560,7 +2563,7 @@ proc read_block
       (MkGathered (Nil Bytes) 0 needed))
     (λturn.
       host_pure
-        AFull
+        FullAccess
         Got
         (match turn {
           Done got ↦ got;
@@ -2575,7 +2578,7 @@ fn all_got (pieces : List Bytes) (count : Int) : Got =
 
 proc read_piece
       (reading : Reading) (offset : Int) (wanted : Int) (gathered : Gathered)
-    : HostIO AFull (Turn Gathered Got)
+    : HostIO FullAccess (Turn Gathered Got)
     visits [FS, Console] =
   match reading {
     MkReading source most until_full size ↦
@@ -2585,13 +2588,13 @@ proc read_piece
             piece_size size (at_most most (sub_int wanted count)) needed
           in
             host_bind
-              AFull
+              FullAccess
               InputChunk
               (Turn Gathered Got)
               (read_some source (add_int offset count) asked)
               (λobserved.
                 host_pure
-                  AFull
+                  FullAccess
                   (Turn Gathered Got)
                   (match observed {
                     InputEnd ↦ Done Gathered Got (all_got pieces count);
@@ -2647,30 +2650,30 @@ stays quick. After 2^54 - 1 turns they give up, with a message and exit code 1.
 
 ```ken
 fn repeat_growing
-      (s : Type) (r : Type) (step : s → HostIO AFull (Turn s r)) (state : s)
-    : HostIO AFull (Turn s r) =
+      (s : Type) (r : Type) (step : s → HostIO FullAccess (Turn s r)) (state : s)
+    : HostIO FullAccess (Turn s r) =
   repeat_more s r step loop_doublings Zero state
 
 -- `doublings` more times twice as many turns, from 2 to the power `made` on.
 fn repeat_more
       (s : Type)
       (r : Type)
-      (step : s → HostIO AFull (Turn s r))
+      (step : s → HostIO FullAccess (Turn s r))
       (doublings : Nat)
       (made : Nat)
       (state : s)
-    : HostIO AFull (Turn s r) =
+    : HostIO FullAccess (Turn s r) =
   match doublings {
-    Zero ↦ host_pure AFull (Turn s r) (Again s r state);
+    Zero ↦ host_pure FullAccess (Turn s r) (Again s r state);
     Suc fewer ↦
       host_bind
-        AFull
+        FullAccess
         (Turn s r)
         (Turn s r)
-        (repeat_turns AFull s r step made state)
+        (repeat_turns FullAccess s r step made state)
         (λturn.
           match turn {
-            Done value ↦ host_pure AFull (Turn s r) turn;
+            Done value ↦ host_pure FullAccess (Turn s r) turn;
             Again reached ↦ repeat_more s r step fewer (Suc made) reached
           })
   }
@@ -2689,7 +2692,10 @@ file by its name each time, as `examples/tee` does with `-a`.
 
 ```ken
 -- A file is written in order or at an offset, and then blocks of NUL may be passed over.
-data Target = ToStream | ToFile File BufferHandle Bool Bool | ToEnd (Cap AFull) Bytes File Bool
+data Target =
+  ToStream
+  | ToFile File BufferHandle Bool Bool
+  | ToEnd (Cap FullAccess) Bytes File Bool
 
 -- The offset of the next block, and whether the last block was passed over.
 data Spot = MkSpot Int Bool
@@ -2700,18 +2706,18 @@ data Wrote = MkWrote Spot | NotWrote Spot Int IOError
 
 proc write_block
       (target : Target) (spot : Spot) (block : Bytes)
-    : HostIO AFull Wrote
+    : HostIO FullAccess Wrote
     visits [FS, Console] =
   match target {
     ToStream ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError Unit)
         Wrote
-        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout block))
+        (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout block))
         (λsent.
           host_pure
-            AFull
+            FullAccess
             Wrote
             (match sent {
               Ok _ ↦ MkWrote spot;
@@ -2735,42 +2741,42 @@ proc write_block
       }
   }
 
-fn passed_over (offset : Int) (block : Bytes) : HostIO AFull Wrote =
-  host_pure AFull Wrote (MkWrote (MkSpot (add_int offset (bytes_length block)) True))
+fn passed_over (offset : Int) (block : Bytes) : HostIO FullAccess Wrote =
+  host_pure FullAccess Wrote (MkWrote (MkSpot (add_int offset (bytes_length block)) True))
 
 -- The size before the write tells the place of the next block for `sparse`, and with the
 -- size after a write that failed how many octets it wrote.
 proc write_at_end
-      (cap : Cap AFull) (name : Bytes) (file : File) (offset : Int) (block : Bytes)
-    : HostIO AFull Wrote
+      (cap : Cap FullAccess) (name : Bytes) (file : File) (offset : Int) (block : Bytes)
+    : HostIO FullAccess Wrote
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     Facts
     Wrote
     (facts_of file)
     (λbefore.
       host_bind
-        AFull
+        FullAccess
         (Result FileError Unit)
         Wrote
-        (host_fs AFull (Result FileError Unit) (append_file AFull cap name block))
+        (host_fs FullAccess (Result FileError Unit) (append_file FullAccess cap name block))
         (λsent.
           match sent {
             Ok _ ↦
               host_pure
-                AFull
+                FullAccess
                 Wrote
                 (MkWrote (spot_after (size_of before) (bytes_length block)));
             Err (MkFileError _ _ cause) ↦
               host_bind
-                AFull
+                FullAccess
                 Facts
                 Wrote
                 (facts_of file)
                 (λafter_it.
                   host_pure
-                    AFull
+                    FullAccess
                     Wrote
                     (NotWrote
                       (MkSpot offset False)
@@ -2810,16 +2816,16 @@ fn all_nul (text : List UInt8) : Bool =
 
 proc write_from
       (in_order : Bool) (file : File) (buffer : BufferHandle) (offset : Int) (block : Bytes)
-    : HostIO AFull Wrote
+    : HostIO FullAccess Wrote
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Turn Int Wrote)
     Wrote
     (repeat_growing Int Wrote (write_some in_order file buffer offset block) 0)
     (λturn.
       host_pure
-        AFull
+        FullAccess
         Wrote
         (match turn {
           Done wrote ↦ wrote;
@@ -2836,7 +2842,7 @@ proc write_some
       (offset : Int)
       (block : Bytes)
       (count : Int)
-    : HostIO AFull (Turn Int Wrote)
+    : HostIO FullAccess (Turn Int Wrote)
     visits [FS] =
   match bytes_slice block count (at_most buffer_size (sub_int (bytes_length block) count)) {
     None ↦ wrote (MkWrote (spot_after offset count));
@@ -2845,28 +2851,28 @@ proc write_some
         True ↦ wrote (MkWrote (spot_after offset count));
         False ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError BufferSpan)
             (Turn Int Wrote)
-            (thaw AFull buffer 0 part)
+            (thaw FullAccess buffer 0 part)
             (λstaged.
               match staged {
                 Err e ↦ wrote (failed_write offset count e);
                 Ok span ↦
                   host_bind
-                    AFull
+                    FullAccess
                     (Result ResourceError WriteProgress)
                     (Turn Int Wrote)
                     (match in_order {
-                      True ↦ writeNext AFull file buffer span;
-                      False ↦ writeAt AFull file (add_int offset count) buffer span
+                      True ↦ writeNext FullAccess file buffer span;
+                      False ↦ writeAt FullAccess file (add_int offset count) buffer span
                     })
                     (λprogress.
                       match progress {
                         Err e ↦ wrote (failed_write offset count e);
                         Ok (WriteProgress.Wrote more) ↦
                           host_pure
-                            AFull
+                            FullAccess
                             (Turn Int Wrote)
                             (Again Int Wrote (add_int count (transfer_count_int more)))
                       })
@@ -2874,8 +2880,8 @@ proc write_some
       }
   }
 
-fn wrote (value : Wrote) : HostIO AFull (Turn Int Wrote) =
-  host_pure AFull (Turn Int Wrote) (Done Int Wrote value)
+fn wrote (value : Wrote) : HostIO FullAccess (Turn Int Wrote) =
+  host_pure FullAccess (Turn Int Wrote) (Done Int Wrote value)
 
 fn failed_write (offset : Int) (count : Int) (e : ResourceError) : Wrote =
   NotWrote
@@ -2915,7 +2921,7 @@ data Stop = AtEnd State | WithProblem Bytes State | CannotRead Bytes State | Rea
 
 proc copy_step
       (job : Job) (state : State)
-    : HostIO AFull (Turn State Stop)
+    : HostIO FullAccess (Turn State Stop)
     visits [FS, Console] =
   match job {
     MkJob reading size _ _ _ _ _ _ _ _ _ ↦
@@ -2928,7 +2934,7 @@ proc copy_step
               True ↦ stopped (AtEnd state);
               False ↦
                 host_bind
-                  AFull
+                  FullAccess
                   Got
                   (Turn State Stop)
                   (read_block reading offset wanted (still_free held))
@@ -2938,7 +2944,7 @@ proc copy_step
                       NotRead why ↦ stopped (CannotRead why state);
                       MkGot pieces count ↦
                         host_bind
-                          AFull
+                          FullAccess
                           Unit
                           (Turn State Stop)
                           (warn_if_short job wanted short)
@@ -2948,8 +2954,8 @@ proc copy_step
       }
   }
 
-fn stopped (stop : Stop) : HostIO AFull (Turn State Stop) =
-  host_pure AFull (Turn State Stop) (Done State Stop stop)
+fn stopped (stop : Stop) : HostIO FullAccess (Turn State Stop) =
+  host_pure FullAccess (Turn State Stop) (Done State Stop stop)
 
 -- The octets to ask for: a block, or what is left after the last block, or 0.
 fn next_size (size : Int) (left : Option Extent) : Int =
@@ -2982,12 +2988,12 @@ fn still_free (held : Held) : Int =
 -- GNU says once that a block was short, when it reads the next whole one.
 proc warn_if_short
       (job : Job) (wanted : Int) (short : Int)
-    : HostIO AFull Unit
+    : HostIO FullAccess Unit
     visits [Console] =
   match job {
     MkJob _ size _ _ _ _ _ warns _ _ _ ↦
       match bool_and warns (bool_and (eq_int wanted size) (leq_int 1 short)) {
-        False ↦ host_pure AFull Unit MkUnit;
+        False ↦ host_pure FullAccess Unit MkUnit;
         True ↦
           ignored
             (report
@@ -3021,7 +3027,7 @@ fn short_after (size : Int) (wanted : Int) (short : Int) (count : Int) : Int =
 
 proc write_got
       (job : Job) (state : State) (wanted : Int) (pieces : List Bytes) (count : Int)
-    : HostIO AFull (Turn State Stop)
+    : HostIO FullAccess (Turn State Stop)
     visits [FS, Console] =
   match job {
     MkJob _ size _ _ whole convert fill _ _ _ _ ↦
@@ -3042,18 +3048,18 @@ proc write_got
             match whole {
               True ↦
                 host_bind
-                  AFull
+                  FullAccess
                   Stop
                   (Turn State Stop)
                   (write_each job (Cons Bytes (bytes_join all_pieces) (Nil Bytes)) next)
-                  (λstop. host_pure AFull (Turn State Stop) (go_on stop));
+                  (λstop. host_pure FullAccess (Turn State Stop) (go_on stop));
               False ↦
                 host_bind
-                  AFull
+                  FullAccess
                   Stop
                   (Turn State Stop)
                   (feed_each job all_pieces next)
-                  (λstop. host_pure AFull (Turn State Stop) (go_on stop))
+                  (λstop. host_pure FullAccess (Turn State Stop) (go_on stop))
             }
       }
   }
@@ -3088,28 +3094,28 @@ fn with_fill (fill : Option UInt8) (count : Int) (pieces : List Bytes) : List By
 -- Converts and joins the pieces, and writes the blocks that they fill.
 proc feed_each
       (job : Job) (pieces : List Bytes) (state : State)
-    : HostIO AFull Stop
+    : HostIO FullAccess Stop
     visits [FS, Console] =
   match pieces {
-    Nil ↦ host_pure AFull Stop (AtEnd state);
+    Nil ↦ host_pure FullAccess Stop (AtEnd state);
     Cons piece rest ↦
       host_bind
-        AFull
+        FullAccess
         Stop
         Stop
         (feed_one job piece state)
         (λstop.
           match stop {
             AtEnd next ↦ feed_each job rest next;
-            WithProblem _ _ ↦ host_pure AFull Stop stop;
-            CannotRead _ _ ↦ host_pure AFull Stop stop;
-            ReaderGone ↦ host_pure AFull Stop stop
+            WithProblem _ _ ↦ host_pure FullAccess Stop stop;
+            CannotRead _ _ ↦ host_pure FullAccess Stop stop;
+            ReaderGone ↦ host_pure FullAccess Stop stop
           })
   }
 
 proc feed_one
       (job : Job) (piece : Bytes) (state : State)
-    : HostIO AFull Stop
+    : HostIO FullAccess Stop
     visits [FS, Console] =
   match job {
     MkJob _ _ _ size _ convert _ _ _ _ _ ↦
@@ -3132,26 +3138,26 @@ proc feed_one
 
 proc join_each
       (job : Job) (size : Int) (pieces : List Bytes) (state : State)
-    : HostIO AFull Stop
+    : HostIO FullAccess Stop
     visits [FS, Console] =
   match pieces {
-    Nil ↦ host_pure AFull Stop (AtEnd state);
+    Nil ↦ host_pure FullAccess Stop (AtEnd state);
     Cons piece rest ↦
       match state {
         MkState offset left short tally carry held spot ↦
           match feed size held piece {
             MkFed blocks now ↦
               host_bind
-                AFull
+                FullAccess
                 Stop
                 Stop
                 (write_each job blocks (MkState offset left short tally carry now spot))
                 (λstop.
                   match stop {
                     AtEnd next ↦ join_each job size rest next;
-                    WithProblem _ _ ↦ host_pure AFull Stop stop;
-                    CannotRead _ _ ↦ host_pure AFull Stop stop;
-                    ReaderGone ↦ host_pure AFull Stop stop
+                    WithProblem _ _ ↦ host_pure FullAccess Stop stop;
+                    CannotRead _ _ ↦ host_pure FullAccess Stop stop;
+                    ReaderGone ↦ host_pure FullAccess Stop stop
                   })
           }
       }
@@ -3159,17 +3165,17 @@ proc join_each
 
 proc write_each
       (job : Job) (blocks : List Bytes) (state : State)
-    : HostIO AFull Stop
+    : HostIO FullAccess Stop
     visits [FS, Console] =
   match blocks {
-    Nil ↦ host_pure AFull Stop (AtEnd state);
+    Nil ↦ host_pure FullAccess Stop (AtEnd state);
     Cons block rest ↦
       match job {
         MkJob _ _ _ size whole _ _ _ target _ name ↦
           match state {
             MkState offset left short tally carry held spot ↦
               host_bind
-                AFull
+                FullAccess
                 Wrote
                 Stop
                 (write_block target spot block)
@@ -3189,7 +3195,7 @@ proc write_each
                           next);
                     NotWrote next count cause ↦
                       host_pure
-                        AFull
+                        FullAccess
                         Stop
                         (match is_errno 32 cause {
                           True ↦ ReaderGone;
@@ -3255,29 +3261,29 @@ At the end of the input, what the conversion still keeps comes out, and then the
 last block, which is short. The same is done after a read that failed.
 
 ```ken
-proc copy_from (job : Job) (state : State) : HostIO AFull Stop visits [FS, Console] =
+proc copy_from (job : Job) (state : State) : HostIO FullAccess Stop visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Turn State Stop)
     Stop
     (repeat_growing State Stop (copy_step job) state)
     (λturn.
       match turn {
-        Again reached ↦ host_pure AFull Stop (WithProblem b"too many blocks" reached);
+        Again reached ↦ host_pure FullAccess Stop (WithProblem b"too many blocks" reached);
         Done stop ↦
           match stop {
-            WithProblem _ _ ↦ host_pure AFull Stop stop;
-            ReaderGone ↦ host_pure AFull Stop stop;
+            WithProblem _ _ ↦ host_pure FullAccess Stop stop;
+            ReaderGone ↦ host_pure FullAccess Stop stop;
             AtEnd reached ↦ last_blocks job reached;
             CannotRead why reached ↦
               host_bind
-                AFull
+                FullAccess
                 Stop
                 Stop
                 (last_blocks job reached)
                 (λlast.
                   host_pure
-                    AFull
+                    FullAccess
                     Stop
                     (match last {
                       AtEnd ended ↦ WithProblem (cannot_read (input_file_of job) why) ended;
@@ -3293,7 +3299,7 @@ fn input_file_of (job : Job) : Bytes =
     MkJob _ _ _ _ _ _ _ _ _ name _ ↦ name
   }
 
-proc last_blocks (job : Job) (state : State) : HostIO AFull Stop visits [FS, Console] =
+proc last_blocks (job : Job) (state : State) : HostIO FullAccess Stop visits [FS, Console] =
   match job {
     MkJob _ _ _ size _ convert _ _ _ _ _ ↦
       match state {
@@ -3301,11 +3307,11 @@ proc last_blocks (job : Job) (state : State) : HostIO AFull Stop visits [FS, Con
           match last_converted convert carry {
             MkConverted made next_carry ↦
               host_bind
-                AFull
+                FullAccess
                 Stop
                 Stop
                 (match converts convert {
-                  False ↦ host_pure AFull Stop (AtEnd state);
+                  False ↦ host_pure FullAccess Stop (AtEnd state);
                   True ↦
                     join_each
                       job
@@ -3316,19 +3322,19 @@ proc last_blocks (job : Job) (state : State) : HostIO AFull Stop visits [FS, Con
                 (λstop.
                   match stop {
                     AtEnd reached ↦ last_held job reached;
-                    WithProblem _ _ ↦ host_pure AFull Stop stop;
-                    CannotRead _ _ ↦ host_pure AFull Stop stop;
-                    ReaderGone ↦ host_pure AFull Stop stop
+                    WithProblem _ _ ↦ host_pure FullAccess Stop stop;
+                    CannotRead _ _ ↦ host_pure FullAccess Stop stop;
+                    ReaderGone ↦ host_pure FullAccess Stop stop
                   })
           }
       }
   }
 
-proc last_held (job : Job) (state : State) : HostIO AFull Stop visits [FS, Console] =
+proc last_held (job : Job) (state : State) : HostIO FullAccess Stop visits [FS, Console] =
   match state {
     MkState _ _ _ _ _ held _ ↦
       match eq_int (bytes_length (last_block held)) 0 {
-        True ↦ host_pure AFull Stop (AtEnd state);
+        True ↦ host_pure FullAccess Stop (AtEnd state);
         False ↦ write_each job (Cons Bytes (last_block held) (Nil Bytes)) state
       }
   }
@@ -3344,20 +3350,20 @@ proc copy_all
       (input : Option Input)
       (output : Option Output)
       (buffers : Buffers)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Clock] =
   host_bind
-    AFull
+    FullAccess
     Int
     ExitCode
     clock_now
     (λstarted.
       host_bind
-        AFull
+        FullAccess
         Facts
         ExitCode
         (match input {
-          None ↦ host_pure AFull Facts no_facts;
+          None ↦ host_pure FullAccess Facts no_facts;
           Some (MkInput _ file) ↦ facts_of file
         })
         (λinput_facts.
@@ -3370,15 +3376,15 @@ proc copy_all
 
 const no_facts : Facts = MkFacts FileKind.KOther (MkIdentity 0 0 (None Int)) 0
 
-proc clock_now : HostIO AFull Int visits [Clock] =
+proc clock_now : HostIO FullAccess Int visits [Clock] =
   host_bind
-    AFull
+    FullAccess
     MonotonicInstant
     Int
-    (host_clock AFull MonotonicInstant monotonic_now)
+    (host_clock FullAccess MonotonicInstant monotonic_now)
     (λnow.
       match now {
-        MonotonicInstant.MkMonotonicInstant reading ↦ host_pure AFull Int reading
+        MonotonicInstant.MkMonotonicInstant reading ↦ host_pure FullAccess Int reading
       })
 
 fn writes_whole (settings : List Setting) : Bool =
@@ -3490,7 +3496,7 @@ fn is_quiet (settings : List Setting) : Bool =
 
 proc copy_after_skip
       (settings : List Setting) (started : Int) (job : Job) (by_offset : Bool) (facts : Facts)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Clock] =
   match job {
     MkJob _ size count output_block _ _ _ _ _ input_file output_file ↦
@@ -3536,7 +3542,7 @@ proc copy_after_skip
                       (at_first 0 0);
                   True ↦
                     host_bind
-                      AFull
+                      FullAccess
                       Unit
                       ExitCode
                       (say_if
@@ -3557,7 +3563,7 @@ proc copy_after_skip
                 };
               False ↦
                 host_bind
-                  AFull
+                  FullAccess
                   Skipping
                   ExitCode
                   (skip_stream job extent)
@@ -3574,7 +3580,7 @@ proc copy_after_skip
                               (at_first 0 0);
                           None ↦
                             host_bind
-                              AFull
+                              FullAccess
                               Unit
                               ExitCode
                               (say_if
@@ -3607,19 +3613,19 @@ data Skipping = MkSkipping (Option Extent) Int Int (Option Bytes)
 
 proc skip_stream
       (job : Job) (extent : Option Extent)
-    : HostIO AFull Skipping
+    : HostIO FullAccess Skipping
     visits [FS, Console] =
   match extent {
-    None ↦ host_pure AFull Skipping (MkSkipping extent 0 0 (None Bytes));
+    None ↦ host_pure FullAccess Skipping (MkSkipping extent 0 0 (None Bytes));
     Some _ ↦
       host_bind
-        AFull
+        FullAccess
         (Turn Skipping Skipping)
         Skipping
         (repeat_growing Skipping Skipping (skip_step job) (MkSkipping extent 0 0 (None Bytes)))
         (λturn.
           host_pure
-            AFull
+            FullAccess
             Skipping
             (match turn {
               Done reached ↦ reached;
@@ -3630,7 +3636,7 @@ proc skip_stream
 
 proc skip_step
       (job : Job) (skipping : Skipping)
-    : HostIO AFull (Turn Skipping Skipping)
+    : HostIO FullAccess (Turn Skipping Skipping)
     visits [FS, Console] =
   match job {
     MkJob reading size _ _ _ _ _ _ _ _ _ ↦
@@ -3640,10 +3646,11 @@ proc skip_step
             next_size size left
           in
             match eq_int wanted 0 {
-              True ↦ host_pure AFull (Turn Skipping Skipping) (Done Skipping Skipping skipping);
+              True ↦
+                host_pure FullAccess (Turn Skipping Skipping) (Done Skipping Skipping skipping);
               False ↦
                 host_bind
-                  AFull
+                  FullAccess
                   Got
                   (Turn Skipping Skipping)
                   (read_block reading 0 wanted 0)
@@ -3651,12 +3658,12 @@ proc skip_step
                     match got {
                       NothingLeft ↦
                         host_pure
-                          AFull
+                          FullAccess
                           (Turn Skipping Skipping)
                           (Done Skipping Skipping skipping);
                       NotRead why ↦
                         host_pure
-                          AFull
+                          FullAccess
                           (Turn Skipping Skipping)
                           (Done
                             Skipping
@@ -3664,13 +3671,13 @@ proc skip_step
                             (MkSkipping left gone short (Some Bytes why)));
                       MkGot _ count ↦
                         host_bind
-                          AFull
+                          FullAccess
                           Unit
                           (Turn Skipping Skipping)
                           (warn_if_short job wanted short)
                           (λ_.
                             host_pure
-                              AFull
+                              FullAccess
                               (Turn Skipping Skipping)
                               (Again
                                 Skipping
@@ -3687,16 +3694,16 @@ proc skip_step
 
 proc copy_and_end
       (settings : List Setting) (started : Int) (job : Job) (state : State)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Clock] =
   host_bind
-    AFull
+    FullAccess
     Stop
     ExitCode
     (copy_from job state)
     (λstop.
       match stop {
-        ReaderGone ↦ host_pure AFull ExitCode (ExitCode.Failure 1);
+        ReaderGone ↦ host_pure FullAccess ExitCode (ExitCode.Failure 1);
         AtEnd reached ↦ end_output settings started job reached True;
         WithProblem why reached ↦ stop_at_once settings started job why reached;
         CannotRead why reached ↦ stop_at_once settings started job why reached
@@ -3711,10 +3718,10 @@ over, and `fsync` waits for the disk. Then the counts go to standard error.
 ```ken
 proc stop_at_once
       (settings : List Setting) (started : Int) (job : Job) (problem : Bytes) (state : State)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Clock] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
     (report problem)
@@ -3722,7 +3729,7 @@ proc stop_at_once
 
 proc end_output
       (settings : List Setting) (started : Int) (job : Job) (state : State) (fine : Bool)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Clock] =
   match job {
     MkJob _ _ _ _ _ _ _ _ target _ name ↦
@@ -3760,30 +3767,30 @@ proc finish
       (tally : Tally)
       (carry : Carry)
       (fine : Bool)
-      (lengthening : HostIO AFull (Option Bytes))
-      (syncing : HostIO AFull (Option Bytes))
-    : HostIO AFull ExitCode
+      (lengthening : HostIO FullAccess (Option Bytes))
+      (syncing : HostIO FullAccess (Option Bytes))
+    : HostIO FullAccess ExitCode
     visits [FS, Console, Clock] =
   host_bind
-    AFull
+    FullAccess
     (Option Bytes)
     ExitCode
     lengthening
     (λproblem.
       host_bind
-        AFull
+        FullAccess
         (Option Bytes)
         ExitCode
         syncing
         (λother_problem.
           host_bind
-            AFull
+            FullAccess
             Bool
             ExitCode
             (report_any problem)
             (λgood.
               host_bind
-                AFull
+                FullAccess
                 Bool
                 ExitCode
                 (report_any other_problem)
@@ -3796,53 +3803,58 @@ proc finish
                     (bool_and fine (bool_and good good_too))))))
 
 proc first_problem
-      (first : HostIO AFull (Option Bytes)) (second : HostIO AFull (Option Bytes))
-    : HostIO AFull (Option Bytes)
+      (first : HostIO FullAccess (Option Bytes)) (second : HostIO FullAccess (Option Bytes))
+    : HostIO FullAccess (Option Bytes)
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Option Bytes)
     (Option Bytes)
     first
     (λproblem.
       match problem {
-        Some _ ↦ host_pure AFull (Option Bytes) problem;
+        Some _ ↦ host_pure FullAccess (Option Bytes) problem;
         None ↦ second
       })
 
-proc report_any (problem : Option Bytes) : HostIO AFull Bool visits [Console] =
+proc report_any (problem : Option Bytes) : HostIO FullAccess Bool visits [Console] =
   match problem {
-    None ↦ host_pure AFull Bool True;
+    None ↦ host_pure FullAccess Bool True;
     Some why ↦
-      host_bind AFull (Result IOError Unit) Bool (report why) (λ_. host_pure AFull Bool False)
+      host_bind
+        FullAccess
+        (Result IOError Unit)
+        Bool
+        (report why)
+        (λ_. host_pure FullAccess Bool False)
   }
 
 proc lengthened
       (name : Bytes) (file : File) (spot : Spot)
-    : HostIO AFull (Option Bytes)
+    : HostIO FullAccess (Option Bytes)
     visits [FS] =
   match spot {
     MkSpot offset last_passed ↦
       match last_passed {
-        False ↦ host_pure AFull (Option Bytes) (None Bytes);
+        False ↦ host_pure FullAccess (Option Bytes) (None Bytes);
         True ↦
           host_bind
-            AFull
+            FullAccess
             Facts
             (Option Bytes)
             (facts_of file)
             (λfacts.
               match leq_int offset (size_of facts) {
-                True ↦ host_pure AFull (Option Bytes) (None Bytes);
+                True ↦ host_pure FullAccess (Option Bytes) (None Bytes);
                 False ↦
                   host_bind
-                    AFull
+                    FullAccess
                     (Result ResourceError Unit)
                     (Option Bytes)
-                    (setLength AFull file offset)
+                    (setLength FullAccess file offset)
                     (λdone.
                       host_pure
-                        AFull
+                        FullAccess
                         (Option Bytes)
                         (file_problem b"failed to extend " name done))
               })
@@ -3851,42 +3863,43 @@ proc lengthened
 
 proc on_disk
       (wanted : Bool) (name : Bytes) (file : File)
-    : HostIO AFull (Option Bytes)
+    : HostIO FullAccess (Option Bytes)
     visits [FS] =
   match wanted {
-    False ↦ host_pure AFull (Option Bytes) (None Bytes);
+    False ↦ host_pure FullAccess (Option Bytes) (None Bytes);
     True ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError Unit)
         (Option Bytes)
-        (sync AFull file)
-        (λdone. host_pure AFull (Option Bytes) (file_problem b"fsync failed for " name done))
+        (sync FullAccess file)
+        (λdone.
+          host_pure FullAccess (Option Bytes) (file_problem b"fsync failed for " name done))
   }
 
 -- The file that has the name now, which the last blocks went to.
 proc named_on_disk
-      (wanted : Bool) (cap : Cap AFull) (name : Bytes)
-    : HostIO AFull (Option Bytes)
+      (wanted : Bool) (cap : Cap FullAccess) (name : Bytes)
+    : HostIO FullAccess (Option Bytes)
     visits [FS] =
   match wanted {
-    False ↦ host_pure AFull (Option Bytes) (None Bytes);
+    False ↦ host_pure FullAccess (Option Bytes) (None Bytes);
     True ↦
       host_bind
-        AFull
+        FullAccess
         (Result FileError (ResourceBracketResult (Option Bytes) (Option Bytes)))
         (Option Bytes)
         (withResource
-          AFull
+          FullAccess
           (Option Bytes)
           (Option Bytes)
           cap
           name
           ResourceOpenMode.ResourceWriteExisting
-          (λfile. resource_as_error AFull (Option Bytes) (on_disk True name file)))
+          (λfile. resource_as_error FullAccess (Option Bytes) (on_disk True name file)))
         (λdone.
           host_pure
-            AFull
+            FullAccess
             (Option Bytes)
             (match done {
               Err (MkFileError _ _ cause) ↦ Some Bytes (cannot_open name cause);
@@ -3913,14 +3926,14 @@ fn file_problem
 -- Lines that cannot be written make the exit code 1, as in GNU.
 proc closing_lines
       (settings : List Setting) (started : Int) (tally : Tally) (carry : Carry) (fine : Bool)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [Console, Clock] =
   match status_of settings {
-    ErrorsOnly ↦ host_pure AFull ExitCode (code_of fine);
+    ErrorsOnly ↦ host_pure FullAccess ExitCode (code_of fine);
     NoTransferLine ↦ say_lines (block_lines tally carry) fine;
     AllLines ↦
       host_bind
-        AFull
+        FullAccess
         Int
         ExitCode
         clock_now
@@ -3934,15 +3947,15 @@ proc closing_lines
             fine)
   }
 
-proc say_lines (text : Bytes) (fine : Bool) : HostIO AFull ExitCode visits [Console] =
+proc say_lines (text : Bytes) (fine : Bool) : HostIO FullAccess ExitCode visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stderr text))
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stderr text))
     (λsaid.
       host_pure
-        AFull
+        FullAccess
         ExitCode
         (match said {
           Ok _ ↦ code_of fine;
@@ -4279,34 +4292,37 @@ fn decimal (number : Int) : Bytes = bytes_encode (list_char_to_string (render_de
 ## Messages
 
 ```ken
-proc print_text (text : Bytes) : HostIO AFull ExitCode visits [Console] =
+proc print_text (text : Bytes) : HostIO FullAccess ExitCode visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
-    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
     (λsent.
       match sent {
-        Ok _ ↦ host_pure AFull ExitCode ExitCode.Success;
+        Ok _ ↦ host_pure FullAccess ExitCode ExitCode.Success;
         Err cause ↦
           match is_errno 32 cause {
-            True ↦ host_pure AFull ExitCode (ExitCode.Failure 1);
+            True ↦ host_pure FullAccess ExitCode (ExitCode.Failure 1);
             False ↦ complain (bytes_concat b"write error: " (io_error_text cause))
           }
       })
 
-proc report (message : Bytes) : HostIO AFull (Result IOError Unit) visits [Console] =
+proc report (message : Bytes) : HostIO FullAccess (Result IOError Unit) visits [Console] =
   host_console
-    AFull
+    FullAccess
     (Result IOError Unit)
     (write ConsoleStream.Stderr (around b"dd: " message b"\n"))
 
-proc report_each (messages : List Bytes) : HostIO AFull (Result IOError Unit) visits [Console] =
+proc report_each
+      (messages : List Bytes)
+    : HostIO FullAccess (Result IOError Unit)
+    visits [Console] =
   match messages {
-    Nil ↦ host_pure AFull (Result IOError Unit) (Ok IOError Unit MkUnit);
+    Nil ↦ host_pure FullAccess (Result IOError Unit) (Ok IOError Unit MkUnit);
     Cons first rest ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError Unit)
         (Result IOError Unit)
         (report first)
@@ -4314,24 +4330,24 @@ proc report_each (messages : List Bytes) : HostIO AFull (Result IOError Unit) vi
   }
 
 proc ignored
-      (saying : HostIO AFull (Result IOError Unit))
-    : HostIO AFull Unit
+      (saying : HostIO FullAccess (Result IOError Unit))
+    : HostIO FullAccess Unit
     visits [Console] =
-  host_bind AFull (Result IOError Unit) Unit saying (λ_. host_pure AFull Unit MkUnit)
+  host_bind FullAccess (Result IOError Unit) Unit saying (λ_. host_pure FullAccess Unit MkUnit)
 
-proc say_if (wanted : Bool) (message : Bytes) : HostIO AFull Unit visits [Console] =
+proc say_if (wanted : Bool) (message : Bytes) : HostIO FullAccess Unit visits [Console] =
   match wanted {
-    False ↦ host_pure AFull Unit MkUnit;
+    False ↦ host_pure FullAccess Unit MkUnit;
     True ↦ ignored (report message)
   }
 
-proc complain (message : Bytes) : HostIO AFull ExitCode visits [Console] =
+proc complain (message : Bytes) : HostIO FullAccess ExitCode visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
     (report message)
-    (λ_. host_pure AFull ExitCode (ExitCode.Failure 1))
+    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure 1))
 
 fn with_hint (problem : Bytes) : Bytes =
   bytes_concat problem b"\nTry 'dd --help' for more information."

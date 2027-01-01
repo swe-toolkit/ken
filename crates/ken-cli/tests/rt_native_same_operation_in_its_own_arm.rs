@@ -40,7 +40,7 @@ use std::process::{Command, Stdio};
 
 const PROFILE: &str = include_str!("fixtures/rt_native_result_join_phase/profile.json");
 
-const PRELUDE: &str = r#"program capabilities FS AFull, RootExecution Allow
+const PRELUDE: &str = r#"program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (flush, is_terminal, read, write)
 
@@ -65,9 +65,9 @@ const Taken : Type = Result IOError Bytes
 
 const Seen : Type = Result ResourceError FileMetadata
 
-const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+const passed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyOk Unit Unit MkUnit)
 
-const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+const failed : HostIO FullAccess Body = host_pure FullAccess Body (ResourceBodyErr Unit Unit MkUnit)
 
 fn chosen (name : Bytes) : ConsoleStream =
   match eq_int (bytes_length name) (1 : Int) {
@@ -99,7 +99,7 @@ fn write_to(stream: &str, text: &str) -> Step {
     Step {
         answer: "Said",
         action: format!(
-            "host_console AFull Said (write ConsoleStream.{stream} (bytes_encode \"{text}\\n\"))"
+            "host_console FullAccess Said (write ConsoleStream.{stream} (bytes_encode \"{text}\\n\"))"
         ),
         check: "match seen { Err _ ↦ failed; Ok _ ↦ {next} }".into(),
     }
@@ -111,7 +111,7 @@ fn write(text: &str) -> Step {
 
 fn flush(stream: &str) -> Step {
     Step {
-        action: format!("host_console AFull Said (flush {stream})"),
+        action: format!("host_console FullAccess Said (flush {stream})"),
         ..write("")
     }
 }
@@ -119,7 +119,7 @@ fn flush(stream: &str) -> Step {
 fn is_terminal(stream: &str) -> Step {
     Step {
         answer: "Bool",
-        action: format!("host_console AFull Bool (is_terminal {stream})"),
+        action: format!("host_console FullAccess Bool (is_terminal {stream})"),
         check: "match seen { True ↦ failed; False ↦ {next} }".into(),
     }
 }
@@ -129,7 +129,7 @@ fn is_terminal(stream: &str) -> Step {
 fn random(count: &str, bytes: u8) -> Step {
     Step {
         answer: "Taken",
-        action: format!("host_entropy AFull Taken (random_bytes {count})"),
+        action: format!("host_entropy FullAccess Taken (random_bytes {count})"),
         check: format!(
             "match seen {{ Err _ ↦ failed; Ok got ↦ \
              match eq_int (bytes_length got) ({bytes} : Int) {{ True ↦ {{next}}; False ↦ failed }} }}"
@@ -142,7 +142,7 @@ fn read(count: u8, first: u8) -> Step {
     Step {
         answer: "(Result IOError ReadResult)",
         action: format!(
-            "host_console AFull (Result IOError ReadResult) (read ConsoleStream.Stdin ({count} : Int))"
+            "host_console FullAccess (Result IOError ReadResult) (read ConsoleStream.Stdin ({count} : Int))"
         ),
         check: format!(
             "match seen {{ Err _ ↦ failed; Ok got ↦ match got {{ ReadResult.Eof ↦ failed; \
@@ -156,7 +156,7 @@ fn read(count: u8, first: u8) -> Step {
 fn clock() -> Step {
     Step {
         answer: "MonotonicInstant",
-        action: "host_clock AFull MonotonicInstant monotonic_now".into(),
+        action: "host_clock FullAccess MonotonicInstant monotonic_now".into(),
         check: "match seen { MonotonicInstant.MkMonotonicInstant at ↦ \
                 match leq_int (0 : Int) at { True ↦ {next}; False ↦ failed } }"
             .into(),
@@ -166,7 +166,7 @@ fn clock() -> Step {
 fn metadata() -> Step {
     Step {
         answer: "Seen",
-        action: "resourceMetadata AFull held".into(),
+        action: "resourceMetadata FullAccess held".into(),
         check: "match seen { Err _ ↦ failed; Ok _ ↦ {next} }".into(),
     }
 }
@@ -179,7 +179,7 @@ impl Step {
     /// This step, and `next` whatever the answer is.
     fn then(&self, next: &str) -> String {
         format!(
-            "host_bind AFull {} Body ({}) (λ_. {next})",
+            "host_bind FullAccess {} Body ({}) (λ_. {next})",
             self.answer, self.action
         )
     }
@@ -188,7 +188,7 @@ impl Step {
     fn checked(&self, next: &str) -> String {
         let check = self.check.replace("{next}", next);
         format!(
-            "host_bind AFull {} Body ({}) (λseen. {check})",
+            "host_bind FullAccess {} Body ({}) (λseen. {check})",
             self.answer, self.action
         )
     }
@@ -199,14 +199,14 @@ impl Step {
 fn in_bracket(error: &str, opener: &str, body: &str) -> String {
     format!(
         "{PRELUDE}
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console, Clock, Entropy] =
+proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console, Clock, Entropy] =
   match caps {{ ProgramCaps.MkProgramCaps cap ↦ match input {{ MkProcessInput arguments _ _ ↦ match arguments {{
-    Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (99 : UInt8));
+    Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure (99 : UInt8));
     Cons name _ ↦
-      host_bind AFull (Result {error} (ResourceBracketResult Unit Unit)) ExitCode
+      host_bind FullAccess (Result {error} (ResourceBracketResult Unit Unit)) ExitCode
         ({opener} (λheld. {body}))
-        (λoutcome. host_pure AFull ExitCode (status {error} outcome)) }} }} }}
+        (λoutcome. host_pure FullAccess ExitCode (status {error} outcome)) }} }} }}
 "
     )
 }
@@ -214,7 +214,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
 fn in_buffer(body: &str) -> String {
     in_bracket(
         "ResourceError",
-        "withBuffer AFull Unit Unit (8 : Int)",
+        "withBuffer FullAccess Unit Unit (8 : Int)",
         body,
     )
 }
@@ -222,7 +222,7 @@ fn in_buffer(body: &str) -> String {
 fn in_directory(body: &str) -> String {
     in_bracket(
         "FileError",
-        "withDirectory AFull Unit Unit cap (bytes_encode \"held.d\")",
+        "withDirectory FullAccess Unit Unit cap (bytes_encode \"held.d\")",
         body,
     )
 }
@@ -230,7 +230,7 @@ fn in_directory(body: &str) -> String {
 fn in_file(body: &str) -> String {
     in_bracket(
         "FileError",
-        "withResource AFull Unit Unit cap (bytes_encode \"held.bin\") ResourceOpenMode.ResourceMetadata",
+        "withResource FullAccess Unit Unit cap (bytes_encode \"held.bin\") ResourceOpenMode.ResourceMetadata",
         body,
     )
 }
@@ -320,7 +320,7 @@ fn repeat_write_to_another_stream() {
 #[test]
 fn repeat_write_where_the_first_failed() {
     let source = in_buffer(&format!(
-        "host_bind AFull Said Body ({}) (λseen. match seen {{ Err _ ↦ {}; Ok _ ↦ passed }})",
+        "host_bind FullAccess Said Body ({}) (λseen. match seen {{ Err _ ↦ {}; Ok _ ↦ passed }})",
         write("one").action,
         write_to("Stderr", "no room").then("failed")
     ));
@@ -492,33 +492,33 @@ fn neighbour_metadata_read_twice() {
 /// open meanwhile.
 fn prepared_loop(steps: &[&str], turn: &str) -> String {
     let say = |text: &str| {
-        format!("host_console AFull Said (write ConsoleStream.Stdout (bytes_encode \"{text}\\n\"))")
+        format!("host_console FullAccess Said (write ConsoleStream.Stdout (bytes_encode \"{text}\\n\"))")
     };
     let mut rest = "turns (Suc (Suc (Suc Zero)))".to_string();
     for text in steps[1..].iter().rev() {
-        rest = format!("host_bind AFull Said ExitCode ({}) (λ_. {rest})", say(text));
+        rest = format!("host_bind FullAccess Said ExitCode ({}) (λ_. {rest})", say(text));
     }
     let bracket = "ResourceError";
     format!(
         "{PRELUDE}
-proc turns (left : Nat) : HostIO AFull ExitCode visits [FS, Console] =
+proc turns (left : Nat) : HostIO FullAccess ExitCode visits [FS, Console] =
   match left {{
-    Zero ↦ host_pure AFull ExitCode ExitCode.Success;
+    Zero ↦ host_pure FullAccess ExitCode ExitCode.Success;
     Suc rest ↦ {turn}
   }}
 
-proc run : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull Said ExitCode ({first})
-    (λdone. match done {{ Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (4 : UInt8)); Ok _ ↦ {rest} }})
+proc run : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess Said ExitCode ({first})
+    (λdone. match done {{ Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (4 : UInt8)); Ok _ ↦ {rest} }})
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull (Result {bracket} (ResourceBracketResult Unit Unit)) ExitCode
-    (withBuffer AFull Unit Unit (8 : Int)
-      (λ_. host_bind AFull ExitCode Body run (λcode. match code {{
-        ExitCode.Success ↦ host_bind AFull Said Body ({last}) (λ_. passed);
+proc main (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result {bracket} (ResourceBracketResult Unit Unit)) ExitCode
+    (withBuffer FullAccess Unit Unit (8 : Int)
+      (λ_. host_bind FullAccess ExitCode Body run (λcode. match code {{
+        ExitCode.Success ↦ host_bind FullAccess Said Body ({last}) (λ_. passed);
         ExitCode.Failure _ ↦ failed }})))
-    (λoutcome. host_pure AFull ExitCode (status {bracket} outcome))
+    (λoutcome. host_pure FullAccess ExitCode (status {bracket} outcome))
 ",
         first = say(steps[0]),
         last = say("end")
@@ -526,13 +526,13 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
 }
 
 fn writing_turn() -> &'static str {
-    "host_bind AFull Said ExitCode \
-     (host_console AFull Said (write ConsoleStream.Stdout (bytes_encode \"w\\n\"))) (λ_. turns rest)"
+    "host_bind FullAccess Said ExitCode \
+     (host_console FullAccess Said (write ConsoleStream.Stdout (bytes_encode \"w\\n\"))) (λ_. turns rest)"
 }
 
 fn bracket_turn() -> &'static str {
-    "host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode \
-     (withBuffer AFull Unit Unit (8 : Int) (λ_. passed)) (λ_. turns rest)"
+    "host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode \
+     (withBuffer FullAccess Unit Unit (8 : Int) (λ_. passed)) (λ_. turns rest)"
 }
 
 #[test]
@@ -666,12 +666,12 @@ fn unchecked_step_before_two_checks_in_a_directory() {
 fn unchecked_step_before_two_checks_without_a_bracket() {
     let steps = writes("uccuu", PASSED).replace(" Body ", " ExitCode ");
     let ends =
-        |status: u8| format!("host_pure AFull ExitCode (ExitCode.Failure ({status} : UInt8))");
+        |status: u8| format!("host_pure FullAccess ExitCode (ExitCode.Failure ({status} : UInt8))");
     let steps = steps.replace(PASSED, &ends(5)).replace("failed", &ends(6));
     let source = format!(
         "{PRELUDE}
-proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
+proc main (_input : ProcessInput) (_caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode visits [FS, Console] =
   {steps}
 "
     );

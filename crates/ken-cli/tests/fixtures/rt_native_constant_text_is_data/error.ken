@@ -1,4 +1,4 @@
-program capabilities FS AFull, RootExecution Allow
+program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -8,11 +8,11 @@ import Capability.System.Resource (ResourceBodyResult, ResourceBodyOk, ResourceB
 
 data Kind = Good | Bad Bytes
 
-proc put (to : ConsoleStream) (text : Bytes) : HostIO AFull (Result IOError Unit) visits [FS, Console] =
-  host_console AFull (Result IOError Unit) (write to text)
+proc put (to : ConsoleStream) (text : Bytes) : HostIO FullAccess (Result IOError Unit) visits [FS, Console] =
+  host_console FullAccess (Result IOError Unit) (write to text)
 
-proc complain (text : Bytes) (code : UInt8) : HostIO AFull ExitCode visits [FS, Console] =
-  host_bind AFull (Result IOError Unit) ExitCode (put ConsoleStream.Stderr text) (λ_. host_pure AFull ExitCode (ExitCode.Failure code))
+proc complain (text : Bytes) (code : UInt8) : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result IOError Unit) ExitCode (put ConsoleStream.Stderr text) (λ_. host_pure FullAccess ExitCode (ExitCode.Failure code))
 
 fn quoted (text : List UInt8) : List UInt8 =
   match text { Nil ↦ Nil UInt8; Cons c rest ↦ match eq_int (uint8_to_int c) (39 : Int) { True ↦ Cons UInt8 (92 : UInt8) (Cons UInt8 c (quoted rest)); False ↦ Cons UInt8 c (quoted rest) } }
@@ -46,16 +46,16 @@ fn kind (cause : IOError) : Kind =
   }
 
 
-proc attempt (path : Bytes) : HostIO AFull Kind visits [FS, Console] =
-  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) Kind
-    (withBuffer AFull Unit Unit (8 : Int) (λ_. host_bind AFull (Result IOError Unit) (ResourceBodyResult Unit Unit) (put ConsoleStream.Stdout path) (λ_. host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit))))
-    (λo. host_pure AFull Kind (match o { Ok _ ↦ Good; Err e ↦ match e { ResourceError.ResourceHostIO cause ↦ kind cause; ResourceError.Closed ↦ Good; ResourceError.MalformedResource ↦ Good; ResourceError.RightNotHeld _ _ ↦ Good; ResourceError.ReleaseFailed _ _ _ ↦ Good; ResourceError.ResourceKindMismatch _ _ ↦ Good; ResourceError.BufferLimit ↦ Good; ResourceError.AllocationFailed ↦ Good; ResourceError.InvalidOffset ↦ Good; ResourceError.InvalidBounds ↦ Good; ResourceError.NoProgress ↦ Good; ResourceError.MappingLimit ↦ Good } }))
+proc attempt (path : Bytes) : HostIO FullAccess Kind visits [FS, Console] =
+  host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit)) Kind
+    (withBuffer FullAccess Unit Unit (8 : Int) (λ_. host_bind FullAccess (Result IOError Unit) (ResourceBodyResult Unit Unit) (put ConsoleStream.Stdout path) (λ_. host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit))))
+    (λo. host_pure FullAccess Kind (match o { Ok _ ↦ Good; Err e ↦ match e { ResourceError.ResourceHostIO cause ↦ kind cause; ResourceError.Closed ↦ Good; ResourceError.MalformedResource ↦ Good; ResourceError.RightNotHeld _ _ ↦ Good; ResourceError.ReleaseFailed _ _ _ ↦ Good; ResourceError.ResourceKindMismatch _ _ ↦ Good; ResourceError.BufferLimit ↦ Good; ResourceError.AllocationFailed ↦ Good; ResourceError.InvalidOffset ↦ Good; ResourceError.InvalidBounds ↦ Good; ResourceError.NoProgress ↦ Good; ResourceError.MappingLimit ↦ Good } }))
 
-proc tries (paths : List Bytes) (last : Bytes) : HostIO AFull ExitCode visits [FS, Console] =
+proc tries (paths : List Bytes) (last : Bytes) : HostIO FullAccess ExitCode visits [FS, Console] =
   match paths {
     Nil ↦ complain last (2 : UInt8);
-    Cons path rest ↦ host_bind AFull Kind ExitCode (attempt path) (λk. match k { Good ↦ tries rest last; Bad reason ↦ complain reason (1 : UInt8) })
+    Cons path rest ↦ host_bind FullAccess Kind ExitCode (attempt path) (λk. match k { Good ↦ tries rest last; Bad reason ↦ complain reason (1 : UInt8) })
   }
 
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS, Console] =
   match input { MkProcessInput args _ _ ↦ tries args b"none" }

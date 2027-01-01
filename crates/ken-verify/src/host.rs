@@ -1006,7 +1006,7 @@ mod tests {
             let mut host = ScriptedPosixHost::new_scoped(
                 roots.interpreter(),
                 AmbientScript::default(),
-                capabilities::AUTH_FULL,
+                capabilities::AUTH_FULL_ACCESS,
                 b"",
                 capabilities::RightSet::ALL,
                 capabilities::SymlinkPolicy::NoFollow,
@@ -1014,7 +1014,7 @@ mod tests {
             )
             .expect("scoped host");
             let root = host
-                .mint_fs_cap(capabilities::AUTH_FULL)
+                .mint_fs_cap(capabilities::AUTH_FULL_ACCESS)
                 .scope()
                 .root
                 .clone();
@@ -1062,7 +1062,7 @@ mod tests {
         let mut host = ScriptedPosixHost::new_scoped(
             roots.interpreter(),
             AmbientScript::default(),
-            capabilities::AUTH_FULL,
+            capabilities::AUTH_FULL_ACCESS,
             b"",
             capabilities::RightSet::ALL,
             capabilities::SymlinkPolicy::NoFollow,
@@ -1073,7 +1073,7 @@ mod tests {
         )
         .expect("scoped host");
         let root = host
-            .mint_fs_cap(capabilities::AUTH_FULL)
+            .mint_fs_cap(capabilities::AUTH_FULL_ACCESS)
             .scope()
             .root
             .clone();

@@ -22,7 +22,7 @@ use std::process::{Command, Output};
 
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":64},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
-const HEAD: &str = "program capabilities FS AFull
+const HEAD: &str = "program capabilities FS FullAccess
 
 import Capability.Process.Exit (host_pure, host_bind, host_console)
 import Capability.Console.Text (print_line)
@@ -34,9 +34,9 @@ data Box = MkBox (Int → Int → Int) Int
 
 /// Exits with `answer n`, where `n : Int` is the number of its arguments.
 const MAIN: &str = "
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
   match input { MkProcessInput arguments _ _ ↦
-    host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (answer (count arguments)))) }
+    host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (answer (count arguments)))) }
 ";
 
 /// Reads both fields at each step.
@@ -377,15 +377,15 @@ fn answer (n : Int) : Int = run (MkAny Int n (λx. mul_int x 5)) 1 two",
 fn a_function_that_performs() {
     let program = Program::of(&format!(
         "{HEAD}
-data Out = MkOut Int (Int → HostIO AFull Unit)
-proc go (o : Out) (w : List Int) : HostIO AFull Unit visits [FS, Console] = match w {{
-  Nil ↦ host_pure AFull Unit MkUnit;
-  Cons x r ↦ match o {{ MkOut k say ↦ host_bind AFull Unit Unit (say (add_int k x)) (λ_. go o r) }} }}
+data Out = MkOut Int (Int → HostIO FullAccess Unit)
+proc go (o : Out) (w : List Int) : HostIO FullAccess Unit visits [FS, Console] = match w {{
+  Nil ↦ host_pure FullAccess Unit MkUnit;
+  Cons x r ↦ match o {{ MkOut k say ↦ host_bind FullAccess Unit Unit (say (add_int k x)) (λ_. go o r) }} }}
 fn word (n : Int) : String = match leq_int n 4 {{ True ↦ \"small\"; False ↦ \"large\" }}
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
-  match input {{ MkProcessInput arguments _ _ ↦ host_bind AFull Unit ExitCode
-    (go (MkOut (count arguments) (λn. host_console AFull Unit (print_line (word n)))) two)
-    (λ_. host_pure AFull ExitCode ExitCode.Success) }}
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS, Console] =
+  match input {{ MkProcessInput arguments _ _ ↦ host_bind FullAccess Unit ExitCode
+    (go (MkOut (count arguments) (λn. host_console FullAccess Unit (print_line (word n)))) two)
+    (λ_. host_pure FullAccess ExitCode ExitCode.Success) }}
 "
     ));
     let native = program

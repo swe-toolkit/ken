@@ -5,7 +5,7 @@ use ken_elaborator::export::{emit_checked_target_export, ResourceLifetimeBinding
 use ken_host::{HostOpV1, ResourceBindingRole, ResourceKindV1};
 
 const SOURCE: &str = r#"
-program capabilities FS AFull, Net Unix, Process, RootExecution Allow
+program capabilities FS FullAccess, Net Unix, Process, RootExecution Allow
 
 import Capability.Net.Stream (SocketAddress, socket_unix_path, with_socket_listener, with_socket_connection)
 import Capability.Net.Datagram (with_datagram_socket)
@@ -15,119 +15,119 @@ import Capability.System.Readiness (with_readiness_set, with_event_counter, even
 import Capability.System.Resource (ResourceBodyResult, ResourceBodyOk, ResourceBodyErr, ResourceBracketResult, ResourceBracketOk)
 
 proc after_register
-      (action : HostIO AFull (Result ResourceError Unit))
-      (next : HostIO AFull (ResourceBodyResult Unit Unit))
-    : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS, Net, Process] =
-  host_bind AFull (Result ResourceError Unit) (ResourceBodyResult Unit Unit) action
+      (action : HostIO FullAccess (Result ResourceError Unit))
+      (next : HostIO FullAccess (ResourceBodyResult Unit Unit))
+    : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS, Net, Process] =
+  host_bind FullAccess (Result ResourceError Unit) (ResourceBodyResult Unit Unit) action
     (λobserved. match observed {
       Ok _ ↦ next;
-      Err _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+      Err _ ↦ host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
     })
 
-proc as_body (action : HostIO AFull (Result ResourceError (ResourceBracketResult Unit Unit)))
-    : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS, Net, Process] =
-  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) (ResourceBodyResult Unit Unit) action
+proc as_body (action : HostIO FullAccess (Result ResourceError (ResourceBracketResult Unit Unit)))
+    : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS, Net, Process] =
+  host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit)) (ResourceBodyResult Unit Unit) action
     (λobserved. match observed {
-      Ok (ResourceBracketOk _) ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
-      Ok _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
-      Err _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+      Ok (ResourceBracketOk _) ↦ host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+      Ok _ ↦ host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+      Err _ ↦ host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
     })
 
 proc register_counter (set : Resource ResourceKind.ReadinessSet)
       (counter : Resource ResourceKind.EventCounter)
-    : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS, Net, Process] =
+    : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS, Net, Process] =
   after_register
-    (readiness_register AFull set ResourceKind.EventCounter counter ReadableInterest LevelTriggered (7 : UInt16))
-    (host_bind AFull (Result ResourceError (Nonblocking Unit)) (ResourceBodyResult Unit Unit)
-      (event_counter_add AFull counter 1)
-      (λ_. host_bind AFull (Result ResourceError (Nonblocking UInt64)) (ResourceBodyResult Unit Unit)
-        (event_counter_take AFull counter)
-        (λ_. host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit))))
+    (readiness_register FullAccess set ResourceKind.EventCounter counter ReadableInterest LevelTriggered (7 : UInt16))
+    (host_bind FullAccess (Result ResourceError (Nonblocking Unit)) (ResourceBodyResult Unit Unit)
+      (event_counter_add FullAccess counter 1)
+      (λ_. host_bind FullAccess (Result ResourceError (Nonblocking UInt64)) (ResourceBodyResult Unit Unit)
+        (event_counter_take FullAccess counter)
+        (λ_. host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit))))
 
 proc register_timer (set : Resource ResourceKind.ReadinessSet)
       (timer : Resource ResourceKind.MonotonicTimer)
-    : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS, Net, Process] =
+    : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS, Net, Process] =
   after_register
-    (readiness_register AFull set ResourceKind.MonotonicTimer timer ReadableInterest LevelTriggered (8 : UInt16))
+    (readiness_register FullAccess set ResourceKind.MonotonicTimer timer ReadableInterest LevelTriggered (8 : UInt16))
     (after_register
-      (monotonic_timer_arm AFull timer (Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant 0)) (None Int))
-      (after_register (monotonic_timer_disarm AFull timer)
-        (host_bind AFull (Result ResourceError (Nonblocking UInt64)) (ResourceBodyResult Unit Unit)
-          (monotonic_timer_take AFull timer)
-          (λ_. host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)))))
+      (monotonic_timer_arm FullAccess timer (Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant 0)) (None Int))
+      (after_register (monotonic_timer_disarm FullAccess timer)
+        (host_bind FullAccess (Result ResourceError (Nonblocking UInt64)) (ResourceBodyResult Unit Unit)
+          (monotonic_timer_take FullAccess timer)
+          (λ_. host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)))))
 
 proc register_signal_claim (set : Resource ResourceKind.ReadinessSet)
       (claim : Resource ResourceKind.SignalClaim)
-    : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS, Net, Process] =
+    : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS, Net, Process] =
   after_register
-    (readiness_register AFull set ResourceKind.SignalClaim claim ReadableInterest LevelTriggered (9 : UInt16))
-    (host_bind AFull (Result ResourceError (Nonblocking Signal)) (ResourceBodyResult Unit Unit)
-      (signal_claim_take AFull claim)
-      (λ_. host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)))
+    (readiness_register FullAccess set ResourceKind.SignalClaim claim ReadableInterest LevelTriggered (9 : UInt16))
+    (host_bind FullAccess (Result ResourceError (Nonblocking Signal)) (ResourceBodyResult Unit Unit)
+      (signal_claim_take FullAccess claim)
+      (λ_. host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)))
 
 proc register_counters (set : Resource ResourceKind.ReadinessSet) (counter : Resource ResourceKind.EventCounter)
-    : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS, Net, Process] =
-  host_bind AFull (ResourceBodyResult Unit Unit) (ResourceBodyResult Unit Unit)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS, Net, Process] =
+  host_bind FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyResult Unit Unit)
     (register_counter set counter)
-    (λ_. host_bind AFull (ResourceBodyResult Unit Unit) (ResourceBodyResult Unit Unit)
-      (as_body (with_monotonic_timer AFull Unit Unit (register_timer set)))
-      (λ_. as_body (with_signal_claim AFull Unit Unit (Cons Signal User1 (Nil Signal)) (register_signal_claim set))))
+    (λ_. host_bind FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyResult Unit Unit)
+      (as_body (with_monotonic_timer FullAccess Unit Unit (register_timer set)))
+      (λ_. as_body (with_signal_claim FullAccess Unit Unit (Cons Signal User1 (Nil Signal)) (register_signal_claim set))))
 
 proc register_pipes (child : Resource ResourceKind.ChildProcess)
       (set : Resource ResourceKind.ReadinessSet)
-    : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS, Process, Net] =
-  host_bind AFull (Result ResourceError (Resource ResourceKind.PipeRead)) (ResourceBodyResult Unit Unit)
-    (take_stdout AFull child)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS, Process, Net] =
+  host_bind FullAccess (Result ResourceError (Resource ResourceKind.PipeRead)) (ResourceBodyResult Unit Unit)
+    (take_stdout FullAccess child)
     (λoutcome. match outcome {
       Ok stdout ↦ after_register
-        (readiness_register AFull set ResourceKind.PipeRead stdout ReadableInterest LevelTriggered (5 : UInt16))
-        (host_bind AFull (Result ResourceError (Resource ResourceKind.PipeWrite)) (ResourceBodyResult Unit Unit)
-          (take_stdin AFull child)
+        (readiness_register FullAccess set ResourceKind.PipeRead stdout ReadableInterest LevelTriggered (5 : UInt16))
+        (host_bind FullAccess (Result ResourceError (Resource ResourceKind.PipeWrite)) (ResourceBodyResult Unit Unit)
+          (take_stdin FullAccess child)
           (λtaken. match taken {
             Ok stdin ↦ after_register
-              (readiness_register AFull set ResourceKind.PipeWrite stdin WritableInterest LevelTriggered (6 : UInt16))
-              (as_body (with_event_counter AFull Unit Unit (register_counters set)));
-            Err _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+              (readiness_register FullAccess set ResourceKind.PipeWrite stdin WritableInterest LevelTriggered (6 : UInt16))
+              (as_body (with_event_counter FullAccess Unit Unit (register_counters set)));
+            Err _ ↦ host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
           }));
-      Err _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+      Err _ ↦ host_pure FullAccess (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
     })
 
-proc all_members (cap : Cap AFull) (stream_address : SocketAddress) (datagram_address : SocketAddress)
+proc all_members (cap : Cap FullAccess) (stream_address : SocketAddress) (datagram_address : SocketAddress)
       (set : Resource ResourceKind.ReadinessSet)
-    : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS, Net, Process] =
-  as_body (with_socket_listener AFull Unit Unit cap stream_address
+    : HostIO FullAccess (ResourceBodyResult Unit Unit) visits [FS, Net, Process] =
+  as_body (with_socket_listener FullAccess Unit Unit cap stream_address
     (λlistener. after_register
-      (readiness_register AFull set ResourceKind.SocketListener listener ReadableInterest LevelTriggered (1 : UInt16))
-      (as_body (with_socket_connection AFull Unit Unit cap stream_address
+      (readiness_register FullAccess set ResourceKind.SocketListener listener ReadableInterest LevelTriggered (1 : UInt16))
+      (as_body (with_socket_connection FullAccess Unit Unit cap stream_address
         (λstream. after_register
-          (readiness_register AFull set ResourceKind.SocketStream stream ReadableInterest LevelTriggered (2 : UInt16))
-          (as_body (with_datagram_socket AFull Unit Unit cap datagram_address
+          (readiness_register FullAccess set ResourceKind.SocketStream stream ReadableInterest LevelTriggered (2 : UInt16))
+          (as_body (with_datagram_socket FullAccess Unit Unit cap datagram_address
             (λdatagram. after_register
-              (readiness_register AFull set ResourceKind.SocketDatagram datagram ReadableInterest LevelTriggered (3 : UInt16))
-              (as_body (withChild AFull Unit Unit cap
+              (readiness_register FullAccess set ResourceKind.SocketDatagram datagram ReadableInterest LevelTriggered (3 : UInt16))
+              (as_body (withChild FullAccess Unit Unit cap
                 (with_stdin
                   (with_stdout
                     (spawn_plan (bytes_encode "/bin/true") (Cons Bytes (bytes_encode "true") (Nil Bytes)))
                     ChildPipe)
                   ChildPipe)
                 (λchild. after_register
-                  (readiness_register AFull set ResourceKind.ChildProcess child ChildExitedInterest LevelTriggered (4 : UInt16))
+                  (readiness_register FullAccess set ResourceKind.ChildProcess child ChildExitedInterest LevelTriggered (4 : UInt16))
                   (register_pipes child set))))))))))))
 
-proc main (_input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Net, Process] =
+proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS, Net, Process] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦ match socket_unix_path (bytes_encode "./stream.sock") {
       Ok stream_address ↦ match socket_unix_path (bytes_encode "./datagram.sock") {
-        Ok datagram_address ↦ host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
-          (with_readiness_set AFull Unit Unit (all_members cap stream_address datagram_address))
+        Ok datagram_address ↦ host_bind FullAccess (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
+          (with_readiness_set FullAccess Unit Unit (all_members cap stream_address datagram_address))
           (λoutcome. match outcome {
-            Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
-            Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (71 : UInt8));
-            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (72 : UInt8))
+            Ok (ResourceBracketOk _) ↦ host_pure FullAccess ExitCode ExitCode.Success;
+            Ok _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (71 : UInt8));
+            Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (72 : UInt8))
           });
-        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (73 : UInt8))
+        Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (73 : UInt8))
       };
-      Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (74 : UInt8))
+      Err _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure (74 : UInt8))
     }
   }
 "#;

@@ -530,26 +530,26 @@ fn directory_acquire_uses_the_checked_static_bracket_marker() {
 /// `ken-cli` counts what is left open.
 #[test]
 fn a_capability_bracket_binds_the_resource_in_its_answer() {
-    const SOURCE: &str = "program capabilities FS AFull\n\
+    const SOURCE: &str = "program capabilities FS FullAccess\n\
          import Capability.Filesystem.Authority (withCapabilityAt, withEntryCapabilityAt)\n\
          import Capability.Process.Exit (host_bind, host_pure)\n\
          import Capability.System.Resource\n\
            (ResourceBodyErr, ResourceBodyResult, ResourceBracketResult)\n\
-         proc inside (cap : Cap AFull) : HostIO AFull (ResourceBodyResult Unit Unit)\n\
+         proc inside (cap : Cap FullAccess) : HostIO FullAccess (ResourceBodyResult Unit Unit)\n\
            visits [FS] =\n\
-           host_bind AFull (Result FileError (ResourceBracketResult Unit Unit))\n\
+           host_bind FullAccess (Result FileError (ResourceBracketResult Unit Unit))\n\
              (ResourceBodyResult Unit Unit)\n\
-             (withEntryCapabilityAt AFull Unit Unit cap (bytes_encode \"b\")\n\
-               (\\_. host_pure AFull (ResourceBodyResult Unit Unit)\n\
+             (withEntryCapabilityAt FullAccess Unit Unit cap (bytes_encode \"b\")\n\
+               (\\_. host_pure FullAccess (ResourceBodyResult Unit Unit)\n\
                  (ResourceBodyErr Unit Unit MkUnit)))\n\
-             (\\_. host_pure AFull (ResourceBodyResult Unit Unit)\n\
+             (\\_. host_pure FullAccess (ResourceBodyResult Unit Unit)\n\
                (ResourceBodyErr Unit Unit MkUnit))\n\
-         proc main (_input : ProcessInput) (caps : ProgramCaps AFull)\n\
-           : HostIO AFull ExitCode visits [FS] =\n\
+         proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)\n\
+           : HostIO FullAccess ExitCode visits [FS] =\n\
            match caps { ProgramCaps.MkProgramCaps cap |->\n\
-             host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode\n\
-               (withCapabilityAt AFull Unit Unit cap (bytes_encode \"a\") inside)\n\
-               (\\_. host_pure AFull ExitCode ExitCode.Success) }\n";
+             host_bind FullAccess (Result FileError (ResourceBracketResult Unit Unit)) ExitCode\n\
+               (withCapabilityAt FullAccess Unit Unit cap (bytes_encode \"a\") inside)\n\
+               (\\_. host_pure FullAccess ExitCode ExitCode.Success) }\n";
     let prepare = || {
         crate::compiler_driver::prepare_native_program_sources(
             "directory-capability",

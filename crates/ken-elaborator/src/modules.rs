@@ -902,6 +902,8 @@ impl ModuleState {
             self.root_scope.checked_local_ids.remove(leaf);
             self.root_scope.current_local_names.remove(leaf);
             self.root_scope.locals.remove(leaf);
+            // The bare name is free again, also for a later declaration of the prelude.
+            self.package_definitions.remove(leaf);
         }
         self.constructor_members.insert(parent_id, members);
         self.scoped_constructor_types.insert(parent_id);

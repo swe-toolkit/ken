@@ -224,7 +224,7 @@ enum UnixRootCase {
     LeafSymlink,
 }
 
-/// MEASURED: a checked program with FS AFull "./jail" and Net Unix uses the
+/// MEASURED: a checked program with FS FullAccess "./jail" and Net Unix uses the
 /// real interpreter/host dispatch to bind or connect at a named path. Outside
 /// peers are live, outside bind leaves no inode, and symlink aliases and their
 /// inside/outside peers stay unchanged. CLAIMED: Unix acquisition cannot extend

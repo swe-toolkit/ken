@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-const PROGRAM: &str = r#"program capabilities FS APartial
+const PROGRAM: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_program)
 import Core.Classes.LawfulClasses (charToInt)
@@ -25,8 +25,8 @@ fn codes_correct (cs : List Char) : Bool =
       }
   }
 
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial ExitCode visits [Console] =
-  host_program APartial (print_line (match codes_correct (string_to_list_char "Az") {
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly) : HostIO ReadOnly ExitCode visits [Console] =
+  host_program ReadOnly (print_line (match codes_correct (string_to_list_char "Az") {
     True |-> match eq_int (charToInt 'A') 65 {
       True |-> "codes:Az";
       False |-> "wrong-codes"

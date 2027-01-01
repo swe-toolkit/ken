@@ -7,11 +7,11 @@
 
 use std::process::{Command, Output};
 
-const PREFIX: &str = "program capabilities FS APartial\n\
+const PREFIX: &str = "program capabilities FS ReadOnly\n\
 import Capability.Console.Text (write)\n\
 import Capability.Process.Exit (host_bind, host_console, host_pure)\n\
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)\n\
-  : HostIO APartial ExitCode visits [Console] =\n";
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)\n\
+  : HostIO ReadOnly ExitCode visits [Console] =\n";
 
 fn run_source(name: &str, source: &str) -> Output {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -62,25 +62,25 @@ fn expect_stdout(name: &str, body: &str, expected: &[u8]) {
 
 #[test]
 fn performed_single_let_runs_before_its_continuation() {
-    let single = r#"  let x = host_console APartial (Result IOError Unit)
+    let single = r#"  let x = host_console ReadOnly (Result IOError Unit)
     (write ConsoleStream.Stdout (bytes_encode "a"))
-  in host_bind APartial (Result IOError Unit) ExitCode
-    (host_console APartial (Result IOError Unit)
+  in host_bind ReadOnly (Result IOError Unit) ExitCode
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "b")))
-    (\_. host_pure APartial ExitCode ExitCode.Success)"#;
+    (\_. host_pure ReadOnly ExitCode ExitCode.Success)"#;
     expect_stdout("single", single, b"ab");
 }
 
 #[test]
 fn grouped_lets_run_each_rhs_once_in_source_order() {
-    let grouped = r#"  let x = host_console APartial (Result IOError Unit)
+    let grouped = r#"  let x = host_console ReadOnly (Result IOError Unit)
     (write ConsoleStream.Stdout (bytes_encode "a"));
-        y = host_console APartial (Result IOError Unit)
+        y = host_console ReadOnly (Result IOError Unit)
     (write ConsoleStream.Stdout (bytes_encode "b"))
-  in host_bind APartial (Result IOError Unit) ExitCode
-    (host_console APartial (Result IOError Unit)
+  in host_bind ReadOnly (Result IOError Unit) ExitCode
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "c")))
-    (\_. host_pure APartial ExitCode ExitCode.Success)"#;
+    (\_. host_pure ReadOnly ExitCode ExitCode.Success)"#;
     expect_stdout("grouped", grouped, b"abc");
 }
 
@@ -90,15 +90,15 @@ fn let_inside_io_proc_body_runs_before_its_continuation() {
     let io_proc = r#"proc action : IO (Result IOError Unit) visits [Console] =
   let x = write ConsoleStream.Stdout (bytes_encode "a") in
     write ConsoleStream.Stdout (bytes_encode "b")
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  host_bind APartial (Result IOError Unit) ExitCode
-    (host_console APartial (Result IOError Unit) action)
-    (\_. host_pure APartial ExitCode ExitCode.Success)"#;
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) ExitCode
+    (host_console ReadOnly (Result IOError Unit) action)
+    (\_. host_pure ReadOnly ExitCode ExitCode.Success)"#;
     let output = run_source(
         "io-proc",
         &format!(
-            "program capabilities FS APartial\n\
+            "program capabilities FS ReadOnly\n\
                   import Capability.Console.Text (IO, write)\n\
                   import Capability.Process.Exit (host_bind, host_console, host_pure)\n{io_proc}\n"
         ),
@@ -114,17 +114,17 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
 
 #[test]
 fn annotated_let_binds_the_performed_result_not_the_action() {
-    let body = r#"  let r : Result IOError Unit = host_console APartial (Result IOError Unit)
+    let body = r#"  let r : Result IOError Unit = host_console ReadOnly (Result IOError Unit)
     (write ConsoleStream.Stdout (bytes_encode "a"))
-  in host_bind APartial (Result IOError Unit) ExitCode
-    (host_console APartial (Result IOError Unit)
+  in host_bind ReadOnly (Result IOError Unit) ExitCode
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "b")))
-    (\_. host_pure APartial ExitCode ExitCode.Success)"#;
+    (\_. host_pure ReadOnly ExitCode ExitCode.Success)"#;
     expect_stdout("annotated-result", body, b"ab");
 
     let mismatch = body.replace(
         "let r : Result IOError Unit",
-        "let p : HostIO APartial (Result IOError Unit)",
+        "let p : HostIO ReadOnly (Result IOError Unit)",
     );
     let output = run("annotated-action-type-mismatch", &mismatch);
     assert_eq!(output.status.code(), Some(1));
@@ -139,20 +139,20 @@ fn annotated_let_binds_the_performed_result_not_the_action() {
 
 #[test]
 fn nested_action_result_is_bound_and_then_run_in_the_continuation() {
-    let source = r#"program capabilities FS APartial
+    let source = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line, write)
 import Capability.Process.Exit (host_bind, host_console, host_program, host_pure)
-proc make_outer : HostIO APartial (HostIO APartial Unit) visits [Console] =
-  host_bind APartial (Result IOError Unit) (HostIO APartial Unit)
-    (host_console APartial (Result IOError Unit)
+proc make_outer : HostIO ReadOnly (HostIO ReadOnly Unit) visits [Console] =
+  host_bind ReadOnly (Result IOError Unit) (HostIO ReadOnly Unit)
+    (host_console ReadOnly (Result IOError Unit)
       (write ConsoleStream.Stdout (bytes_encode "a")))
-    (\_. host_pure APartial (HostIO APartial Unit)
-      (host_pure APartial Unit MkUnit))
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
-  let t : HostIO APartial Unit = make_outer in
-    host_bind APartial Unit ExitCode t
-      (\_. host_program APartial (print_line "b"))
+    (\_. host_pure ReadOnly (HostIO ReadOnly Unit)
+      (host_pure ReadOnly Unit MkUnit))
+proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
+  let t : HostIO ReadOnly Unit = make_outer in
+    host_bind ReadOnly Unit ExitCode t
+      (\_. host_program ReadOnly (print_line "b"))
 "#;
     let output = run_source("nested-action-result", source);
     assert_eq!(
@@ -169,11 +169,11 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
 
 #[test]
 fn performed_let_result_is_available_to_match_in_the_continuation() {
-    let body = r#"  let r = host_console APartial (Result IOError Unit)
+    let body = r#"  let r = host_console ReadOnly (Result IOError Unit)
     (write ConsoleStream.Stdout (bytes_encode "a"))
   in match r {
-    Ok _ |-> host_program APartial (print_line "b");
-    Err _ |-> host_program APartial (print_line "e")
+    Ok _ |-> host_program ReadOnly (print_line "b");
+    Err _ |-> host_program ReadOnly (print_line "e")
   }"#;
     expect_stdout("matched-result", body, b"ab\n");
 }
@@ -183,7 +183,7 @@ fn performed_let_result_is_available_to_match_in_the_continuation() {
 #[test]
 fn valid_console_cross_signature_let_runs_before_continuation() {
     let body = r#"  let x = write ConsoleStream.Stdout (bytes_encode "a") in
-    host_program APartial (print_line "b")"#;
+    host_program ReadOnly (print_line "b")"#;
     let output = run("inclusion-limitation", body);
     assert_eq!(
         output.status.code(),

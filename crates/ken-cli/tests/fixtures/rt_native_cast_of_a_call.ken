@@ -1,4 +1,4 @@
-program capabilities FS APartial
+program capabilities FS ReadOnly
 
 import Capability.Console.Text (print_line)
 
@@ -47,25 +47,25 @@ const answer : Nat =
     MkCFn ↦ Suc Zero
   }
 
-proc ticks (n : Nat) : HostIO APartial Unit visits [Console] =
+proc ticks (n : Nat) : HostIO ReadOnly Unit visits [Console] =
   match n {
-    Zero ↦ host_pure APartial Unit MkUnit;
+    Zero ↦ host_pure ReadOnly Unit MkUnit;
     Suc m ↦
       host_bind
-        APartial
+        ReadOnly
         Unit
         Unit
-        (host_console APartial Unit (print_line "tick"))
+        (host_console ReadOnly Unit (print_line "tick"))
         (λ_. ticks m)
   }
 
 proc main
-      (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode
+      (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
     visits [Console] =
   host_bind
-    APartial
+    ReadOnly
     Unit
     ExitCode
     (ticks answer)
-    (λ_. host_program_then APartial (print_line "end") ExitCode.Success)
+    (λ_. host_program_then ReadOnly (print_line "end") ExitCode.Success)

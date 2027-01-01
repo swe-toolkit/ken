@@ -11029,9 +11029,9 @@ fn mapping_protection_tag(value: &Lowered) -> Option<i64> {
     if !args.is_empty() {
         return None;
     }
-    if constructor.ends_with("::ReadOnly") {
+    if constructor.ends_with("::MappingProt::ReadOnly") {
         Some(0)
-    } else if constructor.ends_with("::ReadWrite") {
+    } else if constructor.ends_with("::MappingProt::ReadWrite") {
         Some(1)
     } else {
         None

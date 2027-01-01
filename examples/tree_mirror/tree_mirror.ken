@@ -1,4 +1,4 @@
-program capabilities FS AFull
+program capabilities FS FullAccess
 
 import Capability.Console.Text (is_terminal, read, write)
 
@@ -198,41 +198,41 @@ fn bracket_value
 
 proc read_exclusion_chunks
       (mapping : MappingHandle) (offset : Int) (fuel : Nat)
-    : HostIO AFull (ResourceBodyResult Bytes Exclusions)
+    : HostIO FullAccess (ResourceBodyResult Bytes Exclusions)
     visits [FS, Console] =
   match fuel {
     Zero ↦
       host_pure
-        AFull
+        FullAccess
         (ResourceBodyResult Bytes Exclusions)
         (ResourceBodyErr Bytes Exclusions (text "exclusions exceed 4096 bytes"));
     Suc more ↦
       host_bind
-        AFull
+        FullAccess
         (Result IOError ReadResult)
         (ResourceBodyResult Bytes Exclusions)
         (host_console
-          AFull
+          FullAccess
           (Result IOError ReadResult)
           (read ConsoleStream.Stdin (sub_int (4097 : Int) offset)))
         (λinput.
           match input {
             Err _ ↦
               host_pure
-                AFull
+                FullAccess
                 (ResourceBodyResult Bytes Exclusions)
                 (ResourceBodyErr Bytes Exclusions (text "cannot read exclusions"));
             Ok chunk ↦
               match chunk {
                 ReadResult.Eof ↦
                   host_bind
-                    AFull
+                    FullAccess
                     (Result ResourceError Bytes)
                     (ResourceBodyResult Bytes Exclusions)
-                    (mapBytes AFull mapping (MkMappingWindow (0 : Int) offset))
+                    (mapBytes FullAccess mapping (MkMappingWindow (0 : Int) offset))
                     (λmapped.
                       host_pure
-                        AFull
+                        FullAccess
                         (ResourceBodyResult Bytes Exclusions)
                         (match mapped {
                           Err _ ↦
@@ -257,7 +257,7 @@ proc read_exclusion_chunks
                     match leq_int next_offset (4096 : Int) {
                       False ↦
                         host_pure
-                          AFull
+                          FullAccess
                           (ResourceBodyResult Bytes Exclusions)
                           (ResourceBodyErr
                             Bytes
@@ -265,15 +265,15 @@ proc read_exclusion_chunks
                             (text "exclusions exceed 4096 bytes"));
                       True ↦
                         host_bind
-                          AFull
+                          FullAccess
                           (Result ResourceError Unit)
                           (ResourceBodyResult Bytes Exclusions)
-                          (mapWrite AFull mapping offset bytes)
+                          (mapWrite FullAccess mapping offset bytes)
                           (λwritten.
                             match written {
                               Err _ ↦
                                 host_pure
-                                  AFull
+                                  FullAccess
                                   (ResourceBodyResult Bytes Exclusions)
                                   (ResourceBodyErr
                                     Bytes
@@ -286,22 +286,23 @@ proc read_exclusion_chunks
           })
   }
 
-proc read_exclusions : HostIO AFull (Result Bytes Exclusions) visits [FS, Console] =
+proc read_exclusions : HostIO FullAccess (Result Bytes Exclusions) visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     Bool
     (Result Bytes Exclusions)
-    (host_console AFull Bool (is_terminal ConsoleStream.Stdin))
+    (host_console FullAccess Bool (is_terminal ConsoleStream.Stdin))
     (λterminal.
       match terminal {
-        True ↦ host_pure AFull (Result Bytes Exclusions) (Ok Bytes Exclusions (Nil Relative));
+        True ↦
+          host_pure FullAccess (Result Bytes Exclusions) (Ok Bytes Exclusions (Nil Relative));
         False ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError (ResourceBracketResult Bytes Exclusions))
             (Result Bytes Exclusions)
             (withMapping
-              AFull
+              FullAccess
               Bytes
               Exclusions
               (Anonymous (4096 : Int))
@@ -309,7 +310,7 @@ proc read_exclusions : HostIO AFull (Result Bytes Exclusions) visits [FS, Consol
               (λmapping. read_exclusion_chunks mapping (0 : Int) exclusion_read_budget))
             (λoutcome.
               host_pure
-                AFull
+                FullAccess
                 (Result Bytes Exclusions)
                 (match outcome {
                   Err _ ↦ Err Bytes Exclusions (text "cannot allocate exclusion mapping");
@@ -378,13 +379,13 @@ fn finish_walk
   }
 
 proc walk_directory
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (root : Relative)
       (relative : Relative)
       (depth : Nat)
       (missing_ok : Bool)
       (listing : Listing)
-    : HostIO AFull WalkResult
+    : HostIO FullAccess WalkResult
     visits [FS] =
   let path =
     rooted root relative
@@ -392,16 +393,16 @@ proc walk_directory
     match depth {
       Zero ↦
         host_pure
-          AFull
+          FullAccess
           WalkResult
           (Err WalkFailure (Option Listing) (walk_limit "walk depth budget exhausted: " path));
       Suc below ↦
         host_bind
-          AFull
+          FullAccess
           (Result FileError (ResourceBracketResult WalkFailure Listing))
           WalkResult
           (withDirectory
-            AFull
+            FullAccess
             WalkFailure
             Listing
             cap
@@ -418,7 +419,7 @@ proc walk_directory
                 (Nil (List DirEntry))))
           (λopened.
             host_pure
-              AFull
+              FullAccess
               WalkResult
               (match opened {
                 Err error ↦ finish_walk_open missing_ok path error;
@@ -427,7 +428,7 @@ proc walk_directory
     }
 
 proc walk_batches
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (root : Relative)
       (relative : Relative)
       (dir : DirectoryHandle)
@@ -435,12 +436,12 @@ proc walk_batches
       (below : Nat)
       (listing : Listing)
       (reversed : List (List DirEntry))
-    : HostIO AFull WalkBody
+    : HostIO FullAccess WalkBody
     visits [FS] =
   match calls {
     Zero ↦
       host_pure
-        AFull
+        FullAccess
         WalkBody
         (ResourceBodyErr
           WalkFailure
@@ -448,15 +449,15 @@ proc walk_batches
           (walk_limit "walk batch budget exhausted: " (rooted root relative)));
     Suc remaining ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError DirectoryProgress)
         WalkBody
-        (readDirectoryBatch AFull dir)
+        (readDirectoryBatch FullAccess dir)
         (λobserved.
           match observed {
             Err _ ↦
               host_pure
-                AFull
+                FullAccess
                 WalkBody
                 (ResourceBodyErr
                   WalkFailure
@@ -487,26 +488,26 @@ proc walk_batches
   }
 
 proc walk_complete_batches
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (root : Relative)
       (parent : Relative)
       (below : Nat)
       (batches : List (List DirEntry))
       (listing : Listing)
-    : HostIO AFull WalkBody
+    : HostIO FullAccess WalkBody
     visits [FS] =
   match batches {
-    Nil ↦ host_pure AFull WalkBody (ResourceBodyOk WalkFailure Listing listing);
+    Nil ↦ host_pure FullAccess WalkBody (ResourceBodyOk WalkFailure Listing listing);
     Cons entries rest ↦
       host_bind
-        AFull
+        FullAccess
         WalkBody
         WalkBody
         (walk_children cap root parent below entries (Nil Seen))
         (λwalked.
           match walked {
             ResourceBodyErr error ↦
-              host_pure AFull WalkBody (ResourceBodyErr WalkFailure Listing error);
+              host_pure FullAccess WalkBody (ResourceBodyErr WalkFailure Listing error);
             ResourceBodyOk batch_listing ↦
               walk_complete_batches
                 cap
@@ -519,16 +520,16 @@ proc walk_complete_batches
   }
 
 proc walk_children
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (root : Relative)
       (parent : Relative)
       (below : Nat)
       (children : List DirEntry)
       (listing : Listing)
-    : HostIO AFull WalkBody
+    : HostIO FullAccess WalkBody
     visits [FS] =
   match children {
-    Nil ↦ host_pure AFull WalkBody (ResourceBodyOk WalkFailure Listing listing);
+    Nil ↦ host_pure FullAccess WalkBody (ResourceBodyOk WalkFailure Listing listing);
     Cons entry rest ↦
       match entry {
         DirEntry.MkDirEntry name kind ↦
@@ -539,64 +540,64 @@ proc walk_children
               (Cons (List UInt8) (bytes_to_list name) (Nil (List UInt8)))
           in
             host_bind
-              AFull
+              FullAccess
               (Result WalkFailure Listing)
               WalkBody
               (walk_child cap root relative kind below listing)
               (λchild.
                 match child {
                   Err error ↦
-                    host_pure AFull WalkBody (ResourceBodyErr WalkFailure Listing error);
+                    host_pure FullAccess WalkBody (ResourceBodyErr WalkFailure Listing error);
                   Ok accumulated ↦ walk_children cap root parent below rest accumulated
                 })
       }
   }
 
 proc walk_child
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (root : Relative)
       (relative : Relative)
       (kind : FileKind)
       (below : Nat)
       (listing : Listing)
-    : HostIO AFull (Result WalkFailure Listing)
+    : HostIO FullAccess (Result WalkFailure Listing)
     visits [FS] =
   match path_confined relative {
     False ↦
       host_pure
-        AFull
+        FullAccess
         (Result WalkFailure Listing)
         (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing));
     True ↦
       match kind {
         FileKind.KSymlink ↦
           host_pure
-            AFull
+            FullAccess
             (Result WalkFailure Listing)
             (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing));
         FileKind.KOther ↦
           host_pure
-            AFull
+            FullAccess
             (Result WalkFailure Listing)
             (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing));
         FileKind.KFifo ↦
           host_pure
-            AFull
+            FullAccess
             (Result WalkFailure Listing)
             (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing));
         FileKind.KSocket ↦
           host_pure
-            AFull
+            FullAccess
             (Result WalkFailure Listing)
             (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing));
         FileKind.KBlockDevice ↦
           host_pure
-            AFull
+            FullAccess
             (Result WalkFailure Listing)
             (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing));
         FileKind.KCharDevice ↦
           host_pure
-            AFull
+            FullAccess
             (Result WalkFailure Listing)
             (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing));
         FileKind.KFile ↦ walk_metadata cap root relative below listing;
@@ -605,33 +606,33 @@ proc walk_child
   }
 
 proc walk_metadata
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (root : Relative)
       (relative : Relative)
       (below : Nat)
       (listing : Listing)
-    : HostIO AFull (Result WalkFailure Listing)
+    : HostIO FullAccess (Result WalkFailure Listing)
     visits [FS] =
   let path =
     rooted root relative
   in
     host_bind
-      AFull
+      FullAccess
       (Result FileError FileMetadata)
       (Result WalkFailure Listing)
-      (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap path))
+      (host_fs FullAccess (Result FileError FileMetadata) (file_metadata FullAccess cap path))
       (λobserved.
         match observed {
           Err _ ↦
             host_pure
-              AFull
+              FullAccess
               (Result WalkFailure Listing)
               (Err WalkFailure Listing (walk_error "cannot read metadata: " path));
           Ok metadata ↦
             match metadata_mode metadata {
               None ↦
                 host_pure
-                  AFull
+                  FullAccess
                   (Result WalkFailure Listing)
                   (Err WalkFailure Listing (walk_error "entry has no mode: " path));
               Some mode ↦
@@ -648,7 +649,7 @@ proc walk_metadata
         })
 
 proc walk_observed
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (root : Relative)
       (relative : Relative)
       (kind : FileKind)
@@ -656,12 +657,12 @@ proc walk_observed
       (mode : Int)
       (below : Nat)
       (listing : Listing)
-    : HostIO AFull (Result WalkFailure Listing)
+    : HostIO FullAccess (Result WalkFailure Listing)
     visits [FS] =
   match kind {
     FileKind.KFile ↦
       host_pure
-        AFull
+        FullAccess
         (Result WalkFailure Listing)
         (Ok
           WalkFailure
@@ -669,7 +670,7 @@ proc walk_observed
           (Cons Seen (MkSeen (MkEntry relative (EntryFile mode)) size) listing));
     FileKind.KDirectory ↦
       host_bind
-        AFull
+        FullAccess
         WalkResult
         (Result WalkFailure Listing)
         (walk_directory
@@ -681,7 +682,7 @@ proc walk_observed
           (Cons Seen (MkSeen (MkEntry relative (EntryDirectory mode)) size) listing))
         (λwalked.
           host_pure
-            AFull
+            FullAccess
             (Result WalkFailure Listing)
             (match walked {
               Err error ↦ Err WalkFailure Listing error;
@@ -697,32 +698,32 @@ proc walk_observed
             }));
     FileKind.KSymlink ↦
       host_pure
-        AFull
+        FullAccess
         (Result WalkFailure Listing)
         (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing));
     FileKind.KOther ↦
       host_pure
-        AFull
+        FullAccess
         (Result WalkFailure Listing)
         (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing));
     FileKind.KFifo ↦
       host_pure
-        AFull
+        FullAccess
         (Result WalkFailure Listing)
         (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing));
     FileKind.KSocket ↦
       host_pure
-        AFull
+        FullAccess
         (Result WalkFailure Listing)
         (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing));
     FileKind.KBlockDevice ↦
       host_pure
-        AFull
+        FullAccess
         (Result WalkFailure Listing)
         (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing));
     FileKind.KCharDevice ↦
       host_pure
-        AFull
+        FullAccess
         (Result WalkFailure Listing)
         (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing))
   }
@@ -742,39 +743,40 @@ fn checksum_bytes (bytes : List UInt8) (sum : Int) : Int =
         (mod_int (add_int (mul_int sum (257 : Int)) (uint8_to_int byte)) (4294967291 : Int))
   }
 
-proc copy_error (detail : String) : HostIO AFull CopyBody visits [FS] =
-  host_pure AFull CopyBody (ResourceBodyErr Bytes Int (text detail))
+proc copy_error (detail : String) : HostIO FullAccess CopyBody visits [FS] =
+  host_pure FullAccess CopyBody (ResourceBodyErr Bytes Int (text detail))
 
 -- One `readRange` step: write the chunk at its own offset, then fold the
 -- octets that were written into the checksum.
 proc write_chunk
       (target : File) (buffer : BufferHandle) (offset : Int) (sum : Int) (span : BufferSpan)
-    : HostIO AFull CopyResult
+    : HostIO FullAccess CopyResult
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Unit)
     CopyResult
-    (writeAll AFull target offset buffer span)
+    (writeAll FullAccess target offset buffer span)
     (λwritten.
       match written {
-        Err _ ↦ host_pure AFull CopyResult (Err Bytes Int (text "positioned write failed"));
+        Err _ ↦
+          host_pure FullAccess CopyResult (Err Bytes Int (text "positioned write failed"));
         Ok _ ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError Bytes)
             CopyResult
-            (freeze AFull buffer span)
+            (freeze FullAccess buffer span)
             (λfrozen.
               match frozen {
                 Err _ ↦
                   host_pure
-                    AFull
+                    FullAccess
                     CopyResult
                     (Err Bytes Int (text "freeze of written span failed"));
                 Ok bytes ↦
                   host_pure
-                    AFull
+                    FullAccess
                     CopyResult
                     (Ok Bytes Int (checksum_bytes (bytes_to_list bytes) sum))
               })
@@ -782,14 +784,14 @@ proc write_chunk
 
 proc copy_small
       (source : File) (target : File) (buffer : BufferHandle) (size : Int)
-    : HostIO AFull CopyBody
+    : HostIO FullAccess CopyBody
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result (ReadRangeError Int Bytes) (ReadRangeEnd Int))
     CopyBody
     (readRange
-      AFull
+      FullAccess
       Bytes
       Int
       source
@@ -802,8 +804,9 @@ proc copy_small
       match copied {
         Err (ReadRangeFailed _ _ _) ↦ copy_error "positioned read failed";
         Err (ReadRangeStepFailed detail) ↦
-          host_pure AFull CopyBody (ResourceBodyErr Bytes Int detail);
-        Ok (ReadRangeComplete sum) ↦ host_pure AFull CopyBody (ResourceBodyOk Bytes Int sum);
+          host_pure FullAccess CopyBody (ResourceBodyErr Bytes Int detail);
+        Ok (ReadRangeComplete sum) ↦
+          host_pure FullAccess CopyBody (ResourceBodyOk Bytes Int sum);
         Ok (ReadRangeEof _ _) ↦ copy_error "source is shorter than its observed length";
         Ok (ReadRangeShort _ _) ↦ copy_error "positioned read did not reach the observed length"
       })
@@ -815,28 +818,28 @@ proc copy_small
 -- itself; reading the buffer back would observe the same octets.
 proc copy_mapping
       (target : File) (buffer : BufferHandle) (mapping : MappingHandle) (size : Int)
-    : HostIO AFull CopyBody
+    : HostIO FullAccess CopyBody
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Bytes)
     CopyBody
-    (mapBytes AFull mapping (MkMappingWindow (0 : Int) size))
+    (mapBytes FullAccess mapping (MkMappingWindow (0 : Int) size))
     (λmapped.
       match mapped {
         Err _ ↦ copy_error "file mapping read failed";
         Ok bytes ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError Unit)
             CopyBody
-            (writeBytesAt AFull target (0 : Int) buffer bytes)
+            (writeBytesAt FullAccess target (0 : Int) buffer bytes)
             (λwritten.
               match written {
                 Err _ ↦ copy_error "positioned write of mapped bytes failed";
                 Ok _ ↦
                   host_pure
-                    AFull
+                    FullAccess
                     CopyBody
                     (ResourceBodyOk Bytes Int (checksum_bytes (bytes_to_list bytes) (0 : Int)))
               })
@@ -850,17 +853,17 @@ fn copy_bracket_body (bracket : ResourceBracketResult Bytes Int) : CopyBody =
 
 proc copy_to_buffer
       (source : File) (target : File) (buffer : BufferHandle) (size : Int)
-    : HostIO AFull CopyBody
+    : HostIO FullAccess CopyBody
     visits [FS] =
   match leq_int chunk_capacity size {
     False ↦ copy_small source target buffer size;
     True ↦
       host_bind
-        AFull
+        FullAccess
         (Result ResourceError (ResourceBracketResult Bytes Int))
         CopyBody
         (withMapping
-          AFull
+          FullAccess
           Bytes
           Int
           (FileBacked source size)
@@ -869,38 +872,38 @@ proc copy_to_buffer
         (λacquired.
           match acquired {
             Err _ ↦ copy_error "cannot acquire file-backed mapping";
-            Ok bracket ↦ host_pure AFull CopyBody (copy_bracket_body bracket)
+            Ok bracket ↦ host_pure FullAccess CopyBody (copy_bracket_body bracket)
           })
   }
 
 proc finalize_staged
       (target : File) (size : Int) (sum : Int)
-    : HostIO AFull CopyBody
+    : HostIO FullAccess CopyBody
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError Unit)
     CopyBody
-    (setLength AFull target size)
+    (setLength FullAccess target size)
     (λsized.
       match sized {
         Err _ ↦ copy_error "cannot set staging file length";
         Ok _ ↦
           host_bind
-            AFull
+            FullAccess
             (Result ResourceError Unit)
             CopyBody
-            (sync AFull target)
+            (sync FullAccess target)
             (λsynced.
               match synced {
                 Err _ ↦ copy_error "cannot sync staging file";
-                Ok _ ↦ host_pure AFull CopyBody (ResourceBodyOk Bytes Int sum)
+                Ok _ ↦ host_pure FullAccess CopyBody (ResourceBodyOk Bytes Int sum)
               })
       })
 
 proc stage_bytes
       (source : File) (target : File) (size : Int)
-    : HostIO AFull CopyBody
+    : HostIO FullAccess CopyBody
     visits [FS] =
   match eq_int size (0 : Int) {
     True ↦ finalize_staged target size (0 : Int);
@@ -912,11 +915,11 @@ proc stage_bytes
         }
       in
         host_bind
-          AFull
+          FullAccess
           (Result ResourceError (ResourceBracketResult Bytes Int))
           CopyBody
           (withBuffer
-            AFull
+            FullAccess
             Bytes
             Int
             capacity
@@ -926,22 +929,22 @@ proc stage_bytes
               Err _ ↦ copy_error "cannot allocate copy buffer";
               Ok bracket ↦
                 match bracket_value Int bracket {
-                  Err error ↦ host_pure AFull CopyBody (ResourceBodyErr Bytes Int error);
+                  Err error ↦ host_pure FullAccess CopyBody (ResourceBodyErr Bytes Int error);
                   Ok sum ↦ finalize_staged target size sum
                 }
             })
   }
 
 proc open_staging
-      (cap : Cap AFull) (staging : Bytes) (source : File) (size : Int)
-    : HostIO AFull CopyBody
+      (cap : Cap FullAccess) (staging : Bytes) (source : File) (size : Int)
+    : HostIO FullAccess CopyBody
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError (ResourceBracketResult Bytes Int))
     CopyBody
     (withResource
-      AFull
+      FullAccess
       Bytes
       Int
       cap
@@ -951,19 +954,19 @@ proc open_staging
     (λopened.
       match opened {
         Err _ ↦ copy_error "cannot create staging file";
-        Ok bracket ↦ host_pure AFull CopyBody (copy_bracket_body bracket)
+        Ok bracket ↦ host_pure FullAccess CopyBody (copy_bracket_body bracket)
       })
 
 proc stage_file
-      (cap : Cap AFull) (source : Bytes) (staging : Bytes) (size : Int)
-    : HostIO AFull CopyResult
+      (cap : Cap FullAccess) (source : Bytes) (staging : Bytes) (size : Int)
+    : HostIO FullAccess CopyResult
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError (ResourceBracketResult Bytes Int))
     CopyResult
     (withResource
-      AFull
+      FullAccess
       Bytes
       Int
       cap
@@ -972,7 +975,7 @@ proc stage_file
       (λfile. open_staging cap staging file size))
     (λopened.
       host_pure
-        AFull
+        FullAccess
         CopyResult
         (match opened {
           Err _ ↦ Err Bytes Int (text "cannot open source file");
@@ -982,34 +985,34 @@ proc stage_file
 const Step : Type = Result Bytes Unit
 
 proc fs_then
-      (operation : FS AFull (Result FileError Unit))
+      (operation : FS FullAccess (Result FileError Unit))
       (failure : String)
-      (next : HostIO AFull Step)
-    : HostIO AFull Step
+      (next : HostIO FullAccess Step)
+    : HostIO FullAccess Step
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError Unit)
     Step
-    (host_fs AFull (Result FileError Unit) operation)
+    (host_fs FullAccess (Result FileError Unit) operation)
     (λobserved.
       match observed {
-        Err _ ↦ host_pure AFull Step (Err Bytes Unit (text failure));
+        Err _ ↦ host_pure FullAccess Step (Err Bytes Unit (text failure));
         Ok _ ↦ next
       })
 
 proc check_staged_size
       (file : File) (expected : Int)
-    : HostIO AFull (ResourceBodyResult Bytes Unit)
+    : HostIO FullAccess (ResourceBodyResult Bytes Unit)
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result ResourceError FileMetadata)
     (ResourceBodyResult Bytes Unit)
-    (resourceMetadata AFull file)
+    (resourceMetadata FullAccess file)
     (λobserved.
       host_pure
-        AFull
+        FullAccess
         (ResourceBodyResult Bytes Unit)
         (match observed {
           Err _ ↦ ResourceBodyErr Bytes Unit (text "cannot read metadata of staging handle");
@@ -1021,17 +1024,17 @@ proc check_staged_size
         }))
 
 proc verify_published
-      (cap : Cap AFull) (destination : Bytes) (size : Int) (sum : Int)
-    : HostIO AFull Step
+      (cap : Cap FullAccess) (destination : Bytes) (size : Int) (sum : Int)
+    : HostIO FullAccess Step
     visits [FS] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError Bytes)
     Step
-    (host_fs AFull (Result FileError Bytes) (read_bytes AFull cap destination))
+    (host_fs FullAccess (Result FileError Bytes) (read_bytes FullAccess cap destination))
     (λobserved.
       host_pure
-        AFull
+        FullAccess
         Step
         (match observed {
           Err _ ↦ Err Bytes Unit (text "cannot read published file");
@@ -1045,15 +1048,15 @@ proc verify_published
         }))
 
 proc publish_checked
-      (cap : Cap AFull) (staging : Bytes) (destination : Bytes) (size : Int) (sum : Int)
-    : HostIO AFull Step
+      (cap : Cap FullAccess) (staging : Bytes) (destination : Bytes) (size : Int) (sum : Int)
+    : HostIO FullAccess Step
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result FileError (ResourceBracketResult Bytes Unit))
     Step
     (withResource
-      AFull
+      FullAccess
       Bytes
       Unit
       cap
@@ -1063,47 +1066,50 @@ proc publish_checked
     (λopened.
       match opened {
         Err _ ↦
-          host_pure AFull Step (Err Bytes Unit (text "cannot open staging metadata handle"));
+          host_pure
+            FullAccess
+            Step
+            (Err Bytes Unit (text "cannot open staging metadata handle"));
         Ok bracket ↦
           match bracket_value Unit bracket {
-            Err error ↦ host_pure AFull Step (Err Bytes Unit error);
+            Err error ↦ host_pure FullAccess Step (Err Bytes Unit error);
             Ok _ ↦
               fs_then
-                (rename_file AFull cap staging destination)
+                (rename_file FullAccess cap staging destination)
                 "cannot publish staging file"
                 (verify_published cap destination size sum)
           }
       })
 
 proc copy_file
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (source : Bytes)
       (staging : Bytes)
       (destination : Bytes)
       (size : Int)
       (mode : Int)
-    : HostIO AFull CopyResult
+    : HostIO FullAccess CopyResult
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     CopyResult
     CopyResult
     (stage_file cap source staging size)
     (λstaged.
       match staged {
-        Err error ↦ host_pure AFull CopyResult (Err Bytes Int error);
+        Err error ↦ host_pure FullAccess CopyResult (Err Bytes Int error);
         Ok sum ↦
           host_bind
-            AFull
+            FullAccess
             Step
             CopyResult
             (fs_then
-              (change_mode AFull cap staging mode)
+              (change_mode FullAccess cap staging mode)
               "cannot set staged file mode"
               (publish_checked cap staging destination size sum))
             (λpublished.
               host_pure
-                AFull
+                FullAccess
                 CopyResult
                 (match published {
                   Err error ↦ Err Bytes Int error;
@@ -1185,75 +1191,78 @@ fn regular_size (path : Relative) (listing : Listing) : Option Int =
   }
 
 proc log_action
-      (cap : Cap AFull) (manifest : Bytes) (description : Bytes)
-    : HostIO AFull Step
+      (cap : Cap FullAccess) (manifest : Bytes) (description : Bytes)
+    : HostIO FullAccess Step
     visits [FS, Console] =
   fs_then
-    (append_file AFull cap manifest (bytes_concat description (text "\n")))
+    (append_file FullAccess cap manifest (bytes_concat description (text "\n")))
     "cannot append manifest"
-    (host_pure AFull Step (Ok Bytes Unit MkUnit))
+    (host_pure FullAccess Step (Ok Bytes Unit MkUnit))
 
 proc report_refusal
-      (cap : Cap AFull) (manifest : Bytes) (description : Bytes)
-    : HostIO AFull Step
+      (cap : Cap FullAccess) (manifest : Bytes) (description : Bytes)
+    : HostIO FullAccess Step
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     Step
     (host_console
-      AFull
+      FullAccess
       (Result IOError Unit)
       (write ConsoleStream.Stderr (bytes_concat description (text "\n"))))
     (λwritten.
       match written {
-        Err _ ↦ host_pure AFull Step (Err Bytes Unit (text "cannot report refused entry"));
+        Err _ ↦ host_pure FullAccess Step (Err Bytes Unit (text "cannot report refused entry"));
         Ok _ ↦ log_action cap manifest description
       })
 
 data Job = MkJob Relative Relative Bytes Bytes Listing
 
 proc perform_action
-      (cap : Cap AFull) (job : Job) (action : MirrorAction)
-    : HostIO AFull Step
+      (cap : Cap FullAccess) (job : Job) (action : MirrorAction)
+    : HostIO FullAccess Step
     visits [FS, Console] =
   match job {
     MkJob source destination staging manifest source_listing ↦
       match action {
         PruneFile path ↦
           fs_then
-            (remove_file AFull cap (rooted destination path))
+            (remove_file FullAccess cap (rooted destination path))
             "cannot prune file"
             (log_action cap manifest (action_label "prune-file " path));
         PruneDirectory path ↦
           fs_then
-            (remove_directory AFull cap False (rooted destination path))
+            (remove_directory FullAccess cap False (rooted destination path))
             "cannot prune directory"
             (log_action cap manifest (action_label "prune-directory " path));
         MakeDirectory path ↦
           fs_then
-            (create_directory AFull cap (rooted destination path))
+            (create_directory FullAccess cap (rooted destination path))
             "cannot create planned directory"
             (log_action cap manifest (action_label "mkdir " path));
         SetDirectoryMode path mode ↦
           fs_then
-            (change_mode AFull cap (rooted destination path) mode)
+            (change_mode FullAccess cap (rooted destination path) mode)
             "cannot set directory mode"
             (log_action cap manifest (action_label "directory-mode " path));
         RefuseEntry path ↦ report_refusal cap manifest (action_label "refuse " path);
         CopyFile path mode ↦
           match regular_size path source_listing {
             None ↦
-              host_pure AFull Step (Err Bytes Unit (text "copy path not in source listing"));
+              host_pure
+                FullAccess
+                Step
+                (Err Bytes Unit (text "copy path not in source listing"));
             Some size ↦
               host_bind
-                AFull
+                FullAccess
                 CopyResult
                 Step
                 (copy_file cap (rooted source path) staging (rooted destination path) size mode)
                 (λcopied.
                   match copied {
-                    Err error ↦ host_pure AFull Step (Err Bytes Unit error);
+                    Err error ↦ host_pure FullAccess Step (Err Bytes Unit error);
                     Ok sum ↦
                       log_action
                         cap
@@ -1267,20 +1276,20 @@ proc perform_action
   }
 
 proc execute_actions
-      (cap : Cap AFull) (job : Job) (actions : List MirrorAction)
-    : HostIO AFull Step
+      (cap : Cap FullAccess) (job : Job) (actions : List MirrorAction)
+    : HostIO FullAccess Step
     visits [FS, Console] =
   match actions {
-    Nil ↦ host_pure AFull Step (Ok Bytes Unit MkUnit);
+    Nil ↦ host_pure FullAccess Step (Ok Bytes Unit MkUnit);
     Cons action remaining ↦
       host_bind
-        AFull
+        FullAccess
         Step
         Step
         (perform_action cap job action)
         (λperformed.
           match performed {
-            Err error ↦ host_pure AFull Step (Err Bytes Unit error);
+            Err error ↦ host_pure FullAccess Step (Err Bytes Unit error);
             Ok _ ↦ execute_actions cap job remaining
           })
   }
@@ -1311,26 +1320,29 @@ fn count_field (label : String) (count : Int) : Bytes =
 
 proc exit_with_line
       (stream : ConsoleStream) (message : Bytes) (code : ExitCode)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [Console] =
   host_bind
-    AFull
+    FullAccess
     (Result IOError Unit)
     ExitCode
-    (host_console AFull (Result IOError Unit) (write stream (bytes_concat message (text "\n"))))
+    (host_console
+      FullAccess
+      (Result IOError Unit)
+      (write stream (bytes_concat message (text "\n"))))
     (λwritten.
       host_pure
-        AFull
+        FullAccess
         ExitCode
         (match written {
           Err _ ↦ ExitCode.Failure 3;
           Ok _ ↦ code
         }))
 
-proc fail_run (error : Bytes) : HostIO AFull ExitCode visits [Console] =
+proc fail_run (error : Bytes) : HostIO FullAccess ExitCode visits [Console] =
   exit_with_line ConsoleStream.Stderr error (ExitCode.Failure 3)
 
-proc finish_run (counts : Counts) : HostIO AFull ExitCode visits [Console] =
+proc finish_run (counts : Counts) : HostIO FullAccess ExitCode visits [Console] =
   match counts {
     MkCounts files dirs made copied mode refused ↦
       let
@@ -1356,49 +1368,49 @@ proc finish_run (counts : Counts) : HostIO AFull ExitCode visits [Console] =
   }
 
 proc actions_then_cleanup
-      (cap : Cap AFull) (job : Job) (folder : Bytes) (actions : List MirrorAction)
-    : HostIO AFull Step
+      (cap : Cap FullAccess) (job : Job) (folder : Bytes) (actions : List MirrorAction)
+    : HostIO FullAccess Step
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     Step
     Step
     (execute_actions cap job actions)
     (λapplied.
       match applied {
-        Err error ↦ host_pure AFull Step (Err Bytes Unit error);
+        Err error ↦ host_pure FullAccess Step (Err Bytes Unit error);
         Ok _ ↦
           fs_then
-            (remove_directory AFull cap False folder)
+            (remove_directory FullAccess cap False folder)
             "cannot remove staging directory"
-            (host_pure AFull Step (Ok Bytes Unit MkUnit))
+            (host_pure FullAccess Step (Ok Bytes Unit MkUnit))
       })
 
 proc start_actions
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (destination : Relative)
       (absent : Bool)
       (job : Job)
       (folder : Bytes)
       (actions : List MirrorAction)
-    : HostIO AFull Step
+    : HostIO FullAccess Step
     visits [FS, Console] =
   match absent {
     False ↦ actions_then_cleanup cap job folder actions;
     True ↦
       fs_then
-        (create_directory AFull cap (rooted destination (Nil (List UInt8))))
+        (create_directory FullAccess cap (rooted destination (Nil (List UInt8))))
         "cannot create destination"
         (actions_then_cleanup cap job folder actions)
   }
 
 proc prepare_work
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (roots : Roots)
       (absent : Bool)
       (observed : Listing)
       (actions : List MirrorAction)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match roots {
     MkRoots source destination work ↦
@@ -1411,10 +1423,13 @@ proc prepare_work
         job = MkJob source destination staging manifest observed
       in
         host_bind
-          AFull
+          FullAccess
           (Result FileError FileMetadata)
           ExitCode
-          (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap work_path))
+          (host_fs
+            FullAccess
+            (Result FileError FileMetadata)
+            (file_metadata FullAccess cap work_path))
           (λwork_status.
             match work_status {
               Ok _ ↦
@@ -1431,18 +1446,18 @@ proc prepare_work
                       (ExitCode.Failure 2);
                   True ↦
                     host_bind
-                      AFull
+                      FullAccess
                       Step
                       ExitCode
                       (fs_then
-                        (create_directory AFull cap work_path)
+                        (create_directory FullAccess cap work_path)
                         "cannot create WORK"
                         (fs_then
-                          (create_directory AFull cap folder)
+                          (create_directory FullAccess cap folder)
                           "cannot create staging directory"
                           (fs_then
                             (write_file
-                              AFull
+                              FullAccess
                               cap
                               manifest
                               CreatePolicy.CreateNew
@@ -1469,13 +1484,13 @@ proc prepare_work
   }
 
 proc validate_listings
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (roots : Roots)
       (excluded : Exclusions)
       (source : Listing)
       (target : Listing)
       (absent : Bool)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   let
     source_entries = map Seen Entry seen_entry (reverse Seen source);
@@ -1500,22 +1515,22 @@ proc validate_listings
           (ExitCode.Failure 4)
     }
 
-proc fail_walk (failure : WalkFailure) : HostIO AFull ExitCode visits [Console] =
+proc fail_walk (failure : WalkFailure) : HostIO FullAccess ExitCode visits [Console] =
   match failure {
     WalkLimit detail ↦ exit_with_line ConsoleStream.Stderr detail (ExitCode.Failure 4);
     WalkError detail ↦ fail_run detail
   }
 
 proc walk_destination
-      (cap : Cap AFull)
+      (cap : Cap FullAccess)
       (roots : Roots)
       (destination : Relative)
       (excluded : Exclusions)
       (source : Listing)
-    : HostIO AFull ExitCode
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   host_bind
-    AFull
+    FullAccess
     WalkResult
     ExitCode
     (walk_directory cap destination (Nil (List UInt8)) walk_depth_budget True (Nil Seen))
@@ -1530,13 +1545,13 @@ proc walk_destination
       })
 
 proc walk_roots
-      (cap : Cap AFull) (roots : Roots) (excluded : Exclusions)
-    : HostIO AFull ExitCode
+      (cap : Cap FullAccess) (roots : Roots) (excluded : Exclusions)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match roots {
     MkRoots source destination work ↦
       host_bind
-        AFull
+        FullAccess
         WalkResult
         ExitCode
         (walk_directory cap source (Nil (List UInt8)) walk_depth_budget False (Nil Seen))
@@ -1552,8 +1567,8 @@ proc walk_roots
   }
 
 proc main
-      (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match input {
     MkProcessInput argv _ _ ↦
@@ -1567,7 +1582,7 @@ proc main
           match caps {
             ProgramCaps.MkProgramCaps cap ↦
               host_bind
-                AFull
+                FullAccess
                 (Result Bytes Exclusions)
                 ExitCode
                 read_exclusions

@@ -189,7 +189,7 @@ mod tests {
     /// THE GAP: which operations ask is not seen here.
     #[test]
     fn copies_of_one_mint_share_a_root_and_two_mints_do_not() {
-        let mint = || crate::Cap::mint(crate::AUTH_FULL, "FS");
+        let mint = || crate::Cap::mint(crate::AUTH_FULL_ACCESS, "FS");
         let (first, second) = (mint(), mint());
         assert_eq!(first, second, "the control requires equal contents");
         let mut domain = RevocationDomain::default();

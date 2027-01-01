@@ -21,7 +21,7 @@ fn run(name: &str, source: &str, args: impl IntoIterator<Item = OsString>) -> Ou
     let source = if source.trim_start().starts_with("program") {
         source.to_owned()
     } else {
-        format!("program capabilities FS APartial\n{source}")
+        format!("program capabilities FS ReadOnly\n{source}")
     };
     let mut command = Command::new(ken_bin());
     command.arg("run").arg(fixture(name, &source));
@@ -31,8 +31,8 @@ fn run(name: &str, source: &str, args: impl IntoIterator<Item = OsString>) -> Ou
 
 fn abi_main(body: &str) -> String {
     format!(
-        "proc main (_input : ProcessInput) (_caps : ProgramCaps APartial) \
-         : HostIO APartial ExitCode visits [Console] = {body}\n"
+        "proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly) \
+         : HostIO ReadOnly ExitCode visits [Console] = {body}\n"
     )
 }
 
@@ -40,7 +40,7 @@ fn abi_main(body: &str) -> String {
 fn named_main_runs_when_it_is_not_the_last_declaration() {
     let source = format!(
         "import Capability.Console.Text (print_line)\nimport Capability.Process.Exit (host_program)\n{}\nconst afterMain : Nat = Zero\n",
-        abi_main("host_program APartial (print_line \"named-main\")")
+        abi_main("host_program ReadOnly (print_line \"named-main\")")
     );
     let output = run("not-last", &source, []);
     assert_eq!(output.status.code(), Some(0), "stderr: {:?}", output.stderr);
@@ -61,8 +61,8 @@ fn missing_and_duplicate_main_report_distinct_named_errors() {
         "duplicate",
         &format!(
             "import Capability.Process.Exit (host_pure)\n{}{}",
-            abi_main("host_pure APartial ExitCode ExitCode.Success"),
-            abi_main("host_pure APartial ExitCode ExitCode.Success")
+            abi_main("host_pure ReadOnly ExitCode ExitCode.Success"),
+            abi_main("host_pure ReadOnly ExitCode ExitCode.Success")
         ),
         [],
     );
@@ -78,8 +78,8 @@ fn missing_and_duplicate_main_report_distinct_named_errors() {
 fn named_main_with_wrong_signature_is_rejected_before_execution() {
     let output = run(
         "wrong-signature",
-        "program capabilities FS APartial\n\
-         fn main (_input : ProcessInput) (_caps : ProgramCaps APartial) : Nat = Zero\n",
+        "program capabilities FS ReadOnly\n\
+         fn main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly) : Nat = Zero\n",
         [],
     );
     assert_eq!(output.status.code(), Some(1));
@@ -95,21 +95,21 @@ fn named_main_with_wrong_signature_is_rejected_before_execution() {
 fn argv_after_separator_round_trips_non_utf8_and_pre_separator_is_rejected() {
     use std::os::unix::ffi::OsStringExt;
 
-    let source = r#"program capabilities FS APartial
+    let source = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_program, host_pure)
-proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
-  : HostIO APartial ExitCode visits [Console] =
+proc main (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
+  : HostIO ReadOnly ExitCode visits [Console] =
   match input {
     MkProcessInput arguments _environment _cwd |->
       match arguments {
-        Nil |-> host_pure APartial ExitCode (ExitCode.Failure 2) ;
+        Nil |-> host_pure ReadOnly ExitCode (ExitCode.Failure 2) ;
         Cons bytes _rest |->
           match bytes_at bytes 0 {
-            None |-> host_pure APartial ExitCode (ExitCode.Failure 3) ;
+            None |-> host_pure ReadOnly ExitCode (ExitCode.Failure 3) ;
             Some byte |-> match eq_int (uint8_to_int byte) 255 {
-              True  |-> host_program APartial (print_line "raw-ok") ;
-              False |-> host_pure APartial ExitCode (ExitCode.Failure 3)
+              True  |-> host_program ReadOnly (print_line "raw-ok") ;
+              False |-> host_pure ReadOnly ExitCode (ExitCode.Failure 3)
             }
           }
       }
@@ -122,7 +122,7 @@ proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
 
     let rejected = run(
         "pre-separator",
-        &abi_main("host_pure APartial ExitCode ExitCode.Success"),
+        &abi_main("host_pure ReadOnly ExitCode ExitCode.Success"),
         [OsString::from("--unknown")],
     );
     assert_eq!(rejected.status.code(), Some(1));
@@ -145,7 +145,7 @@ fn exit_code_mapping_covers_every_contract_arm() {
             name,
             &format!(
                 "import Capability.Process.Exit (host_pure)\n{}",
-                abi_main(&format!("host_pure APartial ExitCode ({value})"))
+                abi_main(&format!("host_pure ReadOnly ExitCode ({value})"))
             ),
             [],
         );
