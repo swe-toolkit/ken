@@ -1658,12 +1658,19 @@ processor time. About 14 of them go to checking the program and its proofs.
 The run on 10,000 lines took 115 MiB at its peak. The lines are held, and so is a
 draw for each.
 
+**Memory of a native build.** The same holds there, and the build's profile sets
+the limit. With 1,572,864 nodes, a file of 4,000 lines of 5 digits has room and
+one of 4,100 does not: the program ends by SIGABRT, and it names the limit on
+standard error. With four times every limit of that profile, the 10,000 lines
+took 1.8 s and 604 MiB at the peak.
+
 ## Authoring findings
 
-- **The native build is refused.** `ken native-build` ends after about four
-  minutes with `E0079`: `write_pieces requires a host-lowered closure at formal
-  parameter 6`. That parameter is what the bounded loop goes on with. The tool
-  runs in the interpreter and makes no native claim.
+- **The tool builds natively.** `ken native-build` took 33 s of processor time
+  with an optimised build of `ken`. The program equals `ken run` in 20 command
+  lines and GNU in 1500 random ones: the exit status, the messages, and the lines
+  put in order, or their number where only some are drawn. The test's rows run
+  the tool under `ken run` only.
 - **A zero divisor is a fault in Ken.** `ken run` then stops with
   `div_int has zero divisor` and exit code 101. An empty range led there in an
   early version, so `is_short_choice` asks for an empty one first.
