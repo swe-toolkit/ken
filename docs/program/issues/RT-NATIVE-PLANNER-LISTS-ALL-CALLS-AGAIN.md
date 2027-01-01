@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-PLANNER-LISTS-ALL-CALLS-AGAIN
 title: "The planner of the native compiler lists all calls of the program again for each answer that it follows, and plans the whole program three times: 490 of the 576 seconds of sort"
-status: ready
+status: active
 owner: runtime
 size: S
 tier: T1

@@ -37,6 +37,8 @@ fn all (os : List (Int → Int)) (n : Int) : Int =
   DATA-THAT-HOLDS-A-FUNCTION. `ken run`: 2, 8, 15 and 2, 9, 17.
 - **`tee`:** its list of outputs holds a function for each file. The half of the tool
   that appends (`tee_app`) is refused with "a closure cannot cross the boundary".
+- **A third program,** `/workspaces/ken/tmp/fdata/p/s_handed.ken`: a function or a
+  number, chosen once and handed to a recursive function. Refused.
 - **What today's packages do:** they put a function where it is used at compile
   time. For a list of unknown length that is not possible: the choice of the
   function has to be a value that native code can store.
