@@ -1,0 +1,169 @@
+//! CAT-COMMAND-LINE-DESCRIBED-OPTIONS: options that a tool describes as data
+//! (`Capability.Process.Options`), read and shown in its help, through `ken run`.
+//!
+//! The reading is that of GNU's `getopt_long`: values, letters that share an argument, shortened
+//! names, `--`, and its messages. The layout of the help is the package's own.
+#![cfg(target_os = "linux")]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+fn repository() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn fixture(name: &str) -> PathBuf {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/described_options");
+    fixtures.join(name)
+}
+
+/// The message of the program, which is all that these programs say, without the end of its line.
+fn said(program: &Path, args: &[&str]) -> String {
+    let mut ken = Command::new(env!("CARGO_BIN_EXE_ken"));
+    ken.arg("run").arg(program).arg("--").args(args).stdin(Stdio::null());
+    let ran = ken.env_remove("POSIXLY_CORRECT").output().unwrap();
+    assert_eq!(ran.status.code(), Some(0), "{args:?}: {}", String::from_utf8_lossy(&ran.stderr));
+    let said = String::from_utf8(ran.stderr).unwrap();
+    said.strip_suffix('\n').expect("a whole line").to_owned()
+}
+
+const TRY: &str = "\nTry 'tool --help' for more information.";
+
+/// Promise class: normative compatibility vector. MEASURED: what the step of a tool gets for a
+/// value in the same or the next argument, for one that may follow, for several names of one
+/// option, and for operands. CLAIMED: a description is read as `getopt_long` reads its table.
+/// THE GAP: one table; the reading below it has rows of its own in the tools.
+#[test]
+fn a_description_is_read_as_getopt_reads_its_table() {
+    let rows: [(&[&str], &str); 8] = [
+        (&["-n5", "-n", "6", "--lines=7", "--li", "8"], "lines<5> lines<6> lines<7> lines<8> "),
+        (&["-n", "--help"], "lines<--help> "),
+        (&["--backup", "x", "--backup=y", "--back="], "backup <x> backup<y> backup<> "),
+        (&["-f", "x", "-fy"], "follow <x> follow<y> "),
+        (&["-sSn", "1", "-Sfs"], "shell shell lines<1> shell follow<s> "),
+        (&["--sh", "--bourne"], "shell shell "),
+        (&["a", "-s", "-", "--", "-s", "--help"], "<a> shell <-> <-s> <--help> "),
+        (&[], ""),
+    ];
+    for (args, words) in rows {
+        assert_eq!(said(&fixture("tool.ken"), args), words, "{args:?}");
+    }
+}
+
+/// AC-4. Promise class: normative compatibility vector. MEASURED: the message for an option that
+/// is not described, that lacks its value, or that has one it does not take. CLAIMED: the run ends
+/// there with the message of GNU. THE GAP: as above.
+#[test]
+fn an_option_that_is_not_described_is_refused() {
+    let rows: [(&[&str], &str); 6] = [
+        (&["-sx", "--help"], "invalid option -- 'x'"),
+        (&["--shell"], "unrecognized option '--shell'"),
+        (
+            &["--b=3"],
+            "option '--b=3' is ambiguous; possibilities: '--backup' '--bourne-shell-and-relatives'",
+        ),
+        (&["-sn"], "option requires an argument -- 'n'"),
+        (&["--lin"], "option '--lines' requires an argument"),
+        (&["--sh=1"], "option '--sh' doesn't allow an argument"),
+    ];
+    for (args, problem) in rows {
+        assert_eq!(said(&fixture("tool.ken"), args), format!("{problem}{TRY}"), "{args:?}");
+    }
+}
+
+/// AC-4. Promise class: durable invariant for the order and the labels, and transition sentinel
+/// for the columns, until the layout is changed on purpose. MEASURED: the whole help of a tool
+/// with one label that is too long for the column. THE GAP: one table.
+#[test]
+fn the_help_has_each_option_in_the_order_of_the_description() {
+    let help = "  -n, --lines=NUM         so many lines
+      --backup[=CONTROL]  keep the old one
+  -s, -S, --sh, --bourne-shell-and-relatives
+                          for that shell
+                          and its relatives
+  -f[HOW]                 go on
+      --help              print this text
+";
+    assert_eq!(said(&fixture("tool.ken"), &["--help"]), help);
+}
+
+/// Promise class: durable invariant. MEASURED: `ken check` on the fixture with one letter given
+/// twice. CLAIMED: a tool that states `letters_once` cannot describe a letter twice. THE GAP: a
+/// tool that does not state it, and names, which the kernel does not compute with.
+#[test]
+fn a_letter_that_is_described_twice_is_refused_by_the_checker() {
+    let source = std::fs::read_to_string(fixture("tool.ken")).unwrap();
+    let dir = with_catalog();
+    for (letter, accepted) in [("'f'", true), ("'n'", false)] {
+        let program = dir.path().join("tool.ken");
+        let described = source.replace("Name 'f' (", &format!("Name {letter} ("));
+        assert_eq!(described == source, accepted, "the fixture has the letter in this form");
+        std::fs::write(&program, described).unwrap();
+        let mut ken = Command::new(env!("CARGO_BIN_EXE_ken"));
+        let checked = ken.arg("check").arg(&program).output().unwrap();
+        let said = String::from_utf8_lossy(&checked.stderr);
+        assert_eq!(checked.status.success(), accepted, "{letter}: {said}");
+        assert_eq!(said.contains("K0004"), !accepted, "{letter}: {said}");
+    }
+}
+
+/// A folder from which `ken` finds the catalog of the repository.
+fn with_catalog() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let catalog = repository().canonicalize().unwrap().join("catalog");
+    std::os::unix::fs::symlink(catalog, dir.path().join("catalog")).unwrap();
+    dir
+}
+
+/// Promise class: durable invariant. MEASURED: what the example with subcommands makes of a
+/// command line. CLAIMED: options before the subcommand are those of the tool, options after it
+/// those of the subcommand, and a refusal names the one that was read. THE GAP: one example.
+#[test]
+fn a_subcommand_has_options_of_its_own() {
+    let page = repository().join("catalog/examples/CommandLine/Forge.ken.md");
+    let page = std::fs::read_to_string(page).unwrap();
+    let fences = page.split("```ken\n").skip(1).map(|part| part.split("```").next().unwrap());
+    let mut program = "program capabilities FS NoAccess\n\n".to_owned();
+    program.extend(fences);
+    program += &std::fs::read_to_string(fixture("forge_client.ken")).unwrap();
+    let dir = with_catalog();
+    let forge = dir.path().join("forge.ken");
+    std::fs::write(&forge, program).unwrap();
+
+    let refused = |tool: &str, problem: &str| {
+        format!("{problem}\nTry '{tool} --help' for more information.")
+    };
+    let rows: [(&[&str], String); 9] = [
+        (&["-v", "build", "-o", "out", "in"], "build yes out in".into()),
+        (&["inspect", "-qf", "json", "--", "-x"], "inspect no json yes -x".into()),
+        (&["build", "-v", "in"], refused("forge build", "invalid option -- 'v'")),
+        (&["-q", "inspect", "a"], refused("forge", "invalid option -- 'q'")),
+        (&[], refused("forge", "missing command")),
+        (&["frob"], refused("forge", "unrecognized command 'frob'")),
+        (&["build"], refused("forge build", "missing operand")),
+        (
+            &["--help"],
+            "usage: forge [OPTION]... COMMAND [ARGUMENT]...
+
+  build    build one input
+  inspect  report on one artifact
+
+  -v, --verbose  show each step
+      --help     print this text
+"
+            .into(),
+        ),
+        (
+            &["build", "--help"],
+            "usage: forge build [OPTION]... INPUT
+
+  -o, --output=FILE  write to FILE
+      --help         print this text
+"
+            .into(),
+        ),
+    ];
+    for (args, answer) in rows {
+        assert_eq!(said(&forge, args), answer, "{args:?}");
+    }
+}

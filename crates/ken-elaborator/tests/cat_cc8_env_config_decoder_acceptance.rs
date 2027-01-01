@@ -1,4 +1,4 @@
-//! CC8 ordered shared-environment acceptance for Schema's two real clients.
+//! CC8 ordered shared-environment acceptance for Schema and the decoder of configuration.
 
 #[path = "support/catalog_or.rs"]
 mod catalog_or;
@@ -18,28 +18,7 @@ const STRING_KEYS: &str = include_str!("../../../catalog/packages/Data/Text/Stri
 const CODEC: &str = include_str!("../../../catalog/packages/Data/Text/Codec.ken.md");
 const NUMERIC: &str = include_str!("../../../catalog/packages/Capability/Parsing/Numeric.ken.md");
 const SCHEMA_MODULE: &str = "Application.Input.Schema";
-const ARGPARSE_MODULE: &str = "Application.CommandLine.ArgParse";
 const CONFIG_DECODER_MODULE: &str = "Application.Configuration.Decoder";
-const FORGE_ARGPARSE_IMPORT: &str = r#"
-import Capability.Diagnostics.Core (Diagnostic)
-import Capability.Formatting.Doc (Doc)
-import Capability.Diagnostics.Render (diagnostic_to_doc)
-import Application.CommandLine.ArgParse
-  (CommandSpec,
-    FlagOption,
-    MkCommandSpec,
-    MkOptionSpec,
-    MkPositionalSpec,
-    MkProgramSpec,
-    OptionSpec,
-    ParsedCommand,
-    PositionalSpec,
-    ProgramSpec,
-    ValueOption,
-    argparse_run,
-    program_help)
-"#;
-const EXAMPLE: &str = include_str!("../../../catalog/examples/CommandLine/Forge.ken.md");
 
 fn dependency_env_with_doc_owned() -> (ElabEnv, Vec<GlobalId>) {
     let mut env = ElabEnv::empty().expect("prelude bootstrap");
@@ -113,27 +92,12 @@ fn dependency_env() -> ElabEnv {
     dependency_env_with_doc_owned().0
 }
 
-fn importing_client(source: &str, imports: &str) -> String {
-    source.replacen("```ken\n", &format!("```ken\n{imports}\n"), 1)
-}
-
 fn full_env_with_doc_owned() -> (ElabEnv, Vec<GlobalId>) {
     let (mut env, doc_owned) = dependency_env_with_doc_owned();
     env.elaborate_module_from_roots(&[catalog_or::catalog_root()], SCHEMA_MODULE)
         .expect("Schema must roots-load through its declared providers");
-    env.elaborate_module_from_roots(&[catalog_or::catalog_root()], ARGPARSE_MODULE)
-        .expect("ArgParse must roots-load through its declared providers");
     env.elaborate_module_from_roots(&[catalog_or::catalog_root()], CONFIG_DECODER_MODULE)
         .expect("configuration Decoder must roots-load through its declared providers");
-    let before_validation_clients = env.module_state.clone();
-    for (source, label) in [(
-        importing_client(EXAMPLE, FORGE_ARGPARSE_IMPORT),
-        "Application.CommandLine.Forge",
-    )] {
-        env.elaborate_ken_md_file(&source)
-            .unwrap_or_else(|err| panic!("{label} must consume its public providers: {err:?}"));
-        env.module_state = before_validation_clients.clone();
-    }
     (env, doc_owned)
 }
 
@@ -173,8 +137,6 @@ fn global_id(env: &ElabEnv, name: &str) -> GlobalId {
         name.to_owned()
     } else if name == "render" {
         panic!("render host reads require the Doc-owned ID population")
-    } else if name == "command_schema" || name == "command_help" || name.starts_with("argparse_") {
-        format!("{ARGPARSE_MODULE}.{name}")
     } else if ["MkDiagnostic", "EnvironmentOrigin", "ConfigKeyOrigin"].contains(&name) {
         format!("Capability.Diagnostics.Core.{name}")
     } else if name == "schema_validate" || name == "schema_help" {
@@ -327,14 +289,6 @@ fn add_schema_fixtures(env: &mut ElabEnv) {
             SchemaOptional,
             SchemaRequired)
 
-        import Application.CommandLine.ArgParse
-          (CommandSpec,
-            MkCommandSpec,
-            MkOptionSpec,
-            OptionSpec,
-            PositionalSpec,
-            ValueOption)
-
         const cc8_host_field : SchemaField =
           MkSchemaField "HOST" SchemaRequired SchemaBytes "service host"
         const cc8_token_field : SchemaField =
@@ -356,16 +310,6 @@ fn add_schema_fixtures(env: &mut ElabEnv) {
             SchemaField
             cc8_host_field
             (Cons SchemaField cc8_token_field (Cons SchemaField cc8_color_field (Nil SchemaField))))
-        const cc8_arg_color : OptionSpec =
-          MkOptionSpec "color" (None String) ValueOption "color mode"
-        const cc8_arg_before : CommandSpec =
-          MkCommandSpec "serve" "serve" (Nil OptionSpec) (Nil PositionalSpec)
-        const cc8_arg_after : CommandSpec =
-          MkCommandSpec
-            "serve"
-            "serve"
-            (Cons OptionSpec cc8_arg_color (Nil OptionSpec))
-            (Nil PositionalSpec)
         "#,
     )
     .expect("CC8 behavioral fixtures must elaborate");
@@ -399,13 +343,11 @@ fn render_host_identity_checks_flat_and_qualified_alias_forgery() {
 }
 
 #[test]
-fn ordered_closure_elaborates_schema_before_both_clients() {
+fn ordered_closure_elaborates_schema_before_the_decoder() {
     let env = full_env();
     for name in [
         "Application.Input.Schema.schema_validate",
         "Application.Input.Schema.schema_help",
-        "command_schema",
-        "argparse_missing_positionals",
         "decode_process_environment",
         "decode_config_entries",
         "env_config_help",
@@ -419,7 +361,7 @@ fn ordered_closure_elaborates_schema_before_both_clients() {
 }
 
 #[test]
-fn schema_help_growth_reaches_both_clients_behaviorally() {
+fn schema_help_growth_reaches_the_decoder_behaviorally() {
     let (mut env, doc_owned) = full_env_with_doc_owned();
     add_schema_fixtures(&mut env);
     let mut store = make_store(&env);
@@ -435,25 +377,10 @@ fn schema_help_growth_reaches_both_clients_behaviorally() {
     );
     let grown_text = list_char_text(
         &env,
-        &call_doc_render(&env, &doc_owned, &mut store, [width.clone(), grown_doc]),
+        &call_doc_render(&env, &doc_owned, &mut store, [width, grown_doc]),
     );
     assert!(!base_text.contains("COLOR"));
     assert!(grown_text.contains("COLOR"));
-
-    let before = eval_global(&env, &mut store, "cc8_arg_before");
-    let after = eval_global(&env, &mut store, "cc8_arg_after");
-    let before_doc = call_global(&env, &mut store, "command_help", [before]);
-    let after_doc = call_global(&env, &mut store, "command_help", [after]);
-    let before_text = list_char_text(
-        &env,
-        &call_doc_render(&env, &doc_owned, &mut store, [width.clone(), before_doc]),
-    );
-    let after_text = list_char_text(
-        &env,
-        &call_doc_render(&env, &doc_owned, &mut store, [width, after_doc]),
-    );
-    assert!(!before_text.contains("--color"));
-    assert!(after_text.contains("--color"));
 }
 
 #[test]
@@ -686,11 +613,6 @@ fn cc8_adds_no_trust() {
     env.elaborate_module_from_roots(&[catalog_or::catalog_root()], SCHEMA_MODULE)
         .expect("Schema must roots-load through its declared providers");
     assert_new_globals_are_transparent(&env, &before_globals, "Schema");
-
-    let before_globals = env.globals.values().copied().collect::<BTreeSet<_>>();
-    env.elaborate_module_from_roots(&[catalog_or::catalog_root()], ARGPARSE_MODULE)
-        .expect("ArgParse must roots-load through its declared providers");
-    assert_new_globals_are_transparent(&env, &before_globals, "ArgParse");
 
     let before_globals = env.globals.values().copied().collect::<BTreeSet<_>>();
     env.elaborate_module_from_roots(&[catalog_or::catalog_root()], CONFIG_DECODER_MODULE)

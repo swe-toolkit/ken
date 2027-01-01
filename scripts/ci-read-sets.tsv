@@ -280,7 +280,6 @@ crates/ken-elaborator/src/r_layer_tests/cat_tier_d_parsing_group_import.rs	catal
 crates/ken-elaborator/src/r_layer_tests/cat_tier_d_parsing_group_import.rs	catalog/packages/Capability/Process/Arguments.ken.md	ken-elaborator
 crates/ken-elaborator/src/r_layer_tests/cat_tier_d_posix_import.rs	catalog/packages/Capability/Filesystem/Path/Posix.ken.md	ken-elaborator
 crates/ken-elaborator/src/r_layer_tests/cat_tier_d_render_import.rs	catalog/packages/Capability/Diagnostics/Render.ken.md	ken-elaborator
-crates/ken-elaborator/src/r_layer_tests/cat_tier_e_argparse_import.rs	catalog/packages/Application/Input/Schema.ken.md	ken-elaborator
 crates/ken-elaborator/src/r_layer_tests/cat_tier_e_decoder_import.rs	catalog/packages/Application/Configuration/Decoder.ken.md	ken-elaborator
 crates/ken-elaborator/src/r_layer_tests/cat_tier_e_decoder_import.rs	catalog/packages/Application/Input/Schema.ken.md	ken-elaborator
 crates/ken-elaborator/src/r_layer_tests/ds1_empty_dec_acceptance.rs	catalog/packages/	ken-elaborator
@@ -314,15 +313,6 @@ crates/ken-elaborator/tests/cat_cc4_diagnostic_core_acceptance.rs	catalog/packag
 crates/ken-elaborator/tests/cat_cc4_diagnostic_core_acceptance.rs	catalog/packages/Capability/Parsing/Numeric.ken.md	ken-elaborator::cat_cc4_diagnostic_core_acceptance
 crates/ken-elaborator/tests/cat_cc5_pretty_doc_acceptance.rs	catalog/packages/Capability/Formatting/Doc.ken.md	ken-elaborator::cat_cc5_pretty_doc_acceptance
 crates/ken-elaborator/tests/cat_cc6a_process_arguments_exit_acceptance.rs	catalog/packages/	ken-elaborator::cat_cc6a_process_arguments_exit_acceptance
-crates/ken-elaborator/tests/cat_cc7_argparse_acceptance.rs	catalog/examples/CommandLine/Forge.ken.md	ken-elaborator::cat_cc7_argparse_acceptance
-crates/ken-elaborator/tests/cat_cc7_argparse_acceptance.rs	catalog/packages/Application/CommandLine/ArgParse.ken.md	ken-elaborator::cat_cc7_argparse_acceptance
-crates/ken-elaborator/tests/cat_cc7_argparse_acceptance.rs	catalog/packages/Application/Input/Schema.ken.md	ken-elaborator::cat_cc7_argparse_acceptance
-crates/ken-elaborator/tests/cat_cc7_argparse_acceptance.rs	catalog/packages/Capability/Diagnostics/Render.ken.md	ken-elaborator::cat_cc7_argparse_acceptance
-crates/ken-elaborator/tests/cat_cc7_argparse_acceptance.rs	catalog/packages/Capability/Parsing/Numeric.ken.md	ken-elaborator::cat_cc7_argparse_acceptance
-crates/ken-elaborator/tests/cat_cc7_argparse_acceptance.rs	catalog/packages/Data/Text/Codec.ken.md	ken-elaborator::cat_cc7_argparse_acceptance
-crates/ken-elaborator/tests/cat_cc7_argparse_acceptance.rs	catalog/packages/Data/Text/StringBijection.ken.md	ken-elaborator::cat_cc7_argparse_acceptance
-crates/ken-elaborator/tests/cat_cc7_argparse_acceptance.rs	catalog/packages/Data/Text/StringKeys.ken.md	ken-elaborator::cat_cc7_argparse_acceptance
-crates/ken-elaborator/tests/cat_cc8_env_config_decoder_acceptance.rs	catalog/examples/CommandLine/Forge.ken.md	ken-elaborator::cat_cc8_env_config_decoder_acceptance
 crates/ken-elaborator/tests/cat_cc8_env_config_decoder_acceptance.rs	catalog/packages/Capability/Parsing/Numeric.ken.md	ken-elaborator::cat_cc8_env_config_decoder_acceptance
 crates/ken-elaborator/tests/cat_cc8_env_config_decoder_acceptance.rs	catalog/packages/Data/Binary/BytesKeys.ken.md	ken-elaborator::cat_cc8_env_config_decoder_acceptance
 crates/ken-elaborator/tests/cat_cc8_env_config_decoder_acceptance.rs	catalog/packages/Data/Text/Codec.ken.md	ken-elaborator::cat_cc8_env_config_decoder_acceptance
@@ -866,7 +856,6 @@ crates/ken-elaborator/tests/support/catalog_or.rs	catalog/packages/	ken-elaborat
 crates/ken-elaborator/tests/support/catalog_or.rs	catalog/packages/	ken-elaborator::cat_cc5_pretty_doc_acceptance
 crates/ken-elaborator/tests/support/catalog_or.rs	catalog/packages/	ken-elaborator::cat_cc6a_process_arguments_exit_acceptance
 crates/ken-elaborator/tests/support/catalog_or.rs	catalog/packages/	ken-elaborator::cat_cc6b_path_posix_acceptance
-crates/ken-elaborator/tests/support/catalog_or.rs	catalog/packages/	ken-elaborator::cat_cc7_argparse_acceptance
 crates/ken-elaborator/tests/support/catalog_or.rs	catalog/packages/	ken-elaborator::cat_cc8_env_config_decoder_acceptance
 crates/ken-elaborator/tests/support/catalog_or.rs	catalog/packages/	ken-elaborator::cat_classes_ord_bytes
 crates/ken-elaborator/tests/support/catalog_or.rs	catalog/packages/	ken-elaborator::cat_console_text_laws
@@ -944,8 +933,6 @@ crates/ken-elaborator/tests/support/catalog_private/cat_order_pub_export.rs	cata
 crates/ken-elaborator/tests/support/catalog_private/cat_priority_queue_acceptance.rs	catalog/packages/	ken-elaborator::cat_priority_queue_acceptance
 crates/ken-elaborator/tests/support/catalog_private/cat_tier_d_process_environment_import.rs	catalog/packages/Capability/Process/Environment.ken.md	ken-elaborator
 crates/ken-elaborator/tests/support/catalog_private/cat_tier_d_process_environment_import.rs	catalog/packages/Capability/Process/Environment.ken.md	ken-elaborator::cat_tier_d_process_environment_import
-crates/ken-elaborator/tests/support/catalog_private/cat_tier_e_argparse_import.rs	catalog/packages/Application/CommandLine/ArgParse.ken.md	ken-elaborator
-crates/ken-elaborator/tests/support/catalog_private/cat_tier_e_argparse_import.rs	catalog/packages/Application/CommandLine/ArgParse.ken.md	ken-elaborator::cat_tier_e_argparse_import
 crates/ken-elaborator/tests/support/catalog_private/cat_tier_e_json_import.rs	catalog/packages/Data/Serialization/Json.ken.md	ken-elaborator
 crates/ken-elaborator/tests/support/catalog_private/cat_tier_e_json_import.rs	catalog/packages/Data/Serialization/Json.ken.md	ken-elaborator::cat_tier_e_json_import
 crates/ken-elaborator/tests/support/catalog_private/cat_tier_e_schema_import.rs	catalog/packages/Application/Input/Schema.ken.md	ken-elaborator

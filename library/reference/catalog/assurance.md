@@ -7,13 +7,12 @@ Authority: **derived reference**
 ## Population and disposition
 
 This index projects the Assurance row from every landed catalog card. Its
-population is 39 of 39 cards: all 39 rows are `authored`, and none is
+population is 38 of 38 cards: all 38 rows are `authored`, and none is
 `none-declared`. Each entry cites the card that owns the complete assurance
 summary; this index introduces no stronger proof or trust claim.
 
 | Package card | Disposition | Projected result |
 |---|---|---|
-| [Application/CommandLine/ArgParse](Application/CommandLine/ArgParse.md) | `authored` | Every declaration is a transparent structural term over the cited checked floor. The package adds no primitive, postulate, `Axiom`, or trusted-base entry, and preserves raw arguments as `Bytes`. |
 | [Application/Configuration/Decoder](Application/Configuration/Decoder.md) | `authored` | The package adds no parser, renderer, cached-length carrier, primitive, postulate, `Axiom`, or trusted-base entry; raw values, including invalid UTF-8, remain `Bytes`. |
 | [Application/Input/Schema](Application/Input/Schema.md) | `authored` | The schema layer is client-independent and adds no primitive, postulate, `Axiom`, or trusted-base entry; result and issue carriers remain parameterized over client types. |
 | [Capability/Console/Text](Capability/Console/Text.md) | `authored` | The helpers are ordinary kernel-checked definitions over the byte-exact Console ABI and add zero `trusted_base()` entries. |

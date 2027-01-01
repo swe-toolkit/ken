@@ -15,7 +15,6 @@ mod cat_tier_d_parsing_group_import;
 mod cat_tier_d_posix_import;
 mod cat_tier_d_process_environment_import;
 mod cat_tier_d_render_import;
-mod cat_tier_e_argparse_import;
 mod cat_tier_e_decoder_import;
 mod cat_tier_e_json_import;
 mod cat_tier_e_schema_import;

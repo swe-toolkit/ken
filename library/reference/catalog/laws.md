@@ -7,13 +7,12 @@ Authority: **derived reference**
 ## Population and disposition
 
 This index projects the Law row from every landed catalog card. Its population
-is 40 of 40 cards: 29 rows are `authored` and 11 are `none-declared`. A
+is 39 of 39 cards: 29 rows are `authored` and 10 are `none-declared`. A
 `none-declared` entry means exactly that the cited card records no law in its
 canonical checked fences; it is not an inference from an omitted index entry.
 
 | Package card | Disposition | Projected result |
 |---|---|---|
-| [Application/CommandLine/ArgParse](Application/CommandLine/ArgParse.md) | `none-declared` | The canonical checked fences declare no `law`, `proof`, or `theorem` for this package. |
 | [Application/Configuration/Decoder](Application/Configuration/Decoder.md) | `none-declared` | The canonical checked fences declare no `law`, `proof`, or `theorem` for this package. |
 | [Application/Input/Schema](Application/Input/Schema.md) | `none-declared` | The canonical checked fences declare no `law`, `proof`, or `theorem` for this package. |
 | [Capability/Console/Text](Capability/Console/Text.md) | `none-declared` | The canonical checked fence declares no `law`, `proof`, or `theorem` for this package. |
