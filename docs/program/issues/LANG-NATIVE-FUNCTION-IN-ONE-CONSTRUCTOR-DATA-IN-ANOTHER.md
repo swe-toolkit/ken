@@ -1,8 +1,8 @@
 ---
 id: LANG-NATIVE-FUNCTION-IN-ONE-CONSTRUCTOR-DATA-IN-ANOTHER
 title: "A native build refuses a value that is a function in one arm and a number known only at run time in another, and a function that a match on an indexed family answers"
-status: ready
-owner: language
+status: active
+owner: verify
 size: S
 tier: T1
 gate: architect

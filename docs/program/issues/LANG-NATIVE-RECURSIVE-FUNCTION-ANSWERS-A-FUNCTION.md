@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-RECURSIVE-FUNCTION-ANSWERS-A-FUNCTION
 title: "A recursive function whose answer is a function is refused natively, though the same function with its arguments written as parameters builds: sort and factor stop there"
-status: ready
+status: active
 owner: language
 size: S
 tier: T1

@@ -1,7 +1,7 @@
 ---
 id: LANG-EFFECT-ROW-AN-INSTANCE-HEAD-HIDES-ITS-EFFECT
 title: "An effect that only the head of an instance names is released by no read: a let loses the action, and a pure function performs one"
-status: ready
+status: merged
 owner: language
 size: S
 tier: T1

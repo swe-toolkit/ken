@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-CAT-IS-PROVED
 title: "cat is the first tool whose page proves what it prints, for all files and options, and shows a reader what Ken is for"
-status: active
+status: merged
 owner: ergo
 size: M
 tier: T1

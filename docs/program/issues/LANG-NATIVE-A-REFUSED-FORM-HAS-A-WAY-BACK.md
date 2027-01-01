@@ -1,13 +1,13 @@
 ---
 id: LANG-NATIVE-A-REFUSED-FORM-HAS-A-WAY-BACK
 title: "A native build tries another form if the one that a repair picked is refused when the object is written"
-status: active
+status: merged
 owner: runtime
 size: M
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-OUTER-RESULT-INSIDE-A-MATCH-WITH-ITS-OWN, LANG-NATIVE-KEPT-CHOICE-HIDES-A-FAULT, LANG-NATIVE-ONE-FOLD-UNDOES-THE-REPAIR-OF-ANOTHER]
-blocks: [LANG-NATIVE-PERFORMING-HELPER-WRITTEN-OUT-AT-EVERY-CALL, LANG-NATIVE-FOLD-THAT-STAYS-IS-WALKED-TWICE]
+blocks: [LANG-NATIVE-PERFORMING-HELPER-WRITTEN-OUT-AT-EVERY-CALL, LANG-NATIVE-FOLD-THAT-STAYS-IS-WALKED-TWICE, LANG-NATIVE-CHOICES-IN-A-ROW-GROW-THE-BUILD]
 github: null
 origin: "Adversary 2027-01-01, evt_2e2k3pkhsvmjr and evt_71wd9vv0sbjeq (UNION-83): two regressions, refusals and not wrong answers. Architect, evt_52jt0sj2p0y30: both have one cause. Steward-framed the same day. L1."
 ---

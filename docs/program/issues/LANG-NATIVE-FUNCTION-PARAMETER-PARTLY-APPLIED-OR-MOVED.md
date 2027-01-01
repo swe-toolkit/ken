@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-FUNCTION-PARAMETER-PARTLY-APPLIED-OR-MOVED
 title: "Ordinary code is refused natively: a function parameter that performs is handed on partly applied, or in another place of a recursive call"
-status: active
+status: merged
 owner: language
 size: S
 tier: T1
