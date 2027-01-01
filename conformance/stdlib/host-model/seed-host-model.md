@@ -2,19 +2,20 @@
 
 Format: `../../README.md`.
 Spec: `spec/50-stdlib/99-host-model.md` at exact tip
-`c23bb6a07a8fa9b7af8b4b277b8a404ccd7299a9`.
-Frame: `/workspaces/ken/tmp/stw-frames1027/SPEC-HOST-MODEL.md`.
-Architect ruling: `evt_147vpgqwvd`. Steward direction:
-`evt_4crf0edep0zb5`. CV routing: `evt_3thqpzbcp36qt`.
+`ce3693f42d3859d790444917ae1fba88aa322647`.
+Frames: `docs/program/issues/SPEC-HOST-MODEL.md`,
+`docs/program/issues/APP-COREUTILS-CAT-IS-PROVED.md`, and
+`docs/program/issues/CAT-HOST-MODEL-OPENING-THAT-CHANGES-A-FILE.md`.
+Architect rulings: `evt_147vpgqwvd`, `evt_2a1s44p854gxs`,
+`evt_5xwbezm69n2xp`, and `evt_6fmez36ecq23k`.
+Steward directions: `evt_4crf0edep0zb5` and `evt_4z853pz062p5b`.
+CV routing: `evt_3thqpzbcp36qt`.
 
 Scope: the first `Capability.System.HostModel` contract, §§1–5. These are
-structured behavior expectations, not claims that the prelude fold, catalog
-laws, or `cat_agrees` have been implemented or checked. Their executable
-validation waits on `LANG-HOST-ANSWERS-DESCRIBED` and `CAT-HOST-MODEL`; no
-product tests or CI were run for this seed. Laws comparing actual answers
-with `says` require `HostAgrees`; the fold itself does not. The theorem does
-not claim Linux agreement, process termination, blocking, signal behavior,
-or GNU equivalence.
+structured behavior expectations for model transitions and whole-program
+observations. Laws comparing actual answers with `says` require `HostAgrees`;
+the fold itself does not. The two §5 theorems do not claim Linux agreement,
+process termination, blocking, signal behavior, or GNU equivalence.
 
 The cases use `promise class: durable invariant` except the three fixed
 `cat` observations, which are `normative compatibility vector` cases. Each paired
@@ -24,16 +25,18 @@ negative changes only the named property and retains its positive control.
 
 ### stdlib/host-model/world-keeps-file-and-stream-observations-separate
 
-- spec: §1 and §5.
+- spec: §1, §3.5 and §5.
 - promise class: durable invariant.
-- given: a world with a named file, unread standard input, distinct prior
-  stdout and stderr bytes, and separate next-write outcomes. Run the checked
-  `cat` action on operands `file`, `file`, `-`, and `-`.
-- expect: opening the file for reading begins at position zero each time;
-  both `-` operands continue from the same standard-input position. Each
-  write changes only its selected output stream, and neither changes the
-  file. `CatObservation` reports bytes accepted by this invocation, not the
-  prior bytes already in either stream.
+- given: start with no open handles and `other_visited` false. The world has
+  `file` containing `b"A"`, standard input `b"B"`, prior stdout `b"prior:"`
+  and prior stderr `b"old-error"`. Reads, allocations and releases succeed;
+  writes are delivered. Run the checked `cat` action on `file`, `file`, `-`,
+  and `-`.
+- expect: each file open starts at position zero; the two `-` operands share
+  standard input, so only the first consumes `b"B"`. Final stdout is
+  `b"prior:AAB"`, and final stderr remains `b"old-error"`. No file or buffer
+  remains open, `other_visited` remains false, and stream writes do not
+  change the file.
 - why: the world keeps path lookup, live acquisition state, stdin position,
   stdout and stderr as distinct observations. A world that aliases output
   with a read file is outside this model and cannot satisfy this theorem.
@@ -445,58 +448,66 @@ negative changes only the named property and retains its positive control.
 - why: the queued reply makes an extra turn observable, while the all-Again
   control distinguishes early return from an incorrect short bound.
 
-## `cat_agrees` observations
+## Whole-program observations
+
+The two theorem cases cover a successful run and an open error. The
+broken-pipe case is a separate fixed observation of one run; §5 makes no
+general theorem claim after a refused write. Host-level accepted-prefix
+semantics remain covered by `console-write-records-accepted-prefix`.
 
 ### stdlib/host-model/cat-copy-observes-accepted-output
 
-- spec: §5, with §§1–4.
+- spec: §5 `prints_every_operand` and `success_means_all_was_printed`, with
+  §§1–4.
 - promise class: normative compatibility vector.
-- given: a host satisfying `HostAgrees` and a clean initial world whose
-  prior streams contain bytes. Plain `cat` reads a named file containing
-  `b"abc"` in positive short prefixes, settles its resources successfully,
-  and all output writes are delivered.
-- expect: the specified pure `cat_expected` calculation and the observation
-  agree on `stdout = b"abc"`, `stderr = b""`, `ExitCode.Success`, and
-  `other_visited = false`. The observed streams exclude prior bytes in the
-  initial world. The statement concerns the action built by checked `main`,
-  not an action supplied by the theorem caller.
-- why: the four fields are the theorem's complete observation, and the
-  expected bytes come from a pure calculation, not another `main` or
-  `run_host` execution.
+- given: a host satisfying `HostAgrees` and an initial world with no open
+  handles, stdout `b"prior-out"`, stderr `b"prior-err"`, and
+  `other_visited` false. Plain `cat` reads a named file containing `b"abc"`
+  in positive short prefixes,
+  settles resources successfully, and all output writes are delivered.
+- expect: final stdout is `b"prior-outabc"`; final stderr is
+  `b"prior-err"`; the exit is `ExitCode.Success`; no file or buffer remains
+  open; and `other_visited` remains false. These are final-world
+  observations, including the prior stream contents.
+- why: the case observes the checked `main` result and final world, not a
+  log of attempted writes or a second execution of the program.
 
 ### stdlib/host-model/cat-open-error-observes-diagnostic
 
-- spec: §5, `spec/50-stdlib/95-error-text.md` §2, and
+- spec: §5 `prints_every_operand`, §3.5,
+  `spec/50-stdlib/95-error-text.md` §2, and
   `spec/50-stdlib/87-shell-escape-quoting.md` §2.
 - promise class: normative compatibility vector.
-- given: a host satisfying `HostAgrees`; the sole file operand is
-  `b"missing"`, and its open returns `FileError` with `IOError.NotFound`.
-  The diagnostic write is delivered, the initial output streams contain
-  prior bytes, and `other_visited` is false.
-- expect: the observation adds no stdout bytes and adds exactly
-  `b"cat: missing: No such file or directory\n"` to stderr. The exit is
-  `ExitCode.Failure 1` and `other_visited` is false. The file-open refusal
-  runs no body and does not settle a handle. `cat_expected` computes the same
-  observation without invoking `main` or `run_host`.
+- given: a host satisfying `HostAgrees`; operands are `b"missing"` then
+  `b"good"`. Opening `missing` returns `FileError` with `IOError.NotFound`;
+  `good` contains `b"ok"` and reads, allocations and releases succeed.
+  Writes are delivered; the initial world has no open handles and streams
+  `b"prior-out"` and `b"prior-err"`; `other_visited` is false.
+- expect: final stdout is `b"prior-outok"`; final stderr is
+  `b"prior-errcat: missing: No such file or directory\n"`; the exit is
+  `ExitCode.Failure 1`; no file or buffer remains open; and
+  `other_visited` is false. The failed open runs no body or settlement, and
+  the later operand is still printed.
 - why: `95 §2` supplies the reason bytes, and `87 §2` leaves `missing`
-  unquoted. `cat` supplies the `cat: ` framing and LF. The test distinguishes
-  accepted stderr from prior stream bytes and attempted diagnostics.
+  unquoted. `cat` supplies the `cat: ` framing and LF; this vector also
+  checks continuation after one operand fails.
 
 ### stdlib/host-model/cat-broken-pipe-observes-prefix-and-exit
 
-- spec: §5 and §2.
+- spec: §2, §3.5 and §5. This is one fixed run observation, not a §5 theorem
+  claim about all refused writes.
 - promise class: normative compatibility vector.
-- given: a host satisfying `HostAgrees` and a clean `cat` copying run in
-  which stdout accepts a nonempty prefix and then returns the broken-pipe
-  error; prior stdout and stderr are nonempty.
-- expect: `CatObservation.stdout` is only the newly accepted prefix,
-  `CatObservation.stderr` has no new write-error message, the exit is
-  `ExitCode.Failure 1`, and `other_visited` is false. No later request delivers the
-  unwritten suffix. `cat_expected` computes the same observation without
-  invoking `main` or `run_host`.
-- why: the result distinguishes accepted bytes from attempted bytes and
-  pins the specified broken-pipe path without asserting anything about a
-  real Linux host.
+- given: a host satisfying `HostAgrees`, an initial world with no open
+  handles and `other_visited` false; `cat` reads a named file containing
+  `b"abc"`. Reads, allocations and releases
+  succeed. Stdout starts with `b"prior-out"`, accepts the prefix `b"a"`,
+  then returns the broken-pipe error; stderr starts with `b"prior-err"`.
+- expect: final stdout is `b"prior-outa"`; final stderr remains
+  `b"prior-err"`; the exit is `ExitCode.Failure 1`; and
+  `other_visited` remains false. No later request delivers the unwritten
+  `b"bc"`.
+- why: §2 fixes the host's accepted-prefix behavior. This case records one
+  checked `cat` run without deriving a general post-refusal theorem from it.
 
 ## Coverage map
 
@@ -535,13 +546,14 @@ negative changes only the named property and retains its positive control.
 - §4 catalog laws: `span-bytes-freezes-only-the-returned-span`,
   `console-read-and-write-laws`, and
   `repeat-turns-follows-state-and-bound`.
-- §5 theorem observation and output controls:
+- §5 theorem observations and the separate refused-write vector:
   `cat-copy-observes-accepted-output`, `cat-open-error-observes-diagnostic`,
   and `cat-broken-pipe-observes-prefix-and-exit`.
 
 ## Provenance
 
-Grounded in the first-party frame, corrected Chapter 99 at the exact Spec tip
-above, the Architect's `evt_147vpgqwvd` ruling, and the Steward's settled
-direction in `evt_4crf0edep0zb5`. No external references, `local/refs`, or
-copyleft material were consulted.
+Grounded in the first-party frames, Chapter 99 at the exact Spec tip above,
+the Architect's `evt_147vpgqwvd`, `evt_2a1s44p854gxs` and `evt_6fmez36ecq23k`
+rulings, and the Steward's directions in `evt_4crf0edep0zb5` and
+`evt_4z853pz062p5b`. No external references, `local/refs`, or copyleft
+material were consulted.
