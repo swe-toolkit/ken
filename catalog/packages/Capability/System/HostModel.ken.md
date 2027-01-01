@@ -2046,8 +2046,8 @@ handle with the number that the model gave, since a number does not determine a
 handle.
 
 ```ken
--- A bracket, by what the model says of its acquisition: no body if it refuses, otherwise the body
--- with that number, and the release in the world in which the body ended.
+-- A bracket, by what the model says of its acquisition: no body if it refuses, otherwise the
+-- body with that number, and the release in the world in which the body ended.
 
 pub fn bracket_told
       (o : Type)
