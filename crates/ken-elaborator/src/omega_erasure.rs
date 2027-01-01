@@ -29,7 +29,7 @@ pub(crate) use kept_functions::kept_functions;
 use kept_functions::{
     holds_proof, is_constant, needs, storable, type_arguments, KeptFunction, KeptFunctions, Needs,
 };
-pub(crate) use names_written_out::write_out_names;
+pub(crate) use names_written_out::{write_out_names, PassedFunctions};
 pub(crate) use taken_apart::{pass_parts, take_apart};
 
 /// Kernel inference over a normalized body. `ken_kernel::normalize` drops the

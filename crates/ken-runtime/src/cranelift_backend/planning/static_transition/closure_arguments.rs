@@ -593,8 +593,9 @@ pub(super) struct ClosureArgumentPlan {
     /// Capturing-closure workers by (declaration specialization, defining origin).
     pub(super) workers: BTreeMap<(ClosureArgumentSpecializationId, StaticOriginId), ClosureArgumentSpecializationId>,
     /// Closed flow sets of changed callee formals (Architect
-    /// `evt_4makn5994pwaa`): (declaration origin, formal) to the sorted member
-    /// occurrences, each a `LexicalClosure` or a `DeclarationRef`.
+    /// `evt_4makn5994pwaa`): (declaration origin, first formal of the group) to the
+    /// sorted member occurrences, each a `LexicalClosure` or a `DeclarationRef`. The
+    /// formals of a group change places at self-calls, so they share one flow.
     pub(super) flows: BTreeMap<(StaticOriginId, u32), Vec<StaticOriginId>>,
     /// Every application of an admitted flow formal, direct or reached through
     /// capture slots, keyed by the callee occurrence of its outermost `Call`:
@@ -626,6 +627,8 @@ const MAX_CLOSURE_ARGUMENT_FLOW_MEMBERS: usize = 64;
 #[derive(Clone, Copy, Debug)]
 enum SelfCallArgument {
     Unchanged,
+    /// Another formal of the declaration, by itself.
+    Moved(usize),
     Operand(StaticOriginId),
     Missing,
 }
@@ -636,6 +639,7 @@ use crate::cranelift_backend::surface::{LoweringCause, unsupported};
 #[derive(Clone, Default)]
 struct FormalUses {
     callee: bool,
+    /// Not in its own place at some self-call, or at the place of another one there.
     changed_self_argument: bool,
     captured: bool,
     other: bool,
@@ -699,9 +703,11 @@ struct CapturingClosure {
 #[derive(Clone)]
 struct ClassifiedDeclaration {
     parameters: Vec<u32>,
-    /// Changed callee formals with no other use: flow candidates whose
-    /// admission is decided by the flow set.
+    /// Changed formals with no other use, of a group in which one is a callee: flow
+    /// candidates whose admission is decided by the flow set.
     flow_candidates: Vec<u32>,
+    /// For each formal, the first one of its group; see [`moved_groups`].
+    groups: Vec<usize>,
     /// For each self-call, what it passes at every formal position.
     self_call_arguments: Vec<Vec<SelfCallArgument>>,
     self_calls: BTreeSet<StaticOriginId>,
@@ -717,6 +723,8 @@ struct ClassifiedDeclaration {
 /// One declaration's walk, before its formals are classified.
 struct WalkedDeclaration {
     uses: Vec<FormalUses>,
+    /// For each formal, the first one of its group; see [`moved_groups`].
+    groups: Vec<usize>,
     self_calls: BTreeSet<StaticOriginId>,
     self_call_arguments: Vec<Vec<SelfCallArgument>>,
     capturing: Vec<CapturingClosure>,
@@ -765,7 +773,9 @@ fn walk_declaration(
                             callee: callee.clone(),
                             position,
                         }),
-                        Use::SelfArgument(_) | Use::Other => uses.other = true,
+                        // Moved to another position: its group is decided after the walk.
+                        Use::SelfArgument(_) => {}
+                        Use::Other => uses.other = true,
                     }
                 }
             }
@@ -773,17 +783,24 @@ fn walk_declaration(
                 let self_call = matches!(callee.as_ref(), RuntimeExpr::DeclarationRef { symbol: target } if target == symbol);
                 if self_call {
                     self_calls.insert(plan.semantic.child_origin(origin, 0)?);
-                    self_call_arguments.push((0..arity).map(|position| {
-                        match (args.get(position), children.get(1 + position)) {
-                            (Some(RuntimeExpr::Var(index)), _)
-                                if scope.formal(depth, *index) == Some(position) =>
-                            {
-                                SelfCallArgument::Unchanged
-                            }
-                            (Some(_), Some(&operand)) => SelfCallArgument::Operand(operand),
-                            _ => SelfCallArgument::Missing,
-                        }
-                    }).collect::<Vec<_>>());
+                    self_call_arguments.push(
+                        (0..arity)
+                            .map(|position| {
+                                let formal = match args.get(position) {
+                                    Some(RuntimeExpr::Var(index)) => scope.formal(depth, *index),
+                                    _ => None,
+                                };
+                                match (formal, children.get(1 + position)) {
+                                    (Some(formal), _) if formal == position => {
+                                        SelfCallArgument::Unchanged
+                                    }
+                                    (Some(formal), _) => SelfCallArgument::Moved(formal),
+                                    (None, Some(&operand)) => SelfCallArgument::Operand(operand),
+                                    (None, None) => SelfCallArgument::Missing,
+                                }
+                            })
+                            .collect::<Vec<_>>(),
+                    );
                     // Check the whole formal run, including missing arguments.
                     // Whether a position is a candidate is decided after the walk.
                     for (position, uses) in uses.iter_mut().enumerate() {
@@ -907,8 +924,16 @@ fn walk_declaration(
             }
         }
     }
+    // What another formal takes over is a word too, also where it stays in its own place.
+    for argument in self_call_arguments.iter().flatten() {
+        if let SelfCallArgument::Moved(from) = argument {
+            uses[*from].changed_self_argument = true;
+        }
+    }
+    let groups = moved_groups(arity, &self_call_arguments);
     Ok(WalkedDeclaration {
         uses,
+        groups,
         self_calls,
         self_call_arguments,
         capturing,
@@ -981,18 +1006,32 @@ fn classify_declaration(
     statics: &BTreeSet<(StaticOriginId, usize)>,
 ) -> Result<ClassifiedDeclaration, CraneliftBackendError> {
     let WalkedDeclaration {
-        uses, self_calls, self_call_arguments, mut capturing, mut callees, callee_levels,
+        uses,
+        groups,
+        self_calls,
+        self_call_arguments,
+        mut capturing,
+        mut callees,
+        callee_levels,
         given_closures: _,
     } = walked;
+    let called: BTreeSet<_> = uses
+        .iter()
+        .zip(&groups)
+        .filter_map(|(uses, &group)| uses.callee.then_some(group))
+        .collect();
     let mut forwarded = Vec::new();
     for (position, uses) in uses.iter().enumerate() {
         if statics.contains(&(declaration_origin, position)) {
             forwarded.extend(uses.forwards.iter().map(|forward| (forward.operand, position)));
         }
     }
-    let (parameters, flow_candidates) = classify_formals(symbol, uses, |position| {
-        statics.contains(&(declaration_origin, position))
-    })?;
+    let (parameters, flow_candidates) = classify_formals(
+        symbol,
+        uses,
+        |position| called.contains(&groups[position]),
+        |position| statics.contains(&(declaration_origin, position)),
+    )?;
     // A closure capturing only dynamic formals is an ordinary closure.
     let admitted = |formal: usize| parameters.iter().any(|&p| p as usize == formal);
     capturing.retain_mut(|closure| {
@@ -1011,6 +1050,7 @@ fn classify_declaration(
     Ok(ClassifiedDeclaration {
         parameters,
         flow_candidates,
+        groups,
         self_call_arguments,
         self_calls,
         capturing,
@@ -1039,15 +1079,34 @@ fn changed_self_argument_refusal(p: u32, symbol: &str) -> CraneliftBackendError 
     )
 }
 
+/// For each of `arity` formals, the first one of its group. A self-call that passes
+/// one formal at the position of another puts both in one group: what one holds, the
+/// other may hold a turn later.
+fn moved_groups(arity: usize, self_calls: &[Vec<SelfCallArgument>]) -> Vec<usize> {
+    let mut groups: Vec<_> = (0..arity).collect();
+    for (to, argument) in self_calls.iter().flat_map(|call| call.iter().enumerate()) {
+        if let SelfCallArgument::Moved(from) = argument {
+            let (one, other) = (groups[to], groups[*from]);
+            for group in &mut groups {
+                if *group == one.max(other) {
+                    *group = one.min(other);
+                }
+            }
+        }
+    }
+    groups
+}
+
 fn classify_formals(
     symbol: &str,
     uses: Vec<FormalUses>,
+    is_called: impl Fn(usize) -> bool,
     is_static: impl Fn(usize) -> bool,
 ) -> Result<(Vec<u32>, Vec<u32>), CraneliftBackendError> {
     let mut admitted = Vec::new();
     let mut flow_candidates = Vec::new();
     for (p, uses) in uses.into_iter().enumerate() {
-        if !uses.callee && !is_static(p) {
+        if !is_called(p) && !is_static(p) {
             continue;
         }
         // Passing a dynamic formal on needs its value.
@@ -1090,8 +1149,9 @@ fn classify_formals(
     Ok((admitted, flow_candidates))
 }
 
-/// Members of one flow formal: every closure passed at it by a changed
-/// self-call, and every argument arriving from a non-self call. A member is a
+/// Members that one formal adds to the flow of its group: every closure passed at it
+/// by a changed self-call, and every argument arriving from a non-self call. Another
+/// formal in its place adds none, because the flow has that one's members. A member is a
 /// `LexicalClosure` or a `DeclarationRef` written at the argument; anything
 /// else, including a closure bound by a `let`, a
 /// reference to the declaration outside callee position, or a missing
@@ -1122,6 +1182,8 @@ fn closure_argument_flow_members(
     for arguments in &classified.self_call_arguments {
         match arguments.get(position as usize) {
             Some(SelfCallArgument::Unchanged) => {}
+            // The word goes on as it is. Its members are those of the group.
+            Some(SelfCallArgument::Moved(_)) => {}
             Some(SelfCallArgument::Operand(operand)) => {
                 members.insert(member(*operand)?.ok_or_else(out_of_class)?);
             }
@@ -1149,18 +1211,6 @@ fn closure_argument_flow_members(
             .get(1 + position as usize)
             .ok_or_else(out_of_class)?;
         members.insert(member(operand)?.ok_or_else(out_of_class)?);
-    }
-    // Condition (d) is a class condition: an oversized flow is out of class
-    // and keeps the original refusal (Architect `evt_33f3z0fvm7xtb`).
-    if members.len() > MAX_CLOSURE_ARGUMENT_FLOW_MEMBERS {
-        return Err(out_of_class());
-    }
-    // A changed self argument contributes a member occurrence inside the
-    // declaration's body, and a planned (reachable) declaration has a
-    // callee-position call outside it whose operand is a distinct
-    // occurrence. Fewer than two members is a planner fault, not a class.
-    if members.len() < 2 {
-        return Err(planner_error("a closure-argument flow lacks two members"));
     }
     Ok(members.into_iter().collect())
 }
@@ -1244,12 +1294,20 @@ pub(super) fn plan_closure_arguments(
     if !flow_declarations.is_empty() {
         let parents = source_parents(plan)?;
         for (symbol, declaration_origin, classified) in &flow_declarations {
-            for &position in &classified.flow_candidates {
+            // Formals that change places hold one flow, under the first of them.
+            let mut flows: BTreeMap<u32, BTreeSet<StaticOriginId>> = BTreeMap::new();
+            for &formal in &classified.flow_candidates {
+                let position = classified.groups[formal as usize] as u32;
                 let mut direct = Vec::new();
                 let members = closure_argument_flow_members(
-                    plan, &parents, symbol, classified, position, &mut direct,
+                    plan,
+                    &parents,
+                    symbol,
+                    classified,
+                    formal,
+                    &mut direct,
                 )?;
-                result.flows.insert((*declaration_origin, position), members);
+                flows.entry(position).or_default().extend(members);
                 for operand in direct {
                     let key = (*declaration_origin, position);
                     if result.flow_operands.insert(operand, key).is_some_and(|old| old != key) {
@@ -1258,8 +1316,27 @@ pub(super) fn plan_closure_arguments(
                         ));
                     }
                 }
+            }
+            for (position, members) in flows {
+                // Condition (d) is a class condition: an oversized flow is out of class
+                // and keeps the original refusal (Architect `evt_33f3z0fvm7xtb`).
+                if members.len() > MAX_CLOSURE_ARGUMENT_FLOW_MEMBERS {
+                    return Err(changed_self_argument_refusal(position, symbol));
+                }
+                // A changed self argument contributes a member occurrence inside the
+                // declaration's body, or the place that it changes with contributes its
+                // own, and a planned (reachable) declaration has a callee-position call
+                // outside it whose operand is a distinct occurrence. Fewer than two
+                // members is a planner fault, not a class.
+                if members.len() < 2 {
+                    return Err(planner_error("a closure-argument flow lacks two members"));
+                }
+                result.flows.insert(
+                    (*declaration_origin, position),
+                    members.into_iter().collect(),
+                );
                 for &(origin, formal, depth) in &classified.flow_callees {
-                    if formal as u32 != position {
+                    if classified.groups[formal] as u32 != position {
                         continue;
                     }
                     let (callee, layers) = curried_application(plan, &parents, origin)?;

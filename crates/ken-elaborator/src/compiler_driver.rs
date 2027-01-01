@@ -3845,13 +3845,6 @@ fn normalize_native_closure(
         kept_functions,
         families,
     );
-    // Recursive barriers give this normalization its own immutable environment.
-    let mut normalized_omega_memo = crate::omega_erasure::ClassifyMemo::new();
-    // Every body is normalized before the first definition is made of one: the memo
-    // takes the environment to stay as it is.
-    let mut finished = Vec::new();
-    // The functions made of folds, which call each other.
-    let mut made_groups = Vec::new();
     let mut checked = std::borrow::Cow::Borrowed(&env.env);
     // Each definition by its symbol, with the one that it is a form of, its signature and
     // the body to normalize.
@@ -3909,101 +3902,130 @@ fn normalize_native_closure(
             taken_apart.insert(*id, second);
         }
     }
-    for (symbol, form_of, checked_as, body) in &forms {
-        work.enter_definition(*form_of);
-        let mut normalize = |work: &crate::omega_erasure::KeptWork| {
-            let mut normalize = |body: &Term| {
-                crate::omega_erasure::normalize_runtime_body(
-                    &normalization_env,
+    let mut passed_functions = crate::omega_erasure::PassedFunctions::of(root.id);
+    // The first round takes the functions that are passed for a parameter to wait for all of
+    // their arguments, and most programs need no other. Nothing in `work` lasts longer than
+    // one body. In `checked` stay the definitions of a round before, which nothing names.
+    let (finished, made_groups) = loop {
+        // Recursive barriers give this normalization its own immutable environment.
+        let mut normalized_omega_memo = crate::omega_erasure::ClassifyMemo::new();
+        // Every body is normalized before the first definition is made of one: the memo
+        // takes the environment to stay as it is.
+        let mut finished = Vec::new();
+        // The functions made of folds, which call each other.
+        let mut made_groups = Vec::new();
+        for (symbol, form_of, checked_as, body) in &forms {
+            work.enter_definition(*form_of);
+            let mut normalize = |work: &crate::omega_erasure::KeptWork| {
+                let mut normalize = |body: &Term| {
+                    crate::omega_erasure::normalize_runtime_body(
+                        &normalization_env,
+                        &env.env,
+                        &mut ken_kernel::Context::new(),
+                        body,
+                        &type_level,
+                        work,
+                        &mut normalized_omega_memo,
+                    )
+                };
+                let normalized_body = normalize(body);
+                // Only now are the helpers unfolded that may complete a call or split one.
+                let named = crate::omega_erasure::write_out_names(
                     &env.env,
-                    &mut ken_kernel::Context::new(),
-                    body,
-                    &type_level,
-                    work,
-                    &mut normalized_omega_memo,
-                )
+                    env.prelude_env.itree_id,
+                    &|id| libraries.parameters_of(id),
+                    &passed_functions,
+                    checked_as.0,
+                    &normalized_body,
+                );
+                let term = named.as_ref().unwrap_or(&normalized_body);
+                let Some(written_out) = libraries.write_out_calls(term).or(named) else {
+                    return Ok(normalized_body);
+                };
+                let normalized_body = normalize(&written_out);
+                if libraries.lacks_arguments(&normalized_body) {
+                    return Err(NativeProgramBuildError::Driver(
+                        CompilerDriverError::Elaboration(ElabError::Internal(format!(
+                            "{symbol} still calls a library function with too few arguments"
+                        ))),
+                    ));
+                }
+                Ok(normalized_body)
             };
-            let normalized_body = normalize(body);
-            // Only now are the helpers unfolded that may complete a call or split one.
-            let named = crate::omega_erasure::write_out_names(
-                &env.env,
-                env.prelude_env.itree_id,
-                &normalized_body,
-            );
-            let term = named.as_ref().unwrap_or(&normalized_body);
-            let Some(written_out) = libraries.write_out_calls(term).or(named) else {
-                return Ok(normalized_body);
+            // The ways to finish a body, best first: a fold that reads a child's result inside
+            // another match with results of its own as a function that calls itself, or that
+            // result bound in front of the match; and functions that are used more than once as
+            // definitions, or written at each use.
+            let mut has_folds = true;
+            let mut way = [(false, true), (true, true), (true, false)].into_iter();
+            let done = loop {
+                let (binds_in_front, defines) = way.next().expect("the last way makes nothing");
+                if binds_in_front && defines && !has_folds {
+                    continue;
+                }
+                work.set_binds_in_front(binds_in_front);
+                work.set_defines(defines);
+                let bound = normalize(&work)?;
+                if !defines {
+                    break crate::omega_erasure::Finished::as_it_is(bound);
+                }
+                let (done, found_folds) = crate::omega_erasure::with_definitions(
+                    &mut checked,
+                    (&normalization_env, &work),
+                    env.prelude_env.itree_id,
+                    bound,
+                    !binds_in_front,
+                );
+                has_folds = found_folds;
+                match done {
+                    Ok(done) => break done,
+                    Err(error) => debug_assert!(
+                        has_folds
+                            || !matches!(error, crate::omega_erasure::NoDefinitions::Refused(_)),
+                        "a function of {symbol} is no definition: {error:?}"
+                    ),
+                }
             };
-            let normalized_body = normalize(&written_out);
-            if libraries.lacks_arguments(&normalized_body) {
-                return Err(NativeProgramBuildError::Driver(
-                    CompilerDriverError::Elaboration(ElabError::Internal(format!(
-                        "{symbol} still calls a library function with too few arguments"
-                    ))),
-                ));
-            }
-            Ok(normalized_body)
-        };
-        // The ways to finish a body, best first: a fold that reads a child's result inside
-        // another match with results of its own as a function that calls itself, or that
-        // result bound in front of the match; and functions that are used more than once as
-        // definitions, or written at each use.
-        let mut has_folds = true;
-        let mut way = [(false, true), (true, true), (true, false)].into_iter();
-        let done = loop {
-            let (binds_in_front, defines) = way.next().expect("the last way makes nothing");
-            if binds_in_front && defines && !has_folds {
-                continue;
-            }
-            work.set_binds_in_front(binds_in_front);
-            work.set_defines(defines);
-            let bound = normalize(&work)?;
-            if !defines {
-                break crate::omega_erasure::Finished::as_it_is(bound);
-            }
-            let (done, found_folds) = crate::omega_erasure::with_definitions(
-                &mut checked,
-                (&normalization_env, &work),
-                env.prelude_env.itree_id,
-                bound,
-                !binds_in_front,
-            );
-            has_folds = found_folds;
-            match done {
-                Ok(done) => break done,
-                Err(error) => debug_assert!(
-                    has_folds || !matches!(error, crate::omega_erasure::NoDefinitions::Refused(_)),
-                    "a function of {symbol} is no definition: {error:?}"
-                ),
-            }
-        };
-        // No name in a source holds a space.
-        let made = |what: &str, at: usize| {
-            let mut components = symbol.components.clone();
-            components.push(format!("{what} {at}"));
-            StableSymbol::new(SymbolNamespace::Declaration, components)
-        };
-        finished.push((symbol.clone(), checked_as.clone(), done.body));
-        for (at, definition) in done.functions.into_iter().enumerate() {
-            let checked_as = (definition.id, Vec::new(), definition.ty);
-            finished.push((made("function", at), checked_as, definition.body));
-        }
-        let mut at = 0..;
-        for group in done.groups {
-            let members: Vec<_> = at.by_ref().take(group.len()).map(|at| made("fold", at)).collect();
-            for (symbol, definition) in members.iter().zip(group) {
+            // No name in a source holds a space.
+            let made = |what: &str, at: usize| {
+                let mut components = symbol.components.clone();
+                components.push(format!("{what} {at}"));
+                StableSymbol::new(SymbolNamespace::Declaration, components)
+            };
+            finished.push((symbol.clone(), checked_as.clone(), done.body));
+            for (at, definition) in done.functions.into_iter().enumerate() {
                 let checked_as = (definition.id, Vec::new(), definition.ty);
-                finished.push((symbol.clone(), checked_as, definition.body));
+                finished.push((made("function", at), checked_as, definition.body));
             }
-            made_groups.push(members);
+            let mut at = 0..;
+            for group in done.groups {
+                let members: Vec<_> = at
+                    .by_ref()
+                    .take(group.len())
+                    .map(|at| made("fold", at))
+                    .collect();
+                for (symbol, definition) in members.iter().zip(group) {
+                    let checked_as = (definition.id, Vec::new(), definition.ty);
+                    finished.push((symbol.clone(), checked_as, definition.body));
+                }
+                made_groups.push(members);
+            }
         }
-    }
-    // Every body is a normal form now, so an argument shows whether it is a pair.
-    if !taken_apart.is_empty() {
-        for (_, _, body) in &mut finished {
-            *body = crate::omega_erasure::pass_parts(body, &taken_apart);
+        // Every body is a normal form now, so an argument shows whether it is a pair.
+        if !taken_apart.is_empty() {
+            for (_, _, body) in &mut finished {
+                *body = crate::omega_erasure::pass_parts(body, &taken_apart);
+            }
         }
-    }
+        let bodies: Vec<_> = finished
+            .iter()
+            .map(|(_, (id, ..), body)| (*id, body))
+            .collect();
+        let tree = env.prelude_env.itree_id;
+        if !passed_functions.fall(&checked, tree, &|id| libraries.parameters_of(id), &bodies) {
+            break (finished, made_groups);
+        }
+    };
     let mut names = (symbols.clone(), symbol_table.clone());
     let made: Vec<_> = finished
         .iter()

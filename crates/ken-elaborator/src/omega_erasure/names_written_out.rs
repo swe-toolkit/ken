@@ -1,9 +1,10 @@
-//! Functions that a body hands on by their name. Native code takes a function only where a
-//! `λ` is written, so one is written around the name:
+//! Functions that a body hands on by their name, or with some of their arguments. Native
+//! code takes a function only where a `λ` is written, so one is written around the name:
 //!
 //! ```text
 //! get leq key t        becomes  get (λa b. leq a b) key t
 //! keep (leq (f n)) xs  becomes  keep ((λa b. leq a b) (f n)) xs
+//! keep (l (f n)) xs    becomes  keep ((λa b. l a b) (f n)) xs      for a parameter `l`
 //! keep (match c {..})  becomes  keep ((λg. λa. g a) (match c {..}))
 //! ```
 //!
@@ -21,9 +22,14 @@
 //! keep (match c { True ↦ λa. let d = div 60 a in λb. add d b; False ↦ λa b. add a b }) xs
 //! ```
 //!
+//! One argument is always safe: the choice is made before, and every function waits for its
+//! next argument.
+//!
 //! That a parameter has a type with two arrows says nothing of the function that is passed
-//! for it. One argument is always safe: the choice is made before, and every function waits
-//! for its next argument.
+//! for it. But every call of the program is at hand, so [`PassedFunctions`] holds what they
+//! pass. The step takes a parameter to wait for all the arguments of its type. Once every
+//! body is finished, their calls show whether that is so. If not, the bodies are made again
+//! with what was found.
 
 use super::defined_functions::called_inside;
 use super::taken_apart::with_running_parts;
@@ -36,8 +42,20 @@ enum Taken {
     /// A type or a proof, or a function that answers one. It does not run.
     Quiet,
     Function,
-    /// Data, or anything that ends in a host computation.
+    /// A function that answers a host computation.
+    Performer,
+    /// Data, or a host computation.
     Other,
+}
+
+impl Taken {
+    /// Whether it is a function that runs.
+    fn runs(self) -> bool {
+        match self {
+            Taken::Function | Taken::Performer => true,
+            Taken::Quiet | Taken::Other => false,
+        }
+    }
 }
 
 struct Signature {
@@ -49,27 +67,139 @@ struct Signature {
     parameters: Vec<Taken>,
 }
 
+/// A parameter of the definition whose body is walked.
+struct Parameter {
+    /// In the scope of the parameters before it.
+    ty: Term,
+    taken: Taken,
+    /// How many arguments its type takes, for a function that runs.
+    arrows: usize,
+}
+
+/// The parameter at a position of a definition.
+type Position = (GlobalId, usize);
+
+/// How many arguments a function takes before it computes anything, for each parameter: the
+/// least that a call of the program passes there.
+pub(crate) struct PassedFunctions {
+    /// Another object calls this definition too, with functions that nobody knows.
+    root: GlobalId,
+    /// Those that take fewer arguments than the type of the parameter.
+    fewer: BTreeMap<Position, usize>,
+    /// What [`write_out_names`] went by since the last look at the finished bodies.
+    used: std::cell::RefCell<BTreeMap<Position, usize>>,
+}
+
 struct Names<'a> {
     env: &'a GlobalEnv,
     host_tree: GlobalId,
-    /// For each variable in scope, how many arguments it takes before it runs. That is
-    /// known only of one that a `let` binds, and 0 stands for the others.
+    /// How many parameters the export of a library takes.
+    export: &'a dyn Fn(GlobalId) -> Option<usize>,
+    passed: &'a PassedFunctions,
+    /// The definition whose body is walked, and its parameters.
+    definition: GlobalId,
+    parameters: std::rc::Rc<Vec<Parameter>>,
+    /// For each variable in scope that is none of the parameters, how many arguments it
+    /// takes before it runs. That is known only of one that a `let` binds, and 0 stands for
+    /// the others and for the parameters.
     scope: Vec<usize>,
     signatures: BTreeMap<GlobalId, Option<std::rc::Rc<Signature>>>,
     written: bool,
 }
 
-/// `t`, a normal form, with a `λ` around each function that it hands on by its name, and
-/// around each choice between functions that a definition is called with. `None` if there
-/// is nothing to write. The result is to be normalized again.
-pub(crate) fn write_out_names(env: &GlobalEnv, host_tree: GlobalId, t: &Term) -> Option<Term> {
-    let mut names = Names {
-        env,
-        host_tree,
-        scope: Vec::new(),
-        signatures: BTreeMap::new(),
-        written: false,
-    };
+impl PassedFunctions {
+    pub(crate) fn of(root: GlobalId) -> Self {
+        PassedFunctions {
+            root,
+            fewer: BTreeMap::new(),
+            used: std::cell::RefCell::default(),
+        }
+    }
+
+    /// The count for the parameter at `position`, whose type takes `arrows` arguments.
+    fn count(&self, position: Position, arrows: usize) -> usize {
+        if position.0 == self.root {
+            return 0;
+        }
+        self.fewer
+            .get(&position)
+            .map_or(arrows, |fewer| arrows.min(*fewer))
+    }
+
+    /// Looks at the calls in the finished `bodies`, all that the program has. Whether one of
+    /// them passes a function that takes fewer arguments than [`write_out_names`] went by.
+    /// The bodies are then to be made again. A count only falls, so that ends.
+    pub(crate) fn fall(
+        &mut self,
+        env: &GlobalEnv,
+        host_tree: GlobalId,
+        export: &dyn Fn(GlobalId) -> Option<usize>,
+        bodies: &[(GlobalId, &Term)],
+    ) -> bool {
+        let used = self.used.take();
+        if used.is_empty() {
+            return false;
+        }
+        let mut signatures = BTreeMap::new();
+        let mut parameters = BTreeMap::new();
+        for (id, body) in bodies {
+            let mut names = Names::of(env, host_tree, export, self, *id);
+            names.enter(body);
+            parameters.insert(*id, names.parameters);
+        }
+        loop {
+            let mut calls = Calls {
+                parameters: &parameters,
+                least: BTreeMap::new(),
+            };
+            for (id, body) in bodies {
+                let mut names = Names::of(env, host_tree, export, self, *id);
+                names.signatures = signatures;
+                names.parameters = parameters[id].clone();
+                names.calls(body, &mut calls);
+                signatures = names.signatures;
+            }
+            let least = calls.least;
+            // What this look itself went by is no reason to go round again.
+            self.used.take();
+            let mut falls = false;
+            for (position, count) in least {
+                let arrows = parameters[&position.0][position.1].arrows;
+                if count < self.count(position, arrows) {
+                    self.fewer.insert(position, count);
+                    falls = true;
+                }
+            }
+            if !falls {
+                break;
+            }
+        }
+        used.iter()
+            .any(|(position, count)| self.count(*position, *count) < *count)
+    }
+}
+
+/// The calls of the definitions whose `parameters` are known.
+struct Calls<'a> {
+    parameters: &'a BTreeMap<GlobalId, std::rc::Rc<Vec<Parameter>>>,
+    /// The least that one of them passes at a position.
+    least: BTreeMap<Position, usize>,
+}
+
+/// `t`, the normal form of the body of `definition`, with a `λ` around each function that it
+/// hands on by its name, around each parameter that has some of its arguments, and around
+/// each choice between functions that a definition is called with. `None` if there is
+/// nothing to write. The result is to be normalized again.
+pub(crate) fn write_out_names(
+    env: &GlobalEnv,
+    host_tree: GlobalId,
+    export: &dyn Fn(GlobalId) -> Option<usize>,
+    passed: &PassedFunctions,
+    definition: GlobalId,
+    t: &Term,
+) -> Option<Term> {
+    let mut names = Names::of(env, host_tree, export, passed, definition);
+    names.enter(t);
     let t = names.walk(t);
     names.written.then_some(t)
 }
@@ -107,7 +237,45 @@ fn handed_on(env: &GlobalEnv, choice: Term, domain: Term) -> Term {
     Term::app(Term::Ascript(Box::new(function), Box::new(ty)), choice)
 }
 
-impl Names<'_> {
+impl<'a> Names<'a> {
+    fn of(
+        env: &'a GlobalEnv,
+        host_tree: GlobalId,
+        export: &'a dyn Fn(GlobalId) -> Option<usize>,
+        passed: &'a PassedFunctions,
+        definition: GlobalId,
+    ) -> Self {
+        Names {
+            env,
+            host_tree,
+            export,
+            passed,
+            definition,
+            parameters: std::rc::Rc::default(),
+            scope: Vec::new(),
+            signatures: BTreeMap::new(),
+            written: false,
+        }
+    }
+
+    /// Reads the parameters of the definition from its `body`.
+    fn enter(&mut self, body: &Term) {
+        let (mut ctx, mut body) = (Context::new(), body);
+        let mut parameters = Vec::new();
+        while let Term::Lam(ty, inner) = body {
+            // One whose type is not known is taken for data.
+            let taken = self.taken(&ctx, ty).unwrap_or(Taken::Other);
+            parameters.push(Parameter {
+                ty: (**ty).clone(),
+                taken,
+                arrows: if taken.runs() { self.arrows(ty) } else { 0 },
+            });
+            ctx.push((**ty).clone());
+            body = inner;
+        }
+        self.parameters = std::rc::Rc::new(parameters);
+    }
+
     /// What a parameter of type `ty` takes, or what the values of `ty` are.
     fn taken(&self, ctx: &Context, ty: &Term) -> KernelResult<Taken> {
         if is_omega_classified(self.env, ctx, ty)? {
@@ -122,7 +290,11 @@ impl Names<'_> {
         }
         Ok(match (&ty, application_head(&ty)) {
             (Term::Type(_) | Term::Omega(_), _) => Taken::Quiet,
-            (_, Term::IndFormer { id, .. }) if *id == self.host_tree => Taken::Other,
+            (_, Term::IndFormer { id, .. })
+                if *id == self.host_tree && taken == Taken::Function =>
+            {
+                Taken::Performer
+            }
             _ => taken,
         })
     }
@@ -145,13 +317,16 @@ impl Names<'_> {
                 // One whose body answers another function needs fewer than its type takes.
                 Some(Decl::Transparent { body, .. }) => Some(leading_lambdas(body)),
                 Some(Decl::Primitive { .. }) => Some(parameters.len()),
-                // Another object holds the body of a library function.
-                Some(Decl::Opaque { .. } | Decl::Inductive(_)) | None => None,
+                Some(Decl::Opaque { .. }) => (self.export)(*id),
+                Some(Decl::Inductive(_)) | None => None,
             },
             _ => Some(parameters.len()),
         };
         Ok(Signature {
-            is_written: is_function,
+            // A library function has its own step.
+            is_written: is_function
+                && !matches!(head, Term::Const { id, .. }
+                    if matches!(self.env.lookup(*id), Some(Decl::Opaque { .. }))),
             ty,
             takes,
             parameters,
@@ -180,6 +355,22 @@ impl Names<'_> {
         result
     }
 
+    /// The level of the variable `i`, and the parameter if it is one.
+    fn variable(&self, i: usize) -> Option<(usize, Option<&Parameter>)> {
+        let level = self.scope.len().checked_sub(i + 1)?;
+        Some((level, self.parameters.get(level)))
+    }
+
+    /// How many arguments the function takes that is passed for the parameter at `level`.
+    fn passed_at(&self, level: usize) -> usize {
+        let position = (self.definition, level);
+        let count = self.passed.count(position, self.parameters[level].arrows);
+        if count > 0 {
+            self.passed.used.borrow_mut().insert(position, count);
+        }
+        count
+    }
+
     /// How many more arguments the function `t` takes before it computes anything. What
     /// is outside its `λ`s has been computed by then.
     fn takes(&mut self, t: &Term) -> usize {
@@ -187,10 +378,11 @@ impl Names<'_> {
         let takes = match &head {
             Term::Ascript(x, _) => self.takes(x),
             Term::Lam(..) => leading_lambdas(&head),
-            Term::Var(i) => {
-                let level = self.scope.len().checked_sub(i + 1);
-                level.map_or(0, |level| self.scope[level])
-            }
+            Term::Var(i) => match self.variable(*i) {
+                Some((level, Some(_))) => self.passed_at(level),
+                Some((level, None)) => self.scope[level],
+                None => 0,
+            },
             Term::Let { val, body, .. } => {
                 let bound = self.takes(val);
                 self.under(bound, |names| names.takes(body))
@@ -231,6 +423,7 @@ impl Names<'_> {
                     let args: Vec<_> = args.iter().map(|a| self.walk(a)).collect();
                     let head = match head {
                         Term::Const { .. } | Term::Constructor { .. } => head,
+                        Term::Var(i) => self.applied(i, args.len()),
                         head => self.walk(&head),
                     };
                     args.into_iter().fold(head, Term::app)
@@ -261,7 +454,7 @@ impl Names<'_> {
                 continue;
             }
             let walked = self.walk(a);
-            let is_handed_on = definition && taken == Some(Taken::Function) && is_choice(a);
+            let is_handed_on = definition && taken.is_some_and(Taken::runs) && is_choice(a);
             let domain = is_handed_on
                 .then(|| self.parameter_type(&signature.ty, &args[..i]))
                 .flatten()
@@ -284,6 +477,75 @@ impl Names<'_> {
             _ => head,
         };
         given.into_iter().fold(head, Term::app)
+    }
+
+    /// The variable `i` as the head of a call with `given` arguments. A parameter with some
+    /// of the arguments of its type gets its `λ` if the function that is passed for it waits
+    /// for all of them.
+    fn applied(&mut self, i: usize, given: usize) -> Term {
+        let ty = match self.variable(i) {
+            Some((level, Some(parameter)))
+                if given < parameter.arrows && self.passed_at(level) == parameter.arrows =>
+            {
+                weaken(&parameter.ty, (i + 1) as i64)
+            }
+            _ => return Term::var(i),
+        };
+        self.written = true;
+        let called = called_inside(domains_of(self.env, &ty, usize::MAX), Term::var(i));
+        Term::Ascript(Box::new(called), Box::new(ty))
+    }
+
+    /// Notes for each call in `t` how many arguments the functions take that it passes.
+    fn calls(&mut self, t: &Term, calls: &mut Calls<'_>) {
+        let (head, args) = peel_app(t);
+        match &head {
+            Term::Const { id, .. } if calls.parameters.contains_key(id) => {
+                let parameters = calls.parameters[id].clone();
+                for (at, parameter) in parameters.iter().enumerate() {
+                    if parameter.taken.runs() {
+                        // Whoever gets the function with fewer arguments may pass anything.
+                        let count = args.get(at).map_or(0, |a| self.takes(a));
+                        let least = calls.least.entry((*id, at)).or_insert(count);
+                        *least = count.min(*least);
+                    }
+                }
+                for (at, a) in args.iter().enumerate() {
+                    if parameters.get(at).is_none_or(|p| p.taken != Taken::Quiet) {
+                        self.calls(a, calls);
+                    }
+                }
+            }
+            Term::Const { .. } | Term::Constructor { .. } => {
+                let signature = self.signature(&head);
+                for (at, a) in args.iter().enumerate() {
+                    let taken = signature.as_ref().and_then(|s| s.parameters.get(at));
+                    if taken != Some(&Taken::Quiet) {
+                        self.calls(a, calls);
+                    }
+                }
+            }
+            Term::Lam(_, body) if args.is_empty() => {
+                self.under(0, |names| names.calls(body, calls));
+            }
+            Term::Let { val, body, .. } if args.is_empty() => {
+                self.calls(val, calls);
+                let bound = self.takes(val);
+                self.under(bound, |names| names.calls(body, calls));
+            }
+            head if args.is_empty() => {
+                with_running_parts(head, &mut |part| {
+                    self.calls(part, calls);
+                    Term::var(0)
+                });
+            }
+            head => {
+                self.calls(head, calls);
+                for a in &args {
+                    self.calls(a, calls);
+                }
+            }
+        }
     }
 
     /// The type of the parameter behind the arguments `before` of a function of type `ty`.
@@ -322,7 +584,8 @@ fn kind (n : Nat) : Type = match n { Zero ↦ Nat; Suc m ↦ kind m }
 fn kinds (f : Nat → Type) (n : Nat) : Nat = match n { Zero ↦ n; Suc m ↦ kinds f m }
 fn three (c : Nat) (a : Nat) : Nat → Bool = pick (plus a c)
 fn four (c : Nat) (a : Nat) (b : Nat) : Bool = pick (plus a c) b
-fn elsewhere (a : Nat) (b : Nat) : Bool = leq a b
+fn one (a : Nat) (b : Nat) : Bool = leq a b
+fn two (a : Nat) (b : Nat) : Bool = leq a b
 theorem itself (n : Nat) : Equal Nat n n = Refl
 fn laws (f : (n : Nat) → Equal Nat n n) (n : Nat) : Nat = match n { Zero ↦ n; Suc m ↦ laws f m }
 ";
@@ -354,10 +617,20 @@ fn laws (f : (n : Nat) → Equal Nat n n) (n : Nat) : Nat = match n { Zero ↦ n
 
     /// The parameters of the function whose body is written.
     const PARAMETERS: &str = "(io : HostIO FullAccess Nat) (n : Nat) (l : Nat → Nat → Bool) \
-         (some : Option (Nat → Nat → Bool))";
+         (p : Nat → Nat → HostIO FullAccess Nat) (some : Option (Nat → Nat → Bool))";
 
-    /// The written form of the body `text` of a function of [`PARAMETERS`].
+    /// The written form of the body `text` of a function of [`PARAMETERS`], to which every
+    /// call passes functions that wait for all of their arguments.
     fn written(ty: &str, text: &str) -> Option<Term> {
+        written_of(|env| env.globals["leq"], ty, text)
+    }
+
+    /// The same for one that another object calls with functions that nobody knows.
+    fn written_of_root(ty: &str, text: &str) -> Option<Term> {
+        written_of(|env| env.globals["it"], ty, text)
+    }
+
+    fn written_of(root: fn(&ElabEnv) -> GlobalId, ty: &str, text: &str) -> Option<Term> {
         let mut env = ElabEnv::new().expect("checked prelude");
         let source = format!("{SHARED}fn it {PARAMETERS} : {ty} = {text}\n");
         env.elaborate_file(&source)
@@ -365,10 +638,17 @@ fn laws (f : (n : Nat) → Equal Nat n n) (n : Nat) : Nat = match n { Zero ↦ n
         let Some(Decl::Transparent { ty, body, .. }) = env.env.lookup(env.globals["it"]) else {
             panic!("it has no body");
         };
-        // A function whose body another object holds.
-        let exports = [env.globals["elsewhere"]];
+        // Two functions whose bodies another object holds.
+        let exports = ["one", "two"].map(|name| env.globals[name]);
         let view = env.env.with_recursion_barriers(&exports).expect("a view");
-        let written = write_out_names(&view, env.prelude_env.itree_id, body);
+        let takes = |id| {
+            exports
+                .iter()
+                .position(|export| *export == id)
+                .map(|at| at + 1)
+        };
+        let (tree, passed) = (env.prelude_env.itree_id, PassedFunctions::of(root(&env)));
+        let written = write_out_names(&view, tree, &takes, &passed, env.globals["it"], body);
         if let Some(written) = &written {
             check(&env.env, &Context::new(), written, ty)
                 .unwrap_or_else(|error| panic!("{text}: {error:?}: {written:?}"));
@@ -390,6 +670,14 @@ fn laws (f : (n : Nat) → Equal Nat n n) (n : Nat) : Nat = match n { Zero ↦ n
             ("Bool", "keep (leq n) n"),
             ("Bool", "keep (leq (plus n n)) n"),
             ("Bool", "order pick n"),
+            // A parameter with some of its arguments, and what is made of it.
+            ("Bool", "keep (l n) n"),
+            ("Bool", "keep (l (plus n n)) n"),
+            ("HostIO FullAccess Nat", "run (p n) n"),
+            (
+                "HostIO FullAccess Nat",
+                "run (match n { Zero ↦ p n; Suc m ↦ p m }) n",
+            ),
             ("Nat", "next Suc n"),
             ("Option (Nat → Bool)", "Some (Nat → Bool) (leq n)"),
             (
@@ -436,11 +724,24 @@ fn laws (f : (n : Nat) → Equal Nat n n) (n : Nat) : Nat = match n { Zero ↦ n
             ("HostIO FullAccess Nat", "run (act io) n"),
             ("Nat", "kinds kind n"),
             ("Nat", "laws itself n"),
-            // Of a parameter only the type is known.
+            // A parameter by itself, one with all its arguments, and other variables.
             ("Bool", "order l n"),
-            ("Bool", "keep (l n) n"),
+            ("Bool", "l n n"),
+            ("Bool", "match some { None ↦ True; Some f ↦ keep (f n) n }"),
+            (
+                "(Nat → Nat → Bool) → Bool",
+                "match n { Zero ↦ λf. True; Suc _ ↦ λf. keep (f n) n }",
+            ),
         ] {
             let written = written(ty, text);
+            assert!(written.is_none(), "{text}: {written:?}");
+        }
+        // Nobody knows what is passed for the parameter of a root.
+        for (ty, text) in [
+            ("Bool", "keep (l n) n"),
+            ("HostIO FullAccess Nat", "run (p n) n"),
+        ] {
+            let written = written_of_root(ty, text);
             assert!(written.is_none(), "{text}: {written:?}");
         }
     }
@@ -453,7 +754,8 @@ fn laws (f : (n : Nat) → Equal Nat n n) (n : Nat) : Nat = match n { Zero ↦ n
     #[test]
     fn a_choice_is_handed_on_if_each_end_takes_all_arguments() {
         // Whether the first argument of `order` is `(λg. ..) choice`.
-        let is_handed_on = |end: &str| {
+        type Written = fn(&str, &str) -> Option<Term>;
+        let is_handed_on = |written: Written, end: &str| {
             let choice = format!("match n {{ Zero ↦ λa b. leq b a; Suc _ ↦ {end} }}");
             let Some(mut body) = written("Bool", &format!("order ({choice}) n")) else {
                 return false;
@@ -468,16 +770,16 @@ fn laws (f : (n : Nat) → Equal Nat n n) (n : Nat) : Nat = match n { Zero ↦ n
         for (one, two) in [
             // `λ`s, counted in a row.
             ("λa. pick a", "λa b. pick a b"),
-            // A definition, with and without an argument.
+            // A definition, with and without an argument, and an export.
             ("pick", "leq"),
             ("three n", "four n"),
-            // What a parameter or a library function does is not known.
-            ("l", "λa b. l a b"),
-            ("elsewhere", "λa b. elsewhere a b"),
+            ("one", "two"),
+            // A parameter, by what is passed for it.
+            ("pick", "l"),
             // A match, and a `let` in front.
             (
                 "match n { Zero ↦ leq; Suc _ ↦ pick }",
-                "match n { Zero ↦ leq; Suc _ ↦ λa b. leq b a }",
+                "match n { Zero ↦ leq; Suc _ ↦ l }",
             ),
             (
                 "let k : Nat = plus n n in λa. pick a",
@@ -494,11 +796,89 @@ fn laws (f : (n : Nat) → Equal Nat n n) (n : Nat) : Nat = match n { Zero ↦ n
                 "match some { None ↦ leq; Some _ ↦ leq }",
             ),
         ] {
-            assert!(!is_handed_on(one), "{one}");
-            assert!(is_handed_on(two), "{two}");
+            assert!(!is_handed_on(written, one), "{one}");
+            assert!(is_handed_on(written, two), "{two}");
         }
+        assert!(!is_handed_on(written_of_root, "l"));
+        assert!(is_handed_on(written_of_root, "λa b. l a b"));
         // One argument is all that the type of `keep`'s function takes.
         let one = "keep (match n { Zero ↦ l n; Suc m ↦ pick m }) n";
         assert!(written("Bool", one).is_some(), "{one}");
+    }
+
+    /// Promise class: durable invariant (`42 §2`). MEASURED: for a function that goes by
+    /// its parameter `l : Nat → Nat → Bool`, whether a program around it lets the finished
+    /// bodies stand, and whether the second round still writes a `λ`. CLAIMED: the `λ`
+    /// stands only if every function that can arrive waits for both arguments. GAP: the
+    /// listed ways to arrive; that the driver goes round again is for the rows of
+    /// `rt_native_function_parameter_moved_or_partly_applied`.
+    #[test]
+    fn a_parameter_takes_what_every_call_passes() {
+        for (stands, program) in [
+            // One call, and another one that passes less.
+            (true, "fn main (n : Nat) : Bool = it leq n"),
+            (false, "fn main (n : Nat) : Bool = it pick n"),
+            (
+                false,
+                "fn main (n : Nat) : Bool = match it leq n { True ↦ it pick n; False ↦ False }",
+            ),
+            // With an argument: `four n` takes two more, `three n` one.
+            (true, "fn main (n : Nat) : Bool = it (four n) n"),
+            (false, "fn main (n : Nat) : Bool = it (three n) n"),
+            // Handed through the parameter of another function.
+            (
+                true,
+                "fn via (n : Nat) (g : Nat → Nat → Bool) : Bool =\n  \
+                 match n { Zero ↦ it g n; Suc m ↦ via m g }\n\
+                 fn main (n : Nat) : Bool = via n leq",
+            ),
+            (
+                false,
+                "fn via (n : Nat) (g : Nat → Nat → Bool) : Bool =\n  \
+                 match n { Zero ↦ it g n; Suc m ↦ via m g }\n\
+                 fn main (n : Nat) : Bool = via n pick",
+            ),
+            // A function that data holds is not known.
+            (
+                false,
+                "fn main (o : Option (Nat → Nat → Bool)) : Bool =\n  \
+                 match o { None ↦ True; Some g ↦ it g Zero }",
+            ),
+            // `it` stands without its arguments, so whoever gets it may pass anything.
+            (
+                false,
+                "fn give (h : (Nat → Nat → Bool) → Nat → Bool) (n : Nat) : Bool = h pick n\n\
+                 fn main (n : Nat) : Bool = give it n",
+            ),
+        ] {
+            let mut env = ElabEnv::new().expect("checked prelude");
+            let it = "fn it (l : Nat → Nat → Bool) (n : Nat) : Bool = keep (l n) n";
+            env.elaborate_file(&format!("{SHARED}{it}\n{program}\n"))
+                .unwrap_or_else(|error| panic!("{error:?}: {program}"));
+            let bodies: Vec<_> = ["it", "via", "give", "main"]
+                .iter()
+                .filter_map(|name| {
+                    let id = *env.globals.get(*name)?;
+                    match env.env.lookup(id) {
+                        Some(Decl::Transparent { body, .. }) => Some((id, body)),
+                        _ => None,
+                    }
+                })
+                .collect();
+            let (tree, it) = (env.prelude_env.itree_id, env.globals["it"]);
+            let mut passed = PassedFunctions::of(env.globals["main"]);
+            let body = bodies[0].1;
+            let write = |passed: &PassedFunctions| {
+                write_out_names(&env.env, tree, &|_| None, passed, it, body).is_some()
+            };
+            assert!(write(&passed), "{program}");
+            let falls = passed.fall(&env.env, tree, &|_| None, &bodies);
+            assert_eq!(falls, !stands, "{program}");
+            assert_eq!(write(&passed), stands, "{program}");
+            assert!(
+                !passed.fall(&env.env, tree, &|_| None, &bodies),
+                "{program}"
+            );
+        }
     }
 }

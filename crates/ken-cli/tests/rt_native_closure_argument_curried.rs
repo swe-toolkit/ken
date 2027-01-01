@@ -406,30 +406,36 @@ proc body (first : Int) (_second : Int) (buffer : BufferHandle)
     );
 }
 
-/// Promise class: durable refusal for a closure that computes before its second
-/// argument arrives: applying it in one step would move that work after the
-/// second argument. A parameter given fewer arguments than it takes is a
-/// transition sentinel, which retires when a closure can be a value. MEASURED:
-/// `ken run` runs each program and the native build refuses it by the
-/// parameter's name. CLAIMED: neither is lowered as if it took every argument at
-/// once. THE GAP: two shapes.
+/// Promise class: durable refusal. A closure that computes before its second
+/// argument arrives is not applied in one step: that would move this work after
+/// the second argument. MEASURED: `ken run` runs the program and the native build
+/// refuses it by the parameter's name. CLAIMED: it is not lowered as if it took
+/// every argument at once. THE GAP: one shape.
 #[test]
 fn a_closure_that_does_not_take_every_argument_directly_is_refused() {
-    for (name, status, refusal, declarations) in [
-        (
-            "computes between two arguments",
-            12,
-            "parameter 2 of decl:native-program::go is applied to 2 arguments, \
-             but a closure passed for it does not take them all directly",
+    assert_refused(
+        "computes between two arguments",
+        &pure_program(
             "fn go (fuel : Nat) (n : Int) (k : Int → Int → Int) : Int =
   match fuel { Zero ↦ k n (2 : Int);
     Suc s ↦ go s n (λa. match eq_int a (0 : Int) { True ↦ (λb. b); False ↦ (λb. k a b) }) }
 fn answer (n : Int) : Int = go (Suc Zero) n (λa. λb. add_int (mul_int a (10 : Int)) b)",
         ),
-        (
-            "given one of its two arguments",
-            8,
-            "the argument at parameter 1 of decl:native-program::rep is not a static lexical closure",
+        12,
+        "parameter 2 of decl:native-program::go is applied to 2 arguments, \
+         but a closure passed for it does not take them all directly",
+    );
+}
+
+/// Promise class: durable parity. MEASURED: output and exit status against `ken
+/// run` for three values. CLAIMED: a parameter that changes at each call may be
+/// handed on with one of its two arguments. THE GAP: one shape; more are in
+/// `rt_native_function_parameter_moved_or_partly_applied`.
+#[test]
+fn a_changing_parameter_given_one_of_its_two_arguments_agrees() {
+    assert_agrees(
+        "given one of its two arguments",
+        &pure_program(
             "fn rep (left : Nat) (g : Int → Int) (x : Int) : Int =
   match left { Zero ↦ x; Suc m ↦ rep m g (g x) }
 fn go (fuel : Nat) (n : Int) (k : Int → Int → Int) : Int =
@@ -437,7 +443,10 @@ fn go (fuel : Nat) (n : Int) (k : Int → Int → Int) : Int =
     Suc s ↦ go s n (λa. λb. k (add_int a (1 : Int)) b) }
 fn answer (n : Int) : Int = go (Suc (Suc Zero)) n (λa. λb. add_int a b)",
         ),
-    ] {
-        assert_refused(name, &pure_program(declarations), status, refusal);
-    }
+        &[
+            ("", "", End::Exit(6)),
+            ("x", "", End::Exit(8)),
+            ("xxx", "", End::Exit(12)),
+        ],
+    );
 }
