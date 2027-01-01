@@ -128,12 +128,10 @@ fn p4_type_sorted_dependency_refuses_native_build() {
         "{stderr}"
     );
     assert!(output.stdout.is_empty());
-    assert!(
-        fs::read_dir(scratch.path().join("native"))
-            .unwrap()
-            .next()
-            .is_none()
-    );
+    assert!(fs::read_dir(scratch.path().join("native"))
+        .unwrap()
+        .next()
+        .is_none());
 }
 
 /// The head of each program below. Its exit status is 10 and what `main` computes; `n` is
@@ -607,4 +605,243 @@ fn an_answer_whose_type_differs_at_run_time_is_refused() {
     ] {
         assert_unsupported(name, &ending_with(&declarations, value), with_one);
     }
+}
+
+/// A bracket around a body that answers `value`, and prints `text` first if there is one.
+fn bracket(text: &str, value: &str) -> String {
+    let answer = format!("host_pure ReadOnly Bd (ResourceBodyOk Int Int ({value}))");
+    let body = match text {
+        "" => answer,
+        text => format!("host_bind ReadOnly Unit Bd (say \"{text}\") (λ_. {answer})"),
+    };
+    format!(
+        "host_bind ReadOnly Closed Int (withBuffer ReadOnly Int Int 8 (λ_. {body})) \
+         (λr. host_pure ReadOnly Int (got r))"
+    )
+}
+
+/// A program that performs `h n n` with the arguments `given`, after `n` calls of `h` by
+/// itself, and ends with 10 and its answer. `h` takes the `parameters`, pairs of a name and a
+/// type, and then does `call`, which is a call of `f`. `f` takes `n` and is of type `ty`.
+fn through_a_loop(
+    (ty, f): (&str, &str),
+    parameters: &[(&str, &str)],
+    call: &str,
+    given: &str,
+) -> String {
+    const ACT: &str = "HostIO ReadOnly Int visits [FS, Console]";
+    let taken: String = parameters
+        .iter()
+        .map(|(name, ty)| format!(" ({name} : {ty})"))
+        .collect();
+    let names: String = parameters
+        .iter()
+        .map(|(name, _)| format!(" {name}"))
+        .collect();
+    let declarations = format!(
+        "const Bd : Type = ResourceBodyResult Int Int\n\
+         const Closed : Type = Result ResourceError (ResourceBracketResult Int Int)\n\
+         fn got (r : Closed) : Int = match r {{ Err _ ↦ 50; Ok b ↦ match b {{ \
+           ResourceBracketOk x ↦ x; ResourceBracketBodyError x ↦ add_int 20 x; \
+           ResourceBracketReleaseError _ ↦ 51; \
+           ResourceBracketBodyAndReleaseError _ _ ↦ 52 }} }}\n\
+         data Vec : Nat → Type where {{ VNil : Vec Zero; \
+           VCons : (n : Nat) → Int → Vec n → Vec (Suc n) }}\n\
+         fn sum (n : Nat) (v : Vec n) : Int = match v {{ VNil ↦ 0; \
+           VCons m a xs ↦ add_int a (sum m xs) }}\n\
+         fn rep (n : Nat) (x : Int) : Vec n = match n {{ Zero ↦ VNil; \
+           Suc m ↦ VCons m x (rep m (add_int x 1)) }}\n\
+         proc f (n : Nat) {ty}{ACT} = {f}\n\
+         proc h (k : Nat) (n : Nat){taken} : {ACT} = match k {{ Zero ↦ {call}; \
+           Suc j ↦ h j n{names} }}"
+    );
+    let source = performing(
+        &declarations,
+        "Int",
+        &format!("h (count a) (count a) {given}"),
+        "x",
+    );
+    source
+        .replace(
+            "visits [Console] =\n  match input",
+            "visits [FS, Console] =\n  match input",
+        )
+        .replace(
+            "import Capability.Process.Exit",
+            "import Capability.System.Resource (ResourceBodyOk, ResourceBodyErr, \
+             ResourceBodyResult, ResourceBracketOk, ResourceBracketBodyError, \
+             ResourceBracketReleaseError, ResourceBracketBodyAndReleaseError, \
+             ResourceBracketResult, withBuffer)\nimport Capability.Process.Exit",
+        )
+}
+
+/// What each of the programs below prints.
+const A_OR_B: [&str; 4] = ["a\n", "b\n", "b\n", "b\n"];
+const PREMISES: &str = ": Equal Nat n n → Holds (small n) → ";
+
+/// SOURCE: `spec/40-runtime/42-evaluation.md` §2; evt_2ay0cnrkmpkv1. Promise class: durable
+/// invariant. MEASURED: an action that takes a number or two vectors behind its match is
+/// called with a variable, and its arms open a bracket whose body prints; beside each, the
+/// same with a literal, without the print, with the parameters in front of the match, and
+/// with one vector only. CLAIMED: the arm reads the variable itself, so the code after a step
+/// does not keep one value twice. THE GAP: seven programs, one kind of bracket.
+#[test]
+fn an_arm_that_opens_a_bracket_takes_a_variable() {
+    let arms = |a: &str, b: &str| {
+        let (a, b) = (bracket(a, "1"), bracket(b, "2"));
+        format!("match n {{ Zero ↦ λp q d. {a}; Suc m ↦ λp q d. {b} }}")
+    };
+    let ty = format!("{PREMISES}Int → ");
+    let in_front = "(p : Equal Nat n n) (q : Holds (small n)) (d : Int) : ";
+    let call = |argument: &str| format!("f n (rfl n) (all n) {argument}");
+    let number = [("e", "Int")];
+    let loud = arms("a", "b");
+    for (name, f, call, output) in [
+        ("variable", (&*ty, loud.clone()), call("e"), A_OR_B),
+        ("literal", (&*ty, loud.clone()), call("4"), A_OR_B),
+        ("quiet", (&*ty, arms("", "")), call("e"), [""; 4]),
+        (
+            "parameter",
+            (in_front, loud.replace("λp q d. ", "")),
+            call("e"),
+            A_OR_B,
+        ),
+    ] {
+        let source = through_a_loop((f.0, &f.1), &number, &call, "5");
+        let mut ends = [11, 12, 12, 12].into_iter();
+        assert_ends(name, &source, output.map(|text| (text, ends.next())));
+    }
+
+    let arms = |a: &str, b: &str, read: &str| {
+        let (a, b) = (bracket(a, "0"), bracket(b, &format!("add_int x {read}")));
+        format!("match v {{ VNil ↦ {a}; VCons m x xs ↦ {b} }}")
+    };
+    let vectors = [("v", "Vec n"), ("w", "Vec n"), ("u", "Vec n")];
+    let numbers = [("v", "Vec n"), ("w", "Int"), ("u", "Int")];
+    let three = "(v : Vec n) (w : Vec n) (u : Vec n) : ";
+    let one = "(v : Vec n) (w : Int) (u : Int) : ";
+    let given = [
+        "(rep (count a) 1) (rep (count a) 2) (rep (count a) 3)",
+        "(rep (count a) 1) 2 3",
+    ];
+    let sum = "(sum (Suc m) u)";
+    for (name, f, parameters, given, output, ends) in [
+        (
+            "three vectors",
+            (three, arms("a", "b", sum)),
+            vectors,
+            given[0],
+            A_OR_B,
+            [10, 14, 18, 23],
+        ),
+        (
+            "quiet vectors",
+            (three, arms("", "", sum)),
+            vectors,
+            given[0],
+            [""; 4],
+            [10, 14, 18, 23],
+        ),
+        (
+            "one vector",
+            (one, arms("a", "b", "u")),
+            numbers,
+            given[1],
+            A_OR_B,
+            [10, 14, 14, 14],
+        ),
+    ] {
+        let source = through_a_loop((f.0, &f.1), &parameters, "f n v w u", given);
+        let mut ends = ends.into_iter();
+        assert_ends(name, &source, output.map(|text| (text, ends.next())));
+    }
+}
+
+/// SOURCE: as above. Promise class: durable invariant. MEASURED: one value gets a second name
+/// in front of such a bracket: by a `let` of the source, in an arm that takes the variable or
+/// in one that reads a parameter, and by two parameters that are given the same variable.
+/// CLAIMED: however many names a value has, native code keeps it once. THE GAP: three
+/// programs, two names each.
+#[test]
+fn a_value_with_two_names_in_front_of_a_bracket_is_kept_once() {
+    let arms = |taken: &str, named: &str| {
+        let (a, b) = ("add_int (add_int c d) 1", "add_int (add_int c d) 2");
+        let (a, b) = (bracket("a", a), bracket("b", b));
+        format!("match n {{ Zero ↦ {taken}{named}{a}; Suc m ↦ {taken}{named}{b} }}")
+    };
+    let named = "let c : Int = d in ";
+    let in_front = "(p : Equal Nat n n) (q : Holds (small n)) (d : Int) : ";
+    let (one, two) = (
+        format!("{PREMISES}Int → "),
+        format!("{PREMISES}Int → Int → "),
+    );
+    for (name, ty, f, call) in [
+        (
+            "arm",
+            &*one,
+            arms("λp q d. ", named),
+            "f n (rfl n) (all n) e",
+        ),
+        (
+            "parameter",
+            in_front,
+            arms("", named),
+            "f n (rfl n) (all n) e",
+        ),
+        (
+            "twice",
+            &*two,
+            arms("λp q d c. ", ""),
+            "f n (rfl n) (all n) e e",
+        ),
+    ] {
+        let source = through_a_loop((ty, &f), &[("e", "Int")], call, "5");
+        let mut ends = [21, 22, 22, 22].into_iter();
+        assert_ends(name, &source, A_OR_B.map(|text| (text, ends.next())));
+    }
+}
+
+/// SOURCE: `spec/40-runtime/42-evaluation.md` §2 and §3.3; evt_5yeqadz161gqj. Promise class:
+/// durable invariant. MEASURED: an argument that divides is computed in front of the call, and
+/// the run that divides by zero prints nothing; and two functions of 40 levels, where each
+/// level reads what the one below answers under a name of its own, as such an argument or as
+/// the result of a fold. CLAIMED: only a plain variable loses its second name: what computes
+/// does so once, where it stands. THE GAP: three programs; that the deep ones end in time is
+/// what shows that no level computes twice.
+#[test]
+fn an_argument_that_computes_is_computed_once_and_in_its_place() {
+    let (a, b) = ("add_int (add_int d d) 1", "add_int (add_int d d) 2");
+    let (a, b) = (bracket("a", a), bracket("b", b));
+    let f = format!("match n {{ Zero ↦ λp q d. {a}; Suc m ↦ λp q d. {b} }}");
+    let call = "let x : Int = div_int 12 (sub_int e (num n)) in f n (rfl n) (all n) x";
+    let ty = format!("{PREMISES}Int → ");
+    let source = through_a_loop((&ty, &f), &[("e", "Int")], call, "3");
+    let ends = [
+        ("a\n", Some(19)),
+        ("b\n", Some(24)),
+        ("b\n", Some(36)),
+        ("", None),
+    ];
+    assert_ends("in its place", &source, ends);
+
+    let many = "fn four (n : Nat) : Nat = Suc (Suc (Suc (Suc n)))\n\
+                fn many (n : Nat) : Nat = four (four (four (four (four (four (four (four (four (four n)))))))))\n";
+    let argument = "fn f (n : Nat) : Equal Nat n n → Holds (small n) → Int → Int = match n { \
+          Zero ↦ λp q d. add_int d (match leq_int d 2 { True ↦ 1; False ↦ 0 }); \
+          Suc m ↦ λp q d. match leq_int d 9 { True ↦ add_int d 1; False ↦ 3 } }\n\
+        fn w (k : Nat) (n : Nat) : Int = match k { Zero ↦ 1; \
+          Suc j ↦ let x : Int = div_int 60 (sub_int 65 (w j n)) in f n (rfl n) (all n) x }";
+    let source = ending_with(&format!("{many}{argument}"), "w (many n) n");
+    assert_ends("an argument", &source, silent([11, 11, 11, 11]));
+
+    let result = "data R = RL Int | RN (List R)\n\
+        fn chain (n : Nat) (k : Int) : R = match n { Zero ↦ RL k; \
+          Suc m ↦ RN (Cons R (chain m k) (Nil R)) }\n\
+        fn deep (t : R) : Int = match t { RL k ↦ div_int 60 k; RN c ↦ match c { Nil ↦ 1; \
+          Cons p _ ↦ let x : Int = (recursive result for p) in match leq_int x 90 { \
+            True ↦ add_int 1 (sub_int (add_int x x) x); False ↦ x } } }";
+    let value = "deep (chain (many n) (sub_int 3 (num n)))";
+    let source = ending_with(&format!("{many}{result}"), value);
+    let ends = [("", Some(70)), ("", Some(81)), ("", Some(101)), ("", None)];
+    assert_ends("a result", &source, ends);
 }

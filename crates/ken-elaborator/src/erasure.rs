@@ -6813,10 +6813,10 @@ fn lower_body_term_with_plans(
             value_path.push(17);
             let mut body_path = path.to_vec();
             body_path.push(18);
-            let inner_remap = branch_remap
-                .cloned()
-                .unwrap_or_default()
-                .enter_binding(*erased_value);
+            let remap = branch_remap.cloned().unwrap_or_default();
+            let of_name = remap.enter_name(value);
+            let is_name = of_name.is_some();
+            let inner_remap = of_name.unwrap_or_else(|| remap.enter_binding(*erased_value));
             native_plans.ends_host_continuation = ends_continuation;
             native_plans.performed_here = performed_here;
             let lowered_body = lower_body_term_with_plans(
@@ -6839,6 +6839,8 @@ fn lower_body_term_with_plans(
                         "Ω let binder has an executable value",
                     ));
                 }
+                Ok(lowered_body)
+            } else if is_name {
                 Ok(lowered_body)
             } else {
                 Ok(RuntimeExpr::Let {
@@ -7449,23 +7451,25 @@ fn lower_checked_host_computation(
         value_path.push(17);
         let mut body_path = path.to_vec();
         body_path.push(18);
-        let inner = branch_remap
-            .cloned()
-            .unwrap_or_default()
-            .enter_binding(false);
-        let value = lower_checked_host_value(
-            value,
-            declarations,
-            semantic,
-            stack,
-            root,
-            context_depth,
-            spine,
-            branch_remap,
-            &value_path,
-            native_plans.as_deref_mut(),
-            parent_oriented_frame,
-        )?;
+        let remap = branch_remap.cloned().unwrap_or_default();
+        let of_name = remap.enter_name(value);
+        let value = match of_name {
+            Some(_) => None,
+            None => Some(Box::new(lower_checked_host_value(
+                value,
+                declarations,
+                semantic,
+                stack,
+                root,
+                context_depth,
+                spine,
+                branch_remap,
+                &value_path,
+                native_plans.as_deref_mut(),
+                parent_oriented_frame,
+            )?)),
+        };
+        let inner = of_name.unwrap_or_else(|| remap.enter_binding(false));
         let body = lower_checked_host_computation(
             body,
             declarations,
@@ -7479,9 +7483,12 @@ fn lower_checked_host_computation(
             native_plans,
             parent_oriented_frame,
         )?;
-        return Ok(RuntimeExpr::Let {
-            value: Box::new(value),
-            body: Box::new(body),
+        return Ok(match value {
+            Some(value) => RuntimeExpr::Let {
+                value,
+                body: Box::new(body),
+            },
+            None => body,
         });
     }
     // R2 force site: a bare thunk formal of the owner in host-computation
@@ -9920,6 +9927,22 @@ impl BranchBinderRemap {
         Some(de_bruijn_index + runtime_below - source_below - aliased_below - erased_proofs)
     }
 
+    /// The remap for the body of a `let` of `value`, if that is only a variable. The body
+    /// then reads the variable itself: with a second name for one value, the code after a
+    /// step would keep that value twice. A recursive result is no such variable, as each
+    /// read of it is a call.
+    fn enter_name(&self, value: &CheckedCoreBodyTerm) -> Option<Self> {
+        let CheckedCoreBodyTerm::Variable { de_bruijn_index, .. } = value else {
+            return None;
+        };
+        let is_result = self.groups.iter().any(|group| {
+            (group.source_start..group.source_start + group.recursive_count)
+                .contains(de_bruijn_index)
+        });
+        let slot = self.runtime_index(*de_bruijn_index).filter(|_| !is_result)?;
+        Some(self.enter_alias(vec![Some(slot)]))
+    }
+
     fn computational_ih_slot(&self, de_bruijn_index: usize, child: usize) -> Option<u64> {
         for group in &self.groups {
             let recursive_end = group.source_start + group.recursive_count;
@@ -10311,10 +10334,10 @@ fn lower_body_term_inner(
             erased_value,
             ..
         } => {
-            let inner_remap = branch_remap
-                .cloned()
-                .unwrap_or_default()
-                .enter_binding(*erased_value);
+            let remap = branch_remap.cloned().unwrap_or_default();
+            let of_name = remap.enter_name(value);
+            let is_name = of_name.is_some();
+            let inner_remap = of_name.unwrap_or_else(|| remap.enter_binding(*erased_value));
             let lowered_body = lower_body_term_inner(
                 body,
                 declarations,
@@ -10332,6 +10355,8 @@ fn lower_body_term_inner(
                         "Ω let binder has an executable value",
                     ));
                 }
+                Ok(lowered_body)
+            } else if is_name {
                 Ok(lowered_body)
             } else {
                 Ok(RuntimeExpr::Let {
