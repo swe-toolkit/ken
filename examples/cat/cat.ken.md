@@ -37,42 +37,60 @@ unfinished last line carry over from each operand to the next.
 9. [Divergences from GNU cat](#divergences-from-gnu-cat)
 10. [Time](#time)
 11. [The theorems](#the-theorems)
-12. [The proofs](#the-proofs)
-13. [Authoring findings](#authoring-findings)
+12. [Authoring findings](#authoring-findings)
 
 ## What is proved
 
-The kernel checks these theorems each time the page is checked. They hold for
-every input, and there is no `Axiom` in them. They rest on what the prelude
-states about its primitives, such as that octets survive the way through
-`Bytes`. They speak of `printed`, which is all that is written if no read, write
-or close fails.
+These theorems hold for every input, and there is no `Axiom` in them. Each is
+stated in [The theorems](#the-theorems) as a claim, and proved in
+[`cat_proof.ken.md`](cat_proof.ken.md). That file is the rest of this source. The
+tool's test joins the two and checks them, so `ken check` on this page alone
+checks the claims, and not the proofs.
 
-- **`prints_line_by_line`**: for all options the program prints what a plain
-  description says: take the lines, drop blank ones after a blank one if `-s` is
-  given, and write each line, after its number if it gets one.
-- **`copies_the_input`**: without options the output is the input.
-- **`cuts_do_not_show`**: the output does not depend on where the input is cut
-  into pieces, by the reads or by the operands.
+**What the run of `main` ends with:**
+
+- **`prints_every_operand`**: if the host refuses nothing and both outputs are
+  open, standard output gets what all operands hold, in order, rendered as the
+  options ask. Each operand that cannot be opened or read gets one message, and
+  the others are still printed. The exit code is 0 exactly if none failed, and
+  no file stays open. No operand may have more than about 2^55 octets.
+- **`success_means_all_was_printed`**: if standard output is open and the exit
+  code is 0, then no operand failed, all was printed, and there is no message.
+  That holds also where the host refuses reads, writes or a buffer.
+
+**What is printed:**
+
+- **`prints_line_by_line`**: for all options it is what a plain description
+  says: take the lines, drop blank ones after a blank one if `-s` is given, and
+  write each line, after its number if it gets one.
+- **`copies_the_input`**: without options it is the input.
+- **`cuts_do_not_show`**: it does not depend on where the input is cut into
+  pieces, by the reads or by the operands.
 - **`numbers_go_up_by_one`**: with `-n` the lines get 1, 2, 3 and so on.
 - **`squeezed_lines_have_no_blank_pair`**,
   **`squeezed_output_has_no_blank_pair`**: `-s` leaves no two blank lines
   together.
-- **`prints_only_visible_octets`**: with `-v` only octets that can be seen are
-  printed, and LF and TAB. It asks that each octet of the input has a number
-  from 0 to 255, which is so for every file, but which the kernel does not know.
+- **`prints_only_visible_octets`**: with `-v` it has only octets that can be
+  seen, and LF and TAB. The theorem asks that each octet of the input has a
+  number from 0 to 255, which is so for every file, but which the kernel does
+  not know.
+
+The theorems rest on what the prelude states about its primitives, such as that
+octets survive the way through `Bytes`.
 
 **Not proved:**
 
-- **That the program writes `printed`.** The theorems are about the functions
-  that make the output. What is read and written, the messages and the exit code
-  are not in them.
+- **That the system answers as the model does.** In the model a file does not
+  change while it is read, and standard output is none of the files. Other
+  programs and signals do not occur.
+- **What a run leaves behind if the host refuses something** and the exit code is
+  not 0.
 - **That GNU prints the same.** The recorded rows of this tool's test say that.
-  They also compare how a number is laid out, which the theorems do not say:
-  `label` stands on both sides. What the notation of `-v` is for each octet is
-  in the laws of `Data.Text.Visible`.
-- **That the system answers as one expects,** what other programs do to a file
-  meanwhile, and signals.
+  They also compare what stands on both sides of a theorem: how a number is laid
+  out (`label`), how a message reads (`about`), and which name means standard
+  input. What the notation of `-v` is for each octet is in the laws of
+  `Data.Text.Visible`.
+- **What refused arguments, `--help` and `--version` print.**
 
 ## The entry point
 
@@ -111,6 +129,37 @@ import Capability.Process.Options
 
 import Capability.System.ErrorText (io_error_text, is_broken_pipe, resource_error_text)
 
+import Capability.System.HostModel
+  (AllGranted,
+    HostAgrees,
+    HostAnswers,
+    MkModelFile,
+    MkModelInput,
+    MkModelOutput,
+    ModelFile,
+    ModelInput,
+    ModelOutput,
+    NeverRefuses,
+    OpenBuffer,
+    OpenFile,
+    World,
+    accepted,
+    after,
+    asked,
+    buffer_chances,
+    is_open,
+    names_of,
+    open_buffers,
+    open_files,
+    other_visited,
+    read_chances,
+    release_chances,
+    run_host,
+    says,
+    standard_error,
+    standard_input,
+    standard_output)
+
 import Capability.System.IO (Again, Done, Turn)
 
 import Capability.System.Operand
@@ -118,16 +167,22 @@ import Capability.System.Operand
     FedToEnd,
     FedToFailure,
     FedUntil,
+    NamedFile,
+    NoFile,
     OperandAnswer,
+    OperandKind,
     OperandRead,
     OperandUnclosed,
     OperandUnopened,
-    feedOperand)
+    StandardInput,
+    feedOperand,
+    operand_kind)
 
-import Core.Classes.LawfulClasses
-  (IsTrue, Ord_instance_Int, and_true, bool_and, bool_not, bool_or, or_left, or_right)
+import Capability.System.OperandModel (most_turns)
 
-import Core.Logic.Transport (cong, sym, trans)
+import Core.Classes.LawfulClasses (IsTrue, bool_and, bool_not, bool_or)
+
+import Core.Logic.Conjunction (And)
 
 import Data.Binary.BytesJoin (bytes_join)
 
@@ -135,11 +190,11 @@ import Data.Binary.EveryOctet (all_octets, is_octet)
 
 import Data.Collections.Derived (concat_map, list_append, map, reverse)
 
-import Data.Collections.List (list_concat)
+import Data.Collections.List (length as list_length)
 
-import Data.Text.Digits (all_digits, is_digit)
+import Data.Numeric.Nat.Order (lt_nat)
 
-import Data.Text.Lines (is_newline, lines_concat, split_lines)
+import Data.Text.Lines (is_newline, split_lines)
 
 import Data.Text.ShellEscape (shell_escape_bytes)
 
@@ -148,18 +203,12 @@ import Data.Text.Visible
     MkVisibleStep,
     VisibleMode,
     VisibleState,
-    VisibleStep,
     is_visible,
-    visible_all_off,
-    visible_chunked,
     visible_finish,
-    visible_kept,
-    visible_line_feed,
     visible_list,
     visible_off,
     visible_start,
-    visible_step,
-    visible_under_v)
+    visible_step)
 
 proc main
       (input : ProcessInput) (caps : ProgramCaps ReadOnly)
@@ -777,18 +826,18 @@ otherwise.
 
 ## Time
 
-Processor time of `ken run` with an optimized `ken` and 64 KiB of input. 1.9 s of
+Processor time of `ken run` with an optimized `ken` and 64 KiB of input. 1.6 s of
 each run is checking the program.
 
 | Run | Input | Time |
 |---|---|---|
-| `cat` | 4,605 lines of text | 2.0 s |
-| `cat -E` | 4,605 lines of text | 4.3 s |
-| `cat -n` | 4,605 lines of text | 6.9 s |
-| `cat -bsA` | 4,605 lines of text | 7.6 s |
-| `cat -A` | every octet 256 times | 5.7 s |
+| `cat` | 4,605 lines of text | 1.7 s |
+| `cat -E` | 4,605 lines of text | 4.1 s |
+| `cat -n` | 4,605 lines of text | 6.5 s |
+| `cat -bsA` | 4,605 lines of text | 7.3 s |
+| `cat -A` | every octet 256 times | 5.5 s |
 
-Every output equalled GNU's, and no run took more than 78 MB. A piece is written
+Every output equalled GNU's, and no run took more than 101 MB. A piece is written
 before the next is read, so no operand is held whole. The time per octet is the
 interpreter's cost for a list cell and a few calls. It belongs to the runtime,
 not to this tool.
@@ -895,100 +944,48 @@ fn gets_number (numbering : Numbering) (blank : Bool) : Bool =
 input and every way in which it is cut into pieces.
 
 ```ken
-theorem prints_line_by_line
-      (options : Options) (pieces : List Bytes)
-    : Equal Octets
-        (printed options pieces)
-        (line_by_line options (split_lines (input_of pieces))) =
-  match options {
-    MkOptions numbering squeeze mode ↦
-      match squeeze {
-        True ↦
-          by_octets
-            (MkOptions numbering True mode)
-            pieces
-            (through_render (MkOptions numbering True mode));
-        False ↦
-          match numbering {
-            EveryLine ↦
-              by_octets
-                (MkOptions EveryLine False mode)
-                pieces
-                (through_render (MkOptions EveryLine False mode));
-            NonblankLines ↦
-              by_octets
-                (MkOptions NonblankLines False mode)
-                pieces
-                (through_render (MkOptions NonblankLines False mode));
-            Unnumbered ↦ by_visible mode pieces
-          }
-      }
-  }
-
-theorem is_printed
-      (options : Options) (pieces : List Bytes)
-    : Equal Octets
-        (line_by_line options (split_lines (input_of pieces)))
-        (printed options pieces) =
-  sym
-    Octets
+const PrintsLineByLine : Prop =
+  (options : Options)
+    → (pieces : List Bytes)
+    → Equal Octets
     (printed options pieces)
     (line_by_line options (split_lines (input_of pieces)))
-    (prints_line_by_line options pieces)
 ```
 
 **Without options the output is the input.**
 
 ```ken
-theorem copies_the_input
-      (pieces : List Bytes)
-    : Equal Octets (printed plain pieces) (input_of pieces) =
-  match pieces {
-    Nil ↦ Proved;
-    Cons piece more ↦
-      cong
-        Octets
-        Octets
-        (printed plain more)
-        (input_of more)
-        (list_append UInt8 (bytes_to_list piece))
-        (copies_the_input more)
-  }
+const CopiesTheInput : Prop =
+  (pieces : List Bytes) → Equal Octets (printed plain pieces) (input_of pieces)
 ```
 
 **The cuts do not show.** Two readings of the same input print the same.
 
 ```ken
-theorem cuts_do_not_show
-      (options : Options)
-      (some : List Bytes)
-      (others : List Bytes)
-      (same_input : Equal Octets (input_of some) (input_of others))
-    : Equal Octets (printed options some) (printed options others) =
-  J
-    (λoutput _. Equal Octets (printed options some) output)
-    (J
-      (λinput _. Equal Octets (printed options some) (line_by_line options (split_lines input)))
-      (prints_line_by_line options some)
-      same_input)
-    (is_printed options others)
+const CutsDoNotShow : Prop =
+  (options : Options)
+    → (some : List Bytes)
+    → (others : List Bytes)
+    → Equal Octets
+    (input_of some)
+    (input_of others)
+    → Equal Octets
+    (printed options some)
+    (printed options others)
 ```
 
 **With `-n` the numbers go up by one from 1.** `with_numbers` writes them before
 the lines one after another.
 
 ```ken
-theorem numbers_go_up_by_one
-      (mode : VisibleMode) (pieces : List Bytes)
-    : Equal Octets
-        (printed (MkOptions EveryLine False mode) pieces)
-        (with_numbers
-          first_number
-          (map Octets Octets (visible_list mode) (split_lines (input_of pieces)))) =
-  J
-    (λlines _. Equal Octets (printed (MkOptions EveryLine False mode) pieces) lines)
-    (prints_line_by_line (MkOptions EveryLine False mode) pieces)
-    (every_line_counts mode (split_lines (input_of pieces)) first_number False)
+const NumbersGoUpByOne : Prop =
+  (mode : VisibleMode)
+    → (pieces : List Bytes)
+    → Equal Octets
+    (printed (MkOptions EveryLine False mode) pieces)
+    (with_numbers
+      first_number
+      (map Octets Octets (visible_list mode) (split_lines (input_of pieces))))
 
 const first_number : Int = 1
 
@@ -1008,18 +1005,11 @@ lines that are kept, so with `prints_line_by_line` it covers all options. The
 second speaks of the output itself, for `-s` alone.
 
 ```ken
-theorem squeezed_lines_have_no_blank_pair
-      (lines : List Octets)
-    : IsTrue (no_blank_pair False (kept_lines True False lines)) =
-  kept_apart lines False
+const SqueezedLinesHaveNoBlankPair : Prop =
+  (lines : List Octets) → IsTrue (no_blank_pair False (kept_lines True False lines))
 
-theorem squeezed_output_has_no_blank_pair
-      (pieces : List Bytes)
-    : IsTrue (no_blank_pair False (split_lines (printed squeezes pieces))) =
-  J
-    (λlines _. IsTrue (no_blank_pair False lines))
-    (squeezed_lines_have_no_blank_pair (split_lines (input_of pieces)))
-    (kept_lines_come_back pieces)
+const SqueezedOutputHasNoBlankPair : Prop =
+  (pieces : List Bytes) → IsTrue (no_blank_pair False (split_lines (printed squeezes pieces)))
 
 const squeezes : Options = MkOptions Unnumbered True visible_off
 
@@ -1042,1988 +1032,344 @@ a number from 0 to 255. So the theorem asks for it. Every octet that a file can
 hold has such a number.
 
 ```ken
-theorem prints_only_visible_octets
-      (numbering : Numbering)
-      (squeeze : Bool)
-      (tab_shown : Bool)
-      (ends : Bool)
-      (pieces : List Bytes)
-      (octets : IsTrue (all_octets is_octet (input_of pieces)))
-    : IsTrue
-        (all_octets
-          (is_visible False)
-          (printed (MkOptions numbering squeeze (MkVisibleMode True tab_shown ends)) pieces)) =
-  J
-    (λoutput _. IsTrue (all_octets (is_visible False) output))
-    (lines_visible
-      (MkOptions numbering squeeze (MkVisibleMode True tab_shown ends))
-      (line_visible tab_shown ends)
-      (split_lines (input_of pieces))
-      first_number
-      False
-      (known_lines (input_of pieces) octets))
-    (is_printed (MkOptions numbering squeeze (MkVisibleMode True tab_shown ends)) pieces)
-```
-
-## The proofs
-
-A step that replaces something in an equation is written with `J`: what the
-equation says about `w`, a proof for the one side, and the proof that the other
-side is equal.
-
-### One octet more
-
-`shown_from` is what is written for the octets from a cursor on. Each octet
-gives its own output and the next cursor, and the rest follows from there.
-`one_octet_then` and `render_in_parts` are all that the other proofs need to
-know about `render`.
-
-```ken
-fn shown_from (options : Options) (cursor : Cursor) (octets : Octets) : Octets =
-  after_step (render options cursor octets)
-
-fn after_step (step : Step) : Octets =
-  match step {
-    MkStep emitted next ↦ list_append UInt8 emitted (held_back next)
-  }
-
-fn then_shown (options : Options) (step : Step) (rest : Octets) : Octets =
-  match step {
-    MkStep emitted next ↦ list_append UInt8 emitted (shown_from options next rest)
-  }
-
-theorem one_octet_then
-      (options : Options) (cursor : Cursor) (x : UInt8) (rest : Octets)
-    : Equal Octets
-        (then_shown options (render_octet options cursor x) rest)
-        (shown_from options cursor (Cons UInt8 x rest)) =
-  step_then options (render_octet options cursor x) rest
-
-theorem step_then
-      (options : Options) (step : Step) (rest : Octets)
-    : Equal Octets (then_shown options step rest) (after_step (render_on options step rest)) =
-  match step {
-    MkStep emitted next ↦ steps_then emitted (render options next rest)
-  }
-
-theorem steps_then
-      (emitted : Octets) (later : Step)
-    : Equal Octets
-        (list_append UInt8 emitted (after_step later))
-        (after_step (joined_step emitted later)) =
-  match later {
-    MkStep more last ↦ in_front emitted more (held_back last)
-  }
-
-fn render_on (options : Options) (step : Step) (rest : Octets) : Step =
-  match step {
-    MkStep emitted next ↦ joined_step emitted (render options next rest)
-  }
-
-fn joined_step (emitted : Octets) (later : Step) : Step =
-  match later {
-    MkStep more last ↦ MkStep (list_append UInt8 emitted more) last
-  }
-
-theorem in_front
-      (a : Octets) (b : Octets) (c : Octets)
-    : Equal Octets
-        (list_append UInt8 a (list_append UInt8 b c))
-        (list_append UInt8 (list_append UInt8 a b) c) =
-  sym
-    Octets
-    (list_append UInt8 (list_append UInt8 a b) c)
-    (list_append UInt8 a (list_append UInt8 b c))
-    ((proof assoc for list_append) UInt8 a b c)
-
-theorem render_in_parts
-      (options : Options) (some : Octets) (others : Octets)
-    : (cursor : Cursor)
-      → Equal Octets
-        (then_shown options (render options cursor some) others)
-        (shown_from options cursor (list_append UInt8 some others)) =
-  match some {
-    Nil ↦ λcursor. Refl;
-    Cons x rest ↦
-      λcursor.
-        J
-          (λwhole _.
-            Equal
-              Octets
-              (then_shown options (render options cursor (Cons UInt8 x rest)) others)
-              whole)
-          (parts_after
-            options
-            (render_octet options cursor x)
-            rest
-            others
-            (render_in_parts options rest others))
-          (one_octet_then options cursor x (list_append UInt8 rest others))
-  }
-
-theorem parts_after
-      (options : Options)
-      (step : Step)
-      (rest : Octets)
-      (others : Octets)
-      (later : (cursor : Cursor)
-        → Equal
-        Octets
-        (then_shown options (render options cursor rest) others)
-        (shown_from options cursor (list_append UInt8 rest others)))
-    : Equal Octets
-        (then_shown options (render_on options step rest) others)
-        (then_shown options step (list_append UInt8 rest others)) =
-  match step {
-    MkStep emitted next ↦
-      J
-        (λwhole _.
-          Equal
-            Octets
-            (then_shown options (joined_step emitted (render options next rest)) others)
-            (list_append UInt8 emitted whole))
-        (joined_then options emitted (render options next rest) others)
-        (later next)
-  }
-
-theorem joined_then
-      (options : Options) (emitted : Octets) (later : Step) (others : Octets)
-    : Equal Octets
-        (then_shown options (joined_step emitted later) others)
-        (list_append UInt8 emitted (then_shown options later others)) =
-  match later {
-    MkStep more last ↦
-      (proof assoc for list_append) UInt8 emitted more (shown_from options last others)
-  }
-```
-
-The same holds for `visible_step`, by the law `visible_chunked`. `line_from` is
-what it gives for a line from any state, with the end of the line.
-
-```ken
-fn line_from (mode : VisibleMode) (held : VisibleState) (line : Octets) : Octets =
-  closed (visible_step mode held line)
-
-fn closed (step : VisibleStep) : Octets =
-  match step {
-    MkVisibleStep emitted next ↦ list_append UInt8 emitted (visible_finish next)
-  }
-
-fn then_line (mode : VisibleMode) (step : VisibleStep) (line : Octets) : Octets =
-  match step {
-    MkVisibleStep emitted next ↦ list_append UInt8 emitted (line_from mode next line)
-  }
-
-theorem line_in_parts
-      (mode : VisibleMode) (held : VisibleState) (some : Octets) (others : Octets)
-    : Equal Octets
-        (then_line mode (visible_step mode held some) others)
-        (line_from mode held (list_append UInt8 some others)) =
-  J
-    (λstep _. Equal Octets (then_line mode (visible_step mode held some) others) (closed step))
-    (step_then_line mode (visible_step mode held some) others)
-    (sym
-      VisibleStep
-      (visible_step mode held (list_append UInt8 some others))
-      (two_steps mode (visible_step mode held some) others)
-      (visible_chunked mode held some others))
-
-fn two_steps (mode : VisibleMode) (step : VisibleStep) (line : Octets) : VisibleStep =
-  match step {
-    MkVisibleStep emitted next ↦ joined_visible emitted (visible_step mode next line)
-  }
-
-fn joined_visible (emitted : Octets) (later : VisibleStep) : VisibleStep =
-  match later {
-    MkVisibleStep more last ↦ MkVisibleStep (list_append UInt8 emitted more) last
-  }
-
-theorem step_then_line
-      (mode : VisibleMode) (step : VisibleStep) (line : Octets)
-    : Equal Octets (then_line mode step line) (closed (two_steps mode step line)) =
-  match step {
-    MkVisibleStep emitted next ↦ closed_joined emitted (visible_step mode next line)
-  }
-
-theorem closed_joined
-      (emitted : Octets) (later : VisibleStep)
-    : Equal Octets
-        (list_append UInt8 emitted (closed later))
-        (closed (joined_visible emitted later)) =
-  match later {
-    MkVisibleStep more last ↦ in_front emitted more (visible_finish last)
-  }
-```
-
-An LF leaves nothing held, by the law `visible_line_feed`. So a line always
-begins with a clear state.
-
-```ken
-theorem after_newline
-      (mode : VisibleMode) (held : VisibleState) (x : UInt8) (newline : IsTrue (is_newline x))
-    : Equal VisibleStep
-        (MkVisibleStep (line_from mode held (one x)) visible_start)
-        (visible_step mode held (one x)) =
-  nothing_held (visible_step mode held (one x)) (visible_line_feed mode held x newline)
-
-theorem nothing_held
-      (step : VisibleStep)
-    : Equal VisibleState (visible_kept step) visible_start
-      → Equal VisibleStep (MkVisibleStep (closed step) visible_start) step =
-  match step {
-    MkVisibleStep emitted next ↦
-      λclear.
-        J
-          (λstate _.
-            Equal
-              VisibleStep
-              (MkVisibleStep (list_append UInt8 emitted (visible_finish state)) visible_start)
-              (MkVisibleStep emitted state))
-          (J
-            (λkept _.
-              Equal
-                VisibleStep
-                (MkVisibleStep (list_append UInt8 emitted (Nil UInt8)) visible_start)
-                (MkVisibleStep kept visible_start))
-            Refl
-            ((proof right_unit for list_append) UInt8 emitted))
-          (sym VisibleState next visible_start clear)
-  }
-
-fn one (x : UInt8) : Octets = Cons UInt8 x (Nil UInt8)
-```
-
-### From octets to lines
-
-The proof goes through the input octet by octet. `Spot` says where the rest
-begins: at the start of a line, or inside of one with a CR held or not.
-`rest_printed` is what the plain description has for the rest. `Rest` says that
-the program agrees with it, for every number and every spot.
-
-```ken
-fn Rest (options : Options) (rest : Octets) : Omega =
-  (number : Int)
-    → (spot : Spot)
-    → Equal Octets
-    (shown_from options (cursor_at number spot) rest)
-    (rest_printed options number spot (split_lines rest))
-
-data Spot = Begins Bool | Inside VisibleState
-
-fn cursor_at (number : Int) (spot : Spot) : Cursor =
-  match spot {
-    Begins after_blank ↦ MkCursor number (LineStart after_blank) visible_start;
-    Inside held ↦ MkCursor number MidLine held
-  }
-
-fn rest_printed
-      (options : Options) (number : Int) (spot : Spot) (lines : List Octets)
-    : Octets =
-  match spot {
-    Begins after_blank ↦ lines_printed options number after_blank lines;
-    Inside held ↦ line_goes_on options number held lines
-  }
-
-fn lines_printed
-      (options : Options) (number : Int) (after_blank : Bool) (lines : List Octets)
-    : Octets =
-  match options {
-    MkOptions numbering squeeze mode ↦
-      numbered_lines numbering mode number (kept_lines squeeze after_blank lines)
-  }
-
-fn line_goes_on
-      (options : Options) (number : Int) (held : VisibleState) (lines : List Octets)
-    : Octets =
-  match lines {
-    Nil ↦ visible_finish held;
-    Cons line more ↦
-      list_append
-        UInt8
-        (line_from (mode_of options) held line)
-        (lines_printed options number False more)
-  }
-
-fn mode_of (options : Options) : VisibleMode =
-  match options {
-    MkOptions _ _ mode ↦ mode
-  }
-```
-
-An octet can end a line or stay in it. `joined_line` is what `split_lines` does
-with one octet before the rest.
-
-```ken
-fn joined_line (newline : Bool) (x : UInt8) (lines : List Octets) : List Octets =
-  match newline {
-    True ↦ Cons Octets (one x) lines;
-    False ↦
-      match lines {
-        Nil ↦ Cons Octets (one x) (Nil Octets);
-        Cons line more ↦ Cons Octets (Cons UInt8 x line) more
-      }
-  }
-
-fn moved (number : Int) (place : Place) (step : VisibleStep) : Step =
-  match step {
-    MkVisibleStep emitted next ↦ MkStep emitted (MkCursor number place next)
-  }
-
-theorem ends_line
-      (options : Options)
-      (rest : Octets)
-      (later : Rest options rest)
-      (number : Int)
-      (blank : Bool)
-      (held : VisibleState)
-      (x : UInt8)
-      (newline : IsTrue (is_newline x))
-    : Equal Octets
-        (then_shown
-          options
-          (moved number (LineStart blank) (visible_step (mode_of options) held (one x)))
-          rest)
-        (list_append
-          UInt8
-          (line_from (mode_of options) held (one x))
-          (lines_printed options number blank (split_lines rest))) =
-  let line : Octets =
-    line_from (mode_of options) held (one x)
-  in
-    J
-      (λstep _.
-        Equal
-          Octets
-          (then_shown options (moved number (LineStart blank) step) rest)
-          (list_append UInt8 line (lines_printed options number blank (split_lines rest))))
-      (J
-        (λprinted _.
-          Equal
-            Octets
-            (list_append UInt8 line (shown_from options (cursor_at number (Begins blank)) rest))
-            (list_append UInt8 line printed))
-        Refl
-        (later number (Begins blank)))
-      (after_newline (mode_of options) held x newline)
-
-theorem stays_in_line
-      (options : Options)
-      (rest : Octets)
-      (later : Rest options rest)
-      (number : Int)
-      (held : VisibleState)
-      (x : UInt8)
-    : Equal Octets
-        (then_shown
-          options
-          (moved number MidLine (visible_step (mode_of options) held (one x)))
-          rest)
-        (line_goes_on options number held (joined_line False x (split_lines rest))) =
-  J
-    (λprinted _.
-      Equal
-        Octets
-        (then_shown
-          options
-          (moved number MidLine (visible_step (mode_of options) held (one x)))
-          rest)
-        printed)
-    (step_in_line options rest later number (visible_step (mode_of options) held (one x)))
-    (octet_in_line options number held x (split_lines rest))
-
-fn then_lines
-      (options : Options) (number : Int) (step : VisibleStep) (lines : List Octets)
-    : Octets =
-  match lines {
-    Nil ↦ closed step;
-    Cons line more ↦
-      list_append
-        UInt8
-        (then_line (mode_of options) step line)
-        (lines_printed options number False more)
-  }
-
-theorem step_in_line
-      (options : Options)
-      (rest : Octets)
-      (later : Rest options rest)
-      (number : Int)
-      (step : VisibleStep)
-    : Equal Octets
-        (then_shown options (moved number MidLine step) rest)
-        (then_lines options number step (split_lines rest)) =
-  match step {
-    MkVisibleStep emitted next ↦
-      J
-        (λprinted _.
-          Equal
-            Octets
-            (list_append
-              UInt8
-              emitted
-              (shown_from options (cursor_at number (Inside next)) rest))
-            printed)
-        (J
-          (λprinted _.
-            Equal
-              Octets
-              (list_append
-                UInt8
-                emitted
-                (shown_from options (cursor_at number (Inside next)) rest))
-              (list_append UInt8 emitted printed))
-          Refl
-          (later number (Inside next)))
-        (in_front_of_lines options number emitted next (split_lines rest))
-  }
-
-theorem in_front_of_lines
-      (options : Options)
-      (number : Int)
-      (emitted : Octets)
-      (next : VisibleState)
-      (lines : List Octets)
-    : Equal Octets
-        (list_append UInt8 emitted (line_goes_on options number next lines))
-        (then_lines options number (MkVisibleStep emitted next) lines) =
-  match lines {
-    Nil ↦ Refl;
-    Cons line more ↦
-      in_front
-        emitted
-        (line_from (mode_of options) next line)
-        (lines_printed options number False more)
-  }
-
-theorem octet_in_line
-      (options : Options) (number : Int) (held : VisibleState) (x : UInt8) (lines : List Octets)
-    : Equal Octets
-        (then_lines options number (visible_step (mode_of options) held (one x)) lines)
-        (line_goes_on options number held (joined_line False x lines)) =
-  match lines {
-    Nil ↦ no_more_lines options number (line_from (mode_of options) held (one x));
-    Cons line more ↦
-      J
-        (λprinted _.
-          Equal
-            Octets
-            (then_lines
-              options
-              number
-              (visible_step (mode_of options) held (one x))
-              (Cons Octets line more))
-            (list_append UInt8 printed (lines_printed options number False more)))
-        Refl
-        (line_in_parts (mode_of options) held (one x) line)
-  }
-
-theorem no_more_lines
-      (options : Options) (number : Int) (octets : Octets)
-    : Equal Octets octets
-        (list_append UInt8 octets (lines_printed options number False (Nil Octets))) =
-  match options {
-    MkOptions _ _ _ ↦ nothing_behind octets
-  }
-
-theorem nothing_behind
-      (octets : Octets)
-    : Equal Octets octets (list_append UInt8 octets (Nil UInt8)) =
-  sym
-    Octets
-    (list_append UInt8 octets (Nil UInt8))
-    octets
-    ((proof right_unit for list_append) UInt8 octets)
-```
-
-The first octet of a line may have a number before it. The line gets the same
-number.
-
-```ken
-fn if_numbered (counted : Bool) (number : Int) (printed : Int → Octets) : Octets =
-  match counted {
-    False ↦ printed number;
-    True ↦ list_append UInt8 (label number) (printed (add_int number (1 : Int)))
-  }
-
-fn if_labelled (counted : Bool) (number : Int) (step : Int → Step) : Step =
-  match counted {
-    False ↦ step number;
-    True ↦ labelled number (step (add_int number (1 : Int)))
-  }
-
-theorem number_first
-      (options : Options)
-      (rest : Octets)
-      (counted : Bool)
-      (number : Int)
-      (step : Int → Step)
-      (printed : Int → Octets)
-      (each : (n : Int) → Equal Octets (then_shown options (step n) rest) (printed n))
-    : Equal Octets
-        (then_shown options (if_labelled counted number step) rest)
-        (if_numbered counted number printed) =
-  match counted {
-    False ↦ each number;
-    True ↦
-      J
-        (λlater _.
-          Equal
-            Octets
-            (then_shown options (labelled number (step (add_int number (1 : Int)))) rest)
-            (list_append UInt8 (label number) later))
-        (label_then options number (step (add_int number (1 : Int))) rest)
-        (each (add_int number (1 : Int)))
-  }
-
-theorem label_then
-      (options : Options) (number : Int) (step : Step) (rest : Octets)
-    : Equal Octets
-        (then_shown options (labelled number step) rest)
-        (list_append UInt8 (label number) (then_shown options step rest)) =
-  match step {
-    MkStep emitted next ↦
-      (proof assoc for list_append) UInt8 (label number) emitted (shown_from options next rest)
-  }
-```
-
-At the start of a line an LF is a blank line, which is dropped or written.
-
-```ken
-fn drops (options : Options) (after_blank : Bool) (blank : Bool) : Bool =
-  match options {
-    MkOptions _ squeeze _ ↦ bool_and squeeze (bool_and after_blank blank)
-  }
-
-fn dropped_or_printed
-      (options : Options)
-      (number : Int)
-      (dropped : Bool)
-      (blank : Bool)
-      (line : Octets)
-      (more : List Octets)
-    : Octets =
-  match dropped {
-    True ↦ lines_printed options number True more;
-    False ↦
-      if_numbered
-        (gets_number (numbering_of options) blank)
-        number
-        (λn.
-          list_append
-            UInt8
-            (visible_list (mode_of options) line)
-            (lines_printed options n blank more))
-  }
-
-fn numbering_of (options : Options) : Numbering =
-  match options {
-    MkOptions numbering _ _ ↦ numbering
-  }
-
-theorem first_line
-      (options : Options)
-      (number : Int)
-      (after_blank : Bool)
-      (line : Octets)
-      (more : List Octets)
-    : Equal Octets
-        (dropped_or_printed
-          options
-          number
-          (drops options after_blank (is_blank line))
-          (is_blank line)
-          line
-          more)
-        (lines_printed options number after_blank (Cons Octets line more)) =
-  match options {
-    MkOptions numbering squeeze mode ↦
-      first_kept
-        numbering
-        squeeze
-        mode
-        number
-        (bool_and squeeze (bool_and after_blank (is_blank line)))
-        line
-        more
-  }
-
-theorem first_kept
-      (numbering : Numbering)
-      (squeeze : Bool)
-      (mode : VisibleMode)
-      (number : Int)
-      (dropped : Bool)
-      (line : Octets)
-      (more : List Octets)
-    : Equal Octets
-        (dropped_or_printed
-          (MkOptions numbering squeeze mode)
-          number
-          dropped
-          (is_blank line)
-          line
-          more)
-        (numbered_lines numbering mode number (kept_first squeeze dropped line more)) =
-  match dropped {
-    True ↦ Refl;
-    False ↦ Refl
-  }
-
-fn kept_first
-      (squeeze : Bool) (dropped : Bool) (line : Octets) (more : List Octets)
-    : List Octets =
-  match dropped {
-    True ↦ kept_lines squeeze True more;
-    False ↦ Cons Octets line (kept_lines squeeze (is_blank line) more)
-  }
-
-theorem blank_at_start
-      (options : Options)
-      (rest : Octets)
-      (later : Rest options rest)
-      (number : Int)
-      (after_blank : Bool)
-      (x : UInt8)
-      (newline : IsTrue (is_newline x))
-    : Equal Octets
-        (then_shown options (start_octet options number after_blank visible_start x True) rest)
-        (lines_printed options number after_blank (Cons Octets (one x) (split_lines rest))) =
-  J
-    (λprinted _.
-      Equal
-        Octets
-        (then_shown options (start_octet options number after_blank visible_start x True) rest)
-        printed)
-    (J
-      (λblank _.
-        Equal
-          Octets
-          (then_shown
-            options
-            (start_octet options number after_blank visible_start x True)
-            rest)
-          (dropped_or_printed
-            options
-            number
-            (drops options after_blank blank)
-            blank
-            (one x)
-            (split_lines rest)))
-      (blank_line_is options rest number after_blank x newline later)
-      (sym Bool (is_newline x) True newline))
-    (first_line options number after_blank (one x) (split_lines rest))
-
-fn start_octet
-      (options : Options)
-      (number : Int)
-      (after_blank : Bool)
-      (held : VisibleState)
-      (x : UInt8)
-      (newline : Bool)
-    : Step =
-  match options {
-    MkOptions numbering squeeze mode ↦
-      match newline {
-        False ↦ numbered (counts_text numbering) mode number held x;
-        True ↦
-          match bool_and squeeze after_blank {
-            True ↦ MkStep (Nil UInt8) (MkCursor number (LineStart after_blank) held);
-            False ↦ blank_line (counts_blank numbering) mode number held x
-          }
-      }
-  }
-
-theorem blank_line_is
-      (options : Options)
-      (rest : Octets)
-      (number : Int)
-      (after_blank : Bool)
-      (x : UInt8)
-      (newline : IsTrue (is_newline x))
-    : Rest options rest
-      → Equal Octets
-        (then_shown options (start_octet options number after_blank visible_start x True) rest)
-        (dropped_or_printed
-          options
-          number
-          (drops options after_blank True)
-          True
-          (one x)
-          (split_lines rest)) =
-  match options {
-    MkOptions numbering squeeze mode ↦
-      match squeeze {
-        False ↦ λlater. blank_printed numbering False mode rest later number x newline;
-        True ↦
-          match after_blank {
-            True ↦ λlater. later number (Begins True);
-            False ↦ λlater. blank_printed numbering True mode rest later number x newline
-          }
-      }
-  }
-
-theorem blank_printed
-      (numbering : Numbering)
-      (squeeze : Bool)
-      (mode : VisibleMode)
-      (rest : Octets)
-      (later : Rest (MkOptions numbering squeeze mode) rest)
-      (number : Int)
-      (x : UInt8)
-      (newline : IsTrue (is_newline x))
-    : Equal Octets
-        (then_shown
-          (MkOptions numbering squeeze mode)
-          (blank_line (counts_blank numbering) mode number visible_start x)
-          rest)
-        (dropped_or_printed
-          (MkOptions numbering squeeze mode)
-          number
-          False
-          True
-          (one x)
-          (split_lines rest)) =
-  number_first
-    (MkOptions numbering squeeze mode)
-    rest
-    (counts_blank numbering)
-    number
-    (λn. shown mode n (LineStart True) visible_start x)
-    (λn.
-      list_append
-        UInt8
-        (visible_list mode (one x))
-        (lines_printed (MkOptions numbering squeeze mode) n True (split_lines rest)))
-    (λn. ends_line (MkOptions numbering squeeze mode) rest later n True visible_start x newline)
-```
-
-Any other octet begins a line that is always written.
-
-```ken
-theorem text_at_start
-      (options : Options)
-      (rest : Octets)
-      (number : Int)
-      (after_blank : Bool)
-      (x : UInt8)
-      (text : Equal Bool False (is_newline x))
-    : Rest options rest
-      → Equal Octets
-        (then_shown options (start_octet options number after_blank visible_start x False) rest)
-        (lines_printed options number after_blank (joined_line False x (split_lines rest))) =
-  λlater.
-    J
-      (λprinted _.
-        Equal
-          Octets
-          (then_shown
-            options
-            (start_octet options number after_blank visible_start x False)
-            rest)
-          printed)
-      (text_line_is options rest number after_blank x later)
-      (text_lines options number after_blank x (split_lines rest) text)
-
-fn text_printed (options : Options) (number : Int) (lines : List Octets) : Octets =
-  if_numbered
-    (counts_text (numbering_of options))
-    number
-    (λn. line_goes_on options n visible_start lines)
-
-theorem text_line_is
-      (options : Options) (rest : Octets) (number : Int) (after_blank : Bool) (x : UInt8)
-    : Rest options rest
-      → Equal Octets
-        (then_shown options (start_octet options number after_blank visible_start x False) rest)
-        (text_printed options number (joined_line False x (split_lines rest))) =
-  match options {
-    MkOptions numbering squeeze mode ↦
-      λlater.
-        number_first
-          (MkOptions numbering squeeze mode)
-          rest
-          (counts_text numbering)
-          number
-          (λn. shown mode n MidLine visible_start x)
-          (λn.
-            line_goes_on
-              (MkOptions numbering squeeze mode)
-              n
-              visible_start
-              (joined_line False x (split_lines rest)))
-          (λn. stays_in_line (MkOptions numbering squeeze mode) rest later n visible_start x)
-  }
-
-theorem text_lines
-      (options : Options)
-      (number : Int)
-      (after_blank : Bool)
-      (x : UInt8)
-      (lines : List Octets)
-      (text : Equal Bool False (is_newline x))
-    : Equal Octets
-        (text_printed options number (joined_line False x lines))
-        (lines_printed options number after_blank (joined_line False x lines)) =
-  match lines {
-    Nil ↦ text_line options number after_blank (one x) (Nil Octets) text;
-    Cons line more ↦ text_line options number after_blank (Cons UInt8 x line) more text
-  }
-
-theorem text_line
-      (options : Options)
-      (number : Int)
-      (after_blank : Bool)
-      (line : Octets)
-      (more : List Octets)
-      (text : Equal Bool False (is_blank line))
-    : Equal Octets
-        (text_printed options number (Cons Octets line more))
-        (lines_printed options number after_blank (Cons Octets line more)) =
-  J
-    (λprinted _. Equal Octets (text_printed options number (Cons Octets line more)) printed)
-    (J
-      (λblank _.
-        Equal
-          Octets
-          (text_printed options number (Cons Octets line more))
-          (dropped_or_printed options number (drops options after_blank blank) blank line more))
-      (text_kept options number after_blank line more)
-      text)
-    (first_line options number after_blank line more)
-
-theorem text_kept
-      (options : Options)
-      (number : Int)
-      (after_blank : Bool)
-      (line : Octets)
-      (more : List Octets)
-    : Equal Octets
-        (text_printed options number (Cons Octets line more))
-        (dropped_or_printed options number (drops options after_blank False) False line more) =
-  match options {
-    MkOptions _ squeeze _ ↦
-      match squeeze {
-        False ↦ Refl;
-        True ↦
-          match after_blank {
-            True ↦ Refl;
-            False ↦ Refl
-          }
-      }
-  }
-```
-
-Together they give the step for any octet, and by induction the whole input.
-
-```ken
-theorem render_line_by_line
-      (options : Options) (octets : Octets)
-    : Equal Octets
-        (shown_from options beginning octets)
-        (line_by_line options (split_lines octets)) =
-  match options {
-    MkOptions numbering squeeze mode ↦
-      rest_is_printed (MkOptions numbering squeeze mode) octets (1 : Int) (Begins False)
-  }
-
-theorem rest_is_printed (options : Options) (octets : Octets) : Rest options octets =
-  match octets {
-    Nil ↦ nothing_left options;
-    Cons x rest ↦
-      λnumber spot.
-        J
-          (λshown _.
-            Equal
-              Octets
-              shown
-              (rest_printed options number spot (split_lines (Cons UInt8 x rest))))
-          (any_octet options rest number spot x (rest_is_printed options rest))
-          (one_octet_then options (cursor_at number spot) x rest)
-  }
-
-theorem nothing_left
-      (options : Options) (number : Int) (spot : Spot)
-    : Equal Octets
-        (shown_from options (cursor_at number spot) (Nil UInt8))
-        (rest_printed options number spot (split_lines (Nil UInt8))) =
-  match options {
-    MkOptions _ _ _ ↦
-      match spot {
-        Begins _ ↦ Proved;
-        Inside _ ↦ Refl
-      }
-  }
-
-theorem any_octet
-      (options : Options) (rest : Octets) (number : Int) (spot : Spot) (x : UInt8)
-    : Rest options rest
-      → Equal Octets
-        (then_shown options (render_octet options (cursor_at number spot) x) rest)
-        (rest_printed options number spot (split_lines (Cons UInt8 x rest))) =
-  match options {
-    MkOptions numbering squeeze mode ↦
-      match spot {
-        Begins after_blank ↦
-          λlater.
-            octet_at_start
-              (MkOptions numbering squeeze mode)
-              rest
-              later
-              number
-              after_blank
-              x
-              (is_newline x)
-              Refl;
-        Inside held ↦
-          λlater.
-            octet_inside
-              (MkOptions numbering squeeze mode)
-              rest
-              later
-              number
-              held
-              x
-              (is_newline x)
-              Refl
-      }
-  }
-
-theorem octet_at_start
-      (options : Options)
-      (rest : Octets)
-      (later : Rest options rest)
-      (number : Int)
-      (after_blank : Bool)
-      (x : UInt8)
-      (newline : Bool)
-    : Equal Bool newline (is_newline x)
-      → Equal Octets
-        (then_shown
-          options
-          (start_octet options number after_blank visible_start x newline)
-          rest)
-        (lines_printed options number after_blank (joined_line newline x (split_lines rest))) =
-  match newline {
-    True ↦
-      λis_so.
-        blank_at_start
-          options
-          rest
-          later
-          number
-          after_blank
-          x
-          (sym Bool True (is_newline x) is_so);
-    False ↦ λis_so. text_at_start options rest number after_blank x is_so later
-  }
-
-theorem octet_inside
-      (options : Options)
-      (rest : Octets)
-      (later : Rest options rest)
-      (number : Int)
-      (held : VisibleState)
-      (x : UInt8)
-      (newline : Bool)
-    : Equal Bool newline (is_newline x)
-      → Equal Octets
-        (then_shown
-          options
-          (moved number (place_after newline) (visible_step (mode_of options) held (one x)))
-          rest)
-        (line_goes_on options number held (joined_line newline x (split_lines rest))) =
-  match newline {
-    True ↦
-      λis_so.
-        ends_line options rest later number False held x (sym Bool True (is_newline x) is_so);
-    False ↦ λ_. stays_in_line options rest later number held x
-  }
-
-fn place_after (newline : Bool) : Place =
-  match newline {
-    True ↦ LineStart False;
-    False ↦ MidLine
-  }
-```
-
-### From pieces to the input
-
-`pieces_give` is the step from the pieces to the input, for anything that is
-given by the cursor and the rest: it has to agree at the end, and for one piece
-before any rest. The two lemmas behind it are this step for `render` and for
-`visible_step`.
-
-```ken
-theorem pieces_give
-      (options : Options)
-      (given : Cursor → Octets → Octets)
-      (at_end : (cursor : Cursor) → Equal Octets (held_back cursor) (given cursor (Nil UInt8)))
-      (at_piece : (cursor : Cursor)
-        → (piece : Bytes)
-        → (rest : Octets)
-        → Equal
-        Octets
-        (then_given given (chunk_rendered options cursor piece) rest)
-        (given cursor (list_append UInt8 (bytes_to_list piece) rest)))
-      (pieces : List Bytes)
-    : (cursor : Cursor)
-      → Equal Octets (printed_from options cursor pieces) (given cursor (input_of pieces)) =
-  match pieces {
-    Nil ↦ at_end;
-    Cons piece more ↦
-      λcursor.
-        J
-          (λwhole _.
-            Equal Octets (then_pieces options (chunk_rendered options cursor piece) more) whole)
-          (piece_then
-            options
-            given
-            (chunk_rendered options cursor piece)
-            more
-            (pieces_give options given at_end at_piece more))
-          (at_piece cursor piece (input_of more))
-  }
-
-fn then_given
-      (given : Cursor → Octets → Octets) (rendered : Rendered) (rest : Octets)
-    : Octets =
-  match rendered {
-    MkRendered output next ↦ list_append UInt8 (bytes_to_list output) (given next rest)
-  }
-
-fn then_pieces (options : Options) (rendered : Rendered) (more : List Bytes) : Octets =
-  match rendered {
-    MkRendered output next ↦
-      list_append UInt8 (bytes_to_list output) (printed_from options next more)
-  }
-
-theorem piece_then
-      (options : Options)
-      (given : Cursor → Octets → Octets)
-      (rendered : Rendered)
-      (more : List Bytes)
-      (later : (cursor : Cursor)
-        → Equal
-        Octets
-        (printed_from options cursor more)
-        (given cursor (input_of more)))
-    : Equal Octets
-        (then_pieces options rendered more)
-        (then_given given rendered (input_of more)) =
-  match rendered {
-    MkRendered output next ↦
-      J
-        (λrest _.
-          Equal
-            Octets
-            (list_append UInt8 (bytes_to_list output) (printed_from options next more))
-            (list_append UInt8 (bytes_to_list output) rest))
-        Refl
-        (later next)
-  }
-
-theorem through_render
-      (options : Options) (cursor : Cursor) (piece : Bytes) (rest : Octets)
-    : Equal Octets
-        (then_given
-          (shown_from options)
-          (as_rendered (render options cursor (bytes_to_list piece)))
-          rest)
-        (shown_from options cursor (list_append UInt8 (bytes_to_list piece) rest)) =
-  J
-    (λwhole _.
-      Equal
-        Octets
-        (then_given
-          (shown_from options)
-          (as_rendered (render options cursor (bytes_to_list piece)))
-          rest)
-        whole)
-    (rendered_then options (render options cursor (bytes_to_list piece)) rest)
-    (render_in_parts options (bytes_to_list piece) rest cursor)
-
-fn as_rendered (step : Step) : Rendered =
-  match step {
-    MkStep emitted next ↦ MkRendered (list_to_bytes emitted) next
-  }
-
-theorem rendered_then
-      (options : Options) (step : Step) (rest : Octets)
-    : Equal Octets
-        (then_given (shown_from options) (as_rendered step) rest)
-        (then_shown options step rest) =
-  match step {
-    MkStep emitted next ↦ as_bytes emitted (shown_from options next rest)
-  }
-
-theorem as_bytes
-      (emitted : Octets) (rest : Octets)
-    : Equal Octets
-        (list_append UInt8 (bytes_to_list (list_to_bytes emitted)) rest)
-        (list_append UInt8 emitted rest) =
-  J
-    (λoctets _.
-      Equal
-        Octets
-        (list_append UInt8 (bytes_to_list (list_to_bytes emitted)) rest)
-        (list_append UInt8 octets rest))
-    Refl
-    (list_bytes_roundtrip emitted)
-
-fn line_at (mode : VisibleMode) (cursor : Cursor) (octets : Octets) : Octets =
-  match cursor {
-    MkCursor _ _ held ↦ line_from mode held octets
-  }
-
-theorem through_visible
-      (mode : VisibleMode) (cursor : Cursor) (piece : Bytes) (rest : Octets)
-    : Equal Octets
-        (then_given (line_at mode) (without_lines mode cursor (bytes_to_list piece)) rest)
-        (line_at mode cursor (list_append UInt8 (bytes_to_list piece) rest)) =
-  match cursor {
-    MkCursor number place held ↦
-      J
-        (λwhole _.
-          Equal
-            Octets
-            (then_given
-              (line_at mode)
-              (as_visible number place (visible_step mode held (bytes_to_list piece)))
-              rest)
-            whole)
-        (visible_then mode number place (visible_step mode held (bytes_to_list piece)) rest)
-        (line_in_parts mode held (bytes_to_list piece) rest)
-  }
-
-fn as_visible (number : Int) (place : Place) (step : VisibleStep) : Rendered =
-  match step {
-    MkVisibleStep emitted next ↦ MkRendered (list_to_bytes emitted) (MkCursor number place next)
-  }
-
-theorem visible_then
-      (mode : VisibleMode) (number : Int) (place : Place) (step : VisibleStep) (rest : Octets)
-    : Equal Octets
-        (then_given (line_at mode) (as_visible number place step) rest)
-        (then_line mode step rest) =
-  match step {
-    MkVisibleStep emitted next ↦ as_bytes emitted (line_from mode next rest)
-  }
-
-theorem end_of_line
-      (mode : VisibleMode) (cursor : Cursor)
-    : Equal Octets (held_back cursor) (line_at mode cursor (Nil UInt8)) =
-  match cursor {
-    MkCursor _ _ _ ↦ Refl
-  }
-```
-
-Without a line option a chunk goes through one `visible_step`, or is written as
-it is. `render` would give the same.
-
-```ken
-theorem by_octets
-      (options : Options)
-      (pieces : List Bytes)
-      (at_piece : (cursor : Cursor)
-        → (piece : Bytes)
-        → (rest : Octets)
-        → Equal
-        Octets
-        (then_given (shown_from options) (chunk_rendered options cursor piece) rest)
-        (shown_from options cursor (list_append UInt8 (bytes_to_list piece) rest)))
-    : Equal Octets
-        (printed options pieces)
-        (line_by_line options (split_lines (input_of pieces))) =
-  J
-    (λlines _. Equal Octets (printed options pieces) lines)
-    (pieces_give options (shown_from options) (λcursor. Refl) at_piece pieces beginning)
-    (render_line_by_line options (input_of pieces))
-
-theorem by_visible
-      (mode : VisibleMode) (pieces : List Bytes)
-    : Equal Octets
-        (printed (unnumbered mode) pieces)
-        (line_by_line (unnumbered mode) (split_lines (input_of pieces))) =
-  J
-    (λlines _. Equal Octets (printed (unnumbered mode) pieces) lines)
-    (J
-      (λshown _. Equal Octets (printed (unnumbered mode) pieces) shown)
-      (any_mode mode pieces)
-      (visible_is_render mode (input_of pieces) beginning))
-    (render_line_by_line (unnumbered mode) (input_of pieces))
-
-theorem any_mode
-      (mode : VisibleMode) (pieces : List Bytes)
-    : Equal Octets (printed (unnumbered mode) pieces) (visible_list mode (input_of pieces)) =
-  match mode {
-    MkVisibleMode v tab ends ↦
-      match v {
-        True ↦
-          by_line
-            (MkVisibleMode True tab ends)
-            pieces
-            (through_visible (MkVisibleMode True tab ends));
-        False ↦
-          match tab {
-            True ↦
-              by_line
-                (MkVisibleMode False True ends)
-                pieces
-                (through_visible (MkVisibleMode False True ends));
-            False ↦
-              match ends {
-                True ↦
-                  by_line
-                    (MkVisibleMode False False True)
-                    pieces
-                    (through_visible (MkVisibleMode False False True));
-                False ↦ without_marks pieces
-              }
-          }
-      }
-  }
-
-theorem by_line
-      (mode : VisibleMode)
-      (pieces : List Bytes)
-      (at_piece : (cursor : Cursor)
-        → (piece : Bytes)
-        → (rest : Octets)
-        → Equal
-        Octets
-        (then_given (line_at mode) (chunk_rendered (unnumbered mode) cursor piece) rest)
-        (line_at mode cursor (list_append UInt8 (bytes_to_list piece) rest)))
-    : Equal Octets (printed (unnumbered mode) pieces) (visible_list mode (input_of pieces)) =
-  pieces_give (unnumbered mode) (line_at mode) (end_of_line mode) at_piece pieces beginning
-
-theorem without_marks
-      (pieces : List Bytes)
-    : Equal Octets (printed plain pieces) (visible_list visible_off (input_of pieces)) =
-  trans
-    Octets
-    (printed plain pieces)
-    (input_of pieces)
-    (visible_list visible_off (input_of pieces))
-    (copies_the_input pieces)
-    (sym
-      Octets
-      (visible_list visible_off (input_of pieces))
-      (input_of pieces)
-      (visible_all_off (input_of pieces)))
-
-theorem visible_is_render
-      (mode : VisibleMode) (octets : Octets)
-    : (cursor : Cursor)
-      → Equal Octets (line_at mode cursor octets) (shown_from (unnumbered mode) cursor octets) =
-  match octets {
-    Nil ↦ end_either_way mode;
-    Cons x rest ↦
-      λcursor.
-        J
-          (λshown _. Equal Octets (line_at mode cursor (Cons UInt8 x rest)) shown)
-          (octet_either_way mode rest (visible_is_render mode rest) cursor x)
-          (one_octet_then (unnumbered mode) cursor x rest)
-  }
-
-theorem end_either_way
-      (mode : VisibleMode) (cursor : Cursor)
-    : Equal Octets
-        (line_at mode cursor (Nil UInt8))
-        (shown_from (unnumbered mode) cursor (Nil UInt8)) =
-  match cursor {
-    MkCursor _ _ _ ↦ Refl
-  }
-
-fn Either (mode : VisibleMode) (rest : Octets) : Omega =
-  (cursor : Cursor)
-    → Equal Octets
-    (line_at mode cursor rest)
-    (shown_from (unnumbered mode) cursor rest)
-
-theorem octet_either_way
-      (mode : VisibleMode)
-      (rest : Octets)
-      (later : Either mode rest)
-      (cursor : Cursor)
-      (x : UInt8)
-    : Equal Octets
-        (line_at mode cursor (Cons UInt8 x rest))
-        (then_shown (unnumbered mode) (render_octet (unnumbered mode) cursor x) rest) =
-  match cursor {
-    MkCursor number place held ↦
-      J
-        (λline _.
-          Equal
-            Octets
-            line
-            (then_shown
-              (unnumbered mode)
-              (render_octet (unnumbered mode) (MkCursor number place held) x)
-              rest))
-        (place_either_way mode rest later number place held x (is_newline x) Refl)
-        (line_in_parts mode held (one x) rest)
-  }
-
-theorem place_either_way
-      (mode : VisibleMode)
-      (rest : Octets)
-      (later : Either mode rest)
-      (number : Int)
-      (place : Place)
-      (held : VisibleState)
-      (x : UInt8)
-      (newline : Bool)
-    : Equal Bool newline (is_newline x)
-      → Equal Octets
-        (then_line mode (visible_step mode held (one x)) rest)
-        (then_shown
-          (unnumbered mode)
-          (render_octet (unnumbered mode) (MkCursor number place held) x)
-          rest) =
-  match place {
-    MidLine ↦
-      λ_.
-        moved_either_way
-          mode
-          rest
-          later
-          number
-          (after_octet x)
-          (visible_step mode held (one x));
-    LineStart after_blank ↦
-      λis_so.
-        J
-          (λfound _.
-            Equal
-              Octets
-              (then_line mode (visible_step mode held (one x)) rest)
-              (then_shown
-                (unnumbered mode)
-                (start_octet (unnumbered mode) number after_blank held x found)
-                rest))
-          (start_either_way mode rest later number after_blank held x newline)
-          is_so
-  }
-
-theorem start_either_way
-      (mode : VisibleMode)
-      (rest : Octets)
-      (later : Either mode rest)
-      (number : Int)
-      (after_blank : Bool)
-      (held : VisibleState)
-      (x : UInt8)
-      (newline : Bool)
-    : Equal Octets
-        (then_line mode (visible_step mode held (one x)) rest)
-        (then_shown
-          (unnumbered mode)
-          (start_octet (unnumbered mode) number after_blank held x newline)
-          rest) =
-  match newline {
-    True ↦
-      moved_either_way mode rest later number (LineStart True) (visible_step mode held (one x));
-    False ↦ moved_either_way mode rest later number MidLine (visible_step mode held (one x))
-  }
-
-theorem moved_either_way
-      (mode : VisibleMode)
-      (rest : Octets)
-      (later : Either mode rest)
-      (number : Int)
-      (place : Place)
-      (step : VisibleStep)
-    : Equal Octets
-        (then_line mode step rest)
-        (then_shown (unnumbered mode) (moved number place step) rest) =
-  match step {
-    MkVisibleStep emitted next ↦
-      J
-        (λshown _.
-          Equal
-            Octets
-            (list_append UInt8 emitted (line_from mode next rest))
-            (list_append UInt8 emitted shown))
-        Refl
-        (later (MkCursor number place next))
-  }
-
-fn unnumbered (mode : VisibleMode) : Options = MkOptions Unnumbered False mode
-```
-
-### Numbers and blank lines
-
-With `-n` every line counts, blank or not. After `-s` a blank line is never
-followed by another.
-
-```ken
-theorem every_line_counts
-      (mode : VisibleMode) (lines : List Octets)
-    : (number : Int)
-      → (after_blank : Bool)
-      → Equal Octets
-        (lines_printed (MkOptions EveryLine False mode) number after_blank lines)
-        (with_numbers number (map Octets Octets (visible_list mode) lines)) =
-  match lines {
-    Nil ↦ λnumber after_blank. Proved;
-    Cons line more ↦
-      λnumber after_blank.
-        cong
-          Octets
-          Octets
-          (lines_printed
-            (MkOptions EveryLine False mode)
-            (add_int number (1 : Int))
-            (is_blank line)
-            more)
-          (with_numbers (add_int number (1 : Int)) (map Octets Octets (visible_list mode) more))
-          (λrest.
-            list_append UInt8 (label number) (list_append UInt8 (visible_list mode line) rest))
-          (every_line_counts mode more (add_int number (1 : Int)) (is_blank line))
-  }
-
-theorem kept_apart
-      (lines : List Octets)
-    : (after_blank : Bool)
-      → IsTrue (no_blank_pair after_blank (kept_lines True after_blank lines)) =
-  match lines {
-    Nil ↦ λafter_blank. Proved;
-    Cons line more ↦
-      λafter_blank.
-        match after_blank {
-          False ↦ kept_apart more (is_blank line);
-          True ↦ apart_from_blank line more (is_blank line) Refl (kept_apart more)
-        }
-  }
-
-theorem apart_from_blank
-      (line : Octets) (more : List Octets) (blank : Bool)
-    : Equal Bool blank (is_blank line)
-      → ((after_blank : Bool)
-          → IsTrue
-          (no_blank_pair after_blank (kept_lines True after_blank more)))
-      → IsTrue (no_blank_pair True (kept_first True (is_blank line) line more)) =
-  match blank {
-    True ↦
-      λis_so later.
-        J
-          (λdropped _. IsTrue (no_blank_pair True (kept_first True dropped line more)))
-          (later True)
-          is_so;
-    False ↦
-      λis_so later.
-        J
-          (λdropped _. IsTrue (no_blank_pair True (kept_first True dropped line more)))
-          (J (λfound _. IsTrue (no_second_blank found more)) (later False) is_so)
-          is_so
-  }
-
-fn no_second_blank (blank : Bool) (more : List Octets) : Bool =
-  match blank {
-    True ↦ False;
-    False ↦ no_blank_pair blank (kept_lines True blank more)
-  }
-```
-
-The lines that `-s` keeps are found again when its output is split. That is so
-for a whole list of lines, and for a first line before such a list. Each needs
-the other.
-
-```ken
-theorem kept_lines_come_back
-      (pieces : List Bytes)
-    : Equal
-        (List Octets)
-        (kept_lines True False (split_lines (input_of pieces)))
-        (split_lines (printed squeezes pieces)) =
-  J
-    (λoutput _.
-      Equal
-        (List Octets)
-        (kept_lines True False (split_lines (input_of pieces)))
-        (split_lines output))
-    (split_again (input_of pieces) WholeList False)
-  (J (λoutput _. Equal Octets output (printed squeezes pieces)) (is_printed squeezes pieces)
-  (plain_lines first_number (kept_lines True False (split_lines (input_of pieces)))))
-
-theorem plain_lines
-      (number : Int) (lines : List Octets)
-    : Equal Octets
-        (numbered_lines Unnumbered visible_off number lines)
-        (list_concat UInt8 lines) =
-  match lines {
-    Nil ↦ Proved;
-    Cons line more ↦
-      J
-        (λrest _.
-          Equal
-            Octets
-            (numbered_lines Unnumbered visible_off number (Cons Octets line more))
-            (list_append UInt8 line rest))
-        (J
-          (λshown_line _.
-            Equal
-              Octets
-              (numbered_lines Unnumbered visible_off number (Cons Octets line more))
-              (list_append
-                UInt8
-                shown_line
-                (numbered_lines Unnumbered visible_off number more)))
-          Refl
-          (visible_all_off line))
-        (plain_lines number more)
-  }
-
-data Part = WholeList | FirstLine
-
-fn SplitAgain (part : Part) (lines : List Octets) : Omega =
-  match part {
-    WholeList ↦ (after_blank : Bool) → ComesBack (kept_lines True after_blank lines);
-    FirstLine ↦
-      match lines {
-        Nil ↦ Top;
-        Cons line more ↦
-          (after_blank : Bool) → ComesBack (Cons Octets line (kept_lines True after_blank more))
-      }
-  }
-
-fn ComesBack (lines : List Octets) : Omega =
-  Equal (List Octets) lines (split_lines (list_concat UInt8 lines))
-
-theorem split_again (octets : Octets) : (part : Part) → SplitAgain part (split_lines octets) =
-  match octets {
-    Nil ↦ nothing_to_split;
-    Cons x rest ↦ split_one_more x (is_newline x) (split_lines rest) Refl (split_again rest)
-  }
-
-theorem nothing_to_split (part : Part) : SplitAgain part (Nil Octets) =
-  match part {
-    WholeList ↦ λafter_blank. Proved;
-    FirstLine ↦ Proved
-  }
-
-theorem split_one_more
-      (x : UInt8)
-      (newline : Bool)
-      (lines : List Octets)
-      (is_so : Equal Bool newline (is_newline x))
-      (later : (part : Part) → SplitAgain part lines)
-      (part : Part)
-    : SplitAgain part (joined_line newline x lines) =
-  match part {
-    FirstLine ↦ first_again x newline lines is_so later;
-    WholeList ↦
-      whole_again x newline lines is_so later (first_again x newline lines is_so later)
-  }
-
-theorem split_first
-      (x : UInt8) (newline : Bool) (is_so : Equal Bool newline (is_newline x)) (octets : Octets)
-    : Equal
-        (List Octets)
-        (joined_line newline x (split_lines octets))
-        (split_lines (Cons UInt8 x octets)) =
-  J
-    (λfound _.
-      Equal
-        (List Octets)
-        (joined_line newline x (split_lines octets))
-        (joined_line found x (split_lines octets)))
-    Refl
-    is_so
-
-theorem first_again
-      (x : UInt8) (newline : Bool) (lines : List Octets)
-    : Equal Bool newline (is_newline x)
-      → ((part : Part) → SplitAgain part lines)
-      → SplitAgain FirstLine (joined_line newline x lines) =
-  match newline {
-    True ↦
-      λis_so later after_blank.
-        J
-          (λoctets _.
-            Equal
-              (List Octets)
-              (Cons Octets (one x) (kept_lines True after_blank lines))
-              octets)
-          (J
-            (λagain _.
-              Equal
-                (List Octets)
-                (Cons Octets (one x) (kept_lines True after_blank lines))
-                (Cons Octets (one x) again))
-            Refl
-            (later WholeList after_blank))
-          (split_first x True is_so (list_concat UInt8 (kept_lines True after_blank lines)));
-    False ↦
-      match lines {
-        Nil ↦ λis_so later after_blank. split_first x False is_so (Nil UInt8);
-        Cons line more ↦
-          λis_so later after_blank.
-            J
-              (λoctets _.
-                Equal
-                  (List Octets)
-                  (joined_line False x (Cons Octets line (kept_lines True after_blank more)))
-                  octets)
-              (J
-                (λagain _.
-                  Equal
-                    (List Octets)
-                    (joined_line False x (Cons Octets line (kept_lines True after_blank more)))
-                    (joined_line False x again))
-                Refl
-                (later FirstLine after_blank))
-              (split_first
-                x
-                False
-                is_so
-                (list_concat UInt8 (Cons Octets line (kept_lines True after_blank more))))
-      }
-  }
-
-theorem whole_again
-      (x : UInt8) (newline : Bool) (lines : List Octets)
-    : Equal Bool newline (is_newline x)
-      → ((part : Part) → SplitAgain part lines)
-      → SplitAgain FirstLine (joined_line newline x lines)
-      → SplitAgain WholeList (joined_line newline x lines) =
-  match newline {
-    True ↦
-      λis_so later first after_blank.
-        whole_or_rest
-          (one x)
-          lines
-          first
-          (later WholeList True)
-          (bool_and after_blank (is_blank (one x)));
-    False ↦
-      match lines {
-        Nil ↦
-          λis_so later first after_blank.
-            J
-              (λblank _.
-                ComesBack (kept_first True (bool_and after_blank blank) (one x) (Nil Octets)))
-              (not_dropped after_blank (one x) (Nil Octets) (first (is_blank (one x))))
-              is_so;
-        Cons line more ↦
-          λis_so later first after_blank.
-            J
-              (λblank _.
-                ComesBack
-                  (kept_first True (bool_and after_blank blank) (Cons UInt8 x line) more))
-              (not_dropped
-                after_blank
-                (Cons UInt8 x line)
-                more
-                (first (is_blank (Cons UInt8 x line))))
-              is_so
-      }
-  }
-
-theorem whole_or_rest
-      (line : Octets)
-      (more : List Octets)
-      (first : (after_blank : Bool)
-        → ComesBack
-        (Cons Octets line (kept_lines True after_blank more)))
-      (rest : ComesBack (kept_lines True True more))
-      (dropped : Bool)
-    : ComesBack (kept_first True dropped line more) =
-  match dropped {
-    True ↦ rest;
-    False ↦ first (is_blank line)
-  }
-
-theorem not_dropped
-      (after_blank : Bool)
-      (line : Octets)
-      (more : List Octets)
-      (whole : ComesBack (kept_first True False line more))
-    : ComesBack (kept_first True (bool_and after_blank False) line more) =
-  match after_blank {
-    True ↦ whole;
-    False ↦ whole
-  }
-```
-
-### Octets that can be seen
-
-A line is shown by `visible_under_v`. A number consists of spaces, digits and a
-TAB.
-
-```ken
-theorem lines_visible
-      (options : Options)
-      (each : (line : Octets)
-        → IsTrue
-        (all_octets is_octet line)
-        → IsTrue
-        (all_octets (is_visible False) (visible_list (mode_of options) line)))
-      (lines : List Octets)
-    : (number : Int)
-      → (after_blank : Bool)
-      → IsTrue (all_lines is_octet lines)
-      → IsTrue
-        (all_octets (is_visible False) (lines_printed options number after_blank lines)) =
-  match lines {
-    Nil ↦ λnumber after_blank _. no_line_visible options number after_blank;
-    Cons line more ↦
-      λnumber after_blank known.
-        J
-          (λoutput _. IsTrue (all_octets (is_visible False) output))
-          (first_visible
-            options
-            number
-            (drops options after_blank (is_blank line))
-            (is_blank line)
-            line
-            more
-            (each
-              line
-              ((proof left for bool_and)
-                (all_octets is_octet line)
-                (all_lines is_octet more)
-                known))
-            (λnext blank.
-              lines_visible
-                options
-                each
-                more
-                next
-                blank
-                ((proof right for bool_and)
-                  (all_octets is_octet line)
-                  (all_lines is_octet more)
-                  known)))
-          (first_line options number after_blank line more)
-  }
-
-theorem no_line_visible
-      (options : Options) (number : Int) (after_blank : Bool)
-    : IsTrue
-        (all_octets
-          (is_visible False)
-          (lines_printed options number after_blank (Nil Octets))) =
-  match options {
-    MkOptions _ _ _ ↦ Proved
-  }
-
-theorem first_visible
-      (options : Options)
-      (number : Int)
-      (dropped : Bool)
-      (blank : Bool)
-      (line : Octets)
-      (more : List Octets)
-      (this : IsTrue (all_octets (is_visible False) (visible_list (mode_of options) line)))
-      (later : (next : Int)
-        → (blank : Bool)
-        → IsTrue
-        (all_octets (is_visible False) (lines_printed options next blank more)))
-    : IsTrue
-        (all_octets
-          (is_visible False)
-          (dropped_or_printed options number dropped blank line more)) =
-  match dropped {
-    True ↦ later number True;
-    False ↦
-      number_visible
-        (gets_number (numbering_of options) blank)
-        number
-        (λn.
-          list_append
-            UInt8
-            (visible_list (mode_of options) line)
-            (lines_printed options n blank more))
-        (λn.
-          (proof joined for all_octets)
-            (is_visible False)
-            (visible_list (mode_of options) line)
-            (lines_printed options n blank more)
-            this
-            (later n blank))
-  }
-
-theorem number_visible
-      (counted : Bool)
-      (number : Int)
-      (output : Int → Octets)
-      (each : (n : Int) → IsTrue (all_octets (is_visible False) (output n)))
-    : IsTrue (all_octets (is_visible False) (if_numbered counted number output)) =
-  match counted {
-    False ↦ each number;
-    True ↦
-      (proof joined for all_octets)
-        (is_visible False)
-        (label number)
-        (output (add_int number (1 : Int)))
-        (label_visible number)
-        (each (add_int number (1 : Int)))
-  }
-
-theorem label_visible (number : Int) : IsTrue (all_octets (is_visible False) (label number)) =
-  (proof joined for all_octets)
-    (is_visible False)
-    (spaces_before six_spaces (decimal_octets number))
-    (list_append UInt8 (decimal_octets number) (one tab))
-    (spaces_visible six_spaces (decimal_octets number) Proved)
-    ((proof joined for all_octets)
+const PrintsOnlyVisibleOctets : Prop =
+  (numbering : Numbering)
+    → (squeeze : Bool)
+    → (tab_shown : Bool)
+    → (ends : Bool)
+    → (pieces : List Bytes)
+    → IsTrue
+    (all_octets is_octet (input_of pieces))
+    → IsTrue
+    (all_octets
       (is_visible False)
-      (decimal_octets number)
-      (one tab)
-      (digits_visible (decimal_octets number) ((proof only_digits for decimal_octets) number))
-      Proved)
+      (printed (MkOptions numbering squeeze (MkVisibleMode True tab_shown ends)) pieces))
+```
 
-theorem spaces_visible
-      (spaces : Octets) (digits : Octets)
-    : IsTrue (all_octets (is_visible False) spaces)
-      → IsTrue (all_octets (is_visible False) (spaces_before spaces digits)) =
-  match digits {
-    Nil ↦ λall. all;
-    Cons _ more ↦
-      match spaces {
-        Nil ↦ λ_. Proved;
-        Cons first fewer ↦
-          λall.
-            spaces_visible
-              fewer
-              more
-              ((proof right for bool_and)
-                (is_visible False first)
-                (all_octets (is_visible False) fewer)
-                all)
+### The whole program
+
+The claims above speak of `printed`. These two speak of `main`, as it runs
+against the model of files and streams in `Capability.System.HostModel`.
+
+`all_given` says what the operands give: the octets of each one, and why it
+failed, if it did. An operand that cannot be opened gives no octets. One that
+ends with an error gives those before the error.
+
+```ken
+-- What one operand gives: its name, its octets, and the failure behind them, if any.
+data Given = MkGiven Bytes Octets (Option ResourceError)
+
+-- What all operands give, one after another. `stands` is what stands under a name, and `input`
+-- is what is left of standard input, with the error behind it, if any.
+fn all_given
+      (stands : Bytes → ResourceOpenMode → Result FileError ModelFile)
+      (input : Octets)
+      (end : Option IOError)
+      (names : List Bytes)
+    : List Given =
+  match names {
+    Nil ↦ Nil Given;
+    Cons name rest ↦
+      Cons
+        Given
+        (one_given stands input end name (operand_kind name))
+        (all_given stands (input_after input (operand_kind name)) end rest)
+  }
+
+fn one_given
+      (stands : Bytes → ResourceOpenMode → Result FileError ModelFile)
+      (input : Octets)
+      (end : Option IOError)
+      (name : Bytes)
+      (kind : OperandKind)
+    : Given =
+  match kind {
+    StandardInput ↦ MkGiven name input (host_failure end);
+    NoFile ↦ gives_nothing name IOError.NotFound;
+    NamedFile ↦ file_gives name (stands name ResourceOpenMode.ResourceRead)
+  }
+
+-- A second `-` finds standard input at its end.
+fn input_after (input : Octets) (kind : OperandKind) : Octets =
+  match kind {
+    StandardInput ↦ Nil UInt8;
+    NoFile ↦ input;
+    NamedFile ↦ input
+  }
+
+fn gives_nothing (name : Bytes) (cause : IOError) : Given =
+  MkGiven name (Nil UInt8) (Some ResourceError (ResourceError.ResourceHostIO cause))
+
+-- A file may end with an error, as a folder does, or a file with a bad sector.
+fn file_gives (name : Bytes) (found : Result FileError ModelFile) : Given =
+  match found {
+    Err error ↦
+      match error {
+        MkFileError _ _ cause ↦ gives_nothing name cause
+      };
+    Ok file ↦
+      match file {
+        MkModelFile octets end _ ↦ MkGiven name octets end
       }
   }
 
-theorem digits_visible
-      (digits : Octets)
-    : IsTrue (all_digits digits) → IsTrue (all_octets (is_visible False) digits) =
-  match digits {
-    Nil ↦ λ_. Proved;
-    Cons x rest ↦
-      λall.
-        and_true
-          (is_visible False x)
-          (all_octets (is_visible False) rest)
-          (digit_visible x ((proof left for bool_and) (is_digit x) (all_digits rest) all))
-          (digits_visible rest ((proof right for bool_and) (is_digit x) (all_digits rest) all))
+fn host_failure (end : Option IOError) : Option ResourceError =
+  match end {
+    None ↦ None ResourceError;
+    Some cause ↦ Some ResourceError (ResourceError.ResourceHostIO cause)
   }
 
-fn is_byte (b : UInt8) (code : Int) : Bool = eq_int (uint8_to_int b) code
+-- What the names give in this world.
+fn given_in (world : World) (cap : Nat) (names : List Bytes) : List Given =
+  given_from (names_of world cap) (standard_input world) names
 
-theorem digit_visible (x : UInt8) (digit : IsTrue (is_digit x)) : IsTrue (is_visible False x) =
-  let code : Int =
-    uint8_to_int x
-  in
-    or_left
-      (bool_and (leq_int 32 code) (leq_int code 126))
-      (bool_or (is_newline x) (is_byte x 9))
-      (and_true
-        (leq_int 32 code)
-        (leq_int code 126)
-        ((Ord_instance_Int).trans
-          32
-          48
-          code
-          Proved
-          ((proof left for bool_and) (leq_int 48 code) (leq_int code 57) digit))
-        ((Ord_instance_Int).trans
-          code
-          57
-          126
-          ((proof right for bool_and) (leq_int 48 code) (leq_int code 57) digit)
-          Proved))
-
-theorem line_visible
-      (tab_shown : Bool)
-      (ends : Bool)
-      (line : Octets)
-      (known : IsTrue (all_octets is_octet line))
-    : IsTrue
-        (all_octets
-          (is_visible False)
-          (visible_list (MkVisibleMode True tab_shown ends) line)) =
-  (proof wider for all_octets)
-    (is_visible tab_shown)
-    (is_visible False)
-    (tab_or_not tab_shown)
-    (visible_list (MkVisibleMode True tab_shown ends) line)
-    (visible_under_v tab_shown ends line known)
-
-theorem tab_or_not
-      (tab_shown : Bool) (x : UInt8)
-    : IsTrue (is_visible tab_shown x) → IsTrue (is_visible False x) =
-  match tab_shown {
-    False ↦ λvisible. visible;
-    True ↦
-      tab_as_well
-        (bool_and (leq_int 32 (uint8_to_int x)) (leq_int (uint8_to_int x) 126))
-        (is_newline x)
-        (is_byte x 9)
+fn given_from
+      (stands : Bytes → ResourceOpenMode → Result FileError ModelFile)
+      (input : ModelInput)
+      (names : List Bytes)
+    : List Given =
+  match input {
+    MkModelInput octets end _ ↦ all_given stands octets end names
   }
+```
 
-theorem tab_as_well
-      (printable : Bool) (newline : Bool) (is_tab : Bool)
-    : IsTrue (bool_or printable (bool_or newline False))
-      → IsTrue (bool_or printable (bool_or newline is_tab)) =
-  match printable {
-    True ↦ λ_. Proved;
-    False ↦
-      match newline {
-        True ↦ λ_. Proved;
-        False ↦ λnone. absurd none
+`all_printed` is the plain description of a whole run: everything that the
+operands gave, rendered by `printed`, and a message for each one that failed.
+The exit code is 0 exactly if none did. How a message reads is not described
+here: `about` and `message_line` are the program's own, and the recorded rows
+compare them with GNU.
+
+```ken
+fn pieces_given (all : List Given) : List Bytes =
+  match all {
+    Nil ↦ Nil Bytes;
+    Cons given rest ↦
+      match given {
+        MkGiven _ octets _ ↦ Cons Bytes (list_to_bytes octets) (pieces_given rest)
       }
   }
 
-theorem known_lines
-      (octets : Octets) (known : IsTrue (all_octets is_octet octets))
-    : IsTrue (all_lines is_octet (split_lines octets)) =
-  lines_of_all
-    is_octet
-    (split_lines octets)
-    (J
-      (λinput _. IsTrue (all_octets is_octet input))
-      known
-      (sym Octets (list_concat UInt8 (split_lines octets)) octets (lines_concat octets)))
+-- One line for each operand that failed.
+fn messages (all : List Given) : Octets =
+  match all {
+    Nil ↦ Nil UInt8;
+    Cons given rest ↦
+      match given {
+        MkGiven name _ failure ↦
+          match failure {
+            None ↦ messages rest;
+            Some why ↦
+              list_append UInt8 (bytes_to_list (message_line (about name why))) (messages rest)
+          }
+      }
+  }
 
-fn all_lines (fits : UInt8 → Bool) (lines : List Octets) : Bool =
-  match lines {
+fn nothing_failed (all : List Given) : Bool =
+  match all {
     Nil ↦ True;
-    Cons line more ↦ bool_and (all_octets fits line) (all_lines fits more)
+    Cons given rest ↦
+      match given {
+        MkGiven _ _ failure ↦
+          match failure {
+            None ↦ nothing_failed rest;
+            Some _ ↦ False
+          }
+      }
   }
 
-theorem lines_of_all
-      (fits : UInt8 → Bool) (lines : List Octets)
-    : IsTrue (all_octets fits (list_concat UInt8 lines)) → IsTrue (all_lines fits lines) =
-  match lines {
-    Nil ↦ λ_. Proved;
-    Cons line more ↦
-      λall.
-        let parts =
-          (proof parts for all_octets) fits line (list_concat UInt8 more) all
-        in
-          and_true
-            (all_octets fits line)
-            (all_lines fits more)
-            ((proof left for bool_and)
-              (all_octets fits line)
-              (all_octets fits (list_concat UInt8 more))
-              parts)
-            (lines_of_all
-              fits
-              more
-              ((proof right for bool_and)
-                (all_octets fits line)
-                (all_octets fits (list_concat UInt8 more))
-                parts))
+-- No operand is longer than the loop can read, about 2^55 octets.
+fn all_short (all : List Given) : Bool =
+  match all {
+    Nil ↦ True;
+    Cons given rest ↦
+      match given {
+        MkGiven _ octets _ ↦
+          bool_and (lt_nat (list_length UInt8 octets) most_turns) (all_short rest)
+      }
   }
+
+-- The names that the arguments ask for. `read_command_line` gives them last one first, and no
+-- name means standard input.
+fn names_asked (operands : List Bytes) : List Bytes =
+  match operands {
+    Nil ↦ Cons Bytes standard_input_name (Nil Bytes);
+    Cons _ _ ↦ reverse Bytes operands
+  }
+
+-- What can be seen at the end: the exit code, standard output, standard error, the files and
+-- buffers that are still open, and whether anything was asked that the model does not describe.
+data Seen = MkSeen ExitCode Octets Octets (List OpenFile) (List OpenBuffer) Bool
+
+fn seen (ended : Prod ExitCode World) : Seen =
+  match ended {
+    MkProd code last ↦
+      MkSeen
+        code
+        (accepted (standard_output last))
+        (accepted (standard_error last))
+        (open_files last)
+        (open_buffers last)
+        (other_visited last)
+  }
+
+-- All that the operands gave, printed behind what stood there, a message for each that failed,
+-- and no handle left.
+fn all_printed (world : World) (options : Options) (all : List Given) : Seen =
+  MkSeen
+    (code_for (nothing_failed all))
+    (list_append UInt8 (accepted (standard_output world)) (printed options (pieces_given all)))
+    (list_append UInt8 (accepted (standard_error world)) (messages all))
+    (open_files world)
+    (open_buffers world)
+    (other_visited world)
+
+fn code_for (well : Bool) : ExitCode =
+  match well {
+    True ↦ ExitCode.Success;
+    False ↦ ExitCode.Failure 1
+  }
+```
+
+**If the host refuses nothing, a run ends as described.** The files may be
+missing or end with an error. How many octets each read and each write takes is
+left open. `all_short` asks that no operand is longer than the loop can read.
+
+```ken
+-- The host refuses no read, write, buffer or release, and both outputs are open. How many
+-- octets each read and each write takes is left open.
+fn NothingRefused (world : World) : Prop =
+  And (NeverRefuses ResourceError (read_chances world))
+  (And (AllGranted (buffer_chances world))
+  (And (AllGranted (release_chances world))
+  (And (ReadsOn (standard_input world))
+  (And (WritesOn (standard_output world))
+  (WritesOn (standard_error world))))))
+
+fn ReadsOn (input : ModelInput) : Prop =
+  match input {
+    MkModelInput _ _ chances ↦ NeverRefuses IOError chances
+  }
+
+fn WritesOn (output : ModelOutput) : Prop =
+  match output {
+    MkModelOutput open _ chances ↦
+      match open {
+        False ↦ Bottom;
+        True ↦ NeverRefuses IOError chances
+      }
+  }
+```
+
+```ken
+const PrintsEveryOperand : Prop =
+  (number : (k : ResourceKind) → Resource k → Nat)
+    → (cap_number : Cap ReadOnly → Nat)
+    → (host : HostAnswers ReadOnly World)
+    → (agrees : HostAgrees ReadOnly World number cap_number host says)
+    → (cap : Cap ReadOnly)
+    → (arguments : List Bytes)
+    → (environment : List (Prod Bytes Bytes))
+    → (directory : Bytes)
+    → (world : World)
+    → (options : Options)
+    → (operands : List Bytes)
+    → Equal
+    (Result Ending Asked)
+    (read_command_line arguments)
+    (Ok Ending Asked (MkAsked options operands))
+    → IsTrue
+    (all_short (given_in world (cap_number cap) (names_asked operands)))
+    → NothingRefused world → Equal Seen
+    (seen
+      (run_host
+        ReadOnly
+        World
+        ExitCode
+        number
+        cap_number
+        host
+        after
+        world
+        (main
+          (MkProcessInput arguments environment directory)
+          (ProgramCaps.MkProgramCaps ReadOnly cap))))
+    (all_printed world options (given_in world (cap_number cap) (names_asked operands)))
+```
+
+**An exit code of 0 means that all was printed,** whatever the host refuses.
+Standard output has to be open, since a closed one takes every write and drops
+it.
+
+```ken
+fn SuccessMeans
+      (world : World) (options : Options) (all : List Given) (ended : Prod ExitCode World)
+    : Prop =
+  match ended {
+    MkProd code last ↦
+      match code {
+        ExitCode.Failure _ ↦ Top;
+        ExitCode.Success ↦
+          And (IsTrue (nothing_failed all))
+          (And
+            (Equal
+              Octets
+              (accepted (standard_output last))
+              (list_append
+                UInt8
+                (accepted (standard_output world))
+                (printed options (pieces_given all))))
+          (Equal ModelOutput (standard_error last) (standard_error world)))
+      }
+  }
+
+const SuccessMeansAllWasPrinted : Prop =
+  (number : (k : ResourceKind) → Resource k → Nat)
+    → (cap_number : Cap ReadOnly → Nat)
+    → (host : HostAnswers ReadOnly World)
+    → (agrees : HostAgrees ReadOnly World number cap_number host says)
+    → (cap : Cap ReadOnly)
+    → (arguments : List Bytes)
+    → (environment : List (Prod Bytes Bytes))
+    → (directory : Bytes)
+    → (world : World)
+    → (options : Options)
+    → (operands : List Bytes)
+    → Equal
+    (Result Ending Asked)
+    (read_command_line arguments)
+    (Ok Ending Asked (MkAsked options operands))
+    → Equal Bool
+    (is_open (standard_output world))
+    True → SuccessMeans world options
+    (given_in world (cap_number cap) (names_asked operands))
+    (run_host
+      ReadOnly
+      World
+      ExitCode
+      number
+      cap_number
+      host
+      after
+      world
+      (main
+        (MkProcessInput arguments environment directory)
+        (ProgramCaps.MkProgramCaps ReadOnly cap)))
 ```
 
 ## Authoring findings
 
-- **The theorems cost the program nothing.** The native program has the same
-  size with and without them. Checking the page takes 1.8 s of processor time
-  with an optimized `ken`, and took 1.4 s before.
+- **The theorems cost the program nothing.** They stand in a file of their own,
+  so a run does not check them. The program got a few named steps, since a
+  theorem cannot speak of a function without a name.
+- **Two theorems, one proof.** What holds if nothing is refused and what an exit
+  code of 0 means are proved together, with one switch for what may be assumed.
+- **Two literals are never equal for the kernel.** Each `b"-"` or text in the
+  source gets a constant of its own, also if it reads the same. So a theorem and
+  the program have to take such a text from one definition, as they do with
+  `standard_input_name`, `write_problem` and `message_line`.
+- **The model's laws carry most of it.** That the pieces join to the whole input
+  and that both handles are released is proved once, in
+  `Capability.System.OperandModel`.
 - **A test that is as good as its definition.** The first version of
   `gets_number` used two functions of the program. The theorem held, and would
   have held with a wrong number under `-b` too.

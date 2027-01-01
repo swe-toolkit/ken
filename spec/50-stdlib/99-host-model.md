@@ -345,69 +345,29 @@ use a `Done` before the bound with a distinct reply waiting afterward, and
 an all-`Again` control at the same bound. An unexpected visit or wrong state
 must be visible even when the return value alone would still agree.
 
-## 5. The theorem for `cat`
+## 5. The theorems for `cat`
 
 The target is the action built by the checked `main` of `examples/cat`, not a
-second action supplied by the proof's caller. `CatObservation` consists of
-stdout octets, stderr octets, `ExitCode`, and the undescribed-visit indicator.
-`cat_observe` takes these from the result and final world, not from a log of
-attempted writes. Its stream fields are the accepted octets added by this
-invocation, excluding any prior bytes in the initial world. `cat_expected`
-is a **specified pure calculation**, not another invocation
-of `main` or `run_host`, and sets the undescribed-visit indicator to false.
-It uses the argument bytes in `input`, the authority as described by
-`cap_number`, and the initial world with its choices. The following is the
-required Ken statement; it is not an assumed theorem or a supplied proof:
+second action supplied by the proof's caller. Two theorems speak of it. Both
+hold for every host that agrees with the model and for every argument list that
+the program reads as options and operands. What is observed is taken from the
+result and the final world, not from a log of attempted writes. What is expected
+is a pure calculation from the options and from what stands under each name, not
+another run.
 
-```ken
-pub theorem cat_agrees
-      (number : (k : ResourceKind) → Resource k → Nat)
-      (cap_number : Cap ReadOnly → Nat)
-      (host : HostAnswers ReadOnly World)
-      (agrees : HostAgrees ReadOnly World number cap_number host says)
-      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
-      (initial : World) (clean : Equal Bool (other_visited initial) False)
-  : Equal CatObservation
-      (cat_observe
-        initial
-        (run_host ReadOnly World ExitCode number cap_number host after
-          initial (main input caps)))
-      (cat_expected input (cat_cap_number cap_number caps) initial)
-```
+- `prints_every_operand`: if both output streams are open, the world refuses no
+  read, write, allocation or release, and no operand is longer than the loop can
+  read, then standard output has the rendered octets of the operands, in order,
+  behind what it held. Standard error has one message for each operand that
+  could not be opened or that ended with an error. The exit code is `Success`
+  exactly if there is none. No handle of the run is left open, and the indicator
+  of undescribed visits is as it was. How many octets each transfer moves is
+  left open.
+- `success_means_all_was_printed`: in every world whose standard output is open,
+  an exit code of `Success` means that no operand failed, that standard output
+  has all of the rendered octets behind what it held, and that standard error is
+  as it was.
 
-Here `other_visited` is the world's indicator and `cat_cap_number` applies
-`cap_number` to the capability inside `caps`; it does not resolve or mint a
-capability. To calculate the expected observation:
-
-1. Interpret the operands and options in order. An argument refusal gives
-   its diagnostic and failure status without reading input; help and version
-   take the text-output path. With no file operands the run uses standard
-   input. Each `-` continues from its position; each named operand starts at
-   the beginning of a separately opened file.
-2. In the run case account for the buffer bracket. Take admitted input
-   prefixes in order and pass them through the pure rendering rules, carrying
-   the cursor across reads and operands (`85` for visible octets). Plain mode
-   emits exactly the successful input bytes before errors. Finish any held
-   rendering byte after the last operand if the program reaches that point.
-   Account for the loop bound: `Again` at exhaustion reports `File too large`,
-   not EOF or a successful copy.
-3. Append only the bytes accepted for each output or report, following the
-   world's write outcomes. An ordinary operand failure reports the quoted
-   operand and cause and makes the final status a failure, without restarting
-   the renderer. An output failure stops copying; broken pipe takes the
-   failure exit without the usual write-error message. A report can itself
-   be refused or partially accepted. File close failure is reported only
-   when no earlier error for that file takes precedence; buffer allocation
-   and settlement failures use their own diagnostics. `95` supplies the
-   reason bytes; the program supplies the `cat: ` framing, operand quoting
-   and LF. In a copying invocation that reaches EOF on each operand within
-   the bound, with successful acquisition and settlement and all writes
-   delivered, the observation has the rendered input, no new stderr bytes
-   and `ExitCode.Success`.
-
-This statement covers arbitrary operands, errors and admissible transfer
-choices in the stated world. It is not a process termination, blocking or
-signal theorem about Linux, nor a theorem of GNU equivalence. The checked
-prelude description and fold belong to `LANG-HOST-ANSWERS-DESCRIBED`; the
-world and catalog laws belong to `CAT-HOST-MODEL`. The statement here does
-not claim that either implementation or the `cat` proof has landed.
+Not stated: what a run leaves behind after a refused write, the texts of
+`--help`, `--version` and refused arguments, termination, blocking, signals, and
+equivalence with GNU.

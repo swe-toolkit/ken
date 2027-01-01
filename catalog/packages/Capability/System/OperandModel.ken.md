@@ -55,11 +55,13 @@ import Capability.System.HostModel
     MkModelFile,
     MkModelInput,
     MkWindow,
+    Moves,
     ModelFile,
     ModelHost,
     ModelOutput,
     NeverRefuses,
     Reading,
+    Refuses,
     ReadsPiece,
     ReadsWell,
     Window,
@@ -916,6 +918,13 @@ theorem counting_is_a_function
 4. If the step writes what a `pass` of
    [`Data.Collections.StepThrough`](../../Data/Collections/StepThrough.ken.md)
    gives, `pieces_do_not_show` makes one pass over the whole file of it.
+
+**For a claim about any world,** where reads, the buffer and releases may be
+refused, or the file ends with an error, take `operand_ends` and
+`operand_is_refused` in place of step 1, and `feed_folds_the_pieces` in place of
+step 3. `pieces_are_the_octets`, `reads_to_the_end` and `reads_it_all` say which
+octets came and how the reads ended, and `feed_leaves` what the next operand
+finds. `examples/cat/cat_proof.ken.md` uses them for a whole tool.
 
 `crates/ken-elaborator/tests/fixtures/operand_model/squeeze.ken` is such a proof
 from end to end. Its program writes a run of the same octet once.
@@ -2511,6 +2520,236 @@ theorem first_arrives
   }
 ```
 
+`reads_to_the_end` and `reads_it_all` say how the reads end. If they end at the
+end, nothing is left and no error stands behind the octets, in every world. If no
+read is refused and there are more reads than octets, they always arrive there, or
+at the error that stands behind the last octet.
+
+```ken
+pub fn ReadsToTheEnd (e : Type) (end : Option e) (arrived : Arrived e) : Prop =
+  match arrived {
+    MkArrived _ ended left ↦
+      match ended {
+        AtTheEnd ↦ And (Equal (List UInt8) left (Nil UInt8)) (Equal (Option e) end (None e));
+        AtFailure _ ↦ Top;
+        AtTheBound ↦ Top
+      }
+  }
+
+pub fn ReadsItAll (e : Type) (end : Option e) (arrived : Arrived e) : Prop =
+  match arrived {
+    MkArrived _ ended left ↦
+      match ended {
+        AtTheEnd ↦ And (Equal (List UInt8) left (Nil UInt8)) (Equal (Option e) end (None e));
+        AtFailure error ↦
+          And (Equal (List UInt8) left (Nil UInt8)) (Equal (Option e) end (Some e error));
+        AtTheBound ↦ Bottom
+      }
+  }
+
+pub theorem reads_to_the_end
+      (e : Type) (end : Option e) (room : Nat) (reads : Nat)
+    : (chances : List (Chance e))
+      → (octets : List UInt8)
+      → ReadsToTheEnd e end (arrivals e end room reads chances octets) =
+  match reads {
+    Zero ↦ λ_ _. Proved;
+    Suc fewer ↦
+      λchances octets.
+        onward_to_the_end
+          e
+          end
+          room
+          fewer
+          (reads_to_the_end e end room fewer)
+          chances
+          octets
+          (reading e octets end room chances)
+          (reads_piece e octets end room chances)
+  }
+
+theorem onward_to_the_end
+      (e : Type)
+      (end : Option e)
+      (room : Nat)
+      (fewer : Nat)
+      (rest : (chances : List (Chance e))
+        → (octets : List UInt8)
+        → ReadsToTheEnd
+        e
+        end
+        (arrivals e end room fewer chances octets))
+      (chances : List (Chance e))
+      (octets : List UInt8)
+      (found : Reading e)
+    : ReadsPiece e octets end found
+      → ReadsToTheEnd e end (arrivals_onward e end room fewer chances octets found) =
+  match found {
+    FindsEnd ↦ λended. ended;
+    FindsError _ ↦ λ_. Proved;
+    Finds x taken left ↦
+      λ_.
+        first_to_the_end
+          e
+          end
+          (Cons UInt8 x taken)
+          (arrivals e end room fewer (later (Chance e) chances) left)
+          (rest (later (Chance e) chances) left)
+  }
+
+theorem first_to_the_end
+      (e : Type) (end : Option e) (piece : List UInt8) (arrived : Arrived e)
+    : ReadsToTheEnd e end arrived → ReadsToTheEnd e end (piece_first e piece arrived) =
+  match arrived {
+    MkArrived _ _ _ ↦ λheld. held
+  }
+
+pub theorem reads_it_all
+      (e : Type) (end : Option e) (room : Nat) (reads : Nat)
+    : (chances : List (Chance e))
+      → (octets : List UInt8)
+      → NeverRefuses e chances
+      → Within octets reads
+      → ReadsItAll e end (arrivals e end room reads chances octets) =
+  match reads {
+    Zero ↦ λ_ _ _ within. absurd within;
+    Suc fewer ↦
+      λchances octets calm within.
+        onward_all
+          e
+          end
+          room
+          fewer
+          (reads_it_all e end room fewer)
+          chances
+          octets
+          calm
+          within
+          (reading e octets end room chances)
+          (reads_piece e octets end room chances)
+          (reads_calmly e octets end room chances calm)
+  }
+
+theorem onward_all
+      (e : Type)
+      (end : Option e)
+      (room : Nat)
+      (fewer : Nat)
+      (rest : (chances : List (Chance e))
+        → (octets : List UInt8)
+        → NeverRefuses
+        e
+        chances
+        → Within
+        octets
+        fewer
+        → ReadsItAll
+        e
+        end
+        (arrivals e end room fewer chances octets))
+      (chances : List (Chance e))
+      (octets : List UInt8)
+      (calm : NeverRefuses e chances)
+      (within : Within octets (Suc fewer))
+      (found : Reading e)
+    : ReadsPiece e octets end found
+      → CalmRead e octets end found
+      → ReadsItAll e end (arrivals_onward e end room fewer chances octets found) =
+  match found {
+    FindsEnd ↦ λended _. ended;
+    FindsError _ ↦ λ_ at_end. at_end;
+    Finds x taken left ↦
+      λpiece _.
+        first_all
+          e
+          end
+          (Cons UInt8 x taken)
+          (arrivals e end room fewer (later (Chance e) chances) left)
+          (rest
+            (later (Chance e) chances)
+            left
+            (later_never_refuses e chances calm)
+            (read_leaves_within octets fewer x taken left piece within))
+  }
+
+theorem first_all
+      (e : Type) (end : Option e) (piece : List UInt8) (arrived : Arrived e)
+    : ReadsItAll e end arrived → ReadsItAll e end (piece_first e piece arrived) =
+  match arrived {
+    MkArrived _ _ _ ↦ λheld. held
+  }
+
+-- A host that refuses nothing gives an error only behind the last octet.
+fn CalmRead (e : Type) (octets : List UInt8) (end : Option e) (found : Reading e) : Prop =
+  match found {
+    FindsError error ↦
+      And (Equal (List UInt8) octets (Nil UInt8)) (Equal (Option e) end (Some e error));
+    FindsEnd ↦ Top;
+    Finds _ _ _ ↦ Top
+  }
+
+theorem reads_calmly
+      (e : Type) (octets : List UInt8) (end : Option e) (room : Nat) (chances : List (Chance e))
+    : NeverRefuses e chances → CalmRead e octets end (reading e octets end room chances) =
+  match chances {
+    Nil ↦
+      match octets {
+        Nil ↦
+          match end {
+            None ↦ λ_. Proved;
+            Some _ ↦ λ_. (Proved, Refl)
+          };
+        Cons x rest ↦
+          λcalm.
+            well_is_calm
+              e
+              (Cons UInt8 x rest)
+              end
+              (reading e (Cons UInt8 x rest) (None e) room (Nil (Chance e)))
+              (reads_well e (Cons UInt8 x rest) room (Nil (Chance e)) calm)
+      };
+    Cons chance more ↦
+      match chance {
+        Refuses _ ↦ λno. absurd no;
+        Moves count ↦
+          match octets {
+            Nil ↦
+              match end {
+                None ↦ λ_. Proved;
+                Some _ ↦ λ_. (Proved, Refl)
+              };
+            Cons x rest ↦
+              λcalm.
+                well_is_calm
+                  e
+                  (Cons UInt8 x rest)
+                  end
+                  (reading
+                    e
+                    (Cons UInt8 x rest)
+                    (None e)
+                    room
+                    (Cons (Chance e) (Moves e count) more))
+                  (reads_well
+                    e
+                    (Cons UInt8 x rest)
+                    room
+                    (Cons (Chance e) (Moves e count) more)
+                    calm)
+          }
+      }
+  }
+
+theorem well_is_calm
+      (e : Type) (octets : List UInt8) (end : Option e) (found : Reading e)
+    : ReadsWell e found → CalmRead e octets end found =
+  match found {
+    FindsError _ ↦ λno. absurd no;
+    FindsEnd ↦ λ_. Proved;
+    Finds _ _ _ ↦ λ_. Proved
+  }
+```
+
 ### A run in the world
 
 `feed_reads_the_file` and `feed_reads_standard_input`: if the step changes only
@@ -3831,6 +4070,272 @@ theorem fed_first
   }
 ```
 
+`feed_leaves` says what is left behind: the octets that the reads left, unless the
+step stopped the run, and chances that refuse nothing if none did before.
+
+```ken
+pub fn Leaves
+      (s : Type)
+      (r : Type)
+      (e : Type)
+      (reads : List (Chance e))
+      (arrived : Arrived e)
+      (ended : Prod (Fed s r) (Feeding e))
+    : Prop =
+  match ended {
+    MkProd fed feeding ↦
+      match feeding {
+        MkFeeding others left _ _ ↦
+          And
+            (NeverRefuses e reads → NeverRefuses e others)
+            (LeftSo s r fed (Equal (List UInt8) left (left_of e arrived)))
+      }
+  }
+
+pub fn LeftSo (s : Type) (r : Type) (fed : Fed s r) (claim : Prop) : Prop =
+  match fed {
+    FedToEnd _ ↦ claim;
+    FedToFailure _ _ ↦ claim;
+    FedUntil _ ↦ Top
+  }
+
+pub fn left_of (e : Type) (arrived : Arrived e) : List UInt8 =
+  match arrived {
+    MkArrived _ _ left ↦ left
+  }
+
+pub theorem feed_leaves
+      (s : Type)
+      (r : Type)
+      (e : Type)
+      (reason : e → ResourceError)
+      (end : Option e)
+      (room : Nat)
+      (step : s → Bytes → Outputs → Prod (Turn s r) Outputs)
+      (turns : Nat)
+    : (state : s)
+      → (reads : List (Chance e))
+      → (left : List UInt8)
+      → (window : Window)
+      → (outputs : Outputs)
+      → Leaves s r e reads
+        (arrivals e end room turns reads left)
+        (feeding_told
+          s
+          r
+          e
+          reason
+          end
+          room
+          step
+          turns
+          state
+          (MkFeeding e reads left window outputs)) =
+  match turns {
+    Zero ↦ λ_ _ _ _ _. (λcalm.calm, Refl);
+    Suc fewer ↦
+      λstate reads left window outputs.
+        found_leaves
+          s
+          r
+          e
+          reason
+          end
+          room
+          step
+          fewer
+          (feed_leaves s r e reason end room step fewer)
+          state
+          reads
+          left
+          outputs
+          (reading e left end room reads)
+  }
+
+theorem found_leaves
+      (s : Type)
+      (r : Type)
+      (e : Type)
+      (reason : e → ResourceError)
+      (end : Option e)
+      (room : Nat)
+      (step : s → Bytes → Outputs → Prod (Turn s r) Outputs)
+      (turns : Nat)
+      (rest : (state : s)
+        → (reads : List (Chance e))
+        → (left : List UInt8)
+        → (window : Window)
+        → (outputs : Outputs)
+        → Leaves
+        s
+        r
+        e
+        reads
+        (arrivals e end room turns reads left)
+        (feeding_told
+          s
+          r
+          e
+          reason
+          end
+          room
+          step
+          turns
+          state
+          (MkFeeding e reads left window outputs)))
+      (state : s)
+      (reads : List (Chance e))
+      (left : List UInt8)
+      (outputs : Outputs)
+      (found : Reading e)
+    : Leaves s r e reads
+        (arrivals_onward e end room turns reads left found)
+        (with_result
+          (Turn s (Fed s r))
+          (Fed s r)
+          (Feeding e)
+          (fed_at_last s r)
+          (row_onward
+            s
+            (Fed s r)
+            (Feeding e)
+            (feeding_piece s r e reason end room step)
+            turns
+            (feeding_found
+              s
+              r
+              e
+              reason
+              step
+              state
+              (later (Chance e) reads)
+              left
+              outputs
+              found))) =
+  match found {
+    FindsEnd ↦ (later_never_refuses e reads, Refl);
+    FindsError _ ↦ (later_never_refuses e reads, Refl);
+    Finds x taken others ↦
+      stepped_leaves
+        s
+        r
+        e
+        reason
+        end
+        room
+        step
+        turns
+        rest
+        reads
+        others
+        (Cons UInt8 x taken)
+        (MkWindow 0 (Cons UInt8 x taken))
+        (step state (list_to_bytes (Cons UInt8 x taken)) outputs)
+  }
+
+theorem stepped_leaves
+      (s : Type)
+      (r : Type)
+      (e : Type)
+      (reason : e → ResourceError)
+      (end : Option e)
+      (room : Nat)
+      (step : s → Bytes → Outputs → Prod (Turn s r) Outputs)
+      (turns : Nat)
+      (rest : (state : s)
+        → (reads : List (Chance e))
+        → (left : List UInt8)
+        → (window : Window)
+        → (outputs : Outputs)
+        → Leaves
+        s
+        r
+        e
+        reads
+        (arrivals e end room turns reads left)
+        (feeding_told
+          s
+          r
+          e
+          reason
+          end
+          room
+          step
+          turns
+          state
+          (MkFeeding e reads left window outputs)))
+      (reads : List (Chance e))
+      (left : List UInt8)
+      (piece : List UInt8)
+      (window : Window)
+      (given : Prod (Turn s r) Outputs)
+    : Leaves s r e reads
+        (piece_first e piece (arrivals e end room turns (later (Chance e) reads) left))
+        (with_result
+          (Turn s (Fed s r))
+          (Fed s r)
+          (Feeding e)
+          (fed_at_last s r)
+          (row_onward
+            s
+            (Fed s r)
+            (Feeding e)
+            (feeding_piece s r e reason end room step)
+            turns
+            (with_world
+              (Turn s (Fed s r))
+              Outputs
+              (Feeding e)
+              (MkFeeding e (later (Chance e) reads) left window)
+              (with_result (Turn s r) (Turn s (Fed s r)) Outputs (fed_turn s r) given)))) =
+  match given {
+    MkProd turn outputs ↦
+      match turn {
+        Done _ ↦ (later_never_refuses e reads, Proved);
+        Again next ↦
+          first_leaves
+            s
+            r
+            e
+            reads
+            piece
+            (arrivals e end room turns (later (Chance e) reads) left)
+            (feeding_told
+              s
+              r
+              e
+              reason
+              end
+              room
+              step
+              turns
+              next
+              (MkFeeding e (later (Chance e) reads) left window outputs))
+            (rest next (later (Chance e) reads) left window outputs)
+      }
+  }
+
+theorem first_leaves
+      (s : Type)
+      (r : Type)
+      (e : Type)
+      (reads : List (Chance e))
+      (piece : List UInt8)
+      (arrived : Arrived e)
+      (ended : Prod (Fed s r) (Feeding e))
+    : Leaves s r e (later (Chance e) reads) arrived ended
+      → Leaves s r e reads (piece_first e piece arrived) ended =
+  match arrived {
+    MkArrived _ _ _ ↦
+      match ended {
+        MkProd _ feeding ↦
+          match feeding {
+            MkFeeding _ _ _ _ ↦ λheld. (λcalm.held.1 (later_never_refuses e reads calm), held.2)
+          }
+      }
+  }
+```
+
 ### Turns in a row
 
 `feed` repeats its step in blocks that grow, and `repeat_turns` doubles the
@@ -4083,6 +4588,471 @@ theorem two_rows_onward
         Again reached ↦ same reached world
       }
   }
+```
+
+### An operand in any world
+
+`operand_ends` says the same without a premise about the host. A refused buffer
+or a failed release shows in the answer, and the file is released in any case.
+`operand_is_refused` is the case of a file that cannot be opened.
+
+```ken
+-- `world` is the one after the request for the buffer.
+
+pub fn operand_ended
+      (r : Type)
+      (world : World)
+      (refused : Option ResourceError)
+      (ended : Prod r (Feeding ResourceError))
+    : Prod (OperandAnswer r) World =
+  match refused {
+    Some error ↦
+      MkProd
+        (OperandAnswer r)
+        World
+        (released_answer r (OperandUnopened r error) (release_answer (first_release world)))
+        (release_spent world);
+    None ↦ both_released r world ended
+  }
+
+pub fn both_released
+      (r : Type) (world : World) (ended : Prod r (Feeding ResourceError))
+    : Prod (OperandAnswer r) World =
+  match ended {
+    MkProd value feeding ↦
+      MkProd
+        (OperandAnswer r)
+        World
+        (released_answer
+          r
+          (released_answer r (OperandRead r value) (release_answer (first_release world)))
+          (release_answer (first_release (release_spent world))))
+        (release_spent (release_spent (read_world world feeding)))
+  }
+
+pub fn first_release (world : World) : Option ResourceError =
+  first_chance ResourceError (release_chances world)
+
+pub theorem operand_is_refused
+      (r : Type)
+      (world : World)
+      (cap : Nat)
+      (path : Bytes)
+      (operation : FileOperation)
+      (resource : Option Bytes)
+      (cause : IOError)
+      (body : Nat → Nat → World → Prod r World)
+      (found : Equal
+        (Result FileError ModelFile)
+        (found_at world cap path ResourceOpenMode.ResourceRead)
+        (Err FileError ModelFile (MkFileError operation resource cause)))
+    : Equal
+        (Prod (OperandAnswer r) World)
+        (operand_told r World after says cap path body world)
+        (MkProd
+          (OperandAnswer r)
+          World
+          (OperandUnopened r (ResourceError.ResourceHostIO cause))
+          world) =
+  J
+    (λopened _.
+      Equal
+        (Prod (OperandAnswer r) World)
+        (operand_told r World after says cap path body world)
+        (after_opening r World after says body (after_open world opened)))
+    (cong
+      (Prod (Result FileError Nat) World)
+      (Prod (OperandAnswer r) World)
+      (asked World after says world (AskOpen cap path ResourceOpenMode.ResourceRead))
+      (after_open world (found_at world cap path ResourceOpenMode.ResourceRead))
+      (after_opening r World after says body)
+      (open_asked world cap path ResourceOpenMode.ResourceRead))
+    found
+
+pub theorem operand_ends
+      (r : Type)
+      (world : World)
+      (cap : Nat)
+      (path : Bytes)
+      (content : List UInt8)
+      (end : Option ResourceError)
+      (metadata : Result ResourceError FileMetadata)
+      (body : Nat → Nat → World → Prod r World)
+      (ended : Prod r (Feeding ResourceError))
+      (found : Equal
+        (Result FileError ModelFile)
+        (found_at world cap path ResourceOpenMode.ResourceRead)
+        (Ok FileError ModelFile (MkModelFile content end metadata)))
+      (runs : Equal
+        (Prod r World)
+        (body
+          (next_file (open_files world))
+          (next_buffer (open_buffers world))
+          (file_world (buffer_spent world) end metadata (feeding_starts world content)))
+        (with_world
+          r
+          (Feeding ResourceError)
+          World
+          (file_world (buffer_spent world) end metadata)
+          ended))
+    : Equal
+        (Prod (OperandAnswer r) World)
+        (operand_told r World after says cap path body world)
+        (operand_ended
+          r
+          (buffer_spent world)
+          (first_chance ResourceError (buffer_chances world))
+          ended) =
+  trans
+    (Prod (OperandAnswer r) World)
+    (operand_told r World after says cap path body world)
+    (after_opening
+      r
+      World
+      after
+      says
+      body
+      (after_open world (Ok FileError ModelFile (MkModelFile content end metadata))))
+    (operand_ended
+      r
+      (buffer_spent world)
+      (first_chance ResourceError (buffer_chances world))
+      ended)
+    (J
+      (λopened _.
+        Equal
+          (Prod (OperandAnswer r) World)
+          (operand_told r World after says cap path body world)
+          (after_opening r World after says body (after_open world opened)))
+      (cong
+        (Prod (Result FileError Nat) World)
+        (Prod (OperandAnswer r) World)
+        (asked World after says world (AskOpen cap path ResourceOpenMode.ResourceRead))
+        (after_open world (found_at world cap path ResourceOpenMode.ResourceRead))
+        (after_opening r World after says body)
+        (open_asked world cap path ResourceOpenMode.ResourceRead))
+      found)
+    (trans
+      (Prod (OperandAnswer r) World)
+      (opened_told
+        r
+        world
+        content
+        end
+        metadata
+        body
+        (asked
+          World
+          after
+          says
+          (open_file world (MkModelFile content end metadata))
+          (AskBuffer piece_length)))
+      (opened_told
+        r
+        world
+        content
+        end
+        metadata
+        body
+        (after_buffer
+          (buffer_spent (open_file world (MkModelFile content end metadata)))
+          piece_length
+          (first_chance ResourceError (buffer_chances world))))
+      (operand_ended
+        r
+        (buffer_spent world)
+        (first_chance ResourceError (buffer_chances world))
+        ended)
+      (cong
+        (Prod (Result ResourceError Nat) World)
+        (Prod (OperandAnswer r) World)
+        (asked
+          World
+          after
+          says
+          (open_file world (MkModelFile content end metadata))
+          (AskBuffer piece_length))
+        (after_buffer
+          (buffer_spent (open_file world (MkModelFile content end metadata)))
+          piece_length
+          (first_chance ResourceError (buffer_chances world)))
+        (opened_told r world content end metadata body)
+        (buffer_asked (open_file world (MkModelFile content end metadata)) piece_length))
+      (opened_ends
+        r
+        world
+        content
+        end
+        metadata
+        body
+        ended
+        runs
+        (first_chance ResourceError (buffer_chances world))))
+
+-- From the answer about the buffer on.
+fn opened_told
+      (r : Type)
+      (world : World)
+      (content : List UInt8)
+      (end : Option ResourceError)
+      (metadata : Result ResourceError FileMetadata)
+      (body : Nat → Nat → World → Prod r World)
+      (allocated : Prod (Result ResourceError Nat) World)
+    : Prod (OperandAnswer r) World =
+  then_released
+    r
+    World
+    after
+    says
+    ResourceKind.FsHandle
+    (next_file (open_files world))
+    (after_allocating r World after says (body (next_file (open_files world))) allocated)
+
+theorem opened_ends
+      (r : Type)
+      (world : World)
+      (content : List UInt8)
+      (end : Option ResourceError)
+      (metadata : Result ResourceError FileMetadata)
+      (body : Nat → Nat → World → Prod r World)
+      (ended : Prod r (Feeding ResourceError))
+      (runs : Equal
+        (Prod r World)
+        (body
+          (next_file (open_files world))
+          (next_buffer (open_buffers world))
+          (file_world (buffer_spent world) end metadata (feeding_starts world content)))
+        (with_world
+          r
+          (Feeding ResourceError)
+          World
+          (file_world (buffer_spent world) end metadata)
+          ended))
+      (refused : Option ResourceError)
+    : Equal
+        (Prod (OperandAnswer r) World)
+        (opened_told
+          r
+          world
+          content
+          end
+          metadata
+          body
+          (after_buffer
+            (buffer_spent (open_file world (MkModelFile content end metadata)))
+            piece_length
+            refused))
+        (operand_ended r (buffer_spent world) refused ended) =
+  match refused {
+    Some error ↦
+      releases_so
+        r
+        (OperandUnopened r error)
+        ResourceKind.FsHandle
+        (next_file (open_files world))
+        (buffer_spent (open_file world (MkModelFile content end metadata)))
+        (release_spent (buffer_spent world))
+        (first_release world)
+        (last_file_closes (buffer_spent world) (MkModelFile content end metadata));
+    None ↦
+      trans
+        (Prod (OperandAnswer r) World)
+        (after_reading
+          r
+          world
+          (body
+            (next_file (open_files world))
+            (next_buffer (open_buffers world))
+            (file_world (buffer_spent world) end metadata (feeding_starts world content))))
+        (after_reading
+          r
+          world
+          (with_world
+            r
+            (Feeding ResourceError)
+            World
+            (file_world (buffer_spent world) end metadata)
+            ended))
+        (both_released r (buffer_spent world) ended)
+        (cong
+          (Prod r World)
+          (Prod (OperandAnswer r) World)
+          (body
+            (next_file (open_files world))
+            (next_buffer (open_buffers world))
+            (file_world (buffer_spent world) end metadata (feeding_starts world content)))
+          (with_world
+            r
+            (Feeding ResourceError)
+            World
+            (file_world (buffer_spent world) end metadata)
+            ended)
+          (after_reading r world)
+          runs)
+        (both_release r (buffer_spent world) end metadata ended)
+  }
+
+fn after_reading
+      (r : Type) (world : World) (read : Prod r World)
+    : Prod (OperandAnswer r) World =
+  then_released
+    r
+    World
+    after
+    says
+    ResourceKind.FsHandle
+    (next_file (open_files world))
+    (then_released
+      r
+      World
+      after
+      says
+      ResourceKind.Buffer
+      (next_buffer (open_buffers world))
+      (with_result r (OperandAnswer r) World (OperandRead r) read))
+
+theorem both_release
+      (r : Type)
+      (world : World)
+      (end : Option ResourceError)
+      (metadata : Result ResourceError FileMetadata)
+      (ended : Prod r (Feeding ResourceError))
+    : Equal
+        (Prod (OperandAnswer r) World)
+        (after_reading
+          r
+          world
+          (with_world r (Feeding ResourceError) World (file_world world end metadata) ended))
+        (both_released r world ended) =
+  match ended {
+    MkProd value feeding ↦
+      match feeding {
+        MkFeeding reads left window outputs ↦
+          match outputs {
+            MkOutputs out err ↦
+              let
+                read : World =
+                  read_world
+                    world
+                    (MkFeeding ResourceError reads left window (MkOutputs out err));
+                file : ModelFile = MkModelFile left end metadata;
+                closing : Prod (OperandAnswer r) World → Prod (OperandAnswer r) World =
+                  then_released
+                    r
+                    World
+                    after
+                    says
+                    ResourceKind.FsHandle
+                    (next_file (open_files world));
+                answer : OperandAnswer r =
+                  released_answer r (OperandRead r value) (release_answer (first_release world))
+              in
+                trans
+                  (Prod (OperandAnswer r) World)
+                  (closing
+                    (then_released
+                      r
+                      World
+                      after
+                      says
+                      ResourceKind.Buffer
+                      (next_buffer (open_buffers world))
+                      (MkProd
+                        (OperandAnswer r)
+                        World
+                        (OperandRead r value)
+                        (open_buffer (open_file read file) piece_length window))))
+                  (closing
+                    (MkProd
+                      (OperandAnswer r)
+                      World
+                      answer
+                      (open_file (release_spent read) file)))
+                  (MkProd
+                    (OperandAnswer r)
+                    World
+                    (released_answer
+                      r
+                      answer
+                      (release_answer (first_release (release_spent world))))
+                    (release_spent (release_spent read)))
+                  (cong
+                    (Prod (OperandAnswer r) World)
+                    (Prod (OperandAnswer r) World)
+                    (then_released
+                      r
+                      World
+                      after
+                      says
+                      ResourceKind.Buffer
+                      (next_buffer (open_buffers world))
+                      (MkProd
+                        (OperandAnswer r)
+                        World
+                        (OperandRead r value)
+                        (open_buffer (open_file read file) piece_length window)))
+                    (MkProd
+                      (OperandAnswer r)
+                      World
+                      answer
+                      (open_file (release_spent read) file))
+                    closing
+                    (releases_so
+                      r
+                      (OperandRead r value)
+                      ResourceKind.Buffer
+                      (next_buffer (open_buffers world))
+                      (open_buffer (open_file read file) piece_length window)
+                      (open_file (release_spent read) file)
+                      (first_release world)
+                      (last_buffer_closes (open_file read file) piece_length window)))
+                  (releases_so
+                    r
+                    answer
+                    ResourceKind.FsHandle
+                    (next_file (open_files world))
+                    (open_file (release_spent read) file)
+                    (release_spent (release_spent read))
+                    (first_release (release_spent world))
+                    (last_file_closes (release_spent read) file))
+          }
+      }
+  }
+
+theorem releases_so
+      (r : Type)
+      (answer : OperandAnswer r)
+      (kind : ResourceKind)
+      (number : Nat)
+      (world : World)
+      (closed : World)
+      (chance : Option ResourceError)
+      (closes : Equal
+        (Prod (Result ResourceError Unit) World)
+        (asked World after says world (AskClose kind number))
+        (MkProd (Result ResourceError Unit) World (release_answer chance) closed))
+    : Equal
+        (Prod (OperandAnswer r) World)
+        (then_released
+          r
+          World
+          after
+          says
+          kind
+          number
+          (MkProd (OperandAnswer r) World answer world))
+        (MkProd
+          (OperandAnswer r)
+          World
+          (released_answer r answer (release_answer chance))
+          closed) =
+  cong
+    (Prod (Result ResourceError Unit) World)
+    (Prod (OperandAnswer r) World)
+    (asked World after says world (AskClose kind number))
+    (MkProd (Result ResourceError Unit) World (release_answer chance) closed)
+    (with_result (Result ResourceError Unit) (OperandAnswer r) World (released_answer r answer))
+    closes
 ```
 
 ### An operand that nothing refuses

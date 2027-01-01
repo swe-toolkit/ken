@@ -1286,6 +1286,57 @@ pub theorem run_then
       next)
     ends
 
+-- The same for a claim: what holds after the first action is the premise of the second.
+
+pub theorem then_holds
+      (a : Auth)
+      (w : Type)
+      (x : Type)
+      (r : Type)
+      (h : ModelHost a w)
+      (world : w)
+      (action : HostIO a x)
+      (next : x → HostIO a r)
+      (between : Prod x w → Prop)
+      (holds : Prod r w → Prop)
+      (first : between (run_on a w x h world action))
+      (rest : (value : x)
+        → (at : w)
+        → between
+        (MkProd x w value at)
+        → holds
+        (run_on a w r h at (next value)))
+    : holds (run_on a w r h world (host_bind a x r action next)) =
+  J
+    (λended _. holds ended)
+    (next_holds a w x r h next between holds rest (run_on a w x h world action) first)
+    (sym
+      (Prod r w)
+      (run_on a w r h world (host_bind a x r action next))
+      (run_next a w x r h next (run_on a w x h world action))
+      (run_then a w x r h world action next (run_on a w x h world action) Refl))
+
+theorem next_holds
+      (a : Auth)
+      (w : Type)
+      (x : Type)
+      (r : Type)
+      (h : ModelHost a w)
+      (next : x → HostIO a r)
+      (between : Prod x w → Prop)
+      (holds : Prod r w → Prop)
+      (rest : (value : x)
+        → (at : w)
+        → between
+        (MkProd x w value at)
+        → holds
+        (run_on a w r h at (next value)))
+      (ended : Prod x w)
+    : between ended → holds (run_next a w x r h next ended) =
+  match ended {
+    MkProd value at ↦ λfirst. rest value at first
+  }
+
 -- A result that is only converted.
 
 pub fn with_result
