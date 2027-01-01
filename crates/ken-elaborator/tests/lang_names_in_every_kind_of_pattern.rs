@@ -7,6 +7,7 @@
 
 use ken_elaborator::{ElabEnv, ElabError};
 use ken_kernel::{normalize, Context, Term};
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
 const DECLARATIONS: &str = "
@@ -302,33 +303,53 @@ fn arms_source(scrutinee: &str, arms: &[Arm]) -> String {
     format!("match {scrutinee} {{ {} }}", arms.join("; "))
 }
 
-/// What the arms answer, by the rule of the spec: the first arm that matches
-/// and whose guard holds.
-fn answer(arms: &[Arm], value: &Value, outer: &Names, outside: &[&str]) -> String {
-    for arm in arms {
-        let Some(own) = arm.pattern.matches(value) else {
-            continue;
-        };
+/// An arm by its place in the match, then in the match inside that arm.
+type Place = Vec<usize>;
+
+/// The arm that the spec selects, the first that matches and whose guard holds, with
+/// the names in its scope. `None` if none does.
+fn select(arms: &[Arm], value: &Value, outer: &Names) -> Option<(usize, Names)> {
+    arms.iter().enumerate().find_map(|(index, arm)| {
+        let own = arm.pattern.matches(value)?;
         let names = outer.iter().cloned().chain(own).collect::<Names>();
-        if arm
-            .guard
+        let holds = |name: &String| find(&names, name).is_zero();
+        arm.guard
             .as_ref()
-            .is_some_and(|name| !find(&names, name).is_zero())
-        {
-            continue;
+            .is_none_or(holds)
+            .then_some((index, names))
+    })
+}
+
+/// What the arms answer, and the place of the arm that gives the answer.
+fn answer(arms: &[Arm], value: &Value, outer: &Names, outside: &[&str]) -> (Place, String) {
+    let (index, names) = select(arms, value, outer).expect("the last arms cover every value");
+    match &arms[index].body {
+        Body::Names(tag, listed) => {
+            let listed = listed.iter().map(|(name, ty)| match ty {
+                Ty::Tag => (*ty, tag_value(name, outside)),
+                _ => (*ty, find(&names, name).source()),
+            });
+            (vec![index], items(tag, listed))
         }
-        return match &arm.body {
-            Body::Names(tag, listed) => items(
-                tag,
-                listed.iter().map(|(name, ty)| match ty {
-                    Ty::Tag => (*ty, tag_value(name, outside)),
-                    _ => (*ty, find(&names, name).source()),
-                }),
-            ),
-            Body::Match(name, arms) => answer(arms, find(&names, name), &names, outside),
-        };
+        Body::Match(name, inner) => {
+            let (place, text) = answer(inner, find(&names, name), &names, outside);
+            ([vec![index], place].concat(), text)
+        }
     }
-    unreachable!("the last arms cover every value")
+}
+
+/// The places of all arms that answer: a match inside an arm stands for its own arms.
+fn places(arms: &[Arm]) -> BTreeSet<Place> {
+    arms.iter()
+        .enumerate()
+        .flat_map(|(index, arm)| match &arm.body {
+            Body::Names(..) => vec![vec![index]],
+            Body::Match(_, inner) => places(inner)
+                .into_iter()
+                .map(|place| [vec![index], place].concat())
+                .collect(),
+        })
+        .collect()
 }
 
 /// `local` is bound by a `let` to the last name outside the match.
@@ -420,9 +441,18 @@ impl Generator {
         }
     }
 
-    /// Up to `count` arms and then the arms that cover the rest. An arm that
-    /// no value reaches is left out.
-    fn arms(&mut self, ty: Ty, scope: &[(String, Ty)], count: usize, nested: bool) -> Vec<Arm> {
+    /// Up to `count` arms and then the arms that cover the rest, for a match on `value`
+    /// with `names` in scope in each of `cases`. An arm that no case selects is left out if
+    /// the match stays complete without it. The caller checks that the other arms are
+    /// selected: a guard may take all cases of an arm that the match needs.
+    fn arms(
+        &mut self,
+        ty: Ty,
+        scope: &[(String, Ty)],
+        cases: &[(Names, Value)],
+        count: usize,
+        nested: bool,
+    ) -> Vec<Arm> {
         let mut candidates = (0..count)
             .map(|_| (self.pattern(ty, 4, true, false), true))
             .collect::<Vec<_>>();
@@ -435,7 +465,8 @@ impl Generator {
             },
         ));
         let mut left = ty.values(4);
-        let mut arms = Vec::new();
+        let mut cases = cases.to_vec();
+        let mut arms: Vec<Arm> = Vec::new();
         for (pattern, may_guard) in candidates {
             let Some(own) = left.iter().find_map(|value| pattern.matches(value)) else {
                 continue;
@@ -449,20 +480,53 @@ impl Generator {
                     .map(|(name, _)| name.clone())
                     .collect::<Vec<_>>()
             };
-            let guard = (may_guard && self.below(5) == 0).then(|| {
-                let numbers = of_type(Ty::Nat);
-                numbers[self.below(numbers.len())].clone()
-            });
+            // The names of each case that the pattern matches.
+            let matched = cases
+                .iter()
+                .filter_map(|(outer, value)| {
+                    let own = pattern.matches(value)?;
+                    Some(outer.iter().cloned().chain(own).collect::<Names>())
+                })
+                .collect::<Vec<_>>();
+            // A guard holds in one case and fails in another.
+            let guard = (may_guard && self.below(4) == 0)
+                .then(|| {
+                    let numbers = of_type(Ty::Nat);
+                    numbers[self.below(numbers.len())].clone()
+                })
+                .filter(|name| {
+                    let holds = |names: &Names| find(names, name).is_zero();
+                    matched.iter().any(holds) && !matched.iter().all(holds)
+                });
+            let reached = matched
+                .into_iter()
+                .filter(|names| {
+                    guard
+                        .as_ref()
+                        .is_none_or(|name| find(names, name).is_zero())
+                })
+                .collect::<Vec<_>>();
             let inner = [Ty::Nat, Ty::Option, Ty::Data]
                 .into_iter()
                 .flat_map(|ty| of_type(ty).into_iter().map(move |name| (name, ty)))
                 .collect::<Vec<_>>();
-            let body = if nested && self.below(10) < 3 {
-                let (name, ty) = inner[self.below(inner.len())].clone();
-                Body::Match(name, self.arms(ty, &scope, 2, false))
-            } else {
-                Body::Names(TAGS[arms.len().min(TAGS.len() - 1)], scope)
-            };
+            // A match inside the arm stays only if the cases that come here select each of its arms.
+            let inside = (nested && self.below(10) < 4)
+                .then(|| {
+                    (0..8).find_map(|_| {
+                        let (name, ty) = inner[self.below(inner.len())].clone();
+                        let cases = reached
+                            .iter()
+                            .map(|names| (names.clone(), find(names, &name).clone()))
+                            .collect::<Vec<_>>();
+                        let arms = self.arms(ty, &scope, &cases, 2, false);
+                        (arms.len() > 1 && unselected(&arms, &cases).is_empty())
+                            .then_some(Body::Match(name, arms))
+                    })
+                })
+                .flatten();
+            let body =
+                inside.unwrap_or_else(|| Body::Names(TAGS[arms.len().min(TAGS.len() - 1)], scope));
             if guard.is_none() {
                 left.retain(|value| pattern.matches(value).is_none());
             }
@@ -471,21 +535,37 @@ impl Generator {
                 guard,
                 body,
             });
+            let last = &arms[arms.len() - 1..];
+            cases.retain(|(names, value)| select(last, value, names).is_none());
         }
         arms
     }
 }
 
+/// The arms that none of `cases` selects.
+fn unselected(arms: &[Arm], cases: &[(Names, Value)]) -> BTreeSet<Place> {
+    let mut places = places(arms);
+    for (names, value) in cases {
+        if places.is_empty() {
+            break;
+        }
+        places.remove(&answer(arms, value, names, &["Out1"]).0);
+    }
+    places
+}
+
 /// MEASURED: generated matches over data, pairs, records with their fields in
 /// either order and literals, with `_`, names, `as` names, or-patterns, guards
 /// and matches inside arms, answer all names of the arm that the spec selects.
-/// Every arm is reached. CLAIMED: no pattern of one arm moves, hides or retypes
-/// a name of another arm. THE GAP: a fixed set of generated matches, four
+/// The values select every arm of every match, also inside an arm and after its
+/// guard, and that is asserted. CLAIMED: no pattern of one arm moves, hides or
+/// retypes a name of another arm. THE GAP: a fixed set of generated matches, four
 /// constructors deep at most; the oracle is this file's own reading of the rule.
 #[test]
 fn generated_matches_answer_the_names_that_are_written() {
     let mut source = DECLARATIONS.to_string();
     let mut wanted = Vec::new();
+    let (mut guards, mut inside) = (0, 0);
     for function in 0..48_usize {
         let mut generator = Generator {
             state: 7919 * (function as u64 + 1),
@@ -497,7 +577,26 @@ fn generated_matches_answer_the_names_that_are_written() {
         scope.extend((1..=outside.len()).map(|index| (format!("out{index}"), Ty::Tag)));
         scope.push(("local".into(), Ty::Tag));
         let count = 2 + generator.below(3);
-        let arms = generator.arms(ty, &scope, count, true);
+        let cases = Ty::Nat
+            .values(1)
+            .into_iter()
+            .flat_map(|number| {
+                let names = vec![("number".to_string(), number)];
+                ty.values(4)
+                    .into_iter()
+                    .map(move |value| (names.clone(), value))
+            })
+            .collect::<Vec<_>>();
+        // A match with an arm that no case selects is thrown away.
+        let arms = (0..50)
+            .map(|_| generator.arms(ty, &scope, &cases, count, true))
+            .find(|arms| unselected(arms, &cases).is_empty())
+            .expect("a match whose every arm is selected");
+        guards += arms.iter().filter(|arm| arm.guard.is_some()).count();
+        inside += arms
+            .iter()
+            .filter(|arm| matches!(arm.body, Body::Match(..)))
+            .count();
         let text = arms_source("value", &arms);
         let parameters = (1..=outside.len())
             .map(|index| format!("(out{index} : Tag) "))
@@ -510,27 +609,22 @@ fn generated_matches_answer_the_names_that_are_written() {
             outside.len()
         )
         .unwrap();
-        // One value that each arm is the first to match, and some others.
-        let values = ty.values(4);
+        // Some cases, and the first one that selects each arm.
         let mut chosen = (0..3)
-            .map(|_| values[generator.below(values.len())].clone())
+            .map(|_| cases[generator.below(cases.len())].clone())
             .collect::<Vec<_>>();
-        let mut left = values;
-        for arm in &arms {
-            chosen.extend(
-                left.iter()
-                    .find(|value| arm.pattern.matches(value).is_some())
-                    .cloned(),
-            );
-            left.retain(|value| arm.guard.is_some() || arm.pattern.matches(value).is_none());
+        for place in places(&arms) {
+            let selects =
+                |(names, value): &&(Names, Value)| answer(&arms, value, names, outside).0 == place;
+            chosen.extend(cases.iter().find(selects).cloned());
         }
-        for (index, value) in chosen.iter().enumerate() {
-            let number = Ty::Nat.values(1)[index % 2].clone();
-            let outer = vec![("number".to_string(), number.clone())];
-            let want = answer(&arms, value, &outer, outside);
+        let mut selected = BTreeSet::new();
+        for (index, (names, value)) in chosen.iter().enumerate() {
+            let (place, want) = answer(&arms, value, names, outside);
+            selected.insert(place);
             let call = format!(
                 "f{function} {} {} {}",
-                number.source(),
+                find(names, "number").source(),
                 outside.join(" "),
                 value.source()
             );
@@ -538,7 +632,16 @@ fn generated_matches_answer_the_names_that_are_written() {
             writeln!(source, "const want{function}_{index} : List Item = {want}").unwrap();
             wanted.push((function, index, call, text.clone()));
         }
+        assert_eq!(
+            selected,
+            places(&arms),
+            "the calls of f{function} select every arm of {text}"
+        );
     }
+    assert!(
+        guards > 0 && inside > 0,
+        "{guards} guards and {inside} matches inside an arm"
+    );
     let mut env = ElabEnv::new().expect("prelude");
     env.elaborate_file(&source)
         .unwrap_or_else(|error| panic!("every match checks: {error:?}\n{source}"));
