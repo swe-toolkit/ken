@@ -96,6 +96,7 @@ package adds no postulate and no primitive, so its `trusted_base()` delta is
 empty. The public names are `is_digit`, `all_digits`, `starts_with_digit` and the
 laws `is_digit::{above, below, first, last}`. The consumers are
 [`CountText`](CountText.ken.md), [`PercentTemplate`](PercentTemplate.ken.md),
-[`PrintfFormat`](PrintfFormat.ken.md), [`VersionOrder`](VersionOrder.ken.md),
+[`PrintfFormat`](PrintfFormat.ken.md), [`TabStops`](TabStops.ken.md),
+[`VersionOrder`](VersionOrder.ken.md),
 [`Capability.Parsing.Numeric`](../../Capability/Parsing/Numeric.ken.md),
 `examples/head` and `examples/tail`.

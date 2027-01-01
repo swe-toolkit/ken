@@ -7,9 +7,8 @@
 //! `new<LF>line` and `b\s<CR>c<LF>d`. Every file is at most two blocks, since
 //! the interpreter spends seconds on each. The stdout, stderr and exit
 //! constants are recorded from GNU coreutils 9.7 `sha256sum` with
-//! `LC_ALL=C` on the same argv and files, not computed from the tool, with
-//! one exception, the tool's own and a divergence `sha256sum.ken.md`
-//! states: options and a missing FILE exit 1 with the usage line.
+//! `LC_ALL=C` on the same argv and files, not computed from the tool. The tests
+//! named `*_as_stated` pin the divergences that `sha256sum.ken.md` states.
 #![cfg(target_os = "linux")]
 
 use std::fs::File;
@@ -17,11 +16,24 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "support/stream_rows.rs"]
+mod stream_rows;
+use stream_rows::{check_rows, ken_run, of, row, Folder, Stdout};
+
+const TOOL: &str = "sha256sum";
+
+/// The folder of the rows in tables. `in` holds what standard input gives.
+fn fill(dir: &Path) {
+    let files: [(&str, &[u8]); 4] = [("abc", b"abc"), ("e", b""), ("-", b"dash"), ("-x", b"x")];
+    for (name, contents) in files {
+        std::fs::write(dir.join(name), contents).unwrap();
+    }
+    std::fs::create_dir(dir.join("d")).unwrap();
+}
+
 // A two-block run took about 48 s locally, checking included. The watchdog
 // is over twelve times that, to absorb a shared CI runner.
 const RUN: Duration = Duration::from_secs(600);
-
-const USAGE: &[u8] = b"usage: sha256sum [--] FILE...\n";
 
 const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 const EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -261,25 +273,132 @@ fn a_double_dash_ends_the_options() {
     );
 }
 
-/// The tool's own rows: GNU reads standard input for no FILE or `-`, and
-/// supports these options.
-#[test]
-fn options_and_no_file_exit_1_with_usage() {
-    for args in [
-        &[][..],
-        &["-"],
-        &["-b", "abc"],
-        &["--tag", "abc"],
-        &["abc", "-c"],
-    ] {
-        runs(args, 1, b"", USAGE);
-    }
-}
-
 /// With one FILE, GNU 9.7 also prints `sha256sum: write error` and exits 1.
 #[test]
 fn a_failed_write_exits_1() {
     let ran = run_with(&["abc"], true);
     assert_eq!(ran.code, 1);
     assert_eq!(ran.stderr, b"sha256sum: write error\n");
+}
+
+/// APP-COREUTILS-ONE-OPTION-READER. Promise class: normative compatibility vector. MEASURED: output,
+/// message and exit code for arguments with dashes. CLAIMED: the tool tells options from operands as
+/// GNU does. THE GAP: the options that the tool lacks.
+#[test]
+fn options_match_gnu() {
+    let rows = vec![
+        of("-x", "").misuses("invalid option -- 'x'"),
+        of("--nope", "").misuses("unrecognized option '--nope'"),
+        of("--nope=3 abc", "").misuses("unrecognized option '--nope=3'"),
+        of("abc -x", "").misuses("invalid option -- 'x'"),
+        of("--help=3", "").misuses("option '--help' doesn't allow an argument"),
+        of("--vers=", "").misuses("option '--version' doesn't allow an argument"),
+        of("-- -x", "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881  -x\n"),
+        of("-- abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  abc\n"),
+        of("abc --", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  abc\n"),
+        of("--", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  -\n"),
+        of("abc -x", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  abc\n2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881  -x\n").posix(),
+        of("abc --help", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  abc\n").posix().reports(&["--help: No such file or directory"]),
+        of("-- abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  abc\n").posix(),
+    ];
+    check_rows("options_match_gnu", rows);
+}
+
+/// APP-COREUTILS-ONE-OPTION-READER. Promise class: normative compatibility vector. MEASURED: output,
+/// message and exit code with standard input, and with what cannot be read, written or closed.
+/// CLAIMED: the tool takes its input and loses its output as GNU does. THE GAP: the order of the two
+/// streams, which are kept apart.
+#[test]
+fn inputs_and_failures_match_gnu() {
+    let mut unclosed = of("abc", "").reports(&["abc: Input/output error"]);
+    unclosed.closes_fail = true;
+    let rows = vec![
+        of("", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  -\n").with_in("abc"),
+        of("-", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  -\n").with_in("abc"),
+        of("abc - -", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  abc\nba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  -\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  -\n").with_in("abc"),
+        of("-- -", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  -\n").with_in("abc"),
+        of("./-", "af9d2c92ddc38ca77b3cd29e944c9b61928032808d3a3cb6c3a3c8965067291e  ./-\n"),
+        row(&[""], "").reports(&["'': No such file or directory"]),
+        row(&["", "abc"], "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  abc\n").reports(&["'': No such file or directory"]),
+        of("d abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  abc\n").reports(&["d: Is a directory"]),
+        of("", "").reads(Folder).reports(&["-: Is a directory"]),
+        of("abc - e", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  abc\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  e\n").reads(Folder).reports(&["-: Is a directory"]),
+        of("abc", "").into_full().reports(&["write error"]),
+        of("abc nope", "").into_full().reports(&["nope: No such file or directory", "write error"]),
+        of("nope abc", "").into_full().reports(&["nope: No such file or directory", "write error"]),
+        of("abc nope abc nope", "").into_full().reports(&["nope: No such file or directory", "nope: No such file or directory", "write error"]),
+        of("nope", "").into_full().reports(&["nope: No such file or directory"]),
+        unclosed,
+    ];
+    check_rows("inputs_and_failures_match_gnu", rows);
+}
+
+/// APP-COREUTILS-ONE-OPTION-READER. Promise class: transition sentinel for the divergences in the
+/// tool's text. GNU has all of these options. A row retires when the tool has the option.
+#[test]
+fn each_divergence_is_as_stated() {
+    let letters = ["b", "c", "t", "w", "z"];
+    let names = [
+        "binary",
+        "check",
+        "ignore-missing",
+        "quiet",
+        "status",
+        "strict",
+        "tag",
+        "text",
+        "warn",
+        "zero",
+    ];
+    let letters = letters.iter().map(|letter| {
+        of(&format!("-{letter} abc"), "").misuses(&format!("invalid option -- '{letter}'"))
+    });
+    let names = names.iter().map(|name| {
+        of(&format!("--{name} abc"), "").misuses(&format!("unrecognized option '--{name}'"))
+    });
+    check_rows(
+        "each_divergence_is_as_stated",
+        letters.chain(names).collect(),
+    );
+}
+
+/// Promise class: normative compatibility vector for the tool's own texts. GNU prints others.
+#[test]
+fn help_and_version_print_the_tools_own_text() {
+    let help = "\
+usage: sha256sum [FILE]...
+Print the SHA-256 digest of each FILE.
+With no FILE, or if FILE is -, read standard input.
+
+      --help     print this text
+      --version  print the tool's name
+";
+    let rows = vec![
+        of("--help", help),
+        of("nope --he x", help),
+        of("--version", "sha256sum (Ken examples)\n"),
+        of("--vers --nope", "sha256sum (Ken examples)\n"),
+    ];
+    check_rows("help_and_version_print_the_tools_own_text", rows);
+}
+
+/// APP-COREUTILS-ONE-OPTION-READER. Promise class: transition sentinel for the divergences in the
+/// tool's text. GNU ends by SIGPIPE when the reader has gone, and prints
+/// `Bad file descriptor` for a closed stream. A row retires when `ken` leaves SIGPIPE alone or the
+/// host reports a closed stream.
+#[test]
+fn closed_streams_end_as_stated() {
+    let quiet = |output: &[u8]| (Some(0), output.to_vec(), String::new());
+    std::thread::scope(|scope| {
+        let input = scope.spawn(|| ken_run("", "<&-"));
+        assert_eq!(ken_run("abc", ">&-"), quiet(b""), "closed output");
+        assert_eq!(
+            input.join().unwrap(),
+            quiet(b"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  -\n"),
+            "closed input"
+        );
+    });
+    let mut gone = of("abc", "").reports(&[]);
+    gone.stdout_is = Stdout::Gone;
+    check_rows("closed_streams_end_as_stated", vec![gone]);
 }

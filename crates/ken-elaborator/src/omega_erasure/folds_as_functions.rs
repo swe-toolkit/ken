@@ -221,22 +221,7 @@ fn define_folds(
     host: GlobalId,
     body: &Term,
 ) -> Result<(Term, Vec<Vec<Definition>>, Vec<Definition>), NoDefinitions> {
-    let mut folds = Folds {
-        host,
-        head: StrictHead {
-            env: normal_env,
-            checked: env,
-            work,
-            once: true,
-            choices: true,
-            in_front: true,
-        },
-        open: Vec::new(),
-        started: 0,
-        is_inside: false,
-        around: Around::default(),
-        made: Vec::new(),
-    };
+    let mut folds = Folds::of(env, (normal_env, work), host);
     let body = folds.walk(&mut Scope::of(&Context::new()), body)?;
     let made = folds.made;
     if made.is_empty() {
@@ -293,7 +278,30 @@ fn placeholder(at: u32) -> GlobalId {
     GlobalId(u32::MAX - at)
 }
 
-impl Folds<'_> {
+impl<'a> Folds<'a> {
+    fn of(
+        checked: &'a GlobalEnv,
+        (env, work): (&'a GlobalEnv, &'a KeptWork),
+        host: GlobalId,
+    ) -> Self {
+        Self {
+            host,
+            head: StrictHead {
+                env,
+                checked,
+                work,
+                once: true,
+                choices: true,
+                in_front: true,
+            },
+            open: Vec::new(),
+            started: 0,
+            is_inside: false,
+            around: Around::default(),
+            made: Vec::new(),
+        }
+    }
+
     /// `t` with a call for each fold in it that becomes a function.
     fn walk(&mut self, scope: &mut Scope, t: &Term) -> Result<Term, NoDefinitions> {
         let needs = needs_function(self.head.checked, self.host, t, scope.len());
@@ -604,10 +612,13 @@ impl Folds<'_> {
         Ok(called(itself, &read, depth))
     }
 
-    /// What `walk` answers for a body of its own, with nothing around it.
+    /// What `walk` answers for a body of its own, with nothing around it. The marks name
+    /// levels of the whole body.
     fn apart<T>(&mut self, walk: impl FnOnce(&mut Self, &mut Scope) -> T) -> T {
         let around = std::mem::take(&mut self.around);
+        let marks = self.head.work.faults.results.take();
         let answer = walk(self, &mut Scope::of(&Context::new()));
+        self.head.work.faults.results.replace(marks);
         self.around = around;
         answer
     }
@@ -1081,6 +1092,7 @@ const tree : T = Node (Cons T (Leaf 5) (Cons T (Leaf 1) (Nil T)))
         let mut work = KeptWork::of(
             env,
             &barrier,
+            id,
             &[(id, &body)],
             &BTreeSet::new(),
             elaborated.prelude_env.itree_id,
@@ -1122,6 +1134,30 @@ const tree : T = Node (Cons T (Leaf 5) (Cons T (Leaf 1) (Nil T)))
         });
         assert!(has_folds);
         (env.into_owned(), finished)
+    }
+
+    /// Promise class: durable invariant (Architect evt_77kgx0137k5ek). MEASURED: the marks
+    /// that are set while a body of its own is walked, and after that. CLAIMED: a mark for a
+    /// variable of the whole body never stands for one of a function that is made from it.
+    /// THE GAP: one mark, for the first variable.
+    #[test]
+    fn a_body_of_its_own_is_walked_without_the_marks_of_the_whole_one() {
+        let (elaborated, _) = normal_form("fn first (t : T) : Int = 1", "first");
+        with_work(&elaborated, "first", |barrier, work| {
+            let marks = || {
+                work.faults
+                    .results
+                    .borrow()
+                    .keys()
+                    .copied()
+                    .collect::<Vec<_>>()
+            };
+            let _marked = work.faults.mark(0, &Results::from([(0, NEVER)]));
+            let host = elaborated.prelude_env.itree_id;
+            let mut folds = Folds::of(&elaborated.env, (barrier, work), host);
+            let inside = folds.apart(|_, _| marks());
+            assert_eq!([inside, marks()], [vec![], vec![0]]);
+        });
     }
 
     /// SOURCE: `spec/40-runtime/42-evaluation.md` §3.3. Promise class: durable invariant.

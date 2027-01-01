@@ -13,14 +13,34 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "support/stream_rows.rs"]
+mod stream_rows;
+use stream_rows::{check_rows, ken_run, of, row, Folder, Stdout};
+
+const TOOL: &str = "expand";
+
+/// The folder of the rows in tables. `in` holds what standard input gives.
+fn fill(dir: &Path) {
+    let files: [(&str, &[u8]); 6] = [
+        ("f", b"a\tb\tc\n"),
+        ("i", b"\tx\ty\n"),
+        ("p", b"ab"),
+        ("q", b"\tz\n"),
+        ("e", b""),
+        ("-t4", b"\td\n"),
+    ];
+    for (name, contents) in files {
+        std::fs::write(dir.join(name), contents).unwrap();
+    }
+    std::fs::create_dir(dir.join("d")).unwrap();
+}
+
 // A run took about 10 s locally, checking included. The watchdog is many
 // times that, to absorb a shared CI runner.
 const RUN: Duration = Duration::from_secs(240);
 
-// The tool's buffer capacity, `chunk_capacity` in expand.ken.md.
+// The tool's buffer capacity, `piece_length` of `Capability.System.Operand`.
 const CHUNK: usize = 4096;
-
-const USAGE: &[u8] = b"usage: expand [-i] [-t N] FILE\n";
 
 fn tool() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/expand/expand.ken.md")
@@ -201,53 +221,6 @@ fn all_256_octets_at_spacing_four() {
     expands(&input, &["-t", "4"], &expected);
 }
 
-/// AC-2. Promise class: normative compatibility vector; the exit code and
-/// usage line are head's scheme, and the divergences are the README's. A
-/// tab list, a second `-t`, a zero, empty, signed or non-numeric size, a
-/// size of 2^63 or more (GNU's "tab stop is too large", leading zeros
-/// included), a missing size, GNU's `-N` size, an unknown or combined or long
-/// option, a lone `-`, `--`, no FILE and two FILEs each exit 2 with the
-/// usage line and print nothing on stdout.
-#[test]
-fn an_invalid_invocation_exits_2_with_the_usage_line() {
-    let files: &[(&str, &[u8])] = &[("f", b"a\tb\n")];
-    for args in [
-        &[][..],
-        &["-i"],
-        &["-t", "4"],
-        &["f", "f"],
-        &["-t", "2,5", "f"],
-        &["-t", "4", "-t", "4", "f"],
-        &["-t", "0", "f"],
-        &["-t", "000", "f"],
-        &["-t", "", "f"],
-        &["-t", "+4", "f"],
-        &["-t", "x", "f"],
-        &["-t", "4x", "f"],
-        &["-t", "9223372036854775808", "f"],
-        &["-t", "99999999999999999999", "f"],
-        &["-t", "009223372036854775808", "f"],
-        &["f", "-t"],
-        &["-4", "f"],
-        &["-q", "f"],
-        &["-it4", "f"],
-        &["-ii", "f"],
-        &["--initial", "f"],
-        &["--tabs=4", "f"],
-        &["-"],
-        &["--", "f"],
-    ] {
-        let ran = run_in(files, |_| {}, args, false);
-        assert_eq!(ran.code, 2, "{args:?}");
-        assert!(ran.stdout.is_empty(), "{args:?}");
-        assert_eq!(
-            String::from_utf8_lossy(&ran.stderr),
-            String::from_utf8_lossy(USAGE),
-            "{args:?}"
-        );
-    }
-}
-
 /// AC-1 and AC-2. Promise class: normative compatibility vector; each
 /// message is `LC_ALL=C expand`'s for the same name, with its exit code 1. A
 /// name that needs quoting is quoted as GNU quotes it.
@@ -312,4 +285,267 @@ fn a_failed_write_matches_gnu() {
         "expand: write error: No space left on device\n"
     );
     assert_eq!(ran.code, 1);
+}
+
+/// APP-COREUTILS-ONE-OPTION-READER. Promise class: normative compatibility vector. MEASURED: output,
+/// message and exit code for the N of `-t`. CLAIMED: the tool reads N as GNU does. THE GAP: lists of
+/// several tab stops, which it refuses.
+#[test]
+fn tab_sizes_match_gnu() {
+    let rows = vec![
+        row(&["-t", "4", "f"], "a   b   c\n"),
+        row(&["-t", "04", "f"], "a   b   c\n"),
+        row(&["-t", "+4", "f"], "a   b   c\n"),
+        row(&["-t", "/4", "f"], "a   b   c\n"),
+        row(&["-t", ",", "f"], "a       b       c\n"),
+        row(&["-t", "4,", "f"], "a   b   c\n"),
+        row(&["-t", ",4,", "f"], "a   b   c\n"),
+        row(&["-t", " 4", "f"], "a   b   c\n"),
+        row(&["-t", "4 ", "f"], "a   b   c\n"),
+        row(&["-t", "4\t", "f"], "a   b   c\n"),
+        row(&["-t", "/0", "f"], "a       b       c\n"),
+        row(&["-t", "+0", "f"], "a       b       c\n"),
+        row(&["-t", "/", "f"], "a       b       c\n"),
+        row(&["-t", "+", "f"], "a       b       c\n"),
+        row(&["-t", "", "f"], "a       b       c\n"),
+        row(&["-t", "0", "f"], "").reports(&["tab size cannot be 0"]),
+        row(&["-t", "000", "f"], "").reports(&["tab size cannot be 0"]),
+        row(&["-t", "x", "f"], "").reports(&["tab size contains invalid character(s): 'x'"]),
+        row(&["-t", "4x", "f"], "").reports(&["tab size contains invalid character(s): 'x'"]),
+        row(&["-t", "4k", "f"], "").reports(&["tab size contains invalid character(s): 'k'"]),
+        row(&["-t", "-4", "f"], "").reports(&["tab size contains invalid character(s): '-4'"]),
+        row(&["-t", "2,x", "f"], "").reports(&["tab size contains invalid character(s): 'x'"]),
+        row(&["-t", "x,2", "f"], "").reports(&["tab size contains invalid character(s): 'x,2'"]),
+        row(&["-t", "3'x", "f"], "").reports(&["tab size contains invalid character(s): '\\'x'"]),
+        row(&["-t", "4,4", "f"], "").reports(&["tab sizes must be ascending"]),
+        row(&["-t", "5,2", "f"], "").reports(&["tab sizes must be ascending"]),
+        row(&["-t", "0,4", "f"], "").reports(&["tab size cannot be 0"]),
+        row(&["-t", "4,0", "f"], "").reports(&["tab size cannot be 0"]),
+        row(&["-t", "4+", "f"], "").reports(&["'+' specifier not at start of number: '+'"]),
+        row(&["-t", "4/", "f"], "").reports(&["'/' specifier not at start of number: '/'"]),
+        row(&["-t", "4+2", "f"], "").reports(&["'+' specifier not at start of number: '+2'"]),
+        row(&["-t", "2,+3,4", "f"], "")
+            .reports(&["'+' specifier only allowed with the last value"]),
+        row(&["-t", "2,/3,4", "f"], "")
+            .reports(&["'/' specifier only allowed with the last value"]),
+        row(&["-t", "+2/x", "f"], "").reports(&[
+            "'/' specifier not at start of number: '/x'",
+            "tab size contains invalid character(s): 'x'",
+        ]),
+        row(&["-t", "9223372036854775808", "f"], "")
+            .reports(&["tab stop is too large '9223372036854775808'"]),
+        row(&["-t", "009223372036854775808", "f"], "")
+            .reports(&["tab stop is too large '009223372036854775808'"]),
+        row(&["-t", "18446744073709551616,3", "f"], "")
+            .reports(&["tab stop is too large '18446744073709551616'"]),
+        row(&["-t", "2,99999999999999999999x", "f"], "").reports(&[
+            "tab stop is too large '99999999999999999999'",
+            "tab size contains invalid character(s): 'x'",
+        ]),
+        row(&["-t", "+9223372036854775808,12,", "f"], "").reports(&[
+            "tab stop is too large '9223372036854775808'",
+            "'+' specifier only allowed with the last value",
+        ]),
+        row(&["-t", "/9223372036854775808 1 ", "f"], "").reports(&[
+            "tab stop is too large '9223372036854775808'",
+            "'/' specifier only allowed with the last value",
+        ]),
+        row(&["-t", "/9223372036854775808,0,5,", "f"], "").reports(&[
+            "tab stop is too large '9223372036854775808'",
+            "'/' specifier only allowed with the last value",
+        ]),
+        row(&["-t", "+2,+3", "f"], "").reports(&["'+' specifier only allowed with the last value"]),
+        of("-t 4, -t, f", "a   b   c\n"),
+        of("-t +4 -t /4 f", "").reports(&["'/' specifier is mutually exclusive with '+'"]),
+        of("-t /4 -t /5 f", "").reports(&["'/' specifier only allowed with the last value"]),
+        of("-t 4 -t 4 f", "").reports(&["tab sizes must be ascending"]),
+        of("-t 5 -t 2 f", "").reports(&["tab sizes must be ascending"]),
+        of("-t2 -t x f", "").reports(&["tab size contains invalid character(s): 'x'"]),
+        of("-t 0 -x", "").misuses("invalid option -- 'x'"),
+        of("-t x --bad", "").reports(&["tab size contains invalid character(s): 'x'"]),
+        of("-t 0 nope", "").reports(&["tab size cannot be 0"]),
+    ];
+    check_rows("tab_sizes_match_gnu", rows);
+}
+
+/// APP-COREUTILS-ONE-OPTION-READER. Promise class: normative compatibility vector. MEASURED: the same
+/// for digits as options. CLAIMED and THE GAP: as above.
+#[test]
+fn digits_as_options_match_gnu() {
+    let rows = vec![
+        of("-4 f", "a   b   c\n"),
+        of("-10 f", "a         b         c\n"),
+        of("-04 f", "a   b   c\n"),
+        of("-4, f", "a   b   c\n"),
+        of("-i4 i", "    x\ty\n"),
+        of("-4 -i i", "    x\ty\n"),
+        of("-4 -t, f", "a   b   c\n"),
+        of("-4x f", "").reports(&["tab size contains invalid character(s): 'x'"]),
+        of("-4i i", "").reports(&["tab size contains invalid character(s): 'i'"]),
+        of("-0 f", "").reports(&["tab size cannot be 0"]),
+        of("-4/ f", "").reports(&["'/' specifier not at start of number: '/'"]),
+        of("-44 -4 f", "").reports(&["tab sizes must be ascending"]),
+        of("-99999999999999999999 f", "")
+            .reports(&["tab stop is too large '99999999999999999999'"]),
+        of("-99999999999999999999x f", "").reports(&[
+            "tab stop is too large '99999999999999999999'",
+            "tab size contains invalid character(s): 'x'",
+        ]),
+        of("-i4x i", "").reports(&["tab size contains invalid character(s): 'x'"]),
+    ];
+    check_rows("digits_as_options_match_gnu", rows);
+}
+
+/// APP-COREUTILS-ONE-OPTION-READER. Promise class: normative compatibility vector. MEASURED: output,
+/// message and exit code for each way to write an option and an operand. CLAIMED: the tool reads its
+/// arguments as GNU does. THE GAP: none known.
+#[test]
+fn options_match_gnu() {
+    let rows = vec![
+        of("-i i", "        x\ty\n"),
+        of("--initial i", "        x\ty\n"),
+        of("--i i", "        x\ty\n"),
+        of("-ii i", "        x\ty\n"),
+        of("-it4 i", "    x\ty\n"),
+        of("-it 4 i", "    x\ty\n"),
+        of("i -i", "        x\ty\n"),
+        of("--tabs=4 f", "a   b   c\n"),
+        of("--tabs 4 f", "a   b   c\n"),
+        of("--t=4 f", "a   b   c\n"),
+        of("f -t4", "a   b   c\n"),
+        of("f -t", "").misuses("option requires an argument -- 't'"),
+        of("--tabs", "").misuses("option '--tabs' requires an argument"),
+        of("--tabs= f", "a       b       c\n"),
+        of("--initial=3 i", "").misuses("option '--initial' doesn't allow an argument"),
+        of("-q f", "").misuses("invalid option -- 'q'"),
+        of("-a f", "").misuses("invalid option -- 'a'"),
+        of("-iq f", "").misuses("invalid option -- 'q'"),
+        of("--nope", "").misuses("unrecognized option '--nope'"),
+        of("--tab=4 --nopes", "").misuses("unrecognized option '--nopes'"),
+        of("--=x", "").misuses(
+            "option '--=x' is ambiguous; possibilities: '--tabs' '--initial' '--help' '--version'",
+        ),
+        of("--help=3", "").misuses("option '--help' doesn't allow an argument"),
+        of("--vers=", "").misuses("option '--version' doesn't allow an argument"),
+        of("-- f", "a       b       c\n"),
+        of("-- -t4", "        d\n"),
+        of("f -- -t4", "a       b       c\n        d\n"),
+        of("f --", "a       b       c\n"),
+        of("--", ""),
+        of("f -t4", "a       b       c\n        d\n").posix(),
+        of("-t4 f", "a   b   c\n").posix(),
+        of("-- f", "a       b       c\n").posix(),
+    ];
+    check_rows("options_match_gnu", rows);
+}
+
+/// APP-COREUTILS-ONE-OPTION-READER. Promise class: normative compatibility vector. MEASURED: output,
+/// message and exit code with standard input, several operands, and what cannot be read, written or
+/// closed. CLAIMED: the tool takes its input and loses its output as GNU does. THE GAP: the order of
+/// the two streams, which are kept apart.
+#[test]
+fn inputs_and_failures_match_gnu() {
+    let mut unclosed =
+        of("p q", "ab      z\n").reports(&["p: Input/output error", "q: Input/output error"]);
+    unclosed.closes_fail = true;
+    let rows = vec![
+        of("", "        in\n").with_in("\tin\n"),
+        of("-", "        in\n").with_in("\tin\n"),
+        of("f f", "a       b       c\na       b       c\n"),
+        of("p q", "ab      z\n"),
+        of("p q p q", "ab      z\nab      z\n"),
+        of("p nope q", "ab      z\n").reports(&["nope: No such file or directory"]),
+        of("nope f", "a       b       c\n").reports(&["nope: No such file or directory"]),
+        of("f d nope i", "a       b       c\n        x       y\n")
+            .reports(&["d: Is a directory", "nope: No such file or directory"]),
+        of("nope", "").reports(&["nope: No such file or directory"]),
+        row(&[""], "").reports(&["'': No such file or directory"]),
+        row(&["a b"], "").reports(&["'a b': No such file or directory"]),
+        of("p - q", "ab      in\n        z\n").with_in("\tin\n"),
+        of("- -", "        in\n").with_in("\tin\n"),
+        of("-i p -", "ab\tin\n").with_in("\tin\n"),
+        of("-i i q", "        x\ty\n        z\n"),
+        of("", "").reads(Folder).reports(&["-: Is a directory"]),
+        of("p - q", "ab      z\n")
+            .reads(Folder)
+            .reports(&["-: Is a directory"]),
+        of("f", "")
+            .into_full()
+            .reports(&["write error: No space left on device"]),
+        of("e", "").into_full(),
+        of("nope f nope", "").into_full().reports(&[
+            "nope: No such file or directory",
+            "nope: No such file or directory",
+            "write error",
+        ]),
+        of("f nope", "")
+            .into_full()
+            .reports(&["nope: No such file or directory", "write error"]),
+        of("nope", "")
+            .into_full()
+            .reports(&["nope: No such file or directory"]),
+        unclosed,
+    ];
+    check_rows("inputs_and_failures_match_gnu", rows);
+}
+
+/// APP-COREUTILS-ONE-OPTION-READER. Promise class: transition sentinel for the divergences in the
+/// tool's text. GNU takes a list of tab stops. A row retires when the tool does.
+#[test]
+fn a_list_of_tab_stops_is_refused_as_stated() {
+    let lists = [
+        "-t 2,5 f",
+        "-t 2 -t 5 f",
+        "-t 2,/4 f",
+        "-t 2 -t +4 f",
+        "-2,5 f",
+        "-2 -5 f",
+        "-t 2,5 nope",
+    ];
+    let refused = |args: &&str| of(args, "").reports(&["a list of tab stops is not supported"]);
+    check_rows(
+        "a_list_of_tab_stops_is_refused_as_stated",
+        lists.iter().map(refused).collect(),
+    );
+}
+
+/// Promise class: normative compatibility vector for the tool's own texts. GNU prints others.
+#[test]
+fn help_and_version_print_the_tools_own_text() {
+    let help = "\
+usage: expand [OPTION]... [FILE]...
+Write each FILE with its tabs converted to spaces.
+With no FILE, or if FILE is -, read standard input.
+
+  -t, --tabs=N   tab stops every N columns, not 8
+  -i, --initial  convert no tabs after the first other character of a line
+      --help     print this text
+      --version  print the tool's name
+
+-N is the same as -t N.
+";
+    let rows = vec![
+        of("--help", help),
+        of("nope --he x", help),
+        of("--version", "expand (Ken examples)\n"),
+        of("--vers --nope", "expand (Ken examples)\n"),
+    ];
+    check_rows("help_and_version_print_the_tools_own_text", rows);
+}
+
+/// APP-COREUTILS-ONE-OPTION-READER. Promise class: transition sentinel for the divergences in the
+/// tool's text. GNU ends by SIGPIPE when the reader has gone, and prints
+/// `Bad file descriptor` for a closed stream. A row retires when `ken` leaves SIGPIPE alone or the
+/// host reports a closed stream.
+#[test]
+fn closed_streams_end_as_stated() {
+    let quiet = |output: &[u8]| (Some(0), output.to_vec(), String::new());
+    std::thread::scope(|scope| {
+        let input = scope.spawn(|| ken_run("", "<&-"));
+        assert_eq!(ken_run("f", ">&-"), quiet(b""), "closed output");
+        assert_eq!(input.join().unwrap(), quiet(b""), "closed input");
+    });
+    let mut gone = of("f", "").reports(&[]);
+    gone.stdout_is = Stdout::Gone;
+    check_rows("closed_streams_end_as_stated", vec![gone]);
 }

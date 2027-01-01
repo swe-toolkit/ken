@@ -10,7 +10,6 @@
 //! Promise classes:
 //! - the parity rows: durable invariants. Exit status and both output streams
 //!   agree with `ken run`.
-//! - the refusal row: a transition sentinel. It names the event that retires it.
 //!
 //! MEASURED: one build per row, and one run or one for each count of arguments;
 //! the exit status carries the value that reached the last step.
@@ -175,15 +174,6 @@ impl Row {
                 );
             }
         }
-    }
-
-    fn refuses(&self, status: i32, reason: &str) {
-        assert_eq!(self.interpret(b"").status.code(), Some(status));
-        let built = self.build();
-        assert_eq!(built.status.code(), Some(1), "{built:?}");
-        let stderr = String::from_utf8_lossy(&built.stderr);
-        assert!(stderr.contains(reason), "{stderr}");
-        assert_eq!(fs::read_dir(self.root.path().join("build")).unwrap().count(), 0);
     }
 }
 
@@ -704,13 +694,12 @@ fn a_loop_under_left_nested_binds_hands_an_error_on() {
     row.agrees_for_each_count(&row.executable(), &[], runs);
 }
 
-/// Transition sentinel: it retires when a bracket's body may hold left-nested
-/// binds whose inner step ends in a call. The binds are lowered as data there,
-/// so they never reach the route this package repairs.
+/// The step that ends in a call stands in the body of a bracket, and what it answers is the
+/// bracket's result.
 #[test]
-fn a_call_under_left_nested_binds_in_a_bracket_body_is_refused() {
-    Row::new(&format!(
-        r#"{COMMON}
+fn a_call_under_left_nested_binds_in_a_bracket_body() {
+    agrees(
+        r#"
 proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
     : HostIO FullAccess ExitCode visits [FS, Console] =
   host_bind FullAccess Out ExitCode
@@ -720,7 +709,8 @@ proc main (_input : ProcessInput) (caps : ProgramCaps FullAccess)
           (λo. ticks (Suc (Suc Zero)) (num o)))
         gives))
     (λo. exit (num o))
-"#
-    ))
-    .refuses(12, "host_computation_as_data");
+"#,
+        12,
+        "tt",
+    );
 }

@@ -16,6 +16,7 @@ use ken_kernel::{
 
 mod defined_functions;
 mod folds_as_functions;
+mod harmless_parameters;
 mod kept_choice;
 mod kept_functions;
 mod names_written_out;
@@ -23,6 +24,7 @@ mod taken_apart;
 use defined_functions::Defined;
 pub(crate) use defined_functions::NoDefinitions;
 pub(crate) use folds_as_functions::{with_definitions, Finished};
+use harmless_parameters::{function_parameters, with_those_they_name, Parameters};
 pub(crate) use kept_choice::ChoiceFamilies;
 use kept_choice::{mentions_any, KeptChoice};
 pub(crate) use kept_functions::kept_functions;
@@ -920,6 +922,8 @@ pub(crate) struct Reach {
     results: RefCell<Results>,
     /// The functions in scope that do not do this work when they are called.
     defined: Defined,
+    /// The parameters that no call hands a function that does this work.
+    harmless: Parameters,
 }
 
 /// Generated variables whose reading runs a fold that does the work, by the
@@ -1041,12 +1045,16 @@ pub(crate) struct KeptWork {
     /// stays as it is, and what comes out is no normal form.
     steps: std::cell::Cell<usize>,
     most_steps: Option<usize>,
+    /// Whether a body is reduced only to learn what it runs first. No stored action is written
+    /// out then ([`StrictHead::is_run_first_and_once`]).
+    only_asks: std::cell::Cell<bool>,
 }
 
 impl KeptWork {
     pub(crate) fn of(
         env: &GlobalEnv,
         barrier: &GlobalEnv,
+        root: GlobalId,
         bodies: &[(GlobalId, &Term)],
         folds: &BTreeSet<GlobalId>,
         host_tree: GlobalId,
@@ -1056,7 +1064,7 @@ impl KeptWork {
         let defined = Defined::default();
         let faults = Reach {
             defined: defined.clone(),
-            ..Reach::of(env, barrier, bodies, folds, host_tree, &kept, families)
+            ..Reach::of(env, barrier, root, bodies, folds, host_tree, &kept, families)
         };
         let calls = Reach {
             defined: defined.clone(),
@@ -1162,6 +1170,13 @@ impl KeptWork {
         self.calls.definitions = cycle;
     }
 
+    /// The body that is normalized next is that of the given definition, which came from its
+    /// checked body, or one with other parameters.
+    pub(crate) fn enter_parameters(&mut self, of: Option<(GlobalId, &Term)>) {
+        let marks = of.map(|(id, body)| self.faults.harmless_in(id, body));
+        self.faults.results.replace(marks.unwrap_or_default());
+    }
+
     fn mentions(&self, env: &GlobalEnv, ctx: &Context, t: &Term) -> bool {
         self.faults.mentions(env, ctx.len(), t) || self.calls.mentions(env, ctx.len(), t)
     }
@@ -1184,8 +1199,9 @@ fn type_valued(env: &GlobalEnv) -> BTreeSet<GlobalId> {
 }
 
 impl Reach {
-    /// The set for a program whose executable declarations are `bodies`. `env`
-    /// is the checked environment; its barrier view hides recursive bodies.
+    /// The set for a program whose executable declarations are `bodies`. Of
+    /// these, only `root` is called from outside. `env` is the checked
+    /// environment; its barrier view hides recursive bodies.
     ///
     /// A source body shows a divisor only as a parameter, so the first pass
     /// keeps too much. It drops no fault but that of a recursive result that no
@@ -1195,6 +1211,7 @@ impl Reach {
     pub(crate) fn of(
         env: &GlobalEnv,
         barrier: &GlobalEnv,
+        root: GlobalId,
         bodies: &[(GlobalId, &Term)],
         folds: &BTreeSet<GlobalId>,
         host_tree: GlobalId,
@@ -1223,21 +1240,21 @@ impl Reach {
             hands_on: BTreeMap::new(),
             results: RefCell::default(),
             defined: Defined::default(),
+            harmless: Parameters::new(),
         };
         let sources = start(false).close(env, &BTreeMap::new());
         if !bodies.iter().any(|(_, body)| sources.mentions(env, 0, body)) {
             return Self::default();
         }
-        let hands_on = hands_on(env);
-        let start = |unknown_calls| Reach {
-            hands_on: hands_on.clone(),
-            ..start(unknown_calls)
+        let start_all = |harmless: &Parameters| Reach {
+            hands_on: hands_on(env, harmless),
+            ..start(true)
         };
         let defined = Defined::default();
         let widest = KeptWork {
             faults: Reach {
                 defined: defined.clone(),
-                ..start(true)
+                ..start_all(&Parameters::new())
                     .close(env, &BTreeMap::new())
                     .count_arguments(env, &BTreeMap::new())
             },
@@ -1277,7 +1294,9 @@ impl Reach {
         if !can_fault && !widest.placed.get() {
             return Self::default();
         }
-        start(true).close(env, &kept).count_arguments(env, &kept)
+        let kept = with_those_they_name(env, kept);
+        let all = function_parameters(env, root, &kept);
+        Self::with_harmless(env, &kept, all, start_all)
     }
 
     /// Fill in `runs_after`, reading `reduced` in place of the source where it
@@ -1289,7 +1308,8 @@ impl Reach {
             }
             _ => None,
         });
-        let after = fewest_arguments(bodies, |after, body, applied| {
+        let after = fewest_arguments(bodies, |after, id, body, applied| {
+            let _marked = self.mark(0, &self.harmless_in(id, body));
             self.runs(env, after, 0, body, applied)
         });
         self.runs_after = Some(after);
@@ -1510,10 +1530,13 @@ impl Reach {
             let found: Vec<GlobalId> = env
                 .decls()
                 .filter_map(|decl| match decl {
-                    Decl::Transparent { id, body, .. } => (!self.definitions.contains(id)
-                        && !self.types.contains(id)
-                        && self.mentions(env, 0, reduced.get(id).unwrap_or(body)))
-                    .then_some(*id),
+                    Decl::Transparent { id, body, .. }
+                        if !self.definitions.contains(id) && !self.types.contains(id) =>
+                    {
+                        let body = reduced.get(id).unwrap_or(body);
+                        let _marked = self.mark(0, &self.harmless_in(*id, body));
+                        self.mentions(env, 0, body).then_some(*id)
+                    }
                     _ => None,
                 })
                 .collect();
@@ -1657,7 +1680,7 @@ impl Drop for Marked<'_> {
 /// none can fall further.
 fn fewest_arguments<'t>(
     definitions: impl Iterator<Item = (GlobalId, &'t Term, &'t Term)>,
-    does: impl Fn(&BTreeMap<GlobalId, usize>, &Term, usize) -> bool,
+    does: impl Fn(&BTreeMap<GlobalId, usize>, GlobalId, &Term, usize) -> bool,
 ) -> BTreeMap<GlobalId, usize> {
     let mut counts = BTreeMap::new();
     let mut bodies = Vec::new();
@@ -1670,7 +1693,7 @@ fn fewest_arguments<'t>(
             .iter()
             .filter_map(|(id, body)| {
                 (0..counts[id])
-                    .find(|applied| does(&counts, body, *applied))
+                    .find(|applied| does(&counts, *id, body, *applied))
                     .map(|applied| (*id, applied))
             })
             .collect();
@@ -1682,14 +1705,24 @@ fn fewest_arguments<'t>(
 }
 
 /// For every definition, how many arguments a call needs before its body calls
-/// a function it was given.
-fn hands_on(env: &GlobalEnv) -> BTreeMap<GlobalId, usize> {
+/// a function it was given, if that is not one of the `harmless` parameters.
+fn hands_on(env: &GlobalEnv, harmless: &Parameters) -> BTreeMap<GlobalId, usize> {
     let definitions = env.decls().filter_map(|decl| match decl {
         Decl::Transparent { id, ty, body, .. } => Some((*id, ty, body)),
         _ => None,
     });
-    fewest_arguments(definitions, |hands_on, body, applied| {
-        calls_given(env, hands_on, &|_| false, body, applied)
+    fewest_arguments(definitions, |hands_on, id, mut body, mut applied| {
+        // Inside its first parameters, so that each is a variable here.
+        let mut entered = 0usize;
+        while let (Term::Lam(_, inner), 1..) = (body, applied) {
+            (body, applied, entered) = (inner, applied - 1, entered + 1);
+        }
+        let harmless = harmless.get(&id);
+        let harmless = |i: usize| {
+            let at = entered.checked_sub(i + 1);
+            harmless.zip(at).is_some_and(|(of, at)| of.contains_key(&at))
+        };
+        calls_given(env, hands_on, &harmless, body, applied)
     })
 }
 
@@ -1740,10 +1773,15 @@ fn calls_given(
 
 /// Every constant `t` names where it runs.
 fn named_constants(t: &Term, found: &mut BTreeSet<GlobalId>) {
+    for_each_named(t, &mut |id| {
+        found.insert(id);
+    });
+}
+
+/// `found` gets each constant that `t` names where it runs, once for each place.
+fn for_each_named(t: &Term, found: &mut dyn FnMut(GlobalId)) {
     match t {
-        Term::Const { id, .. } => {
-            found.insert(*id);
-        }
+        Term::Const { id, .. } => found(*id),
         Term::Lam(_, x)
         | Term::Ascript(x, _)
         | Term::Cast(_, _, _, x)
@@ -1751,22 +1789,22 @@ fn named_constants(t: &Term, found: &mut BTreeSet<GlobalId>) {
         | Term::Proj1(x)
         | Term::Proj2(x)
         | Term::QuotClass(x)
-        | Term::TruncProj(x) => named_constants(x, found),
+        | Term::TruncProj(x) => for_each_named(x, found),
         Term::App(a, b) | Term::Pair(a, b) => {
-            named_constants(a, found);
-            named_constants(b, found);
+            for_each_named(a, found);
+            for_each_named(b, found);
         }
         Term::Let { val, body, .. } => {
-            named_constants(val, found);
-            named_constants(body, found);
+            for_each_named(val, found);
+            for_each_named(body, found);
         }
         Term::Elim { methods, scrut, .. } => {
-            named_constants(scrut, found);
-            methods.iter().for_each(|m| named_constants(m, found));
+            for_each_named(scrut, found);
+            methods.iter().for_each(|m| for_each_named(m, found));
         }
         Term::QuotElim { method, scrut, .. } => {
-            named_constants(method, found);
-            named_constants(scrut, found);
+            for_each_named(method, found);
+            for_each_named(scrut, found);
         }
         _ => {}
     }
@@ -2463,6 +2501,8 @@ impl StrictHead<'_> {
         ty: Term,
         body: Term,
     ) -> (Vec<Kept>, Term) {
+        #[cfg(test)]
+        BODIES_REDUCED.with(|bodies| bodies.set(bodies.get() + 1));
         let runs = self.must_run(ctx, &val, &ty);
         let shares = path_uses(self.env, &body, 0, 0) > 1 && self.shareable(ctx, &val, &ty);
         let again = self.once && (runtime_uses(&body, 0) > 1 || self.repeats(&body, 0, 0));
@@ -2542,6 +2582,14 @@ impl StrictHead<'_> {
         let only_once = !faults && !shares;
         let at = ctx.len();
         let written = weaken(&val, by);
+        // A call performs where it stands, so an action that is stored must not be one.
+        if !only_once {
+            if let Some(action) = self.procedures_written_out(&v) {
+                if !self.is_run_first_and_once(ctx, &ty, &written, &body) {
+                    return self.enter(ctx, kept, action, ty, body);
+                }
+            }
+        }
         ctx.bind(self.checked, &ty, &written);
         let (more, head) = self.head(ctx, &body);
         // The first and only thing the body runs is this value: running it in
@@ -2581,6 +2629,28 @@ impl StrictHead<'_> {
         });
         kept.extend(more);
         (kept, head)
+    }
+
+    /// Whether variable 0 of `body`, bound to `written : ty`, is the first and only thing
+    /// that it runs. No action is written out for this answer: the time would double with
+    /// each stored action in a row.
+    fn is_run_first_and_once(
+        &self,
+        ctx: &mut Scope,
+        ty: &Term,
+        written: &Term,
+        body: &Term,
+    ) -> bool {
+        #[cfg(test)]
+        BODIES_REDUCED.with(|bodies| bodies.set(bodies.get() + 1));
+        let (at, copies) = (ctx.len(), self.work.copies.get());
+        let before = self.work.only_asks.replace(true);
+        ctx.bind(self.checked, ty, written);
+        let (more, head) = self.head(ctx, body);
+        ctx.truncate(at);
+        self.work.only_asks.set(before);
+        self.work.copies.set(copies);
+        more.is_empty() && stuck_on_newest(&head) && runtime_uses(&head, 0) == 1
     }
 
     /// Reduce `body` with its variable 0 bound to the value of `choice`, of type `ty`.
@@ -3159,6 +3229,9 @@ impl StrictHead<'_> {
         if !set.evaluation_reaches(self.env, ctx.len(), &v) || (sharing && builds_value(self.env, &v)) {
             return v;
         }
+        if let Some(action) = self.procedures_written_out(&v) {
+            return self.field(ctx, kept, &action, Some(ty), set);
+        }
         let written = weaken(a, (ctx.len() - depth) as i64);
         ctx.bind(self.checked, &ty, &written);
         kept.push(Kept {
@@ -3171,6 +3244,72 @@ impl StrictHead<'_> {
             faults: false,
         });
         Term::var(0)
+    }
+
+    /// `v`, an action that is about to be stored because it can fault, with each call of a
+    /// kept procedure at which its value begins written out. `None` if there is none.
+    /// Written out the action is a value, and only what can fault in it is bound.
+    fn procedures_written_out(&self, v: &Term) -> Option<Term> {
+        if self.work.only_asks.get() {
+            return None;
+        }
+        let written_out = |t: &Term| self.procedures_written_out(t);
+        match v {
+            Term::Ascript(x, _) => written_out(x),
+            Term::Let { ty, val, body } => Some(Term::Let {
+                ty: ty.clone(),
+                val: val.clone(),
+                body: Box::new(written_out(body)?),
+            }),
+            Term::Elim {
+                fam,
+                level_args,
+                params,
+                motive,
+                methods,
+                indices,
+                scrut,
+            } => {
+                let binders = known_method_binders(self.env, *fam, methods)?;
+                let first = written_out(scrut);
+                let mut any = first.is_some();
+                let arms = methods.iter().zip(binders).map(|(method, binders)| {
+                    let arm = opened(method, binders).and_then(|(domains, body)| {
+                        Some(under_lambdas(domains, written_out(body)?))
+                    });
+                    any |= arm.is_some();
+                    arm.unwrap_or_else(|| method.clone())
+                });
+                let methods = arms.collect();
+                any.then(|| Term::Elim {
+                    fam: *fam,
+                    level_args: level_args.clone(),
+                    params: params.clone(),
+                    motive: motive.clone(),
+                    methods,
+                    indices: indices.clone(),
+                    scrut: first.map_or_else(|| scrut.clone(), Box::new),
+                })
+            }
+            Term::Const { .. } | Term::App(..) => {
+                let (head, args) = peel_app(v);
+                let head = match &head {
+                    Term::Const { id, level_args } => {
+                        self.work
+                            .kept
+                            .functions
+                            .get(id)
+                            .filter(|one| one.performs)?;
+                        let (params, body) = self.checked.transparent_body(*id)?;
+                        subst_levels(&body, &params, level_args)
+                    }
+                    Term::Elim { .. } => written_out(&head)?,
+                    _ => return None,
+                };
+                Some(args.into_iter().fold(head, Term::app))
+            }
+            _ => None,
+        }
     }
 
     /// Proofs are erased, so they never run.
@@ -4972,7 +5111,15 @@ fn written_out(
                 memo.steps = Some(0);
                 return false;
             }
-            let left = needs(checked, &work.kept, &mut alone.types, origin, parameters, &normal);
+            let left = needs(
+                checked,
+                &work.kept,
+                &mut alone.types,
+                origin,
+                parameters,
+                function.performs,
+                &normal,
+            );
             left.is_less_than(&function.needs)
         });
         work.faults.results.replace(marks.0);
@@ -5501,6 +5648,12 @@ pub(crate) fn checked_body_preorder_id_at_path(
         descend(child, tail, next)
     }
     descend(body, path, &mut 0)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many bodies were reduced with their variable bound, or to learn what they run first.
+    pub(crate) static BODIES_REDUCED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -6601,6 +6754,7 @@ mod tests {
             let mut work = KeptWork::of(
                 env,
                 env,
+                probe,
                 &[(probe, &body)],
                 &folds,
                 elaborated.prelude_env.itree_id,
@@ -6677,11 +6831,12 @@ mod tests {
             &folds,
             tree,
             families,
+            true,
         )
         .expect("the functions that are compiled once");
         let bodies = [(probe, &body)];
         let families = ChoiceFamilies::of(&elaborated.prelude_env);
-        let mut work = KeptWork::of(env, &normal_env, &bodies, &folds, tree, kept, families);
+        let mut work = KeptWork::of(env, &normal_env, probe, &bodies, &folds, tree, kept, families);
         work.enter_definition(probe);
         let normalized = normalize_runtime_body(
             &normal_env,
@@ -6752,6 +6907,7 @@ mod tests {
             let mut work = KeptWork::of(
                 env,
                 &barrier,
+                id,
                 &[(id, &body)],
                 &folds,
                 elaborated.prelude_env.itree_id,
@@ -6850,6 +7006,7 @@ mod tests {
         let mut work = KeptWork::of(
             env,
             env,
+            fold,
             &[(fold, &body), (elaborated.globals["other"], &other)],
             &folds,
             elaborated.prelude_env.itree_id,

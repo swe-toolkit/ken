@@ -1,5 +1,5 @@
-//! A direct self-recursive performed bind runs natively; result-position
-//! calls beneath a case split remain outside direct-style lowering.
+//! A direct self-recursive performed bind runs natively, also where the call is
+//! the result of an arm and the action that the match chooses is bound.
 
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
@@ -41,71 +41,6 @@ fn p7_direct_recursive_bind_keeps_native_parity() {
     assert_recursive_parity("p7", P7, Some(b"count\ntick\ntick\nend\n"));
 }
 
-/// Promise class: durable fail-closed refusal. Both match variants execute
-/// on the checked interpreter. V-MATCH2 reaches the Match result-position arm: disabling only
-/// that arm lets it build; disabling only ComputationalMatch does not. The
-/// mixed Match has one pure result and one recursive performed call; replacing
-/// Match's `any` with `all` lets it build, so the refusal depends on ANY case.
-/// CLAIMED: a performed call in one
-/// surviving Match case result cannot pass the native erasure guard even if
-/// the other case is pure. THE GAP: If, ComputationalMatch, and Let are
-/// classified by the exhaustive predicate but unwitnessed by these rows.
-/// Scratch V-LETIN also refused with Let false; no Let reachability is claimed.
-fn assert_result_position_variant_refuses(name: &'static str, raw: &'static str) {
-    std::thread::Builder::new()
-        .name(format!("px10-b2-c3-result-{name}"))
-        // Scratch 16 MiB workers on the preceding p10 controls used under
-        // 2 MiB resident; 16 MiB provisions the same recursive baseline.
-        .stack_size(16 * 1024 * 1024)
-        .spawn(move || {
-            let root = tempfile::tempdir().expect("isolated result-position root");
-            let source = with_native_grant(raw);
-            let mut host = ken_interp::PosixHost::new_at(root.path());
-            let reference = ken_cli::run_program_effect_observation(
-                &source,
-                ken_cli::SourceFormat::Ken,
-                &roots(),
-                &[],
-                &[],
-                root.path().as_os_str().as_encoded_bytes(),
-                &mut host,
-            )
-            .unwrap_or_else(|error| panic!("{name}: interpreter must elaborate: {error:?}"));
-            assert_eq!(reference.exit_status, 0, "{name}: {reference:?}");
-            assert!(
-                reference.stdout.ends_with(b"end\n"),
-                "{name}: {reference:?}"
-            );
-            assert!(!reference.effect_trace.is_empty(), "{name}: effect ran");
-            let mut profile = ken_runtime::boundary_resource_profile::starter_smoke_profile();
-            profile.invocation.nodes = 80; // B2's measured-only native policy.
-            let error = ken_cli::build_native_program_with_roots(
-                &source,
-                ken_cli::SourceFormat::Ken,
-                &roots(),
-                name,
-                root.path().join("native"),
-                profile,
-            )
-            .expect_err("result-position performed call must refuse before emission");
-            assert!(
-                matches!(
-                    &error,
-                    ken_elaborator::compiler_driver::NativeProgramBuildError::Erasure(
-                        ken_elaborator::erasure::ErasureError::ExpressionLowering {
-                            lane: "host_computation_as_data",
-                            ..
-                        }
-                    )
-                ),
-                "{name}: wrong native build refusal: {error:?}"
-            );
-        })
-        .expect("stated result-position worker")
-        .join()
-        .expect("result-position worker completed");
-}
-
 #[test]
 fn vlet2_removed_let_direct_recursive_bind_keeps_native_parity() {
     // The unused Let disappears before erasure. This is a direct-call parity
@@ -113,19 +48,20 @@ fn vlet2_removed_let_direct_recursive_bind_keeps_native_parity() {
     assert_recursive_parity("vlet2", VLET2, Some(b"end\n"));
 }
 
+/// The recursive call is the result of an arm, and the action that the match chooses is
+/// bound. So the call is not the last step of its procedure, and what it answers is used.
 #[test]
-fn vmatch2_result_position_performed_call_refuses_before_native_emission() {
-    assert_result_position_variant_refuses("vmatch2", VMATCH2);
+fn vmatch2_a_call_that_ends_each_arm_of_a_bound_match_keeps_native_parity() {
+    assert_recursive_parity("vmatch2", VMATCH2, Some(b"end\n"));
 }
 
 #[test]
-fn vmatch_mixed_pure_and_performed_case_refuses_before_native_emission() {
-    assert_result_position_variant_refuses("vmatch_mixed", VMATCH_MIXED);
+fn vmatch_mixed_a_pure_arm_beside_a_call_keeps_native_parity() {
+    assert_recursive_parity("vmatch_mixed", VMATCH_MIXED, Some(b"end\n"));
 }
 
 /// Durable differential: compare the interpreter and native terminal result,
-/// stdout and complete ordered canonical effect trace. This covers direct
-/// binds and the existing controls, not recursion under an intervening match.
+/// stdout and complete ordered canonical effect trace.
 fn assert_recursive_parity(name: &'static str, raw: &'static str, stdout: Option<&'static [u8]>) {
     std::thread::Builder::new()
         .name(format!("px10-b2-c3-parity-{name}"))

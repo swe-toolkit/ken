@@ -13,6 +13,8 @@
 //!
 //! A value of a data type with one constructor is taken apart in the same way, into the
 //! fields of the constructor: `put'` is then `λbefore other x xs. put (MkCmp before other) x xs`.
+//! A type that stands in its own fields, such as a command with its subcommands, is taken apart
+//! once: a value of it among its own parts stays whole.
 //! No step needs a value to be equal to the constructor of its own fields: a call whose
 //! argument is not written as a constructor stays a call of `put`.
 
@@ -53,20 +55,20 @@ struct Made {
     parts: Vec<Term>,
     /// The constructor, given its parameters. `None` for a pair.
     constructor: Option<Term>,
+    /// The family, if it stands in its own fields.
+    comes_back: Option<GlobalId>,
 }
 
 /// The parts of the values of `ty`. `None` unless it is a type of pairs, or a data type with
-/// one constructor and no index. Nor does a type have parts here if it stands in its own
-/// fields: `data Loop = MkLoop Loop (Int → Int)` has no last part. That is more than the end
-/// needs, since a type that comes back in a `List` alone would end there. Only the family
-/// itself is looked for, because Ken has no mutual families (`spec/10-kernel/14-inductive.md`
-/// section 8.6). With those a type could come back through another one, and this has to look
-/// for that too.
+/// one constructor and no index.
 fn made(env: &GlobalEnv, ctx: &Context, ty: &Term) -> Option<Made> {
     let ty = whnf(env, ctx, ty);
     if let Term::Sigma(first, second) = ty {
-        let (parts, constructor) = (vec![*first, *second], None);
-        return Some(Made { parts, constructor });
+        return Some(Made {
+            parts: vec![*first, *second],
+            constructor: None,
+            comes_back: None,
+        });
     }
     let (Term::IndFormer { id, level_args }, params) = peel_app(&ty) else {
         return None;
@@ -75,9 +77,10 @@ fn made(env: &GlobalEnv, ctx: &Context, ty: &Term) -> Option<Made> {
     let [constructor] = &family.constructors[..] else {
         return None;
     };
-    if !family.indices.is_empty() || constructor.args.iter().any(|field| names(field, id)) {
+    if !family.indices.is_empty() {
         return None;
     }
+    let comes_back = constructor.args.iter().any(|field| names(field, id));
     let mut rest = subst_levels(&constructor.type_, &family.level_params, &level_args);
     for param in &params {
         let Term::Pi(_, codomain) = rest else {
@@ -90,13 +93,14 @@ fn made(env: &GlobalEnv, ctx: &Context, ty: &Term) -> Option<Made> {
         parts.push(*field);
         rest = *codomain;
     }
-    let id = constructor.id;
-    let constructor = params
-        .into_iter()
-        .fold(Term::Constructor { id, level_args }, Term::app);
+    let head = Term::Constructor {
+        id: constructor.id,
+        level_args,
+    };
     Some(Made {
         parts,
-        constructor: Some(constructor),
+        constructor: Some(params.into_iter().fold(head, Term::app)),
+        comes_back: comes_back.then_some(id),
     })
 }
 
@@ -108,23 +112,44 @@ fn names(t: &Term, id: GlobalId) -> bool {
 
 /// How many parts of `ty` are no proofs, whether one of them is a function, and how an
 /// argument of the type is given.
-fn given(env: &GlobalEnv, ctx: &mut Context, ty: &Term) -> KernelResult<(usize, bool, Given)> {
+///
+/// `within` has the families that stand in their own fields and whose parts are being listed.
+/// A value of one of them stays whole there: `data Loop = MkLoop Loop (Int → Int)` has no last
+/// part. Other families are not in it, since they end by themselves, and `Pair (Pair a b) c` is
+/// taken apart twice. A family can come back only in its own fields, because Ken has no mutual
+/// families (`spec/10-kernel/14-inductive.md` section 8.6). With those, `comes_back` has to
+/// look through the others too.
+fn given(
+    env: &GlobalEnv,
+    ctx: &mut Context,
+    ty: &Term,
+    within: &mut Vec<GlobalId>,
+) -> KernelResult<(usize, bool, Given)> {
     if is_omega_classified(env, ctx, ty)? {
         return Ok((0, false, Given::Whole));
     }
     let Some(made) = made(env, ctx, ty) else {
         return Ok((1, is_function_type(env, ctx, ty), Given::Whole));
     };
+    if made
+        .comes_back
+        .is_some_and(|family| within.contains(&family))
+    {
+        return Ok((1, false, Given::Whole));
+    }
+    let around = within.len();
+    within.extend(made.comes_back);
     let depth = ctx.len();
     let (mut running, mut holds, mut all) = (0, false, Vec::new());
     for part in made.parts {
-        let (of_part, part_holds, how) = given(env, ctx, &part)?;
+        let (of_part, part_holds, how) = given(env, ctx, &part, within)?;
         running += of_part;
         holds |= part_holds;
         all.push(how);
         ctx.push(part);
     }
     ctx.truncate(depth);
+    within.truncate(around);
     // With proofs alone beside it, the function stands for the whole pair. A constructor
     // is a value of its own around it.
     let is_value = made.constructor.is_some();
@@ -188,7 +213,7 @@ pub(crate) fn take_apart(
     let mut taken = None;
     let (mut rest, mut inside) = (ty.clone(), body.clone());
     while let (Term::Pi(domain, codomain), Term::Lam(_, inner)) = (&rest, &inside) {
-        let (_, _, how) = given(env, &mut ctx, domain)?;
+        let (_, _, how) = given(env, &mut ctx, domain, &mut Vec::new())?;
         let before = made.len();
         let value = bind(env, &mut ctx, &how, (**domain).clone(), &mut made);
         let new = (made.len() - before) as i64;
@@ -485,7 +510,7 @@ fn of (n : Nat) (a : Type) (o : Ops a) (x : a) (k : Int) : Int = match n {
     /// invariant. MEASURED: whether a function gets a second form. CLAIMED: only a value with
     /// a function among its parts is taken apart, so other functions keep their code. Of
     /// pairs these are the ones with two or more parts that run, and of data the types with
-    /// one constructor that do not stand in their own fields. GAP: the listed types.
+    /// one constructor. GAP: the listed types.
     #[test]
     fn only_a_value_with_a_function_among_its_parts_is_taken_apart() {
         for (ty, is_taken) in [
@@ -507,9 +532,14 @@ fn of (n : Nat) (a : Type) (o : Ops a) (x : a) (k : Int) : Int = match n {
             ("(o : Law) × Equal Nat Zero Zero", true),
             ("Held (Int → Int)", true),
             ("Held Int", false),
+            // It is given to itself, and does not stand in its own fields.
+            ("Held (Held (Int → Int))", true),
             ("Two", false),
-            ("Rose", false),
-            ("Held Rose", false),
+            // `Rose` stands in its own fields, and its function is beside that.
+            ("Rose", true),
+            ("Held Rose", true),
+            ("Loop", true),
+            ("Knot", false),
         ] {
             let source = format!(
                 "data One a = MkOne (a → Int)
@@ -517,6 +547,8 @@ data Law : Type where {{ MkLaw : (f : Int → Int) → ((x : Int) → Equal Int 
 data Held a = MkHeld a
 data Two = First (Int → Int) | Second
 data Rose = MkRose (Int → Int) (List Rose)
+data Loop = MkLoop (Held Loop) (Int → Int)
+data Knot = MkKnot Knot (List (Int → Int))
 const P : Type = {ty}
 fn go (n : Nat) (d : P) : Nat = match n {{ Zero ↦ Zero; Suc m ↦ go m d }}\n"
             );

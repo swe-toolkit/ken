@@ -391,13 +391,13 @@ fn each_bracket_costs_about_what_the_last_one_did() {
     );
 }
 
-/// The step to the fourth bracket is at most 1.2 times the step to the second.
+/// From `first` brackets on, the third step is at most 1.2 times the first one.
 /// With a copy of the rest of the program in each arm of the acquire, it is more
 /// than twice as long.
-fn assert_even_steps(body: &str) {
-    let sizes = [1, 2, 3, 4].map(|count| {
-        let built = build(&dropped(count, body));
-        if count == 4 {
+fn assert_even_steps(first: usize, body: &str) {
+    let sizes = [0, 1, 2, 3].map(|more| {
+        let built = build(&dropped(first + more, body));
+        if more == 3 {
             built.assert_ends(7, "end\n");
         }
         built.object_bytes()
@@ -409,12 +409,15 @@ fn assert_even_steps(body: &str) {
 /// The bracket settles in the function that goes on from the step.
 #[test]
 fn a_step_in_each_body_costs_about_the_same_each_time() {
-    assert_even_steps("steps");
+    assert_even_steps(1, "steps");
 }
 
+/// The body is a large procedure. Called once it is written out, and from two
+/// brackets on it stands once in the program, so the second one can make the
+/// program smaller. Hence the steps are counted from there.
 #[test]
 fn a_branch_in_each_body_costs_about_the_same_each_time() {
-    assert_even_steps("branches input");
+    assert_even_steps(2, "branches input");
 }
 
 /// AC-1, where each body reads the outcome before it.

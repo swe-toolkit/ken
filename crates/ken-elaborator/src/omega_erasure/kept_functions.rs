@@ -11,6 +11,11 @@ use std::rc::Rc;
 /// about 25.
 pub(super) const KEPT_FUNCTION_NODES: usize = 64;
 
+/// The same for a procedure, a function that performs. One host operation alone is about
+/// 127 nodes, and a procedure with little beside it is worth no call: with 64 here too,
+/// `cat`, `cut` and `wc` are at most 2 percent smaller.
+const KEPT_PROCEDURE_NODES: usize = 150;
+
 /// A function whose normal form has more nodes than this has grown, unless its
 /// source accounts for them: see [`room`].
 const GROWN_FUNCTION_NODES: usize = 512;
@@ -40,6 +45,11 @@ const ANSWER_ARGUMENT_NODES: usize = 4096;
 /// `answers` are the primitive types a kept function may answer, `absent` those
 /// native code has no value for.
 ///
+/// With `procedures`, a function that answers a host computation is kept too, if it is
+/// large and would be written out at more than one place. Its call performs, as that of a
+/// recursive one does, so it stays only where the action is performed: see
+/// `procedures_written_out`.
+///
 /// A function is not kept if it grows past its [`room`] and each call gives it a
 /// constant: that may be what keeps the call small. A call without one is written
 /// out whole, so keeping the function costs no more. No measurement goes on
@@ -66,6 +76,7 @@ pub(crate) fn kept_functions(
     folds: &BTreeSet<GlobalId>,
     host_tree: GlobalId,
     families: ChoiceFamilies,
+    procedures: bool,
 ) -> KernelResult<(KeptFunctions, BarrierEnv)> {
     let bodies: BTreeMap<_, _> = reachable
         .iter()
@@ -78,15 +89,20 @@ pub(crate) fn kept_functions(
     for body in bodies.values() {
         uses.add(env, body);
     }
+    let places = places_written_out(env, &bodies, main);
+    let performs = |id: GlobalId, body: &Term| {
+        procedures && places[&id] > 1 && performing_signature(env, id, body, host_tree, absent)
+    };
     let mut waiting: BTreeMap<_, _> = bodies
         .iter()
-        .filter(|(id, body)| {
-            **id != main
-                && !env.is_recursive_transparent(**id)
-                && !uses.as_value.contains(id)
-                && plain_signature(env, **id, body, answers, absent)
+        .filter(|(id, _)| {
+            **id != main && !env.is_recursive_transparent(**id) && !uses.as_value.contains(id)
         })
-        .map(|(id, _)| (*id, reached(&bodies, *id)))
+        .filter_map(|(id, body)| {
+            let performs = performs(*id, body);
+            (performs || plain_signature(env, *id, body, answers, absent))
+                .then(|| (*id, (reached(&bodies, *id), performs)))
+        })
         .collect();
     let mut memo = ClassifyMemo::measuring();
     let mut view = env.with_recursion_barriers(&barriers)?;
@@ -97,6 +113,7 @@ pub(crate) fn kept_functions(
         kept: KeptFunctions {
             answers: answers.to_vec(),
             absent: absent.to_vec(),
+            host_tree: Some(host_tree),
             ..KeptFunctions::default()
         },
         ..KeptWork::default()
@@ -104,14 +121,14 @@ pub(crate) fn kept_functions(
     while !waiting.is_empty() {
         let ready: Vec<_> = waiting
             .iter()
-            .filter(|(_, below)| !below.iter().any(|id| waiting.contains_key(id)))
-            .map(|(id, _)| *id)
+            .filter(|(_, (below, _))| !below.iter().any(|id| waiting.contains_key(id)))
+            .map(|(id, (_, performs))| (*id, *performs))
             .collect();
         assert!(!ready.is_empty(), "a function that reaches itself recurs");
-        waiting.retain(|id, _| !ready.contains(id));
+        ready.iter().for_each(|(id, _)| drop(waiting.remove(id)));
         let large: Vec<_> = ready
             .into_iter()
-            .filter_map(|id| {
+            .filter_map(|(id, performs)| {
                 let ctx = &mut Context::new();
                 let room = room(&bodies, id);
                 let open = uses.open.contains(&id);
@@ -132,14 +149,20 @@ pub(crate) fn kept_functions(
                     normal = measure(&work);
                     (work.choice, work.defines) = (None, false);
                 }
+                let least = if performs {
+                    KEPT_PROCEDURE_NODES
+                } else {
+                    KEPT_FUNCTION_NODES
+                };
                 let large = memo.steps != Some(0)
-                    && nodes_written_out(&normal) >= KEPT_FUNCTION_NODES
+                    && nodes_written_out(&normal) >= least
                     && (open || nodes_that_run(&normal) <= room);
                 large.then(|| {
                     let function = KeptFunction {
-                        needs: needs_of_function(env, &work.kept, &normal),
+                        needs: needs_of_kept(env, &work.kept, &normal, performs),
                         steps: STEPS_PER_NODE * room,
                         copies,
+                        performs,
                     };
                     (id, function)
                 })
@@ -167,6 +190,50 @@ fn reached(bodies: &BTreeMap<GlobalId, &Term>, id: GlobalId) -> BTreeSet<GlobalI
         open.extend(named.into_iter().filter(|name| found.insert(*name)));
     }
     found
+}
+
+/// At how many places of the program each function would be written out if the calls of
+/// recursive functions alone stayed. A recursive one counts once.
+fn places_written_out(
+    env: &GlobalEnv,
+    bodies: &BTreeMap<GlobalId, &Term>,
+    main: GlobalId,
+) -> BTreeMap<GlobalId, usize> {
+    let mut callers: BTreeMap<GlobalId, Vec<(GlobalId, usize)>> = BTreeMap::new();
+    for (caller, body) in bodies {
+        let mut calls = BTreeMap::new();
+        for_each_named(body, &mut |id| *calls.entry(id).or_default() += 1);
+        for (id, times) in calls {
+            callers.entry(id).or_default().push((*caller, times));
+        }
+    }
+    let mut found = BTreeMap::new();
+    for id in bodies.keys() {
+        places(env, &callers, main, *id, &mut found);
+    }
+    found
+}
+
+fn places(
+    env: &GlobalEnv,
+    callers: &BTreeMap<GlobalId, Vec<(GlobalId, usize)>>,
+    main: GlobalId,
+    id: GlobalId,
+    found: &mut BTreeMap<GlobalId, usize>,
+) -> usize {
+    if let Some(known) = found.get(&id) {
+        return *known;
+    }
+    let sum = if id == main || env.is_recursive_transparent(id) {
+        1
+    } else {
+        let calls = callers.get(&id).into_iter().flatten();
+        calls.fold(0usize, |sum, (caller, times)| {
+            sum.saturating_add(times.saturating_mul(places(env, callers, main, *caller, found)))
+        })
+    };
+    found.insert(id, sum);
+    sum
 }
 
 /// The nodes that the normal form of `id` may have before it counts as grown:
@@ -271,6 +338,8 @@ pub(crate) struct KeptFunction {
     pub(super) steps: usize,
     /// The nodes that it may add then by writing functions at each use.
     pub(super) copies: usize,
+    /// Whether it is a procedure: it answers a host computation, and its call performs it.
+    pub(super) performs: bool,
 }
 
 /// The functions that native code compiles once.
@@ -281,11 +350,18 @@ pub(crate) struct KeptFunctions {
     pub(super) answers: Vec<GlobalId>,
     /// Primitive types that native code has no value for.
     pub(super) absent: Vec<GlobalId>,
+    /// The family of host computations.
+    pub(super) host_tree: Option<GlobalId>,
     /// Whether a call is written out, by function and the constants it gives.
     pub(super) verdicts: RefCell<HashMap<(GlobalId, Vec<Term>), bool>>,
 }
 
 impl KeptFunctions {
+    /// Whether a procedure is among them.
+    pub(crate) fn has_procedures(&self) -> bool {
+        self.functions.values().any(|function| function.performs)
+    }
+
     pub(crate) fn ids(&self) -> impl Iterator<Item = &GlobalId> {
         self.functions.keys()
     }
@@ -449,7 +525,14 @@ impl Needs {
 
 /// The [`Needs`] of a function whose normal form is `body`.
 pub(super) fn needs_of_function(env: &GlobalEnv, kept: &KeptFunctions, body: &Term) -> Needs {
-    needs_of_body(env, kept, body, false)
+    needs_of_body(env, kept, body, |_| ())
+}
+
+/// The same for a function that is kept. One that `performs` needs nothing for a match that
+/// answers a computation, nor for a bind: both are performed, not stored. So a constant that
+/// a call gives is no reason to write it out.
+fn needs_of_kept(env: &GlobalEnv, kept: &KeptFunctions, body: &Term, performs: bool) -> Needs {
+    needs_of_body(env, kept, body, |walk| walk.performs = performs)
 }
 
 /// Whether a function that computes a child's result, with the normal form `body`, has a
@@ -466,11 +549,16 @@ pub(super) fn needs_constant_for_result(
     kept: &KeptFunctions,
     body: &Term,
 ) -> bool {
-    let needs = needs_of_body(env, kept, body, true);
+    let needs = needs_of_body(env, kept, body, |walk| walk.is_result = true);
     needs.of.iter().chain([&needs.always]).max() == Some(&Need::Constant)
 }
 
-fn needs_of_body(env: &GlobalEnv, kept: &KeptFunctions, body: &Term, is_result: bool) -> Needs {
+fn needs_of_body(
+    env: &GlobalEnv,
+    kept: &KeptFunctions,
+    body: &Term,
+    of: impl FnOnce(&mut NeedsWalk),
+) -> Needs {
     let parameters = leading_lambdas(body);
     let mut ctx = Context::new();
     let mut body = body;
@@ -479,7 +567,7 @@ fn needs_of_body(env: &GlobalEnv, kept: &KeptFunctions, body: &Term, is_result: 
         body = inner;
     }
     let mut walk = NeedsWalk::new(env, kept, (0..parameters).collect(), parameters);
-    walk.is_result = is_result;
+    of(&mut walk);
     walk.term(&mut ctx, body);
     walk.found
 }
@@ -494,9 +582,11 @@ pub(super) fn needs(
     ctx: &mut Context,
     origin: Vec<usize>,
     parameters: usize,
+    performs: bool,
     t: &Term,
 ) -> Needs {
     let mut walk = NeedsWalk::new(env, kept, origin, parameters);
+    walk.performs = performs;
     walk.term(ctx, t);
     walk.found
 }
@@ -509,6 +599,8 @@ struct NeedsWalk<'a> {
     /// Whether the function computes a child's result: see [`needs_constant_for_result`].
     /// Native code takes a pair that a match in it answers.
     is_result: bool,
+    /// Whether the function is a procedure: see [`needs_of_kept`].
+    performs: bool,
     found: Needs,
 }
 
@@ -525,6 +617,7 @@ impl<'a> NeedsWalk<'a> {
             kept,
             made_from: made_from.collect(),
             is_result: false,
+            performs: false,
             found: Needs::none(parameters),
         }
     }
@@ -595,11 +688,17 @@ impl<'a> NeedsWalk<'a> {
                             false => Asked::Answer,
                         };
                         let applied = args.len();
-                        let answer =
-                            match_answer(env, ctx, motive, binders, applied, &kept.absent, asked);
+                        let performed = kept.host_tree.filter(|_| self.performs);
+                        let absent = &kept.absent;
+                        let answer = match_answer(
+                            env, ctx, motive, binders, applied, absent, asked, performed,
+                        );
                         ctx.truncate(depth);
                         let need = match answer {
                             MatchAnswer::NotRun => return,
+                            // A bind is a fold over a computation. In a procedure it is
+                            // performed too.
+                            MatchAnswer::Runs(need) if performed == Some(*fam) => need,
                             MatchAnswer::Runs(need) if uses_induction(env, *fam, methods) => {
                                 need.max(Need::Perhaps)
                             }
@@ -673,7 +772,9 @@ enum MatchAnswer {
 
 /// What a match with `motive`, of `binders` binders, answers once it has
 /// `applied` arguments. The answer is `asked` about as an answer, or as something that a
-/// value can hold. Leaves `ctx` extended.
+/// value can hold, unless it is a computation of the family `performed`. Leaves `ctx`
+/// extended.
+#[allow(clippy::too_many_arguments)]
 fn match_answer(
     env: &GlobalEnv,
     ctx: &mut Context,
@@ -682,6 +783,7 @@ fn match_answer(
     applied: usize,
     absent: &[GlobalId],
     asked: Asked,
+    performed: Option<GlobalId>,
 ) -> MatchAnswer {
     while binders > 0 {
         match motive {
@@ -710,6 +812,9 @@ fn match_answer(
     }
     if matches!(answer, Term::Type(_) | Term::Omega(_)) || is_proof(ctx, &answer) {
         MatchAnswer::NotRun
+    } else if computation_answer(env, ctx, &answer, performed).is_some() {
+        // It is performed, not stored.
+        MatchAnswer::Runs(Need::Nothing)
     } else {
         let ask = |around: &mut Around| need_of_type(env, ctx, &answer, around, absent, asked);
         let mut need = ask(&mut Around::default());
@@ -806,6 +911,48 @@ fn plain_signature(
             .is_some_and(|count| leading_lambdas(body) >= count)
 }
 
+/// Whether `id` takes plain data only, at least one, where a resource and a capability count
+/// as data too, and answers a host computation of plain data. A function or a computation
+/// that it took would have to be known where it is performed.
+fn performing_signature(
+    env: &GlobalEnv,
+    id: GlobalId,
+    body: &Term,
+    host_tree: GlobalId,
+    absent: &[GlobalId],
+) -> bool {
+    let Some((level_params, ty)) = env.const_type(id) else {
+        return false;
+    };
+    let ctx = Context::new();
+    let mut count = 0;
+    let mut rest = &ty;
+    while let Term::Pi(domain, codomain) = rest {
+        if has_free_var(domain, 0) || !handed_over(env, &ctx, domain, absent) {
+            return false;
+        }
+        (rest, count) = (codomain, count + 1);
+    }
+    level_params.is_empty()
+        && count > 0
+        && !has_free_var(rest, 0)
+        && leading_lambdas(body) >= count
+        && computation_answer(env, &ctx, rest, Some(host_tree))
+            .is_some_and(|answer| plain(env, &ctx, &answer, absent))
+}
+
+/// What a host computation of type `ty` answers, if `ty` is the type of one.
+fn computation_answer(
+    env: &GlobalEnv,
+    ctx: &Context,
+    ty: &Term,
+    host_tree: Option<GlobalId>,
+) -> Option<Term> {
+    let (head, args) = peel_app(&whnf(env, ctx, ty));
+    matches!(head, Term::IndFormer { id, .. } if Some(id) == host_tree)
+        .then(|| args.last().cloned())?
+}
+
 /// How many arrows the closed type `ty` has, if it takes plain data and answers one of
 /// `answers`.
 pub(super) fn plain_arrows(
@@ -841,6 +988,16 @@ pub(super) fn plain(env: &GlobalEnv, ctx: &Context, ty: &Term, absent: &[GlobalI
         absent,
         Asked::Parameter,
     ) == Need::Nothing
+}
+
+/// As [`plain`], for what a procedure takes: a resource or a capability, of a closed type,
+/// is a value too.
+fn handed_over(env: &GlobalEnv, ctx: &Context, ty: &Term, absent: &[GlobalId]) -> bool {
+    let mut around = Around {
+        resources: true,
+        ..Around::default()
+    };
+    need_of_type(env, ctx, ty, &mut around, absent, Asked::Parameter) == Need::Nothing
 }
 
 /// Whether a binding can hold a value of `ty` that is made while the program runs.
@@ -943,6 +1100,9 @@ struct Around {
     families: BTreeSet<GlobalId>,
     /// How many families stand around the type, whose fields are being asked about.
     inside: usize,
+    /// Whether an opaque type with closed arguments, such as that of a resource, counts as
+    /// a primitive one.
+    resources: bool,
     /// `None` asks for any arguments: a parameter stands for itself in a field, and
     /// its argument is asked about as a type. With `Some`, a field is asked about with
     /// the arguments in it, and they are not asked about: a number or a function there
@@ -1059,7 +1219,9 @@ fn need_of_type(
                     ..
                 })
             );
-            return if args.is_empty() && primitive && !absent.contains(&id) {
+            let closed =
+                args.is_empty() || around.resources && args.iter().all(|arg| !has_free_var(arg, 0));
+            return if closed && primitive && !absent.contains(&id) {
                 Need::Nothing
             } else {
                 Need::Constant
@@ -1299,5 +1461,107 @@ const Asked : Type = Holds\n"
         ] {
             assert_eq!(of_arm(arm), need, "{arm}");
         }
+    }
+
+    /// The names of the functions of `source` that are kept for a program that runs `Root`.
+    fn kept_of(source: &str) -> Vec<String> {
+        let mut env = ElabEnv::new().expect("checked prelude");
+        let catalog =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages");
+        env.elaborate_isolated_file_strict_v1(&[catalog], source)
+            .unwrap_or_else(|error| panic!("{error:?}"));
+        let bodies: BTreeMap<_, _> = env
+            .env
+            .decls()
+            .filter_map(|decl| match decl {
+                Decl::Transparent { id, body, .. } => Some((*id, body)),
+                _ => None,
+            })
+            .collect();
+        let root = env.globals["Root"];
+        let mut reachable = reached(&bodies, root);
+        reachable.insert(root);
+        let recursive = recursive_transparent_ids(&env.env);
+        let mut types = type_valued(&env.env);
+        types.retain(|id| !recursive.contains(id));
+        let (kept, _) = kept_functions(
+            &env.env,
+            recursive.into_iter().collect(),
+            &reachable,
+            root,
+            &[
+                env.globals["Int"],
+                env.globals["UInt8"],
+                env.globals["Bytes"],
+            ],
+            &[env.globals["Float"]],
+            &types,
+            env.prelude_env.itree_id,
+            ChoiceFamilies::of(&env.prelude_env),
+            true,
+        )
+        .expect("a view of the environment");
+        let name = |id: &GlobalId| {
+            let mut named = env.globals.iter().filter(|(_, other)| *other == id);
+            named.next().expect("a name").0.clone()
+        };
+        let mut names: Vec<_> = kept.ids().map(name).collect();
+        names.sort();
+        names
+    }
+
+    /// Durable invariant (Architect evt_4zcddmbqc1m4d). MEASURED: which functions of one
+    /// program are kept. CLAIMED: a large procedure that stands at two places is, and not one
+    /// that fails a single condition: that it recurs, is handed on by its name, takes an
+    /// action, answers a resource, stands once, or is small. A recursive procedure counts
+    /// once, so what it calls once stands once. THE GAP: where the limit of the size lies,
+    /// and what a call of each does, which `rt_native_kept_procedures` shows.
+    #[test]
+    fn a_large_procedure_that_stands_twice_is_kept() {
+        let kept = kept_of(
+            "import Capability.Console.Text (write)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+proc say (b : Bytes) : HostIO FullAccess (Result IOError Unit) visits [Console] =
+  host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout b)
+proc small (b : Bytes) : HostIO FullAccess Int visits [Console] =
+  host_bind FullAccess (Result IOError Unit) Int (say b) (λ_. host_pure FullAccess Int 1)
+proc large (b : Bytes) (n : Int) : HostIO FullAccess Int visits [Console] =
+  host_bind FullAccess Int Int (small b) (λk. host_bind FullAccess Int Int (small b)
+    (λm. host_pure FullAccess Int (add_int n (add_int k m))))
+proc of_file (file : Resource ResourceKind.FsHandle) (b : Bytes) : HostIO FullAccess Int
+    visits [Console] =
+  host_bind FullAccess Int Int (small b) (λk. host_bind FullAccess Int Int (small b)
+    (λm. host_pure FullAccess Int (add_int k m)))
+proc takes_action (act : HostIO FullAccess Int) : HostIO FullAccess Int visits [Console] =
+  host_bind FullAccess Int Int (small b\"x\") (λk. host_bind FullAccess Int Int act
+    (λm. host_bind FullAccess Int Int (small b\"y\") (λ_. host_pure FullAccess Int (add_int k m))))
+proc answers_file (file : Resource ResourceKind.FsHandle) (b : Bytes)
+    : HostIO FullAccess (Resource ResourceKind.FsHandle) visits [Console] =
+  host_bind FullAccess Int (Resource ResourceKind.FsHandle) (small b)
+    (λ_. host_bind FullAccess Int (Resource ResourceKind.FsHandle) (small b)
+      (λ_. host_pure FullAccess (Resource ResourceKind.FsHandle) file))
+proc once (b : Bytes) : HostIO FullAccess Int visits [Console] =
+  host_bind FullAccess Int Int (small b) (λk. host_bind FullAccess Int Int (small b)
+    (λm. host_pure FullAccess Int (add_int k m)))
+proc handed_on (b : Bytes) (n : Int) : HostIO FullAccess Int visits [Console] =
+  host_bind FullAccess Int Int (small b) (λk. host_bind FullAccess Int Int (small b)
+    (λm. host_pure FullAccess Int (add_int n m)))
+proc runs (f : Int → HostIO FullAccess Int) : HostIO FullAccess Int visits [Console] = f 1
+proc turns (n : Nat) (b : Bytes) : HostIO FullAccess Int visits [Console] =
+  match n { Zero ↦ host_pure FullAccess Int 0;
+    Suc m ↦ host_bind FullAccess Int Int (once b) (λ_. turns m b) }
+proc Root (b : Bytes) (file : Resource ResourceKind.FsHandle) : HostIO FullAccess Int
+    visits [Console] =
+  host_bind FullAccess Int Int (large b 1) (λ_. host_bind FullAccess Int Int (large b 2)
+  (λ_. host_bind FullAccess Int Int (of_file file b) (λ_. host_bind FullAccess Int Int (of_file file b)
+  (λ_. host_bind FullAccess Int Int (takes_action (small b)) (λ_.
+  host_bind FullAccess Int Int (takes_action (small b)) (λ_.
+  host_bind FullAccess (Resource ResourceKind.FsHandle) Int (answers_file file b) (λ_.
+  host_bind FullAccess (Resource ResourceKind.FsHandle) Int (answers_file file b) (λ_.
+  host_bind FullAccess Int Int (turns (Suc Zero) b) (λ_. host_bind FullAccess Int Int (turns Zero b) (λ_.
+  host_bind FullAccess Int Int (runs (handed_on b)) (λ_. handed_on b 2)))))))))))
+",
+        );
+        assert_eq!(kept, ["large", "of_file"]);
     }
 }

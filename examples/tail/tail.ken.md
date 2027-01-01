@@ -6163,7 +6163,7 @@ The memory does not grow with the looks, but for a few levels of the loop.
 - **Copied code.** The option loop and the messages follow
   `examples/head`, and the environment `examples/uniq`. No catalog package holds
   an option parser.
-- **The tool builds natively.** `ken native-build` took 172 s of processor time. The
+- **The tool builds natively.** `ken native-build` took 111 s of processor time. The
   program equals `ken run` in exit status and output for 14 command lines: `-n` and
   `-c` with and without `+`, `-5`, `-q`, `-v`, `-z`, several FILEs, standard input, a
   missing FILE, a directory and an N that is no number. With `-f` it writes what is

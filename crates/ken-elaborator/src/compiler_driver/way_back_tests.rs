@@ -22,7 +22,7 @@ fn refusal(reason: &str, refuses_the_program: bool) -> NativeProgramBuildError {
 /// fails with this text or builds.
 type Try = (Choices, usize, Result<(), NativeProgramBuildError>);
 
-fn outcome(tries: Vec<Try>) -> (Vec<Forms>, String) {
+fn outcome(tries: Vec<Try>) -> (Vec<(Forms, bool)>, String) {
     TRIES.take();
     let mut tries = tries.into_iter();
     let answer = with_way_back(|one| {
@@ -42,6 +42,7 @@ const NONE: Choices = Choices {
     closed: false,
     folds: false,
     functions: false,
+    procedures: false,
 };
 const FOLDS: Choices = Choices {
     folds: true,
@@ -110,12 +111,89 @@ fn only_a_refusal_leads_to_another_form() {
             "a",
         ),
     ] {
+        let forms = forms.into_iter().map(|forms| (forms, true)).collect();
+        assert_eq!(outcome(tries), (forms, said.to_owned()), "{name}");
+    }
+}
+
+/// MEASURED: the same for a program with a procedure that is kept. SOURCE: Architect
+/// evt_4zcddmbqc1m4d. CLAIMED: the program without kept procedures is tried next and gives
+/// the text of the refusal, and the other forms keep them only if that one is too large. THE
+/// GAP: as above.
+#[test]
+fn a_refused_program_is_tried_without_kept_procedures() {
+    use Forms::{First, InPlace, WrittenOut};
+    let refused = |reason| Err(refusal(reason, true));
+    let failed = |reason| Err(refusal(reason, false));
+    let kept = |choices| Choices {
+        procedures: true,
+        ..choices
+    };
+    let too_many = STEPS_WITHOUT_PROCEDURES + 1;
+    for (name, tries, forms, said) in [
+        (
+            "builds",
+            vec![(kept(FOLDS), 9, Ok(()))],
+            vec![(First, true)],
+            "built",
+        ),
+        (
+            "builds without",
+            vec![(kept(NONE), 9, refused("a")), (NONE, 90, Ok(()))],
+            vec![(First, true), (First, false)],
+            "built",
+        ),
+        (
+            "refused without",
+            vec![(kept(NONE), 9, refused("a")), (NONE, 90, refused("b"))],
+            vec![(First, true), (First, false)],
+            "b",
+        ),
+        (
+            "fails without",
+            vec![(kept(FOLDS), 9, refused("a")), (FOLDS, 90, failed("b"))],
+            vec![(First, true), (First, false)],
+            "b",
+        ),
+        (
+            "the steps of the try without count",
+            vec![
+                (kept(FOLDS), 9, refused("a")),
+                (FOLDS, 90, refused("b")),
+                (FUNCTIONS, 180, refused("c")),
+                (NONE, 1, failed("unfinished")),
+            ],
+            vec![
+                (First, true),
+                (First, false),
+                (InPlace, false),
+                (WrittenOut, false),
+            ],
+            "b",
+        ),
+        (
+            "too large without",
+            vec![
+                (kept(FOLDS), 9, refused("a")),
+                (NONE, too_many, failed("unfinished")),
+                (kept(FUNCTIONS), 18, refused("c")),
+                (NONE, 1, failed("unfinished")),
+            ],
+            vec![
+                (First, true),
+                (First, false),
+                (InPlace, true),
+                (WrittenOut, true),
+            ],
+            "a",
+        ),
+    ] {
         assert_eq!(outcome(tries), (forms, said.to_owned()), "{name}");
     }
 }
 
 /// The program `act n` for `n` operands, with these `functions`.
-fn built(functions: &'static str) -> (Vec<Forms>, BuiltNativeProgramV1) {
+fn built(functions: &'static str) -> (Vec<(Forms, bool)>, BuiltNativeProgramV1) {
     let text = format!(
         "program capabilities FS FullAccess
 import Capability.Process.Exit (host_pure)
@@ -128,6 +206,10 @@ proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullA
     host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (act (count ws)))) }}
 "
     );
+    tried(text)
+}
+
+fn tried(text: String) -> (Vec<(Forms, bool)>, BuiltNativeProgramV1) {
     let source = CompilerSource::new("main.ken", text).with_roots(native_fixture_roots());
     let elaborated = elaborate_native_program_sources(vec![source]).expect("a checked program");
     TRIES.take();
@@ -158,15 +240,144 @@ fn a_program_that_builds_is_not_tried_again() {
     use Forms::{First, InPlace};
     on_native_stack(|| {
         let (tries, plain) = built("fn act (n : Nat) : Int = match n { Zero ↦ 3; Suc _ ↦ 4 }");
-        assert_eq!(tries, [First]);
+        assert_eq!(tries, [(First, true)]);
         assert!(matches!(plain.outcome, BuildOutcome::Prepared(_)));
         for (functions, forms) in [(FOLD, &[First][..]), (HANDED_ON, &[First, InPlace])] {
             let (tries, built) = self::built(functions);
+            let forms: Vec<_> = forms.iter().map(|forms| (*forms, true)).collect();
             assert_eq!(tries, forms, "{functions}");
             assert!(
                 matches!(built.outcome, BuildOutcome::Object(..)),
                 "{functions}"
             );
         }
+    });
+}
+
+/// A program with the large procedures `big`, which answers a number, and `tell`, which
+/// answers how its write went.
+fn performing(functions: &str) -> String {
+    format!(
+        "program capabilities FS FullAccess, RootExecution Allow
+import Capability.Console.Text (write)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.System.Resource (ResourceBodyOk, ResourceBodyResult, ResourceBracketResult, withBuffer)
+proc put (text : Bytes) : HostIO FullAccess (Result IOError Unit) visits [FS, Console] =
+  host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text)
+proc tell (text : Bytes) : HostIO FullAccess (Result IOError Unit) visits [FS, Console] =
+  host_bind FullAccess (Result IOError Unit) (Result IOError Unit) (put text) (λ_. put b\"!\")
+proc big (text : Bytes) (n : Int) : HostIO FullAccess Int visits [FS, Console] =
+  host_bind FullAccess (Result IOError Unit) Int (put text) (λdone. match done {{
+    Ok _ ↦ host_bind FullAccess (Result IOError Unit) Int (put b\".\") (λ_. host_pure FullAccess Int n);
+    Err _ ↦ host_pure FullAccess Int 1 }})
+fn code (n : Int) : ExitCode = match eq_int n 0 {{ True ↦ ExitCode.Success; False ↦ ExitCode.Failure 3 }}
+fn ended (c : ExitCode) : HostIO FullAccess (ResourceBodyResult ExitCode ExitCode) =
+  host_pure FullAccess (ResourceBodyResult ExitCode ExitCode) (ResourceBodyOk ExitCode ExitCode c)
+{functions}
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS, Console] =
+  go (match input {{ MkProcessInput args _ _ ↦ match args {{ Nil ↦ b\"\"; Cons name _ ↦ name }} }})
+"
+    )
+}
+
+/// The action is built before the first write and can fault there.
+const STORED: &str = "
+proc later (act : HostIO FullAccess Int) : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess Int ExitCode (big b\"first\" 2) (λa. host_bind FullAccess Int ExitCode act
+    (λb. host_pure FullAccess ExitCode (code (sub_int a b))))
+proc go (name : Bytes) : HostIO FullAccess ExitCode visits [FS, Console] =
+  later (big name (div_int 6 (bytes_length name)))";
+
+/// The inner bracket ends in a call.
+const ENDING: &str = "
+proc say (name : Bytes) (n : Int) : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result IOError Unit) ExitCode (put name) (λ_.
+    host_bind FullAccess (Result IOError Unit) ExitCode (put b\"?\") (λ_. host_pure FullAccess ExitCode (code n)))
+proc go (name : Bytes) : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result ResourceError (ResourceBracketResult ExitCode ExitCode)) ExitCode
+    (withBuffer FullAccess ExitCode ExitCode 8 (λ_. host_bind FullAccess ExitCode (ResourceBodyResult ExitCode ExitCode)
+      (host_bind FullAccess (Result ResourceError (ResourceBracketResult ExitCode ExitCode)) ExitCode
+        (withBuffer FullAccess ExitCode ExitCode 8 (λ_. ended ExitCode.Success))
+        (λdone. match done { Err _ ↦ say name 1; Ok _ ↦ say name 0 }))
+      ended))
+    (λ_. say name 2)";
+
+/// `both` uses the answer of `tell` and is used in a bracket. It gets a constant, which is no
+/// reason to write it out.
+const TWICE: &str = "
+proc both (name : Bytes) (n : Int) : HostIO FullAccess Int visits [FS, Console] =
+  host_bind FullAccess (Result IOError Unit) Int (tell b\"<\") (λ_. match leq_int n (bytes_length name) {
+    True ↦ host_bind FullAccess (Result IOError Unit) Int (tell name) (λ_.
+      host_bind FullAccess (Result IOError Unit) Int (tell b\">\") (λ_. host_pure FullAccess Int (add_int n 10)));
+    False ↦ host_bind FullAccess (Result IOError Unit) Int (tell b\"none\") (λdone. match done {
+      Ok _ ↦ host_pure FullAccess Int 0; Err _ ↦ host_pure FullAccess Int 1 }) })
+proc go (name : Bytes) : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result ResourceError (ResourceBracketResult ExitCode ExitCode)) ExitCode
+    (withBuffer FullAccess ExitCode ExitCode 8 (λ_. host_bind FullAccess Int (ResourceBodyResult ExitCode ExitCode)
+      (both name 1) (λa. ended (code a))))
+    (λ_. host_bind FullAccess Int ExitCode (both name 2) (λa. host_pure FullAccess ExitCode (code a)))";
+
+/// Called once, `both` is written out into the bracket beside the kept `tell`, which native
+/// code has no code for.
+fn once() -> String {
+    let again = "host_bind FullAccess Int ExitCode (both name 2) (λa. host_pure FullAccess ExitCode (code a))";
+    assert!(TWICE.contains(again));
+    TWICE.replace(again, "host_pure FullAccess ExitCode ExitCode.Success")
+}
+
+/// MEASURED: the tries of programs that keep a procedure. SOURCE: Architect
+/// evt_4zcddmbqc1m4d. CLAIMED: a call in these places needs no second try, and a program
+/// that native code refuses with kept procedures builds without them. THE GAP: what the
+/// programs do, which `rt_native_kept_procedures` shows.
+#[test]
+fn a_program_keeps_its_procedures_if_it_can() {
+    use Forms::First;
+    on_native_stack(|| {
+        for (functions, tries) in [
+            (STORED, &[(First, true)][..]),
+            (ENDING, &[(First, true)]),
+            (TWICE, &[(First, true)]),
+            (&once(), &[(First, true), (First, false)]),
+        ] {
+            let (made, built) = tried(performing(functions));
+            assert_eq!(made, tries, "{functions}");
+            let refused = matches!(built.outcome, BuildOutcome::Refused(_));
+            assert!(!refused, "{functions}: {:?}", built.outcome);
+        }
+    });
+}
+
+/// `count` actions that are built, and can fault, before the first write.
+fn stored_in_a_row(count: usize) -> String {
+    let join = |part: &dyn Fn(usize) -> String| (0..count).map(part).collect::<String>();
+    let parameters = join(&|i| format!(" (a{i} : HostIO FullAccess Int)"));
+    let performed = join(&|i| format!("host_bind FullAccess Int ExitCode a{i} (λ_. "));
+    let actions = join(&|i| format!(" (big name (add_int {i} (div_int 6 (bytes_length name))))"));
+    let ends = ")".repeat(count);
+    format!(
+        "
+proc all{parameters} : HostIO FullAccess ExitCode visits [FS, Console] =
+  host_bind FullAccess (Result IOError Unit) ExitCode (put b\"all\") (λ_.
+    {performed}host_pure FullAccess ExitCode ExitCode.Success{ends})
+proc go (name : Bytes) : HostIO FullAccess ExitCode visits [FS, Console] = all{actions}"
+    )
+}
+
+/// MEASURED: how many bodies are reduced for four stored actions in a row and for eight.
+/// SOURCE: Architect evt_5gn0rsvcydtdn. CLAIMED: the work grows with the square of their
+/// number at most, and does not double with each. THE GAP: one shape, and the bodies are
+/// counted, not their size.
+#[test]
+fn stored_actions_in_a_row_do_not_double_the_work() {
+    on_native_stack(|| {
+        let [four, eight] = [4, 8].map(|count| {
+            let text = performing(&stored_in_a_row(count));
+            let source = CompilerSource::new("main.ken", text).with_roots(native_fixture_roots());
+            let bodies = &crate::omega_erasure::BODIES_REDUCED;
+            bodies.set(0);
+            prepare_native_program_sources("row", vec![source]).expect("a program that builds");
+            bodies.get()
+        });
+        assert!(eight <= 4 * four, "{four} bodies, then {eight}");
     });
 }

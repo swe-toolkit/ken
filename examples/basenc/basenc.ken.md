@@ -1,12 +1,11 @@
 # `basenc`: encode or decode in base64, base32, base16, base2 and z85
 
-`basenc --ENCODING [-d] [-i] [-w COLS] [--] [FILE]` writes FILE as text in the
-named encoding, or with `-d` reads such a text and writes the octets behind it, as
-GNU `basenc` 9.7 does with `LC_ALL=C`. Without FILE, or for `-`, it reads standard
-input. FILE is any path:
+`basenc --ENCODING [OPTION]... [FILE]` writes FILE as text in the named encoding, or
+with `-d` reads such a text and writes the octets behind it, as GNU `basenc` 9.7
+does with `LC_ALL=C`. With no FILE, or if FILE is `-`, it reads standard input.
 
 ```sh
-ken run examples/basenc/basenc.ken.md -- --ENCODING [-d] [-i] [-w COLS] [--] [FILE]
+ken run examples/basenc/basenc.ken.md -- --ENCODING [OPTION]... [FILE]
 ```
 
 | Encoding | Symbols | Octets in a group | Symbols in a group |
@@ -20,14 +19,14 @@ ken run examples/basenc/basenc.ken.md -- --ENCODING [-d] [-i] [-w COLS] [--] [FI
 | `--base2lsbf` | `0 1`, lowest bit first | 1 | 8 |
 | `--z85` | 85 printable characters | 4 | 5 |
 
-- **`-w COLS`** breaks the text into lines of COLS symbols, 76 if it is not given.
-  `-w 0` writes one line without a newline.
-- **`-d`** decodes. Newlines in the text are skipped.
-- **`-i`** skips everything else that is not a symbol, too, except `=`. In z85,
-  where `=` is a symbol, it does not skip NUL.
+- **`-w COLS`**, `--wrap=COLS`, breaks the text into lines of COLS symbols, 76
+  if it is not given. `-w 0` writes one line without a newline.
+- **`-d`**, `--decode`, decodes. Newlines in the text are skipped.
+- **`-i`**, `--ignore-garbage`, skips everything else that is not a symbol, too,
+  except `=`. In z85, where `=` is a symbol, it does not skip NUL.
 
-A long option may be shortened, as in `--base64u`, and the last encoding named
-counts.
+The last encoding named counts. `--help` and `--version` print this tool's text and
+exit.
 
 **A bad symbol does not take back what came before it.** The octets up to it are
 written, then the tool says `invalid input` and exits 1. `examples/base64` and
@@ -54,59 +53,68 @@ whole text.
 
 The program declares `program capabilities FS ReadOnly "/" FollowWithinScope`:
 it can read any file that its user can read and cannot write one, and it follows
-every symbolic link.
+every symbolic link. `RootExecution Allow` lets root run it. It also
+[builds natively](#authoring-findings).
 
 ```ken
 program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
-import Capability.Console.Text (write)
+import Capability.Process.Exit (host_bind, host_pure)
 
-import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    OwnText,
+    Refusal,
+    ValueMustFollow,
+    Valueless,
+    first_operand_ends,
+    letter_and_name,
+    misuse,
+    only_name,
+    options_help,
+    read_described)
 
-import Capability.System.Buffer (BufferHandle)
+import Capability.Process.Report
+  (MkPieceRule,
+    PieceRule,
+    Report,
+    RunEnds,
+    Sent,
+    StillOpen,
+    complain,
+    finish,
+    finish_early,
+    no_report,
+    put_piece)
 
-import Capability.System.ErrorText
-  (LostOutput,
-    LostWithReason,
-    LostWithoutReason,
-    NoneLost,
-    after_message,
-    after_write,
-    errno_text,
-    io_error_errno,
-    io_error_text,
-    resource_io_error,
-    write_error_text)
+import Capability.System.ErrorText (resource_error_text)
 
-import Capability.System.IO
-  (Again,
-    Done,
-    InputChunk,
-    InputEnd,
-    InputFailed,
-    InputOctets,
-    Turn,
-    loop_doublings,
-    readNextChunk,
-    readStdinChunk,
-    repeat_turns)
+import Capability.System.IO (Again, Done, Turn)
 
-import Capability.System.Resource
-  (ResourceBracketResult,
-    ResourceEnd,
-    ResourceNoValue,
-    ResourceReleased,
-    ResourceUnreleased,
-    resource_as_error,
-    resource_bracket_end,
-    withBuffer,
-    withResource)
+import Capability.System.Operand
+  (Fed,
+    FedToEnd,
+    FedToFailure,
+    FedUntil,
+    OperandAnswer,
+    OperandRead,
+    OperandUnclosed,
+    OperandUnopened,
+    feedOperand)
 
-import Core.Classes.LawfulClasses (bool_and, bytes_deceq_eq)
+import Core.Classes.LawfulClasses (bool_and)
 
 import Core.Logic.Transport (cong, sym, trans)
 
-import Data.Collections.Derived (filter, list_append, map, reverse)
+import Data.Binary.BytesJoin (around, bytes_join)
+
+import Data.Collections.Derived (list_append, map, reverse)
+
+import Data.Text.CountText (MkSigned, signed_count)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
@@ -120,29 +128,16 @@ proc main
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput argv env _ ↦
-          match settled (read_options (has_name b"POSIXLY_CORRECT" env) no_settings argv) {
-            Err problem ↦ report (MkEnded NoneLost (Some Bytes problem));
+          match read_command_line (first_operand_ends env) argv {
+            Err ending ↦ finish_early ReadOnly b"basenc" ending;
             Ok job ↦
               match job {
                 MkJob encoding decodes ignores columns file ↦
                   match decodes {
-                    False ↦ with_input cap file (convert Writing (encoder encoding columns));
-                    True ↦ with_input cap file (convert Reading (decoder encoding ignores))
+                    False ↦ convert Writing (encoder encoding columns) cap file;
+                    True ↦ convert Reading (decoder encoding ignores) cap file
                   }
               }
-          }
-      }
-  }
-
-fn has_name (name : Bytes) (env : List (Prod Bytes Bytes)) : Bool =
-  match env {
-    Nil ↦ False;
-    Cons entry rest ↦
-      match entry {
-        MkProd key _ ↦
-          match bytes_deceq_eq key name {
-            True ↦ True;
-            False ↦ has_name name rest
           }
       }
   }
@@ -914,720 +909,394 @@ fn with_octet (table : Bytes) (place : Int) (octet : UInt8) : Bytes =
 
 ## Reading and writing
 
-`repeat_turns` from `Capability.System.IO` is the loop. In each turn a chunk is
-read, converted and written, so the tool holds no more than a chunk of the input
-and its text, and for z85 the text that waits. An endless input gives output from
-the start. `foldFile` and `foldStdin` would hold all of the output until the input
-ended.
+`feedOperand` of `Capability.System.Operand` opens FILE, or takes standard input
+for `-`, reads it in pieces of at most 4096 octets, and closes it. Each piece is
+converted and written before the next one is read, so the tool holds no more than a
+piece of the input and its text, and for z85 the text that waits. An endless input
+gives output from the start.
 
 The run stops when it has read the group with the first bad symbol. When a write
-fails, nothing more is written, but the run goes on until the output comes to more
-than 4096 octets, as in GNU. So on a full device a short invalid text is reported
-as invalid as well.
-
-The loop makes at most 2^54 turns. Past that the run would end with
-`basenc: read error: File too large` and exit 1. No real run gets there: under
-`ken run` a turn with a single octet took 0.1 s of processor time, so the bound is
-over 50 million years away.
+fails, the run goes on until the output comes to more than 4096 octets, as in GNU.
+So on a full device a short invalid text is reported as invalid as well.
 
 ```ken
--- What was lost, and what was wrong with the input.
-data Ended = MkEnded LostOutput (Option Bytes)
+-- The state of the converter, and what has failed so far.
+data Passage s = MkPassage s Report
 
-const most_after_a_loss : Int = 4096
-
--- The octets of output, what was lost of them, and the state.
-data Passage s = MkPassage Int LostOutput s
+-- Why the run stops before the input ends: a bad symbol, or standard output.
+data Stopped s = AtBadSymbol (Passage s) | OutputEnds Report
 
 proc convert
-      (s : Type) (converter : Converter s) (source : HostIO ReadOnly InputChunk)
-    : HostIO ReadOnly Ended
+      (s : Type) (converter : Converter s) (cap : Cap ReadOnly) (name : Bytes)
+    : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match converter {
-    MkConverter first step is_over last ↦
+    MkConverter first _ _ last ↦
       host_bind
         ReadOnly
-        (Turn (Passage s) Ended)
-        Ended
-        (repeat_turns
+        (OperandAnswer (Fed (Passage s) (Stopped s)))
+        ExitCode
+        (feedOperand
           ReadOnly
           (Passage s)
-          Ended
-          (convert_chunk s converter source)
-          loop_doublings
-          (MkPassage s 0 NoneLost first))
-        (λturn.
-          host_pure
-            ReadOnly
-            Ended
-            (match turn {
-              Done ended ↦ ended;
-              Again passage ↦
-                match passage {
-                  MkPassage _ lost _ ↦ unreadable lost (errno_text 27)
-                }
-            }))
+          (Stopped s)
+          cap
+          name
+          (convert_piece s converter)
+          (MkPassage s first no_report))
+        (λanswer. finish_with_rest (rest_of s last name answer))
   }
 
-proc convert_chunk
-      (s : Type)
-      (converter : Converter s)
-      (source : HostIO ReadOnly InputChunk)
-      (passage : Passage s)
-    : HostIO ReadOnly (Turn (Passage s) Ended)
-    visits [FS, Console] =
+proc convert_piece
+      (s : Type) (converter : Converter s) (passage : Passage s) (piece : Bytes)
+    : HostIO ReadOnly (Turn (Passage s) (Stopped s))
+    visits [Console] =
   match converter {
-    MkConverter _ step is_over last ↦
+    MkConverter _ step is_over _ ↦
       match passage {
-        MkPassage produced lost state ↦
-          host_bind
-            ReadOnly
-            InputChunk
-            (Turn (Passage s) Ended)
-            source
-            (λchunk.
-              match chunk {
-                InputFailed failure ↦
+        MkPassage state report ↦
+          match run s step state (bytes_to_list piece) {
+            MkMoved next written ↦
+              host_bind
+                ReadOnly
+                Sent
+                (Turn (Passage s) (Stopped s))
+                (put (list_to_bytes written) report)
+                (λsent.
                   host_pure
                     ReadOnly
-                    (Turn (Passage s) Ended)
-                    (Done (Passage s) Ended (unreadable lost (resource_reason failure)));
-                InputEnd ↦ finish s lost (last state);
-                InputOctets octets ↦
-                  match run s step state (bytes_to_list octets) {
-                    MkMoved next written ↦
-                      let output : Bytes =
-                        list_to_bytes written
-                      in
-                        host_bind
-                          ReadOnly
-                          LostOutput
-                          (Turn (Passage s) Ended)
-                          (put lost output)
-                          (λlost_now.
-                            match is_over next {
-                              True ↦ finish s lost_now (last next);
-                              False ↦
-                                host_pure
-                                  ReadOnly
-                                  (Turn (Passage s) Ended)
-                                  (next_turn
-                                    s
-                                    (MkPassage
-                                      s
-                                      (add_int produced (bytes_length output))
-                                      lost_now
-                                      next))
-                            })
-                  }
-              })
-      }
-  }
-
-fn next_turn (s : Type) (passage : Passage s) : Turn (Passage s) Ended =
-  match passage {
-    MkPassage produced lost _ ↦
-      match lost {
-        NoneLost ↦ Again (Passage s) Ended passage;
-        LostWithReason _ ↦ after_a_loss s produced passage lost;
-        LostWithoutReason ↦ after_a_loss s produced passage lost
-      }
-  }
-
-fn after_a_loss
-      (s : Type) (produced : Int) (passage : Passage s) (lost : LostOutput)
-    : Turn (Passage s) Ended =
-  match leq_int produced most_after_a_loss {
-    True ↦ Again (Passage s) Ended passage;
-    False ↦ Done (Passage s) Ended (MkEnded lost (None Bytes))
-  }
-
-proc finish
-      (s : Type) (lost : LostOutput) (last : Last)
-    : HostIO ReadOnly (Turn (Passage s) Ended)
-    visits [Console] =
-  match last {
-    MkLast octets problem ↦
-      host_bind
-        ReadOnly
-        LostOutput
-        (Turn (Passage s) Ended)
-        (put lost (list_to_bytes octets))
-        (λlost_now.
-          host_pure
-            ReadOnly
-            (Turn (Passage s) Ended)
-            (Done (Passage s) Ended (MkEnded lost_now problem)))
-  }
-
--- Nothing is written after a loss, so that the output never has a gap.
-proc put (lost : LostOutput) (output : Bytes) : HostIO ReadOnly LostOutput visits [Console] =
-  match lost {
-    NoneLost ↦
-      match output {
-        b"" ↦ host_pure ReadOnly LostOutput lost;
-        _ ↦
-          host_bind
-            ReadOnly
-            (Result IOError Unit)
-            LostOutput
-            (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout output))
-            (λwritten. host_pure ReadOnly LostOutput (after_write written lost))
-      };
-    LostWithReason _ ↦ host_pure ReadOnly LostOutput lost;
-    LostWithoutReason ↦ host_pure ReadOnly LostOutput lost
-  }
-
-fn unreadable (lost : LostOutput) (reason : Bytes) : Ended =
-  MkEnded lost (Some Bytes (bytes_concat b"read error: " reason))
-```
-
-`with_input` opens FILE and hands the body the action that reads its next chunk.
-The file is closed before anything is said about the run. The host refuses to
-open a directory, and GNU opens it and then fails to read, so the message is the
-one for reading.
-
-```ken
-proc with_input
-      (cap : Cap ReadOnly)
-      (file : Option Bytes)
-      (body : HostIO ReadOnly InputChunk → HostIO ReadOnly Ended)
-    : HostIO ReadOnly ExitCode
-    visits [FS, Console] =
-  match file {
-    None ↦ from_stdin body;
-    Some name ↦
-      match name {
-        b"-" ↦ from_stdin body;
-        b"" ↦ report (unopened name IOError.NotFound);
-        _ ↦
-          host_bind
-            ReadOnly
-            (Result ResourceError (ResourceBracketResult Ended Ended))
-            ExitCode
-            (withBuffer
-              ReadOnly
-              Ended
-              Ended
-              buffer_length
-              (λbuffer. resource_as_error ReadOnly Ended (from_file cap name buffer body)))
-            (λdone.
-              match done {
-                Err failure ↦ report (unreadable NoneLost (resource_reason failure));
-                Ok bracket ↦ report (closed name (resource_bracket_end Ended bracket))
-              })
-      }
-  }
-
-const buffer_length : Int = 4096
-
-proc from_stdin
-      (body : HostIO ReadOnly InputChunk → HostIO ReadOnly Ended)
-    : HostIO ReadOnly ExitCode
-    visits [FS, Console] =
-  host_bind ReadOnly Ended ExitCode (body (readStdinChunk ReadOnly)) report
-
-proc from_file
-      (cap : Cap ReadOnly)
-      (name : Bytes)
-      (buffer : BufferHandle)
-      (body : HostIO ReadOnly InputChunk → HostIO ReadOnly Ended)
-    : HostIO ReadOnly Ended
-    visits [FS, Console] =
-  host_bind
-    ReadOnly
-    (Result FileError (ResourceBracketResult Ended Ended))
-    Ended
-    (withResource
-      ReadOnly
-      Ended
-      Ended
-      cap
-      name
-      ResourceOpenMode.ResourceRead
-      (λopened. resource_as_error ReadOnly Ended (body (readNextChunk ReadOnly opened buffer))))
-    (λdone.
-      host_pure
-        ReadOnly
-        Ended
-        (match done {
-          Err failure ↦
-            match failure {
-              MkFileError _ _ cause ↦ unopened name cause
-            };
-          Ok bracket ↦ closed name (resource_bracket_end Ended bracket)
-        }))
-
-fn unopened (name : Bytes) (cause : IOError) : Ended =
-  match is_directory cause {
-    True ↦ unreadable NoneLost (io_error_text cause);
-    False ↦ MkEnded NoneLost (Some Bytes (about name (io_error_text cause)))
-  }
-
-fn is_directory (cause : IOError) : Bool =
-  match io_error_errno cause {
-    None ↦ False;
-    Some errno ↦ eq_int errno 21
-  }
-
--- A run that already has a problem keeps it.
-fn closed (name : Bytes) (end : ResourceEnd Ended) : Ended =
-  match end {
-    ResourceReleased ended ↦ ended;
-    ResourceNoValue failure ↦
-      MkEnded NoneLost (Some Bytes (about name (resource_reason failure)));
-    ResourceUnreleased ended failure ↦
-      match ended {
-        MkEnded lost problem ↦
-          match problem {
-            Some _ ↦ ended;
-            None ↦ MkEnded lost (Some Bytes (about name (resource_reason failure)))
+                    (Turn (Passage s) (Stopped s))
+                    (after_piece s (is_over next) next sent))
           }
       }
+  }
+
+fn after_piece
+      (s : Type) (over : Bool) (next : s) (sent : Sent)
+    : Turn (Passage s) (Stopped s) =
+  match sent {
+    RunEnds ended ↦ Done (Passage s) (Stopped s) (OutputEnds s ended);
+    StillOpen report ↦
+      match over {
+        True ↦ Done (Passage s) (Stopped s) (AtBadSymbol s (MkPassage s next report));
+        False ↦ Again (Passage s) (Stopped s) (MkPassage s next report)
+      }
+  }
+
+proc put (output : Bytes) (report : Report) : HostIO ReadOnly Sent visits [Console] =
+  put_piece ReadOnly b"basenc" lost_output_ends output report
+
+const lost_output_ends : PieceRule = MkPieceRule 4097 b"write error"
+```
+
+`rest_of` says what is still to be written when the input is closed, and which
+problem is told after it. `finish_with_rest` does both. A failed close is told only
+if nothing else was wrong.
+
+```ken
+data Rest = MkRest Bytes (Option Bytes) Report
+
+fn rest_of
+      (s : Type)
+      (last : s → Last)
+      (name : Bytes)
+      (answer : OperandAnswer (Fed (Passage s) (Stopped s)))
+    : Rest =
+  match answer {
+    OperandUnopened why ↦ MkRest b"" (Some Bytes (about name why)) no_report;
+    OperandRead fed ↦ after_reading s last fed (None Bytes);
+    OperandUnclosed fed why ↦ after_reading s last fed (Some Bytes (about name why))
+  }
+
+fn after_reading
+      (s : Type) (last : s → Last) (fed : Fed (Passage s) (Stopped s)) (unclosed : Option Bytes)
+    : Rest =
+  match fed {
+    FedToEnd passage ↦ last_rest s last passage unclosed;
+    FedToFailure passage why ↦
+      match passage {
+        MkPassage _ report ↦ MkRest b"" (Some Bytes (unreadable why)) report
+      };
+    FedUntil stopped ↦
+      match stopped {
+        AtBadSymbol passage ↦ last_rest s last passage unclosed;
+        OutputEnds report ↦ MkRest b"" (None Bytes) report
+      }
+  }
+
+fn last_rest
+      (s : Type) (last : s → Last) (passage : Passage s) (unclosed : Option Bytes)
+    : Rest =
+  match passage {
+    MkPassage state report ↦
+      match last state {
+        MkLast octets problem ↦
+          match problem {
+            None ↦ MkRest (list_to_bytes octets) unclosed report;
+            Some _ ↦ MkRest (list_to_bytes octets) problem report
+          }
+      }
+  }
+
+proc finish_with_rest (rest : Rest) : HostIO ReadOnly ExitCode visits [Console] =
+  match rest {
+    MkRest output problem report ↦
+      host_bind
+        ReadOnly
+        Sent
+        ExitCode
+        (put output report)
+        (λsent.
+          match sent {
+            RunEnds ended ↦ finish ReadOnly b"basenc" ended;
+            StillOpen later ↦
+              match problem {
+                None ↦ finish ReadOnly b"basenc" later;
+                Some text ↦
+                  host_bind
+                    ReadOnly
+                    Report
+                    ExitCode
+                    (complain ReadOnly b"basenc" text later)
+                    (finish ReadOnly b"basenc")
+              }
+          })
   }
 ```
 
 ## Options
 
-GNU reads options anywhere among the operands, until `--`. If the environment has
-`POSIXLY_CORRECT`, even empty, the first operand ends the options too. Letters may
-share an argument, as in `-dw5`. The arguments are read in order, and the first
-one that is refused ends the run.
+Options may come before or after the operand, and letters may share an argument,
+as in `-dw5`. After `--` every argument is an operand, and a lone `-` is one
+anywhere. If `POSIXLY_CORRECT` is set, the first operand ends the options too. The
+arguments are read in order, and the first `--help`, `--version` or refused option
+ends the run. That there is an encoding, and no second operand, is looked at after
+all options.
+
+`Capability.Process.Options` does this, and makes the text of `--help` from
+`options`, which stand in the order in which GNU lists the names if a start fits
+several. A full name always means itself, so `--base64` is clear although
+`--base64url` starts with it.
 
 ```ken
+-- The tool's own name for each option.
+data Meaning = Decodes | Wraps | Ignores | Chooses Encoding | PrintsHelp | PrintsVersion
+
+const options : List (Described Meaning) =
+  Cons
+    (Described Meaning)
+    (letter_and_name Meaning 'd' Proved b"--decode" Valueless b"decode" Decodes)
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'w'
+      Proved
+      b"--wrap"
+      (ValueMustFollow b"COLS")
+      b"lines of COLS symbols, not 76; 0 for one line"
+      Wraps)
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'i'
+      Proved
+      b"--ignore-garbage"
+      Valueless
+      b"skip what is no symbol when decoding"
+      Ignores)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--base64" Valueless b"the alphabet of base64" (Chooses base64))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--base64url"
+      Valueless
+      b"the same with - and _ for + and /"
+      (Chooses base64url))
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--base32" Valueless b"the alphabet of base32" (Chooses base32))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--base32hex"
+      Valueless
+      b"digits and the letters A to V"
+      (Chooses base32hex))
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--base16" Valueless b"hexadecimal digits" (Chooses base16))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--base2msbf"
+      Valueless
+      b"0 and 1, the highest bit first"
+      (Chooses base2msbf))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--base2lsbf"
+      Valueless
+      b"0 and 1, the lowest bit first"
+      (Chooses base2lsbf))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--z85"
+      Valueless
+      b"85 characters, for groups of 4 octets"
+      (Chooses z85))
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning))))))))))))))
+
+const help_text : Bytes =
+  bytes_join
+    (Cons Bytes b"usage: basenc --ENCODING [OPTION]... [FILE]\n"
+    (Cons Bytes b"Encode FILE in the named encoding, or decode it.\n"
+    (Cons Bytes b"With no FILE, or if FILE is -, read standard input.\n"
+    (Cons Bytes b"\n"
+    (Cons Bytes (options_help Meaning options)
+    (Nil Bytes))))))
+
+-- The encoding, whether -d and -i were given, COLS, and the operands, the last one first.
 data Settings = MkSettings (Option Encoding) Bool Bool Int (List Bytes)
 
--- No encoding, no -d, no -i, 76 columns, and no operands. The operands stand
--- with the last one first.
 const no_settings : Settings = MkSettings (None Encoding) False False 76 (Nil Bytes)
 
-data Job = MkJob Encoding Bool Bool Int (Option Bytes)
+data Job = MkJob Encoding Bool Bool Int Bytes
 
-fn settled (chosen : Result Bytes Settings) : Result Bytes Job =
-  match chosen {
-    Err problem ↦ Err Bytes Job problem;
+fn read_command_line (posix : Bool) (argv : List Bytes) : Result Ending Job =
+  match read_described
+  Meaning
+  Settings b"basenc" options
+  posix
+  after_argument
+  no_settings
+  argv {
+    Err ending ↦ Err Ending Job ending;
     Ok settings ↦
       match settings {
-        MkSettings chosen_encoding decodes ignores columns operands ↦
-          match chosen_encoding {
-            None ↦ Err Bytes Job (misuse b"missing encoding type");
+        MkSettings chosen decodes ignores columns operands ↦
+          match chosen {
+            None ↦ Err Ending Job (misuse b"basenc" b"missing encoding type");
             Some encoding ↦
-              match reverse Bytes operands {
-                Nil ↦ Ok Bytes Job (MkJob encoding decodes ignores columns (None Bytes));
-                Cons file more ↦
-                  match more {
-                    Nil ↦
-                      Ok Bytes Job (MkJob encoding decodes ignores columns (Some Bytes file));
-                    Cons extra _ ↦
-                      Err
-                        Bytes
-                        Job
-                        (misuse (bytes_concat b"extra operand " (quote_operand_bytes extra)))
-                  }
-              }
+              with_operand (MkJob encoding decodes ignores columns) (reverse Bytes operands)
           }
       }
   }
 
--- What an option leaves: settings to go on with; the settings before `-w` or
--- `--wrap`, which still needs its value, and the message for a missing one; or the
--- message that ends the run.
-data Step = Continue Settings | WantsColumns Settings Bytes | Stop Bytes
-
-fn read_options (posix : Bool) (seen : Settings) (argv : List Bytes) : Result Bytes Settings =
-  match argv {
-    Nil ↦ Ok Bytes Settings seen;
-    Cons first rest ↦
-      match argument_kind first {
-        Operand ↦
-          match posix {
-            True ↦ Ok Bytes Settings (with_operands seen argv);
-            False ↦ read_options posix (with_operand seen first) rest
-          };
-        EndOfOptions ↦ Ok Bytes Settings (with_operands seen rest);
-        LongOption text ↦ stepped posix (long_option seen text) rest;
-        Letters letters ↦ stepped posix (read_letters seen letters) rest
+fn with_operand (job : Bytes → Job) (operands : List Bytes) : Result Ending Job =
+  match operands {
+    Nil ↦ Ok Ending Job (job b"-");
+    Cons operand more ↦
+      match more {
+        Nil ↦ Ok Ending Job (job operand);
+        Cons extra _ ↦
+          Err
+            Ending
+            Job
+            (misuse b"basenc" (bytes_concat b"extra operand " (quote_operand_bytes extra)))
       }
   }
 
-fn stepped (posix : Bool) (step : Step) (rest : List Bytes) : Result Bytes Settings =
-  match step {
-    Stop problem ↦ Err Bytes Settings problem;
-    Continue settings ↦ read_options posix settings rest;
-    WantsColumns settings missing ↦
-      match rest {
-        Nil ↦ Err Bytes Settings missing;
-        Cons value more ↦
-          match with_columns settings value {
-            Err problem ↦ Err Bytes Settings problem;
-            Ok changed ↦ read_options posix changed more
-          }
-      }
-  }
-
-data Argument = Operand | EndOfOptions | LongOption (List UInt8) | Letters (List UInt8)
-
--- The text of a long option is what follows its two dashes.
-fn argument_kind (argument : Bytes) : Argument =
-  match bytes_to_list argument {
-    Nil ↦ Operand;
-    Cons first rest ↦
-      match first {
-        45 ↦
-          match rest {
-            Nil ↦ Operand;
-            Cons second name ↦
-              match second {
-                45 ↦
-                  match name {
-                    Nil ↦ EndOfOptions;
-                    Cons _ _ ↦ LongOption name
-                  };
-                _ ↦ Letters rest
-              }
-          };
-        _ ↦ Operand
-      }
-  }
-
-fn with_operand (seen : Settings) (operand : Bytes) : Settings =
+fn after_argument (seen : Settings) (chosen : Chosen Meaning) : Result Ending Settings =
   match seen {
     MkSettings encoding decodes ignores columns operands ↦
-      MkSettings encoding decodes ignores columns (Cons Bytes operand operands)
-  }
-
-fn with_operands (seen : Settings) (more : List Bytes) : Settings =
-  match more {
-    Nil ↦ seen;
-    Cons operand rest ↦ with_operands (with_operand seen operand) rest
-  }
-
-fn read_letters (seen : Settings) (letters : List UInt8) : Step =
-  match letters {
-    Nil ↦ Continue seen;
-    Cons letter more ↦
-      match letter {
-        100 ↦ read_letters (with_decoding seen) more;
-        105 ↦ read_letters (with_ignoring seen) more;
-        119 ↦
-          match more {
-            Nil ↦ WantsColumns seen (misuse b"option requires an argument -- 'w'");
-            Cons _ _ ↦ columns_step seen (list_to_bytes more)
-          };
-        _ ↦
-          Stop
-            (misuse
-              (around
-                b"invalid option -- '"
-                (list_to_bytes (Cons UInt8 letter (Nil UInt8)))
-                b"'"))
-      }
-  }
-
-fn with_decoding (seen : Settings) : Settings =
-  match seen {
-    MkSettings encoding _ ignores columns operands ↦
-      MkSettings encoding True ignores columns operands
-  }
-
-fn with_ignoring (seen : Settings) : Settings =
-  match seen {
-    MkSettings encoding decodes _ columns operands ↦
-      MkSettings encoding decodes True columns operands
-  }
-
-fn with_encoding (seen : Settings) (encoding : Encoding) : Settings =
-  match seen {
-    MkSettings _ decodes ignores columns operands ↦
-      MkSettings (Some Encoding encoding) decodes ignores columns operands
-  }
-
-fn columns_step (seen : Settings) (value : Bytes) : Step =
-  match with_columns seen value {
-    Err problem ↦ Stop problem;
-    Ok settings ↦ Continue settings
-  }
-
-fn with_columns (seen : Settings) (value : Bytes) : Result Bytes Settings =
-  match read_columns value {
-    None ↦ Err Bytes Settings (bytes_concat b"invalid wrap size: " (quote_operand_bytes value));
-    Some columns ↦
-      match seen {
-        MkSettings encoding decodes ignores _ operands ↦
-          Ok Bytes Settings (MkSettings encoding decodes ignores columns operands)
-      }
-  }
-```
-
-**COLS** has blanks, a sign and decimal digits, in this order, and nothing after
-them. Only the digits are needed. A negative number is refused, and one above 2^63
-- 1 counts as 0.
-
-```ken
-const longest_line : Int = 9223372036854775807
-
-fn read_columns (value : Bytes) : Option Int =
-  match without_blanks (bytes_to_list value) {
-    Nil ↦ None Int;
-    Cons first rest ↦
-      match first {
-        43 ↦ at_most_longest (whole_number rest);
-        45 ↦
-          match whole_number rest {
-            None ↦ None Int;
-            Some number ↦
-              match eq_int number 0 {
-                True ↦ Some Int 0;
-                False ↦ None Int
-              }
-          };
-        _ ↦ at_most_longest (whole_number (Cons UInt8 first rest))
-      }
-  }
-
-fn at_most_longest (number : Option Int) : Option Int =
-  match number {
-    None ↦ None Int;
-    Some columns ↦
-      match leq_int columns longest_line {
-        True ↦ number;
-        False ↦ Some Int 0
-      }
-  }
-
-fn whole_number (digits : List UInt8) : Option Int =
-  match digits {
-    Nil ↦ None Int;
-    Cons _ _ ↦ number_from 0 digits
-  }
-
-fn number_from (number : Int) (digits : List UInt8) : Option Int =
-  match digits {
-    Nil ↦ Some Int number;
-    Cons first rest ↦
-      let digit : Int =
-        sub_int (uint8_to_int first) 48
-      in
-        match bool_and (leq_int 0 digit) (leq_int digit 9) {
-          False ↦ None Int;
-          True ↦ number_from (add_int (mul_int number 10) digit) rest
-        }
-  }
-
-fn without_blanks (octets : List UInt8) : List UInt8 =
-  match octets {
-    Nil ↦ Nil UInt8;
-    Cons first rest ↦
-      match is_blank first {
-        True ↦ without_blanks rest;
-        False ↦ octets
-      }
-  }
-
--- A space, or one of the octets from HT to CR.
-fn is_blank (octet : UInt8) : Bool =
-  match octet {
-    32 ↦ True;
-    9 ↦ True;
-    10 ↦ True;
-    11 ↦ True;
-    12 ↦ True;
-    13 ↦ True;
-    _ ↦ False
-  }
-```
-
-**Long options** may be shortened to any start that fits only one name. A full
-name always means itself, so `--base64` is clear although `--base64url` starts
-with it. If several fit, the message lists them in the order of this table, which
-is GNU's. `--help` and `--version` are in it so that the list is the same, but
-they are refused.
-
-```ken
-data Action = Choose Encoding | Decode | Ignore | Columns | Refuse
-
-data LongName = MkLongName Bytes Action
-
-const long_names : List LongName =
-  Cons LongName (MkLongName b"decode" Decode)
-  (Cons LongName (MkLongName b"wrap" Columns)
-  (Cons LongName (MkLongName b"ignore-garbage" Ignore)
-  (Cons LongName (MkLongName b"base64" (Choose base64))
-  (Cons LongName (MkLongName b"base64url" (Choose base64url))
-  (Cons LongName (MkLongName b"base32" (Choose base32))
-  (Cons LongName (MkLongName b"base32hex" (Choose base32hex))
-  (Cons LongName (MkLongName b"base16" (Choose base16))
-  (Cons LongName (MkLongName b"base2msbf" (Choose base2msbf))
-  (Cons LongName (MkLongName b"base2lsbf" (Choose base2lsbf))
-  (Cons LongName (MkLongName b"z85" (Choose z85))
-  (Cons LongName (MkLongName b"help" Refuse)
-  (Cons LongName (MkLongName b"version" Refuse)
-  (Nil LongName)))))))))))))
-
-fn long_option (seen : Settings) (text : List UInt8) : Step =
-  match cut_at_equals text {
-    MkCut name value ↦
-      match filter LongName (is_named name) long_names {
-        Cons exact _ ↦ chosen seen text exact value;
-        Nil ↦
-          match filter LongName (starts_with name) long_names {
-            Nil ↦ Stop (unrecognized text);
-            Cons only more ↦
-              match more {
-                Nil ↦ chosen seen text only value;
-                Cons _ _ ↦
-                  Stop
-                    (misuse
-                      (around
-                        b"option '--"
-                        (list_to_bytes text)
-                        (bytes_concat
-                          b"' is ambiguous; possibilities:"
-                          (possibilities (Cons LongName only more)))))
-              }
+      match chosen {
+        ChosenOperand operand ↦
+          Ok
+            Ending
+            Settings
+            (MkSettings encoding decodes ignores columns (Cons Bytes operand operands));
+        ChosenOption meaning value ↦
+          match meaning {
+            Decodes ↦ Ok Ending Settings (MkSettings encoding True ignores columns operands);
+            Ignores ↦ Ok Ending Settings (MkSettings encoding decodes True columns operands);
+            Chooses other ↦
+              Ok
+                Ending
+                Settings
+                (MkSettings (Some Encoding other) decodes ignores columns operands);
+            Wraps ↦ with_columns value seen;
+            PrintsHelp ↦ Err Ending Settings (OwnText help_text);
+            PrintsVersion ↦ Err Ending Settings (OwnText b"basenc (Ken examples)\n")
           }
       }
   }
+```
 
-fn unrecognized (text : List UInt8) : Bytes =
-  misuse (around b"unrecognized option '--" (list_to_bytes text) b"'")
+COLS is blanks, a sign and decimal digits, in this order, and nothing after them.
+Only the digits are needed. That is what `signed_count` of `Data.Text.CountText`
+reads. A negative number is refused, `-0` is 0, and a number above 2^63 - 1 counts
+as 0.
 
-fn possibilities (names : List LongName) : Bytes =
-  match names {
-    Nil ↦ b"";
-    Cons first more ↦
-      match first {
-        MkLongName name _ ↦ bytes_concat (around b" '--" name b"'") (possibilities more)
-      }
-  }
-
-fn chosen
-      (seen : Settings) (text : List UInt8) (found : LongName) (value : Option Bytes)
-    : Step =
-  match found {
-    MkLongName name action ↦
-      match action {
-        Refuse ↦ Stop (unrecognized text);
-        Columns ↦
-          match value {
-            Some given ↦ columns_step seen given;
-            None ↦ WantsColumns seen (misuse b"option '--wrap' requires an argument")
-          };
-        Decode ↦ without_value name value (with_decoding seen);
-        Ignore ↦ without_value name value (with_ignoring seen);
-        Choose encoding ↦ without_value name value (with_encoding seen encoding)
-      }
-  }
-
-fn without_value (name : Bytes) (value : Option Bytes) (settings : Settings) : Step =
+```ken
+-- `-w` comes always with a value, by its rule.
+fn with_columns (value : Option Bytes) (seen : Settings) : Result Ending Settings =
   match value {
-    None ↦ Continue settings;
-    Some _ ↦ Stop (misuse (around b"option '--" name b"' doesn't allow an argument"))
-  }
-
--- The text before the first `=`, and the text after it if there is one.
-data Cut = MkCut (List UInt8) (Option Bytes)
-
-fn cut_at_equals (text : List UInt8) : Cut =
-  match text {
-    Nil ↦ MkCut (Nil UInt8) (None Bytes);
-    Cons first rest ↦
-      match first {
-        61 ↦ MkCut (Nil UInt8) (Some Bytes (list_to_bytes rest));
-        _ ↦
-          match cut_at_equals rest {
-            MkCut name value ↦ MkCut (Cons UInt8 first name) value
+    None ↦ Ok Ending Settings seen;
+    Some text ↦
+      match columns_in text {
+        None ↦
+          Err
+            Ending
+            Settings
+            (Refusal (bytes_concat b"invalid wrap size: " (quote_operand_bytes text)));
+        Some columns ↦
+          match seen {
+            MkSettings encoding decodes ignores _ operands ↦
+              Ok Ending Settings (MkSettings encoding decodes ignores columns operands)
           }
       }
   }
 
-fn is_named (name : List UInt8) (entry : LongName) : Bool =
-  match entry {
-    MkLongName known _ ↦ bytes_deceq_eq known (list_to_bytes name)
-  }
-
-fn starts_with (name : List UInt8) (entry : LongName) : Bool =
-  match entry {
-    MkLongName known _ ↦ is_start name (bytes_to_list known)
-  }
-
-fn is_start (start : List UInt8) (text : List UInt8) : Bool =
-  match start {
-    Nil ↦ True;
-    Cons first more ↦
-      match text {
-        Nil ↦ False;
-        Cons other rest ↦
-          bool_and (eq_int (uint8_to_int first) (uint8_to_int other)) (is_start more rest)
+fn columns_in (text : Bytes) : Option Int =
+  match signed_count text {
+    None ↦ None Int;
+    Some read ↦
+      match read {
+        MkSigned _ number ↦
+          match leq_int 0 number {
+            False ↦ None Int;
+            True ↦
+              match leq_int number longest_line {
+                True ↦ Some Int number;
+                False ↦ Some Int 0
+              }
+          }
       }
   }
+
+const longest_line : Int = 9223372036854775807
 ```
 
 ## Messages
 
-A problem with the input is told first, and then what was lost of the output, with
-the record in `Capability.System.ErrorText`: the reason of a failed write is left
-out if another message came after it. The name of a file is quoted as a shell
+A problem with the input is told first, and then what was lost of the output:
+`Capability.Process.Report` keeps the record, and leaves out the reason of a failed
+write if another message came after it. The name of a file is quoted as a shell
 word, and a COLS or an extra operand as GNU quotes an operand.
 
 ```ken
-proc report (ended : Ended) : HostIO ReadOnly ExitCode visits [Console] =
-  match ended {
-    MkEnded lost problem ↦
-      match problem {
-        None ↦ report_loss lost ExitCode.Success;
-        Some message ↦
-          host_bind
-            ReadOnly
-            Unit
-            ExitCode
-            (complain message)
-            (λ_. report_loss (after_message lost) (ExitCode.Failure 1))
-      }
-  }
+fn about (name : Bytes) (why : ResourceError) : Bytes =
+  around (shell_escape_bytes name) b": " (resource_error_text why)
 
-proc report_loss
-      (lost : LostOutput) (code : ExitCode)
-    : HostIO ReadOnly ExitCode
-    visits [Console] =
-  match write_error_text lost {
-    None ↦ host_pure ReadOnly ExitCode code;
-    Some message ↦
-      host_bind
-        ReadOnly
-        Unit
-        ExitCode
-        (complain message)
-        (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 1))
-  }
-
--- The exit code does not depend on whether the message could be written.
-proc complain (message : Bytes) : HostIO ReadOnly Unit visits [Console] =
-  host_bind
-    ReadOnly
-    (Result IOError Unit)
-    Unit
-    (host_console
-      ReadOnly
-      (Result IOError Unit)
-      (write ConsoleStream.Stderr (around b"basenc: " message b"\n")))
-    (λ_. host_pure ReadOnly Unit MkUnit)
-
-fn misuse (problem : Bytes) : Bytes =
-  bytes_concat problem b"\nTry 'basenc --help' for more information."
-
-fn about (name : Bytes) (reason : Bytes) : Bytes = around (shell_escape_bytes name) b": " reason
-
--- A host error has the C library's text. Every other resource failure is the
--- tool's own and has no errno.
-fn resource_reason (failure : ResourceError) : Bytes =
-  match resource_io_error failure {
-    Some cause ↦ io_error_text cause;
-    None ↦ b"Unrecognized error"
-  }
-
-fn around (before : Bytes) (text : Bytes) (later : Bytes) : Bytes =
-  bytes_concat before (bytes_concat text later)
+fn unreadable (why : ResourceError) : Bytes =
+  bytes_concat b"read error: " (resource_error_text why)
 ```
 
 ## Exit codes
@@ -1639,19 +1308,24 @@ fn around (before : Bytes) (text : Bytes) (later : Bytes) : Bytes =
 
 ## Divergences from GNU
 
-Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
+Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row, but for the
+last:
 
-- **`--help` and `--version`** are refused as unknown options are.
+- **`--help` and `--version`** print this tool's own text.
 - **`W`, `X`, `Y` and `Z` in base32hex** are invalid. GNU reads them as the digits
   22 to 25 unless `-i` is given, although the alphabet ends at `V`, and exits 0.
 - **A `+` or `/` in base64url** does not take back the octets before it. GNU looks
   for the two in each 5600 octets of the text before it decodes them, so `TWFu+`
   gives nothing there and `Man` here. Both say `invalid input`.
-- **A reader that goes away.** GNU dies of SIGPIPE. Ken ignores that signal, so
-  the tool prints `basenc: write error: Broken pipe` and exits 1.
+- **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
+  signal, so the tool exits with 1. Neither prints anything.
 - **Closed standard streams.** A closed standard input reads as empty, a closed
   standard output takes every write, and the exit is 0. GNU prints
   `Bad file descriptor` for either and exits 1.
+- **An input that does not end.** After almost 2^55 reads the tool prints `basenc:
+  read error: File too large` and exits 1. Under `ken run` a piece of a single octet
+  took 0.1 s of processor time, so that is over 50 million years away. It has no
+  row.
 
 ## Authoring findings
 
@@ -1665,13 +1339,14 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   the memory of the program, and the program gives most of it back from one chunk
   of the input to the next. With 65,536 nodes in each region it wrote and read
   back 262,144 octets in base64, base64url, base32 and base32hex, and read that many
-  back from every other form. It writes up to 4,068 octets in base16, 1,412 in each
-  form of base2 and 16,156 in z85. With four more it prints `ken native trap:
+  back from every other form. It writes up to 4,057 octets in base16, 1,406 in each
+  form of base2 and 16,112 in z85. With four more it prints `ken native trap:
   capacity exhausted: invocation nodes: limit 65536, requested 65537` and ends by
   SIGABRT. Up to there its output equals GNU's. The rows of this tool's test run it
   under `ken run` only, which has no such limit.
+- **The step of the loop gets the whole converter,** and takes the codec's function
+  out of it in each turn. If `convert` hands it the function alone, `ken
+  native-build` refuses the program, since it does not see which function that is.
 - **Time.** With the debug build of `ken`, checking the program took about 12 s of
   processor time, and then each octet of the input 1 to 2 ms, and 4 ms for the
   eight symbols of base2.
-- **Copied code.** The option loop follows `examples/shuf`, and the long names
-  `examples/cat`. No catalog package holds an option parser.

@@ -3830,6 +3830,7 @@ fn normalize_native_closure(
         &type_level,
         env.prelude_env.itree_id,
         families,
+        one.keeps_procedures,
     )
     .map_err(|_| {
         NativeProgramBuildError::Driver(CompilerDriverError::MissingClosureMetadata {
@@ -3844,6 +3845,7 @@ fn normalize_native_closure(
     let mut normalized = package.clone();
     barriers.extend(kept_functions.ids());
     let kept = kept_functions.ids().map(|id| symbols[id].clone()).collect::<Vec<_>>();
+    let has_procedures = kept_functions.has_procedures();
     let semantic = &mut normalized.artifact.semantic;
     executable_declarations.extend(kept.iter().cloned());
     // Each has one emission, as a recursive member has, and no call inside its own group.
@@ -3906,6 +3908,7 @@ fn normalize_native_closure(
     let mut work = crate::omega_erasure::KeptWork::of(
         &env.env,
         &normalization_env,
+        root.id,
         &bodies,
         &type_level,
         env.prelude_env.itree_id,
@@ -3977,7 +3980,10 @@ fn normalize_native_closure(
     // over all rounds. In `checked` stay the definitions of a round before, which nothing
     // names.
     let (finished, made_groups) = loop {
-        let mut choices = Choices::default();
+        let mut choices = Choices {
+            procedures: has_procedures,
+            ..Choices::default()
+        };
         work.take_left_closed();
         // Recursive barriers give this normalization its own immutable environment.
         let mut normalized_omega_memo = crate::omega_erasure::ClassifyMemo::new();
@@ -3988,6 +3994,8 @@ fn normalize_native_closure(
         let mut made_groups = Vec::new();
         for (symbol, form_of, checked_as, body) in &forms {
             work.enter_definition(*form_of);
+            let of_its_own = checked_as.0 == *form_of;
+            work.enter_parameters(of_its_own.then_some((*form_of, body.as_ref())));
             let mut normalize = |work: &crate::omega_erasure::KeptWork| {
                 let mut normalize = |body: &Term| {
                     crate::omega_erasure::normalize_runtime_body(

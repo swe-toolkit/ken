@@ -4476,8 +4476,11 @@ and at most 54. A level keeps a state that can hold a block.
   `Data.Binary.BytesJoin` proves what `bytes_join` gives. No package has a law
   about `bytes_slice`. So a piece that is cut goes octet by octet, where the
   proof can follow it.
-- **The native build gave no answer.** `ken native-build` was stopped after 50
-  minutes. The tool runs in the interpreter and makes no native claim.
+- **The tool builds natively.** `ken native-build` took 62 s of processor time. The
+  program gives what GNU `dd` gave in the 565 recorded rows that need no other
+  program, no limit of their own and one piece of input at most: output, messages,
+  files, modes and exit status. The seconds and the rate in the last line were not
+  compared. The rows of this tool's test run it in the interpreter only.
 - **Copied code.** The loop that starts with one turn and doubles, and the
   reader of numbers with units, follow `examples/tail`. No catalog package holds
   them.
