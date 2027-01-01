@@ -35,7 +35,9 @@ const TRY: &str = "\nTry 'tool --help' for more information.";
 /// THE GAP: one table; the reading below it has rows of its own in the tools.
 #[test]
 fn a_description_is_read_as_getopt_reads_its_table() {
-    let rows: [(&[&str], &str); 8] = [
+    let rows: [(&[&str], &str); 9] = [
+        // `--u` fits two names of one option.
+        (&["--u", "--uni", "-u"], "universal universal universal "),
         (&["-n5", "-n", "6", "--lines=7", "--li", "8"], "lines<5> lines<6> lines<7> lines<8> "),
         (&["-n", "--help"], "lines<--help> "),
         (&["--backup", "x", "--backup=y", "--back="], "backup <x> backup<y> backup<> "),
@@ -55,7 +57,9 @@ fn a_description_is_read_as_getopt_reads_its_table() {
 /// there with the message of GNU. THE GAP: as above.
 #[test]
 fn an_option_that_is_not_described_is_refused() {
-    let rows: [(&[&str], &str); 6] = [
+    let rows: [(&[&str], &str); 8] = [
+        (&["--u=1"], "option '--utc' doesn't allow an argument"),
+        (&["--uni=1"], "option '--universal' doesn't allow an argument"),
         (&["-sx", "--help"], "invalid option -- 'x'"),
         (&["--shell"], "unrecognized option '--shell'"),
         (
@@ -82,6 +86,7 @@ fn the_help_has_each_option_in_the_order_of_the_description() {
                           for that shell
                           and its relatives
   -f[HOW]                 go on
+  -u, --utc, --universal  that time
       --help              print this text
 ";
     assert_eq!(said(&fixture("tool.ken"), &["--help"]), help);
@@ -96,15 +101,41 @@ fn a_letter_that_is_described_twice_is_refused_by_the_checker() {
     let dir = with_catalog();
     for (letter, accepted) in [("'f'", true), ("'n'", false)] {
         let program = dir.path().join("tool.ken");
-        let described = source.replace("Name 'f' (", &format!("Name {letter} ("));
+        let described = source.replace("Name 'f' ", &format!("Name {letter} "));
         assert_eq!(described == source, accepted, "the fixture has the letter in this form");
         std::fs::write(&program, described).unwrap();
-        let mut ken = Command::new(env!("CARGO_BIN_EXE_ken"));
-        let checked = ken.arg("check").arg(&program).output().unwrap();
-        let said = String::from_utf8_lossy(&checked.stderr);
-        assert_eq!(checked.status.success(), accepted, "{letter}: {said}");
-        assert_eq!(said.contains("K0004"), !accepted, "{letter}: {said}");
+        check(&program, accepted, letter);
     }
+}
+
+/// Promise class: durable invariant. MEASURED: `ken check` and `ken run` on the fixture with a
+/// letter outside ASCII, a dash or a blank in the place of `f`. CLAIMED: a description cannot
+/// state a letter that its option does not get from an argument, such as `\u{e9}`, which is two
+/// octets in UTF-8, or `\u{161}`, whose number is no octet at all. THE GAP: a tool that builds a
+/// `MkDescribed` from octets of its own.
+#[test]
+fn a_letter_that_cannot_be_given_is_refused_by_the_checker() {
+    let source = std::fs::read_to_string(fixture("tool.ken")).unwrap();
+    let dir = with_catalog();
+    for letter in ["'\u{e9}'", "'\u{161}'", "'-'", "' '"] {
+        let program = dir.path().join("tool.ken");
+        let described = source.replace("Name 'f' ", &format!("Name {letter} "));
+        assert_ne!(described, source, "the fixture has the letter in this form");
+        std::fs::write(&program, described).unwrap();
+        check(&program, false, letter);
+        let mut ken = Command::new(env!("CARGO_BIN_EXE_ken"));
+        let ran = ken.arg("run").arg(&program).args(["--", "--help"]).output().unwrap();
+        assert!(!ran.status.success() && ran.stdout.is_empty(), "{letter}: {ran:?}");
+        assert!(String::from_utf8_lossy(&ran.stderr).contains("K0004"), "{letter}: {ran:?}");
+    }
+}
+
+fn check(program: &Path, accepted: bool, letter: &str) {
+    let mut ken = Command::new(env!("CARGO_BIN_EXE_ken"));
+    let checked = ken.arg("check").arg(program).output().unwrap();
+    let said = String::from_utf8_lossy(&checked.stderr);
+    assert_eq!(checked.status.success(), accepted, "{letter}: {said}");
+    assert_eq!(said.contains("K0004"), !accepted, "{letter}: {said}");
 }
 
 /// A folder from which `ken` finds the catalog of the repository.

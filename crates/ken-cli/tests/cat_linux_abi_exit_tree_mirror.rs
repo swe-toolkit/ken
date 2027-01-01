@@ -747,14 +747,14 @@ fn observe_process(
 /// same run under `ken run`: a fresh, an incremental and an excluded mirror,
 /// three refused links, a chain of sixteen directories, one that is too deep to
 /// walk, an unclean destination, an invalid argument, a missing source and an
-/// existing work directory.
+/// existing work directory. And how a run ends on a tree that is too large for
+/// the profile, a chain of 37 directories.
 /// CLAIMED: tree_mirror builds natively and does what the interpreter does on
 /// these trees. The rows below pin what that behavior is.
-/// GAP: small trees only. With these limits a native run has too few words for
-/// 38 directories side by side or a chain of 37. It then exits 1 without a
-/// message, after the chain with two directories made, and the interpreter
-/// mirrors the tree. Effect traces, a terminal as standard input and the batch
-/// limit are not compared.
+/// GAP: small trees only. With these limits a native run has too few nodes for a
+/// chain of 37 directories and too few words for 45 side by side, and the
+/// interpreter mirrors both. Which of them runs out is not pinned. Effect traces,
+/// a terminal as standard input and the batch limit are not compared.
 #[test]
 fn tree_mirror_native_build_matches_the_interpreter() {
     let work = tempfile::tempdir().unwrap();
@@ -812,6 +812,18 @@ fn tree_mirror_native_build_matches_the_interpreter() {
         let native = observe_process(&mut native, &tree(), args, input);
         assert_eq!(native, interpreted, "{case}: native, then interpreted");
     }
+
+    // Exit 1 would say that the admissible entries are mirrored.
+    let mut native = Command::new(artifact.join("ken-starter"));
+    let full = observe_process(&mut native, &deep_tree(37), args, "");
+    assert_eq!(full.code, None, "{full:?}");
+    let [line] = &full.stderr[..] else {
+        panic!("one line: {full:?}")
+    };
+    assert!(
+        line.starts_with("ken native trap: capacity exhausted: "),
+        "{full:?}"
+    );
 }
 
 /// TREE-MIRROR R-fresh/R-incremental/R-exclusions and the AC-0 effect roster

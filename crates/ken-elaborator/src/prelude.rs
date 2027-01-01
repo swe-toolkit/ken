@@ -31,6 +31,7 @@ use ken_kernel::{
 use crate::error::ElabError;
 use crate::ElabEnv;
 
+mod host_model;
 mod process;
 mod net;
 mod readiness;
@@ -4021,8 +4022,6 @@ fn register_prelude_program(elab: &mut ElabEnv, auth_t: &Term, cap_id: GlobalId)
         "resource_settle_result_for",
         "release_if_live",
     ];
-    elab.module_state
-        .hide_prelude_names(&mut elab.globals, &private_names)?;
 
     // Program-I I-1 entrypoint ABI. These are ordinary, kernel-checked Ken
     // declarations: the host runner knows their fixed shape, but no kernel
@@ -4134,6 +4133,16 @@ fn register_prelude_program(elab: &mut ElabEnv, auth_t: &Term, cap_id: GlobalId)
          write_file FullAccess cap path policy contents",
     )
     .map_err(|e| ElabError::Internal(format!("prelude writeFile failed: {e}")))?;
+
+    // The host model speaks about the private operations and about the wrappers
+    // above, so the private names are hidden after it.
+    let model_names = host_model::register(elab)?;
+    let private_names: Vec<&str> = private_names
+        .into_iter()
+        .chain(model_names.iter().map(String::as_str))
+        .collect();
+    elab.module_state
+        .hide_prelude_names(&mut elab.globals, &private_names)?;
     Ok(())
 }
 

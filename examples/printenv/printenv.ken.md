@@ -1,14 +1,18 @@
 # `printenv`: print the environment, or the values of some names
 
-`printenv [-0] [--] [NAME]...` prints what GNU `printenv` 9.7 prints with
+`printenv [OPTION]... [NAME]...` prints what GNU `printenv` 9.7 prints with
 `LC_ALL=C`. Without a NAME it prints the whole environment, one `NAME=VALUE`
 per line, in the order in which it was given. With NAMEs it prints only their
-values, one per line, in the order of the NAMEs. `-0` ends each of them with a
-NUL instead of a newline:
+values, one per line, in the order of the NAMEs:
 
 ```sh
-ken run examples/printenv/printenv.ken.md -- [-0] [--] [NAME]...
+ken run examples/printenv/printenv.ken.md -- [OPTION]... [NAME]...
 ```
+
+| Option | Effect |
+|---|---|
+| `-0`, `--null` | end each entry or value with a NUL instead of a newline |
+| `--help`, `--version` | print this tool's text and exit |
 
 A NAME that is not set prints nothing, and the exit is then 1. The other NAMEs
 are still printed.
@@ -36,7 +40,19 @@ import Capability.Process.Environment (process_environment)
 
 import Capability.Process.Exit (host_bind, host_pure)
 
-import Capability.Process.Options (invalid_letter, misuse, unrecognized)
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    OwnText,
+    Valueless,
+    letter_and_name,
+    letters_once,
+    only_name,
+    options_help,
+    read_described)
 
 import Capability.Process.Report (Report, finish_early_with, finish_with, no_report, put_text)
 
@@ -44,7 +60,7 @@ import Core.Classes.LawfulClasses (bytes_deceq_eq)
 
 import Data.Binary.BytesJoin (bytes_join)
 
-import Data.Collections.Derived (list_append)
+import Data.Collections.Derived (list_append, reverse)
 
 const Env : Type = List (Prod Bytes Bytes)
 
@@ -54,72 +70,88 @@ proc main
     visits [Console] =
   match input {
     MkProcessInput argv _ _ ↦
-      match read_options b"\n" argv {
-        Refused problem ↦ finish_early_with ReadOnly b"printenv" 2 (misuse b"printenv" problem);
-        Print end names ↦ emit (answer end names (process_environment input))
+      match read_command_line argv {
+        Err ending ↦ finish_early_with ReadOnly b"printenv" 2 ending;
+        Ok asked ↦
+          match asked {
+            MkAsked end names ↦
+              emit (answer end (reverse Bytes names) (process_environment input))
+          }
       }
   }
 ```
 
 ## Options
 
-`-0` is the only option. It may stand more than once, in one argument or in
-several. The options end at `--`, which is dropped, or at the first argument
-that is not an option, which is a NAME. So in `printenv A -0` the `-0` is a
-NAME too. A lone `-` is a NAME, and so is an empty argument.
+The options end at `--`, which is dropped, or at the first argument that is not an
+option, which is a NAME. So in `printenv A -0` the `-0` is a NAME too, whether
+`POSIXLY_CORRECT` is set or not. A lone `-` is a NAME, and so is an empty argument.
 
-Any other option is refused, with the message GNU has for an option it does not
-know. Nothing else is printed then.
+`Capability.Process.Options` reads the arguments and makes the text of `--help`
+from this list. The first `--help`, `--version` or refused option ends the run, and
+no name is looked up then.
 
 ```ken
--- What ends each line of output, and the names.
-data Reading = Refused Bytes | Print Bytes (List Bytes)
+-- The tool's own name for each option.
+data Meaning = EndsInNul | PrintsHelp | PrintsVersion
 
-data Argument = Name | EndOfOptions | Nul | Unknown Bytes
+const options : List (Described Meaning) =
+  Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      '0'
+      Proved
+      b"--null"
+      Valueless
+      b"end each entry or value with a NUL, not a newline"
+      EndsInNul)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning))))
 
-fn read_options (end : Bytes) (argv : List Bytes) : Reading =
-  match argv {
-    Nil ↦ Print end argv;
-    Cons first rest ↦
-      match argument_kind first {
-        Name ↦ Print end argv;
-        EndOfOptions ↦ Print end rest;
-        Nul ↦ read_options b"\0" rest;
-        Unknown problem ↦ Refused problem
+theorem each_letter_once : Equal Bool (letters_once Meaning options) True = Proved
+
+-- What ends each line of output, and the names so far, the last one first.
+data Asked = MkAsked Bytes (List Bytes)
+
+-- The first operand always ends the options.
+fn read_command_line (argv : List Bytes) : Result Ending Asked =
+  read_described
+    Meaning
+    Asked
+    b"printenv"
+    options
+    True
+    after_argument
+    (MkAsked b"\n" (Nil Bytes))
+    argv
+
+fn after_argument (asked : Asked) (chosen : Chosen Meaning) : Result Ending Asked =
+  match asked {
+    MkAsked end names ↦
+      match chosen {
+        ChosenOperand name ↦ Ok Ending Asked (MkAsked end (Cons Bytes name names));
+        ChosenOption meaning _ ↦
+          match meaning {
+            EndsInNul ↦ Ok Ending Asked (MkAsked b"\0" names);
+            PrintsHelp ↦ Err Ending Asked (OwnText help_text);
+            PrintsVersion ↦ Err Ending Asked (OwnText b"printenv (Ken examples)\n")
+          }
       }
   }
 
-fn argument_kind (argument : Bytes) : Argument =
-  match bytes_to_list argument {
-    Nil ↦ Name;
-    Cons first more ↦
-      match first {
-        45 ↦
-          match more {
-            Nil ↦ Name;
-            Cons second name ↦
-              match second {
-                45 ↦
-                  match name {
-                    Nil ↦ EndOfOptions;
-                    Cons _ _ ↦ Unknown (unrecognized argument)
-                  };
-                _ ↦ letters more
-              }
-          };
-        _ ↦ Name
-      }
-  }
-
-fn letters (octets : List UInt8) : Argument =
-  match octets {
-    Nil ↦ Nul;
-    Cons letter more ↦
-      match letter {
-        48 ↦ letters more;
-        _ ↦ Unknown (invalid_letter letter)
-      }
-  }
+const help_text : Bytes =
+  bytes_join
+    (Cons Bytes b"usage: printenv [OPTION]... [NAME]...\n"
+    (Cons Bytes b"Print the value of each NAME, or the whole environment if there is no NAME.\n"
+    (Cons Bytes b"\n"
+    (Cons Bytes (options_help Meaning options)
+    (Nil Bytes)))))
 ```
 
 ## The values of a name
@@ -230,7 +262,7 @@ proc emit (found : Answer) : HostIO ReadOnly ExitCode visits [Console] =
 ## Exit codes
 
 - **0:** Every NAME was set and its values were written, or no NAME was given
-  and the environment was written.
+  and the environment was written, or the text of `--help` or `--version`.
 - **1:** At least one NAME is not set.
 - **2:** An option was refused, or standard output could not be written. Stderr
   says which, unless the reader of a pipe has gone.
@@ -239,8 +271,7 @@ proc emit (found : Answer) : HostIO ReadOnly ExitCode visits [Console] =
 
 Measured against coreutils 9.7 with `LC_ALL=C`:
 
-- **Long options** are refused like unknown ones, with exit 2. GNU has `--null`
-  for `-0`, `--help` and `--version`.
+- **`--help` and `--version`** print this tool's own text.
 - **An entry without `=`** does not reach the tool. GNU prints it when no NAME is
   given. Neither finds it by a NAME.
 - **An entry named `KEN_CLI_WORKER_CHILD_FAULT_FD`** does not reach the tool
@@ -257,10 +288,10 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
 
 ## Authoring findings
 
-- **The tool builds natively.** `ken native-build` took 170 s of processor time. The
-  program gave the same answers as GNU for the whole environment, for names that
-  are set and not set, for `-0`, for a wrong option and on a full device. The test
-  rows run in the interpreter only.
+- **The tool builds natively.** `ken native-build` took 4 s of processor time with
+  an optimized compiler. The program gives GNU's output, messages and exit code on
+  500 generated command lines, some of them on a full device. The test rows run in
+  the interpreter only.
 - **The checking dominates.** A run took about 20 s on a busy machine, nearly
   all of it before `main` starts. The time of a NAME grows with the number of
   entries, because each entry's name is split into octets for the comparison:

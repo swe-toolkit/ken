@@ -1,0 +1,441 @@
+import Capability.System.HostModel
+  (AskBuffer,
+    AskClose,
+    AskConsole,
+    AskFreeze,
+    AskMetadata,
+    AskOpen,
+    AskOther,
+    AskReadNext,
+    HostAgrees,
+    HostAnswers,
+    HostReply,
+    HostRequest,
+    ReadTold,
+    ReadToldEof,
+    run_host,
+    run_host_with_buffer,
+    run_host_with_resource)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.Console.Text (write)
+
+import Capability.System.Resource
+  (ResourceBodyErr,
+    ResourceBodyOk,
+    ResourceBodyResult,
+    ResourceBracketBodyError,
+    ResourceBracketOk,
+    ResourceBracketResult,
+    withBuffer,
+    withResource)
+
+-- A model that keeps every request, the newest first. It opens a file as number 1 and
+-- gives a buffer the number 2, unless the world refuses what is acquired.
+data World = MkWorld Bool (List HostRequest)
+
+const one : Nat = Suc Zero
+
+const two : Nat = Suc one
+
+const four : Int = 4
+
+const hi : Bytes = b"hi"
+
+const no : Bytes = b"no"
+
+const missing : FileError = MkFileError FileOperation.OpReadFile (None Bytes) IOError.NotFound
+
+fn acquired (e : Type) (error : e) (number : Nat) (world : World) : Result e Nat =
+  match world {
+    MkWorld True _ ↦ Ok e Nat number;
+    MkWorld False _ ↦ Err e Nat error
+  }
+
+fn console_says (op : ConsoleOp) : console_resp op =
+  match op {
+    ConsoleOp.Read _ _ ↦ Ok IOError ReadResult ReadResult.Eof;
+    ConsoleOp.Write _ _ ↦ Ok IOError Unit MkUnit;
+    ConsoleOp.Flush _ ↦ Ok IOError Unit MkUnit;
+    ConsoleOp.IsTerminal _ ↦ False
+  }
+
+fn says (world : World) (q : HostRequest) : HostReply q =
+  match q {
+    AskOpen _ _ _ ↦ acquired FileError missing one world;
+    AskBuffer _ ↦ acquired ResourceError ResourceError.BufferLimit two world;
+    AskReadNext _ _ _ _ ↦ Ok ResourceError ReadTold ReadToldEof;
+    AskFreeze _ _ _ _ ↦ Ok ResourceError Bytes no;
+    AskMetadata _ ↦ Err ResourceError FileMetadata ResourceError.MalformedResource;
+    AskClose _ _ ↦ Ok ResourceError Unit MkUnit;
+    AskConsole op ↦ console_says op;
+    AskOther ↦ MkUnit
+  }
+
+fn after (world : World) (q : HostRequest) : World =
+  match world {
+    MkWorld grants asked ↦ MkWorld grants (Cons HostRequest q asked)
+  }
+
+-- A program that writes inside a bracket, whose body ends well or with an error.
+fn body_end (fails : Bool) : ResourceBodyResult Bytes Unit =
+  match fails {
+    True ↦ ResourceBodyErr Bytes Unit no;
+    False ↦ ResourceBodyOk Bytes Unit MkUnit
+  }
+
+proc say_hi (fails : Bool) : HostIO ReadOnly (ResourceBodyResult Bytes Unit) visits [Console] =
+  host_bind
+    ReadOnly
+    (Result IOError Unit)
+    (ResourceBodyResult Bytes Unit)
+    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout hi))
+    (λ_. host_pure ReadOnly (ResourceBodyResult Bytes Unit) (body_end fails))
+
+proc in_a_buffer
+      (fails : Bool)
+    : HostIO ReadOnly (Result ResourceError (ResourceBracketResult Bytes Unit))
+    visits [Console, FS] =
+  withBuffer ReadOnly Bytes Unit four (λbuffer. say_hi fails)
+
+proc in_a_file
+      (cap : Cap ReadOnly) (fails : Bool)
+    : HostIO ReadOnly (Result FileError (ResourceBracketResult Bytes Unit))
+    visits [Console, FS] =
+  withResource ReadOnly Bytes Unit cap hi ResourceOpenMode.ResourceRead (λfile. say_hi fails)
+
+theorem a_buffer_is_released
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap ReadOnly → Nat)
+      (host : HostAnswers ReadOnly World)
+      (agrees : HostAgrees ReadOnly World number cap_number host says)
+    : Equal
+        (Prod (Result ResourceError (ResourceBracketResult Bytes Unit)) World)
+        (run_host
+          ReadOnly
+          World
+          (Result ResourceError (ResourceBracketResult Bytes Unit))
+          number
+          cap_number
+          host
+          after
+          (MkWorld True (Nil HostRequest))
+          (in_a_buffer False))
+        (MkProd
+          (Result ResourceError (ResourceBracketResult Bytes Unit))
+          World
+          (Ok
+            ResourceError
+            (ResourceBracketResult Bytes Unit)
+            (ResourceBracketOk Bytes Unit MkUnit))
+          (MkWorld
+            True
+            (Cons HostRequest (AskClose ResourceKind.Buffer two)
+            (Cons HostRequest (AskConsole (ConsoleOp.Write ConsoleStream.Stdout hi))
+            (Cons HostRequest (AskBuffer four)
+            (Nil HostRequest)))))) =
+  run_host_with_buffer
+    ReadOnly
+    World
+    Bytes
+    Unit
+    number
+    cap_number
+    host
+    after
+    says
+    agrees
+    four
+    (λbuffer. say_hi False)
+    (MkWorld True (Nil HostRequest))
+    (MkProd
+      (Result ResourceError (ResourceBracketResult Bytes Unit))
+      World
+      (Ok
+        ResourceError
+        (ResourceBracketResult Bytes Unit)
+        (ResourceBracketOk Bytes Unit MkUnit))
+      (MkWorld
+        True
+        (Cons HostRequest (AskClose ResourceKind.Buffer two)
+        (Cons HostRequest (AskConsole (ConsoleOp.Write ConsoleStream.Stdout hi))
+        (Cons HostRequest (AskBuffer four)
+        (Nil HostRequest))))))
+    (λhandle _. Refl)
+
+theorem a_buffer_is_released_after_an_error
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap ReadOnly → Nat)
+      (host : HostAnswers ReadOnly World)
+      (agrees : HostAgrees ReadOnly World number cap_number host says)
+    : Equal
+        (Prod (Result ResourceError (ResourceBracketResult Bytes Unit)) World)
+        (run_host
+          ReadOnly
+          World
+          (Result ResourceError (ResourceBracketResult Bytes Unit))
+          number
+          cap_number
+          host
+          after
+          (MkWorld True (Nil HostRequest))
+          (in_a_buffer True))
+        (MkProd
+          (Result ResourceError (ResourceBracketResult Bytes Unit))
+          World
+          (Ok
+            ResourceError
+            (ResourceBracketResult Bytes Unit)
+            (ResourceBracketBodyError Bytes Unit no))
+          (MkWorld
+            True
+            (Cons HostRequest (AskClose ResourceKind.Buffer two)
+            (Cons HostRequest (AskConsole (ConsoleOp.Write ConsoleStream.Stdout hi))
+            (Cons HostRequest (AskBuffer four)
+            (Nil HostRequest)))))) =
+  run_host_with_buffer
+    ReadOnly
+    World
+    Bytes
+    Unit
+    number
+    cap_number
+    host
+    after
+    says
+    agrees
+    four
+    (λbuffer. say_hi True)
+    (MkWorld True (Nil HostRequest))
+    (MkProd
+      (Result ResourceError (ResourceBracketResult Bytes Unit))
+      World
+      (Ok
+        ResourceError
+        (ResourceBracketResult Bytes Unit)
+        (ResourceBracketBodyError Bytes Unit no))
+      (MkWorld
+        True
+        (Cons HostRequest (AskClose ResourceKind.Buffer two)
+        (Cons HostRequest (AskConsole (ConsoleOp.Write ConsoleStream.Stdout hi))
+        (Cons HostRequest (AskBuffer four)
+        (Nil HostRequest))))))
+    (λhandle _. Refl)
+
+theorem a_refused_buffer_is_not_released
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap ReadOnly → Nat)
+      (host : HostAnswers ReadOnly World)
+      (agrees : HostAgrees ReadOnly World number cap_number host says)
+    : Equal
+        (Prod (Result ResourceError (ResourceBracketResult Bytes Unit)) World)
+        (run_host
+          ReadOnly
+          World
+          (Result ResourceError (ResourceBracketResult Bytes Unit))
+          number
+          cap_number
+          host
+          after
+          (MkWorld False (Nil HostRequest))
+          (in_a_buffer False))
+        (MkProd
+          (Result ResourceError (ResourceBracketResult Bytes Unit))
+          World
+          (Err ResourceError (ResourceBracketResult Bytes Unit) ResourceError.BufferLimit)
+          (MkWorld False (Cons HostRequest (AskBuffer four) (Nil HostRequest)))) =
+  run_host_with_buffer
+    ReadOnly
+    World
+    Bytes
+    Unit
+    number
+    cap_number
+    host
+    after
+    says
+    agrees
+    four
+    (λbuffer. say_hi False)
+    (MkWorld False (Nil HostRequest))
+    (MkProd
+      (Result ResourceError (ResourceBracketResult Bytes Unit))
+      World
+      (Err ResourceError (ResourceBracketResult Bytes Unit) ResourceError.BufferLimit)
+      (MkWorld False (Cons HostRequest (AskBuffer four) (Nil HostRequest))))
+    Refl
+
+theorem a_file_is_closed
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap ReadOnly → Nat)
+      (host : HostAnswers ReadOnly World)
+      (agrees : HostAgrees ReadOnly World number cap_number host says)
+      (cap : Cap ReadOnly)
+    : Equal
+        (Prod (Result FileError (ResourceBracketResult Bytes Unit)) World)
+        (run_host
+          ReadOnly
+          World
+          (Result FileError (ResourceBracketResult Bytes Unit))
+          number
+          cap_number
+          host
+          after
+          (MkWorld True (Nil HostRequest))
+          (in_a_file cap False))
+        (MkProd
+          (Result FileError (ResourceBracketResult Bytes Unit))
+          World
+          (Ok
+            FileError
+            (ResourceBracketResult Bytes Unit)
+            (ResourceBracketOk Bytes Unit MkUnit))
+          (MkWorld
+            True
+            (Cons HostRequest (AskClose ResourceKind.FsHandle one)
+            (Cons HostRequest (AskConsole (ConsoleOp.Write ConsoleStream.Stdout hi))
+            (Cons HostRequest (AskOpen (cap_number cap) hi ResourceOpenMode.ResourceRead)
+            (Nil HostRequest)))))) =
+  run_host_with_resource
+    ReadOnly
+    World
+    Bytes
+    Unit
+    number
+    cap_number
+    host
+    after
+    says
+    agrees
+    cap
+    hi
+    ResourceOpenMode.ResourceRead
+    (λfile. say_hi False)
+    (MkWorld True (Nil HostRequest))
+    (MkProd
+      (Result FileError (ResourceBracketResult Bytes Unit))
+      World
+      (Ok FileError (ResourceBracketResult Bytes Unit) (ResourceBracketOk Bytes Unit MkUnit))
+      (MkWorld
+        True
+        (Cons HostRequest (AskClose ResourceKind.FsHandle one)
+        (Cons HostRequest (AskConsole (ConsoleOp.Write ConsoleStream.Stdout hi))
+        (Cons HostRequest (AskOpen (cap_number cap) hi ResourceOpenMode.ResourceRead)
+        (Nil HostRequest))))))
+    (λhandle _. Refl)
+
+theorem a_file_is_closed_after_an_error
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap ReadOnly → Nat)
+      (host : HostAnswers ReadOnly World)
+      (agrees : HostAgrees ReadOnly World number cap_number host says)
+      (cap : Cap ReadOnly)
+    : Equal
+        (Prod (Result FileError (ResourceBracketResult Bytes Unit)) World)
+        (run_host
+          ReadOnly
+          World
+          (Result FileError (ResourceBracketResult Bytes Unit))
+          number
+          cap_number
+          host
+          after
+          (MkWorld True (Nil HostRequest))
+          (in_a_file cap True))
+        (MkProd
+          (Result FileError (ResourceBracketResult Bytes Unit))
+          World
+          (Ok
+            FileError
+            (ResourceBracketResult Bytes Unit)
+            (ResourceBracketBodyError Bytes Unit no))
+          (MkWorld
+            True
+            (Cons HostRequest (AskClose ResourceKind.FsHandle one)
+            (Cons HostRequest (AskConsole (ConsoleOp.Write ConsoleStream.Stdout hi))
+            (Cons HostRequest (AskOpen (cap_number cap) hi ResourceOpenMode.ResourceRead)
+            (Nil HostRequest)))))) =
+  run_host_with_resource
+    ReadOnly
+    World
+    Bytes
+    Unit
+    number
+    cap_number
+    host
+    after
+    says
+    agrees
+    cap
+    hi
+    ResourceOpenMode.ResourceRead
+    (λfile. say_hi True)
+    (MkWorld True (Nil HostRequest))
+    (MkProd
+      (Result FileError (ResourceBracketResult Bytes Unit))
+      World
+      (Ok FileError (ResourceBracketResult Bytes Unit) (ResourceBracketBodyError Bytes Unit no))
+      (MkWorld
+        True
+        (Cons HostRequest (AskClose ResourceKind.FsHandle one)
+        (Cons HostRequest (AskConsole (ConsoleOp.Write ConsoleStream.Stdout hi))
+        (Cons HostRequest (AskOpen (cap_number cap) hi ResourceOpenMode.ResourceRead)
+        (Nil HostRequest))))))
+    (λhandle _. Refl)
+
+theorem a_refused_file_is_not_closed
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap ReadOnly → Nat)
+      (host : HostAnswers ReadOnly World)
+      (agrees : HostAgrees ReadOnly World number cap_number host says)
+      (cap : Cap ReadOnly)
+    : Equal
+        (Prod (Result FileError (ResourceBracketResult Bytes Unit)) World)
+        (run_host
+          ReadOnly
+          World
+          (Result FileError (ResourceBracketResult Bytes Unit))
+          number
+          cap_number
+          host
+          after
+          (MkWorld False (Nil HostRequest))
+          (in_a_file cap False))
+        (MkProd
+          (Result FileError (ResourceBracketResult Bytes Unit))
+          World
+          (Err FileError (ResourceBracketResult Bytes Unit) missing)
+          (MkWorld
+            False
+            (Cons
+              HostRequest
+              (AskOpen (cap_number cap) hi ResourceOpenMode.ResourceRead)
+              (Nil HostRequest)))) =
+  run_host_with_resource
+    ReadOnly
+    World
+    Bytes
+    Unit
+    number
+    cap_number
+    host
+    after
+    says
+    agrees
+    cap
+    hi
+    ResourceOpenMode.ResourceRead
+    (λfile. say_hi False)
+    (MkWorld False (Nil HostRequest))
+    (MkProd
+      (Result FileError (ResourceBracketResult Bytes Unit))
+      World
+      (Err FileError (ResourceBracketResult Bytes Unit) missing)
+      (MkWorld
+        False
+        (Cons
+          HostRequest
+          (AskOpen (cap_number cap) hi ResourceOpenMode.ResourceRead)
+          (Nil HostRequest))))
+    Refl

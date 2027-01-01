@@ -1,0 +1,151 @@
+program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Buffer (BufferHandle)
+
+import Capability.System.IO
+  (Again,
+    Done,
+    InputChunk,
+    InputEnd,
+    InputFailed,
+    InputOctets,
+    Turn,
+    loop_doublings,
+    readNextChunk,
+    repeat_turns)
+
+import Capability.System.Resource
+  (ResourceBodyErr,
+    ResourceBodyOk,
+    ResourceBodyResult,
+    ResourceBracketBodyAndReleaseError,
+    ResourceBracketBodyError,
+    ResourceBracketOk,
+    ResourceBracketReleaseError,
+    ResourceBracketResult,
+    withBuffer,
+    withResource)
+
+-- Writes the file that it is given to standard output.
+proc main
+      (input : ProcessInput) (caps : ProgramCaps ReadOnly)
+    : HostIO ReadOnly ExitCode
+    visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      match input {
+        MkProcessInput arguments _ _ ↦
+          match arguments {
+            Nil ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 2);
+            Cons path _ ↦ copy_file cap path
+          }
+      }
+  }
+
+proc copy_file
+      (cap : Cap ReadOnly) (path : Bytes)
+    : HostIO ReadOnly ExitCode
+    visits [FS, Console] =
+  host_bind
+    ReadOnly
+    (Result ResourceError (ResourceBracketResult Unit Bool))
+    ExitCode
+    (withBuffer ReadOnly Unit Bool piece_size (copy_opened cap path))
+    (λends. host_pure ReadOnly ExitCode (exit_of ends))
+
+const piece_size : Int = 4096
+
+proc copy_opened
+      (cap : Cap ReadOnly) (path : Bytes) (buffer : BufferHandle)
+    : HostIO ReadOnly (ResourceBodyResult Unit Bool)
+    visits [FS, Console] =
+  host_bind
+    ReadOnly
+    (Result FileError (ResourceBracketResult Unit Bool))
+    (ResourceBodyResult Unit Bool)
+    (withResource
+      ReadOnly
+      Unit
+      Bool
+      cap
+      path
+      ResourceOpenMode.ResourceRead
+      (copy_pieces buffer))
+    (λends.
+      host_pure
+        ReadOnly
+        (ResourceBodyResult Unit Bool)
+        (ResourceBodyOk Unit Bool (all_well FileError ends)))
+
+proc copy_pieces
+      (buffer : BufferHandle) (file : Resource ResourceKind.FsHandle)
+    : HostIO ReadOnly (ResourceBodyResult Unit Bool)
+    visits [FS, Console] =
+  host_bind
+    ReadOnly
+    (Turn Unit Bool)
+    (ResourceBodyResult Unit Bool)
+    (repeat_turns ReadOnly Unit Bool (copy_piece file buffer) loop_doublings MkUnit)
+    (λturn. host_pure ReadOnly (ResourceBodyResult Unit Bool) (copied turn))
+
+proc copy_piece
+      (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle) (_ : Unit)
+    : HostIO ReadOnly (Turn Unit Bool)
+    visits [FS, Console] =
+  host_bind
+    ReadOnly
+    InputChunk
+    (Turn Unit Bool)
+    (readNextChunk ReadOnly file buffer)
+    write_piece
+
+proc write_piece (chunk : InputChunk) : HostIO ReadOnly (Turn Unit Bool) visits [Console] =
+  match chunk {
+    InputEnd ↦ host_pure ReadOnly (Turn Unit Bool) (Done Unit Bool True);
+    InputFailed _ ↦ host_pure ReadOnly (Turn Unit Bool) (Done Unit Bool False);
+    InputOctets octets ↦
+      host_bind
+        ReadOnly
+        (Result IOError Unit)
+        (Turn Unit Bool)
+        (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout octets))
+        (λwritten. host_pure ReadOnly (Turn Unit Bool) (written_turn written))
+  }
+
+fn written_turn (written : Result IOError Unit) : Turn Unit Bool =
+  match written {
+    Err _ ↦ Done Unit Bool False;
+    Ok _ ↦ Again Unit Bool MkUnit
+  }
+
+fn copied (turn : Turn Unit Bool) : ResourceBodyResult Unit Bool =
+  match turn {
+    Done all ↦ ResourceBodyOk Unit Bool all;
+    Again _ ↦ ResourceBodyOk Unit Bool False
+  }
+
+-- Whether the whole file was copied and the release did not fail.
+fn all_well (o : Type) (ends : Result o (ResourceBracketResult Unit Bool)) : Bool =
+  match ends {
+    Err _ ↦ False;
+    Ok bracket ↦
+      match bracket {
+        ResourceBracketOk all ↦ all;
+        ResourceBracketBodyError _ ↦ False;
+        ResourceBracketReleaseError _ ↦ False;
+        ResourceBracketBodyAndReleaseError _ _ ↦ False
+      }
+  }
+
+fn exit_of (ends : Result ResourceError (ResourceBracketResult Unit Bool)) : ExitCode =
+  code_for (all_well ResourceError ends)
+
+fn code_for (all : Bool) : ExitCode =
+  match all {
+    True ↦ ExitCode.Success;
+    False ↦ ExitCode.Failure 1
+  }

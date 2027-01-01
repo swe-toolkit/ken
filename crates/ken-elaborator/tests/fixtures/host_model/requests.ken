@@ -1,0 +1,662 @@
+import Capability.System.HostModel
+  (AskConsole,
+    AskFreeze,
+    AskMetadata,
+    AskOther,
+    AskReadNext,
+    HostAgrees,
+    HostAnswers,
+    HostReply,
+    HostRequest,
+    MkSpanTold,
+    ReadNextRun,
+    ReadTold,
+    SpanTold,
+    answer_told,
+    buffer_told,
+    first_answer_agrees,
+    read_told,
+    read_window,
+    run_host,
+    run_host_read_next,
+    run_result,
+    run_world,
+    span_told,
+    told_length)
+
+import Capability.Process.Exit (host_console)
+
+import Capability.Console.Text (read, write)
+
+import Capability.System.Resource (release, resourceMetadata)
+
+import Capability.System.Buffer (BufferHandle, MkBufferWindow, buffer_span_length)
+
+import Capability.System.IO (readNext, spanBytes)
+
+import Core.Logic.Conjunction (And)
+
+-- What one request asks, and that its answer is what the model says. Only names that
+-- a program can import stand here.
+const zero : Int = 0
+
+const four : Int = 4
+
+fn buffer_number (told : Prod Nat Int) : Nat =
+  match told {
+    MkProd number _ ↦ number
+  }
+
+fn buffer_capacity (told : Prod Nat Int) : Int =
+  match told {
+    MkProd _ capacity ↦ capacity
+  }
+
+fn span_origin (told : SpanTold) : Nat =
+  match told {
+    MkSpanTold origin _ _ ↦ origin
+  }
+
+fn span_budget (told : SpanTold) : Nat =
+  match told {
+    MkSpanTold _ _ budget ↦ budget
+  }
+
+fn span_start (told : SpanTold) : Int =
+  match told {
+    MkSpanTold _ start _ ↦ start
+  }
+
+theorem metadata_is_asked_once
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (host : HostAnswers a w)
+      (after : w → HostRequest → w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (agrees : HostAgrees a w number cap_number host says)
+      (world : w)
+      (file : Resource ResourceKind.FsHandle)
+    : And
+        (Equal
+          (HostReply (AskMetadata (number ResourceKind.FsHandle file)))
+          (run_result
+            (Result ResourceError FileMetadata)
+            w
+            (run_host
+              a
+              w
+              (Result ResourceError FileMetadata)
+              number
+              cap_number
+              host
+              after
+              world
+              (resourceMetadata a file)))
+          (says world (AskMetadata (number ResourceKind.FsHandle file))))
+        (Equal
+          (Prod (Result ResourceError FileMetadata) w)
+          (run_host
+            a
+            w
+            (Result ResourceError FileMetadata)
+            number
+            cap_number
+            host
+            after
+            world
+            (resourceMetadata a file))
+          (MkProd
+            (Result ResourceError FileMetadata)
+            w
+            (run_result
+              (Result ResourceError FileMetadata)
+              w
+              (run_host
+                a
+                w
+                (Result ResourceError FileMetadata)
+                number
+                cap_number
+                host
+                after
+                world
+                (resourceMetadata a file)))
+            (after world (AskMetadata (number ResourceKind.FsHandle file))))) =
+  first_answer_agrees
+    a
+    w
+    (Result ResourceError FileMetadata)
+    number
+    cap_number
+    host
+    after
+    says
+    agrees
+    world
+    (resourceMetadata a file)
+
+theorem a_span_is_frozen_once
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (host : HostAnswers a w)
+      (after : w → HostRequest → w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (agrees : HostAgrees a w number cap_number host says)
+      (world : w)
+      (buffer : BufferHandle)
+      (span : BufferSpan)
+    : And
+        (Equal
+          (HostReply
+            (AskFreeze
+              (buffer_number (buffer_told number buffer))
+              (span_start (span_told number span))
+              (buffer_span_length span)
+              (span_origin (span_told number span))))
+          (run_result
+            (Result ResourceError Bytes)
+            w
+            (run_host
+              a
+              w
+              (Result ResourceError Bytes)
+              number
+              cap_number
+              host
+              after
+              world
+              (spanBytes a buffer span)))
+          (says
+            world
+            (AskFreeze
+              (buffer_number (buffer_told number buffer))
+              (span_start (span_told number span))
+              (buffer_span_length span)
+              (span_origin (span_told number span)))))
+        (Equal
+          (Prod (Result ResourceError Bytes) w)
+          (run_host
+            a
+            w
+            (Result ResourceError Bytes)
+            number
+            cap_number
+            host
+            after
+            world
+            (spanBytes a buffer span))
+          (MkProd
+            (Result ResourceError Bytes)
+            w
+            (run_result
+              (Result ResourceError Bytes)
+              w
+              (run_host
+                a
+                w
+                (Result ResourceError Bytes)
+                number
+                cap_number
+                host
+                after
+                world
+                (spanBytes a buffer span)))
+            (after
+              world
+              (AskFreeze
+                (buffer_number (buffer_told number buffer))
+                (span_start (span_told number span))
+                (buffer_span_length span)
+                (span_origin (span_told number span)))))) =
+  first_answer_agrees
+    a
+    w
+    (Result ResourceError Bytes)
+    number
+    cap_number
+    host
+    after
+    says
+    agrees
+    world
+    (spanBytes a buffer span)
+
+-- The length in that request, from the description of the span.
+theorem a_frozen_length_is_told
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (span : BufferSpan)
+      (origin : Nat)
+      (start : Int)
+      (budget : Nat)
+      (told : Equal SpanTold (span_told number span) (MkSpanTold origin start budget))
+    : Equal Int (buffer_span_length span) (told_length budget zero) =
+  J (λt _. Equal Int (buffer_span_length span) (told_length (span_budget t) zero)) Refl told
+
+theorem text_is_written_once
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (host : HostAnswers a w)
+      (after : w → HostRequest → w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (agrees : HostAgrees a w number cap_number host says)
+      (world : w)
+      (stream : ConsoleStream)
+      (bytes : Bytes)
+    : And
+        (Equal
+          (HostReply (AskConsole (ConsoleOp.Write stream bytes)))
+          (run_result
+            (Result IOError Unit)
+            w
+            (run_host
+              a
+              w
+              (Result IOError Unit)
+              number
+              cap_number
+              host
+              after
+              world
+              (host_console a (Result IOError Unit) (write stream bytes))))
+          (says world (AskConsole (ConsoleOp.Write stream bytes))))
+        (Equal
+          (Prod (Result IOError Unit) w)
+          (run_host
+            a
+            w
+            (Result IOError Unit)
+            number
+            cap_number
+            host
+            after
+            world
+            (host_console a (Result IOError Unit) (write stream bytes)))
+          (MkProd
+            (Result IOError Unit)
+            w
+            (run_result
+              (Result IOError Unit)
+              w
+              (run_host
+                a
+                w
+                (Result IOError Unit)
+                number
+                cap_number
+                host
+                after
+                world
+                (host_console a (Result IOError Unit) (write stream bytes))))
+            (after world (AskConsole (ConsoleOp.Write stream bytes))))) =
+  first_answer_agrees
+    a
+    w
+    (Result IOError Unit)
+    number
+    cap_number
+    host
+    after
+    says
+    agrees
+    world
+    (host_console a (Result IOError Unit) (write stream bytes))
+
+theorem input_is_read_once
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (host : HostAnswers a w)
+      (after : w → HostRequest → w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (agrees : HostAgrees a w number cap_number host says)
+      (world : w)
+      (stream : ConsoleStream)
+      (limit : Int)
+    : And
+        (Equal
+          (HostReply (AskConsole (ConsoleOp.Read stream limit)))
+          (run_result
+            (Result IOError ReadResult)
+            w
+            (run_host
+              a
+              w
+              (Result IOError ReadResult)
+              number
+              cap_number
+              host
+              after
+              world
+              (host_console a (Result IOError ReadResult) (read stream limit))))
+          (says world (AskConsole (ConsoleOp.Read stream limit))))
+        (Equal
+          (Prod (Result IOError ReadResult) w)
+          (run_host
+            a
+            w
+            (Result IOError ReadResult)
+            number
+            cap_number
+            host
+            after
+            world
+            (host_console a (Result IOError ReadResult) (read stream limit)))
+          (MkProd
+            (Result IOError ReadResult)
+            w
+            (run_result
+              (Result IOError ReadResult)
+              w
+              (run_host
+                a
+                w
+                (Result IOError ReadResult)
+                number
+                cap_number
+                host
+                after
+                world
+                (host_console a (Result IOError ReadResult) (read stream limit))))
+            (after world (AskConsole (ConsoleOp.Read stream limit))))) =
+  first_answer_agrees
+    a
+    w
+    (Result IOError ReadResult)
+    number
+    cap_number
+    host
+    after
+    says
+    agrees
+    world
+    (host_console a (Result IOError ReadResult) (read stream limit))
+
+-- An operation that the model does not describe is seen as such.
+theorem another_operation_is_seen
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (host : HostAnswers a w)
+      (after : w → HostRequest → w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (agrees : HostAgrees a w number cap_number host says)
+      (world : w)
+      (file : Resource ResourceKind.FsHandle)
+    : Equal w
+        (run_world
+          (Result ResourceError Unit)
+          w
+          (run_host
+            a
+            w
+            (Result ResourceError Unit)
+            number
+            cap_number
+            host
+            after
+            world
+            (release a file)))
+        (after world AskOther) =
+  Refl
+
+-- A read into a buffer of four octets, whose capacity is known from its description.
+theorem a_read_is_asked_once
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (host : HostAnswers a w)
+      (after : w → HostRequest → w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (agrees : HostAgrees a w number cap_number host says)
+      (world : w)
+      (file : Resource ResourceKind.FsHandle)
+      (buffer : BufferHandle)
+      (capacity : Equal Int (buffer_capacity (buffer_told number buffer)) four)
+    : And
+        (Equal
+          (Result ResourceError ReadTold)
+          (answer_told
+            ResourceError
+            ReadProgress
+            ReadTold
+            (read_told number)
+            (run_result
+              (Result ResourceError ReadProgress)
+              w
+              (run_host
+                a
+                w
+                (Result ResourceError ReadProgress)
+                number
+                cap_number
+                host
+                after
+                world
+                (readNext a file buffer (MkBufferWindow zero four)))))
+          (says
+            world
+            (AskReadNext
+              (number ResourceKind.FsHandle file)
+              (buffer_number (buffer_told number buffer))
+              zero
+              four)))
+        (Equal
+          (Prod (Result ResourceError ReadProgress) w)
+          (run_host
+            a
+            w
+            (Result ResourceError ReadProgress)
+            number
+            cap_number
+            host
+            after
+            world
+            (readNext a file buffer (MkBufferWindow zero four)))
+          (MkProd
+            (Result ResourceError ReadProgress)
+            w
+            (run_result
+              (Result ResourceError ReadProgress)
+              w
+              (run_host
+                a
+                w
+                (Result ResourceError ReadProgress)
+                number
+                cap_number
+                host
+                after
+                world
+                (readNext a file buffer (MkBufferWindow zero four))))
+            (after
+              world
+              (AskReadNext
+                (number ResourceKind.FsHandle file)
+                (buffer_number (buffer_told number buffer))
+                zero
+                four)))) =
+  J
+    (λsize _.
+      ReadNextRun
+        a
+        w
+        number
+        after
+        says
+        file
+        buffer
+        zero
+        world
+        (read_window zero four size)
+        (run_host
+          a
+          w
+          (Result ResourceError ReadProgress)
+          number
+          cap_number
+          host
+          after
+          world
+          (readNext a file buffer (MkBufferWindow zero four))))
+    (run_host_read_next
+      a
+      w
+      number
+      cap_number
+      host
+      after
+      says
+      agrees
+      file
+      buffer
+      zero
+      four
+      world)
+    capacity
+
+theorem a_read_past_the_end_of_the_buffer_asks_nothing
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (host : HostAnswers a w)
+      (after : w → HostRequest → w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (agrees : HostAgrees a w number cap_number host says)
+      (world : w)
+      (file : Resource ResourceKind.FsHandle)
+      (buffer : BufferHandle)
+      (capacity : Equal Int (buffer_capacity (buffer_told number buffer)) zero)
+    : Equal
+        (Prod (Result ResourceError ReadProgress) w)
+        (run_host
+          a
+          w
+          (Result ResourceError ReadProgress)
+          number
+          cap_number
+          host
+          after
+          world
+          (readNext a file buffer (MkBufferWindow four four)))
+        (MkProd
+          (Result ResourceError ReadProgress)
+          w
+          (Err ResourceError ReadProgress ResourceError.InvalidBounds)
+          world) =
+  J
+    (λsize _.
+      ReadNextRun
+        a
+        w
+        number
+        after
+        says
+        file
+        buffer
+        four
+        world
+        (read_window four four size)
+        (run_host
+          a
+          w
+          (Result ResourceError ReadProgress)
+          number
+          cap_number
+          host
+          after
+          world
+          (readNext a file buffer (MkBufferWindow four four))))
+    (run_host_read_next
+      a
+      w
+      number
+      cap_number
+      host
+      after
+      says
+      agrees
+      file
+      buffer
+      four
+      four
+      world)
+    capacity
+
+theorem a_read_into_no_room_asks_nothing
+      (a : Auth)
+      (w : Type)
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (cap_number : Cap a → Nat)
+      (host : HostAnswers a w)
+      (after : w → HostRequest → w)
+      (says : w → (q : HostRequest) → HostReply q)
+      (agrees : HostAgrees a w number cap_number host says)
+      (world : w)
+      (file : Resource ResourceKind.FsHandle)
+      (buffer : BufferHandle)
+      (capacity : Equal Int (buffer_capacity (buffer_told number buffer)) zero)
+    : Equal
+        (Prod (Result ResourceError ReadProgress) w)
+        (run_host
+          a
+          w
+          (Result ResourceError ReadProgress)
+          number
+          cap_number
+          host
+          after
+          world
+          (readNext a file buffer (MkBufferWindow zero four)))
+        (MkProd
+          (Result ResourceError ReadProgress)
+          w
+          (Ok ResourceError ReadProgress ReadProgress.ReadEof)
+          world) =
+  J
+    (λsize _.
+      ReadNextRun
+        a
+        w
+        number
+        after
+        says
+        file
+        buffer
+        zero
+        world
+        (read_window zero four size)
+        (run_host
+          a
+          w
+          (Result ResourceError ReadProgress)
+          number
+          cap_number
+          host
+          after
+          world
+          (readNext a file buffer (MkBufferWindow zero four))))
+    (run_host_read_next
+      a
+      w
+      number
+      cap_number
+      host
+      after
+      says
+      agrees
+      file
+      buffer
+      zero
+      four
+      world)
+    capacity

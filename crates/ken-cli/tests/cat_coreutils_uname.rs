@@ -451,8 +451,11 @@ fn each_divergence_is_as_stated() {
         unsupported,
         row("--version").prints("uname (Ken examples)"),
         row("x --ver -x").prints("uname (Ken examples)"),
-        // GNU is ended by SIGPIPE.
-        row("-a").into(Out::Gone).fails("write error: Broken pipe"),
+        // GNU is ended by SIGPIPE. Neither has a message.
+        Row {
+            exit: 1,
+            ..row("-a").into(Out::Gone)
+        },
         // GNU reports `Bad file descriptor` and exits 1.
         row("-a").into(Out::Closed),
     ];

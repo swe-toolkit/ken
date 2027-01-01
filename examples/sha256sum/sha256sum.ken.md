@@ -415,4 +415,4 @@ fn t (text : String) : Bytes = bytes_encode text
 - **Native build.** `ken native-build` builds the program. Because every chunk
   of a file is kept until it ends, the size of the files is limited by the
   `invocation` and `persistent` limits of the resource profile. Past them the
-  program ends with 1 and prints nothing.
+  program names the limit on standard error and ends by SIGABRT.

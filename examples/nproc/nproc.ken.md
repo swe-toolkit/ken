@@ -11,6 +11,7 @@ ken run examples/nproc/nproc.ken.md -- [OPTION]...
 |---|---|
 | `--all` | count the processors that the system has, not those that this process may use |
 | `--ignore=N` | leave N processors out |
+| `--help`, `--version` | print this tool's text and exit |
 
 Two variables of the environment change the number, unless `--all` is given:
 
@@ -25,11 +26,10 @@ Two variables of the environment change the number, unless `--all` is given:
 2. [The answer](#the-answer)
 3. [Variables](#variables)
 4. [Options](#options)
-5. [Long options](#long-options)
-6. [Writing](#writing)
-7. [Exit codes](#exit-codes)
-8. [Divergences from GNU](#divergences-from-gnu)
-9. [Authoring findings](#authoring-findings)
+5. [Writing](#writing)
+6. [Exit codes](#exit-codes)
+7. [Divergences from GNU](#divergences-from-gnu)
+8. [Authoring findings](#authoring-findings)
 
 ## The program
 
@@ -43,29 +43,41 @@ dangerous as root, and `RootExecution Allow` lets root run it.
 ```ken
 program capabilities FS NoAccess, RootExecution Allow
 
-import Capability.Console.Text (write)
-
-import Capability.Parsing.Numeric (render_decimal)
+import Capability.Parsing.Numeric (decimal_text)
 
 import Capability.Process.Environment (environment_value)
 
-import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.Process.Exit (host_bind)
 
-import Capability.System.ErrorText (NoneLost, after_write, io_error_text, write_error_text)
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    OwnText,
+    Refusal,
+    ValueMustFollow,
+    Valueless,
+    first_operand_ends,
+    misuse,
+    only_name,
+    options_help,
+    read_described)
+
+import Capability.Process.Report (Report, finish, finish_early, no_report, put_text, stop)
+
+import Capability.System.ErrorText (io_error_text)
 
 import Capability.System.Host (processors_installed, processors_usable, system_processors)
 
-import Core.Classes.LawfulClasses (IsTrue, bool_and, bytes_deceq_eq)
+import Core.Classes.LawfulClasses (IsTrue, bool_and)
 
 import Data.Binary.BytesJoin (bytes_join)
 
-import Data.Collections.Derived (filter)
-
-import Data.Sums.Combinators (is_some)
+import Data.Text.CountText (MkCounted, leading_digits, whole_count, without_blanks)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
-
-import Data.Text.Translate (byte_member)
 
 proc main
       (input : ProcessInput) (_caps : ProgramCaps NoAccess)
@@ -73,17 +85,19 @@ proc main
     visits [System, Console] =
   match input {
     MkProcessInput argv env _ ↦
-      match read_options
-        (is_some Bytes (environment_value b"POSIXLY_CORRECT" env))
-        no_settings argv {
-        Err ending ↦ finish_early ending;
-        Ok settings ↦
-          match settings {
-            MkSettings all ignored extra ↦
+      match read_command_line (first_operand_ends env) argv {
+        Err ending ↦ finish_early NoAccess b"nproc" ending;
+        Ok asked ↦
+          match asked {
+            MkAsked all ignored extra ↦
               match extra {
                 Some operand ↦
                   finish_early
-                    (misuse (bytes_concat b"extra operand " (quote_operand_bytes operand)));
+                    NoAccess
+                    b"nproc"
+                    (misuse
+                      b"nproc"
+                      (bytes_concat b"extra operand " (quote_operand_bytes operand)));
                 None ↦
                   print_answer
                     (λnumbers.
@@ -110,11 +124,12 @@ proc print_answer
     (λtold.
       match told {
         Err reason ↦
-          stop (bytes_concat b"cannot get number of processors: " (io_error_text reason));
-        Ok numbers ↦ print_text (bytes_concat (decimal (answer_for numbers)) b"\n")
+          stop
+            NoAccess
+            b"nproc"
+            (bytes_concat b"cannot get number of processors: " (io_error_text reason));
+        Ok numbers ↦ print_number (answer_for numbers)
       })
-
-fn decimal (number : Int) : Bytes = bytes_encode (list_char_to_string (render_decimal number))
 ```
 
 ## The answer
@@ -224,12 +239,15 @@ for example, and so is 0.
 
 A number that does not fit into 64 bits counts as the largest one that does.
 
+`Data.Text.CountText` reads the digits and passes over the blanks. `whole_count` of
+that package does not fit here: it takes a `+`, and refuses a comma.
+
 ```ken
 fn count_in (variable : Option Bytes) : Option Int =
   match variable {
     None ↦ None Int;
     Some text ↦
-      match read_digits (without_blanks (bytes_to_list text)) {
+      match leading_digits (without_blanks (bytes_to_list text)) {
         None ↦ None Int;
         Some read ↦
           match read {
@@ -254,49 +272,6 @@ fn ends_list (octets : List UInt8) : Bool =
         _ ↦ False
       }
   }
-
-fn without_blanks (octets : List UInt8) : List UInt8 =
-  match octets {
-    Nil ↦ octets;
-    Cons first rest ↦
-      match byte_member (bytes_to_list b" \t\n\x0b\x0c\r") first {
-        True ↦ without_blanks rest;
-        False ↦ octets
-      }
-  }
-
--- The number that the digits at the start give, and what follows them.
-data Counted = MkCounted Int (List UInt8)
-
--- Nothing if the first octet is no digit.
-fn read_digits (octets : List UInt8) : Option Counted =
-  match octets {
-    Nil ↦ None Counted;
-    Cons first rest ↦
-      match digit_of first {
-        None ↦ None Counted;
-        Some digit ↦ Some Counted (more_digits digit rest)
-      }
-  }
-
-fn more_digits (number : Int) (octets : List UInt8) : Counted =
-  match octets {
-    Nil ↦ MkCounted number octets;
-    Cons first rest ↦
-      match digit_of first {
-        None ↦ MkCounted number octets;
-        Some digit ↦ more_digits (add_int (mul_int number 10) digit) rest
-      }
-  }
-
-fn digit_of (octet : UInt8) : Option Int =
-  let digit : Int =
-    sub_int (uint8_to_int octet) 48
-  in
-    match bool_and (leq_int 0 digit) (leq_int digit 9) {
-      True ↦ Some Int digit;
-      False ↦ None Int
-    }
 ```
 
 ## Options
@@ -307,246 +282,69 @@ no argument is an option. If `POSIXLY_CORRECT` is set, the first argument that i
 option ends them too. A lone `-` is no option. The arguments are read in order, and
 the first `--help`, `--version` or refused option ends the run.
 
+`Capability.Process.Options` does this, and makes the text of `--help` from the list
+`options`. The entries stand in the order in which GNU lists the names if a start
+fits several.
+
 ```ken
+-- The tool's own name for each option.
+data Meaning = CountsAll | Ignores | PrintsHelp | PrintsVersion
+
+const options : List (Described Meaning) =
+  Cons
+    (Described Meaning)
+    (only_name Meaning b"--all" Valueless b"count all processors of the system" CountsAll)
+    (Cons
+      (Described Meaning)
+      (only_name
+        Meaning
+        b"--ignore"
+        (ValueMustFollow b"N")
+        b"leave out N of them, but print at least 1"
+        Ignores)
+    (Cons
+      (Described Meaning)
+      (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+    (Cons
+      (Described Meaning)
+      (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+    (Nil (Described Meaning)))))
+
 -- Whether all processors count, the N of `--ignore`, and the first argument that is no
 -- option.
-data Settings = MkSettings Bool Int (Option Bytes)
+data Asked = MkAsked Bool Int (Option Bytes)
 
-const no_settings : Settings = MkSettings False 0 (None Bytes)
+fn read_command_line (posix : Bool) (argv : List Bytes) : Result Ending Asked =
+  read_described
+    Meaning
+    Asked
+    b"nproc"
+    options
+    posix
+    after_argument
+    (MkAsked False 0 (None Bytes))
+    argv
 
-fn with_operand (operand : Bytes) (seen : Settings) : Settings =
-  match seen {
-    MkSettings all ignored extra ↦
-      match extra {
-        Some _ ↦ seen;
-        None ↦ MkSettings all ignored (Some Bytes operand)
-      }
-  }
-
--- Why the options ended the run: a refusal for stderr or a text for stdout.
-data Ending = Refusal Bytes | OwnText Bytes
-
-fn read_options (posix : Bool) (seen : Settings) (argv : List Bytes) : Result Ending Settings =
-  match argv {
-    Nil ↦ Ok Ending Settings seen;
-    Cons first rest ↦
-      match argument_kind first {
-        Operand ↦
-          match posix {
-            True ↦ Ok Ending Settings (with_operand first seen);
-            False ↦ read_options posix (with_operand first seen) rest
-          };
-        EndOfOptions ↦
+fn after_argument (asked : Asked) (chosen : Chosen Meaning) : Result Ending Asked =
+  match asked {
+    MkAsked all ignored extra ↦
+      match chosen {
+        ChosenOperand operand ↦
           Ok
             Ending
-            Settings
-            (match rest {
-              Nil ↦ seen;
-              Cons operand _ ↦ with_operand operand seen
+            Asked
+            (match extra {
+              Some _ ↦ asked;
+              None ↦ MkAsked all ignored (Some Bytes operand)
             });
-        ShortOption letter ↦
-          Err
-            Ending
-            Settings
-            (misuse
-              (around
-                b"invalid option -- '"
-                (list_to_bytes (Cons UInt8 letter (Nil UInt8)))
-                b"'"));
-        LongOption name ↦
-          match read_long first (split_value name) {
-            Ends ending ↦ Err Ending Settings ending;
-            CountsAll ↦
-              match seen {
-                MkSettings _ ignored extra ↦
-                  read_options posix (MkSettings True ignored extra) rest
-              };
-            Ignores value ↦
-              match with_ignored value seen {
-                Err ending ↦ Err Ending Settings ending;
-                Ok settings ↦ read_options posix settings rest
-              };
-            IgnoresNext ↦
-              match rest {
-                Nil ↦ Err Ending Settings (misuse b"option '--ignore' requires an argument");
-                Cons value more ↦
-                  match with_ignored value seen {
-                    Err ending ↦ Err Ending Settings ending;
-                    Ok settings ↦ read_options posix settings more
-                  }
-              }
+        ChosenOption meaning value ↦
+          match meaning {
+            CountsAll ↦ Ok Ending Asked (MkAsked True ignored extra);
+            Ignores ↦ with_ignored value asked;
+            PrintsHelp ↦ Err Ending Asked (OwnText help_text);
+            PrintsVersion ↦ Err Ending Asked (OwnText b"nproc (Ken examples)\n")
           }
       }
-  }
-
-data Argument = Operand | EndOfOptions | LongOption (List UInt8) | ShortOption UInt8
-
-fn argument_kind (argument : Bytes) : Argument =
-  match bytes_to_list argument {
-    Nil ↦ Operand;
-    Cons first rest ↦
-      match first {
-        45 ↦
-          match rest {
-            Nil ↦ Operand;
-            Cons second name ↦
-              match second {
-                45 ↦
-                  match name {
-                    Nil ↦ EndOfOptions;
-                    Cons _ _ ↦ LongOption name
-                  };
-                _ ↦ ShortOption second
-              }
-          };
-        _ ↦ Operand
-      }
-  }
-
-fn misuse (problem : Bytes) : Ending =
-  Refusal (bytes_concat problem b"\nTry 'nproc --help' for more information.")
-
-fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
-  bytes_concat before (bytes_concat text after)
-```
-
-N is decimal digits of any length, up to the end of the argument. Blanks and one `+`
-may come before them.
-
-```ken
-fn with_ignored (value : Bytes) (seen : Settings) : Result Ending Settings =
-  match whole_number (after_plus (without_blanks (bytes_to_list value))) {
-    None ↦
-      Err
-        Ending
-        Settings
-        (Refusal (bytes_concat b"invalid number: " (quote_operand_bytes value)));
-    Some number ↦
-      match seen {
-        MkSettings all _ extra ↦ Ok Ending Settings (MkSettings all number extra)
-      }
-  }
-
-fn after_plus (octets : List UInt8) : List UInt8 =
-  match octets {
-    Nil ↦ octets;
-    Cons first rest ↦
-      match first {
-        43 ↦ rest;
-        _ ↦ octets
-      }
-  }
-
-fn whole_number (octets : List UInt8) : Option Int =
-  match read_digits octets {
-    None ↦ None Int;
-    Some read ↦
-      match read {
-        MkCounted number rest ↦
-          match rest {
-            Nil ↦ Some Int number;
-            Cons _ _ ↦ None Int
-          }
-      }
-  }
-```
-
-## Long options
-
-A long option may be shortened to any start that fits one name only. The table has
-every name that GNU knows, in the order in which GNU lists them if a start fits
-several.
-
-```ken
-data LongKind = AllOption | IgnoreOption | TextOption Bytes
-
-data LongName = MkLongName Bytes LongKind
-
-const long_names : List LongName =
-  Cons
-    LongName
-    (MkLongName b"--all" AllOption)
-    (Cons LongName (MkLongName b"--ignore" IgnoreOption)
-    (Cons LongName (MkLongName b"--help" (TextOption help_text))
-    (Cons LongName (MkLongName b"--version" (TextOption b"nproc (Ken examples)\n"))
-    (Nil LongName))))
-
--- A long option's name without its dashes, and what follows a `=`.
-data Long = MkLong (List UInt8) (Option Bytes)
-
-fn split_value (octets : List UInt8) : Long =
-  match octets {
-    Nil ↦ MkLong (Nil UInt8) (None Bytes);
-    Cons first rest ↦
-      match first {
-        61 ↦ MkLong (Nil UInt8) (Some Bytes (list_to_bytes rest));
-        _ ↦
-          match split_value rest {
-            MkLong name value ↦ MkLong (Cons UInt8 first name) value
-          }
-      }
-  }
-
--- What a long option asks for. `IgnoresNext` has its N in the next argument.
-data Request = CountsAll | Ignores Bytes | IgnoresNext | Ends Ending
-
--- No name starts with another, so a full name fits itself only.
-fn read_long (argument : Bytes) (long : Long) : Request =
-  match long {
-    MkLong octets value ↦
-      match filter LongName
-        (long_starts_with (bytes_concat b"--" (list_to_bytes octets)))
-        long_names {
-        Nil ↦ Ends (misuse (around b"unrecognized option '" argument b"'"));
-        Cons only more ↦
-          match more {
-            Nil ↦ request only value;
-            Cons _ _ ↦
-              Ends
-                (misuse
-                  (bytes_concat
-                    (around b"option '" argument b"' is ambiguous; possibilities:")
-                    (possibilities (Cons LongName only more))))
-          }
-      }
-  }
-
-fn long_starts_with (start : Bytes) (entry : LongName) : Bool =
-  match entry {
-    MkLongName name _ ↦
-      match bytes_slice name 0 (bytes_length start) {
-        None ↦ False;
-        Some found ↦ bytes_deceq_eq found start
-      }
-  }
-
-fn possibilities (names : List LongName) : Bytes =
-  match names {
-    Nil ↦ b"";
-    Cons entry more ↦
-      match entry {
-        MkLongName name _ ↦ bytes_concat (around b" '" name b"'") (possibilities more)
-      }
-  }
-
-fn request (found : LongName) (value : Option Bytes) : Request =
-  match found {
-    MkLongName name kind ↦
-      match kind {
-        IgnoreOption ↦
-          match value {
-            None ↦ IgnoresNext;
-            Some text ↦ Ignores text
-          };
-        AllOption ↦ without_value name value CountsAll;
-        TextOption text ↦ without_value name value (Ends (OwnText text))
-      }
-  }
-
-fn without_value (name : Bytes) (value : Option Bytes) (wanted : Request) : Request =
-  match value {
-    None ↦ wanted;
-    Some _ ↦ Ends (misuse (around b"option '" name b"' doesn't allow an argument"))
   }
 
 const help_text : Bytes =
@@ -554,56 +352,58 @@ const help_text : Bytes =
     (Cons Bytes b"usage: nproc [OPTION]...\n"
     (Cons Bytes b"Print how many processors this process may use.\n"
     (Cons Bytes b"\n"
-    (Cons Bytes b"  --all       count all processors of the system\n"
-    (Cons Bytes b"  --ignore=N  leave out N of them, but print at least 1\n"
-    (Cons Bytes b"  --help      print this text\n"
-    (Cons Bytes b"  --version   print the tool's name\n"
+    (Cons Bytes (options_help Meaning options)
     (Cons Bytes b"\n"
     (Cons Bytes b"Without --all, OMP_NUM_THREADS replaces the number and OMP_THREAD_LIMIT\n"
     (Cons Bytes b"lowers it.\n"
-    (Nil Bytes)))))))))))
+    (Nil Bytes))))))))
+```
+
+N is decimal digits of any length, up to the end of the argument. Blanks and one `+`
+may come before them. That is what `whole_count` of `Data.Text.CountText` reads.
+`--ignore` always comes with a value, because its rule says `ValueMustFollow`. The
+step cannot see that, so it has an arm for none.
+
+```ken
+fn with_ignored (value : Option Bytes) (asked : Asked) : Result Ending Asked =
+  match value {
+    None ↦ Ok Ending Asked asked;
+    Some text ↦
+      match whole_count text {
+        None ↦
+          Err
+            Ending
+            Asked
+            (Refusal (bytes_concat b"invalid number: " (quote_operand_bytes text)));
+        Some number ↦
+          match asked {
+            MkAsked all _ extra ↦ Ok Ending Asked (MkAsked all number extra)
+          }
+      }
+  }
 ```
 
 ## Writing
 
-The number goes out in one write, and a failed write is reported.
+The number goes out in one write, and a failed write is reported. If the reader of a
+pipe has gone, only the exit code says so.
 
 ```ken
-proc print_text (text : Bytes) : HostIO NoAccess ExitCode visits [Console] =
+proc print_number (number : Int) : HostIO NoAccess ExitCode visits [Console] =
   host_bind
     NoAccess
-    (Result IOError Unit)
+    Report
     ExitCode
-    (host_console NoAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
-    (λwritten.
-      match write_error_text (after_write written NoneLost) {
-        None ↦ host_pure NoAccess ExitCode ExitCode.Success;
-        Some problem ↦ stop problem
-      })
-
-proc finish_early (ending : Ending) : HostIO NoAccess ExitCode visits [Console] =
-  match ending {
-    Refusal text ↦ stop text;
-    OwnText text ↦ print_text text
-  }
-
-proc stop (message : Bytes) : HostIO NoAccess ExitCode visits [Console] =
-  host_bind
-    NoAccess
-    (Result IOError Unit)
-    ExitCode
-    (host_console
-      NoAccess
-      (Result IOError Unit)
-      (write ConsoleStream.Stderr (around b"nproc: " message b"\n")))
-    (λ_. host_pure NoAccess ExitCode (ExitCode.Failure 1))
+    (put_text NoAccess (bytes_concat (decimal_text number) b"\n") no_report)
+    (finish NoAccess b"nproc")
 ```
 
 ## Exit codes
 
 - **0:** The number was written, or the text of `--help` or `--version`.
 - **1:** An argument was refused, the system did not say its numbers, or standard
-  output could not be written. Stderr says which.
+  output could not be written. Stderr says which, unless the reader of a pipe has
+  gone.
 
 ## Divergences from GNU
 
@@ -615,19 +415,16 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   with the reason and exits 1, also where the answer needs only the other one or
   comes from a variable. GNU takes another count of the system then and prints that.
   Linux knows both numbers, so it takes a filter on the process to see this.
-- **A pipe whose reader has gone.** GNU is ended by SIGPIPE, without a word. `ken`
-  ignores that signal, so the tool reports `write error: Broken pipe` and exits 1.
+- **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
+  signal, so the tool exits with 1. Neither prints anything.
 - **A closed standard output** takes the number, with exit 0. GNU prints
   `write error: Bad file descriptor` and exits 1.
 
 ## Authoring findings
 
-- **The tool builds natively.** `ken native-build` took 31 s with a compiler that was
-  not optimized. The program equals GNU in output, messages and exit code for the 295
-  command lines of this tool's test and for 3000 random ones. The rows of the test
-  itself run it under `ken run` only.
+- **The tool builds natively.** `ken native-build` took 5 s of processor time with
+  an optimized compiler. The program gives GNU's output, messages and exit code on
+  600 generated command lines. The rows of the test run it under `ken run` only.
 - **A number cannot stand in a type by itself.** `leq_int 1 n` is refused there, so
   the law speaks of `is_positive n`. A `match` is refused there too, which is why
   `number_or_one` is a function of its own.
-- **Copied code.** The option loop follows `examples/uname`, and the reading of
-  digits follows `examples/shuf`. No catalog package holds an option parser.

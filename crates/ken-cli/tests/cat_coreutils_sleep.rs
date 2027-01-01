@@ -48,11 +48,16 @@ struct Ran {
 }
 
 /// Runs `ken run` on the tool with `args` and waits for it under the
-/// watchdog.
-fn run(args: &[&[u8]]) -> Ran {
+/// watchdog. `posix`: whether `POSIXLY_CORRECT` is set.
+fn run(args: &[&[u8]], posix: bool) -> Ran {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let started = Instant::now();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ken"))
+    let mut ken = Command::new(env!("CARGO_BIN_EXE_ken"));
+    match posix {
+        true => ken.env("POSIXLY_CORRECT", ""),
+        false => ken.env_remove("POSIXLY_CORRECT"),
+    };
+    let mut child = ken
         .arg("run")
         .arg(source())
         .arg("--")
@@ -84,16 +89,25 @@ fn run(args: &[&[u8]]) -> Ran {
     }
 }
 
-/// Asserts the exit code, stdout and stderr of one run.
+/// Asserts the exit code and stderr of one run that writes no output.
 fn runs(args: &[&[u8]], code: i32, stderr: &[u8]) {
-    let ran = run(args);
+    runs_with(args, false, code, b"", stderr);
+}
+
+/// Asserts the exit code, stdout and stderr of one run.
+fn runs_with(args: &[&[u8]], posix: bool, code: i32, stdout: &[u8], stderr: &[u8]) {
+    let ran = run(args, posix);
     assert_eq!(
         (
             ran.code,
             String::from_utf8_lossy(&ran.stdout),
             String::from_utf8_lossy(&ran.stderr)
         ),
-        (code, "".into(), String::from_utf8_lossy(stderr)),
+        (
+            code,
+            String::from_utf8_lossy(stdout),
+            String::from_utf8_lossy(stderr)
+        ),
         "sleep {:?}",
         args.iter()
             .map(|arg| String::from_utf8_lossy(arg))
@@ -272,6 +286,10 @@ fn an_option_is_refused_before_any_operand_is_read() {
     runs(&[b"0", b"-x"], 1, &refused("invalid option -- 'x'"));
     runs(&[b"x", b"-y"], 1, &refused("invalid option -- 'y'"));
     runs(&[b"--foo"], 1, &refused("unrecognized option '--foo'"));
+    let value = "option '--help' doesn't allow an argument";
+    runs(&[b"0", b"--h=1"], 1, &refused(value));
+    let both = "option '--=1' is ambiguous; possibilities: '--help' '--version'";
+    runs(&[b"--=1"], 1, &refused(both));
 }
 
 /// Normative compatibility vector: `--` ends the options, a lone `-` is an
@@ -285,21 +303,42 @@ fn a_double_dash_ends_the_options() {
     runs(&[b"--"], 0, b"");
 }
 
+/// Normative compatibility vector: with `POSIXLY_CORRECT` the first operand
+/// ends the options as `--` does.
+#[test]
+fn posixly_correct_ends_the_options_at_the_first_operand() {
+    let posix = |args: &[&[u8]], stderr: &[u8]| runs_with(args, true, 1, b"", stderr);
+    posix(&[b"0", b"-x"], &invalid(&["'-x'"]));
+    posix(&[b"0", b"--help"], &invalid(&["'--help'"]));
+    posix(&[b"-x", b"0"], &refused("invalid option -- 'x'"));
+}
+
+/// Divergence pin (`sleep.ken.md`, Divergences): the texts are the tool's own.
+/// GNU has others, also with exit 0 and for any start of the two names.
+#[test]
+fn help_and_version_are_the_tools_own() {
+    let help: &[u8] = b"usage: sleep NUMBER[SUFFIX]...
+   or: sleep OPTION
+Wait for the sum of the NUMBERs, which may have a fraction. SUFFIX is s for
+seconds, as without one, m for minutes, h for hours or d for days.
+
+      --help     print this text
+      --version  print the tool's name
+";
+    runs_with(&[b"--help"], false, 0, help, b"");
+    runs_with(&[b"x", b"--h"], false, 0, help, b"");
+    runs_with(&[b"--version"], false, 0, b"sleep (Ken examples)\n", b"");
+}
+
 /// Divergence pins (`sleep.ken.md`, Divergences): forms GNU reads with
-/// `strtod` are invalid intervals; `--help` and `--version` are unknown
-/// long options; and a total past the clock is the tool's own refusal.
+/// `strtod` are invalid intervals, and a total past the clock is the tool's
+/// own refusal.
 #[test]
 fn divergences_are_refused_without_waiting() {
     runs(&[b"1e-9"], 1, &invalid(&["'1e-9'"]));
     runs(&[b"inf"], 1, &invalid(&["'inf'"]));
     runs(&[b"0x0p0"], 1, &invalid(&["'0x0p0'"]));
     runs(&[b" 0"], 1, &invalid(&["' 0'"]));
-    runs(&[b"--help"], 1, &refused("unrecognized option '--help'"));
-    runs(
-        &[b"--version"],
-        1,
-        &refused("unrecognized option '--version'"),
-    );
     runs(
         &[b"18446744073.709551616"],
         1,

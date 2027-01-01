@@ -18,6 +18,7 @@ ken run examples/uname/uname.ken.md -- [OPTION]...
 | `-i`, `--hardware-platform` | `unknown` |
 | `-o`, `--operating-system` | `GNU/Linux` |
 | `-a`, `--all` | all of these but the two that are unknown |
+| `--help`, `--version` | print this tool's text and exit |
 
 Without an option it prints what `-s` does. The words always come in the order of
 the table, however the options stand.
@@ -28,11 +29,10 @@ the table, however the options stand.
 2. [The words](#the-words)
 3. [What the system says](#what-the-system-says)
 4. [Options](#options)
-5. [Long options](#long-options)
-6. [Writing](#writing)
-7. [Exit codes](#exit-codes)
-8. [Divergences from GNU](#divergences-from-gnu)
-9. [Authoring findings](#authoring-findings)
+5. [Writing](#writing)
+6. [Exit codes](#exit-codes)
+7. [Divergences from GNU](#divergences-from-gnu)
+8. [Authoring findings](#authoring-findings)
 
 ## The program
 
@@ -45,16 +45,33 @@ dangerous as root, and `RootExecution Allow` lets root run it.
 ```ken
 program capabilities FS NoAccess, RootExecution Allow
 
-import Capability.Console.Text (write)
+import Capability.Process.Exit (host_bind)
 
-import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    OwnText,
+    Valueless,
+    first_operand_ends,
+    fits_as_letter,
+    letter_and_name,
+    letters_once,
+    misuse,
+    only_name,
+    options_help,
+    read_described)
 
-import Capability.System.ErrorText (NoneLost, after_write, io_error_text, write_error_text)
+import Capability.Process.Report (Report, finish, finish_early, no_report, put_text, stop)
+
+import Capability.System.ErrorText (io_error_text)
 
 import Capability.System.Host
   (names_machine, names_node, names_release, names_system, names_version, system_names)
 
-import Core.Classes.LawfulClasses (bool_and, bool_not, bool_or, bytes_deceq_eq)
+import Core.Classes.LawfulClasses (bool_and, bool_not, bool_or)
 
 import Core.Logic.And (Both)
 
@@ -62,7 +79,7 @@ import Core.Logic.Transport (cong)
 
 import Data.Binary.BytesJoin (bytes_join)
 
-import Data.Collections.Derived (filter, list_all, map)
+import Data.Collections.Derived (list_all, map)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
@@ -72,27 +89,22 @@ proc main
     visits [System, Console] =
   match input {
     MkProcessInput argv env _ ↦
-      match read_options (is_set b"POSIXLY_CORRECT" env) no_settings argv {
-        Err ending ↦ finish_early ending;
-        Ok settings ↦
-          match settings {
-            MkSettings letters extra ↦
+      match read_command_line (first_operand_ends env) argv {
+        Err ending ↦ finish_early NoAccess b"uname" ending;
+        Ok asked ↦
+          match asked {
+            MkAsked letters extra ↦
               match extra {
                 Some operand ↦
                   finish_early
-                    (misuse (bytes_concat b"extra operand " (quote_operand_bytes operand)));
+                    NoAccess
+                    b"uname"
+                    (misuse
+                      b"uname"
+                      (bytes_concat b"extra operand " (quote_operand_bytes operand)));
                 None ↦ print_words (words letters)
               }
           }
-      }
-  }
-
-fn is_set (name : Bytes) (env : List (Prod Bytes Bytes)) : Bool =
-  match env {
-    Nil ↦ False;
-    Cons entry rest ↦
-      match entry {
-        MkProd key _ ↦ bool_or (bytes_deceq_eq key name) (is_set name rest)
       }
   }
 ```
@@ -266,7 +278,11 @@ proc print_words (wanted : List Word) : HostIO NoAccess ExitCode visits [System,
         (system_names NoAccess)
         (λanswer.
           match answer {
-            Err reason ↦ stop (bytes_concat b"cannot get system name: " (io_error_text reason));
+            Err reason ↦
+              stop
+                NoAccess
+                b"uname"
+                (bytes_concat b"cannot get system name: " (io_error_text reason));
             Ok names ↦ print_line (texts_of names wanted)
           })
   }
@@ -399,218 +415,97 @@ theorem with_text_agrees
 
 ## Options
 
-Letters may share an argument, as in `-sr`. After `--` no argument is an option. If
+Letters may share an argument, as in `-sr`, and a long option may be shortened to any
+start that fits one name only. After `--` no argument is an option. If
 `POSIXLY_CORRECT` is set, the first argument that is no option ends them too. A
 lone `-` is no option. The arguments are read in order, and the first `--help`,
 `--version` or refused option ends the run.
 
+`Capability.Process.Options` does this, and makes the text of `--help`, from the
+list `options`. The entries stand in the order in which GNU lists the names if a
+start fits several. `--sysname` and `--release` are entries of their own, so that the
+help keeps its column.
+
 ```ken
+-- The tool's own name for each option.
+data Meaning = Asks Letter | PrintsHelp | PrintsVersion
+
+const options : List (Described Meaning) =
+  Cons (Described Meaning) (asks_for 'a' Proved b"--all" b"all that follow, but -p and -i" All)
+  (Cons
+    (Described Meaning)
+    (asks_for 's' Proved b"--kernel-name" b"the name of the system" KernelName)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--sysname" Valueless b"the same as -s" (Asks KernelName))
+  (Cons
+    (Described Meaning)
+    (asks_for 'n' Proved b"--nodename" b"the name of this machine" NodeName)
+  (Cons
+    (Described Meaning)
+    (asks_for 'r' Proved b"--kernel-release" b"the release of the kernel" Release)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--release" Valueless b"the same as -r" (Asks Release))
+  (Cons
+    (Described Meaning)
+    (asks_for 'v' Proved b"--kernel-version" b"the version of the kernel" Version)
+  (Cons (Described Meaning) (asks_for 'm' Proved b"--machine" b"the kind of hardware" Machine)
+  (Cons (Described Meaning) (asks_for 'p' Proved b"--processor" b"'unknown'" Processor)
+  (Cons (Described Meaning) (asks_for 'i' Proved b"--hardware-platform" b"'unknown'" Platform)
+  (Cons
+    (Described Meaning)
+    (asks_for 'o' Proved b"--operating-system" b"'GNU/Linux'" OperatingSystem)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning))))))))))))))
+
+fn asks_for
+      (short : Char)
+      (fits : Equal Bool (fits_as_letter short) True)
+      (long : Bytes)
+      (text : Bytes)
+      (letter : Letter)
+    : Described Meaning =
+  letter_and_name Meaning short fits long Valueless text (Asks letter)
+
+theorem each_letter_once : Equal Bool (letters_once Meaning options) True = Proved
+
 -- The letters, last first, and the first argument that is no option.
-data Settings = MkSettings (List Letter) (Option Bytes)
+data Asked = MkAsked (List Letter) (Option Bytes)
 
-const no_settings : Settings = MkSettings (Nil Letter) (None Bytes)
+fn read_command_line (posix : Bool) (argv : List Bytes) : Result Ending Asked =
+  read_described
+    Meaning
+    Asked
+    b"uname"
+    options
+    posix
+    after_argument
+    (MkAsked (Nil Letter) (None Bytes))
+    argv
 
-fn with_letter (letter : Letter) (seen : Settings) : Settings =
-  match seen {
-    MkSettings letters extra ↦ MkSettings (Cons Letter letter letters) extra
-  }
-
-fn with_operand (operand : Bytes) (seen : Settings) : Settings =
-  match seen {
-    MkSettings letters extra ↦
-      match extra {
-        Some _ ↦ seen;
-        None ↦ MkSettings letters (Some Bytes operand)
-      }
-  }
-
--- Why the options ended the run: a refusal for stderr or a text for stdout.
-data Ending = Refusal Bytes | OwnText Bytes
-
-fn read_options (posix : Bool) (seen : Settings) (argv : List Bytes) : Result Ending Settings =
-  match argv {
-    Nil ↦ Ok Ending Settings seen;
-    Cons first rest ↦
-      match argument_kind first {
-        Operand ↦
-          match posix {
-            True ↦ Ok Ending Settings (with_operand first seen);
-            False ↦ read_options posix (with_operand first seen) rest
-          };
-        EndOfOptions ↦
+fn after_argument (asked : Asked) (chosen : Chosen Meaning) : Result Ending Asked =
+  match asked {
+    MkAsked letters extra ↦
+      match chosen {
+        ChosenOperand operand ↦
           Ok
             Ending
-            Settings
-            (match rest {
-              Nil ↦ seen;
-              Cons operand _ ↦ with_operand operand seen
+            Asked
+            (match extra {
+              Some _ ↦ asked;
+              None ↦ MkAsked letters (Some Bytes operand)
             });
-        ShortOptions letters ↦
-          match read_letters seen letters {
-            Err ending ↦ Err Ending Settings ending;
-            Ok settings ↦ read_options posix settings rest
-          };
-        LongOption name ↦
-          match read_long seen first (split_value name) {
-            Err ending ↦ Err Ending Settings ending;
-            Ok settings ↦ read_options posix settings rest
-          }
-      }
-  }
-
-data Argument = Operand | EndOfOptions | LongOption (List UInt8) | ShortOptions (List UInt8)
-
-fn argument_kind (argument : Bytes) : Argument =
-  match bytes_to_list argument {
-    Nil ↦ Operand;
-    Cons first rest ↦
-      match first {
-        45 ↦
-          match rest {
-            Nil ↦ Operand;
-            Cons second name ↦
-              match second {
-                45 ↦
-                  match name {
-                    Nil ↦ EndOfOptions;
-                    Cons _ _ ↦ LongOption name
-                  };
-                _ ↦ ShortOptions rest
-              }
-          };
-        _ ↦ Operand
-      }
-  }
-
-fn read_letters (seen : Settings) (octets : List UInt8) : Result Ending Settings =
-  match octets {
-    Nil ↦ Ok Ending Settings seen;
-    Cons octet more ↦
-      match octet {
-        97 ↦ read_letters (with_letter All seen) more;
-        115 ↦ read_letters (with_letter KernelName seen) more;
-        110 ↦ read_letters (with_letter NodeName seen) more;
-        114 ↦ read_letters (with_letter Release seen) more;
-        118 ↦ read_letters (with_letter Version seen) more;
-        109 ↦ read_letters (with_letter Machine seen) more;
-        112 ↦ read_letters (with_letter Processor seen) more;
-        105 ↦ read_letters (with_letter Platform seen) more;
-        111 ↦ read_letters (with_letter OperatingSystem seen) more;
-        _ ↦
-          Err
-            Ending
-            Settings
-            (misuse
-              (around
-                b"invalid option -- '"
-                (list_to_bytes (Cons UInt8 octet (Nil UInt8)))
-                b"'"))
-      }
-  }
-
-fn misuse (problem : Bytes) : Ending =
-  Refusal (bytes_concat problem b"\nTry 'uname --help' for more information.")
-
-fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
-  bytes_concat before (bytes_concat text after)
-```
-
-## Long options
-
-A long option may be shortened to any start that fits one name only. The table has
-every name that GNU knows, in the order in which GNU lists them if a start fits
-several.
-
-```ken
-data LongKind = LongLetter Letter | LongText Bytes
-
-data LongName = MkLongName Bytes LongKind
-
-const long_names : List LongName =
-  Cons
-    LongName
-    (MkLongName b"--all" (LongLetter All))
-    (Cons LongName (MkLongName b"--kernel-name" (LongLetter KernelName))
-    (Cons LongName (MkLongName b"--sysname" (LongLetter KernelName))
-    (Cons LongName (MkLongName b"--nodename" (LongLetter NodeName))
-    (Cons LongName (MkLongName b"--kernel-release" (LongLetter Release))
-    (Cons LongName (MkLongName b"--release" (LongLetter Release))
-    (Cons LongName (MkLongName b"--kernel-version" (LongLetter Version))
-    (Cons LongName (MkLongName b"--machine" (LongLetter Machine))
-    (Cons LongName (MkLongName b"--processor" (LongLetter Processor))
-    (Cons LongName (MkLongName b"--hardware-platform" (LongLetter Platform))
-    (Cons LongName (MkLongName b"--operating-system" (LongLetter OperatingSystem))
-    (Cons LongName (MkLongName b"--help" (LongText help_text))
-    (Cons LongName (MkLongName b"--version" (LongText b"uname (Ken examples)\n"))
-    (Nil LongName)))))))))))))
-
--- A long option's name without its dashes, and whether a `=` follows.
-data Long = MkLong (List UInt8) Bool
-
-fn split_value (octets : List UInt8) : Long =
-  match octets {
-    Nil ↦ MkLong (Nil UInt8) False;
-    Cons first rest ↦
-      match first {
-        61 ↦ MkLong (Nil UInt8) True;
-        _ ↦
-          match split_value rest {
-            MkLong name value ↦ MkLong (Cons UInt8 first name) value
-          }
-      }
-  }
-
--- No name starts with another, so a full name fits itself only.
-fn read_long (seen : Settings) (argument : Bytes) (long : Long) : Result Ending Settings =
-  match long {
-    MkLong octets value ↦
-      match filter LongName
-        (long_starts_with (bytes_concat b"--" (list_to_bytes octets)))
-        long_names {
-        Nil ↦ Err Ending Settings (misuse (around b"unrecognized option '" argument b"'"));
-        Cons only more ↦
-          match more {
-            Nil ↦ chosen seen only value;
-            Cons _ _ ↦
-              Err
-                Ending
-                Settings
-                (misuse
-                  (bytes_concat
-                    (around b"option '" argument b"' is ambiguous; possibilities:")
-                    (possibilities (Cons LongName only more))))
-          }
-      }
-  }
-
-fn long_starts_with (start : Bytes) (entry : LongName) : Bool =
-  match entry {
-    MkLongName name _ ↦
-      match bytes_slice name 0 (bytes_length start) {
-        None ↦ False;
-        Some found ↦ bytes_deceq_eq found start
-      }
-  }
-
-fn possibilities (names : List LongName) : Bytes =
-  match names {
-    Nil ↦ b"";
-    Cons entry more ↦
-      match entry {
-        MkLongName name _ ↦ bytes_concat (around b" '" name b"'") (possibilities more)
-      }
-  }
-
-fn chosen (seen : Settings) (found : LongName) (value : Bool) : Result Ending Settings =
-  match found {
-    MkLongName name kind ↦
-      match value {
-        True ↦
-          Err Ending Settings (misuse (around b"option '" name b"' doesn't allow an argument"));
-        False ↦
-          match kind {
-            LongLetter letter ↦ Ok Ending Settings (with_letter letter seen);
-            LongText text ↦ Err Ending Settings (OwnText text)
+        ChosenOption meaning _ ↦
+          match meaning {
+            Asks letter ↦ Ok Ending Asked (MkAsked (Cons Letter letter letters) extra);
+            PrintsHelp ↦ Err Ending Asked (OwnText help_text);
+            PrintsVersion ↦ Err Ending Asked (OwnText b"uname (Ken examples)\n")
           }
       }
   }
@@ -620,28 +515,24 @@ const help_text : Bytes =
     (Cons Bytes b"usage: uname [OPTION]...\n"
     (Cons Bytes b"Print names of the system on one line. Without an option, as -s.\n"
     (Cons Bytes b"\n"
-    (Cons Bytes b"  -a, --all                all that follow, but -p and -i\n"
-    (Cons Bytes b"  -s, --kernel-name        the name of the system\n"
-    (Cons Bytes b"  -n, --nodename           the name of this machine\n"
-    (Cons Bytes b"  -r, --kernel-release     the release of the kernel\n"
-    (Cons Bytes b"  -v, --kernel-version     the version of the kernel\n"
-    (Cons Bytes b"  -m, --machine            the kind of hardware\n"
-    (Cons Bytes b"  -p, --processor          'unknown'\n"
-    (Cons Bytes b"  -i, --hardware-platform  'unknown'\n"
-    (Cons Bytes b"  -o, --operating-system   'GNU/Linux'\n"
-    (Cons Bytes b"      --help               print this text\n"
-    (Cons Bytes b"      --version            print the tool's name\n"
-    (Nil Bytes)))))))))))))))
+    (Cons Bytes (options_help Meaning options)
+    (Nil Bytes)))))
 ```
 
 ## Writing
 
 The words stand on one line with a space between them. The line goes out in one
-write, and a failed write is reported.
+write, and a failed write is reported. If the reader of a pipe has gone, only
+the exit code says so.
 
 ```ken
 proc print_line (texts : List Bytes) : HostIO NoAccess ExitCode visits [Console] =
-  print_text (bytes_concat (spaced texts) b"\n")
+  host_bind
+    NoAccess
+    Report
+    ExitCode
+    (put_text NoAccess (bytes_concat (spaced texts) b"\n") no_report)
+    (finish NoAccess b"uname")
 
 fn spaced (texts : List Bytes) : Bytes =
   match texts {
@@ -649,45 +540,17 @@ fn spaced (texts : List Bytes) : Bytes =
     Cons text rest ↦
       match rest {
         Nil ↦ text;
-        Cons _ _ ↦ around text b" " (spaced rest)
+        Cons _ _ ↦ bytes_concat text (bytes_concat b" " (spaced rest))
       }
   }
-
-proc print_text (text : Bytes) : HostIO NoAccess ExitCode visits [Console] =
-  host_bind
-    NoAccess
-    (Result IOError Unit)
-    ExitCode
-    (host_console NoAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
-    (λwritten.
-      match write_error_text (after_write written NoneLost) {
-        None ↦ host_pure NoAccess ExitCode ExitCode.Success;
-        Some problem ↦ stop problem
-      })
-
-proc finish_early (ending : Ending) : HostIO NoAccess ExitCode visits [Console] =
-  match ending {
-    Refusal text ↦ stop text;
-    OwnText text ↦ print_text text
-  }
-
-proc stop (message : Bytes) : HostIO NoAccess ExitCode visits [Console] =
-  host_bind
-    NoAccess
-    (Result IOError Unit)
-    ExitCode
-    (host_console
-      NoAccess
-      (Result IOError Unit)
-      (write ConsoleStream.Stderr (around b"uname: " message b"\n")))
-    (λ_. host_pure NoAccess ExitCode (ExitCode.Failure 1))
 ```
 
 ## Exit codes
 
 - **0:** The line was written, or the text of `--help` or `--version`.
 - **1:** An argument was refused, the system refused to say its names, or standard
-  output could not be written. Stderr says which.
+  output could not be written. Stderr says which, unless the reader of a pipe has
+  gone.
 
 ## Divergences from GNU
 
@@ -698,18 +561,16 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   Operation not supported`, where GNU says `Function not implemented`: `IOError`
   has one case for both. Linux always has the call, so it takes a filter on the
   process to see this. Other refusals have GNU's text.
-- **A pipe whose reader has gone.** GNU is ended by SIGPIPE, without a word. `ken`
-  ignores that signal, so the tool reports `write error: Broken pipe` and exits 1.
+- **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
+  signal, so the tool exits with 1. Neither prints anything.
 - **A closed standard output** takes the line, with exit 0. GNU prints
   `write error: Bad file descriptor` and exits 1.
 
 ## Authoring findings
 
-- **The tool builds natively.** `ken native-build` took 35 s with a compiler that was
-  not optimized. The program equals GNU in output, messages and exit code for all
-  recorded command lines of this tool's test. The rows of the test itself run it under
-  `ken run` only.
+- **The tool builds natively.** `ken native-build` took 6 s of processor time with
+  an optimized compiler. The program gives GNU's output, messages and exit code on
+  400 generated command lines. The rows of the test run it under `ken run` only.
 - **Pointwise equality is enough for equal functions.** `only_the_set_counts` gives
-  its hypothesis to `cong` as the equality of two functions, and the checker takes it.
-- **Copied code.** The option loop follows `examples/mv`. No catalog package holds an
-  option parser.
+  its hypothesis to `cong` as the equality of two functions, and the checker takes
+  it.

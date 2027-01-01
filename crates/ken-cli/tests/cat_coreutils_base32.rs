@@ -356,8 +356,8 @@ fn invalid_input_prints_nothing_and_exits_1() {
 /// `base32` printed, with exit 1: a missing name bare or quoted as GNU
 /// quotes it, a directory as a read error, and a name of 256 octets, whose
 /// errno `IOError` does not name. A failed stdout write prints GNU's message
-/// and exits 3; every unsupported invocation exits 2 with the usage line and
-/// no stdout.
+/// and exits 1, as GNU does; every unsupported invocation exits 2 with the
+/// usage line and no stdout.
 #[test]
 fn files_writes_and_usage_have_their_codes() {
     let long = "n".repeat(256);

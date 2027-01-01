@@ -194,7 +194,7 @@ fn an_observation_has_every_answer() {
 #[test]
 fn an_observation_has_the_releases_at_the_end_of_the_run() {
     let (status, trace) = observed("stops", 40, 0);
-    assert_eq!(status.code(), Some(1), "the run was stopped");
+    assert_eq!(status.signal(), Some(libc::SIGABRT), "the run was stopped");
     assert!(trace.terminal_value < 0, "{}", trace.terminal_value);
     let calls = &trace.effect_trace;
     let operations: Vec<HostOpV1> = calls.iter().map(|event| event.operation).collect();

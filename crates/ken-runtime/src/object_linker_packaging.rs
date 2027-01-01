@@ -440,6 +440,21 @@ pub fn run_bound_process_metadata_observation(
     Ok(observation)
 }
 
+/// Whether the process ended as `ken_end_by_signal` of its starter ends it: by
+/// SIGABRT, because every exit code can be the program's own answer.
+fn ended_by_the_starter(status: std::process::ExitStatus) -> bool {
+    #[cfg(unix)]
+    {
+        // SIGABRT has this number on every Unix.
+        std::os::unix::process::ExitStatusExt::signal(&status) == Some(6)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = status;
+        false
+    }
+}
+
 fn run_bound_process_observation(
     artifact: &BoundProcessExecutableArtifact,
     options: &NativeEffectRunOptionsV1,
@@ -514,14 +529,14 @@ fn run_bound_process_observation(
         Some(ken_host::TerminalErrorV1::CapacityExhausted(failure)) => {
             if trace.terminal_value != ken_host::CAPACITY_EXHAUSTED_STATUS_V1
                 || !capacity_failure_matches_profile(*failure, artifact.boundary_resource_profile)
-                || exit_status != 1
+                || !ended_by_the_starter(output.status)
             {
                 return Err(NativeEffectRunErrorV1::MalformedTrace);
             }
         }
         Some(ken_host::TerminalErrorV1::SelectedCallIntegrity(_)) => {
             if trace.terminal_value != ken_host::SELECTED_CALL_INTEGRITY_STATUS_V1
-                || exit_status != 1
+                || !ended_by_the_starter(output.status)
             {
                 return Err(NativeEffectRunErrorV1::MalformedTrace);
             }
@@ -2652,6 +2667,7 @@ fn process_starter_c_stub_for_authority(
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <unistd.h>
 
 struct KenBorrowedValue {
@@ -2818,6 +2834,14 @@ static int environment(
 
 __KEN_STATUS_REPORT__
 
+/* The end of a program that its runtime stops with a typed failure. Every exit
+   code can be the program's own answer, so the end is a signal. No core file: it
+   would hold the whole region, and the failure is already named. */
+static _Noreturn void ken_end_by_signal(void) {
+    prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
+    abort();
+}
+
 static int ken_main(int argc, char **argv, char **envp) {
     /* A file opened before this could take the number of a closed stream. */
     if (ken_host_open_closed_standard_streams_v1() != 0) return 1;
@@ -2902,16 +2926,20 @@ static int ken_main(int argc, char **argv, char **envp) {
     const void *services = NULL;
     long long open_status = ken_boundary_store_v1_open(&profile, &store, &capacity_failure);
     if (open_status != 0) {
-        if (open_status == -7 && capacity_failure != NULL)
+        if (open_status == -7 && capacity_failure != NULL) {
             ken_activation_v1_finish_capacity_failure(host_init.context, capacity_failure);
-        else ken_host_invocation_v1_destroy(host_init.context);
+            ken_end_by_signal();
+        }
+        ken_host_invocation_v1_destroy(host_init.context);
         free(pool); free(cwd); return 1;
     }
     long long begin_status = ken_activation_v1_begin(store, &activation, &capacity_failure);
     if (begin_status != 0) {
-        if (begin_status == -7 && capacity_failure != NULL)
+        if (begin_status == -7 && capacity_failure != NULL) {
             ken_activation_v1_finish_capacity_failure(host_init.context, capacity_failure);
-        else ken_host_invocation_v1_destroy(host_init.context);
+            ken_end_by_signal();
+        }
+        ken_host_invocation_v1_destroy(host_init.context);
         ken_boundary_store_v1_destroy(store); free(pool); free(cwd); return 1;
     }
     if (ken_activation_v1_bind_process_frame(activation, root, host_init.context, host_init.capability, &frame) != 0) {
@@ -2926,16 +2954,15 @@ static int ken_main(int argc, char **argv, char **envp) {
     long long region_end_status = ken_activation_v1_record_region_end(activation);
     void *ticket_failure = NULL;
     long long ticket_status = ken_activation_v1_take_selected_call_failure(activation, &ticket_failure);
-    long long finish_status;
+    /* The record decides and not `value`: between the failure and this place, a
+       caller may have made another negative number of it. */
     if (ticket_status != 0) {
-        if (ticket_failure != NULL && ticket_status == value &&
-            (ticket_status == -7 || ticket_status == -8))
-            finish_status = ken_activation_v1_finish_selected_call_failure(host_init.context, ticket_failure);
-        else {
-            ken_host_invocation_v1_destroy(host_init.context);
-            finish_status = -1;
-        }
-    } else finish_status = ken_host_invocation_v1_finish(host_init.context, value);
+        if (ticket_failure != NULL)
+            ken_activation_v1_finish_selected_call_failure(host_init.context, ticket_failure);
+        else ken_host_invocation_v1_destroy(host_init.context);
+        ken_end_by_signal();
+    }
+    long long finish_status = ken_host_invocation_v1_finish(host_init.context, value);
     uint64_t adopted = 0;
     ken_activation_v1_finish(activation, store, 0, &adopted);
     ken_activation_v1_destroy(activation);
@@ -2944,7 +2971,6 @@ static int ken_main(int argc, char **argv, char **envp) {
     free(pool);
     if (finish_status != 0) return 1;
     if (region_end_status != 0) return 1;
-    if (ticket_status != 0) return 1;
     ken_report_process_status(value);
     if (value < 0) return 1;
     return (int)value;

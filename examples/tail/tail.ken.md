@@ -5504,3 +5504,10 @@ most 54.
   `-c` with and without `+`, `-5`, `-q`, `-v`, `-z`, several FILEs, standard input, a
   missing FILE, a directory and an N that is no number. With `-f` it writes what is
   added to a file. The rows of this tool's test run it under `ken run` only.
+- **The native program keeps a limited end of standard input.** What it keeps must
+  fit the resource profile that `ken native-build` was given. With 65,536 nodes in
+  each region that is about 16,000 octets: of `seq 5000` it writes the last 3,000
+  lines and not the last 4,000. Then it prints `ken native trap: capacity exhausted:
+  invocation nodes: limit 65536, requested 65537`, writes none of the lines and ends
+  by SIGABRT. It reads a FILE from its place, and wrote 2 MiB of one. The interpreter
+  has no such limit.

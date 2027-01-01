@@ -816,6 +816,7 @@ fn options_match_gnu() {
             row(&["a/"], &["-v", "--"]).misused("missing operand"),
             row(&["a/"], &["-x", "a"]).misused("invalid option -- 'x'"),
             row(&["a/"], &["a", "-v"]).tries(&["'a'"]).removes(&["a"]),
+            row(&["a/b/"], &["-v", "a/b"]).tries(&["'a/b'"]).removes(&["a/b"]),
             row(&["a/"], &["a", "-pvx"]).misused("invalid option -- 'x'"),
             row(&["a/"], &["a", "-vZp"]).misused("invalid option -- 'Z'"),
             row(&["a/"], &["a", "-m"]).misused("invalid option -- 'm'"),
@@ -823,6 +824,17 @@ fn options_match_gnu() {
             row(&["a/"], &["a", "-x", "-y"]).misused("invalid option -- 'x'"),
             row(&["a/"], &["a", "--zz"]).misused("unrecognized option '--zz'"),
             row(&["a/"], &["--zz", "a", "-x"]).misused("unrecognized option '--zz'"),
+            row(&["a/b/"], &["a/b", "--parents"]).removes(&["a"]),
+            row(&["a/b/"], &["--path", "a/b"]).removes(&["a"]),
+            // It fits two names, but both of one option.
+            row(&["a/b/"], &["--p", "a/b"]).removes(&["a"]),
+            row(&["a/"], &["--verb", "a"])
+                .tries(&["'a'"])
+                .removes(&["a"]),
+            row(&["a/"], &["a", "--pa=1"]).misused("option '--path' doesn't allow an argument"),
+            row(&["a/"], &["a", "--par="]).misused("option '--parents' doesn't allow an argument"),
+            row(&["a/"], &["a", "--v"])
+                .misused("option '--v' is ambiguous; possibilities: '--verbose' '--version'"),
             row(&["-v/"], &["--", "-v"]).removes(&["-v"]),
             row(&["a/", "--/"], &["--", "--", "a"]).removes(&["--", "a"]),
             row(&["a/"], &["a", "--", "-v"])
@@ -1056,6 +1068,15 @@ fn long_operands_match_gnu() {
     check_rows("long operands", rows);
 }
 
+const HELP_TEXT: &str = "usage: rmdir [OPTION]... DIRECTORY...
+Remove each DIRECTORY, if it is empty.
+
+  -p, --path, --parents  remove the parents that the operand names too
+  -v, --verbose          name each directory before the attempt
+      --help             print this text
+      --version          print the tool's name
+";
+
 /// The accepted divergences. Promise class: normative compatibility vector for
 /// the tool's own answers. The comments say what GNU does.
 #[test]
@@ -1063,29 +1084,34 @@ fn each_divergence_is_as_stated() {
     let no = "failed to remove 'no': No such file or directory";
     let mut rows = vec![
         // GNU is ended by SIGPIPE at its next message, or at the end, and keeps
-        // `b` in the first row. Where the signal is ignored, it does and says what
-        // the tool does.
+        // `b` in the first row.
         row(&["a/", "b/"], &["-v", "a", "no", "b"])
             .into(Gone)
             .removes(&["a", "b"])
-            .fails(&[no, "write error: Broken pipe"]),
-        row(&["a/", "b/"], &["-v", "a", "b"])
-            .into(Gone)
-            .removes(&["a", "b"])
-            .fails(&["write error: Broken pipe"]),
+            .fails(&[no]),
+        Row {
+            code: 1,
+            ..row(&["a/", "b/"], &["-v", "a", "b"])
+                .into(Gone)
+                .removes(&["a", "b"])
+        },
+        // GNU has texts of its own.
+        Row {
+            stdout: HELP_TEXT.into(),
+            ..row(&["a/"], &["a", "--help", "-x"])
+        },
+        Row {
+            stdout: "rmdir (Ken examples)\n".into(),
+            ..row(&["a/"], &["--vers", "a"])
+        },
     ];
-    // GNU obeys these, and says of `--v` that it is ambiguous.
-    for option in [
-        "--parents",
-        "--verbose",
-        "--ignore-fail-on-non-empty",
-        "--ignore",
-        "--v",
-        "--help",
-        "--version",
-    ] {
+    // GNU obeys these, and names the option among those that `--=` fits.
+    for option in ["--ignore-fail-on-non-empty", "--ignore"] {
         rows.push(row(&["a/"], &["a", option]).misused(&format!("unrecognized option '{option}'")));
     }
+    let all = "'--path' '--parents' '--verbose' '--help' '--version'";
+    let problem = format!("option '--=' is ambiguous; possibilities: {all}");
+    rows.push(row(&["a/"], &["a", "--="]).misused(&problem));
     check_rows("divergences", rows);
 }
 

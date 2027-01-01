@@ -1,0 +1,458 @@
+import Capability.System.HostModel
+  (AskBuffer,
+    AskClose,
+    AskConsole,
+    AskFreeze,
+    AskOpen,
+    AskOther,
+    AskReadNext,
+    Chance,
+    HostRequest,
+    MkModelFile,
+    MkModelInput,
+    MkModelOutput,
+    MkSpanTold,
+    MkWorld,
+    ModelFile,
+    ModelInput,
+    ModelOutput,
+    Moves,
+    OpenBuffer,
+    OpenFile,
+    ReadTold,
+    ReadToldEof,
+    ReadToldSome,
+    Refuses,
+    World,
+    accepted,
+    after,
+    file_at,
+    open_files,
+    other_visited,
+    says,
+    standard_input,
+    with_chances,
+    with_input,
+    written_answer,
+    written_output)
+
+-- Small worlds, and what the model answers in them. Each answer is written down from the
+-- contract, so a change of the model shows here.
+const none : Int = 0
+
+const two : Int = 2
+
+const four : Int = 4
+
+const missing : FileError = MkFileError FileOperation.OpReadFile (None Bytes) IOError.NotFound
+
+const no_metadata : Result ResourceError FileMetadata =
+  Err ResourceError FileMetadata ResourceError.MalformedResource
+
+const a : UInt8 = 97
+
+const b : UInt8 = 98
+
+const c : UInt8 = 99
+
+const d : UInt8 = 100
+
+const e : UInt8 = 101
+
+const ab : List UInt8 = Cons UInt8 a (Cons UInt8 b (Nil UInt8))
+
+const cde : List UInt8 = Cons UInt8 c (Cons UInt8 d (Cons UInt8 e (Nil UInt8)))
+
+const abcde : List UInt8 = Cons UInt8 a (Cons UInt8 b cde)
+
+const some_path : Bytes = b"path"
+
+-- The kernel computes no operation on `Bytes`, so here the number of the capability chooses the
+-- file: 0 has five octets, 1 has two and then an error, 2 is a folder, and there is no other.
+fn names (cap : Nat) (path : Bytes) (mode : ResourceOpenMode) : Result FileError ModelFile =
+  match cap {
+    Zero ↦ Ok FileError ModelFile (MkModelFile abcde (None ResourceError) no_metadata);
+    Suc more ↦
+      match more {
+        Zero ↦
+          Ok
+            FileError
+            ModelFile
+            (MkModelFile
+              ab
+              (Some ResourceError (ResourceError.ResourceHostIO IOError.PermissionDenied))
+              no_metadata);
+        Suc others ↦
+          match others {
+            Zero ↦
+              Ok
+                FileError
+                ModelFile
+                (MkModelFile
+                  (Nil UInt8)
+                  (Some ResourceError (ResourceError.ResourceHostIO IOError.IsDirectory))
+                  no_metadata);
+            Suc _ ↦ Err FileError ModelFile missing
+          }
+      }
+  }
+
+const bad_file : Nat = Suc Zero
+
+const folder : Nat = Suc bad_file
+
+const nowhere : Nat = Suc folder
+
+fn world (reads : List (Chance ResourceError)) (writes : List (Chance IOError)) : World =
+  MkWorld
+    names
+    (Nil OpenFile)
+    (Nil OpenBuffer)
+    reads
+    (Nil (Option ResourceError))
+    (Nil (Option ResourceError))
+    (MkModelInput
+      cde
+      (None IOError)
+      (Cons (Chance IOError) (Moves IOError Zero) (Nil (Chance IOError))))
+    (MkModelOutput True ab writes)
+    (MkModelOutput False (Nil UInt8) (Nil (Chance IOError)))
+    False
+
+-- The file of a capability opened as file 0, and a buffer of four octets as buffer 0.
+fn opened (cap : Nat) (reads : List (Chance ResourceError)) : World =
+  after
+    (after (world reads (Nil (Chance IOError))) (AskBuffer four))
+    (AskOpen cap some_path ResourceOpenMode.ResourceRead)
+
+const by_two : List (Chance ResourceError) =
+  Cons (Chance ResourceError) (Moves ResourceError (Suc Zero)) (Nil (Chance ResourceError))
+
+const next_four : HostRequest = AskReadNext Zero Zero none four
+
+fn freeze (length : Int) : HostRequest = AskFreeze Zero none length Zero
+
+fn left_in (world : World) (number : Nat) : Option (List UInt8) =
+  match file_at (open_files world) number {
+    None ↦ None (List UInt8);
+    Some file ↦
+      match file {
+        MkModelFile octets _ _ ↦ Some (List UInt8) octets
+      }
+  }
+
+-- The first read takes two octets of four, the second all three that are left, and the third finds
+-- the end.
+const first : World = after (opened Zero by_two) next_four
+
+const second : World = after first next_four
+
+theorem a_short_read_tells_its_count
+    : Equal
+        (Result ResourceError ReadTold)
+        (says (opened Zero by_two) next_four)
+        (Ok
+          ResourceError
+          ReadTold
+          (ReadToldSome (MkSpanTold Zero none (Suc (Suc Zero))) (Suc Zero) (Suc (Suc Zero)))) =
+  Refl
+
+theorem a_short_read_leaves_the_rest
+    : Equal (Option (List UInt8)) (left_in first Zero) (Some (List UInt8) cde) =
+  Refl
+
+theorem a_freeze_gives_what_was_read
+    : Equal
+        (Result ResourceError Bytes)
+        (says first (freeze two))
+        (Ok ResourceError Bytes (list_to_bytes ab)) =
+  Refl
+
+theorem the_end_is_told
+    : Equal
+        (Result ResourceError ReadTold)
+        (says second next_four)
+        (Ok ResourceError ReadTold ReadToldEof) =
+  Proved
+
+theorem a_read_takes_no_more_than_it_asks
+    : Equal
+        (Option (List UInt8))
+        (left_in
+          (after
+            (opened
+              Zero
+              (Cons
+                (Chance ResourceError)
+                (Moves ResourceError (Suc (Suc (Suc Zero))))
+                (Nil (Chance ResourceError))))
+            (AskReadNext Zero Zero none two))
+          Zero)
+        (Some (List UInt8) cde) =
+  Refl
+
+theorem a_refused_read_takes_nothing
+    : Equal
+        (Option (List UInt8))
+        (left_in
+          (after
+            (opened
+              Zero
+              (Cons
+                (Chance ResourceError)
+                (Refuses ResourceError ResourceError.Closed)
+                (Nil (Chance ResourceError))))
+            next_four)
+          Zero)
+        (Some (List UInt8) abcde) =
+  Refl
+
+theorem an_error_comes_after_the_octets
+    : Equal
+        (Result ResourceError ReadTold)
+        (says (after (opened bad_file (Nil (Chance ResourceError))) next_four) next_four)
+        (Err ResourceError ReadTold (ResourceError.ResourceHostIO IOError.PermissionDenied)) =
+  Proved
+
+theorem a_folder_cannot_be_read
+    : Equal
+        (Result ResourceError ReadTold)
+        (says (opened folder (Nil (Chance ResourceError))) next_four)
+        (Err ResourceError ReadTold (ResourceError.ResourceHostIO IOError.IsDirectory)) =
+  Proved
+
+-- Handles.
+theorem a_missing_file_is_refused
+    : Equal
+        (Result FileError Nat)
+        (says first (AskOpen nowhere some_path ResourceOpenMode.ResourceRead))
+        (Err FileError Nat missing) =
+  Refl
+
+theorem a_second_opening_has_its_own_number
+    : Equal
+        (Result FileError Nat)
+        (says first (AskOpen Zero some_path ResourceOpenMode.ResourceRead))
+        (Ok FileError Nat (Suc Zero)) =
+  Proved
+
+theorem a_second_opening_starts_at_the_front
+    : Equal
+        (Option (List UInt8))
+        (left_in
+          (after first (AskOpen Zero some_path ResourceOpenMode.ResourceRead))
+          (Suc Zero))
+        (Some (List UInt8) abcde) =
+  Refl
+
+theorem a_first_opening_keeps_its_place
+    : Equal
+        (Option (List UInt8))
+        (left_in (after first (AskOpen Zero some_path ResourceOpenMode.ResourceRead)) Zero)
+        (Some (List UInt8) cde) =
+  Refl
+
+theorem a_closed_file_cannot_be_read
+    : Equal
+        (Result ResourceError ReadTold)
+        (says (after first (AskClose ResourceKind.FsHandle Zero)) next_four)
+        (Err ResourceError ReadTold ResourceError.Closed) =
+  Proved
+
+theorem a_file_is_closed_once
+    : Equal
+        (Result ResourceError Unit)
+        (says
+          (after first (AskClose ResourceKind.FsHandle Zero))
+          (AskClose ResourceKind.FsHandle Zero))
+        (Err ResourceError Unit ResourceError.Closed) =
+  Proved
+
+theorem closing_a_file_keeps_the_buffer
+    : Equal
+        (Result ResourceError Bytes)
+        (says (after first (AskClose ResourceKind.FsHandle Zero)) (freeze two))
+        (Ok ResourceError Bytes (list_to_bytes ab)) =
+  Refl
+
+theorem a_span_of_another_buffer_is_refused
+    : Equal
+        (Result ResourceError Bytes)
+        (says first (AskFreeze Zero none two (Suc Zero)))
+        (Err ResourceError Bytes ResourceError.InvalidBounds) =
+  Proved
+
+-- Writes.
+const steps : List (Chance IOError) =
+  Cons (Chance IOError) (Moves IOError Zero)
+  (Cons (Chance IOError) (Moves IOError (Suc Zero))
+  (Cons (Chance IOError) (Refuses IOError IOError.BrokenPipe)
+  (Nil (Chance IOError))))
+
+const no_reads : List (Chance ResourceError) = Nil (Chance ResourceError)
+
+const output : ModelOutput = MkModelOutput True ab steps
+
+const closed : ModelOutput = MkModelOutput False ab (Nil (Chance IOError))
+
+theorem a_refused_write_says_so
+    : Equal
+        (Result IOError Unit)
+        (written_answer output abcde)
+        (Err IOError Unit IOError.BrokenPipe) =
+  Proved
+
+theorem a_refused_write_keeps_its_prefix
+    : Equal
+        (List UInt8)
+        (accepted (written_output output abcde))
+        (Cons UInt8 a (Cons UInt8 b (Cons UInt8 a (Cons UInt8 b (Cons UInt8 c (Nil UInt8)))))) =
+  Refl
+
+theorem a_write_in_steps_succeeds
+    : Equal (Result IOError Unit) (written_answer output cde) (Ok IOError Unit MkUnit) =
+  Proved
+
+theorem a_write_in_steps_is_whole
+    : Equal (List UInt8) (accepted (written_output output cde)) abcde =
+  Refl
+
+theorem a_closed_stream_takes_a_write
+    : Equal (Result IOError Unit) (written_answer closed cde) (Ok IOError Unit MkUnit) =
+  Proved
+
+theorem a_closed_stream_drops_a_write
+    : Equal (List UInt8) (accepted (written_output closed cde)) ab =
+  Refl
+
+theorem standard_input_takes_no_write
+    : Equal
+        (Result IOError Unit)
+        (says
+          (world no_reads steps)
+          (AskConsole (ConsoleOp.Write ConsoleStream.Stdin some_path)))
+        (Err IOError Unit IOError.Unsupported) =
+  Proved
+
+-- Standard input.
+fn read_in (limit : Int) : HostRequest = AskConsole (ConsoleOp.Read ConsoleStream.Stdin limit)
+
+fn input_rest (input : ModelInput) : List UInt8 =
+  match input {
+    MkModelInput octets _ _ ↦ octets
+  }
+
+fn chunk (octets : List UInt8) : Result IOError ReadResult =
+  Ok IOError ReadResult (ReadResult.Chunk (list_to_bytes octets))
+
+const below_none : Int = sub_int none two
+
+theorem input_comes_short
+    : Equal
+        (Result IOError ReadResult)
+        (says (world no_reads steps) (read_in two))
+        (chunk (Cons UInt8 c (Nil UInt8))) =
+  Refl
+
+theorem input_keeps_the_rest
+    : Equal
+        (List UInt8)
+        (input_rest (standard_input (after (world no_reads steps) (read_in two))))
+        (Cons UInt8 d (Cons UInt8 e (Nil UInt8))) =
+  Refl
+
+theorem input_of_nothing_is_empty
+    : Equal
+        (Result IOError ReadResult)
+        (says (world no_reads steps) (read_in none))
+        (chunk (Nil UInt8)) =
+  Refl
+
+theorem input_of_less_is_refused
+    : Equal
+        (Result IOError ReadResult)
+        (says (world no_reads steps) (read_in below_none))
+        (Err IOError ReadResult IOError.InvalidInput) =
+  Proved
+
+theorem output_cannot_be_read
+    : Equal
+        (Result IOError ReadResult)
+        (says (world no_reads steps) (AskConsole (ConsoleOp.Read ConsoleStream.Stdout two)))
+        (Err IOError ReadResult IOError.Unsupported) =
+  Proved
+
+theorem output_of_less_is_refused_too
+    : Equal
+        (Result IOError ReadResult)
+        (says
+          (world no_reads steps)
+          (AskConsole (ConsoleOp.Read ConsoleStream.Stdout below_none)))
+        (Err IOError ReadResult IOError.InvalidInput) =
+  Proved
+
+-- 2^64, one more than the largest number of 64 bits.
+const very_many : Int = 18446744073709551616
+
+-- Standard input with three octets, where no chance shortens a read.
+const whole_input : World =
+  with_input (world no_reads steps) (MkModelInput cde (None IOError) (Nil (Chance IOError)))
+
+theorem no_size_is_too_large
+    : Equal (Result IOError ReadResult) (says whole_input (read_in very_many)) (chunk cde) =
+  Refl
+
+-- Refusals, and what the model does not describe.
+fn refusing
+      (allocations : List (Option ResourceError)) (releases : List (Option ResourceError))
+    : World =
+  with_chances (world no_reads steps) no_reads allocations releases
+
+const refused : List (Option ResourceError) =
+  Cons
+    (Option ResourceError)
+    (Some ResourceError ResourceError.BufferLimit)
+    (Nil (Option ResourceError))
+
+const granted : List (Option ResourceError) = Nil (Option ResourceError)
+
+theorem a_buffer_can_be_refused
+    : Equal
+        (Result ResourceError Nat)
+        (says (refusing refused granted) (AskBuffer four))
+        (Err ResourceError Nat ResourceError.BufferLimit) =
+  Proved
+
+theorem a_refusal_is_used_up
+    : Equal
+        (Result ResourceError Nat)
+        (says (after (refusing refused granted) (AskBuffer four)) (AskBuffer four))
+        (Ok ResourceError Nat Zero) =
+  Proved
+
+theorem a_refused_release_says_so
+    : Equal
+        (Result ResourceError Unit)
+        (says
+          (after (refusing granted refused) (AskBuffer four))
+          (AskClose ResourceKind.Buffer Zero))
+        (Err ResourceError Unit ResourceError.BufferLimit) =
+  Proved
+
+theorem a_refused_release_is_a_release
+    : Equal
+        (Result ResourceError Unit)
+        (says
+          (after
+            (after (refusing granted refused) (AskBuffer four))
+            (AskClose ResourceKind.Buffer Zero))
+          (AskClose ResourceKind.Buffer Zero))
+        (Err ResourceError Unit ResourceError.Closed) =
+  Proved
+
+theorem nothing_else_was_visited : Equal Bool (other_visited (after second next_four)) False =
+  Proved
+
+theorem another_visit_is_kept
+    : Equal Bool (other_visited (after (after first AskOther) next_four)) True =
+  Proved

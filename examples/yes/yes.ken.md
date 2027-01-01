@@ -1,16 +1,19 @@
 # `yes`: write a line until the reader goes
 
-`yes [--] [STRING]...` writes what GNU `yes` 9.7 writes with `LC_ALL=C`: the
+`yes [STRING]...` writes what GNU `yes` 9.7 writes with `LC_ALL=C`: the
 STRINGs with one space between them and a newline, or `y` and a newline if there is
 no STRING. It writes this line again and again until a write fails.
 
 ```sh
-ken run examples/yes/yes.ken.md -- [--] [STRING]...
+ken run examples/yes/yes.ken.md -- [STRING]...
+ken run examples/yes/yes.ken.md -- OPTION
 ```
 
 A run has no end of its own. It ends when the reader goes, as in `yes | head -n 3`,
 when a file or a device is full, or when somebody stops it. The tool works in the
 interpreter and as a native program.
+
+`--help` and `--version` are the only options. They print this tool's text and exit.
 
 ## Contents
 
@@ -34,11 +37,11 @@ program capabilities FS ReadOnly, RootExecution Allow
 
 import Capability.Console.Text (write)
 
-import Capability.Process.Arguments (process_arguments)
-
-import Capability.Process.Environment (environment_value, process_environment)
-
 import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.Process.Options (Ending, first_operand_ends, read_operands)
+
+import Capability.Process.Report (finish_early, stop)
 
 import Capability.System.ErrorText (io_error_text)
 
@@ -46,83 +49,44 @@ import Capability.System.IO (Again, Done, Turn, loop_doublings, repeat_turns)
 
 import Data.Binary.BytesJoin (bytes_join)
 
-import Data.Sums.Combinators (is_some)
-
 proc main
       (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
     : HostIO ReadOnly ExitCode
     visits [Console] =
-  let posix : Bool =
-    is_some Bytes (environment_value b"POSIXLY_CORRECT" (process_environment input))
-  in
-    match read_strings posix (process_arguments input) {
-      Err problem ↦ misuse problem;
-      Ok strings ↦ write_on (block_of loop_doublings (line_of strings))
-    }
+  match input {
+    MkProcessInput argv env _ ↦
+      match read_operands b"yes" help_text version_text (first_operand_ends env) argv {
+        Err ending ↦ finish_early ReadOnly b"yes" ending;
+        Ok strings ↦ write_on (block_of loop_doublings (line_of strings))
+      }
+  }
 ```
 
 ## Arguments
 
-There is no option but `--`, which ends the options and is not a STRING itself. It
-may stand after a STRING, so `yes a -- b` writes `a b`. Every argument after it is a
-STRING, a second `--` too. A lone `-` and an empty argument are STRINGs.
+`read_operands` of `Capability.Process.Options` reads the arguments, as for every
+tool that has no options of its own. An option may stand after a STRING, so
+`yes a --help` prints the help. `--` ends the options and is not a STRING itself:
+`yes a -- b` writes `a b`. Every argument after it is a STRING, a second `--` too. A
+lone `-` and an empty argument are STRINGs.
 
-Any other argument that starts with `-` is refused with GNU's message, even after a
-STRING, and nothing is written. The first one that is refused is named. If
-`POSIXLY_CORRECT` is in the environment, even empty, the first STRING ends the
-options, so `yes a -n` writes `a -n`.
+Any other argument that starts with `-` is refused with GNU's message, and nothing is
+written. The first one that is refused is named. If `POSIXLY_CORRECT` is in the
+environment, even empty, the first STRING ends the options, so `yes a -n` writes
+`a -n`.
 
 ```ken
--- The STRINGs, or what is wrong with the arguments.
-fn read_strings (posix : Bool) (argv : List Bytes) : Result Bytes (List Bytes) =
-  match argv {
-    Nil ↦ Ok Bytes (List Bytes) (Nil Bytes);
-    Cons first rest ↦
-      match argument_kind first {
-        Operand ↦
-          match posix {
-            True ↦ Ok Bytes (List Bytes) (Cons Bytes first rest);
-            False ↦
-              match read_strings posix rest {
-                Err problem ↦ Err Bytes (List Bytes) problem;
-                Ok strings ↦ Ok Bytes (List Bytes) (Cons Bytes first strings)
-              }
-          };
-        EndOfOptions ↦ Ok Bytes (List Bytes) rest;
-        LongOption ↦ Err Bytes (List Bytes) (quoted b"unrecognized option '" first);
-        ShortOption letter ↦
-          Err
-            Bytes
-            (List Bytes)
-            (quoted b"invalid option -- '" (list_to_bytes (Cons UInt8 letter (Nil UInt8))))
-      }
-  }
+const version_text : Bytes = b"yes (Ken examples)\n"
 
-data Argument = Operand | EndOfOptions | LongOption | ShortOption UInt8
-
-fn argument_kind (argument : Bytes) : Argument =
-  match bytes_at argument (0 : Int) {
-    None ↦ Operand;
-    Some first ↦
-      match first {
-        45 ↦
-          match bytes_at argument (1 : Int) {
-            None ↦ Operand;
-            Some second ↦
-              match second {
-                45 ↦
-                  match bytes_at argument (2 : Int) {
-                    None ↦ EndOfOptions;
-                    Some _ ↦ LongOption
-                  };
-                _ ↦ ShortOption second
-              }
-          };
-        _ ↦ Operand
-      }
-  }
-
-fn quoted (before : Bytes) (text : Bytes) : Bytes = bytes_concat before (bytes_concat text b"'")
+const help_text : Bytes =
+  bytes_join
+    (Cons Bytes b"usage: yes [STRING]...\n"
+    (Cons Bytes b"   or: yes OPTION\n"
+    (Cons Bytes b"Write a line with the STRINGs, or y, again and again until a write fails.\n"
+    (Cons Bytes b"\n"
+    (Cons Bytes b"      --help     print this text\n"
+    (Cons Bytes b"      --version  print the tool's name\n"
+    (Nil Bytes)))))))
 ```
 
 ## The line and the block
@@ -163,10 +127,13 @@ fn block_of (doublings : Nat) (lines : Bytes) : Bytes =
 
 ## Writing
 
-`write_block` is one turn of `repeat_turns` from `Capability.System.IO`. It carries
-nothing from one turn to the next. The write that fails ends the loop, and its
-reason goes to standard error, after `standard output` and not after `write error`,
-as from GNU. A message that cannot be written is dropped, and the exit is the same.
+`write_block` is one turn of `repeat_turns` from `Capability.System.IO`. It
+carries nothing from one turn to the next. The write that fails ends the loop,
+and its reason goes to standard error, after `standard output` and not after
+`write error`, as from GNU. That is why the loop does not write with
+`Capability.Process.Report`, which has GNU's usual words, and says nothing if
+the reader has gone. A message that cannot be written is dropped, and the exit
+is the same.
 
 The loop makes at most 2^54 writes. Past that the run would end with
 `yes: stopped after 2^54 writes` and exit 1. No real run gets there. A turn took
@@ -182,8 +149,9 @@ proc write_on (block : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
     (repeat_turns ReadOnly Unit IOError (write_block block) loop_doublings MkUnit)
     (λturn.
       match turn {
-        Done cause ↦ complain (bytes_concat b"standard output: " (io_error_text cause));
-        Again _ ↦ complain b"stopped after 2^54 writes"
+        Done cause ↦
+          stop ReadOnly b"yes" (bytes_concat b"standard output: " (io_error_text cause));
+        Again _ ↦ stop ReadOnly b"yes" b"stopped after 2^54 writes"
       })
 
 proc write_block
@@ -200,26 +168,13 @@ proc write_block
         Ok _ ↦ host_pure ReadOnly (Turn Unit IOError) (Again Unit IOError MkUnit);
         Err cause ↦ host_pure ReadOnly (Turn Unit IOError) (Done Unit IOError cause)
       })
-
-proc misuse (problem : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
-  complain (bytes_concat problem b"\nTry 'yes --help' for more information.")
-
-proc complain (problem : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
-  host_bind
-    ReadOnly
-    (Result IOError Unit)
-    ExitCode
-    (host_console
-      ReadOnly
-      (Result IOError Unit)
-      (write ConsoleStream.Stderr (bytes_concat b"yes: " (bytes_concat problem b"\n"))))
-    (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 1))
 ```
 
 ## Exit codes
 
-- **1:** Always. A write to standard output failed, an option was refused, or the
-  loop reached its bound. Stderr says which.
+- **0:** The text of `--help` or `--version` was printed.
+- **1:** A write to standard output failed, an option was refused, or the loop
+  reached its bound. Stderr says which.
 
 A run that is stopped by a signal has no exit code of its own.
 
@@ -227,9 +182,7 @@ A run that is stopped by a signal has no exit code of its own.
 
 Measured against coreutils 9.7 with `LC_ALL=C`:
 
-- **Long options** are refused like unknown ones, with exit 1. GNU has `--help` and
-  `--version`, takes any start of them, and exits 0. It has words of its own for
-  `--help=1` and for `--=1`, also with exit 1.
+- **`--help` and `--version`** print this tool's own text.
 - **A reader that goes away.** GNU dies of SIGPIPE without a message, as it does in
   `yes | head -n 3`. Ken ignores that signal, so the tool prints
   `yes: standard output: Broken pipe` and exits 1. GNU does the same where the
@@ -238,10 +191,10 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   write, so the tool runs on until it is stopped. GNU prints
   `yes: standard output: Bad file descriptor` and exits 1.
 - **Many STRINGs in a native run.** The resource profile that `ken native-build` is
-  given fixes the memory for them. When it runs out, the program exits 1 without a
-  message. With the profile of this tool's test it took 11,371 STRINGs of two octets,
-  and not one more. This one has no row, since it depends on the profile. The
-  interpreter has no such limit.
+  given fixes the memory for them. When it runs out, the program names the limit on
+  standard error and ends by SIGABRT. With the profile of this tool's test it took
+  12,544 STRINGs of two octets, and not one more. This one has no row, since it
+  depends on the profile. The interpreter has no such limit.
 
 ## Time and memory
 
@@ -258,5 +211,6 @@ Measured on a busy machine, with a debug build of `ken`:
 
 ## Authoring findings
 
-- **The native build works.** `ken native-build` took 65 s of processor time. The
-  program gives the same lines, messages and exits as the interpreter.
+- **The native build works.** `ken native-build` took 4 s of processor time with an
+  optimized compiler. The program gives the same lines, messages and exits as the
+  interpreter, and as GNU on 400 generated command lines.

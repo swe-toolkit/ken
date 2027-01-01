@@ -11,15 +11,16 @@ ken run examples/realpath/realpath.ken.md -- [OPTION]... FILE...
 | Option | Effect |
 |---|---|
 | none | only the last name of FILE may be missing |
-| `-e` | no name may be missing |
-| `-m` | any name may be missing, or be no directory |
-| `-P` | follow each link where it stands (this is so without an option too) |
-| `-L` | take `..` from the text first, then follow the links |
-| `-s` | do not follow links |
+| `-e`, `--canonicalize-existing` | no name may be missing |
+| `-m`, `--canonicalize-missing` | any name may be missing, or be no directory |
+| `-P`, `--physical` | follow each link where it stands (this is so without an option too) |
+| `-L`, `--logical` | take `..` from the text first, then follow the links |
+| `-s`, `--strip`, `--no-symlinks` | do not follow links |
 | `--relative-to=DIR` | print the path as it is seen from DIR |
 | `--relative-base=DIR` | print whole paths for files that are not below DIR |
-| `-q` | leave out most messages about a FILE |
-| `-z` | end each line with a NUL and not with a newline |
+| `-q`, `--quiet` | leave out most messages about a FILE |
+| `-z`, `--zero` | end each line with a NUL and not with a newline |
+| `--help`, `--version` | print this tool's text and exit |
 
 The later one of `-e` and `-m` holds, and the last one of `-L`, `-P` and `-s`.
 
@@ -29,11 +30,10 @@ The later one of `-e` and `-m` holds, and the last one of `-L`, `-P` and `-s`.
 2. [Following links](#following-links)
 3. [A path seen from a directory](#a-path-seen-from-a-directory)
 4. [Options](#options)
-5. [Long options](#long-options)
-6. [Messages](#messages)
-7. [Exit codes](#exit-codes)
-8. [Divergences from GNU](#divergences-from-gnu)
-9. [Authoring findings](#authoring-findings)
+5. [Messages](#messages)
+6. [Exit codes](#exit-codes)
+7. [Divergences from GNU](#divergences-from-gnu)
+8. [Authoring findings](#authoring-findings)
 
 ## The program
 
@@ -43,8 +43,6 @@ FILE then gets its line or its message, and the run goes on with the next one.
 
 ```ken
 program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
-
-import Capability.Console.Text (write)
 
 import Capability.Filesystem.Path.Posix (MkPath, path_join_valid, path_render, path_valid)
 
@@ -78,18 +76,37 @@ import Capability.Filesystem.Path.Resolve
     names_lead,
     rendered_steps)
 
-import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.Process.Exit (host_bind, host_pure)
 
-import Capability.System.ErrorText
-  (LostOutput, NoneLost, after_message, after_write, io_error_text, write_error_text)
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    MkDescribed,
+    OwnText,
+    ValueMustFollow,
+    Valueless,
+    first_operand_ends,
+    letter,
+    letter_and_name,
+    letters_once,
+    misuse,
+    only_name,
+    options_help,
+    read_described)
 
-import Core.Classes.LawfulClasses (bool_or, bytes_deceq_eq)
+import Capability.Process.Report
+  (Report, complain, finish, finish_early, no_report, put_text, report_failure, stop)
+
+import Capability.System.ErrorText (io_error_text)
 
 import Core.Logic.Transport (cong, trans)
 
-import Data.Binary.BytesJoin (bytes_join)
+import Data.Binary.BytesJoin (around, bytes_join)
 
-import Data.Collections.Derived (filter, reverse, reverse_onto)
+import Data.Collections.Derived (reverse, reverse_onto)
 
 import Data.Text.ShellEscape (shell_escape_bytes)
 
@@ -101,11 +118,11 @@ proc main
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput argv env directory ↦
-          match read_options (is_set b"POSIXLY_CORRECT" env) no_settings argv {
-            Err ending ↦ finish_early ending;
+          match read_command_line (first_operand_ends env) argv {
+            Err ending ↦ finish_early ReadOnly b"realpath" ending;
             Ok settings ↦
               match operands_of settings {
-                Nil ↦ finish_early (misuse b"missing operand");
+                Nil ↦ finish_early ReadOnly b"realpath" (misuse b"realpath" b"missing operand");
                 Cons first more ↦
                   with_shape
                     (job_in ReadOnly cap (presence_of settings) directory)
@@ -134,15 +151,10 @@ proc with_shape
             (λbase_names.
               host_bind
                 ReadOnly
-                Status
+                Report
                 ExitCode
-                (print_paths
-                  job
-                  settings
-                  (shape_of to_names base_names)
-                  files
-                  (MkStatus False NoneLost))
-                finish))
+                (print_paths job settings (shape_of to_names base_names) files no_report)
+                (finish ReadOnly b"realpath")))
   }
 
 -- The names of DIR, if it was given.
@@ -164,59 +176,52 @@ proc with_directory_of
         (λanswer.
           match must_be_directory ReadOnly job answer {
             Resolved place _ ↦ next (Some (List Name) (reverse Name place));
-            Fails reason ↦ stop (failure_text directory reason);
-            CannotTell ↦ stop (failure_text directory IOError.CapabilityDenied)
+            Fails reason ↦ stop ReadOnly b"realpath" (failure_text directory reason);
+            CannotTell ↦
+              stop ReadOnly b"realpath" (failure_text directory IOError.CapabilityDenied)
           })
   }
-
--- Whether something went wrong, and what became of the lines on stdout.
-data Status = MkStatus Bool LostOutput
 
 proc print_paths
       (job : Job ReadOnly)
       (settings : Settings)
       (shape : Shape)
       (files : List Bytes)
-      (status : Status)
-    : HostIO ReadOnly Status
+      (report : Report)
+    : HostIO ReadOnly Report
     visits [FS, Console] =
   match files {
-    Nil ↦ host_pure ReadOnly Status status;
+    Nil ↦ host_pure ReadOnly Report report;
     Cons file rest ↦
       host_bind
         ReadOnly
-        Status
-        Status
+        Report
+        Report
         (host_bind
           ReadOnly
           Answer
-          Status
+          Report
           (resolve ReadOnly job (links_of settings) file)
-          (λanswer. print_answer settings shape file answer status))
+          (λanswer. print_answer settings shape file answer report))
         (λnext. print_paths job settings shape rest next)
   }
 
 proc print_answer
-      (settings : Settings) (shape : Shape) (file : Bytes) (answer : Answer) (status : Status)
-    : HostIO ReadOnly Status
+      (settings : Settings) (shape : Shape) (file : Bytes) (answer : Answer) (report : Report)
+    : HostIO ReadOnly Report
     visits [Console] =
   match answer {
     Resolved place _ ↦
-      announce (bytes_concat (path_text shape (reverse Name place)) (line_end settings)) status;
-    CannotTell ↦ warn (failure_text file IOError.CapabilityDenied) status;
+      put_text
+        ReadOnly
+        (bytes_concat (path_text shape (reverse Name place)) (line_end settings))
+        report;
+    CannotTell ↦
+      complain ReadOnly b"realpath" (failure_text file IOError.CapabilityDenied) report;
     Fails reason ↦
       match quiet settings {
-        True ↦ host_pure ReadOnly Status (failed status);
-        False ↦ warn (failure_text file reason) status
-      }
-  }
-
-fn is_set (name : Bytes) (env : List (Prod Bytes Bytes)) : Bool =
-  match env {
-    Nil ↦ False;
-    Cons entry rest ↦
-      match entry {
-        MkProd key _ ↦ bool_or (bytes_deceq_eq key name) (is_set name rest)
+        True ↦ host_pure ReadOnly Report (report_failure report);
+        False ↦ complain ReadOnly b"realpath" (failure_text file reason) report
       }
   }
 ```
@@ -617,206 +622,132 @@ fn with_file (seen : Settings) (file : Bytes) : Settings =
     MkSettings presence links hush octet to base files ↦
       MkSettings presence links hush octet to base (Cons Bytes file files)
   }
-
-fn with_files (seen : Settings) (more : List Bytes) : Settings =
-  match more {
-    Nil ↦ seen;
-    Cons file rest ↦ with_files (with_file seen file) rest
-  }
-
--- Why the options ended the run: a refusal for stderr or a text for stdout.
-data Ending = Refusal Bytes | OwnText Bytes
-
--- What one argument leaves: settings to go on with, a wait for DIR with the
--- refusal if there is none, or the end of the run.
-data Reading = Continue Settings | WantsDirectory Which Settings Ending | Stop Ending
-
-fn read_options (posix : Bool) (seen : Settings) (argv : List Bytes) : Result Ending Settings =
-  match argv {
-    Nil ↦ Ok Ending Settings seen;
-    Cons first rest ↦
-      match argument_kind first {
-        Operand ↦
-          match posix {
-            True ↦ Ok Ending Settings (with_files seen argv);
-            False ↦ read_options posix (with_file seen first) rest
-          };
-        EndOfOptions ↦ Ok Ending Settings (with_files seen rest);
-        ShortOptions letters ↦
-          match read_letters seen letters {
-            Stop ending ↦ Err Ending Settings ending;
-            WantsDirectory _ _ ending ↦ Err Ending Settings ending;
-            Continue settings ↦ read_options posix settings rest
-          };
-        LongOption name ↦
-          match read_long seen first (split_value name) {
-            Stop ending ↦ Err Ending Settings ending;
-            Continue settings ↦ read_options posix settings rest;
-            WantsDirectory which settings missing ↦
-              match rest {
-                Nil ↦ Err Ending Settings missing;
-                Cons directory more ↦
-                  read_options posix (with_directory which directory settings) more
-              }
-          }
-      }
-  }
-
-data Argument = Operand | EndOfOptions | LongOption (List UInt8) | ShortOptions (List UInt8)
-
-fn argument_kind (argument : Bytes) : Argument =
-  match bytes_to_list argument {
-    Nil ↦ Operand;
-    Cons first rest ↦
-      match first {
-        45 ↦
-          match rest {
-            Nil ↦ Operand;
-            Cons second name ↦
-              match second {
-                45 ↦
-                  match name {
-                    Nil ↦ EndOfOptions;
-                    Cons _ _ ↦ LongOption name
-                  };
-                _ ↦ ShortOptions rest
-              }
-          };
-        _ ↦ Operand
-      }
-  }
-
-fn read_letters (seen : Settings) (letters : List UInt8) : Reading =
-  match letters {
-    Nil ↦ Continue seen;
-    Cons letter more ↦
-      match letter {
-        101 ↦ read_letters (with_switch ExistingSwitch seen) more;
-        109 ↦ read_letters (with_switch MissingSwitch seen) more;
-        76 ↦ read_letters (with_switch LogicalSwitch seen) more;
-        80 ↦ read_letters (with_switch PhysicalSwitch seen) more;
-        115 ↦ read_letters (with_switch StripSwitch seen) more;
-        113 ↦ read_letters (with_switch QuietSwitch seen) more;
-        122 ↦ read_letters (with_switch ZeroSwitch seen) more;
-        _ ↦
-          Stop
-            (misuse
-              (around
-                b"invalid option -- '"
-                (list_to_bytes (Cons UInt8 letter (Nil UInt8)))
-                b"'"))
-      }
-  }
-
-fn misuse (problem : Bytes) : Ending =
-  Refusal (bytes_concat problem b"\nTry 'realpath --help' for more information.")
 ```
 
-## Long options
-
-A long option may be shortened to any start that fits one name only. The table has
-every name that GNU knows, in the order in which GNU lists them if a start fits
-several.
+`Capability.Process.Options` reads the arguments and makes the text of `--help`
+from this list. The entries stand in the order in which GNU lists the names if a
+start fits several options.
 
 ```ken
-data LongKind = LongSwitch Switch | LongDirectory Which | LongText Bytes
+-- The tool's own name for each option.
+data Meaning = Switches Switch | TakesDirectory Which | PrintsHelp | PrintsVersion
 
-data LongName = MkLongName Bytes LongKind
-
-const long_names : List LongName =
+const options : List (Described Meaning) =
   Cons
-    LongName
-    (MkLongName b"--canonicalize-existing" (LongSwitch ExistingSwitch))
-    (Cons LongName (MkLongName b"--canonicalize-missing" (LongSwitch MissingSwitch))
-    (Cons LongName (MkLongName b"--relative-to" (LongDirectory RelativeTo))
-    (Cons LongName (MkLongName b"--relative-base" (LongDirectory RelativeBase))
-    (Cons LongName (MkLongName b"--quiet" (LongSwitch QuietSwitch))
-    (Cons LongName (MkLongName b"--strip" (LongSwitch StripSwitch))
-    (Cons LongName (MkLongName b"--no-symlinks" (LongSwitch StripSwitch))
-    (Cons LongName (MkLongName b"--zero" (LongSwitch ZeroSwitch))
-    (Cons LongName (MkLongName b"--logical" (LongSwitch LogicalSwitch))
-    (Cons LongName (MkLongName b"--physical" (LongSwitch PhysicalSwitch))
-    (Cons LongName (MkLongName b"--help" (LongText help_text))
-    (Cons LongName (MkLongName b"--version" (LongText b"realpath (Ken examples)\n"))
-    (Nil LongName))))))))))))
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'e'
+      Proved
+      b"--canonicalize-existing"
+      Valueless
+      b"no name may be missing"
+      (Switches ExistingSwitch))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'm'
+      Proved
+      b"--canonicalize-missing"
+      Valueless
+      b"any name may be missing"
+      (Switches MissingSwitch))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--relative-to"
+      (ValueMustFollow b"DIR")
+      b"print the path as seen from DIR"
+      (TakesDirectory RelativeTo))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--relative-base"
+      (ValueMustFollow b"DIR")
+      b"print whole paths outside DIR"
+      (TakesDirectory RelativeBase))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'q'
+      Proved
+      b"--quiet"
+      Valueless
+      b"leave out most messages"
+      (Switches QuietSwitch))
+  (Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Cons UInt8 (letter 's' Proved) (Nil UInt8))
+      (Cons Bytes b"--strip" (Cons Bytes b"--no-symlinks" (Nil Bytes)))
+      Valueless
+      (Cons Bytes b"do not follow links" (Nil Bytes))
+      (Switches StripSwitch))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'z'
+      Proved
+      b"--zero"
+      Valueless
+      b"end each line with a NUL, not a newline"
+      (Switches ZeroSwitch))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'L'
+      Proved
+      b"--logical"
+      Valueless
+      b"take '..' from the text before links"
+      (Switches LogicalSwitch))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'P'
+      Proved
+      b"--physical"
+      Valueless
+      b"follow links where they stand (default)"
+      (Switches PhysicalSwitch))
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning))))))))))))
 
--- A long option's name without its dashes, and what follows the first `=`.
-data Long = MkLong (List UInt8) (Option Bytes)
+theorem each_letter_once : Equal Bool (letters_once Meaning options) True = Proved
 
-fn split_value (octets : List UInt8) : Long =
-  match octets {
-    Nil ↦ MkLong (Nil UInt8) (None Bytes);
-    Cons first rest ↦
-      match first {
-        61 ↦ MkLong (Nil UInt8) (Some Bytes (list_to_bytes rest));
-        _ ↦
-          match split_value rest {
-            MkLong name value ↦ MkLong (Cons UInt8 first name) value
-          }
+fn read_command_line (posix : Bool) (argv : List Bytes) : Result Ending Settings =
+  read_described Meaning Settings b"realpath" options posix after_argument no_settings argv
+
+fn after_argument (seen : Settings) (chosen : Chosen Meaning) : Result Ending Settings =
+  match chosen {
+    ChosenOperand file ↦ Ok Ending Settings (with_file seen file);
+    ChosenOption meaning value ↦
+      match meaning {
+        Switches switch ↦ Ok Ending Settings (with_switch switch seen);
+        TakesDirectory which ↦
+          Ok
+            Ending
+            Settings
+            (match value {
+              None ↦ seen;
+              Some directory ↦ with_directory which directory seen
+            });
+        PrintsHelp ↦ Err Ending Settings (OwnText help_text);
+        PrintsVersion ↦ Err Ending Settings (OwnText b"realpath (Ken examples)\n")
       }
-  }
-
--- No name starts with another, so a full name fits itself only.
-fn read_long (seen : Settings) (argument : Bytes) (long : Long) : Reading =
-  match long {
-    MkLong octets value ↦
-      match filter LongName
-        (long_starts_with (bytes_concat b"--" (list_to_bytes octets)))
-        long_names {
-        Nil ↦ Stop (misuse (around b"unrecognized option '" argument b"'"));
-        Cons only more ↦
-          match more {
-            Nil ↦ chosen seen only value;
-            Cons _ _ ↦
-              Stop
-                (misuse
-                  (bytes_concat
-                    (around b"option '" argument b"' is ambiguous; possibilities:")
-                    (possibilities (Cons LongName only more))))
-          }
-      }
-  }
-
-fn long_starts_with (start : Bytes) (entry : LongName) : Bool =
-  match entry {
-    MkLongName name _ ↦
-      match bytes_slice name 0 (bytes_length start) {
-        None ↦ False;
-        Some found ↦ bytes_deceq_eq found start
-      }
-  }
-
-fn possibilities (names : List LongName) : Bytes =
-  match names {
-    Nil ↦ b"";
-    Cons entry more ↦
-      match entry {
-        MkLongName name _ ↦ bytes_concat (around b" '" name b"'") (possibilities more)
-      }
-  }
-
-fn chosen (seen : Settings) (found : LongName) (value : Option Bytes) : Reading =
-  match found {
-    MkLongName name kind ↦
-      match kind {
-        LongSwitch switch ↦ without_value name value (Continue (with_switch switch seen));
-        LongText text ↦ without_value name value (Stop (OwnText text));
-        LongDirectory which ↦
-          match value {
-            None ↦
-              WantsDirectory
-                which
-                seen
-                (misuse (around b"option '" name b"' requires an argument"));
-            Some directory ↦ Continue (with_directory which directory seen)
-          }
-      }
-  }
-
-fn without_value (name : Bytes) (value : Option Bytes) (reading : Reading) : Reading =
-  match value {
-    None ↦ reading;
-    Some _ ↦ Stop (misuse (around b"option '" name b"' doesn't allow an argument"))
   }
 
 const help_text : Bytes =
@@ -825,19 +756,12 @@ const help_text : Bytes =
     (Cons Bytes b"Print the whole path of each FILE, without links, '.' and '..'.\n"
     (Cons Bytes b"Only the last name may be missing.\n"
     (Cons Bytes b"\n"
-    (Cons Bytes b"  -e, --canonicalize-existing  no name may be missing\n"
-    (Cons Bytes b"  -m, --canonicalize-missing   any name may be missing\n"
-    (Cons Bytes b"  -L, --logical                take '..' from the text before links\n"
-    (Cons Bytes b"  -P, --physical               follow links where they stand (default)\n"
-    (Cons Bytes b"  -s, --strip, --no-symlinks   do not follow links\n"
-    (Cons Bytes b"      --relative-to=DIR        print the path as seen from DIR\n"
-    (Cons Bytes b"      --relative-base=DIR      print whole paths outside DIR\n"
-    (Cons Bytes b"  -q, --quiet                  leave out most messages\n"
-    (Cons Bytes b"  -z, --zero                   end each line with NUL\n"
-    (Cons Bytes b"      --help                   print this text\n"
-    (Cons Bytes b"      --version                print the tool's name\n"
-    (Nil Bytes))))))))))))))))
+    (Cons Bytes (options_help Meaning options)
+    (Nil Bytes))))))
 ```
+
+The two options with a DIR always come with a value, because their rule says
+`ValueMustFollow`. The step cannot see that, so it has an arm for none.
 
 ## Messages
 
@@ -845,54 +769,12 @@ A message has the FILE as it was given, quoted as a shell word if it needs that,
 and the C library's reason. `-q` leaves these out. It does not leave out a
 message about DIR, or a failed write.
 
-Each path is written when it is known. A failed write is reported at the end, with
-the record of lost output in `Capability.System.ErrorText`.
+Each path is written when it is known. `Capability.Process.Report` keeps what went
+wrong, and a failed write is reported at the end.
 
 ```ken
 fn failure_text (path : Bytes) (reason : IOError) : Bytes =
   bytes_concat (shell_escape_bytes path) (bytes_concat b": " (io_error_text reason))
-
-fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
-  bytes_concat before (bytes_concat text after)
-
-proc announce (line : Bytes) (status : Status) : HostIO ReadOnly Status visits [Console] =
-  host_bind
-    ReadOnly
-    (Result IOError Unit)
-    Status
-    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout line))
-    (λwritten.
-      host_pure
-        ReadOnly
-        Status
-        (match status {
-          MkStatus bad output ↦ MkStatus bad (after_write written output)
-        }))
-
-fn failed (status : Status) : Status =
-  match status {
-    MkStatus _ output ↦ MkStatus True output
-  }
-
-proc warn (message : Bytes) (status : Status) : HostIO ReadOnly Status visits [Console] =
-  host_bind
-    ReadOnly
-    (Result IOError Unit)
-    Status
-    (report message)
-    (λ_.
-      host_pure
-        ReadOnly
-        Status
-        (match status {
-          MkStatus _ output ↦ MkStatus True (after_message output)
-        }))
-
-proc report (message : Bytes) : HostIO ReadOnly (Result IOError Unit) visits [Console] =
-  host_console
-    ReadOnly
-    (Result IOError Unit)
-    (write ConsoleStream.Stderr (around b"realpath: " message b"\n"))
 ```
 
 ## Exit codes
@@ -900,40 +782,7 @@ proc report (message : Bytes) : HostIO ReadOnly (Result IOError Unit) visits [Co
 - **0:** Every path was printed, or the text of `--help` or `--version`.
 - **1:** A FILE or DIR has no such path. Also if an option was refused, no FILE
   was given, or standard output could not be written. Stderr says which, but for
-  what `-q` leaves out.
-
-```ken
-proc finish (status : Status) : HostIO ReadOnly ExitCode visits [Console] =
-  match status {
-    MkStatus bad output ↦
-      match write_error_text output {
-        Some problem ↦ stop problem;
-        None ↦
-          host_pure
-            ReadOnly
-            ExitCode
-            (match bad {
-              True ↦ ExitCode.Failure 1;
-              False ↦ ExitCode.Success
-            })
-      }
-  }
-
-proc finish_early (ending : Ending) : HostIO ReadOnly ExitCode visits [Console] =
-  match ending {
-    Refusal text ↦ stop text;
-    OwnText text ↦
-      host_bind ReadOnly Status ExitCode (announce text (MkStatus False NoneLost)) finish
-  }
-
-proc stop (message : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
-  host_bind
-    ReadOnly
-    (Result IOError Unit)
-    ExitCode
-    (report message)
-    (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 1))
-```
+  what `-q` leaves out, and unless the reader of a pipe has gone.
 
 ## Divergences from GNU
 
@@ -942,9 +791,12 @@ last one:
 
 - **A link that grows as it is followed,** such as `grow -> grow/x`, is an error
   with exit 1. GNU never ends.
+- **A path of 4,096 octets or more through a plain file,** such as `file/x/x/...`,
+  with `-s` or `-L`. The tool says `Not a directory`, where GNU says `File name too
+  long`. Both exit with 1.
 - **`--help` and `--version`** print this tool's own text.
-- **A pipe whose reader has gone.** GNU is ended by SIGPIPE, without a word. `ken`
-  ignores that signal, so the tool reports `write error: Broken pipe` and exits 1.
+- **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
+  signal, so the tool exits with 1. Neither prints anything.
 - **A closed standard output** takes every path, with exit 0. GNU prints
   `write error: Bad file descriptor` and exits 1.
 - **The number of links.** The tool stops with `Too many levels of symbolic links`
@@ -953,10 +805,10 @@ last one:
 
 ## Authoring findings
 
-- **The tool builds natively, and the build is slow.** `ken native-build` took
-  1 minute on a loaded machine, beside another build. The native tool agreed
-  with `ken run` in 26 of 26 comparisons: 13 calls, with standard output normal and
-  full.
+- **The tool builds natively, and the build is slow.** `ken native-build` took 34 s
+  of processor time with an optimized compiler. The program gives GNU's output,
+  messages and exit code on 600 generated command lines. The rows of the test run it
+  under `ken run` only.
 - **The checking dominates.** A run took 5 s of processor time with an optimized
   `ken`, nearly all of it before `main` starts. A path costs about 0.01 s, and a
   chain of 300 links 3 s.

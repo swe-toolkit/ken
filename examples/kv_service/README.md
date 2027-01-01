@@ -121,4 +121,5 @@ and 440 MiB on a busy machine. Half of that time went into finding the records
 and comparing their checksums, and a third into the table. A start from 64,000
 such records took 1.6 GiB. The stack that the profile states is a limit, not a
 cost: these starts used 44 MiB and 176 MiB of it. A native program that needs
-more storage than its profile states ends with exit 1 and without a message.
+more storage than its profile states names the limit on standard error and ends
+by SIGABRT.

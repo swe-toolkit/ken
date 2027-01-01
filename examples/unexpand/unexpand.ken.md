@@ -49,8 +49,8 @@ writes them after the last input.
 
 The program declares `program capabilities FS ReadOnly "/" FollowWithinScope`:
 it can read any file that its user can read and cannot write one, and it follows
-every symbolic link. `RootExecution Allow` lets root run it. It uses the
-interpreter and makes no native parity claim.
+every symbolic link. `RootExecution Allow` lets root run it. It also
+[builds natively](#authoring-findings).
 
 `main` reads all the options before it opens a file. It builds the tab size
 once, and every chunk of every input is converted with it.
@@ -796,3 +796,13 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   and `equals` from `examples/numfmt`. No catalog function matches a literal
   against an argument. The digits are read by `Data.Numeric.Binary` instead of
   the arithmetic in `examples/expand`.
+- **The tool builds natively, and its memory is limited.** The resource profile that
+  `ken native-build` is given fixes the memory of the program, and the program gives
+  most of it back from one chunk of 4,096 octets to the next. With 65,536 nodes in
+  each region it converts 607,997 octets of short lines. A single line holds up to
+  16,224 octets with `-a`. A TAB needs more than a letter, and the program ends in a
+  file with 1,454 of them in a row. It then prints `ken native trap: capacity
+  exhausted: invocation nodes: limit 65536, requested 65537` and ends by SIGABRT. Up
+  to there its output and exit code equal GNU's for 7 command lines: one and two
+  FILEs, an empty one, a missing one, `-a`, `-t 4` and an N that is no number. The
+  rows of this tool's test run it under `ken run` only, which has no such limit.

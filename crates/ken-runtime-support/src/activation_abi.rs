@@ -645,8 +645,17 @@ pub unsafe extern "C" fn ken_activation_v1_take_selected_call_failure(
     }
 }
 
+/// Tell the person who started the program why it ends. The caller ends the
+/// process next, so a line that cannot be written has no one to report to. It is
+/// one write, so that no other writer comes between its parts.
+fn write_native_trap(cause: impl std::fmt::Display) {
+    let line = format!("ken native trap: {cause}\n");
+    let _ = std::io::stderr().write_all(line.as_bytes());
+}
+
 /// Finish the authentic in-flight fault under the same host observation
-/// context and effect prefix as the generated entry used.
+/// context and effect prefix as the generated entry used, and name it on
+/// standard error, whether or not the observation could be written.
 ///
 /// # Safety
 /// Both inputs must be live unique handles and are consumed exactly once.
@@ -657,12 +666,18 @@ pub unsafe extern "C" fn ken_activation_v1_finish_selected_call_failure(
 ) -> i64 {
     if context.is_null() || failure.is_null() { return KEN_ACTIVATION_ERR_NULL; }
     match unsafe { Box::from_raw(failure) }.fault {
-        IssuerTerminalFaultV1::Capacity(fault) => unsafe {
-            ken_host::ken_host_invocation_v1_finish_with_capacity(context, fault)
-        },
-        IssuerTerminalFaultV1::Integrity(fault) => unsafe {
-            ken_host::ken_host_invocation_v1_finish_with_integrity(context, fault)
-        },
+        IssuerTerminalFaultV1::Capacity(fault) => {
+            let finished =
+                unsafe { ken_host::ken_host_invocation_v1_finish_with_capacity(context, fault) };
+            write_native_trap(fault);
+            finished
+        }
+        IssuerTerminalFaultV1::Integrity(fault) => {
+            let finished =
+                unsafe { ken_host::ken_host_invocation_v1_finish_with_integrity(context, fault) };
+            write_native_trap(fault);
+            finished
+        }
     }
 }
 
@@ -792,7 +807,8 @@ pub unsafe extern "C" fn ken_activation_v1_begin(
 
 /// Consume a failed begin's exact error and the live host observation context.
 /// This pre-launch path emits a typed linked terminal trace, with no generated
-/// call or partially published activation.
+/// call or partially published activation, and names the resource on standard
+/// error, whether or not the trace could be written.
 ///
 /// # Safety
 /// Both handles must be live, unique, and consumed only once.
@@ -805,7 +821,10 @@ pub unsafe extern "C" fn ken_activation_v1_finish_capacity_failure(
         return KEN_ACTIVATION_ERR_NULL;
     }
     let failure = unsafe { Box::from_raw(failure) };
-    unsafe { ken_host::ken_host_invocation_v1_finish_with_capacity(context, failure.fault) }
+    let finished =
+        unsafe { ken_host::ken_host_invocation_v1_finish_with_capacity(context, failure.fault) };
+    write_native_trap(failure.fault);
+    finished
 }
 
 /// Consume a nonprocess starter's real failed-begin handle into the same

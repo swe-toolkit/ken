@@ -2,7 +2,7 @@
 
 Format: `../../README.md`.
 Spec: `spec/50-stdlib/99-host-model.md` at exact tip
-`912a03d109da0d05e4d565ca41dd5f6180200479`.
+`c23bb6a07a8fa9b7af8b4b277b8a404ccd7299a9`.
 Frame: `/workspaces/ken/tmp/stw-frames1027/SPEC-HOST-MODEL.md`.
 Architect ruling: `evt_147vpgqwvd`. Steward direction:
 `evt_4crf0edep0zb5`. CV routing: `evt_3thqpzbcp36qt`.
@@ -142,6 +142,23 @@ negative changes only the named property and retains its positive control.
   must not lose other information. The non-equal freeze numbers and short
   count catch a description that infers fields from one number or the
   effective length.
+
+### stdlib/host-model/freeze-length-is-the-described-budget
+
+- spec: §3.3, `told_length`.
+- promise class: durable invariant.
+- given: a real span whose description is an origin, a start and a budget.
+  The origin, the start and the budget are parameters of the theorem. Beside
+  it stand the closed budgets zero and three, and the two wrong lengths of
+  the successor of the span's budget and of no octets for the budget three.
+- expect: a client proves, from the equality between `span_told` and that
+  description alone, that the length for which a freeze of the span asks is
+  `told_length` of the budget, added to zero. For the closed budgets
+  `told_length` is zero and three. Each of the two wrong lengths is refused.
+- why: the request of a freeze holds an `Int` and the description of a read
+  holds a `Nat`. A law that leaves the span's own length in the request also
+  holds where nothing joins the two. The wrong lengths catch a conversion
+  that is off by one or that forgets the budget.
 
 ### stdlib/host-model/agreement-witness-covers-every-model
 
@@ -352,7 +369,7 @@ negative changes only the named property and retains its positive control.
 
 ### stdlib/host-model/read-next-is-one-positive-request
 
-- spec: §4, `run_host_read_next`.
+- spec: §4 prelude laws, `run_host_read_next`.
 - promise class: durable invariant.
 - given: an admitted positive in-order window, an invalid window, and a
   zero-effective window, each with distinguishable next world observations.
@@ -473,8 +490,9 @@ negative changes only the named property and retains its positive control.
   `positive-read-count-excludes-zero`.
 - §3.2 wrong-reply-type control:
   `reply-type-is-determined-by-request`.
-- §3.3 answer fidelity:
-  `descriptions-preserve-request-and-answer-data`.
+- §3.3 answer fidelity and the length of a freeze:
+  `descriptions-preserve-request-and-answer-data` and
+  `freeze-length-is-the-described-budget`.
 - §3.4 universal witness and specified bad witnesses:
   `agreement-witness-covers-every-model`,
   `agreement-witness-rejects-wrong-open-number`, and
@@ -489,10 +507,10 @@ negative changes only the named property and retains its positive control.
   `run-host-bind-threads-the-world`,
   `first-answer-agrees-with-actual-visit`,
   `with-resource-law-covers-open-and-body`,
-  `with-buffer-law-covers-allocation-and-body`, and
-  `settled-uses-body-world-and-preserves-outcomes`.
-- §4 catalog laws: `read-next-is-one-positive-request`,
-  `span-bytes-freezes-only-the-returned-span`,
+  `with-buffer-law-covers-allocation-and-body`,
+  `settled-uses-body-world-and-preserves-outcomes`, and
+  `read-next-is-one-positive-request`.
+- §4 catalog laws: `span-bytes-freezes-only-the-returned-span`,
   `console-read-and-write-laws`, and
   `repeat-turns-follows-state-and-bound`.
 - §5 theorem observation and output controls:

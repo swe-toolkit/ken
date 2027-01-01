@@ -1,17 +1,18 @@
 # `pwd`: print the working directory
 
-`pwd [-LP]... [--] [ARG]...` prints what GNU `pwd` 9.7 prints with `LC_ALL=C`:
+`pwd [OPTION]... [ARG]...` prints what GNU `pwd` 9.7 prints with `LC_ALL=C`:
 the path of the directory it runs in, and a newline.
 
 ```sh
-ken run examples/pwd/pwd.ken.md -- [-LP]... [--] [ARG]...
+ken run examples/pwd/pwd.ken.md -- [OPTION]... [ARG]...
 ```
 
-- **`-P`** prints the path that the system has for the directory. It holds no
-  symbolic link. This is what happens without an option too.
-- **`-L`** prints the value of `PWD` instead, if that names the directory. A shell
-  keeps there the path by which its user came, links included. Otherwise it prints
-  what `-P` does.
+- **`-P`, `--physical`** prints the path that the system has for the directory. It
+  holds no symbolic link. This is what happens without an option too.
+- **`-L`, `--logical`** prints the value of `PWD` instead, if that names the
+  directory. A shell keeps there the path by which its user came, links included.
+  Otherwise it prints what `-P` does.
+- **`--help`, `--version`** print this tool's text and exit.
 
 An ARG is ignored, with a warning.
 
@@ -38,59 +39,70 @@ without an option.
 ```ken
 program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
-import Capability.Console.Text (write)
-
 import Capability.Filesystem.Authority (file_metadata)
 
 import Capability.Filesystem.TreeWalk (is_same_file)
 
-import Capability.Process.Arguments (process_arguments)
+import Capability.Process.Environment (environment_value)
 
-import Capability.Process.Environment (environment_value, process_environment)
+import Capability.Process.Exit (host_bind, host_fs, host_pure)
 
-import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    OwnText,
+    Valueless,
+    first_operand_ends,
+    letter_and_name,
+    letters_once,
+    misuse,
+    only_name,
+    options_help,
+    read_described)
+
+import Capability.Process.Report (Report, finish, finish_early, no_report, put_text, warn)
 
 import Capability.Process.WorkingDirectory (process_working_directory)
 
-import Capability.System.ErrorText (NoneLost, after_write, write_error_text)
-
 import Core.Classes.LawfulClasses (bool_not, bool_or)
 
-import Data.Sums.Combinators (is_some)
+import Data.Binary.BytesJoin (bytes_join)
 
 proc main
       (input : ProcessInput) (caps : ProgramCaps ReadOnly)
     : HostIO ReadOnly ExitCode
     visits [FS, Console] =
-  let
-    env : List (Prod Bytes Bytes) = process_environment input;
-    posix : Bool = is_some Bytes (environment_value b"POSIXLY_CORRECT" env)
-  in
-    match caps {
-      ProgramCaps.MkProgramCaps cap ↦
-        match read_options posix (MkOptions posix False) (process_arguments input) {
-          Err problem ↦ misuse problem;
-          Ok options ↦
-            match options {
-              MkOptions logical ignored ↦
-                host_bind
-                  ReadOnly
-                  Unit
-                  ExitCode
-                  (warn_if ignored)
-                  (λ_.
-                    host_bind
-                      ReadOnly
-                      Bytes
-                      ExitCode
-                      (path_to_print
-                        cap
-                        (path_to_look_up logical (environment_value b"PWD" env))
-                        (process_working_directory input))
-                      (λpath. answer path))
-            }
-        }
-    }
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      match input {
+        MkProcessInput argv env directory ↦
+          match read_command_line (first_operand_ends env) argv {
+            Err ending ↦ finish_early ReadOnly b"pwd" ending;
+            Ok asked ↦
+              match asked {
+                MkAsked logical ignored ↦
+                  host_bind
+                    ReadOnly
+                    Report
+                    ExitCode
+                    (warn_if ignored)
+                    (λwarned.
+                      host_bind
+                        ReadOnly
+                        Bytes
+                        ExitCode
+                        (path_to_print
+                          cap
+                          (path_to_look_up logical (environment_value b"PWD" env))
+                          directory)
+                        (λpath. print_path path warned))
+              }
+          }
+      }
+  }
 ```
 
 ## Options
@@ -100,87 +112,75 @@ Options may stand before, between and after the ARGs, until `--`. If
 an argument, as in `-LP`, and the last one counts. A lone `-` and an empty
 argument are ARGs.
 
-Any other option is refused with GNU's message, and no path is printed. The
-arguments are read in order, and the first one that is refused ends the run.
+`Capability.Process.Options` reads the arguments and makes the text of `--help`
+from this list. The first `--help`, `--version` or refused option ends the run, and
+no path is printed.
 
 ```ken
--- Whether `-L` counts, and whether there is an ARG.
-data Options = MkOptions Bool Bool
+-- The tool's own name for each option.
+data Meaning = Logical | Physical | PrintsHelp | PrintsVersion
 
-fn read_options (posix : Bool) (seen : Options) (argv : List Bytes) : Result Bytes Options =
-  match argv {
-    Nil ↦ Ok Bytes Options seen;
-    Cons first rest ↦
-      match argument_kind first {
-        Operand ↦
-          match posix {
-            True ↦ Ok Bytes Options (with_operand seen);
-            False ↦ read_options posix (with_operand seen) rest
-          };
-        EndOfOptions ↦
-          match rest {
-            Nil ↦ Ok Bytes Options seen;
-            Cons _ _ ↦ Ok Bytes Options (with_operand seen)
-          };
-        LongOption ↦ Err Bytes Options (quoted b"unrecognized option '" first);
-        Letters letters ↦
-          match read_letters seen letters {
-            Err problem ↦ Err Bytes Options problem;
-            Ok changed ↦ read_options posix changed rest
+const options : List (Described Meaning) =
+  Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'L'
+      Proved
+      b"--logical"
+      Valueless
+      b"print PWD, if it names the directory"
+      Logical)
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'P'
+      Proved
+      b"--physical"
+      Valueless
+      b"print the path without links (default)"
+      Physical)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning)))))
+
+theorem each_letter_once : Equal Bool (letters_once Meaning options) True = Proved
+
+-- Whether `-L` counts, and whether there is an ARG.
+data Asked = MkAsked Bool Bool
+
+fn read_command_line (posix : Bool) (argv : List Bytes) : Result Ending Asked =
+  read_described Meaning Asked b"pwd" options posix after_argument (MkAsked posix False) argv
+
+fn after_argument (asked : Asked) (chosen : Chosen Meaning) : Result Ending Asked =
+  match asked {
+    MkAsked logical ignored ↦
+      match chosen {
+        ChosenOperand _ ↦ Ok Ending Asked (MkAsked logical True);
+        ChosenOption meaning _ ↦
+          match meaning {
+            Logical ↦ Ok Ending Asked (MkAsked True ignored);
+            Physical ↦ Ok Ending Asked (MkAsked False ignored);
+            PrintsHelp ↦ Err Ending Asked (OwnText help_text);
+            PrintsVersion ↦ Err Ending Asked (OwnText b"pwd (Ken examples)\n")
           }
       }
   }
 
-data Argument = Operand | EndOfOptions | LongOption | Letters (List UInt8)
-
-fn argument_kind (argument : Bytes) : Argument =
-  match bytes_to_list argument {
-    Nil ↦ Operand;
-    Cons first more ↦
-      match first {
-        45 ↦
-          match more {
-            Nil ↦ Operand;
-            Cons second name ↦
-              match second {
-                45 ↦
-                  match name {
-                    Nil ↦ EndOfOptions;
-                    Cons _ _ ↦ LongOption
-                  };
-                _ ↦ Letters more
-              }
-          };
-        _ ↦ Operand
-      }
-  }
-
-fn read_letters (seen : Options) (letters : List UInt8) : Result Bytes Options =
-  match letters {
-    Nil ↦ Ok Bytes Options seen;
-    Cons letter more ↦
-      match letter {
-        76 ↦ read_letters (with_logical True seen) more;
-        80 ↦ read_letters (with_logical False seen) more;
-        _ ↦
-          Err
-            Bytes
-            Options
-            (quoted b"invalid option -- '" (list_to_bytes (Cons UInt8 letter (Nil UInt8))))
-      }
-  }
-
-fn with_logical (logical : Bool) (seen : Options) : Options =
-  match seen {
-    MkOptions _ ignored ↦ MkOptions logical ignored
-  }
-
-fn with_operand (seen : Options) : Options =
-  match seen {
-    MkOptions logical _ ↦ MkOptions logical True
-  }
-
-fn quoted (before : Bytes) (text : Bytes) : Bytes = bytes_concat before (bytes_concat text b"'")
+const help_text : Bytes =
+  bytes_join
+    (Cons Bytes b"usage: pwd [OPTION]...\n"
+    (Cons Bytes b"Print the path of the working directory.\n"
+    (Cons Bytes b"\n"
+    (Cons Bytes (options_help Meaning options)
+    (Cons Bytes b"\n"
+    (Cons Bytes b"If POSIXLY_CORRECT is set, -L is the default.\n"
+    (Nil Bytes)))))))
 ```
 
 ## The value of `PWD`
@@ -321,82 +321,51 @@ fn component_ends (path : List UInt8) : Bool =
 ## Writing
 
 The warning comes first, on standard error. The path and its newline then go to
-standard output in one write. A failed write is reported with the record of
-lost output in `Capability.System.ErrorText`. No message comes between the write
-and the report, so the report always has the reason. A message that cannot be
-written is dropped, and the exit is the same.
+standard output in one write. `Capability.Process.Report` keeps whether that
+failed. No message comes between the write and the end, so a loss is always
+reported with its reason. A message that cannot be written is dropped, and the
+exit is the same.
 
 ```ken
-proc warn_if (ignored : Bool) : HostIO ReadOnly Unit visits [Console] =
+proc warn_if (ignored : Bool) : HostIO ReadOnly Report visits [Console] =
   match ignored {
-    False ↦ host_pure ReadOnly Unit MkUnit;
-    True ↦ say b"ignoring non-option arguments"
+    False ↦ host_pure ReadOnly Report no_report;
+    True ↦ warn ReadOnly b"pwd" b"ignoring non-option arguments" no_report
   }
 
-proc answer (path : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
+proc print_path (path : Bytes) (report : Report) : HostIO ReadOnly ExitCode visits [Console] =
   host_bind
     ReadOnly
-    (Result IOError Unit)
+    Report
     ExitCode
-    (host_console
-      ReadOnly
-      (Result IOError Unit)
-      (write ConsoleStream.Stdout (bytes_concat path b"\n")))
-    (λwritten.
-      match write_error_text (after_write written NoneLost) {
-        None ↦ host_pure ReadOnly ExitCode ExitCode.Success;
-        Some problem ↦ complain problem
-      })
-
-proc misuse (problem : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
-  complain (bytes_concat problem b"\nTry 'pwd --help' for more information.")
-
-proc complain (problem : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
-  host_bind
-    ReadOnly
-    Unit
-    ExitCode
-    (say problem)
-    (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 1))
-
-proc say (text : Bytes) : HostIO ReadOnly Unit visits [Console] =
-  host_bind
-    ReadOnly
-    (Result IOError Unit)
-    Unit
-    (host_console
-      ReadOnly
-      (Result IOError Unit)
-      (write ConsoleStream.Stderr (bytes_concat b"pwd: " (bytes_concat text b"\n"))))
-    (λ_. host_pure ReadOnly Unit MkUnit)
+    (put_text ReadOnly (bytes_concat path b"\n") report)
+    (finish ReadOnly b"pwd")
 ```
 
 ## Exit codes
 
-- **0:** The path was written.
+- **0:** The path was written, or the text of `--help` or `--version`.
 - **1:** An option was refused, or standard output could not be written. Stderr says
-  which.
+  which, unless the reader of a pipe has gone.
 
 ## Divergences from GNU
 
 Measured against coreutils 9.7 with `LC_ALL=C`:
 
-- **Long options** are refused like unknown ones, with exit 1. GNU has
-  `--logical` for `-L`, `--physical` for `-P`, `--help` and `--version`.
+- **`--help` and `--version`** print this tool's own text.
 - **A directory that was removed.** `ken run` ends before the tool starts, with
   its own message and exit 1. GNU prints `pwd: couldn't find directory entry in
   '..' with matching i-node` and exits 1.
 - **A reader that goes away.** GNU dies of SIGPIPE. Ken ignores that signal,
-  so the tool prints `pwd: write error: Broken pipe` and exits 1.
+  so the tool exits 1. Neither prints anything.
 - **A standard output that is closed, or open only for reading,** takes every
   write, and the tool exits 0. GNU prints `pwd: write error: Bad file descriptor`
   and exits 1.
 
 ## Authoring findings
 
-- **The tool builds natively.** The native program gave the same answers as GNU
-  for six values of `PWD`, each without an option, with `-L`, `-P` and `-LP`,
-  with an operand and with a wrong option. The test rows run in the interpreter
-  only.
+- **The tool builds natively.** `ken native-build` took 5 s of processor time with
+  an optimized compiler. The program gives GNU's output, messages and exit code on
+  600 generated command lines. The rows of the test run it in the interpreter only.
 - **The checking dominates.** A run took about 12 s of processor time, nearly all
   of it before `main` starts.

@@ -48,11 +48,13 @@ runtime representation, and the runtime-local opaque callable boundary.
 - why: partial verification runs and marks where the gap bites.
 
 > **The capacity / addressing cases moved.** The store-capacity commitments —
-> typed loud refusal (`CapacityExhausted`) for declared limits other than the
-> control stack, fatal signal termination for control-stack exhaustion,
+> typed loud refusal (`CapacityExhausted`) for declared non-stack limits,
+> native-program stderr reporting and Linux `SIGABRT` when such a failure ends
+> a compiled program, fatal signal termination for control-stack exhaustion,
 > profile-declared accounting, semantics-invisible reclamation, and no semantic
 > lattice dependency — are now pinned at X2 rigor in
 > `capacity/seed-capacity.md` (grounded on `44` + the landed `store.rs`). The
 > two cases that lived here (`runtime/capacity/loud-refusal`,
 > `runtime/addressing/no-lattice-on-hot-path`) are **subsumed** there (one home
-> per property); see that file for AC1–AC5 and the control-stack exception.
+> per property); see that file for AC1–AC5, native non-stack failure reporting,
+> and the control-stack exception.

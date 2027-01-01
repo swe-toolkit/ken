@@ -22,6 +22,7 @@
 
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -91,7 +92,7 @@ impl Program {
         let output = run(Command::new(self.directory.path().join("ken-starter"))
             .env("KEN_HOST_OBSERVATION_PATH", &trace)
             .args(arguments.iter().map(|argument| OsStr::from_bytes(argument))));
-        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert_eq!(output.status.signal(), Some(libc::SIGABRT), "{output:?}");
         assert!(output.stdout.is_empty(), "{output:?}");
         let trace = std::fs::read(trace).expect("the run records a trace");
         ken_runtime::decode_linked_effect_trace(&trace)

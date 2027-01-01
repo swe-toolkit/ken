@@ -586,9 +586,11 @@ theorem repeat_turns_pure_on
 Most steps here ask the host one question and then decide by its answer alone.
 `turn_answers` is what a list of answers comes to when each is taken in turn and
 the first `Done` ends it. The laws of the folds and of `readDirectoryEntries` are
-stated with it, for any list of answers. No law can say that the loop asks the
-host once for each answer, because the operations behind the reads are private.
-Tests that answer each read by hand cover that.
+stated with it, for any list of answers. They do not say that the loop asks the
+host once for each answer. For a loop that reads a file or standard input, the
+[host model](HostModel.ken.md#loops) can say it: `run_host_repeat_turns` gives the
+whole run as a function of what the model answers. It does not describe the reading
+of a folder yet, so tests that answer each read by hand cover that.
 
 ```ken
 pub fn turn_answers

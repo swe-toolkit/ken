@@ -601,6 +601,7 @@ fn the_native_program_gives_the_same_results() {
         argument_rows(),
         posix_rows(),
         failed_write_rows(),
+        long_option_rows(),
     ];
     let failures = differing_rows(&mut native, &rows.into_iter().flatten().collect::<Vec<_>>());
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
@@ -672,22 +673,57 @@ fn memory_does_not_grow_with_the_turns() {
     assert!(late < early + 5 * 1024, "{resident:?} KiB");
 }
 
-/// Promise class: normative compatibility vector; the tool's own answers, each a
-/// stated divergence. GNU prints its help and its version, with exit 0, also for
-/// any start of the two names. It refuses a value with `option '--help' doesn't
-/// allow an argument`, and `--=1` as ambiguous.
+/// AC-1. Promise class: normative compatibility vector. A long option is refused if it
+/// has a value or fits both names. The last row writes the help, and its words for a
+/// failed write are not those of the loop.
 #[test]
-fn long_options_are_refused_as_stated() {
+fn long_options_are_refused_as_by_gnu() {
+    check_rows("long_options_are_refused_as_by_gnu", long_option_rows());
+}
+
+fn long_option_rows() -> Vec<Row> {
+    let both = misuse!("option '--=1' is ambiguous; possibilities: '--help' '--version'");
     let refused = [
-        ("--help", misuse!("unrecognized option '--help'")),
-        ("--version", misuse!("unrecognized option '--version'")),
-        ("--h", misuse!("unrecognized option '--h'")),
-        ("a --help", misuse!("unrecognized option '--help'")),
-        ("--help=1", misuse!("unrecognized option '--help=1'")),
-        ("--=1", misuse!("unrecognized option '--=1'")),
+        (
+            "--help=1",
+            misuse!("option '--help' doesn't allow an argument"),
+        ),
+        (
+            "a --ver=",
+            misuse!("option '--version' doesn't allow an argument"),
+        ),
+        ("--=1", both),
     ];
-    let rows = refused.map(|(args, message)| refuses(&words(args), message));
-    check_rows("long_options_are_refused_as_stated", rows.into());
+    let mut rows: Vec<Row> = refused
+        .map(|(args, message)| refuses(&words(args), message))
+        .into();
+    let full = b"yes: write error: No space left on device\n";
+    rows.push(row(&[b"--help"], Stdout::Full, Vec::new(), full));
+    rows
+}
+
+/// Promise class: normative compatibility vector; the tool's own text, a stated
+/// divergence. GNU has its own, also with exit 0 and for any start of the two names.
+#[test]
+fn help_and_version_are_as_stated() {
+    let help: &[u8] = b"usage: yes [STRING]...
+   or: yes OPTION
+Write a line with the STRINGs, or y, again and again until a write fails.
+
+      --help     print this text
+      --version  print the tool's name
+";
+    let texts = [
+        ("--help", help),
+        ("--h", help),
+        ("a --help -n", help),
+        ("--version", b"yes (Ken examples)\n"),
+    ];
+    let rows = texts.map(|(args, text)| Row {
+        exit: Some(0),
+        ..row(&words(args), Stdout::Taken(TAKEN), text.to_vec(), b"")
+    });
+    check_rows("help_and_version_are_as_stated", rows.into());
 }
 
 /// Promise class: normative compatibility vector; the tool's own answers, a stated

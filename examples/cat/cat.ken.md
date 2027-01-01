@@ -65,6 +65,7 @@ import Capability.Process.Options
     Refusal,
     RefusalWith,
     Valueless,
+    fits_as_letter,
     letter_and_name,
     letters_once,
     only_letter,
@@ -219,32 +220,34 @@ const options : List (Described Meaning) =
     (Described Meaning)
     (switch_as
       'b'
+      Proved
       b"--number-nonblank"
       b"number lines that are not blank; overrides -n"
       NumberNonblank)
-  (Cons (Described Meaning) (switch_as 'n' b"--number" b"number every line" Number)
+  (Cons (Described Meaning) (switch_as 'n' Proved b"--number" b"number every line" Number)
   (Cons
     (Described Meaning)
-    (switch_as 's' b"--squeeze-blank" b"write a run of blank lines as one" Squeeze)
+    (switch_as 's' Proved b"--squeeze-blank" b"write a run of blank lines as one" Squeeze)
   (Cons
     (Described Meaning)
     (switch_as
       'v'
+      Proved
       b"--show-nonprinting"
       b"show non-printing bytes, except TAB and LF"
       (Show True False False))
   (Cons
     (Described Meaning)
-    (switch_as 'E' b"--show-ends" b"show $ before each LF" (Show False False True))
+    (switch_as 'E' Proved b"--show-ends" b"show $ before each LF" (Show False False True))
   (Cons
     (Described Meaning)
-    (switch_as 'T' b"--show-tabs" b"show TAB as ^I" (Show False True False))
+    (switch_as 'T' Proved b"--show-tabs" b"show TAB as ^I" (Show False True False))
   (Cons
     (Described Meaning)
-    (switch_as 'A' b"--show-all" b"the same as -vET" (Show True True True))
-  (Cons (Described Meaning) (short_switch 'e' b"the same as -vE" (Show True False True))
-  (Cons (Described Meaning) (short_switch 't' b"the same as -vT" (Show True True False))
-  (Cons (Described Meaning) (short_switch 'u' b"ignored" (Show False False False))
+    (switch_as 'A' Proved b"--show-all" b"the same as -vET" (Show True True True))
+  (Cons (Described Meaning) (short_switch 'e' Proved b"the same as -vE" (Show True False True))
+  (Cons (Described Meaning) (short_switch 't' Proved b"the same as -vT" (Show True True False))
+  (Cons (Described Meaning) (short_switch 'u' Proved b"ignored" (Show False False False))
   (Cons
     (Described Meaning)
     (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
@@ -254,12 +257,21 @@ const options : List (Described Meaning) =
   (Nil (Described Meaning)))))))))))))
 
 fn switch_as
-      (short : Char) (long : Bytes) (text : Bytes) (switch : Switch)
+      (short : Char)
+      (fits : Equal Bool (fits_as_letter short) True)
+      (long : Bytes)
+      (text : Bytes)
+      (switch : Switch)
     : Described Meaning =
-  letter_and_name Meaning short long Valueless text (Switches switch)
+  letter_and_name Meaning short fits long Valueless text (Switches switch)
 
-fn short_switch (short : Char) (text : Bytes) (switch : Switch) : Described Meaning =
-  only_letter Meaning short Valueless text (Switches switch)
+fn short_switch
+      (short : Char)
+      (fits : Equal Bool (fits_as_letter short) True)
+      (text : Bytes)
+      (switch : Switch)
+    : Described Meaning =
+  only_letter Meaning short fits Valueless text (Switches switch)
 
 -- No letter has two meanings.
 theorem each_letter_once : Equal Bool (letters_once Meaning options) True = Proved

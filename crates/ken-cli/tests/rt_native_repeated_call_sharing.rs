@@ -4,10 +4,10 @@
 //!
 //! Each row is one small recursion over the program's arguments. The status
 //! packs the lengths of the two lists it returns, so it depends on every
-//! level. It starts at 20, clear of the 1 that an exhausted profile exits with.
+//! level. It starts at 20, clear of the 1 that a trap exits with.
 //! At 19 levels a program that doubles its work needs more than a million
 //! boundary nodes, and the profile allows 65,536 (`PROFILE`). On the base each
-//! row but the control exits 1 there, except `an_argument_used_inside_a_fold`,
+//! row but the control runs out there, except `an_argument_used_inside_a_fold`,
 //! which the base refuses to build (`E0079`).
 //!
 //! LANG-NATIVE-REFINED-CALL-IN-CONSTRUCTOR-SHARED adds the rows built by

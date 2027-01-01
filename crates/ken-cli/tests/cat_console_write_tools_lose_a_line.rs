@@ -83,13 +83,19 @@ const TOOLS: [Tool; 10] = [
         "unexpand: write error: No space left on device\n",
     ),
     tool(
-        "examples/basename/basename.ken",
+        "examples/basename/basename.ken.md",
         &["x"],
         &["-z", "x"],
-        3,
-        "",
+        1,
+        "basename: write error: No space left on device\n",
     ),
-    tool("examples/dirname/dirname.ken", &["x"], &["-z", "x"], 3, ""),
+    tool(
+        "examples/dirname/dirname.ken.md",
+        &["x"],
+        &["-z", "x"],
+        1,
+        "dirname: write error: No space left on device\n",
+    ),
     tool(
         "examples/base64/base64.ken.md",
         LINE,
@@ -130,8 +136,8 @@ fn into_full(tool: &str, arguments: &[&str], directory: &Path) -> Output {
 /// MEASURED: under `ken run`, each tool's exit code and standard error for an output that
 /// ends in a newline and for one that does not, both into `/dev/full`. CLAIMED: a tool ends
 /// the same way whichever it loses, never with exit 0, and because of the lost write: a
-/// tool that is refused, as for a missing module, ends in another way. THE GAP: three of
-/// the tools say nothing, so only their exit code tells of the loss; other tools that can
+/// tool that is refused, as for a missing module, ends in another way. THE GAP: one of
+/// the tools says nothing, so only its exit code tells of the loss; other tools that can
 /// end their output without a newline have no row.
 #[test]
 fn a_tool_that_loses_an_unfinished_line_fails_as_with_a_finished_one() {

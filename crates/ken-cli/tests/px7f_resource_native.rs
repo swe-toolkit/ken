@@ -363,25 +363,81 @@ fn bounded_epoch_refuses_before_the_checked_program_issues_an_effect() {
                     exact_failure
                 ),)
             );
+            assert_eq!(
+                String::from_utf8_lossy(&observation.stderr),
+                "ken native trap: capacity exhausted: runtime invocation epochs: \
+                 limit 0, requested 1\n"
+            );
             // The REAL linked path above is the positive control. A forged
             // linked trace with the same plan but a different negative token
-            // or resource ceiling must not pass the profile-bound observer.
+            // or resource ceiling must not pass the profile-bound observer,
+            // and the right trace must not pass with an end that is not the
+            // starter's.
             use std::os::unix::fs::PermissionsExt;
             let fixture_path = dir.path().join("forged-trace");
             let script_path = dir.path().join("forged-starter.sh");
-            std::fs::write(
-                &script_path,
-                format!(
-                    "#!/bin/sh\ncp '{}' \"$KEN_HOST_OBSERVATION_PATH\"\nexit 1\n",
-                    fixture_path.display(),
-                ),
-            )
-            .unwrap();
+            let ends_by = |end: &str| {
+                std::fs::write(
+                    &script_path,
+                    format!(
+                        "#!/bin/sh\ncp '{}' \"$KEN_HOST_OBSERVATION_PATH\"\n{end}\n",
+                        fixture_path.display(),
+                    ),
+                )
+                .unwrap();
+            };
+            const AS_THE_STARTER: &str = "ulimit -c 0; kill -s ABRT $$";
+            ends_by(AS_THE_STARTER);
             let mut perms = std::fs::metadata(&script_path).unwrap().permissions();
             perms.set_mode(0o755);
             std::fs::set_permissions(&script_path, perms).unwrap();
             let mut forged = output.artifact.clone();
-            forged.executable_path = script_path;
+            forged.executable_path = script_path.clone();
+            let encoded = |fault: Option<ken_runtime::CapacityExhaustedV1>| {
+                ken_runtime::encode_linked_effect_trace(&ken_runtime::LinkedEffectTrace {
+                    plan_hash: output.plan_transport_hash,
+                    target_abi_hash: ken_runtime::TARGET_ABI_MANIFEST_HASH,
+                    host_effect_abi_hash: ken_runtime::HOST_EFFECT_ABI_V1_HASH,
+                    terminal_value: -7,
+                    terminal_error: fault.map(ken_runtime::TerminalErrorV1::CapacityExhausted),
+                    effect_trace: Vec::new(),
+                    terminal_exit: ken_runtime::TerminalExitClass::ControlledTrap,
+                    region_end: None,
+                })
+                .unwrap()
+            };
+            let observed = || {
+                ken_runtime::run_bound_process_effect_observation(
+                    &forged,
+                    &ken_runtime::NativeEffectRunOptionsV1 {
+                        arguments: Vec::new(),
+                        environment: Vec::new(),
+                        cwd: dir.path().to_owned(),
+                        plan_hash: output.plan_transport_hash,
+                    },
+                )
+            };
+            std::fs::write(&fixture_path, encoded(Some(exact_failure))).unwrap();
+            for (end, passes) in [
+                (AS_THE_STARTER, true),
+                ("exit 1", false),
+                // The number of the signal, and another signal.
+                ("exit 6", false),
+                ("kill -s KILL $$", false),
+            ] {
+                ends_by(end);
+                match observed() {
+                    Ok(run) => assert!(passes && run.exit_status == 1, "{end}: {run:?}"),
+                    Err(refusal) => assert!(
+                        !passes
+                            && matches!(
+                                refusal,
+                                ken_runtime::NativeEffectRunErrorV1::MalformedTrace
+                            ),
+                        "{end}: {refusal:?}"
+                    ),
+                }
+            }
             for (token, fault) in [
                 (-8i64, Some(exact_failure)),
                 (
@@ -401,33 +457,21 @@ fn bounded_epoch_refuses_before_the_checked_program_issues_an_effect() {
                 ),
                 (-7, None),
             ] {
-                let trace = ken_runtime::LinkedEffectTrace {
-                    plan_hash: output.plan_transport_hash,
-                    target_abi_hash: ken_runtime::TARGET_ABI_MANIFEST_HASH,
-                    host_effect_abi_hash: ken_runtime::HOST_EFFECT_ABI_V1_HASH,
-                    terminal_value: -7,
-                    terminal_error: fault.map(ken_runtime::TerminalErrorV1::CapacityExhausted),
-                    effect_trace: Vec::new(),
-                    terminal_exit: ken_runtime::TerminalExitClass::ControlledTrap,
-                    region_end: None,
-                };
-                let mut bytes = ken_runtime::encode_linked_effect_trace(&trace).unwrap();
+                let mut bytes = encoded(fault);
                 if token != -7 {
                     // Wire-format compatibility vector: magic(8), plan(8),
                     // target hash(32), host hash(32), then terminal i64.
                     bytes[80..88].copy_from_slice(&token.to_le_bytes());
                 }
                 std::fs::write(&fixture_path, bytes).unwrap();
-                let refusal = ken_runtime::run_bound_process_effect_observation(
-                    &forged,
-                    &ken_runtime::NativeEffectRunOptionsV1 {
-                        arguments: Vec::new(),
-                        environment: Vec::new(),
-                        cwd: dir.path().to_owned(),
-                        plan_hash: output.plan_transport_hash,
-                    },
-                )
-                .expect_err("forged terminal cannot borrow capacity authority");
+                // With no typed failure the end is the one of an ordinary trap.
+                ends_by(if fault.is_some() {
+                    AS_THE_STARTER
+                } else {
+                    "exit 1"
+                });
+                let refusal =
+                    observed().expect_err("forged terminal cannot borrow capacity authority");
                 if fault.is_none() {
                     assert!(
                         matches!(

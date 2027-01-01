@@ -6788,6 +6788,20 @@ pub enum SelectedCallIntegrityFaultV1 {
     WrongTarget,
 }
 
+/// What a person reads on standard error of a program whose runtime refused one
+/// of its calls.
+impl std::fmt::Display for SelectedCallIntegrityFaultV1 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::WrongActivation => "selected call refused: wrong activation",
+            Self::InvalidSlot => "selected call refused: invalid slot",
+            Self::StaleGeneration => "selected call refused: stale generation",
+            Self::Spent => "selected call refused: spent",
+            Self::WrongTarget => "selected call refused: wrong target",
+        })
+    }
+}
+
 /// Scope of a declared native-runtime capacity. Only advertised resources
 /// belong here; adding a resource must extend the linked-wire codec.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -6820,6 +6834,32 @@ pub struct CapacityExhaustedV1 {
     pub resource: CapacityResourceV1,
     pub limit: u128,
     pub requested: u128,
+}
+
+/// What a person reads on standard error of a program that ran out of a resource.
+impl std::fmt::Display for CapacityExhaustedV1 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let scope = match self.scope {
+            CapacityScopeV1::Runtime => "runtime",
+            CapacityScopeV1::Invocation => "invocation",
+            CapacityScopeV1::Persistent => "persistent",
+        };
+        let resource = match self.resource {
+            CapacityResourceV1::InvocationEpochs => "invocation epochs",
+            CapacityResourceV1::EventGenerations => "event generations",
+            CapacityResourceV1::LivePendingSlots => "live pending slots",
+            CapacityResourceV1::Nodes => "nodes",
+            CapacityResourceV1::Words => "words",
+            CapacityResourceV1::DataBytes => "data bytes",
+            CapacityResourceV1::NativeIntLimbs => "native int limbs",
+            CapacityResourceV1::ControlStackWords => "control stack words",
+        };
+        let (limit, requested) = (self.limit, self.requested);
+        write!(
+            f,
+            "capacity exhausted: {scope} {resource}: limit {limit}, requested {requested}"
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -6876,6 +6916,8 @@ pub struct EffectObservation {
     pub terminal_error: Option<TerminalErrorV1>,
     pub effect_trace: Vec<EffectEvent>,
     pub terminal_exit: TerminalExitClass,
+    /// The program's exit code, or 1 when a signal ended it; `terminal_error`
+    /// then names the cause.
     pub exit_status: i32,
 }
 
@@ -7355,6 +7397,50 @@ mod tests {
             _: &[u8],
         ) -> Result<(), FileErrorCauseV1> {
             unreachable!()
+        }
+    }
+
+    /// Promise class: durable invariant. MEASURED: the texts of every scope with every
+    /// resource, and of every refusal of a call, differ from each other, and a capacity
+    /// failure reads with its own two numbers. CLAIMED: a person learns from the line
+    /// which limit was reached. THE GAP: the words are pinned by the native rows that
+    /// print them, and here only their difference.
+    #[test]
+    fn typed_failures_read_differently() {
+        use CapacityResourceV1 as Resource;
+        use CapacityScopeV1 as Scope;
+        use SelectedCallIntegrityFaultV1 as Fault;
+        let mut texts = std::collections::BTreeSet::new();
+        for scope in [Scope::Runtime, Scope::Invocation, Scope::Persistent] {
+            for resource in [
+                Resource::InvocationEpochs,
+                Resource::EventGenerations,
+                Resource::LivePendingSlots,
+                Resource::Nodes,
+                Resource::Words,
+                Resource::DataBytes,
+                Resource::NativeIntLimbs,
+                Resource::ControlStackWords,
+            ] {
+                let text = CapacityExhaustedV1 {
+                    scope,
+                    resource,
+                    limit: 70,
+                    requested: 91,
+                }
+                .to_string();
+                assert!(text.ends_with(": limit 70, requested 91"), "{text}");
+                assert!(texts.insert(text.clone()), "twice: {text}");
+            }
+        }
+        for fault in [
+            Fault::WrongActivation,
+            Fault::InvalidSlot,
+            Fault::StaleGeneration,
+            Fault::Spent,
+            Fault::WrongTarget,
+        ] {
+            assert!(texts.insert(fault.to_string()), "twice: {fault}");
         }
     }
 
