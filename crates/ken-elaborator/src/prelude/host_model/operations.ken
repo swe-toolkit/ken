@@ -14,6 +14,9 @@ fn span_told (number : (k : ResourceKind) → Resource k → Nat) (span : Buffer
     (buffer_span_start span)
     (buffer_span_budget span)
 
+-- The budget of a span as the length that a freeze asks for, added to `seen`.
+fn told_length (budget : Nat) (seen : Int) : Int = buffer_nat_to_int budget seen
+
 fn buffer_told
       (number : (k : ResourceKind) → Resource k → Nat) (buffer : BufferHandle)
     : Prod Nat Int =

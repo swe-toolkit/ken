@@ -437,6 +437,7 @@ fn console_stream_family_and_eq_char_keep_exact_checked_ids_without_trust() {
         "HostReply",
         "answer_told",
         "span_told",
+        "told_length",
         "buffer_told",
         "read_told",
         "HostAnswers",

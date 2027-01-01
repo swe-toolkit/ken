@@ -44,6 +44,7 @@ export SpanTold,
   HostReply,
   answer_told,
   span_told,
+  told_length,
   buffer_told,
   read_told,
   HostAnswers,
@@ -86,7 +87,8 @@ that nothing happened.
 
 `span_told`, `buffer_told` and `read_told` describe a span, a buffer and a
 read. `answer_told` describes the value of a successful answer and keeps an error
-as it is.
+as it is. `told_length` is the budget of a described span as the length that
+freezing it asks for.
 
 **The run.** `run_host` takes a host, a rule `after` for how the world changes,
 a world and an action. It answers the result and the last world, which

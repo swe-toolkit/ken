@@ -21,7 +21,8 @@ import Capability.System.HostModel
     run_host_read_next,
     run_result,
     run_world,
-    span_told)
+    span_told,
+    told_length)
 
 import Capability.Process.Exit (host_console)
 
@@ -54,6 +55,11 @@ fn buffer_capacity (told : Prod Nat Int) : Int =
 fn span_origin (told : SpanTold) : Nat =
   match told {
     MkSpanTold origin _ _ ↦ origin
+  }
+
+fn span_budget (told : SpanTold) : Nat =
+  match told {
+    MkSpanTold _ _ budget ↦ budget
   }
 
 fn span_start (told : SpanTold) : Int =
@@ -218,6 +224,17 @@ theorem a_span_is_frozen_once
     agrees
     world
     (spanBytes a buffer span)
+
+-- The length in that request, from the description of the span.
+theorem a_frozen_length_is_told
+      (number : (k : ResourceKind) → Resource k → Nat)
+      (span : BufferSpan)
+      (origin : Nat)
+      (start : Int)
+      (budget : Nat)
+      (told : Equal SpanTold (span_told number span) (MkSpanTold origin start budget))
+    : Equal Int (buffer_span_length span) (told_length budget zero) =
+  J (λt _. Equal Int (buffer_span_length span) (told_length (span_budget t) zero)) Refl told
 
 theorem text_is_written_once
       (a : Auth)
