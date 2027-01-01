@@ -1739,8 +1739,9 @@ struct DivmodCallees {
 /// Restoring long division, one dividend bit at a time from the top. The
 /// quotient's sign is the exclusive or of the operand signs and the remainder
 /// takes the dividend's sign; `intern` clears the sign of a zero. A zero
-/// divisor branches to `bad` before anything is allocated, so it returns the
-/// helper's ordinary failure status and never a value.
+/// divisor returns `DIVISION_BY_ZERO_STATUS_V1` before anything is allocated.
+/// Every other failure branches to `bad`, the helper's ordinary one. Neither
+/// gives a value.
 ///
 /// One buffer holds the remainder (`rhs_len + 1` limbs, because it is doubled
 /// before it is reduced) followed by the quotient (`lhs_len` limbs).
@@ -1769,8 +1770,14 @@ fn emit_truncated_divmod(
     let one_limb = b.ins().icmp_imm(IntCC::Equal, rhs_len, 1);
     let first_zero = b.ins().icmp_imm(IntCC::Equal, rhs_first, 0);
     let zero_divisor = b.ins().band(one_limb, first_zero);
+    let by_zero = b.create_block();
     let allocate = b.create_block();
-    b.ins().brif(zero_divisor, bad, &[], allocate, &[]);
+    b.ins().brif(zero_divisor, by_zero, &[], allocate, &[]);
+    b.switch_to_block(by_zero);
+    let refused = b
+        .ins()
+        .iconst(types::I64, ken_host::DIVISION_BY_ZERO_STATUS_V1);
+    b.ins().return_(&[refused]);
 
     b.switch_to_block(allocate);
     let remainder_len = b.ins().iadd_imm(rhs_len, 1);

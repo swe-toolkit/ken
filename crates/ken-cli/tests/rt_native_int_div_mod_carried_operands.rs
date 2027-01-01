@@ -32,6 +32,8 @@ const QUOTIENT_DIFFERS: i32 = 41;
 const REMAINDER_DIFFERS: i32 = 42;
 const BOTH_DIFFER: i32 = 43;
 
+const BY_ZERO: &str = "ken native trap: division by zero\n";
+
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
@@ -199,8 +201,8 @@ fn division_and_remainder_of_carried_operands_equal_the_interpreter() {
 /// Neither lane returns a value from a zero divisor. The expected results given
 /// here are zeros, so a lane that made up a zero would exit 40. Three arguments
 /// ask for the remainder alone, which reaches `mod_int` without `div_int`.
-/// Which trap line the starter prints is not part of the claim, only that it
-/// reports a trap.
+/// The native program names the division in a line of its own
+/// (RT-NATIVE-DIVISION-BY-ZERO-DIAGNOSTIC).
 #[test]
 fn a_zero_divisor_yields_no_value_in_either_lane() {
     let program = Program::build();
@@ -226,10 +228,7 @@ fn a_zero_divisor_yields_no_value_in_either_lane() {
         let native = program.native(arguments);
         assert_eq!(native.status, Some(1), "{arguments:?}: {native:?}");
         assert_eq!(native.stdout, "", "{arguments:?}: {native:?}");
-        assert!(
-            native.stderr.starts_with("ken native trap: "),
-            "{arguments:?}: {native:?}"
-        );
+        assert_eq!(native.stderr, BY_ZERO, "{arguments:?}: {native:?}");
     }
     // The same artifact divides by a nonzero divisor, so exit 1 above is the
     // zero divisor's and not a program that always traps.
@@ -241,4 +240,19 @@ fn a_zero_divisor_yields_no_value_in_either_lane() {
             "{arguments:?}: {control:?}"
         );
     }
+}
+
+/// The profile of these programs holds 65,536 nodes. A dividend of 100,000 digits
+/// needs more, and the program ends before it divides. A helper of the runtime
+/// answers that with the number that also stands for a division by zero.
+#[test]
+fn a_program_without_room_does_not_blame_a_division() {
+    let program = Program::build();
+    let long = format!("{}7", "0".repeat(100_000));
+    let arguments = [long.as_str(), "3", "2", "1"];
+    let native = program.native(&arguments);
+    assert_eq!(native.status, Some(1), "{native:?}");
+    assert!(!native.stderr.contains("division"), "{native:?}");
+    let interpreted = program.interpreted(&arguments);
+    assert_eq!(interpreted.status, Some(BOTH_AGREE), "{interpreted:?}");
 }

@@ -4864,6 +4864,7 @@ mod tests {
                 -2,
                 -3,
                 -4,
+                crate::DIVISION_BY_ZERO_STATUS_V1,
                 crate::CAPACITY_EXHAUSTED_STATUS_V1,
                 crate::SELECTED_CALL_INTEGRITY_STATUS_V1,
             ] {

@@ -16045,6 +16045,36 @@ impl<'a> Lowering<'a> {
         builder.switch_to_block(valid);
     }
 
+    /// A status: 0 continues. One of `passed` is returned as it is, each as a
+    /// literal at its own return, because the verifier of finished results
+    /// infers no nonzero value through a select. Any other ends the function
+    /// with -1.
+    fn require_ok_or_pass(
+        builder: &mut FunctionBuilder<'_>,
+        status: cranelift_codegen::ir::Value,
+        passed: &[i64],
+    ) {
+        use cranelift_codegen::ir::condcodes::IntCC;
+        let valid = builder.create_block();
+        let failed = builder.create_block();
+        let ok = builder.ins().icmp_imm(IntCC::Equal, status, 0);
+        builder.ins().brif(ok, valid, &[], failed, &[]);
+        builder.switch_to_block(failed);
+        for &cause in passed {
+            let named = builder.create_block();
+            let other = builder.create_block();
+            let is_cause = builder.ins().icmp_imm(IntCC::Equal, status, cause);
+            builder.ins().brif(is_cause, named, &[], other, &[]);
+            builder.switch_to_block(named);
+            let word = builder.ins().iconst(types::I64, cause);
+            builder.ins().return_(&[word]);
+            builder.switch_to_block(other);
+        }
+        let failure = builder.ins().iconst(types::I64, -1);
+        builder.ins().return_(&[failure]);
+        builder.switch_to_block(valid);
+    }
+
     /// A host dispatch status: 0 continues. The host's own refusal of this
     /// site's `operation` as unavailable returns that exact status, a constant
     /// (`ken_host::operation_unavailable_status_v1`), so the process starter can
@@ -16054,26 +16084,8 @@ impl<'a> Lowering<'a> {
         status: cranelift_codegen::ir::Value,
         operation: ken_host::HostOpV1,
     ) {
-        use cranelift_codegen::ir::condcodes::IntCC;
-        let valid = builder.create_block();
-        let failed = builder.create_block();
-        let unavailable = builder.create_block();
-        let malformed = builder.create_block();
-        let ok = builder.ins().icmp_imm(IntCC::Equal, status, 0);
-        builder.ins().brif(ok, valid, &[], failed, &[]);
-        builder.switch_to_block(failed);
         let refused = ken_host::operation_unavailable_status_v1(operation);
-        let is_refusal = builder.ins().icmp_imm(IntCC::Equal, status, refused);
-        builder
-            .ins()
-            .brif(is_refusal, unavailable, &[], malformed, &[]);
-        builder.switch_to_block(unavailable);
-        let refusal = builder.ins().iconst(types::I64, refused);
-        builder.ins().return_(&[refusal]);
-        builder.switch_to_block(malformed);
-        let failure = builder.ins().iconst(types::I64, -1);
-        builder.ins().return_(&[failure]);
-        builder.switch_to_block(valid);
+        Self::require_ok_or_pass(builder, status, &[refused]);
     }
 
     /// Call an activation-owned control-stack helper. The helper has already

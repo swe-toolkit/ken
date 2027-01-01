@@ -2602,11 +2602,16 @@ static void ken_report_process_status(long long value) {
     else if (value == -2) fputs("ken native trap: entrypoint returned a malformed ExitCode\n", stderr);
     else if (value == -3) fputs("ken native trap: malformed ExitCode::Failure payload\n", stderr);
     else if (value == -4) fputs("ken native trap: explicit entry trap\n", stderr);
+    else if (value == __KEN_DIVISION_BY_ZERO_STATUS__) fputs("ken native trap: division by zero\n", stderr);
     else if (value < 0 && ((0 - (uint64_t)value) & 0xffu) == 0xffu)
         fputs("ken native trap: planned runtime trap token\n", stderr);
     else if (value < 0) fputs("ken native trap: unclassified negative process status\n", stderr);
 }
 "#
+    .replace(
+        "__KEN_DIVISION_BY_ZERO_STATUS__",
+        &ken_host::DIVISION_BY_ZERO_STATUS_V1.to_string(),
+    )
     .replace(
         "__KEN_UNAVAILABLE_OPERATION_NAMES__",
         &ken_host::HostOpV1::ALL
@@ -3430,6 +3435,7 @@ mod tests {
             (-2, "entrypoint returned a malformed ExitCode"),
             (-3, "malformed ExitCode::Failure payload"),
             (-4, "explicit entry trap"),
+            (ken_host::DIVISION_BY_ZERO_STATUS_V1, "division by zero"),
         ] {
             run(value, &format!("ken native trap: {message}\n"));
         }
