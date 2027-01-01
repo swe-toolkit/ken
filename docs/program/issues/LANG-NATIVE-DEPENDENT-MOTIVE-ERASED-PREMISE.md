@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-ERASURE-RECURSIVE-PREMISE]
-blocks: []
+blocks: [LANG-NATIVE-ARGUMENT-OF-AN-ARM-HAS-TWO-NAMES]
 github: null
 origin: "Architect evt_5wa565pv5hbg3, successor A of LANG-NATIVE-ERASURE-RECURSIVE-PREMISE; measured by language-implementer in evt_5bytfw8q6hktf. L1b language. Steward-framed 2026-12-22."
 ---

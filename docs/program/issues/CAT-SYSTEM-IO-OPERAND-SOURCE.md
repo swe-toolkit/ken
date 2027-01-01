@@ -1,7 +1,7 @@
 ---
 id: CAT-SYSTEM-IO-OPERAND-SOURCE
 title: "Twelve tools open an operand, read it through one buffer and close it with code of their own, and four prove separately that it does not matter where the reads are cut"
-status: ready
+status: active
 owner: foundation
 size: M
 tier: T1

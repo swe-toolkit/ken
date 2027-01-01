@@ -42,8 +42,9 @@ program that copies a file to standard output is proved against it.
   one missing, does what the model says.
 - **AC-4.** No tool builds differently: a program that does not import the
   package is unchanged, and one that does carries none of it in its native code.
-- **Mutation.** The program with one fault (a piece written twice, a close left
-  out) makes the theorem fail to check. CI is green.
+- **Mutation.** The program with one fault (a piece written twice) makes the
+  theorem fail to check. CI is green. A close that is left out is no fault that
+  the model can see: the language closes the file itself.
 
 ## Stop
 

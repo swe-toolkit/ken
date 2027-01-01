@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-DIVISION-BY-ZERO-DIAGNOSTIC
 title: "A native program that divides an Int by zero stops, but the starter blames \"malformed borrowed process input\". Give division by zero its own native status and its own diagnostic line"
-status: active
+status: merged
 owner: verify
 size: S
 tier: T2

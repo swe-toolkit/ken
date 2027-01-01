@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-STORED-ACTION-IS-NEVER-PERFORMED
 title: "A native program never performs an action that it only stores, and does not trap beside one. Today it can delete a file that `ken run` keeps"
-status: active
+status: merged
 owner: verify
 size: M
 tier: T1
