@@ -466,26 +466,90 @@ fn a_match_on_one_of_several_vectors_of_a_length_builds() {
 /// Asserts that the native build refuses the program with E0075, and that `ken run` ends with
 /// `with_one` for one operand.
 fn assert_unsupported(name: &str, source: &str, with_one: i32) {
-    let scratch = scratch_with_catalog();
-    let root = scratch.path();
-    let build = native_build(root, source, LARGE_PROFILE);
-    let refusal = String::from_utf8_lossy(&build.stderr);
-    assert_eq!(build.status.code(), Some(1), "{name}: {refusal}");
     // `index` is refused at the cast from the type that an arm answers to the one it has to.
     let lane = match name {
         "index" => "in lane unsupported_checked_body_shape:",
         _ => "in lane unsupported_dependent_motive:",
     };
-    assert!(
-        refusal.contains("error[E0075]:") && refusal.contains(lane),
-        "{name}: {refusal}"
-    );
+    assert_refused(name, source, ["error[E0075]:", lane], ("", with_one));
+}
+
+/// Asserts that the native build refuses the program with all of `causes` and writes nothing,
+/// and what `ken run` prints and how it ends with one operand.
+fn assert_refused(name: &str, source: &str, causes: [&str; 2], with_one: (&str, i32)) {
+    let scratch = scratch_with_catalog();
+    let root = scratch.path();
+    let build = native_build(root, source, LARGE_PROFILE);
+    let refusal = String::from_utf8_lossy(&build.stderr);
+    assert_eq!(build.status.code(), Some(1), "{name}: {refusal}");
+    for cause in causes {
+        assert!(refusal.contains(cause), "{name}: {refusal}");
+    }
+    let mut written = fs::read_dir(root.join("native")).unwrap();
+    assert!(written.next().is_none(), "{name}");
     let reference = run(root, KEN, &["run", "main.ken", "--", "1"]);
+    let printed = String::from_utf8_lossy(&reference.stdout);
+    let (output, status) = with_one;
     assert_eq!(
-        reference.status.code(),
-        Some(with_one),
+        (&*printed, reference.status.code()),
+        (output, Some(status)),
         "{name}: {reference:?}"
     );
+}
+
+/// SOURCE: evt_74fh9260n50qd, the programs `k_res`, `k_act` and `k_inner`. Promise class:
+/// transition sentinels. The first two retire when a match can take an argument that
+/// computes, the third with LANG-NATIVE-RECURSIVE-FUNCTION-ANSWERS-A-FUNCTION. MEASURED: the
+/// native build refuses each, with this code and cause, and `ken run` runs it with one
+/// operand. CLAIMED: no recursive result and no action is handed into an arm, where it would
+/// run once for each use or not at all, and no fold inside an arm takes the arm's argument.
+/// THE GAP: one program each.
+#[test]
+fn an_argument_that_recurs_or_acts_is_refused() {
+    let premises = "Equal Nat n n → Holds (small n)";
+    let f = format!(
+        "fn f (n : Nat) : {premises} → (d : Int) → Int = match n {{ \
+           Zero ↦ λp q d. d; Suc m ↦ λp q d. add_int d 2 }}\n\
+         fn g (n : Nat) : Int = match n {{ Zero ↦ 1; Suc m ↦ f m (rfl m) (all m) (g m) }}"
+    );
+    let act = format!(
+        "proc act (n : Nat) : {premises} → HostIO ReadOnly Unit → \
+           HostIO ReadOnly Unit visits [Console] = match n {{ \
+           Zero ↦ λp q x. x; Suc m ↦ λp q x. say \"more\" }}"
+    );
+    let inner = format!(
+        "fn g (k : Nat) : Int → Int = match k {{ \
+           Zero ↦ λd. d; Suc j ↦ λd. add_int 1 (g j (add_int d d)) }}\n\
+         fn f (n : Nat) (k : Nat) : {premises} → (d : Int) → Int = match n {{ \
+           Zero ↦ λp q d. d; Suc m ↦ λp q. g k }}"
+    );
+    let motive = ["error[E0075]:", "in lane unsupported_dependent_motive:"];
+    let count = "(count a)";
+    for (name, source, causes, with_one) in [
+        ("recursive result", ending_with(&f, "g n"), motive, ("", 11)),
+        (
+            "action",
+            performing(
+                &act,
+                "Unit",
+                &format!("act {count} (rfl {count}) (all {count}) (say \"given\")"),
+                &format!("num {count}"),
+            ),
+            motive,
+            ("more\n", 11),
+        ),
+        (
+            "fold in an arm",
+            ending_with(&inner, "f n n (rfl n) (all n) 3"),
+            [
+                "error[N0003]:",
+                "closure expects 1 args but call provides 2",
+            ],
+            ("", 17),
+        ),
+    ] {
+        assert_refused(name, &source, causes, with_one);
+    }
 }
 
 /// SOURCE: evt_kmas5e1vzqhc and evt_74fh9260n50qd. Promise class: durable invariant for the
