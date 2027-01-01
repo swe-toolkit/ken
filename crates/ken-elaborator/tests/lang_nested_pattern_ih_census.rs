@@ -8,7 +8,6 @@ use ken_elaborator::compiler_driver::{
     prepare_native_program_sources, CompilerDriverError, CompilerSource, NativeProgramBuildError,
     NativeProgramPreparationV1,
 };
-use ken_elaborator::erasure::ErasureError;
 use ken_elaborator::ElabError;
 use ken_runtime::{OrientedSubcontinuationPlanV1, ORIENTED_SUBCONTINUATION_PLAN_V1_HEADER};
 
@@ -165,28 +164,22 @@ fn bind_over_a_nested_pattern_match_prepares() {
     .unwrap_or_else(|error| panic!("the nested arm is only not direct: {error:?}"));
 }
 
-/// Source: Architect ruling `evt_1k3jsx3kxh7xs` (`branch_body` reads a nested
-/// arm as not direct) and spec 47 §4: a case with no lowering is refused
-/// loudly, never lowered arbitrarily. Promise class: transition sentinel.
-/// Retire it when a work package extends the direct-style route to nested arms;
-/// this row then becomes that package's positive row. MEASURED: a performing
-/// call in a nested arm is refused by name, where the same call in a flat arm
-/// prepares. CLAIMED: an arm read as not direct fails closed. THE GAP: one
-/// performing member.
+/// Source: Architect rulings `evt_1k3jsx3kxh7xs` (`branch_body` reads a nested
+/// arm as not direct) and `evt_4zcddmbqc1m4d` (a call at the end of a computation
+/// that is performed here but read as a tree gives the `Ret` of its answer).
+/// Promise class: durable invariant. MEASURED: a performing call prepares in a
+/// flat arm under a bind, and in a nested one. CLAIMED: an arm read as not direct
+/// may end in a call of a member that performs. THE GAP: the row stops at
+/// preparation. `a_call_ends_a_nested_arm_under_a_bind` in
+/// `rt_native_kept_procedures` runs such a program.
 #[test]
-fn performing_call_in_a_nested_arm_under_a_bind_is_refused_by_name() {
-    prepare_bind_over("Cons _ rest ↦ send rest (20 : Int)")
-        .unwrap_or_else(|error| panic!("a flat performing arm is direct: {error:?}"));
-    match prepare_bind_over(
+fn performing_call_in_a_nested_arm_under_a_bind_prepares() {
+    for pick in [
+        "Cons _ rest ↦ send rest (20 : Int)",
         "Cons _ (Cons _ rest) ↦ send rest (20 : Int);
          Cons _ Nil ↦ host_pure FullAccess Int (30 : Int)",
-    ) {
-        Err(NativeProgramBuildError::Erasure(ErasureError::ExpressionLowering {
-            lane: "host_computation_as_data",
-            ..
-        })) => {}
-        Err(other) => panic!("expected the refusal by name, got {other:?}"),
-        Ok(_) => panic!("a performing call under a nested arm has no direct lowering"),
+    ] {
+        prepare_bind_over(pick).unwrap_or_else(|error| panic!("{pick}: {error:?}"));
     }
 }
 

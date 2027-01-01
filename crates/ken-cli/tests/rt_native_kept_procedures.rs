@@ -231,6 +231,39 @@ proc tell (m : Nat) (n : Int) : HostIO FullAccess ExitCode visits [FS, Console] 
     }
 }
 
+/// A match with a nested pattern under a bind is read as a tree too. One arm ends in a call
+/// of a recursive procedure, which was refused before.
+#[test]
+fn a_call_ends_a_nested_arm_under_a_bind() {
+    let program = Program::of(
+        "
+fn words (name : Bytes) : List Bytes =
+  match longer name 1 { False ↦ Nil Bytes; True ↦ Cons Bytes b\"a\" (
+  match longer name 2 { False ↦ Nil Bytes; True ↦ Cons Bytes b\"b\" (
+  match longer name 3 { False ↦ Nil Bytes; True ↦ Cons Bytes b\"c\" (
+  match longer name 4 { False ↦ Nil Bytes; True ↦ Cons Bytes b\"d\" (Cons Bytes b\"e\" (Nil Bytes)) }) }) }) }
+proc send (items : List Bytes) (n : Int) : HostIO FullAccess Int visits [FS, Console] =
+  match items { Nil ↦ host_pure FullAccess Int n;
+    Cons text rest ↦ PUT_INT (put text) (λ_. send rest (add_int n 1)) }
+proc pick (items : List Bytes) : HostIO FullAccess Int visits [FS, Console] =
+  match items { Nil ↦ host_pure FullAccess Int 40; Cons _ (Cons _ rest) ↦ send rest 20;
+    Cons _ Nil ↦ host_pure FullAccess Int 30 }
+proc go (name : Bytes) : HostIO FullAccess ExitCode visits [FS, Console] =
+  match words name { Nil ↦ leave 11; Cons _ rest ↦ INT_EXIT (pick rest) (λn.
+    PUT_EXIT (put b\".\") (λ_. host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (add_int n 1))))) }
+",
+    );
+    for (operand, text, status) in [
+        ("", "", 11),
+        ("w", ".", 41),
+        ("ww", ".", 31),
+        ("www", ".", 21),
+        ("wwww", "de.", 23),
+    ] {
+        program.ends(operand, text, Some(status));
+    }
+}
+
 /// An action that is built before it is performed: what can fault in it, before its first
 /// operation, faults where it is built, also if it is never performed.
 #[test]
