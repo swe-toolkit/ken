@@ -62,7 +62,7 @@ fn assert_carried_row_refusal(name: &str, src: &str) {
     // The exact base Tag Box repro refuses at this pure callback's let.
     // E0087 alone is insufficient: an unrelated effectful Box callback
     // also yields E0087 at a different site.
-    const SITE: &str = "ignored = g MkUnit in MkUnit";
+    const SITE: &str = "held = g MkUnit in (held, MkUnit).2";
     let start = src.find(SITE).expect("one PBox callback let");
     assert_eq!(src.rfind(SITE), Some(start), "{name}: ambiguous site");
     let out = cli(name, src);
@@ -84,11 +84,11 @@ fn assert_carried_row_refusal(name: &str, src: &str) {
     );
 }
 
-const SCRUTINEE: &str = "match MkTag Box (MkPBox quiet) { MkTag p ↦ match p { MkPBox g ↦ let ignored = g MkUnit in MkUnit } }";
-const LAMBDA_BINDER: &str = "((\\t. match t { MkTag p ↦ match p { MkPBox g ↦ let ignored = g MkUnit in MkUnit } }) : Tag Box -> Unit) (MkTag Box (MkPBox quiet))";
+const SCRUTINEE: &str = "match MkTag Box (MkPBox quiet) { MkTag p ↦ match p { MkPBox g ↦ let held = g MkUnit in (held, MkUnit).2 } }";
+const LAMBDA_BINDER: &str = "((\\t. match t { MkTag p ↦ match p { MkPBox g ↦ let held = g MkUnit in (held, MkUnit).2 } }) : Tag Box -> Unit) (MkTag Box (MkPBox quiet))";
 const NESTED_PATTERN: &str =
-    "match MkTag Box (MkPBox quiet) { MkTag (MkPBox g) ↦ let ignored = g MkUnit in MkUnit }";
-const ANNOTATED_LET: &str = "let t : Tag Box = MkTag Box (MkPBox quiet) in match t { MkTag p ↦ match p { MkPBox g ↦ let ignored = g MkUnit in MkUnit } }";
+    "match MkTag Box (MkPBox quiet) { MkTag (MkPBox g) ↦ let held = g MkUnit in (held, MkUnit).2 }";
+const ANNOTATED_LET: &str = "let t : Tag Box = MkTag Box (MkPBox quiet) in match t { MkTag p ↦ match p { MkPBox g ↦ let held = g MkUnit in (held, MkUnit).2 } }";
 
 fn assert_phantom_pair(name: &str, body: &str) {
     let candidate = source(body);
@@ -124,15 +124,15 @@ fn phantom_annotated_let_prints_b_like_tag_unit() {
 #[test]
 fn hold_box_field_charges_row_at_pbox_callback_let() {
     assert_carried_row_refusal("hold-box", &source(
-        "match MkHoldP Box (MkBox action) (MkPBox quiet) { MkHoldP b p ↦ match p { MkPBox g ↦ let ignored = g MkUnit in MkUnit } }"));
+        "match MkHoldP Box (MkBox action) (MkPBox quiet) { MkHoldP b p ↦ match p { MkPBox g ↦ let held = g MkUnit in (held, MkUnit).2 } }"));
     assert_prints_b("hold-unit", &source(
-        "match MkHoldP Unit MkUnit (MkPBox quiet) { MkHoldP b p ↦ match p { MkPBox g ↦ let ignored = g MkUnit in MkUnit } }"));
+        "match MkHoldP Unit MkUnit (MkPBox quiet) { MkHoldP b p ↦ match p { MkPBox g ↦ let held = g MkUnit in (held, MkUnit).2 } }"));
 }
 
 #[test]
 fn nest_box_field_charges_row_at_pbox_callback_let() {
     assert_carried_row_refusal("nest-box", &source(
-        "match MkNestP Box (Cons Box (MkBox action) (Nil Box)) (MkPBox quiet) { MkNestP bs p ↦ match p { MkPBox g ↦ let ignored = g MkUnit in MkUnit } }"));
+        "match MkNestP Box (Cons Box (MkBox action) (Nil Box)) (MkPBox quiet) { MkNestP bs p ↦ match p { MkPBox g ↦ let held = g MkUnit in (held, MkUnit).2 } }"));
     assert_prints_b("nest-unit", &source(
-        "match MkNestP Unit (Cons Unit MkUnit (Nil Unit)) (MkPBox quiet) { MkNestP bs p ↦ match p { MkPBox g ↦ let ignored = g MkUnit in MkUnit } }"));
+        "match MkNestP Unit (Cons Unit MkUnit (Nil Unit)) (MkPBox quiet) { MkNestP bs p ↦ match p { MkPBox g ↦ let held = g MkUnit in (held, MkUnit).2 } }"));
 }

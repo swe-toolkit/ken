@@ -33,6 +33,7 @@ impl Goal {
 /// One `let` whose value or body is being elaborated, with everything its
 /// return owes.
 struct Level<'e> {
+    name: &'e str,
     ty_opt: &'e Option<RType>,
     rhs: &'e RExpr,
     body: &'e RExpr,
@@ -61,6 +62,9 @@ struct Binders {
     equation: Option<Term>,
     convoy: bool,
     path_base: usize,
+    /// The refusal of an inferred `let` whose name is an unread action. Only the type of
+    /// its body shows whether the body runs at all.
+    unread: Option<ElabError>,
 }
 
 /// The core term, and its type when the goal was [`Goal::Infer`].
@@ -78,12 +82,12 @@ impl<'e, 'p> LetWalk<'e, 'p> {
     /// A group headed by this `let`, checked at `expected` or inferred.
     #[inline(never)]
     pub(super) fn new(
-        ty_opt: &'e Option<RType>, rhs: &'e RExpr, body: &'e RExpr, span: &'e Span,
+        name: &'e str, ty_opt: &'e Option<RType>, rhs: &'e RExpr, body: &'e RExpr, span: &'e Span,
         expected: Option<&Term>, result_predicates: &'p [ResultPredicate],
     ) -> Box<Self> {
         let goal = expected.map_or(Goal::Infer, |expected| Goal::Check(expected.clone()));
         Box::new(Self {
-            levels: vec![Level::new(ty_opt, rhs, body, span, goal)],
+            levels: vec![Level::new(name, ty_opt, rhs, body, span, goal)],
             result_predicates,
             sequencing: true,
             outcome: None,
@@ -196,12 +200,12 @@ impl<'e, 'p> LetWalk<'e, 'p> {
     #[inline(never)]
     fn perform(&mut self, cx: &mut ElabCtx) {
         let result_predicates = self.result_predicates;
-        let Level { ty_opt, rhs, body, span, ref goal, .. } = *self.innermost();
+        let Level { name, ty_opt, rhs, body, span, ref goal, .. } = *self.innermost();
         let outcome = match goal {
             Goal::Check(expected) =>
-                check_performed_let(cx, ty_opt, rhs, body, expected, span, result_predicates)
+                check_performed_let(cx, name, ty_opt, rhs, body, expected, span, result_predicates)
                     .map(|core| (core, None)),
-            Goal::Infer => infer_performed_let(cx, ty_opt, rhs, body, span)
+            Goal::Infer => infer_performed_let(cx, name, ty_opt, rhs, body, span)
                 .map(|(core, ty)| (core, Some(ty))),
         };
         self.outcome = Some(outcome);
@@ -233,7 +237,7 @@ impl<'e, 'p> LetWalk<'e, 'p> {
     #[inline(never)]
     fn descend(&mut self, cx: &mut ElabCtx) -> bool {
         let level = self.innermost();
-        let RExpr::RLet(_, ty_opt, rhs, body, span) = level.body else { return false };
+        let RExpr::RLet(name, ty_opt, rhs, body, span) = level.body else { return false };
         if !cx.result_predicates.is_empty() {
             return false; // The recursive entry reports the escaped predicate.
         }
@@ -242,7 +246,7 @@ impl<'e, 'p> LetWalk<'e, 'p> {
             !self.result_predicates.is_empty()
                 || (cx.returned_tree_mode && let_itree_parts(cx, expected).is_some())
         });
-        let mut inner = Level::new(ty_opt, rhs, body, span, goal);
+        let mut inner = Level::new(name, ty_opt, rhs, body, span, goal);
         if cx.returned_tree_mode && !is_result_position {
             cx.returned_tree_mode = false;
             inner.outer_returned_tree_mode = Some(true);
@@ -306,10 +310,11 @@ impl<'e, 'p> LetWalk<'e, 'p> {
 
 impl<'e> Level<'e> {
     fn new(
-        ty_opt: &'e Option<RType>, rhs: &'e RExpr, body: &'e RExpr, span: &'e Span, goal: Goal,
+        name: &'e str, ty_opt: &'e Option<RType>, rhs: &'e RExpr, body: &'e RExpr,
+        span: &'e Span, goal: Goal,
     ) -> Self {
         Self {
-            ty_opt, rhs, body, span, goal,
+            name, ty_opt, rhs, body, span, goal,
             split: None, outer_returned_tree_mode: None, value: None, binders: None,
         }
     }
@@ -334,6 +339,14 @@ impl<'e> Level<'e> {
             refine_let_rhs(cx, &mut rhs_core, &mut rhs_ty)?;
         }
         refuse_unsequenced_performed_let(cx, self.rhs, &rhs_ty, expected, self.span)?;
+        let unread = unread_action::unread_action(cx, self.name, &rhs_ty, self.body, self.span);
+        let unread = match (unread, expected) {
+            (Some(error), Some(expected)) if !unread_action::runs_nothing(cx, expected) => {
+                return Err(error)
+            }
+            (Some(_), Some(_)) => None,
+            (unread, _) => unread,
+        };
         let equation = let_equation(cx, &rhs_ty, &rhs_core);
         let convoy = cx.active_splits.last().is_some_and(|id| cx.convoy_splits.contains(id));
         if convoy && equation.is_none() {
@@ -361,13 +374,17 @@ impl<'e> Level<'e> {
                     Some(position);
             }
         }
-        self.binders = Some(Binders { rhs_core, rhs_ty, equation, convoy, path_base });
+        self.binders = Some(Binders { rhs_core, rhs_ty, equation, convoy, path_base, unread });
         Ok(())
     }
 
     /// Close the binders, whatever the body's outcome, and build the core.
     fn close_binders(&self, cx: &mut ElabCtx, binders: Binders, body: Outcome) -> Outcome {
-        let Binders { rhs_core, rhs_ty, equation, convoy, path_base } = binders;
+        let Binders { rhs_core, rhs_ty, equation, convoy, path_base, unread } = binders;
+        let body = match (body, unread) {
+            (Ok((_, Some(ty))), Some(error)) if !unread_action::runs_nothing(cx, &ty) => Err(error),
+            (body, _) => body,
+        };
         cx.path_conditions.truncate(path_base);
         if convoy {
             let top = cx.ctx.len() - 1;

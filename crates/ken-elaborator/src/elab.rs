@@ -34,6 +34,8 @@ mod refinement_snapshot;
 mod refined_recursion;
 #[path = "elab/recursive_branch_convoy.rs"]
 mod recursive_branch_convoy;
+#[path = "elab/unread_action.rs"]
+mod unread_action;
 #[cfg(test)]
 #[path = "elab/refinement_tests.rs"]
 mod refinement_tests;
@@ -2559,10 +2561,10 @@ fn let_may_perform(cx: &ElabCtx<'_>, rhs: &RExpr, expected: Option<&Term>) -> bo
 #[inline(never)]
 fn check_performed_let(
     cx: &mut ElabCtx,
-    ty_opt: &Option<RType>, rhs: &RExpr, body: &RExpr,
+    name: &str, ty_opt: &Option<RType>, rhs: &RExpr, body: &RExpr,
     expected: &Term, span: &Span, result_predicates: &[ResultPredicate],
 ) -> Result<Term, ElabError> {
-    let body = SequencedBody::Let(body);
+    let body = SequencedBody::Let { name, body };
     check_sequenced_bind(cx, ty_opt, rhs, body, expected, span, result_predicates)
 }
 
@@ -2572,7 +2574,10 @@ fn check_performed_let(
 /// surface names and only the synthesized scrutinee reaches it.
 #[derive(Clone)]
 enum SequencedBody<'a> {
-    Let(&'a RExpr),
+    Let {
+        name: &'a str,
+        body: &'a RExpr,
+    },
     Scrutinee { equation: Option<&'a str>, arms: &'a [RMatchArm] },
     Application { expr: RExpr, slot: usize },
 }
@@ -2586,7 +2591,7 @@ impl<'a> SequencedBody<'a> {
         let position = cx.ctx.len();
         cx.push_match_binder(binder_ty.clone(), MatchBinderOrigin::UserLocal);
         match self {
-            SequencedBody::Let(body) => {
+            SequencedBody::Let { body, .. } => {
                 cx.push_let_latent(latent);
                 Cow::Borrowed(*body)
             }
@@ -2618,15 +2623,31 @@ impl<'a> SequencedBody<'a> {
         cx.pop_let_latent();
     }
 
+    /// The result of the performed RHS is bound to the `let`'s name, and can be an action
+    /// itself. The other forms bind no name that a program could read.
+    fn refuse_unread_action(
+        &self,
+        cx: &ElabCtx<'_>,
+        binder_ty: &Term,
+        span: &Span,
+    ) -> Result<(), ElabError> {
+        match self {
+            SequencedBody::Let { name, body } => {
+                unread_action::unread_action(cx, name, binder_ty, body, span).map_or(Ok(()), Err)
+            }
+            SequencedBody::Scrutinee { .. } | SequencedBody::Application { .. } => Ok(()),
+        }
+    }
+
     /// The form the bind falls back to when its RHS is not a performed tree.
     fn check_unsequenced(
         self, cx: &mut ElabCtx, ty_opt: &Option<RType>, rhs: &RExpr,
         expected: &Term, span: &Span, result_predicates: &[ResultPredicate],
     ) -> Result<Term, ElabError> {
         match self {
-            SequencedBody::Let(body) => {
+            SequencedBody::Let { name, body } => {
                 let mut walk = let_group::LetWalk::new(
-                    ty_opt, rhs, body, span, Some(expected), result_predicates,
+                    name, ty_opt, rhs, body, span, Some(expected), result_predicates,
                 );
                 walk.run_unsequenced(cx);
                 walk.into_checked()
@@ -2644,9 +2665,9 @@ impl<'a> SequencedBody<'a> {
         self, cx: &mut ElabCtx, ty_opt: &Option<RType>, rhs: &RExpr, span: &Span,
     ) -> Result<(Term, Term), ElabError> {
         match self {
-            SequencedBody::Let(body) => {
+            SequencedBody::Let { name, body } => {
                 let mut walk =
-                    let_group::LetWalk::new(ty_opt, rhs, body, span, None, &[]);
+                    let_group::LetWalk::new(name, ty_opt, rhs, body, span, None, &[]);
                 walk.run_unsequenced(cx);
                 walk.into_inferred()
             }
@@ -2689,6 +2710,7 @@ fn check_sequenced_bind(
             reason: "ensures on a sequenced let needs an explicit checked result".into(),
         });
     }
+    body.refuse_unread_action(cx, &binder_ty, span)?;
     let latent = let_latent(cx, ty_opt, rhs, &binder_ty, true);
     let body_expr = body.enter(cx, &binder_ty, latent, rhs, span);
     let checked = check_result_position(cx, &body_expr, &weaken(expected, 1), span, &[]);
@@ -2706,6 +2728,7 @@ fn check_sequenced_bind(
 #[inline(never)]
 fn check_let(
     cx: &mut ElabCtx,
+    name: &str,
     ty_opt: &Option<RType>,
     rhs: &RExpr,
     body: &RExpr,
@@ -2713,10 +2736,23 @@ fn check_let(
     span: &Span,
     result_predicates: &[ResultPredicate],
 ) -> Result<Term, ElabError> {
-    let mut walk =
-        let_group::LetWalk::new(ty_opt, rhs, body, span, Some(expected), result_predicates);
+    let mut walk = let_group::LetWalk::new(
+        name,
+        ty_opt,
+        rhs,
+        body,
+        span,
+        Some(expected),
+        result_predicates,
+    );
     walk.run(cx);
     walk.into_checked()
+}
+
+/// Whether `goal` is an Ω proposition, so that what is checked at it is a proof.
+fn is_proposition(cx: &ElabCtx<'_>, goal: &Term) -> bool {
+    kernel_infer_in_context_open(cx, &cx.ctx, goal)
+        .is_ok_and(|classifier| matches!(whnf(cx.env, &cx.ctx, &classifier), Term::Omega(_)))
 }
 
 /// A performing let cannot be bound where there is no applicable result tree:
@@ -2735,12 +2771,8 @@ fn refuse_unsequenced_performed_let(
     }
     // A proof of an Ω proposition never runs, so its let binds the tree as a
     // value under study and drops no action.
-    if let Some(expected) = expected {
-        if let Ok(classifier) = kernel_infer_in_context_open(cx, &cx.ctx, expected) {
-            if matches!(whnf(cx.env, &cx.ctx, &classifier), Term::Omega(_)) {
-                return Ok(());
-            }
-        }
+    if expected.is_some_and(|expected| is_proposition(cx, expected)) {
+        return Ok(());
     }
     Err(ElabError::TypeMismatch {
         span: span.clone(),
@@ -3516,8 +3548,8 @@ fn check_returned_tail(
     predicates: &[ResultPredicate],
 ) -> Result<Term, ElabError> {
     match expr {
-        RExpr::RLet(_, ty, rhs, body, where_) =>
-            return check_let(cx, ty, rhs, body, expected, where_, predicates),
+        RExpr::RLet(name, ty, rhs, body, where_) =>
+            return check_let(cx, name, ty, rhs, body, expected, where_, predicates),
         RExpr::RIf { condition, then_branch, else_branch, span: where_ } =>
             return check_if(cx, condition, then_branch, else_branch, expected, where_, predicates),
         RExpr::RMatch { scrut, equation, arms, span: where_ } =>
@@ -3610,8 +3642,8 @@ fn check_with_result_predicates(
     match expr {
         RExpr::RIf { condition, then_branch, else_branch, span } =>
             check_if(cx, condition, then_branch, else_branch, expected, span, &predicates),
-        RExpr::RLet(_, ty, rhs, body, span) =>
-            check_let(cx, ty, rhs, body, expected, span, &predicates),
+        RExpr::RLet(name, ty, rhs, body, span) =>
+            check_let(cx, name, ty, rhs, body, expected, span, &predicates),
         RExpr::RMatch { scrut, equation, arms, span } =>
             check_match_result(cx, scrut, equation.as_deref(), arms, expected, span, &predicates),
         _ => {
@@ -3833,8 +3865,8 @@ fn check(cx: &mut ElabCtx, expr: &RExpr, expected: &Term, _span: &Span) -> Resul
             Term::Pi(dom, cod) => check_lambda_at_pi(cx, *dom, &cod, body, lam_span),
             _ => check_lambda_at_subset(cx, expr, expected, lam_span),
         },
-        RExpr::RLet(_name, ty_opt, rhs, body, span) => {
-            check_let(cx, ty_opt, rhs, body, expected, span, &[])
+        RExpr::RLet(name, ty_opt, rhs, body, span) => {
+            check_let(cx, name, ty_opt, rhs, body, expected, span, &[])
         }
         RExpr::ROld(inner, span) => {
             let Some(pre_state) = cx.space_pre_state.clone() else {
@@ -15865,12 +15897,13 @@ fn infer_unannotated_lambda_error(span: &Span) -> Result<(Term, Term), ElabError
 #[inline(never)]
 fn infer_let(
     cx: &mut ElabCtx,
+    name: &str,
     ty_opt: &Option<RType>,
     rhs: &RExpr,
     body: &RExpr,
     span: &Span,
 ) -> Result<(Term, Term), ElabError> {
-    let mut walk = let_group::LetWalk::new(ty_opt, rhs, body, span, None, &[]);
+    let mut walk = let_group::LetWalk::new(name, ty_opt, rhs, body, span, None, &[]);
     walk.run(cx);
     walk.into_inferred()
 }
@@ -15880,9 +15913,9 @@ fn infer_let(
 #[inline(never)]
 fn infer_performed_let(
     cx: &mut ElabCtx,
-    ty_opt: &Option<RType>, rhs: &RExpr, body: &RExpr, span: &Span,
+    name: &str, ty_opt: &Option<RType>, rhs: &RExpr, body: &RExpr, span: &Span,
 ) -> Result<(Term, Term), ElabError> {
-    infer_sequenced_bind(cx, ty_opt, rhs, SequencedBody::Let(body), span)
+    infer_sequenced_bind(cx, ty_opt, rhs, SequencedBody::Let { name, body }, span)
 }
 
 /// `infer`'s match arm. A performing scrutinee takes the sequenced slot, as in
@@ -15939,6 +15972,7 @@ fn infer_sequenced_bind(
             reason: "inferred let has no informative checked equation".into(),
         });
     }
+    body.refuse_unread_action(cx, &binder_ty, span)?;
     let latent = let_latent(cx, ty_opt, rhs, &binder_ty, true);
     let body_expr = body.enter(cx, &binder_ty, latent, rhs, span);
     let inferred = infer(cx, &body_expr);
@@ -16128,7 +16162,7 @@ fn infer(cx: &mut ElabCtx, expr: &RExpr) -> Result<(Term, Term), ElabError> {
 
         RExpr::RLam(_, _, span) => infer_unannotated_lambda_error(span),
 
-        RExpr::RLet(_x, ty_opt, rhs, body, span) => infer_let(cx, ty_opt, rhs, body, span),
+        RExpr::RLet(x, ty_opt, rhs, body, span) => infer_let(cx, x, ty_opt, rhs, body, span),
 
         RExpr::ROld(inner, span) => infer_old(cx, inner, span),
 

@@ -301,7 +301,7 @@ pin!(
     space(
         TWO_CELLS,
         FIRE,
-        "    let k = match idle { MkPBox f ↦ f } in\n    let ignored = k MkUnit in MkUnit",
+        "    let k = match idle { MkPBox f ↦ f } in\n    let t = k MkUnit in (t, MkUnit).2",
         false
     ),
     PrintsB
@@ -342,7 +342,7 @@ pin!(
     space(
         "mut held : PBox = MkPBox quiet",
         FIRE,
-        "    match held { MkPBox f ↦ let ignored = f MkUnit in MkUnit }",
+        "    match held { MkPBox f ↦ let t = f MkUnit in (t, MkUnit).2 }",
         false
     ),
     PrintsB
@@ -464,7 +464,7 @@ pin!(
     space(
         "mut act : HostIO ReadOnly Unit = action MkUnit",
         "proc peek () : Unit visits [Holder] =",
-        "    let t = act in MkUnit",
+        "    let t = act in (t, MkUnit).2",
         false
     ),
     PrintsB

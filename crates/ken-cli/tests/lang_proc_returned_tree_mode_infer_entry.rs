@@ -48,6 +48,12 @@ fn assert_refusal(name: &str, command: &str, program: &str, code: &str) {
     );
 }
 
+fn assert_accepts(name: &str, program: &str) {
+    let output = cli(&format!("{name}-tree-arms"), "check", program);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{name}: {stderr}");
+}
+
 /// The typed Strict verdict must repeat the existing CLI oracle's kind.
 /// MEASURED: the same generated source with persisted checked imports reaches
 /// the stated K0004/E0013 arm through both the CLI and direct Strict entry.
@@ -66,26 +72,30 @@ fn assert_strict_refusal(program: &str, expected: &str) {
 }
 
 /// The plain arm is a named constant, since a numeric literal at the tree arm's
-/// type is refused before the kernel compares the arms (Spec 35 §4).
+/// type is refused before the kernel compares the arms (Spec 35 §4). The body
+/// reads `r`, since a `let` whose action nothing reads is refused for that
+/// (Spec 36 §2.4). The twin with two tree arms is accepted, so the plain arm is
+/// what each program is refused for.
 fn assert_inferred_subterm(case: usize) {
     const FOUR: &str = "const four : Int = 4\n";
     const MATCH: &str =
         "match True { True ↦ (ITree.Ret ConsoleOp console_resp Int 3 : IO Int); False ↦ four }";
+    const TREE_ARM: &str = "False ↦ (ITree.Ret ConsoleOp console_resp Int 4 : IO Int)";
     let cases = [
-        ("let-rhs", format!("let r = {MATCH} in 1"), "K0004"),
+        ("let-rhs", format!("let r = {MATCH} in (r, 1).2"), "K0004"),
         (
             "nested-let-rhs",
-            format!("let r = (let u = MkUnit in {MATCH}) in 1"),
+            format!("let r = (let u = MkUnit in {MATCH}) in (r, 1).2"),
             "K0004",
         ),
         (
             "scrutinee",
-            format!("match (let r = {MATCH} in True) {{ True ↦ 1; False ↦ 2 }}"),
+            format!("match (let r = {MATCH} in (r, True).2) {{ True ↦ 1; False ↦ 2 }}"),
             "K0004",
         ),
         (
             "condition",
-            format!("if (let r = {MATCH} in True) then 1 else 2"),
+            format!("if (let r = {MATCH} in (r, True).2) then 1 else 2"),
             "E0013",
         ),
     ];
@@ -96,6 +106,9 @@ fn assert_inferred_subterm(case: usize) {
     assert_refusal(&format!("const-{name}"), "check", &control, code);
     assert_strict_refusal(&changed, code);
     assert_strict_refusal(&control, code);
+    for program in [changed, control] {
+        assert_accepts(name, &program.replace("False ↦ four", TREE_ARM));
+    }
 }
 
 #[test]
@@ -140,10 +153,15 @@ fn pure_ret_arm_controls_run_form_type_mismatch() {
     let control = source(
         "const c : Bool -> String = \\b. let r = match b { True ↦ \
          (ITree.Ret ConsoleOp console_resp Unit MkUnit : IO Unit); \
-         False ↦ MkUnit } in \"done\"",
+         False ↦ MkUnit } in (r, \"done\").2",
     );
     assert_refusal("const-run-control", "check", &control, "K0004");
     assert_strict_refusal(&control, "K0004");
+    let tree_arm = "False ↦ (ITree.Ret ConsoleOp console_resp Unit MkUnit : IO Unit)";
+    assert_accepts(
+        "const-run-control",
+        &control.replace("False ↦ MkUnit", tree_arm),
+    );
 }
 
 #[test]

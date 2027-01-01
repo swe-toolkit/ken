@@ -400,7 +400,10 @@ proc odd (t : Says Bool) (n : Nat) : HostIO ReadOnly Unit visits [Console] =
 fn a_let_holds_what_does_not_act_there() {
     writes(
         &[
-            Form("let u = b.quiet 1 in say \"two\"", &["two"]),
+            Form(
+                "let u = b.quiet 1 in host_bind ReadOnly Unit Unit u (λ_. say \"two\")",
+                &["two"],
+            ),
             Form(
                 "let r : Rec = { f = t.say_it, z = 1 } in let u = r.f 1 in say \"two\"",
                 BOTH,

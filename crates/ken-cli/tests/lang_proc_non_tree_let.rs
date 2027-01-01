@@ -258,7 +258,8 @@ fn constructor_holds_an_action_directly_without_performing_it() {
 #[test]
 fn tree_typed_rhs_with_empty_row_is_a_value() {
     let source = with_main(
-        "proc keep (t : IO (Result IOError Unit)) : Int visits [Console] = let u = t in 1",
+        "proc keep (t : IO (Result IOError Unit)) : Int visits [Console] =\n  \
+           let u = t in (u, 1).2",
     );
     assert_checks("tree-value-no-row", &source);
 }
