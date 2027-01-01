@@ -20,6 +20,9 @@ use ken_elaborator::ElabEnv;
 use ken_kernel::{Decl, PrimReduction};
 use tempfile::TempDir;
 
+#[path = "support/stopped_program.rs"]
+mod stopped_program;
+
 // The debug process reached `serving` in 83–117 s locally. Use the KV
 // witness's 360 s startup watchdog for loaded runners, separate from wire I/O.
 const START: Duration = Duration::from_secs(360);
@@ -584,6 +587,45 @@ fn idle_close_counts_from_the_last_receipt() {
         close >= IDLE_ALLOWANCE,
         "idle EOF {close:?} after the last write is earlier than the allowance"
     );
+    run.stop();
+}
+
+/// CAT-SERVICE-GOES-ON-AFTER-A-STOP AC-1 and AC-2, on `Application.Service.Lifecycle`. Durable
+/// invariant. MEASURED: a peer with a partial request, silent while the service is stopped for
+/// longer than the allowance, reads EOF after that within the bound of the rows above. A new
+/// peer is answered, and TERM ends the service with 0 as always. CLAIMED: the service goes on
+/// after Ctrl-Z and `fg`, and a stop keeps no idle peer. GAP: that the time of the stop counts
+/// is measured on the wait itself, in `rt_await_readiness_after_a_stop`.
+#[test]
+fn a_stopped_service_serves_on_and_closes_the_idle_peer() {
+    let mut run = idle_fixture();
+    let mut partial = run.connect();
+    partial
+        .get_ref()
+        .set_read_timeout(Some(IDLE_READ_WATCHDOG))
+        .unwrap();
+    send(&mut partial, b"GET /files/");
+    stopped_program::stop_the_waiting(run.child.id());
+    thread::sleep(IDLE_ALLOWANCE);
+    assert!(
+        !run.exited(),
+        "the service has ended at the stop: {}",
+        run.log()
+    );
+    let goes_on = Instant::now();
+    stopped_program::go_on(run.child.id());
+    let received = partial.read(&mut [0]);
+    let close = goes_on.elapsed();
+    eprintln!("idle EOF {close:?} after the stop (bound {IDLE_CLOSE_BOUND:?})");
+    assert_eq!(
+        received.ok(),
+        Some(0),
+        "the idle peer must reach EOF without a reply"
+    );
+    assert!(close <= IDLE_CLOSE_BOUND, "late idle EOF: {close:?}");
+    let mut next = run.connect();
+    send(&mut next, b"GET /files/empty HTTP/1.1\r\n\r\n");
+    reply(&mut next, 200, b"", b"unservable sentinel");
     run.stop();
 }
 

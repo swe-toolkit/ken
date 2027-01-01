@@ -21,9 +21,10 @@ policy, then thaw each reply and send it to completion before waiting again.
 Short writes re-thaw only the remaining suffix.
 
 SIGTERM or SIGINT stops the service when observed through its signal claim.
-Budget exhaustion takes the same shutdown path. Shutdown closes the
-listener and all connections, dropping partial requests. The budget counts
-loop events, not requests. An invalid argument list, path syntax or decimal
+Budget exhaustion takes the same shutdown path. Shutdown closes the listener and
+all connections, dropping partial requests. The budget counts loop events, not
+requests. A service that is stopped and goes on, as with Ctrl-Z and `fg`, serves
+on, and that is no loop event. An invalid argument list, path syntax or decimal
 budget exits 2; a failure to establish or settle the brackets exits 70.
 
 Each accept nests the rest of the run within its bracket; use a small budget.

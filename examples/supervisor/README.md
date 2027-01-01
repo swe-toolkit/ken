@@ -34,9 +34,11 @@ exits 0; a failed bracket exits 70.
 - A process-group signal can reach both the worker and the CLI parent. The
   forwarded copy can arrive after claim release restores the program mask, so
   exit 0 is not guaranteed for group delivery.
-- Spurious wakes spend fuel. The initial fuel is twice the sum of each plan
-  entry's restart bound plus one, then two more. Exhaustion requests shutdown
-  through the same transition function and returns through bracket settlement.
+- Spurious wakes spend fuel. Ctrl-Z and `fg` don't: the supervisor is stopped
+  with its children and goes on with them, however often. The initial fuel is
+  twice the sum of each plan entry's restart bound plus one, then two more.
+  Exhaustion requests shutdown through the same transition function and returns
+  through bracket settlement.
 - The example also builds with `ken native-build`, and the executable takes the
   same arguments. On a stack of 8 MiB it has room for about 370 launches,
   counting restarts. A longer run fails and can leave children running. A

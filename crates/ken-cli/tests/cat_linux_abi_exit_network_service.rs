@@ -12,6 +12,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
+#[path = "support/stopped_program.rs"]
+mod stopped_program;
 #[path = "support/waiting_service.rs"]
 mod waiting_service;
 
@@ -347,6 +349,17 @@ fn empty_and_overlong_lines_close_only_their_own_connection() {
     b.eof();
 }
 
+/// CAT-SERVICE-GOES-ON-AFTER-A-STOP AC-1. Durable invariant. MEASURED: the replies and the end
+/// of a service that is stopped six times, and has a budget for four events.
+/// CLAIMED: a service goes on after Ctrl-Z and `fg`, and a stop is no event of its loop.
+/// GAP: under `ken run`. The native build below runs the same scenario.
+#[test]
+fn a_stopped_service_serves_on() {
+    let ended = stopped_often(Executor::Interpreter);
+    assert_eq!(ended.replies, [&b"1 a\n"[..], b"2 b\n"]);
+    assert_eq!((ended.exit, ended.stdout.as_str()), (Some(0), "serving\n"));
+}
+
 fn signal_shutdown(signal: libc::c_int) {
     let mut run = Run::start("64");
     let mut a = run.client();
@@ -534,6 +547,24 @@ fn exhausted_budget(executor: Executor<'_>) -> Transcript {
     run.transcript(IO, replies)
 }
 
+/// One accept, two requests and TERM, which is the whole budget, with more stops than that
+/// between the requests. TERM comes while the service is stopped.
+fn stopped_often(executor: Executor<'_>) -> Transcript {
+    let mut run = Run::start_on(executor, "4");
+    let mut a = run.client();
+    let mut replies = vec![a.answer(b"a\n", "the request before the stops")];
+    for _ in 0..6 {
+        stopped_program::stop_the_waiting(run.cli.id());
+        stopped_program::go_on(run.cli.id());
+    }
+    replies.push(a.answer(b"b\n", "the request after the stops"));
+    stopped_program::stop_the_waiting(run.cli.id());
+    // SAFETY: This pid is our unreaped direct child, not the test group.
+    assert_eq!(unsafe { libc::kill(run.cli.id() as i32, libc::SIGTERM) }, 0);
+    stopped_program::go_on(run.cli.id());
+    run.transcript(IO, replies)
+}
+
 fn invalid_arguments(executor: Executor<'_>, args: &[&str]) -> Transcript {
     let root = tempfile::tempdir_in("/tmp").unwrap();
     let args = args.iter().map(Path::new).collect::<Vec<_>>();
@@ -554,8 +585,8 @@ fn assert_native_matches_interpreter(
 /// code, stdout, stderr and every reply line of each scenario, beside the same
 /// scenario under `ken run`: two interleaved peers ended by TERM and by INT, a
 /// request at and past the line limit, twelve requests in one write, 200
-/// requests on one connection, an exhausted budget, and three invalid argument
-/// lists.
+/// requests on one connection, an exhausted budget, more stops than the budget
+/// has events, and three invalid argument lists.
 /// CLAIMED: line_service builds natively and matches the interpreter on these
 /// workloads. The rows above pin what that behavior is.
 /// GAP: parity is claimed for these workloads only. An accept nests the rest of
@@ -592,6 +623,7 @@ fn line_service_native_build_matches_the_interpreter() {
     assert_native_matches_interpreter("line limit", &executable, line_limit);
     assert_native_matches_interpreter("one write", &executable, requests_in_one_write);
     assert_native_matches_interpreter("budget", &executable, exhausted_budget);
+    assert_native_matches_interpreter("stops", &executable, stopped_often);
     // Condition 1 of program section 6: between two requests the service waits
     // for the next one, in one thread and without running.
     let mut waiting = Run::start_on(Executor::Native(&executable), "64");

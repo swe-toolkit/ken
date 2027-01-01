@@ -42,7 +42,7 @@ import Capability.System.Readiness
     Nonblocking,
     readiness_register,
     readiness_deregister,
-    readiness_wait,
+    await_readiness,
     ReadinessOutcome,
     ReadinessReady,
     ReadinessExpired,
@@ -393,7 +393,7 @@ proc observe
     FullAccess
     (Result ResourceError ReadinessOutcome)
     Body
-    (readiness_wait FullAccess set forever)
+    (await_readiness FullAccess set forever)
     (λanswer.
       match answer {
         Ok (ReadinessReady event _) ↦

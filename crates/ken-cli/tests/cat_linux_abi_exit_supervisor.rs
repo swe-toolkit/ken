@@ -4,7 +4,7 @@
 #![cfg(target_os = "linux")]
 
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::symlink;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 mod native_frames;
 #[path = "support/stated_stack.rs"]
 mod stated_stack;
+#[path = "support/stopped_program.rs"]
+mod stopped_program;
 #[path = "support/waiting_service.rs"]
 mod waiting_service;
 use ken_runtime::boundary_resource_profile::{
@@ -407,6 +409,63 @@ fn shutdown(executor: Executor<'_>, signal: i32, two_children: bool, claim: bool
     run.transcript()
 }
 
+/// More stops than the plan's budget of six events, then a failure of the child, which the plan
+/// restarts once. TERM comes while the supervisor is stopped, and the second child is reaped.
+/// Each child waits at a pipe with a name, so that the whole group is at rest before a stop.
+fn stopped_often(executor: Executor<'_>) -> Transcript {
+    let root = tempfile::tempdir().unwrap();
+    let gate = root.path().join("gate");
+    let made = Command::new("mkfifo").arg(&gate).status().unwrap();
+    assert!(made.success(), "mkfifo: {made}");
+    let script = "echo $$ >>pids; read line <gate; exit 3";
+    let argv = ["restart", "1", "/bin/sh", "waits", "-c", script];
+    let mut run = Run::launch(executor, root.path(), &argv);
+    run.ready(1);
+    for _ in 0..7 {
+        stopped_program::stop_the_waiting(run.cli.id());
+        stopped_program::go_on(run.cli.id());
+    }
+    // Opens without waiting, for as long as the child reads.
+    let mut opened = until(
+        || {
+            use std::os::unix::fs::OpenOptionsExt;
+            assert!(
+                run.cli.try_wait().unwrap().is_none(),
+                "the supervisor has ended"
+            );
+            let mut options = fs::OpenOptions::new();
+            options.write(true).custom_flags(libc::O_NONBLOCK);
+            options.open(&gate).ok()
+        },
+        || "the child does not read".to_owned(),
+    );
+    opened.write_all(b"\n").unwrap();
+    drop(opened);
+    let first = run.children.pop().unwrap();
+    until(
+        || (!first.running()).then_some(()),
+        || "the child goes on".to_owned(),
+    );
+    let second = until(
+        || {
+            assert!(
+                run.cli.try_wait().unwrap().is_none(),
+                "the supervisor has ended"
+            );
+            run.records().lines().nth(1).map(|pid| pid.parse().unwrap())
+        },
+        || "the child is not started again".to_owned(),
+    );
+    run.children.push(RecordedChild::open(second));
+    stopped_program::stop_the_waiting(run.cli.id());
+    run.send(libc::SIGTERM);
+    stopped_program::go_on(run.cli.id());
+    let status = run.wait();
+    assert_eq!(status.code(), Some(0), "{status:?}; {}", run.stderr());
+    assert!(run.children[0].reaped(), "the second child was not reaped");
+    run.transcript()
+}
+
 /// The example with only its signal claim replaced, in `twin`, beside a link
 /// to the catalog it imports.
 fn without_the_claim(twin: &Path) -> PathBuf {
@@ -446,6 +505,16 @@ fn supervisor_sigterm_reaps_both_children_unlike_missing_claim() {
 #[test]
 fn supervisor_sigint_reaps_the_child_without_restarting() {
     shutdown(Executor::Interpreter(&example()), libc::SIGINT, false, true);
+}
+
+/// CAT-SERVICE-GOES-ON-AFTER-A-STOP AC-1. Durable invariant. MEASURED: after more stops of the
+/// group than the plan's budget has events, a child that fails is started again, and TERM ends
+/// the supervisor with 0 and the child reaped. CLAIMED: Ctrl-Z and `fg` neither end the
+/// supervisor nor cost it an event. GAP: under `ken run`. The native build below runs the same
+/// scenario.
+#[test]
+fn a_stopped_supervisor_goes_on() {
+    assert_eq!(stopped_often(Executor::Interpreter(&example())).launches, 2);
 }
 
 /// Durable invariant: malformed groups fail before any attempt to run a plan.
@@ -580,6 +649,7 @@ fn supervisor_native_build_matches_the_interpreter() {
     });
     matches("TERM", &|on| shutdown(on, libc::SIGTERM, true, true));
     matches("INT", &|on| shutdown(on, libc::SIGINT, false, true));
+    matches("stops", &|on| stopped_often(on));
     for argv in MALFORMED {
         matches(&format!("{argv:?}"), &|on| refused(on, argv));
     }
