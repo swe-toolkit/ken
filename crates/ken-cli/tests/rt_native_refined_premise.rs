@@ -248,17 +248,17 @@ fn nested(head: &str, arms: [&str; 4]) -> String {
     )
 }
 
-/// Promise class: transition sentinel. It retires when native lowering reads
-/// the two match motives of `s`: a sibling telescope with a trailing premise,
-/// and a motive that eliminates the index. MEASURED: a recursive function over
-/// two indexed arguments that passes its premise on runs in the interpreter and
-/// is refused by the native build at the motive of `s`, for a function result,
-/// a `Nat` result and a lambda-bound premise. CLAIMED: the refusal is of the
-/// motive, not of the premise's type. THE GAP: lowering past it is unmeasured.
+/// Promise class: transition sentinel. It retires with
+/// `LANG-NATIVE-RECURSIVE-FUNCTION-ANSWERS-A-FUNCTION`. MEASURED: a recursive function over
+/// two indexed arguments that passes its premise on runs in the interpreter and is refused
+/// by the native build if it answers a function: of a number, or of the premise itself.
+/// CLAIMED: what is refused is the function that a recursive call answers. With a `Nat`
+/// for an answer the same match builds (the next test). THE GAP: lowering past it is
+/// unmeasured.
 #[test]
-fn a_nested_indexed_match_that_passes_its_premise_on_stops_at_its_motive() {
+fn a_recursive_function_that_passes_its_premise_on_and_answers_a_function_is_refused() {
     let call = "s (Suc (Suc Zero)) f1 f1 (same (Suc (Suc Zero)) f1 f1)";
-    for (name, declarations, answer) in [
+    for (name, declarations, answer, lane) in [
         (
             "function result",
             nested(
@@ -266,14 +266,7 @@ fn a_nested_indexed_match_that_passes_its_premise_on_stops_at_its_motive() {
                 ["λk. Suc k", "λk. k", "λk. k", "λk. s m i j p (Suc k)"],
             ),
             format!("{call} Zero"),
-        ),
-        (
-            "Nat result",
-            nested(
-                "fn s (n : Nat) (x : Fin n) (y : Fin n) (p : Holds (feq n x y)) : Nat",
-                ["Suc Zero", "Zero", "Zero", "Suc (s m i j p)"],
-            ),
-            call.to_string(),
+            ("N0001", "callee is not a closure"),
         ),
         (
             "lambda-bound premise",
@@ -287,31 +280,29 @@ fn a_nested_indexed_match_that_passes_its_premise_on_stops_at_its_motive() {
                 ],
             ),
             call.to_string(),
+            ("E0075", "unsupported_dependent_motive"),
         ),
     ] {
         let source = format!("{HEADER}{declarations}const answer : Nat = {answer}\n{MAIN}");
         let expected = (0, "tick\ntick\nend\n".to_string());
         assert_eq!(run_reference(name, &source), expected, "{name}");
         let (code, text) = native(&source).expect_err(name);
-        assert_eq!(code, "E0075", "{name}: {text}");
-        assert!(
-            text.contains("unsupported_dependent_motive"),
-            "{name}: {text}"
-        );
-        assert!(text.contains("decl:native-program::s "), "{name}: {text}");
+        assert_eq!(code, lane.0, "{name}: {text}");
+        assert!(text.contains(lane.1), "{name}: {text}");
     }
 }
 
 /// Promise class: durable invariant. MEASURED: the same match builds and prints
-/// what the interpreter prints when `p` goes to another function, when it is
-/// unused, and when the recursion has no premise. CLAIMED: these forms do not
-/// need the sentinel's motives. THE GAP: the first two are inlined at closed
-/// arguments.
+/// what the interpreter prints when the recursion passes `p` on, when `p` goes to
+/// another function, when it is unused, and when the recursion has no premise.
+/// CLAIMED: a premise about both indexed arguments is nothing at run time. THE
+/// GAP: the second and the third are inlined at closed arguments.
 #[test]
-fn a_nested_indexed_match_that_keeps_its_premise_matches_the_interpreter() {
+fn a_nested_indexed_match_with_a_premise_matches_the_interpreter() {
     let with_premise = "fn s (n : Nat) (x : Fin n) (y : Fin n) (p : Holds (feq n x y)) : Nat";
     let call = "s (Suc (Suc Zero)) f1 f1 (same (Suc (Suc Zero)) f1 f1)";
     for (name, head, last, answer) in [
+        ("passed on", with_premise, "Suc (s m i j p)", call),
         (
             "passed elsewhere",
             with_premise,

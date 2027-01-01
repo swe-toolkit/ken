@@ -16,6 +16,7 @@ use crate::checked_core::{
     canonical_decl_bytes, canonical_symbol_bytes, canonical_temporal_bytes, canonical_term_bytes,
     checked_core_declaration_body_view, emit_checked_core_package, semantic_fingerprint,
     validate_checked_core_package, validated_checked_core_package, validated_declaration_body_view,
+    validated_declaration_body_view_as_written,
     validated_declaration_body_view_with_type_arguments, AssumptionTrustKind,
     AssumptionTrustMetadata, BodyTypeArguments, CanonicalEncodingError, CheckedCoreArtifactInputs,
     CheckedCoreBodyTerm, CheckedCoreBodyViewError, CheckedCoreBodyViewSelection,
@@ -1565,6 +1566,177 @@ struct RecursiveInvocationTemplateCollector<'a> {
 }
 
 impl RecursiveInvocationTemplateCollector<'_> {
+    /// Records `term` if it is a recursive call. It stands apart from [`Self::visit`] so that
+    /// its many locals take no stack for each level of a deep term.
+    #[inline(never)]
+    fn record_call(
+        &mut self,
+        owner: &StableSymbol,
+        term: &Term,
+        context: &mut Context,
+    ) -> Result<(), CompilerDriverError> {
+        let (head, arguments) = term_application_spine_exact(term);
+        if let Term::Const { id, level_args } = head {
+            if let Some(callee) = self.symbols.get(id) {
+                if let Some((group, metadata)) = self.recursion.iter().find(|(_, metadata)| {
+                    metadata.group_members.contains(owner)
+                        && metadata.group_members.contains(callee)
+                }) {
+                    let head_type =
+                        ken_kernel::infer(self.env, context, head).map_err(|_| {
+                            CompilerDriverError::MissingClosureMetadata {
+                                section: "checked recursive invocation head type",
+                                symbol: owner.clone(),
+                            }
+                        })?;
+                    let normalized_head_type =
+                        ken_kernel::normalize(self.env, context, &head_type);
+                    let mut arity = 0usize;
+                    let mut cursor = normalized_head_type.clone();
+                    while let Term::Pi(_, codomain) = cursor {
+                        arity += 1;
+                        cursor = *codomain;
+                    }
+                    if arguments.len() > arity {
+                        return Err(CompilerDriverError::MissingClosureMetadata {
+                            section: "complete checked recursive invocation arity",
+                            symbol: owner.clone(),
+                        });
+                    }
+                    let arguments = arguments
+                        .iter()
+                        .map(|argument| (*argument).clone())
+                        .collect::<Vec<_>>();
+                    let result = ken_kernel::subst::instantiate_codomain(
+                        &normalized_head_type,
+                        &arguments,
+                    )
+                    .ok_or_else(|| {
+                        CompilerDriverError::MissingClosureMetadata {
+                            section: "checked recursive invocation result type",
+                            symbol: owner.clone(),
+                        }
+                    })?;
+                    // After substituting the supplied prefix, the remaining Pi
+                    // domains already live under the preceding missing binders.
+                    // Peel those domains into the eta body's context: the final
+                    // codomain is then the saturated result, with no index shift.
+                    let mut result = result;
+                    let mut eta_erased_parameters = Vec::new();
+                    let mut eta_context = None;
+                    if arguments.len() < arity {
+                        let extended = eta_context.insert(context.clone());
+                        for _ in arguments.len()..arity {
+                            let Term::Pi(domain, codomain) = result else {
+                                return Err(CompilerDriverError::MissingClosureMetadata {
+                                    section: "checked recursive invocation result type",
+                                    symbol: owner.clone(),
+                                });
+                            };
+                            let erased = crate::omega_erasure::is_omega_classified(
+                                self.checked,
+                                extended,
+                                &domain,
+                            )
+                            .map_err(|_| CompilerDriverError::MissingClosureMetadata {
+                                section: "checked recursive invocation eta parameter type",
+                                symbol: owner.clone(),
+                            })?;
+                            eta_erased_parameters.push(erased);
+                            extended.push(*domain);
+                            result = *codomain;
+                        }
+                    }
+                    let call_context = eta_context.as_ref().unwrap_or(context);
+                    let result = ken_kernel::normalize(self.env, call_context, &result);
+                    if matches!(result, Term::Pi(_, _)) {
+                        return Err(CompilerDriverError::MissingClosureMetadata {
+                            section: "partial checked recursive invocation result",
+                            symbol: owner.clone(),
+                        });
+                    }
+                    let local_telescope = call_context
+                        .types()
+                        .map(|entry| {
+                            checked_answer_interface_from_term(
+                                b"recursive-local-telescope",
+                                entry,
+                                self.symbol_table,
+                            )
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    // The callee endpoint is shared static code, so its
+                    // bytes must not depend on how many binders separate
+                    // this occurrence from the owner's parameters. Express
+                    // the result relative to the owner's telescope. A
+                    // result that mentions a call-local binder has no such
+                    // encoding; erasure refuses it only if the call reaches
+                    // a plan row, since this census also covers calls whose
+                    // callee owns no oriented frame.
+                    let call_local_binders = call_context
+                        .len()
+                        .saturating_sub(self.owner_parameter_depth);
+                    let result_endpoint =
+                        if mentions_context_binder_below(&result, call_local_binders) {
+                            crate::erasure::RecursiveResultEndpoint::CallLocal
+                        } else {
+                            let result = ken_kernel::subst::shift(
+                                &result,
+                                -(call_local_binders as i64),
+                                0,
+                            );
+                            crate::erasure::RecursiveResultEndpoint::OwnerRelative(
+                                checked_answer_interface_from_term(
+                                    b"recursive-normalized-result",
+                                    &result,
+                                    self.symbol_table,
+                                )?,
+                            )
+                        };
+                    let checked_node_id = *self
+                        .node_ids
+                        .get(&(head as *const Term))
+                        .ok_or_else(|| CompilerDriverError::MissingClosureMetadata {
+                            section: "checked recursive invocation preorder node",
+                            symbol: owner.clone(),
+                        })?;
+                    let seed = crate::erasure::CheckedRecursiveInvocationSeed {
+                        call_template_id: self.next_template_id,
+                        owner: owner.clone(),
+                        checked_node_id,
+                        callee: callee.clone(),
+                        level_instantiation: level_args
+                            .iter()
+                            .map(|level| format!("{level:?}").into_bytes())
+                            .collect(),
+                        recursion_group: group.clone(),
+                        scc_index: metadata.scc_index as u64,
+                        admission: match metadata.admission {
+                            RecursionAdmission::AcceptedStructural => 1,
+                            RecursionAdmission::AcceptedSizeChange => 2,
+                            RecursionAdmission::NonRecursive | RecursionAdmission::Rejected => {
+                                return Err(CompilerDriverError::MissingClosureMetadata {
+                                    section: "admitted checked recursive invocation",
+                                    symbol: owner.clone(),
+                                });
+                            }
+                        },
+                        arity,
+                        eta_erased_parameters,
+                        local_telescope,
+                        result_endpoint,
+                    };
+                    self.next_template_id = self
+                        .next_template_id
+                        .checked_add(1)
+                        .expect("compiler-private recursive call template identity exhausted");
+                    self.templates.push(seed);
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn visit(
         &mut self,
         owner: &StableSymbol,
@@ -1573,165 +1745,7 @@ impl RecursiveInvocationTemplateCollector<'_> {
         is_application_function: bool,
     ) -> Result<(), CompilerDriverError> {
         if !is_application_function {
-            let (head, arguments) = term_application_spine_exact(term);
-            if let Term::Const { id, level_args } = head {
-                if let Some(callee) = self.symbols.get(id) {
-                    if let Some((group, metadata)) = self.recursion.iter().find(|(_, metadata)| {
-                        metadata.group_members.contains(owner)
-                            && metadata.group_members.contains(callee)
-                    }) {
-                        let head_type =
-                            ken_kernel::infer(self.env, context, head).map_err(|_| {
-                                CompilerDriverError::MissingClosureMetadata {
-                                    section: "checked recursive invocation head type",
-                                    symbol: owner.clone(),
-                                }
-                            })?;
-                        let normalized_head_type =
-                            ken_kernel::normalize(self.env, context, &head_type);
-                        let mut arity = 0usize;
-                        let mut cursor = normalized_head_type.clone();
-                        while let Term::Pi(_, codomain) = cursor {
-                            arity += 1;
-                            cursor = *codomain;
-                        }
-                        if arguments.len() > arity {
-                            return Err(CompilerDriverError::MissingClosureMetadata {
-                                section: "complete checked recursive invocation arity",
-                                symbol: owner.clone(),
-                            });
-                        }
-                        let arguments = arguments
-                            .iter()
-                            .map(|argument| (*argument).clone())
-                            .collect::<Vec<_>>();
-                        let result = ken_kernel::subst::instantiate_codomain(
-                            &normalized_head_type,
-                            &arguments,
-                        )
-                        .ok_or_else(|| {
-                            CompilerDriverError::MissingClosureMetadata {
-                                section: "checked recursive invocation result type",
-                                symbol: owner.clone(),
-                            }
-                        })?;
-                        // After substituting the supplied prefix, the remaining Pi
-                        // domains already live under the preceding missing binders.
-                        // Peel those domains into the eta body's context: the final
-                        // codomain is then the saturated result, with no index shift.
-                        let mut result = result;
-                        let mut eta_erased_parameters = Vec::new();
-                        let mut eta_context = None;
-                        if arguments.len() < arity {
-                            let extended = eta_context.insert(context.clone());
-                            for _ in arguments.len()..arity {
-                                let Term::Pi(domain, codomain) = result else {
-                                    return Err(CompilerDriverError::MissingClosureMetadata {
-                                        section: "checked recursive invocation result type",
-                                        symbol: owner.clone(),
-                                    });
-                                };
-                                let erased = crate::omega_erasure::is_omega_classified(
-                                    self.checked,
-                                    extended,
-                                    &domain,
-                                )
-                                .map_err(|_| CompilerDriverError::MissingClosureMetadata {
-                                    section: "checked recursive invocation eta parameter type",
-                                    symbol: owner.clone(),
-                                })?;
-                                eta_erased_parameters.push(erased);
-                                extended.push(*domain);
-                                result = *codomain;
-                            }
-                        }
-                        let call_context = eta_context.as_ref().unwrap_or(context);
-                        let result = ken_kernel::normalize(self.env, call_context, &result);
-                        if matches!(result, Term::Pi(_, _)) {
-                            return Err(CompilerDriverError::MissingClosureMetadata {
-                                section: "partial checked recursive invocation result",
-                                symbol: owner.clone(),
-                            });
-                        }
-                        let local_telescope = call_context
-                            .types()
-                            .map(|entry| {
-                                checked_answer_interface_from_term(
-                                    b"recursive-local-telescope",
-                                    entry,
-                                    self.symbol_table,
-                                )
-                            })
-                            .collect::<Result<Vec<_>, _>>()?;
-                        // The callee endpoint is shared static code, so its
-                        // bytes must not depend on how many binders separate
-                        // this occurrence from the owner's parameters. Express
-                        // the result relative to the owner's telescope. A
-                        // result that mentions a call-local binder has no such
-                        // encoding; erasure refuses it only if the call reaches
-                        // a plan row, since this census also covers calls whose
-                        // callee owns no oriented frame.
-                        let call_local_binders = call_context
-                            .len()
-                            .saturating_sub(self.owner_parameter_depth);
-                        let result_endpoint =
-                            if mentions_context_binder_below(&result, call_local_binders) {
-                                crate::erasure::RecursiveResultEndpoint::CallLocal
-                            } else {
-                                let result = ken_kernel::subst::shift(
-                                    &result,
-                                    -(call_local_binders as i64),
-                                    0,
-                                );
-                                crate::erasure::RecursiveResultEndpoint::OwnerRelative(
-                                    checked_answer_interface_from_term(
-                                        b"recursive-normalized-result",
-                                        &result,
-                                        self.symbol_table,
-                                    )?,
-                                )
-                            };
-                        let checked_node_id = *self
-                            .node_ids
-                            .get(&(head as *const Term))
-                            .ok_or_else(|| CompilerDriverError::MissingClosureMetadata {
-                                section: "checked recursive invocation preorder node",
-                                symbol: owner.clone(),
-                            })?;
-                        let seed = crate::erasure::CheckedRecursiveInvocationSeed {
-                            call_template_id: self.next_template_id,
-                            owner: owner.clone(),
-                            checked_node_id,
-                            callee: callee.clone(),
-                            level_instantiation: level_args
-                                .iter()
-                                .map(|level| format!("{level:?}").into_bytes())
-                                .collect(),
-                            recursion_group: group.clone(),
-                            scc_index: metadata.scc_index as u64,
-                            admission: match metadata.admission {
-                                RecursionAdmission::AcceptedStructural => 1,
-                                RecursionAdmission::AcceptedSizeChange => 2,
-                                RecursionAdmission::NonRecursive | RecursionAdmission::Rejected => {
-                                    return Err(CompilerDriverError::MissingClosureMetadata {
-                                        section: "admitted checked recursive invocation",
-                                        symbol: owner.clone(),
-                                    });
-                                }
-                            },
-                            arity,
-                            eta_erased_parameters,
-                            local_telescope,
-                            result_endpoint,
-                        };
-                        self.next_template_id = self
-                            .next_template_id
-                            .checked_add(1)
-                            .expect("compiler-private recursive call template identity exhausted");
-                        self.templates.push(seed);
-                    }
-                }
-            }
+            self.record_call(owner, term, context)?;
         }
 
         match term {
@@ -2755,7 +2769,7 @@ fn checked_computational_ih_templates(
             .map(|plan| plan.collapsed_sigmas.clone())
             .unwrap_or_default();
         let mut runtime_body =
-            validated_declaration_body_view(validated, body_view_selection, owner)
+            validated_declaration_body_view_as_written(validated, body_view_selection, owner)
                 .map_err(|error| body_view_error(owner, error))?;
         crate::checked_core::project_lifted_ih_uses(&mut runtime_body.body, &checked_package.artifact.semantic)
             .map_err(|_| ComputationalIHTemplateCollector::runtime_shape_mismatch(owner, "nested_lifted_ih_use"))?;
@@ -9727,6 +9741,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
             }],
             computational_recursive_hypotheses: true,
             convoy_erased_proof_binder: false,
+            arguments: Vec::new(),
             support_elimination: None,
             lifted_host_match_ordinal: None,
             checked_node_id: None,
@@ -9897,6 +9912,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
             ],
             computational_recursive_hypotheses: true,
             convoy_erased_proof_binder: false,
+            arguments: Vec::new(),
             support_elimination: None,
             lifted_host_match_ordinal: None,
             checked_node_id: None,
@@ -10179,6 +10195,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps ReadOnly)
             ],
             computational_recursive_hypotheses: true,
             convoy_erased_proof_binder: false,
+            arguments: Vec::new(),
             support_elimination: None,
             lifted_host_match_ordinal: None,
             checked_node_id: None,

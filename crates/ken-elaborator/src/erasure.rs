@@ -7387,9 +7387,45 @@ fn lower_checked_host_computation(
     if matches!(term, CheckedCoreBodyTerm::Unreachable) {
         return Ok(lower_unreachable(&owner));
     }
+    // A `let` for a proof is no `let` at run time.
+    if let CheckedCoreBodyTerm::Let {
+        value,
+        body,
+        erased_value: true,
+        ..
+    } = term
+    {
+        if !matches!(value.as_ref(), CheckedCoreBodyTerm::ErasedOmegaSubterm) {
+            return Err(expression_lowering_error(
+                root,
+                "erased_let_value_not_omega",
+                "Ω let binder has an executable value",
+            ));
+        }
+        let mut body_path = path.to_vec();
+        body_path.push(18);
+        let inner = branch_remap
+            .cloned()
+            .unwrap_or_default()
+            .enter_binding(true);
+        return lower_checked_host_computation(
+            body,
+            declarations,
+            semantic,
+            stack,
+            root,
+            context_depth + 1,
+            spine,
+            Some(&inner),
+            &body_path,
+            native_plans,
+            parent_oriented_frame,
+        );
+    }
     // Normalization keeps a `let` only for a computation that can fault
-    // (`42 §2`): run it here, before the host computation it scopes. Binding a
-    // HostIO value does not perform it, but lowering one here would.
+    // (`42 §2`), and the decoder writes one for an argument of a match: run it here,
+    // before the host computation it scopes. Binding a HostIO value does not perform it,
+    // but lowering one here would.
     if let CheckedCoreBodyTerm::Let {
         value_type,
         value,
@@ -10450,7 +10486,9 @@ fn runtime_int_from_big_int(value: &BigInt) -> RuntimeIntV1 {
 /// order is unchanged: the scrutinee selects one arm (or the default traps),
 /// that arm builds its closure, then the arguments are evaluated and applied.
 /// Each arm receives a copy of the arguments, so only duplicable arguments
-/// commute; a partial application never does.
+/// commute; a partial application never does. An arm whose closure body only
+/// traps, such as one that can't be reached, becomes that trap: the call does
+/// nothing else, and native code has no return for such a body.
 fn apply_runtime_callee(callee: RuntimeExpr, args: Vec<RuntimeExpr>) -> RuntimeExpr {
     match callee {
         RuntimeExpr::Match {
@@ -10464,17 +10502,25 @@ fn apply_runtime_callee(callee: RuntimeExpr, args: Vec<RuntimeExpr>) -> RuntimeE
                 .into_iter()
                 .map(|case| {
                     let binders = case.binders as u32;
-                    RuntimeMatchCase {
-                        constructor: case.constructor,
-                        binders: case.binders,
-                        body: RuntimeExpr::Call {
-                            callee: Box::new(case.body),
+                    let body = match case.body {
+                        RuntimeExpr::LexicalClosure { body, .. }
+                            if matches!(*body, RuntimeExpr::Trap(_)) =>
+                        {
+                            *body
+                        }
+                        callee => RuntimeExpr::Call {
+                            callee: Box::new(callee),
                             args: args
                                 .iter()
                                 .cloned()
                                 .map(|arg| shift_runtime_vars(arg, binders, 0))
                                 .collect(),
                         },
+                    };
+                    RuntimeMatchCase {
+                        constructor: case.constructor,
+                        binders: case.binders,
+                        body,
                     }
                 })
                 .collect(),
@@ -14211,6 +14257,7 @@ mod px7l_tests {
             branches: Vec::new(),
             computational_recursive_hypotheses: true,
             convoy_erased_proof_binder: false,
+            arguments: Vec::new(),
             support_elimination: None,
             lifted_host_match_ordinal: None,
             checked_node_id: None,
@@ -14977,6 +15024,7 @@ mod px7l_tests {
             branches: Vec::new(),
             computational_recursive_hypotheses: false,
             convoy_erased_proof_binder: false,
+            arguments: Vec::new(),
             support_elimination: None,
             lifted_host_match_ordinal: None,
             checked_node_id: None,

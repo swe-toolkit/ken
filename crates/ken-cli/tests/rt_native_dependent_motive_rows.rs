@@ -135,3 +135,412 @@ fn p4_type_sorted_dependency_refuses_native_build() {
             .is_none()
     );
 }
+
+/// The head of each program below. Its exit status is 10 and what `main` computes; `n` is
+/// the number of operands.
+const HEAD: &str = r#"program capabilities FS ReadOnly
+import Capability.Console.Text (print_line)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+fn count (xs : List Bytes) : Nat = match xs { Nil ↦ Zero; Cons _ r ↦ Suc (count r) }
+fn num (n : Nat) : Int = match n { Zero ↦ 0; Suc m ↦ add_int 1 (num m) }
+fn bit (b : Bool) : Int = match b { True ↦ 1; False ↦ 2 }
+fn Holds (b : Bool) : Prop = Equal Bool b True
+fn small (n : Nat) : Bool = match n { Zero ↦ True; Suc m ↦ small m }
+theorem eqb (b : Bool) : Equal Bool b b = Refl
+theorem yes (b : Bool) : Holds True = eqb True
+theorem rfl (n : Nat) : Equal Nat n n = Refl
+theorem all (n : Nat) : Holds (small n) = match n { Zero ↦ yes True; Suc m ↦ all m }
+data Fin : Nat → Type where { FZero : (n : Nat) → Fin (Suc n); FSuc : (n : Nat) → Fin n → Fin (Suc n) }
+fn rank (n : Nat) (x : Fin n) : Int = match x { FZero _ ↦ 1; FSuc m y ↦ add_int 1 (rank m y) }
+proc say (t : String) : HostIO ReadOnly Unit visits [Console] = host_console ReadOnly Unit (print_line t)
+"#;
+
+/// A program whose `main` ends with 10 and `value`.
+fn ending_with(declarations: &str, value: &str) -> String {
+    format!(
+        "{HEAD}{declarations}\n\
+         proc main (input : ProcessInput) (_caps : ProgramCaps ReadOnly) \
+         : HostIO ReadOnly ExitCode visits [Console] =\n  \
+         match input {{ MkProcessInput a _ _ ↦ \
+         let n : Nat = count a in \
+         host_pure ReadOnly ExitCode (ExitCode.Failure (int_to_uint8_raw (add_int 10 ({value})))) }}\n"
+    )
+}
+
+/// A program whose `main` performs `action`, which answers a `ty`, and then ends with 10
+/// and `value`, which may name the answer `x`.
+fn performing(declarations: &str, ty: &str, action: &str, value: &str) -> String {
+    format!(
+        "{HEAD}{declarations}\n\
+         proc main (input : ProcessInput) (_caps : ProgramCaps ReadOnly) \
+         : HostIO ReadOnly ExitCode visits [Console] =\n  \
+         match input {{ MkProcessInput a _ _ ↦ \
+         host_bind ReadOnly ({ty}) ExitCode ({action}) (λx. \
+         host_pure ReadOnly ExitCode (ExitCode.Failure (int_to_uint8_raw (add_int 10 ({value}))))) }}\n"
+    )
+}
+
+const OPERANDS: [&str; 3] = ["1", "2", "3"];
+
+/// Builds the program, and runs it with 0 to 3 operands and under `ken run`. Each line of
+/// `ends` is the output and the exit status. `None` is a fault.
+fn assert_ends(name: &str, source: &str, ends: [(&str, Option<i32>); 4]) {
+    let scratch = scratch_with_catalog();
+    let root = scratch.path();
+    let build = native_build(root, source, LARGE_PROFILE);
+    let refusal = String::from_utf8_lossy(&build.stderr);
+    assert!(build.status.success(), "{name}: {refusal}");
+    for (count, (output, end)) in ends.into_iter().enumerate() {
+        let operands = &OPERANDS[..count];
+        let mut reference = vec!["run", "main.ken", "--"];
+        reference.extend_from_slice(operands);
+        let reference = run(root, KEN, &reference);
+        let native = run(root, "./native/ken-starter", operands);
+        assert_eq!(
+            reference.status.code(),
+            Some(end.unwrap_or(101)),
+            "{name} {operands:?}: {reference:?}"
+        );
+        assert_eq!(
+            native.status.code(),
+            Some(end.unwrap_or(1)),
+            "{name} {operands:?}: {native:?}"
+        );
+        let trap = String::from_utf8_lossy(&native.stderr).contains("ken native trap");
+        assert_eq!(trap, end.is_none(), "{name} {operands:?}: {native:?}");
+        for (lane, run) in [("ken run", reference), ("native", native)] {
+            let printed = String::from_utf8_lossy(&run.stdout);
+            assert_eq!(printed, output, "{name} {operands:?} {lane}");
+        }
+    }
+}
+
+/// The exit statuses of a program without output.
+fn silent(ends: [i32; 4]) -> [(&'static str, Option<i32>); 4] {
+    ends.map(|end| ("", Some(end)))
+}
+
+/// SOURCE: `spec/40-runtime/42-evaluation.md` §2; Architect evt_kmas5e1vzqhc. Promise class:
+/// durable invariant. MEASURED: functions whose answer's type names the matched number only
+/// in the index of a family, also as the parameter of a list and in the catalog's
+/// `fin_elements`, and functions of a type that a match computes to be `Int` in each arm,
+/// with 0 to 3 operands. CLAIMED: a type that differs only in what is not there at run time
+/// is one type for native code. THE GAP: three programs, one indexed family.
+#[test]
+fn an_answer_whose_type_differs_only_in_an_index_builds() {
+    let fins = ending_with(
+        "fn up (m : Nat) (xs : List (Fin m)) : List (Fin (Suc m)) = match xs { \
+           Nil ↦ Nil (Fin (Suc m)); Cons x r ↦ Cons (Fin (Suc m)) (FSuc m x) (up m r) }\n\
+         fn each (n : Nat) : List (Fin n) = match n { \
+           Zero ↦ Nil (Fin Zero); Suc m ↦ Cons (Fin (Suc m)) (FZero m) (up m (each m)) }\n\
+         fn total (n : Nat) (xs : List (Fin n)) : Int = match xs { \
+           Nil ↦ 0; Cons x r ↦ add_int (rank n x) (total n r) }",
+        "total n (each n)",
+    );
+    // 1 + 2 + … + n
+    assert_ends("list of Fin", &fins, silent([10, 11, 13, 16]));
+    let computed = ending_with(
+        "fn Ans (n : Nat) : Type = match n { Zero ↦ Int; Suc _ ↦ Int }\n\
+         fn f (n : Nat) : Ans n = match n { Zero ↦ 3; Suc _ ↦ 4 }\n\
+         fn take (n : Nat) : Ans n → Int = match n { Zero ↦ λx. x; Suc _ ↦ λx. add_int x 1 }",
+        "let v : Ans n = f n in add_int (take n v) (take n v)",
+    );
+    assert_ends("computed type", &computed, silent([16, 20, 20, 20]));
+}
+
+/// SOURCE: as above, and evt_74fh9260n50qd. Promise class: durable invariant. MEASURED:
+/// functions of two premises about the matched number, with a number behind, between or
+/// after them, or with a part of a pair, and one whose premise is another proposition in
+/// each arm; in `faults` the arm for 0 divides by its argument and the other one does not
+/// read it. CLAIMED: each arm gets its arguments in their order, and only the chosen arm
+/// runs. THE GAP: five programs, one matched family.
+#[test]
+fn a_function_of_premises_about_the_matched_value_builds() {
+    let both = "fn f (n : Nat) : Holds (small n) → Equal Nat n n → Int = match n { \
+                Zero ↦ λp q. 3; Suc m ↦ λp q. add_int 4 (num m) }";
+    let both = ending_with(both, "f n (all n) (rfl n)");
+    assert_ends("two premises", &both, silent([13, 14, 15, 16]));
+    let between = "fn f (n : Nat) : Holds (small n) → (d : Int) → Equal Nat n n → Int → Int = \
+                   match n { Zero ↦ λp d q e. sub_int d e; \
+                   Suc m ↦ λp d q e. add_int (sub_int e d) (num m) }";
+    let between = ending_with(between, "f n (all n) 9 (rfl n) 11");
+    assert_ends("between", &between, silent([8, 12, 13, 14]));
+    // `h` counts its first operand down and hands `v` on, so the pair is not known.
+    let part = ending_with(
+        "fn f (n : Nat) : Equal Nat n n → (d : Int) → Equal Nat n n → Int = match n { \
+           Zero ↦ λp d q. d; Suc m ↦ λp d q. add_int d (num m) }\n\
+         fn h (k : Nat) (n : Nat) (v : Pair Int Int) : Int = match k { \
+           Zero ↦ add_int (f n (rfl n) v.1 (rfl n)) v.2; Suc j ↦ h j n v }",
+        "let v : Pair Int Int = (3, num n) in h n n v",
+    );
+    assert_ends("part of a pair", &part, silent([13, 14, 16, 18]));
+    let claims = ending_with(
+        "fn Claim (n : Nat) : Prop = match n { \
+           Zero ↦ Holds True; Suc _ ↦ Equal Nat Zero Zero }\n\
+         theorem claim (n : Nat) : Claim n = match n { Zero ↦ yes True; Suc _ ↦ rfl Zero }\n\
+         fn g (n : Nat) : Claim n → Int = match n { Zero ↦ λp. 3; Suc _ ↦ λq. 4 }",
+        "g n (claim n)",
+    );
+    assert_ends("two propositions", &claims, silent([13, 14, 14, 14]));
+    let faults = "fn f (n : Nat) : Equal Nat n n → Holds (small n) → (d : Int) → Int = \
+                  match n { Zero ↦ λp q d. div_int 6 d; Suc m ↦ λp q d. 5 }";
+    let faults = ending_with(faults, "f n (rfl n) (all n) 0");
+    let fifteen = ("", Some(15));
+    assert_ends("faults", &faults, [("", None), fifteen, fifteen, fifteen]);
+}
+
+/// SOURCE: `spec/40-runtime/42-evaluation.md` §2 and §5a; evt_kmas5e1vzqhc. Promise class:
+/// durable invariant. MEASURED: actions that print while they fold over the number of
+/// operands and answer a `Fin` or a list of them, one whose answer nobody reads, and one
+/// behind two premises. CLAIMED: each action runs once and in its place. THE GAP: four
+/// programs, all with the console.
+#[test]
+fn an_action_whose_answer_has_such_a_type_runs_once_and_in_order() {
+    let some = |ends: [(&'static str, i32); 4]| ends.map(|(output, end)| (output, Some(end)));
+    let pick = "proc pick (n : Nat) : HostIO ReadOnly (Fin (Suc n)) visits [Console] = match n { \
+        Zero ↦ host_bind ReadOnly Unit (Fin (Suc Zero)) (say \"zero\") \
+          (λ_. host_pure ReadOnly (Fin (Suc Zero)) (FZero Zero)); \
+        Suc m ↦ host_bind ReadOnly Unit (Fin (Suc (Suc m))) (say \"more\") \
+          (λ_. host_bind ReadOnly (Fin (Suc m)) (Fin (Suc (Suc m))) (pick m) \
+            (λx. host_pure ReadOnly (Fin (Suc (Suc m))) (FSuc (Suc m) x))) }";
+    let pick = performing(
+        pick,
+        "Fin (Suc (count a))",
+        "pick (count a)",
+        "rank (Suc (count a)) x",
+    );
+    let ends = some([
+        ("zero\n", 11),
+        ("more\nzero\n", 12),
+        ("more\nmore\nzero\n", 13),
+        ("more\nmore\nmore\nzero\n", 14),
+    ]);
+    assert_ends("fin", &pick, ends);
+    let unread =
+        "proc pick (n : Nat) : HostIO ReadOnly (List (Fin n)) visits [Console] = match n { \
+        Zero ↦ host_bind ReadOnly Unit (List (Fin Zero)) (say \"zero\") \
+          (λ_. host_pure ReadOnly (List (Fin Zero)) (Nil (Fin Zero))); \
+        Suc m ↦ host_bind ReadOnly (List (Fin m)) (List (Fin (Suc m))) (pick m) \
+          (λ_. host_bind ReadOnly Unit (List (Fin (Suc m))) (say \"more\") \
+            (λ_. host_pure ReadOnly (List (Fin (Suc m))) (Nil (Fin (Suc m))))) }";
+    let unread = performing(
+        unread,
+        "List (Fin (count a))",
+        "pick (count a)",
+        "num (count a)",
+    );
+    let ends = some([
+        ("zero\n", 10),
+        ("zero\nmore\n", 11),
+        ("zero\nmore\nmore\n", 12),
+        ("zero\nmore\nmore\nmore\n", 13),
+    ]);
+    assert_ends("unread", &unread, ends);
+    let premises = performing(
+        "proc act (n : Nat) : Holds (small n) → Equal Nat n n → \
+         HostIO ReadOnly Unit visits [Console] = match n { \
+         Zero ↦ λp q. say \"zero\"; Suc m ↦ λp q. say \"more\" }",
+        "Unit",
+        "act (count a) (all (count a)) (rfl (count a))",
+        "num (count a)",
+    );
+    let ends = some([
+        ("zero\n", 10),
+        ("more\n", 11),
+        ("more\n", 12),
+        ("more\n", 13),
+    ]);
+    assert_ends("premises", &premises, ends);
+}
+
+/// SOURCE: `spec/40-runtime/42-evaluation.md` §2; Architect evt_tcg4n483er45. Promise class:
+/// durable invariant. MEASURED: functions of two or three vectors of one length that match
+/// on one of them, on each in turn, or pass them on in another order, and of a shorter
+/// vector or a `Fin` beside the matched one; where the length is `Suc n`, or known from an
+/// outer match, the arm for `VNil` can't be reached. CLAIMED: such an arm takes the other
+/// arguments and is nothing at run time. THE GAP: eight programs, one matched family; the
+/// other argument is never computed in the call.
+#[test]
+fn a_match_on_one_of_several_vectors_of_a_length_builds() {
+    const VEC: &str = "data Vec (A : Type) : Nat → Type where { VNil : Vec A Zero; \
+        VCons : (n : Nat) → A → Vec A n → Vec A (Suc n) }\n\
+      fn sum (n : Nat) (v : Vec Int n) : Int = match v { \
+        VNil ↦ 0; VCons m a xs ↦ add_int a (sum m xs) }\n\
+      fn rep (n : Nat) (x : Int) : Vec Int n = match n { \
+        Zero ↦ VNil Int; Suc m ↦ VCons Int m x (rep m x) }\n";
+    let longer = "(n : Nat) (w : Vec Int (Suc n)) (u : Vec Int (Suc n)) : Int";
+    let three = "(n : Nat) (v : Vec Int n) (w : Vec Int n) (u : Vec Int n)";
+    // `h` calls `f` after it counted its first operand down, so that `f` stays a function
+    // of operands that are not known.
+    let counted = |f: String| {
+        format!("{f}\nfn h (k : Nat) {longer} = match k {{ Zero ↦ f n w u; Suc j ↦ h j n w u }}")
+    };
+    let twice = "h n n (rep (Suc n) 2) (rep (Suc n) 3)";
+    let thrice = "f n (rep n 1) (rep n 2) (rep n 3)";
+    for (name, declarations, value, ends) in [
+        (
+            "one of two",
+            counted(format!(
+                "fn f {longer} = match w {{ VCons m b ys ↦ add_int b 1 }}"
+            )),
+            twice.to_string(),
+            [13, 13, 13, 13],
+        ),
+        (
+            "the other one is read",
+            counted(format!(
+                "fn f {longer} = match w {{ VCons m b ys ↦ add_int b (sum (Suc m) u) }}"
+            )),
+            twice.to_string(),
+            [15, 18, 21, 24],
+        ),
+        (
+            "a shorter one is read",
+            format!(
+                "fn f (n : Nat) (w : Vec Int n) (v : Vec Int (Suc n)) : Int = \
+                 match v {{ VCons m a xs ↦ add_int a (sum m w) }}\n\
+                 fn h (k : Nat) (n : Nat) (w : Vec Int n) (v : Vec Int (Suc n)) : Int = \
+                 match k {{ Zero ↦ f n w v; Suc j ↦ h j n w v }}"
+            ),
+            "h n n (rep n 3) (rep (Suc n) 2)".to_string(),
+            [12, 15, 18, 21],
+        ),
+        (
+            "a number below the length is read",
+            format!(
+                "fn f (n : Nat) (w : Fin (Suc n)) (v : Vec Int (Suc n)) : Int = \
+                 match v {{ VCons m a xs ↦ add_int a (rank (Suc m) w) }}\n\
+                 fn h (k : Nat) (n : Nat) (w : Fin (Suc n)) (v : Vec Int (Suc n)) : Int = \
+                 match k {{ Zero ↦ f n w v; Suc j ↦ h j n w v }}"
+            ),
+            "h n n (FZero n) (rep (Suc n) 2)".to_string(),
+            [13, 13, 13, 13],
+        ),
+        (
+            "each in turn",
+            format!(
+                "fn f {three} : Int = match v {{ VNil ↦ 0; VCons m a xs ↦ match w {{ \
+                   VCons _ b ys ↦ match u {{ VCons _ c zs ↦ add_int a (add_int b c) }} }} }}\n\
+                 fn h (k : Nat) {three} : Int = match k {{ \
+                   Zero ↦ f n v w u; Suc j ↦ h j n v w u }}"
+            ),
+            "h n n (rep n 1) (rep n 2) (rep n 3)".to_string(),
+            [10, 16, 16, 16],
+        ),
+        (
+            "passed on in another order",
+            format!(
+                "fn f {three} : Int = match v {{ VNil ↦ sum n u; VCons m a xs ↦ match w {{ \
+                   VCons _ b ys ↦ add_int b (f m xs ys xs) }} }}"
+            ),
+            thrice.to_string(),
+            [10, 12, 14, 16],
+        ),
+        (
+            "a vector of sums",
+            format!(
+                "fn f {three} : Vec Int n = match v {{ VNil ↦ VNil Int; VCons m a xs ↦ match w {{ \
+                   VCons _ b ys ↦ match u {{ VCons _ c zs ↦ \
+                     VCons Int m (add_int a (add_int b c)) (f m xs ys zs) }} }} }}"
+            ),
+            format!("sum n ({thrice})"),
+            [10, 16, 22, 28],
+        ),
+        (
+            "every arm is reached",
+            format!(
+                "fn f {three} : Int = match v {{ \
+                   VNil ↦ sum n w; VCons m b ys ↦ add_int b (sum n u) }}\n\
+                 fn h (k : Nat) (n : Nat) (w : Vec Int n) : Int = match k {{ \
+                   Zero ↦ f n w w w; Suc j ↦ h j n w }}"
+            ),
+            "h n n (rep n 2)".to_string(),
+            [10, 14, 16, 18],
+        ),
+    ] {
+        let declarations = format!("{VEC}{declarations}");
+        assert_ends(name, &ending_with(&declarations, &value), silent(ends));
+    }
+}
+
+/// Asserts that the native build refuses the program with E0075, and that `ken run` ends with
+/// `with_one` for one operand.
+fn assert_unsupported(name: &str, source: &str, with_one: i32) {
+    let scratch = scratch_with_catalog();
+    let root = scratch.path();
+    let build = native_build(root, source, LARGE_PROFILE);
+    let refusal = String::from_utf8_lossy(&build.stderr);
+    assert_eq!(build.status.code(), Some(1), "{name}: {refusal}");
+    // `index` is refused at the cast from the type that an arm answers to the one it has to.
+    let lane = match name {
+        "index" => "in lane unsupported_checked_body_shape:",
+        _ => "in lane unsupported_dependent_motive:",
+    };
+    assert!(
+        refusal.contains("error[E0075]:") && refusal.contains(lane),
+        "{name}: {refusal}"
+    );
+    let reference = run(root, KEN, &["run", "main.ken", "--", "1"]);
+    assert_eq!(
+        reference.status.code(),
+        Some(with_one),
+        "{name}: {reference:?}"
+    );
+}
+
+/// SOURCE: evt_kmas5e1vzqhc and evt_74fh9260n50qd. Promise class: durable invariant for the
+/// first five, whose values differ at run time: a number or a truth value, as an argument,
+/// in a list, as a field of a family chosen by a number and as the index of a family, and a
+/// function of a proof or of a number. The last two are transition sentinels: they retire
+/// when a match can take an argument that computes. MEASURED: `ken run` runs each with one operand, and the native
+/// build refuses it as E0075. CLAIMED: native code never reads a value in the form of
+/// another type. THE GAP: seven programs.
+#[test]
+fn an_answer_whose_type_differs_at_run_time_is_refused() {
+    let ans = "fn Ans (n : Nat) : Type = match n { Zero ↦ Int; Suc _ ↦ Bool }\n\
+               fn f (n : Nat) : Ans n = match n { Zero ↦ 3; Suc _ ↦ True }\n";
+    let take = "fn take (n : Nat) : Ans n → Int = match n { Zero ↦ λx. x; Suc _ ↦ λx. bit x }";
+    let read = "let v : Ans n = f n in add_int (take n v) (take n v)";
+    let list = "fn each (n : Nat) : List (Ans n) = match n { \
+                  Zero ↦ Cons (Ans Zero) 3 (Nil (Ans Zero)); \
+                  Suc m ↦ Cons (Ans (Suc m)) True (Nil (Ans (Suc m))) }\n\
+                fn len (n : Nat) (xs : List (Ans n)) : Int = match xs { \
+                  Nil ↦ 0; Cons _ r ↦ add_int 1 (len n r) }";
+    let hold = "data Hold (n : Nat) : Type where { MkHold : Ans n → Hold n }\n\
+                fn hold (n : Nat) : Hold n = match n { \
+                  Zero ↦ MkHold Zero 3; Suc m ↦ MkHold (Suc m) True }\n\
+                fn read (n : Nat) (h : Hold n) : Int = match h { MkHold _ ↦ 5 }";
+    let index = "data Kind : Type → Type where { AnInt : Kind Int; ABool : Kind Bool }\n\
+                 fn of (a : Type) (k : Kind a) : a = match k { AnInt ↦ 3; ABool ↦ True }\n\
+                 fn h (j : Nat) (k : Kind Int) : Int = match j { Zero ↦ of Int k; Suc i ↦ h i k }";
+    // The arm that takes a proof is the second one: if the first arm did, the match would be
+    // refused also as one that still waits for a proof.
+    let mixed =
+        "fn Arg (n : Nat) : Type = match n { Zero ↦ Int → Int; Suc _ ↦ Holds True → Int }\n\
+                 fn f (n : Nat) : Arg n = match n { Zero ↦ λx. add_int x 1; Suc _ ↦ λp. 3 }\n\
+                 fn take (n : Nat) : Arg n → Int = match n { \
+                   Zero ↦ λg. g 5; Suc _ ↦ λg. g (yes True) }";
+    let same = "fn Ans (n : Nat) : Type = match n { Zero ↦ Int; Suc _ ↦ Int }\n\
+                fn f (n : Nat) : Ans n = match n { Zero ↦ 3; Suc _ ↦ 4 }\n\
+                fn take (n : Nat) : Ans n → Int = match n { Zero ↦ λx. x; Suc _ ↦ λx. add_int x 1 }";
+    // Bound first: an argument that computes would be refused whatever its type.
+    let take_twice = "let g : Arg n = f n in add_int (take n g) (take n g)";
+    let computes = "fn f (n : Nat) : Equal Nat n n → Holds (small n) → Int → Int = match n { \
+                    Zero ↦ λp q d. 3; Suc m ↦ λp q d. add_int d 1 }";
+    for (name, declarations, value, with_one) in [
+        ("argument", format!("{ans}{take}"), read, 12),
+        ("list", format!("{ans}{list}"), "len n (each n)", 11),
+        ("field", format!("{ans}{hold}"), "read n (hold n)", 15),
+        ("index", index.into(), "h n AnInt", 13),
+        ("proof or number", mixed.into(), take_twice, 16),
+        ("a computed value", same.into(), "take n (f n)", 15),
+        (
+            "computes",
+            computes.into(),
+            "f n (rfl n) (all n) (div_int 6 (num n))",
+            17,
+        ),
+    ] {
+        assert_unsupported(name, &ending_with(&declarations, value), with_one);
+    }
+}
