@@ -63,11 +63,13 @@ Function types carry a **latent row**: the arrow is written
 A → B   ≡   A →[∅] B     -- a pure arrow performs nothing on application
 ```
 
-A plain arrow on a parameter does not limit which function may be handed over;
-that function's row is charged where the call names it (§1.3). It says what the
-body may assume: applying the parameter yields a value. If the value is an
-action, the body holds an action that is not yet performed. A body whose `let`
-is to perform it writes the row on the arrow, `A →[ρ] B`.
+A plain arrow in the type of a parameter, `f : A → B`, does not limit which
+function may be handed over for `f`. If that function's own arrow has a row
+`ρ`, then `ρ` is charged at the call that names it as the argument (§1.3),
+and not where the body applies `f`. The plain arrow says what the body may
+assume: applying `f` yields a value. If the value is an action, the body
+holds an action that is not yet performed. A body whose `let` is to perform
+it writes the row on the arrow, `f : A →[ρ] B`.
 
 `ρ` is the effect a call to the function may perform — exactly what `visits ρ`
 pins at a boundary. The latent row sits on the **arrow**, not merely on the
