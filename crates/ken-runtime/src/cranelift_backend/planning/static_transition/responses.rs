@@ -1587,7 +1587,7 @@ fn checked_host_response_call(
     }
 }
 
-type ResponseParents = BTreeMap<StaticOriginId, (StaticOriginId, usize)>;
+pub(super) type ResponseParents = BTreeMap<StaticOriginId, (StaticOriginId, usize)>;
 type HostResponseRoutes = BTreeMap<StaticOriginId, BTreeMap<RuntimeSymbol, HostResponseRoute>>;
 
 mod relay_settlement;
@@ -1931,7 +1931,9 @@ impl StaticTransitionPlan<'_> {
     }
 }
 
-fn response_parents(plan: &StaticTransitionPlan<'_>) -> Result<ResponseParents, CraneliftBackendError> {
+pub(super) fn response_parents(
+    plan: &StaticTransitionPlan<'_>,
+) -> Result<ResponseParents, CraneliftBackendError> {
     let mut parents = BTreeMap::new();
     for occurrence in plan.source_occurrences.iter().flatten() {
         for (position, child) in plan
@@ -4250,6 +4252,7 @@ impl StaticTransitionPlan<'_> {
             ));
         }
         self.performed_steps = self.derive_performed_steps()?;
+        self.unbuilt_rests = self.derive_unbuilt_rests()?;
         let roles = super::brackets::BracketRoles::from(symbols);
         let static_regions = super::brackets::build_bracket_static_regions(self, &roles)?;
         let marked = self.marked_bracket_response_contexts(&static_regions)?;
@@ -4835,6 +4838,13 @@ impl StaticTransitionPlan<'_> {
             })();
             BRACKET_ORDINARY_OWNER_MUTATION.with(|slot| slot.set(true));
             return Err(result?);
+        }
+        if self.performed_steps != self.derive_performed_steps()?
+            || self.unbuilt_rests != self.derive_unbuilt_rests()?
+        {
+            return Err(planner_error(
+                "the installed performed steps and unbuilt rests are not their exact re-derivation",
+            ));
         }
         let (demands, marked_demands, mut p1_deferred) =
             match self.static_response_context_demands_filtered(None, false)? {

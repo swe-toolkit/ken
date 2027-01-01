@@ -8478,8 +8478,24 @@ impl<'a> Lowering<'a> {
         // the seat where the four-field selector's operands all exist
         // and where the exact token is claimed at most once.
         let mut continuation_result: Option<ClaimedContinuationResult> = None;
-        if let Some((frame_origin, case_index, recursive_positions)) =
-            selected_computational.as_ref()
+        let rest_is_unbuilt = self.static_transition_plan.rest_is_unbuilt(static_origin);
+        if let (true, Some((frame_origin, case_index, recursive_positions))) =
+            (rest_is_unbuilt, selected_computational.as_ref())
+        {
+            for position in recursive_positions.iter().copied() {
+                if let Some(identity) = self.static_transition_plan.continuation_call_binding_for(
+                    self.defining_emission_owner,
+                    static_origin,
+                    *frame_origin,
+                    *case_index as u32,
+                    position as u32,
+                )? {
+                    self.settle_call_of_an_unbuilt_rest(&identity)?;
+                }
+            }
+        }
+        if let (false, Some((frame_origin, case_index, recursive_positions))) =
+            (rest_is_unbuilt, selected_computational.as_ref())
         {
             // ---- `D3` — THE OUTER-REALIZATION DISPATCH, before any
             // ---- ordinary continuation-call resolution or emission.
@@ -10028,6 +10044,18 @@ impl<'a> Lowering<'a> {
             Some(ledger) => ledger.settle(identity, disposition),
             None => Ok(()),
         }
+    }
+
+    /// The planner minted a candidate for the call of a rest that is not built. There is
+    /// nothing to call.
+    fn settle_call_of_an_unbuilt_rest(
+        &mut self,
+        identity: &ContinuationCallIdentity,
+    ) -> Result<(), CraneliftBackendError> {
+        self.settle_continuation_candidate(
+            identity,
+            super::units::CandidateDisposition::RestNotBuilt,
+        )
     }
 
     /// The "still unconsumed" half of the `InlineNoCall` condition, and it is
@@ -14365,8 +14393,21 @@ impl<'a> Lowering<'a> {
         lowered: LoweringOperand,
         unit_env: &[LoweringEnvironmentBinding],
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        for edge in result_edges {
+            if self
+                .static_transition_plan
+                .rest_is_unbuilt(edge.producer_construct_origin)
+            {
+                self.settle_call_of_an_unbuilt_rest(&edge.identity)?;
+            }
+        }
         let mut residual = result_edges
             .iter()
+            .filter(|edge| {
+                !self
+                    .static_transition_plan
+                    .rest_is_unbuilt(edge.producer_construct_origin)
+            })
             .filter(|edge| {
                 // ⭐⭐ `RT-CONTSRC-PRODUCER-LOCAL` `D8k` — the residual is what
                 // NEITHER verified form has discharged.
@@ -18444,6 +18485,10 @@ impl<'a> Lowering<'a> {
                                     .map_or(0, |active| active.pending.len()),
                         )?
                     };
+                    // The word in the place of a rest that is not built cannot be decoded.
+                    let reads_no_rest = self
+                        .static_transition_plan
+                        .fold_reads_no_rest(eliminator.static_origin)?;
                     match selected_body {
                         Some(selection @ RecursiveUnitBodySelection::Exact(body))
                         | Some(selection @ RecursiveUnitBodySelection::ResidualExact { body, .. }) => {
@@ -18473,7 +18518,9 @@ impl<'a> Lowering<'a> {
                                     if residual.slot() != RecursiveCarrierSlotKey::of(slot) {
                                         return Err(unsupported(LoweringCause::PlannerInvariant, "RecursiveResidual", "the bound gate names a foreign slot"));
                                     }
-                                    let _ = self.decode_residual_child(builder, residual)?;
+                                    if !reads_no_rest {
+                                        let _ = self.decode_residual_child(builder, residual)?;
+                                    }
                                 }
                             }
                         }
@@ -18492,7 +18539,15 @@ impl<'a> Lowering<'a> {
                                     ));
                                 }
                             };
-                            self.guard_labelled_recursive_residual(builder, residual, eliminator, constructor, selected)?;
+                            if !reads_no_rest {
+                                self.guard_labelled_recursive_residual(
+                                    builder,
+                                    residual,
+                                    eliminator,
+                                    constructor,
+                                    selected,
+                                )?;
+                            }
                         }
                         None => {}
                     }
@@ -19249,6 +19304,33 @@ impl<'a> Lowering<'a> {
         Ok(constructed)
     }
 
+    /// The word that stands in the place of a rest that is not built. It says "explicit
+    /// entry trap": the process root takes an immediate exit status as the program's
+    /// answer, and the starter ends the program with that text for this payload. A reader
+    /// that looks for a node refuses the tag.
+    pub(super) const UNBUILT_REST: u64 = ((-4_i64 as u64)
+        << crate::boundary_value::BOUNDARY_TAG_BITS)
+        | crate::boundary_value::BoundaryTag::ImmediateExitStatus as u64;
+
+    /// Writes off the rest of the step at `step`, which nothing reads, and gives the word
+    /// that stands in its place.
+    pub(super) fn unbuilt_rest(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        step: StaticOriginId,
+        position: usize,
+    ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let rest = self
+            .static_transition_plan
+            .child_static_origin(step, position)?;
+        self.disposition_statically_unselected_source_subtree(
+            rest,
+            super::joins::UnselectedRootSeat::UnbuiltRest,
+        )?;
+        let word = builder.ins().iconst(types::I64, Self::UNBUILT_REST as i64);
+        Ok(LoweringOperand::Carried(CarriedBoundaryWord { word }))
+    }
+
     /// Descend through ordinary constructor arguments outside the recursive
     /// dispatch frame; the marked settlement path retains its own ordering.
     #[inline(never)]
@@ -19262,6 +19344,13 @@ impl<'a> Lowering<'a> {
         use std::ops::ControlFlow;
         let mut lowered_args = Vec::with_capacity(args.len());
         for (position, arg) in args.iter().enumerate() {
+            if self
+                .static_transition_plan
+                .field_is_unbuilt(parent.static_origin, position)
+            {
+                lowered_args.push(self.unbuilt_rest(builder, parent.static_origin, position)?);
+                continue;
+            }
             let arg = self.child_occurrence(parent, position, arg)?;
             let lowered = self.lower_expr(builder, arg, env)?;
             if let Some(dead) = protocol_only_child(&lowered) {
@@ -20734,7 +20823,11 @@ impl<'a> Lowering<'a> {
         // `lower_computational_producer_expr` stay fail-closed at
         // `value_at` for now, which is a refusal rather than a partial
         // descent.
-        let recognized = Self::recognized_constructor_worker_fields(args, env);
+        let mut recognized = Self::recognized_constructor_worker_fields(args, env);
+        if self.static_transition_plan.rest_is_unbuilt(static_origin) {
+            recognized.pop();
+            recognized.push(None);
+        }
         if recognized.iter().any(Option::is_some) {
             let constructed = self.static_worker_constructor_template(
                 builder, parent, constructor, args, &recognized, env,

@@ -341,6 +341,7 @@ impl<'src> Planner<'src> {
                 static_response_phase_a: None,
                 performed_steps: BTreeSet::new(),
                 plain_stored_steps: BTreeSet::new(),
+                unbuilt_rests: BTreeSet::new(),
                 pending_vis_settlements: PendingVisSettlements::default(),
                 relay_drive_pairs: BTreeMap::new(),
                 relay_routes: BTreeMap::new(),

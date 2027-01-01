@@ -18,9 +18,8 @@
 //! other steps and before the release; no stored action is performed; and none
 //! takes a performed step away. THE GAP: the resource is a buffer, or a mapping in two
 //! rows; an action is stored in a `List`, an `Option`, a pair, a record or the answer of
-//! a function. A native program still traps where it stores an action with two binds
-//! around a choice and performs a step after it
-//! (RT-NATIVE-STORED-ACTION-IS-NEVER-PERFORMED); no row here has that shape.
+//! a function. An action with a bracket in it is stored in
+//! `rt_native_stored_step_without_its_rest.rs`.
 
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
@@ -849,5 +848,190 @@ proc main (input : ProcessInput) (caps : ProgramCaps FullAccess)
     fn a_stored_choice_with_a_step_after_it_is_built() {
         let body = then(&say("one"), &counted(&[&chosen_and_more()], &three()));
         assert_same(&body, "one\nthree\n", "one\nthree\n", PASSED);
+    }
+}
+
+/// A stored step is built without its rest (Architect `evt_77x267n8m127p`). It was built
+/// with one that the program then read: with two binds around a choice, that ended the
+/// program in a trap before the next step.
+mod built_without_its_rest {
+    use super::*;
+
+    /// An action that does nothing.
+    const NOTHING: &str = "(host_pure FullAccess Said (Ok IOError Unit MkUnit))";
+
+    fn bound(one: &str, other: &str) -> String {
+        format!("(host_bind FullAccess Said Said {one} (λ_. {other}))")
+    }
+
+    /// Performs `one`, then `other` if it succeeded.
+    fn read(one: &str, other: &str) -> String {
+        format!(
+            "(host_bind FullAccess Said Said {one}
+               (λseen. match seen {{ Ok _ ↦ {other}; Err _ ↦ {NOTHING} }}))"
+        )
+    }
+
+    /// Two binds around a choice.
+    fn two_binds(chosen: &str) -> String {
+        bound(&bound(chosen, &say("s4")), &say("s5"))
+    }
+
+    fn s2_or_s3() -> String {
+        choose(&say("s2"), &say("s3"))
+    }
+
+    /// Stores `action`, then writes `s30`.
+    fn stored_then_a_write(action: &str) -> String {
+        counted(&[action], &then(&say("s30"), "passed"))
+    }
+
+    fn assert_kept_after_s1(action: &str) {
+        let body = then(&say("s1"), &stored_then_a_write(action));
+        assert_same(&body, "s1\ns30\n", "s1\ns30\n", PASSED);
+    }
+
+    #[test]
+    fn two_binds_around_a_choice() {
+        assert_kept_after_s1(&two_binds(&s2_or_s3()));
+    }
+
+    #[test]
+    fn two_binds_around_a_choice_with_a_pure_arm() {
+        assert_kept_after_s1(&two_binds(&choose(&say("s2"), NOTHING)));
+    }
+
+    #[test]
+    fn three_binds_around_a_choice() {
+        assert_kept_after_s1(&bound(&two_binds(&s2_or_s3()), &say("s6")));
+    }
+
+    #[test]
+    fn a_bind_around_a_choice_with_a_bind_around_a_choice_in_an_arm() {
+        let inner = bound(&choose(&say("s2"), &say("s8")), &say("s7"));
+        assert_kept_after_s1(&bound(&choose(&inner, &say("s3")), &say("s4")));
+    }
+
+    #[test]
+    fn after_a_checked_step_and_with_its_answer_matched() {
+        let stored = read(&bound(&s2_or_s3(), &say("s4")), &say("s5"));
+        let body = checked("Said", &say("s1"), &stored_then_a_write(&stored));
+        assert_same(&body, "s1\ns30\n", "s1\ns30\n", FAILED);
+    }
+
+    #[test]
+    fn after_a_performed_choice() {
+        let rest = then(&say("s8"), &stored_then_a_write(&two_binds(&s2_or_s3())));
+        let body = then(&choose(&say("s1"), &say("s9")), &rest);
+        assert_same(&body, "s1\ns8\ns30\n", "s9\ns8\ns30\n", PASSED);
+    }
+
+    /// The binds and the choice stand in functions of the program.
+    #[test]
+    fn two_binds_around_a_choice_made_by_functions() {
+        let helpers = "proc pick (c : Bool) (a : Act) (b : Act)
+    : HostIO FullAccess Said visits [FS, Console] =
+  match c { True ↦ a; False ↦ b }
+
+proc both (a : Act) (b : Act) : HostIO FullAccess Said visits [FS, Console] =
+  host_bind FullAccess Said Said a (λ_. b)
+
+proc main ";
+        let picked = format!(
+            "(pick (eq_int (bytes_length name) (1 : Int)) {} {})",
+            say("s2"),
+            say("s3")
+        );
+        let both = |one: &str, other: &str| format!("(both {one} {other})");
+        let action = both(&both(&picked, &say("s4")), &say("s5"));
+        let body = then(&say("s1"), &stored_then_a_write(&choose(NOTHING, &action)));
+        let built = Built::of(&program(&body).replace("proc main ", helpers));
+        assert_same_run(&built, "s1\ns30\n", "s1\ns30\n", PASSED);
+    }
+
+    // Right before, too: the action is stored and then performed. Only the stored copy
+    // loses its rest.
+
+    fn stored_and_performed(action: &str) -> String {
+        let perform = then(action, &then(&say("d1"), "passed"));
+        then(&say("a1"), &counted(&[action], &perform))
+    }
+
+    #[test]
+    fn a_choice_between_two_steps() {
+        let action = bound(&say("q1"), &bound(&s2_or_s3(), &say("q4")));
+        let body = stored_and_performed(&action);
+        assert_same(
+            &body,
+            "a1\nq1\ns2\nq4\nd1\n",
+            "a1\nq1\ns3\nq4\nd1\n",
+            PASSED,
+        );
+    }
+
+    #[test]
+    fn a_choice_with_an_arm_of_two_steps() {
+        let chosen = choose(&bound(&say("q2"), &say("q3")), &say("q4"));
+        let action = bound(&say("q1"), &bound(&chosen, &say("q5")));
+        let (one, other) = ("a1\nq1\nq2\nq3\nq5\nd1\n", "a1\nq1\nq4\nq5\nd1\n");
+        assert_same(&stored_and_performed(&action), one, other, PASSED);
+    }
+
+    #[test]
+    fn a_choice_in_an_arm_of_a_choice() {
+        let inner = bound(&choose(&say("q2"), &say("q3")), &say("q4"));
+        let chosen = choose(&inner, &say("q5"));
+        let action = bound(&say("q1"), &bound(&chosen, &say("q6")));
+        let (one, other) = ("a1\nq1\nq2\nq4\nq6\nd1\n", "a1\nq1\nq5\nq6\nd1\n");
+        assert_same(&stored_and_performed(&action), one, other, PASSED);
+    }
+
+    #[test]
+    fn two_binds_around_a_choice_after_a_step() {
+        let action = bound(&say("q1"), &two_binds(&s2_or_s3()));
+        let (one, other) = ("a1\nq1\ns2\ns4\ns5\nd1\n", "a1\nq1\ns3\ns4\ns5\nd1\n");
+        assert_same(&stored_and_performed(&action), one, other, PASSED);
+    }
+
+    #[test]
+    fn two_binds_that_match_the_answer() {
+        let chosen = read(&read(&s2_or_s3(), &say("s4")), &say("s5"));
+        let action = bound(&say("q1"), &chosen);
+        let (one, other) = ("a1\nq1\ns2\ns4\ns5\nd1\n", "a1\nq1\ns3\ns4\ns5\nd1\n");
+        let body = stored_and_performed(&action);
+        assert_same(&body, one, other, PASSED);
+    }
+
+    #[test]
+    fn arms_that_match_the_answer() {
+        let chosen = choose(&read(&say("q2"), &say("q3")), &read(&say("q4"), &say("q5")));
+        let action = bound(&say("q1"), &read(&chosen, &say("q6")));
+        let (one, other) = ("a1\nq1\nq2\nq3\nq6\nd1\n", "a1\nq1\nq4\nq5\nq6\nd1\n");
+        assert_same(&stored_and_performed(&action), one, other, PASSED);
+    }
+
+    #[test]
+    fn a_bracket_between_two_steps() {
+        let bracket = format!(
+            "(host_bind FullAccess Bracket Said
+               (withBuffer FullAccess Unit Unit (1 : Int) (λ_. {})) (λ_. {NOTHING}))",
+            then(&say("q2"), "passed")
+        );
+        let action = bound(&say("q1"), &bound(&bracket, &say("q4")));
+        let written = "a1\nq1\nq2\nq4\nd1\n";
+        assert_same(&stored_and_performed(&action), written, written, PASSED);
+    }
+
+    #[test]
+    fn a_step_taken_out_of_a_list() {
+        let first = "fn first (xs : List Act) (other : Act) : Act =
+  match xs { Nil ↦ other; Cons act _ ↦ act }
+
+proc main ";
+        let taken = format!("(first (Cons Act {} (Nil Act)) {NOTHING})", say("q2"));
+        let action = bound(&say("q1"), &bound(&taken, &say("q3")));
+        let text = program(&stored_and_performed(&action)).replace("proc main ", first);
+        let written = "a1\nq1\nq2\nq3\nd1\n";
+        assert_same_run(&Built::of(&text), written, written, PASSED);
     }
 }

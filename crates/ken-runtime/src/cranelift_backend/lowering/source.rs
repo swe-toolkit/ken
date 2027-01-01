@@ -2531,6 +2531,15 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
         // carrier path instead of demanding a template.
         lowered.push(value);
         control.continuation = *next;
+        // `Construct` took the argument away if it is a rest that is not built.
+        if remaining.is_empty()
+            && self
+                .static_transition_plan
+                .field_is_unbuilt(static_origin, lowered.len())
+        {
+            let rest = self.unbuilt_rest(builder, static_origin, lowered.len())?;
+            lowered.push(rest);
+        }
         Ok(if remaining.is_empty() {
             let destination_owner = self.defining_emission_owner.ok_or_else(|| {
                 unsupported(LoweringCause::PlannerInvariant,
@@ -3741,8 +3750,11 @@ eliminated_origin: static_origin,
                 // run and no pending constructor continuation, so the
                 // existing template can open its conservation ledger
                 // without restructuring partial machine state.
-                let recognized =
-                    Self::recognized_constructor_worker_fields(&args, &env);
+                let mut recognized = Self::recognized_constructor_worker_fields(&args, &env);
+                if self.static_transition_plan.rest_is_unbuilt(static_origin) {
+                    args.pop();
+                    recognized.pop();
+                }
                 if recognized.iter().any(Option::is_some) {
                     return Ok(SourceEvalStep::WorkerConstructor(Box::new(
                         SourceWorkerConstructor { parent, constructor, args, recognized, env, control },
