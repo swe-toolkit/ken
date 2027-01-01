@@ -667,8 +667,8 @@ fn written_turn (next : Cursor) (written : Result IOError Unit) : Turn Cursor IO
     Ok _ ↦ Again Cursor IOError next
   }
 
--- How one operand ended: with the cursor after its last octet written and the failure to report,
--- if any, or because standard output failed.
+-- How one operand ended: with the cursor after its last octet written and the failure to
+-- report, if any, or because standard output failed.
 data Outcome = Copied Cursor (Option ResourceError) | WriteFailed IOError
 
 fn outcome (cursor : Cursor) (answer : OperandAnswer (Fed Cursor IOError)) : Outcome =
@@ -795,9 +795,9 @@ not to this tool.
 
 **Memory of a native build.** A line option makes the output of a whole piece
 before it is written. With 65,536 nodes in the build's profile, `-n` has room for
-about 720 lines in one piece of 4,096 octets, and a file of shorter lines ends the
-program with exit 1. With 4,194,304 nodes a piece full of two-letter lines has
-room.
+about 720 lines in one piece of 4,096 octets. A file of shorter lines ends the
+program by SIGABRT, and it names the limit on standard error. With 4,194,304
+nodes a piece full of two-letter lines has room.
 
 ## The theorems
 
