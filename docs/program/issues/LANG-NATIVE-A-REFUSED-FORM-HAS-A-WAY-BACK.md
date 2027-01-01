@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-OUTER-RESULT-INSIDE-A-MATCH-WITH-ITS-OWN, LANG-NATIVE-KEPT-CHOICE-HIDES-A-FAULT, LANG-NATIVE-ONE-FOLD-UNDOES-THE-REPAIR-OF-ANOTHER]
-blocks: []
+blocks: [LANG-NATIVE-PERFORMING-HELPER-WRITTEN-OUT-AT-EVERY-CALL, LANG-NATIVE-FOLD-THAT-STAYS-IS-WALKED-TWICE]
 github: null
 origin: "Adversary 2027-01-01, evt_2e2k3pkhsvmjr and evt_71wd9vv0sbjeq (UNION-83): two regressions, refusals and not wrong answers. Architect, evt_52jt0sj2p0y30: both have one cause. Steward-framed the same day. L1."
 ---

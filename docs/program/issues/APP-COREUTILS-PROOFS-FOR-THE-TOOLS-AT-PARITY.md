@@ -6,7 +6,7 @@ owner: ergo
 size: L
 tier: T1
 gate: architect
-depends_on: [APP-COREUTILS-CAT-IS-PROVED]
+depends_on: [APP-COREUTILS-CAT-IS-PROVED, CAT-HOST-MODEL-OPENING-THAT-CHANGES-A-FILE]
 blocks: []
 github: null
 origin: "Operator 2026-12-31: \"yes, schedule the host model and cat proofs, and include proofs in the coreutils program in addition to breadth and GNU equivalence.\" Steward-framed the same day. L3b."
@@ -22,7 +22,12 @@ say what it does. From then on a tool is finished when it has both.
 ## Fixed inputs
 
 - **`cat` gives the form:** pure theorems first, then the whole program against
-  the host model, then the list of what is not proved.
+  the host model, then the list of what is not proved. Definitions and
+  statements stand on the page, long proofs in a file beside it, and a test
+  joins the two.
+- **Laws that exist already** are used and not proved again: those of
+  `Data.Collections.StepThrough` and `Capability.System.OperandModel`, which
+  come with `CAT-SYSTEM-IO-OPERAND-SOURCE`.
 - **Some have theorems already:** `tail` 56, `ls` 30, `cut` 18, `tr` 13, `sort`
   11, `head` 6, `wc` 4, `cp` 3. They are about parts of the programs; `uniq` has
   none on its page.

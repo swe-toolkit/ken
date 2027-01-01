@@ -6,7 +6,7 @@ owner: verify
 size: M
 tier: T1
 gate: architect
-depends_on: [RT-NATIVE-BYTES-AT-COMPUTED-INDEX]
+depends_on: [RT-NATIVE-BYTES-AT-COMPUTED-INDEX, LANG-NATIVE-PERFORMING-HELPER-WRITTEN-OUT-AT-EVERY-CALL]
 blocks: []
 github: null
 origin: "Research evt_69fc68p4z8pgr, 2026-12-31, asked by the Steward why dd and sort do not build natively, for the operator's ruling of that day: clear the common native refusals before linux ABI 2. L1."
@@ -41,6 +41,10 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Acceptance
 
+- **First of all,** build the three cuts and `dd` whole with
+  `LANG-NATIVE-PERFORMING-HELPER-WRITTEN-OUT-AT-EVERY-CALL`. Its prototype
+  builds `dd` whole in 86 s (`evt_zmcjz5z5bn7e`). If the three build and are
+  right, post that and stop: this package is then closed without code.
 - **AC-0 (Architect), before code.** For each of the three a program of at most
   60 lines and the place that refuses it. If two need repairs in different parts
   of the compiler, this package takes the N0003, and the others get packages of

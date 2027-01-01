@@ -6,8 +6,8 @@ owner: verify
 size: M
 tier: T1
 gate: architect
-depends_on: []
-blocks: []
+depends_on: [LANG-NATIVE-A-REFUSED-FORM-HAS-A-WAY-BACK]
+blocks: [RT-NATIVE-ANSWER-OF-A-CALLED-PROCEDURE-IN-A-BRACKET, RT-NATIVE-LOOP-OVER-BLOCKS-OF-DD]
 github: null
 origin: "Research evt_69fc68p4z8pgr, 2026-12-31, asked by the Steward why dd and sort do not build natively, for the operator's ruling of that day: clear the common native refusals before linux ABI 2. L1."
 ---
@@ -51,6 +51,9 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 - **AC-0 (Architect), before code.** Which procedures are kept as calls: size,
   number of calls, what they answer, and what they may take (a resource, a
   function, a buffer). How a kept call performs in each position.
+  Ruled in `evt_4zcddmbqc1m4d`: a procedure above 150 nodes is kept, the repair
+  of a kept answer stands in erasure, and the order of the tries is the one of
+  `LANG-NATIVE-A-REFUSED-FORM-HAS-A-WAY-BACK`, on which this is built.
 - **AC-1.** `w` at n = 10 and 12 builds in 5 s and equals `ken run`; its program
   grows by a constant for each helper.
 - **AC-2.** `dd` whole passes the normalizer within 30 s of processor time. Its

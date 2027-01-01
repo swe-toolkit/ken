@@ -6,7 +6,7 @@ owner: ergo
 size: M
 tier: T1
 gate: architect
-depends_on: [CAT-HOST-MODEL, CAT-COMMAND-LINE-DESCRIBED-OPTIONS]
+depends_on: [CAT-HOST-MODEL, CAT-COMMAND-LINE-DESCRIBED-OPTIONS, CAT-SYSTEM-IO-OPERAND-SOURCE]
 blocks: [APP-COREUTILS-PROOFS-FOR-THE-TOOLS-AT-PARITY]
 github: null
 origin: "Operator 2026-12-31: \"yes, schedule the host model and cat proofs, and include proofs in the coreutils program in addition to breadth and GNU equivalence.\" Steward-framed the same day. L3b."
@@ -28,13 +28,16 @@ and the kernel checks them.
 - **The recorded GNU rows stay.** A theorem says what the program does; the rows
   say that GNU does the same.
 
-## Deliverable, in two candidates
+## Deliverable, in three candidates
 
 1. **The pure part. It needs only the option library:** without options the
    output is the input; the output does not depend on where the input is cut
    into pieces; the numbers go up by one from 1; `-s` leaves no two blank lines
    together; `-v` leaves no control octet but newline and tab.
-2. **The whole program, against the model:** the output is the rendered content
+2. **`cat` reads its operands through the package**
+   (`CAT-SYSTEM-IO-OPERAND-SOURCE`), whose laws the last candidate uses. AC-3
+   decides. An empty name gets the message of GNU.
+3. **The whole program, against the model:** the output is the rendered content
    of the operands in order; an operand that cannot be read gives one message,
    and the others are still printed; the exit code is 0 exactly if nothing
    failed.
@@ -47,9 +50,11 @@ know it by itself, and the page says so.
 
 ## Acceptance
 
-- **AC-1.** Each statement above is a theorem on the page, with no `Axiom`, or
-  the handoff says which one is false and shows the case. A false one is a fault
-  of the tool or a statement to correct.
+- **AC-1.** Each statement above is a named claim on the page, with a proof and
+  no `Axiom`. The proofs of the third candidate stand beside the page, in
+  `examples/cat/cat_proof.ken.md`; a test joins the two and checks them
+  (Architect `evt_2a1s44p854gxs`). If a statement is false, the handoff shows
+  the case; it is a fault of the tool or a statement to correct.
 - **AC-2.** A section near the top gives the theorems in words, each with its
   name, and what is not proved: that Linux answers as the model does, other
   programs that change a file meanwhile, signals.
