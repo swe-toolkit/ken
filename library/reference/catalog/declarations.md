@@ -7,13 +7,12 @@ Authority: **derived reference**
 ## Population and disposition
 
 This index projects the Declaration/type row from every landed catalog card.
-Its population is 40 of 40 cards: 39 rows are `authored` and one is
+Its population is 39 of 39 cards: 38 rows are `authored` and one is
 `none-declared`. Each entry links the card that supplies the complete result;
 the index does not re-read or extend the checked package.
 
 | Package card | Disposition | Projected result |
 |---|---|---|
-| [Application/CommandLine/ArgParse](Application/CommandLine/ArgParse.md) | `authored` | Declares explicit program, command, option, positional, and parsed-result carriers; byte-matching parsers; located diagnostics; accumulating validation; and help derived from the same specification. |
 | [Application/Configuration/Decoder](Application/Configuration/Decoder.md) | `authored` | Declares environment/config provenance, plain-`Bytes` lookup, schema-driven accumulating validation, environment and caller-supplied config entry points, and schema help. |
 | [Application/Input/Schema](Application/Input/Schema.md) | `authored` | Declares field presence and value-shape vocabularies, schema and issue carriers, parameterized field checks, accumulating validation traversals, and shared help rendering. |
 | [Capability/Console/Text](Capability/Console/Text.md) | `authored` | Declares four text-output procedures: `print`, `printLine`, `eprint`, and `eprintLine`; they encode UTF-8, select stdout or stderr, and make newline policy explicit. |

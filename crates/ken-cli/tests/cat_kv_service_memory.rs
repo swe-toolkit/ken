@@ -17,6 +17,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
+#[path = "support/stopped_program.rs"]
+mod stopped_program;
+
 // `ken run` loads and checks the catalog before printing `serving`.
 // Loading RecordLog and checking the replay laws took about 205 s to
 // readiness with three local service starts. Round twice that sample up
@@ -320,7 +323,8 @@ impl Peer {
     }
 
     fn eof(&mut self) {
-        assert_eq!(self.0.read(&mut [0]).expect("EOF, not a timeout"), 0);
+        let received = stopped_program::read_past_signals(&mut self.0, &mut [0]);
+        assert_eq!(received.expect("EOF, not a timeout"), 0);
     }
 
     fn finish(&mut self) {
@@ -957,6 +961,32 @@ fn starts_from_a_long_log() {
     run.stop(libc::SIGTERM);
 }
 
+/// SOURCE: CAT-SERVICE-GOES-ON-AFTER-A-STOP AC-1, for a native service of
+/// `Application.Service.Lifecycle`.
+/// MEASURED: a write before two stops, its value read after them by a new connection, and exit
+/// 0 for a TERM that comes during a third stop.
+/// CLAIMED: the service goes on after Ctrl-Z and `fg` with what it holds.
+/// GAP: `cat_file_service` runs the package under `ken run`; this service is stopped natively
+/// only.
+fn serves_on_after_a_stop() {
+    let mut run = Run::start();
+    let mut peer = run.client();
+    peer.ask(&put(FIRST), 200, V1);
+    peer.finish();
+    for _ in 0..2 {
+        stopped_program::stop_the_waiting(run.cli.id());
+        stopped_program::go_on(run.cli.id());
+    }
+    let mut peer = run.client();
+    peer.ask(GET_A, 200, GET_V1);
+    peer.finish();
+    stopped_program::stop_the_waiting(run.cli.id());
+    // SAFETY: This pid is our unreaped direct child, not the test group.
+    assert_eq!(unsafe { libc::kill(run.cli.id() as i32, libc::SIGTERM) }, 0);
+    stopped_program::go_on(run.cli.id());
+    assert_eq!(run.wait(IO).code(), Some(0), "{}", run.log("stderr"));
+}
+
 /// SOURCE: APP-KV-SERVICE-RUNS-NATIVELY AC-1 (the native service equals `ken run` on the
 /// rows of the service) and AC-2. Durable invariant.
 /// MEASURED: every row of this file that starts the service, on one native program.
@@ -987,6 +1017,7 @@ fn the_native_service_passes_every_row() {
         write_error_latches_put_without_another_append
         body_over_allowance_answers_413
         starts_from_a_long_log
+        serves_on_after_a_stop
     }
 }
 

@@ -48,7 +48,7 @@ import Capability.System.Readiness
     Nonblocking,
     readiness_register,
     readiness_deregister,
-    readiness_wait,
+    await_readiness,
     ReadinessOutcome,
     ReadinessEvent,
     ReadinessReady,
@@ -338,7 +338,7 @@ proc serve_loop
         a
         (Result ResourceError ReadinessOutcome)
         Body
-        (readiness_wait a set (wait_deadline idle_allowance peers))
+        (await_readiness a set (wait_deadline idle_allowance peers))
         (λanswer.
           match answer {
             Ok outcome ↦
@@ -951,6 +951,11 @@ operations add no authority.
 The program's declaration fixes `a`: `kv_service` instantiates `FullAccess` (its
 Unix listener requires `FS FullAccess`), and `file_service` instantiates `ReadOnly`
 with `Net Loopback`.
+
+A service that is stopped and goes on, as with Ctrl-Z and `fg`, serves on. The
+stop takes nothing from the event budget. The idle allowance of a peer goes on
+meanwhile: a silent peer whose allowance has passed is closed when the service
+goes on.
 
 ## 4. Laws & proofs
 

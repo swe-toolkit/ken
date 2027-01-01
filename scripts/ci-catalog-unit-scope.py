@@ -14,7 +14,7 @@ from ci_workspace_timings import listed_identities, parse_terminal_log, TimingAr
 BINARY = "ken-elaborator"
 PARTS = 3
 PRIVATE_TESTS = frozenset({
-    "elab::subset_sigma_census::catalog_six_closures_introduce_sixteen_independently_checked_pairs",
+    "elab::subset_sigma_census::catalog_five_closures_introduce_thirteen_independently_checked_pairs",
     "modules::namespace_effect_tests::priority_queue_actual_export_table_is_exactly_the_six_name_api",
     "modules::cat_numeric_interval_public_export_tests::rational_interval_public_export_population_requires_review",
     "modules::cat_protocol_encoding_public_export_tests::protocol_encoding_export_tables_are_exactly_the_public_api",

@@ -88,7 +88,7 @@ import Capability.System.Readiness
     readiness_register,
     readiness_deregister,
     readiness_rearm,
-    readiness_wait,
+    await_readiness,
     ReadinessOutcome,
     ReadinessReady,
     ReadinessExpired,
@@ -386,7 +386,7 @@ proc with_batch
   checked
     ReadinessOutcome
     r
-    (readiness_wait FullAccess set forever)
+    (await_readiness FullAccess set forever)
     20
     (λreport.
       match report {
@@ -1513,7 +1513,7 @@ proc wait_for_client
           checked
             ReadinessOutcome
             Exchange
-            (readiness_wait
+            (await_readiness
               FullAccess
               set
               (Deadline.MkDeadline (after stamp (mul_int (4 : Int) deadline))))

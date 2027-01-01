@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 
 #[path = "support/stated_stack.rs"]
 mod stated_stack;
+#[path = "support/stopped_program.rs"]
+mod stopped_program;
 #[path = "support/waiting_service.rs"]
 mod waiting_service;
 
@@ -369,6 +371,52 @@ fn exchange(
     masked(&asked.stdout)
 }
 
+/// Stops the responder before a client asks it, and the client while it waits for an answer
+/// that does not come, as the responder drops its first two questions. Returns the client's
+/// masked output.
+fn stopped_exchange(responder: End<'_>, client: End<'_>) -> String {
+    let root = hosts();
+    let address = reserve_pair();
+    let listening = listen(responder, root.path(), address, "drop 2");
+    let case = format!("{} asked by {client:?}", listening.case);
+    let stop = |leader| {
+        stopped_program::stop_the_waiting(leader);
+        stopped_program::go_on(leader);
+    };
+    stop(listening.running.0.id());
+    let asks = client
+        .command(root.path())
+        .args(["client", "probe", &address.port().to_string()])
+        .args(["1", "4", "3000", "10"])
+        .process_group(0)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut asks = Running(asks);
+    let mut stdout = BufReader::new(asks.0.stdout.take().unwrap());
+    let mut output = String::new();
+    stdout.read_line(&mut output).unwrap();
+    stop(asks.0.id());
+    stdout.read_to_string(&mut output).unwrap();
+    assert_eq!(asks.0.wait().unwrap().code(), Some(0), "{case}: {output}");
+    listening.stop(libc::SIGTERM);
+    masked(output.as_bytes())
+}
+
+const STOPPED_EXCHANGE: &str = "send 1 1 #1\nsend 1 2 #2\nsend 1 3 #3\naccept 1 datagram 3 #3\n\
+                                wall_start_ns T\nmonotonic_elapsed_ns T\n";
+
+/// CAT-SERVICE-GOES-ON-AFTER-A-STOP. Durable invariant. MEASURED: the client's output and both
+/// ends' exit, if each end is stopped once while it waits. CLAIMED: both waits of the probe go
+/// on after Ctrl-Z and `fg`. GAP: under `ken run`. The native build below runs the same.
+#[test]
+fn a_stopped_probe_goes_on() {
+    assert_eq!(
+        stopped_exchange(End::Interpreted, End::Interpreted),
+        STOPPED_EXCHANGE
+    );
+}
+
 /// Asks the native responder `ANSWERS` times. Each answer used to leave 87,472
 /// bytes on its stack, and it died after 92.
 fn native_responder_keeps_its_stack(native: End<'_>) {
@@ -465,6 +513,7 @@ fn datagram_probe_native_build_matches_the_interpreter() {
         exchange(native, native, "answer", arguments, libc::SIGTERM),
         format!("{many}{times}")
     );
+    assert_eq!(stopped_exchange(native, native), STOPPED_EXCHANGE);
     native_responder_keeps_its_stack(native);
     for (arguments, status) in [
         (&[][..], 2),

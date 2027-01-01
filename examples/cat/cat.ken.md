@@ -28,16 +28,15 @@ unfinished last line carry over from each operand to the next.
 
 1. [The entry point](#the-entry-point)
 2. [Options](#options)
-3. [Long options](#long-options)
-4. [Numbering and squeezing](#numbering-and-squeezing)
-5. [The operands in turn](#the-operands-in-turn)
-6. [Reading a file](#reading-a-file)
-7. [Reading standard input](#reading-standard-input)
-8. [Output and messages](#output-and-messages)
-9. [Exit codes](#exit-codes)
-10. [Divergences from GNU cat](#divergences-from-gnu-cat)
-11. [Time](#time)
-12. [Authoring findings](#authoring-findings)
+3. [Numbering and squeezing](#numbering-and-squeezing)
+4. [The operands in turn](#the-operands-in-turn)
+5. [Reading](#reading)
+6. [Opening a file](#opening-a-file)
+7. [Output and messages](#output-and-messages)
+8. [Exit codes](#exit-codes)
+9. [Divergences from GNU cat](#divergences-from-gnu-cat)
+10. [Time](#time)
+11. [Authoring findings](#authoring-findings)
 
 ## The entry point
 
@@ -55,6 +54,23 @@ import Capability.Console.Text (write)
 import Capability.Parsing.Numeric (render_decimal)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    OwnText,
+    Refusal,
+    RefusalWith,
+    Valueless,
+    letter_and_name,
+    letters_once,
+    only_letter,
+    only_name,
+    options_help,
+    read_described)
 
 import Capability.System.Buffer (BufferHandle)
 
@@ -92,7 +108,7 @@ import Capability.System.Resource
 
 import Data.Binary.BytesJoin (bytes_join)
 
-import Data.Collections.Derived (filter, list_append)
+import Data.Collections.Derived (list_append, reverse)
 
 import Data.Text.ShellEscape (shell_escape_bytes)
 
@@ -113,13 +129,18 @@ proc main
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput argv _ _ ↦
-          match parse plain argv {
-            Refused problem ↦
-              complain
-                (bytes_concat problem (t "\nTry 'cat --help' for more information."))
-                (ExitCode.Failure 1);
-            PrintText text ↦ print_text text;
-            Run options operands ↦ cat_run cap options (or_standard_input operands)
+          match read_command_line argv {
+            Err ending ↦
+              match ending {
+                Refusal problem ↦ complain problem (ExitCode.Failure 1);
+                RefusalWith code problem ↦ complain problem code;
+                OwnText text ↦ print_text text
+              };
+            Ok asked ↦
+              match asked {
+                MkAsked settings operands ↦
+                  cat_run cap settings (or_standard_input (reverse Bytes operands))
+              }
           }
       }
   }
@@ -136,6 +157,10 @@ fn or_standard_input (operands : List Bytes) : List Bytes =
 Options may come before, between or after the operands, until `--`. Every
 argument after `--` is an operand. A lone `-` and an empty argument are
 operands. Letters may share a cluster, as in `-ns`.
+
+A long option may be shortened to any start that fits one name only, so
+`--show-e` is `--show-ends`. A full name always means itself: `--number` is not
+ambiguous, although `--number-nonblank` starts with it. No option takes a value.
 
 The arguments are read left to right. The first `--help`, `--version` or
 refused option ends the reading, before any operand is opened. A refusal
@@ -179,256 +204,107 @@ fn at_least_every (numbering : Numbering) : Numbering =
     NonblankLines ↦ NonblankLines
   }
 
-data Letter = MkLetter Int Switch
-
-const letters : List Letter =
-  Cons Letter (MkLetter (65 : Int) (Show True True True))
-  (Cons Letter (MkLetter (98 : Int) NumberNonblank)
-  (Cons Letter (MkLetter (101 : Int) (Show True False True))
-  (Cons Letter (MkLetter (69 : Int) (Show False False True))
-  (Cons Letter (MkLetter (110 : Int) Number)
-  (Cons Letter (MkLetter (115 : Int) Squeeze)
-  (Cons Letter (MkLetter (116 : Int) (Show True True False))
-  (Cons Letter (MkLetter (84 : Int) (Show False True False))
-  (Cons Letter (MkLetter (117 : Int) (Show False False False))
-  (Cons Letter (MkLetter (118 : Int) (Show True False False))
-  (Nil Letter))))))))))
-
-fn letter_switch (table : List Letter) (letter : UInt8) : Option Switch =
-  match table {
-    Nil ↦ None Switch;
-    Cons (MkLetter code switch) more ↦
-      match is_byte letter code {
-        True ↦ Some Switch switch;
-        False ↦ letter_switch more letter
-      }
-  }
-
-data Cluster = Switched Options | BadLetter UInt8
-
-fn cluster (options : Options) (text : List UInt8) : Cluster =
-  match text {
-    Nil ↦ Switched options;
-    Cons letter more ↦
-      match letter_switch letters letter {
-        None ↦ BadLetter letter;
-        Some switch ↦ cluster (switched switch options) more
-      }
-  }
-
-data Argument = Operand | EndOfOptions | LongOption (List UInt8) | ShortOptions (List UInt8)
-
-fn argument_kind (argument : Bytes) : Argument =
-  match bytes_to_list argument {
-    Nil ↦ Operand;
-    Cons dash rest ↦
-      match is_byte dash (45 : Int) {
-        False ↦ Operand;
-        True ↦
-          match rest {
-            Nil ↦ Operand;
-            Cons second more ↦
-              match is_byte second (45 : Int) {
-                False ↦ ShortOptions rest;
-                True ↦
-                  match more {
-                    Nil ↦ EndOfOptions;
-                    Cons _ _ ↦ LongOption more
-                  }
-              }
-          }
-      }
-  }
-
-data Invocation = Refused Bytes | PrintText Bytes | Run Options (List Bytes)
-
-fn parse (options : Options) (argv : List Bytes) : Invocation =
-  match argv {
-    Nil ↦ Run options (Nil Bytes);
-    Cons argument rest ↦
-      match argument_kind argument {
-        Operand ↦ with_operand argument (parse options rest);
-        EndOfOptions ↦ Run options rest;
-        LongOption text ↦
-          match long_option text {
-            LongRefused problem ↦ Refused problem;
-            LongText shown ↦ PrintText shown;
-            LongSwitch switch ↦ parse (switched switch options) rest
-          };
-        ShortOptions text ↦
-          match cluster options text {
-            BadLetter letter ↦
-              Refused
-                (bytes_concat
-                  (t "invalid option -- ")
-                  (ticked (list_to_bytes (Cons UInt8 letter (Nil UInt8)))));
-            Switched next ↦ parse next rest
-          }
-      }
-  }
-
-fn with_operand (operand : Bytes) (later : Invocation) : Invocation =
-  match later {
-    Refused problem ↦ Refused problem;
-    PrintText text ↦ PrintText text;
-    Run options operands ↦ Run options (Cons Bytes operand operands)
-  }
+-- The tool's own name for each option.
+data Meaning = Switches Switch | PrintsHelp | PrintsVersion
 ```
 
-## Long options
-
-A long option may be shortened to any prefix that fits one name only, so
-`--show-e` is `--show-ends`. A full name always means itself: `--number` is
-not ambiguous, although `--number-nonblank` starts with it. No long option
-takes an argument.
-
-The table is in the order in which GNU lists the names when a prefix is
-ambiguous.
+`options` describes every option once. `Capability.Process.Options` reads the
+arguments with it and makes the text of `--help` from it. A new option is a new
+entry here. The entries stand in the order in which GNU lists the names if a
+shortened one fits several.
 
 ```ken
-data LongAction = LongSwitch Switch | LongText Bytes | LongRefused Bytes
-
-data LongName = MkLongName Bytes LongAction
-
-const long_names : List LongName =
+const options : List (Described Meaning) =
   Cons
-    LongName
-    (MkLongName (t "number-nonblank") (LongSwitch NumberNonblank))
-    (Cons LongName (MkLongName (t "number") (LongSwitch Number))
-    (Cons LongName (MkLongName (t "squeeze-blank") (LongSwitch Squeeze))
-    (Cons LongName (MkLongName (t "show-nonprinting") (LongSwitch (Show True False False)))
-    (Cons LongName (MkLongName (t "show-ends") (LongSwitch (Show False False True)))
-    (Cons LongName (MkLongName (t "show-tabs") (LongSwitch (Show False True False)))
-    (Cons LongName (MkLongName (t "show-all") (LongSwitch (Show True True True)))
-    (Cons LongName (MkLongName (t "help") (LongText help_text))
-    (Cons LongName (MkLongName (t "version") (LongText (t "cat (Ken examples)\n")))
-    (Nil LongName)))))))))
+    (Described Meaning)
+    (switch_as
+      'b'
+      b"--number-nonblank"
+      b"number lines that are not blank; overrides -n"
+      NumberNonblank)
+  (Cons (Described Meaning) (switch_as 'n' b"--number" b"number every line" Number)
+  (Cons
+    (Described Meaning)
+    (switch_as 's' b"--squeeze-blank" b"write a run of blank lines as one" Squeeze)
+  (Cons
+    (Described Meaning)
+    (switch_as
+      'v'
+      b"--show-nonprinting"
+      b"show non-printing bytes, except TAB and LF"
+      (Show True False False))
+  (Cons
+    (Described Meaning)
+    (switch_as 'E' b"--show-ends" b"show $ before each LF" (Show False False True))
+  (Cons
+    (Described Meaning)
+    (switch_as 'T' b"--show-tabs" b"show TAB as ^I" (Show False True False))
+  (Cons
+    (Described Meaning)
+    (switch_as 'A' b"--show-all" b"the same as -vET" (Show True True True))
+  (Cons (Described Meaning) (short_switch 'e' b"the same as -vE" (Show True False True))
+  (Cons (Described Meaning) (short_switch 't' b"the same as -vT" (Show True True False))
+  (Cons (Described Meaning) (short_switch 'u' b"ignored" (Show False False False))
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning)))))))))))))
 
--- `text` is the argument without its two dashes.
-fn long_option (text : List UInt8) : LongAction =
-  match cut_at_equals text {
-    MkCut name has_value ↦
-      match full_name name long_names {
-        Some found ↦ chosen found has_value;
-        None ↦
-          match filter LongName (starts_with name) long_names {
-            Nil ↦ LongRefused (bytes_concat (t "unrecognized option ") (ticked (dashed text)));
-            Cons only more ↦
-              match more {
-                Nil ↦ chosen only has_value;
-                Cons _ _ ↦
-                  LongRefused
-                    (bytes_join
-                      (Cons Bytes (t "option ")
-                      (Cons Bytes (ticked (dashed text))
-                      (Cons Bytes (t " is ambiguous; possibilities:")
-                      (Cons Bytes (possibilities (Cons LongName only more))
-                      (Nil Bytes))))))
-              }
+fn switch_as
+      (short : Char) (long : Bytes) (text : Bytes) (switch : Switch)
+    : Described Meaning =
+  letter_and_name Meaning short long Valueless text (Switches switch)
+
+fn short_switch (short : Char) (text : Bytes) (switch : Switch) : Described Meaning =
+  only_letter Meaning short Valueless text (Switches switch)
+
+-- No letter has two meanings.
+theorem each_letter_once : Equal Bool (letters_once Meaning options) True = Proved
+```
+
+`read_command_line` gives what the arguments ask for, or the text that ends the
+run. It does no input or output.
+
+```ken
+-- The options, and the operands so far, the last one first.
+data Asked = MkAsked Options (List Bytes)
+
+fn read_command_line (argv : List Bytes) : Result Ending Asked =
+  read_described
+    Meaning
+    Asked
+    b"cat"
+    options
+    False
+    after_argument
+    (MkAsked plain (Nil Bytes))
+    argv
+
+fn after_argument (asked : Asked) (chosen : Chosen Meaning) : Result Ending Asked =
+  match asked {
+    MkAsked settings operands ↦
+      match chosen {
+        ChosenOperand operand ↦
+          Ok Ending Asked (MkAsked settings (Cons Bytes operand operands));
+        ChosenOption meaning _ ↦
+          match meaning {
+            Switches switch ↦ Ok Ending Asked (MkAsked (switched switch settings) operands);
+            PrintsHelp ↦ Err Ending Asked (OwnText help_text);
+            PrintsVersion ↦ Err Ending Asked (OwnText b"cat (Ken examples)\n")
           }
       }
   }
-
-fn chosen (found : LongName) (has_value : Bool) : LongAction =
-  match found {
-    MkLongName name action ↦
-      match has_value {
-        False ↦ action;
-        True ↦
-          LongRefused
-            (bytes_join
-              (Cons Bytes (t "option ")
-              (Cons Bytes (ticked (bytes_concat (t "--") name))
-              (Cons Bytes (t " doesn't allow an argument")
-              (Nil Bytes)))))
-      }
-  }
-
--- The name before the first `=`, and whether there is one.
-data Cut = MkCut (List UInt8) Bool
-
-fn cut_at_equals (text : List UInt8) : Cut =
-  match text {
-    Nil ↦ MkCut (Nil UInt8) False;
-    Cons c rest ↦
-      match is_byte c (61 : Int) {
-        True ↦ MkCut (Nil UInt8) True;
-        False ↦
-          match cut_at_equals rest {
-            MkCut name has_value ↦ MkCut (Cons UInt8 c name) has_value
-          }
-      }
-  }
-
-fn full_name (name : List UInt8) (table : List LongName) : Option LongName =
-  match table {
-    Nil ↦ None LongName;
-    Cons (MkLongName known action) more ↦
-      match after name (bytes_to_list known) {
-        None ↦ full_name name more;
-        Some left ↦
-          match left {
-            Nil ↦ Some LongName (MkLongName known action);
-            Cons _ _ ↦ full_name name more
-          }
-      }
-  }
-
-fn starts_with (name : List UInt8) (entry : LongName) : Bool =
-  match entry {
-    MkLongName known _ ↦
-      match after name (bytes_to_list known) {
-        None ↦ False;
-        Some _ ↦ True
-      }
-  }
-
--- What follows `prefix` in `text`, or None if `text` does not start with it.
-fn after (prefix : List UInt8) (text : List UInt8) : Option (List UInt8) =
-  match prefix {
-    Nil ↦ Some (List UInt8) text;
-    Cons p more ↦
-      match text {
-        Nil ↦ None (List UInt8);
-        Cons c rest ↦
-          match eq_int (uint8_to_int p) (uint8_to_int c) {
-            False ↦ None (List UInt8);
-            True ↦ after more rest
-          }
-      }
-  }
-
-fn possibilities (names : List LongName) : Bytes =
-  match names {
-    Nil ↦ t "";
-    Cons (MkLongName name _) more ↦
-      bytes_concat
-        (t " ")
-        (bytes_concat (ticked (bytes_concat (t "--") name)) (possibilities more))
-  }
-
-fn dashed (text : List UInt8) : Bytes = bytes_concat (t "--") (list_to_bytes text)
-
-fn ticked (text : Bytes) : Bytes = bytes_concat (t "'") (bytes_concat text (t "'"))
 
 const help_text : Bytes =
   bytes_join
-    (Cons Bytes (t "usage: cat [OPTION]... [FILE]...\n")
-    (Cons Bytes (t "Write each FILE, or standard input for - or no FILE, to standard output.\n")
-    (Cons Bytes (t "\n")
-    (Cons Bytes (t "  -n, --number            number every line\n")
-    (Cons Bytes (t "  -b, --number-nonblank   number lines that are not blank; overrides -n\n")
-    (Cons Bytes (t "  -s, --squeeze-blank     write a run of blank lines as one\n")
-    (Cons Bytes (t "  -v, --show-nonprinting  show non-printing bytes, except TAB and LF\n")
-    (Cons Bytes (t "  -E, --show-ends         show $ before each LF\n")
-    (Cons Bytes (t "  -T, --show-tabs         show TAB as ^I\n")
-    (Cons Bytes (t "  -A, --show-all          the same as -vET\n")
-    (Cons Bytes (t "  -e                      the same as -vE\n")
-    (Cons Bytes (t "  -t                      the same as -vT\n")
-    (Cons Bytes (t "  -u                      ignored\n")
-    (Cons Bytes (t "      --help              print this text\n")
-    (Cons Bytes (t "      --version           print the tool's name\n")
-    (Nil Bytes))))))))))))))))
+    (Cons Bytes b"usage: cat [OPTION]... [FILE]...\n"
+    (Cons Bytes b"Write each FILE, or standard input for - or no FILE, to standard output.\n"
+    (Cons Bytes b"\n"
+    (Cons Bytes (options_help Meaning options)
+    (Nil Bytes)))))
 ```
 
 ## Numbering and squeezing
@@ -1015,12 +891,10 @@ few calls; it belongs to the runtime, not to this tool.
 
 ## Authoring findings
 
-- **No option parser in the catalog.** Clusters, `--`, prefixes of long
-  names and GNU's four refusal messages are written here. `mkdir`, `sleep`,
-  `timeout`, `basename` and `dirname` each hold a smaller version of the same
-  code. A catalog package over a table of names would serve all of them.
-- **No multi-line string literal.** A string may not contain a line break,
-  so the help text is a list of lines joined at run time.
+- **Each option had stood in three places:** in a table of letters, in a table
+  of names and in the help. The first version of this tool had a reader of its
+  own for the two tables. Now one list serves all three, and the reader is that
+  of `Capability.Process.Options`.
 - **One octet at a time is slow, and the law that allows more is there.**
   Sending every octet through its own `visible_step` doubled the time of
   `-A`. `visible_chunked` is the reason the whole chunk may be sent at once.

@@ -260,7 +260,6 @@ fn console_char_homes_and_all_direct_catalog_consumers_need_no_ambient_names() {
         .join("../..")
         .join("catalog/packages");
     for entry in [
-        "Application.CommandLine.ArgParse",
         "Capability.Console.Text",
         "Capability.Parsing.Numeric",
         "Capability.Parsing.Parsing",
@@ -448,17 +447,6 @@ fn expected_ambient_dependencies() -> Vec<(String, Vec<String>)> {
             // SUBSET-SIGMA K-a Char projection: inherited from
             // Core.Classes.LawfulClasses in this import closure.
             "Algorithm.SymbolicAlgebra.NatPolynomial".to_string(),
-            ["charToInt", "eqChar", "leqChar"]
-                .into_iter()
-                .map(str::to_string)
-                .collect(),
-        ),
-        (
-            // ArgParse now declares its exact Schema, diagnostics, formatting,
-            // parsing, and collection dependencies. Its ordinary package
-            // boundary loads while strict mode retains only provider compiler
-            // conveniences.
-            "Application.CommandLine.ArgParse".to_string(),
             ["charToInt", "eqChar", "leqChar"]
                 .into_iter()
                 .map(str::to_string)

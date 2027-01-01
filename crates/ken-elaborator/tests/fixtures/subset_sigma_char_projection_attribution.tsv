@@ -28,7 +28,6 @@ Algorithm.Sorting.InsertionSort	true	false	true	true
 Algorithm.Statistics.Empirical	true	false	true	true
 Algorithm.Statistics.Exact	true	false	true	true
 Algorithm.SymbolicAlgebra.NatPolynomial	true	false	true	true
-Application.CommandLine.ArgParse	true	true	true	false
 Application.Configuration.Decoder	true	false	true	true
 Application.Input.Schema	true	false	true	true
 Capability.Console.Text	true	false	false	false
