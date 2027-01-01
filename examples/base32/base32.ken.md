@@ -1,21 +1,27 @@
-# `base32`: encode or decode a file as base32
+# `base32`: encode or decode as base32
 
-`base32 [-w COLS] FILE` encodes FILE as base32 and `base32 -d FILE` decodes
-it, as GNU `base32` does with `LC_ALL=C`. FILE is any path:
+`base32 [OPTION]... [FILE]` writes FILE as base32, and `base32 -d [FILE]` decodes
+it, as GNU `base32` 9.7 does with `LC_ALL=C`. With no FILE, or if FILE is `-`, it
+reads standard input.
 
 ```sh
-ken run examples/base32/base32.ken.md -- [-w COLS] FILE
-ken run examples/base32/base32.ken.md -- -d FILE
+ken run examples/base32/base32.ken.md -- [OPTION]... [FILE]
 ```
 
+| Option | Meaning |
+|---|---|
+| `-d`, `--decode` | decode |
+| `-w COLS`, `--wrap=COLS` | lines of COLS symbols instead of 76; 0 for one line |
+| `--help`, `--version` | print this tool's text and exit |
+
 The codec is the catalog's `Protocol.Encoding.Base32`: `base32_encode` and
-`base32_decode`. This file reads the file, breaks the encoding into lines,
+`base32_decode`. This file reads the input, breaks the encoding into lines,
 removes LF before decoding and writes the result.
 
-- Without `-d` the encoding is written in lines of COLS symbols, 76 by
-  default, each ended by LF. A line is broken only before another symbol,
-  so a text that fills its last line ends with one LF. `-w 0` writes the
-  text as one line with no LF. An empty file prints nothing.
+- Without `-d` the encoding is written in lines of COLS symbols, each ended by LF.
+  A line is broken only before another symbol, so a text that fills its last line
+  ends with one LF. `-w 0` writes the text as one line with no LF. An empty input
+  prints nothing.
 - With `-d` every LF is removed from the file and the rest is decoded. Any
   other byte outside the alphabet, lowercase letters among them, a
   misplaced `=`, a last group without its padding and nonzero fill bits are
@@ -24,38 +30,80 @@ removes LF before decoding and writes the result.
 
 ## Contents
 
-1. [The entry point](#the-entry-point)
+1. [The program](#the-program)
 2. [Options and the operand](#options-and-the-operand)
-3. [Reading the file](#reading-the-file)
+3. [Reading the input](#reading-the-input)
 4. [Encoding and decoding](#encoding-and-decoding)
 5. [Output and messages](#output-and-messages)
 6. [Exit codes](#exit-codes)
 7. [Divergences from GNU base32](#divergences-from-gnu-base32)
 8. [Authoring findings](#authoring-findings)
 
-## The entry point
+## The program
 
 The program declares `program capabilities FS ReadOnly "/" FollowWithinScope`:
 it can read any file that its user can read and cannot write one, and it follows
 every symbolic link. `RootExecution Allow` lets root run it. It also
-[builds natively](#authoring-findings), for small files. `main` reads the
-arguments, and anything it cannot accept ends with the usage line and exit 2.
+[builds natively](#authoring-findings), for small inputs.
 
 ```ken
 program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
-import Capability.Console.Text (write)
+import Capability.Process.Exit (host_bind, host_pure)
 
-import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    OwnText,
+    Refusal,
+    ValueMustFollow,
+    Valueless,
+    first_operand_ends,
+    letter_and_name,
+    misuse,
+    only_name,
+    options_help,
+    read_described)
 
-import Capability.Process.Report (Report, finish, no_report, put_text, stop)
+import Capability.Process.Report
+  (MkPieceRule,
+    PieceRule,
+    Report,
+    RunEnds,
+    Sent,
+    StillOpen,
+    complain,
+    finish,
+    finish_early,
+    no_report,
+    put_piece,
+    stop)
 
-import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
+import Capability.System.ErrorText (resource_error_text)
 
-import Capability.System.IO
-  (FileExceeded, FileFold, FileFolded, FileUnopenable, FileUnreadable, foldFile)
+import Capability.System.IO (Again, Turn)
 
-import Data.Collections.Derived (list_append, map)
+import Capability.System.Operand
+  (Fed,
+    FedToEnd,
+    FedToFailure,
+    FedUntil,
+    OperandAnswer,
+    OperandRead,
+    OperandUnclosed,
+    OperandUnopened,
+    feedOperand)
+
+import Data.Binary.BytesJoin (around, bytes_join)
+
+import Data.Collections.Derived (list_append, map, reverse)
+
+import Data.Text.CountText (MkSigned, signed_count)
+
+import Data.Text.OperandQuote (quote_operand_bytes)
 
 import Data.Text.ShellEscape (shell_escape_bytes)
 
@@ -70,16 +118,19 @@ proc main
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
-        MkProcessInput argv _ _ ↦
-          match invocation (Encode default_columns) (None Bytes) argv {
-            Usage ↦ usage;
-            Run mode path ↦
-              host_bind
-                ReadOnly
-                Outcome
-                ExitCode
-                (read_file cap path)
-                (λoutcome. answer mode path outcome)
+        MkProcessInput argv env _ ↦
+          match read_command_line (first_operand_ends env) argv {
+            Err ending ↦ finish_early ReadOnly b"base32" ending;
+            Ok job ↦
+              match job {
+                MkJob mode operand ↦
+                  host_bind
+                    ReadOnly
+                    (OperandAnswer (Fed (List Bytes) Unit))
+                    ExitCode
+                    (feedOperand ReadOnly (List Bytes) Unit cap operand keep_piece (Nil Bytes))
+                    (λread. answer mode (contents_of operand read))
+              }
           }
       }
   }
@@ -87,173 +138,200 @@ proc main
 
 ## Options and the operand
 
-The options are `-d`, `-w COLS` and `-wCOLS`. They may come in any order
-and may repeat: the last `-w` wins, and `-d` makes the run decode whatever
-`-w` says. COLS is one or more decimal digits. Exactly one FILE is
-required. A lone `-`, `--`, a combined flag such as `-dw` and every other
-argument that begins with `-` are usage errors, and so are a missing or
-non-decimal COLS, no FILE and a second FILE.
+Options may come before or after the operand, and letters may share an argument,
+as in `-dw5`. After `--` every argument is an operand, and a lone `-` is one
+anywhere. If `POSIXLY_CORRECT` is set, the first operand ends the options too. The
+arguments are read in order, and the first `--help`, `--version` or refused option
+ends the run. A second operand is refused after all options are read. The last
+`-w` counts, and its value has to be good even with `-d`, which does not use it.
+
+`Capability.Process.Options` does this, and makes the text of `--help` from
+`options`, which stand in the order in which GNU lists the names if a start fits
+several.
 
 ```ken
+-- The tool's own name for each option.
+data Meaning = Decodes | Wraps | PrintsHelp | PrintsVersion
+
+const options : List (Described Meaning) =
+  Cons
+    (Described Meaning)
+    (letter_and_name Meaning 'd' Proved b"--decode" Valueless b"decode" Decodes)
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'w'
+      Proved
+      b"--wrap"
+      (ValueMustFollow b"COLS")
+      b"lines of COLS symbols, not 76; 0 for one line"
+      Wraps)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning)))))
+
+const help_text : Bytes =
+  bytes_join
+    (Cons Bytes b"usage: base32 [OPTION]... [FILE]\n"
+    (Cons Bytes b"Encode FILE as base32, or decode it.\n"
+    (Cons Bytes b"With no FILE, or if FILE is -, read standard input.\n"
+    (Cons Bytes b"\n"
+    (Cons Bytes (options_help Meaning options)
+    (Nil Bytes))))))
+
+-- Whether `-d` was given, COLS, and the operands, the last one first.
+data Asked = MkAsked Bool Int (List Bytes)
+
 -- Encode carries the line width in symbols; 0 means one unbroken line.
 data Mode = Encode Int | Decode
 
-data Invocation = Usage | Run Mode Bytes
+data Job = MkJob Mode Bytes
 
-data Argument = Operand | DecodeFlag | WidthNext | WidthAttached (List UInt8) | Unsupported
+fn read_command_line (posix : Bool) (argv : List Bytes) : Result Ending Job =
+  match read_described Meaning Asked b"base32" options posix after_argument
+    (MkAsked False 76 (Nil Bytes))
+    argv {
+    Err ending ↦ Err Ending Job ending;
+    Ok asked ↦
+      match asked {
+        MkAsked decodes columns operands ↦
+          with_operand
+            (match decodes {
+              True ↦ Decode;
+              False ↦ Encode columns
+            })
+            (reverse Bytes operands)
+      }
+  }
 
-const default_columns : Int = 76
+fn with_operand (mode : Mode) (operands : List Bytes) : Result Ending Job =
+  match operands {
+    Nil ↦ Ok Ending Job (MkJob mode b"-");
+    Cons operand more ↦
+      match more {
+        Nil ↦ Ok Ending Job (MkJob mode operand);
+        Cons extra _ ↦
+          Err
+            Ending
+            Job
+            (misuse b"base32" (bytes_concat b"extra operand " (quote_operand_bytes extra)))
+      }
+  }
 
-fn invocation (mode : Mode) (file : Option Bytes) (argv : List Bytes) : Invocation =
-  match argv {
-    Nil ↦
-      match file {
-        None ↦ Usage;
-        Some path ↦ Run mode path
-      };
-    Cons first rest ↦
-      match argument first {
-        Unsupported ↦ Usage;
-        DecodeFlag ↦ invocation Decode file rest;
-        WidthAttached digits ↦ widened mode file digits rest;
-        WidthNext ↦
-          match rest {
-            Nil ↦ Usage;
-            Cons value more ↦ widened mode file (bytes_to_list value) more
-          };
-        Operand ↦
-          match file {
-            None ↦ invocation mode (Some Bytes first) rest;
-            Some _ ↦ Usage
+fn after_argument (asked : Asked) (chosen : Chosen Meaning) : Result Ending Asked =
+  match asked {
+    MkAsked decodes columns operands ↦
+      match chosen {
+        ChosenOperand operand ↦
+          Ok Ending Asked (MkAsked decodes columns (Cons Bytes operand operands));
+        ChosenOption meaning value ↦
+          match meaning {
+            Decodes ↦ Ok Ending Asked (MkAsked True columns operands);
+            Wraps ↦ with_columns value asked;
+            PrintsHelp ↦ Err Ending Asked (OwnText help_text);
+            PrintsVersion ↦ Err Ending Asked (OwnText b"base32 (Ken examples)\n")
+          }
+      }
+  }
+```
+
+COLS is blanks, a sign and decimal digits, in this order, and nothing after them.
+Only the digits are needed. That is what `signed_count` of `Data.Text.CountText`
+reads. A negative number is refused, `-0` is 0, and a number above 2^63 - 1 counts
+as 0.
+
+```ken
+-- `-w` comes always with a value, by its rule.
+fn with_columns (value : Option Bytes) (asked : Asked) : Result Ending Asked =
+  match value {
+    None ↦ Ok Ending Asked asked;
+    Some text ↦
+      match columns_in text {
+        None ↦
+          Err
+            Ending
+            Asked
+            (Refusal (bytes_concat b"invalid wrap size: " (quote_operand_bytes text)));
+        Some columns ↦
+          match asked {
+            MkAsked decodes _ operands ↦ Ok Ending Asked (MkAsked decodes columns operands)
           }
       }
   }
 
-fn widened
-      (mode : Mode) (file : Option Bytes) (digits : List UInt8) (rest : List Bytes)
-    : Invocation =
-  match columns digits {
-    None ↦ Usage;
-    Some width ↦
-      match mode {
-        Decode ↦ invocation Decode file rest;
-        Encode _ ↦ invocation (Encode width) file rest
-      }
-  }
-
-fn argument (raw : Bytes) : Argument =
-  match bytes_to_list raw {
-    Nil ↦ Operand;
-    Cons dash rest ↦
-      match is_byte dash (45 : Int) {
-        False ↦ Operand;
-        True ↦
-          match rest {
-            Nil ↦ Unsupported;
-            Cons letter more ↦
-              match is_byte letter (100 : Int) {
-                True ↦
-                  match more {
-                    Nil ↦ DecodeFlag;
-                    Cons _ _ ↦ Unsupported
-                  };
-                False ↦
-                  match is_byte letter (119 : Int) {
-                    False ↦ Unsupported;
-                    True ↦
-                      match more {
-                        Nil ↦ WidthNext;
-                        Cons _ _ ↦ WidthAttached more
-                      }
-                  }
+fn columns_in (text : Bytes) : Option Int =
+  match signed_count text {
+    None ↦ None Int;
+    Some read ↦
+      match read {
+        MkSigned _ number ↦
+          match leq_int 0 number {
+            False ↦ None Int;
+            True ↦
+              match leq_int number longest_line {
+                True ↦ Some Int number;
+                False ↦ Some Int 0
               }
           }
       }
   }
 
--- COLS is one or more decimal digits. The value saturates at column_ceiling,
--- which no encoded line of a readable file reaches, so any larger COLS prints
--- one line ended by LF. GNU instead treats a COLS above 2^63 - 1 as 0; see the
--- divergences.
-fn columns (digits : List UInt8) : Option Int =
-  match digits {
-    Nil ↦ None Int;
-    Cons _ _ ↦ digits_value (0 : Int) digits
-  }
-
-fn digits_value (acc : Int) (digits : List UInt8) : Option Int =
-  match digits {
-    Nil ↦ Some Int acc;
-    Cons d rest ↦
-      match leq_int (48 : Int) (uint8_to_int d) {
-        False ↦ None Int;
-        True ↦
-          match leq_int (uint8_to_int d) (57 : Int) {
-            False ↦ None Int;
-            True ↦
-              digits_value
-                (saturated
-                  (add_int (mul_int acc (10 : Int)) (sub_int (uint8_to_int d) (48 : Int))))
-                rest
-          }
-      }
-  }
-
--- 2^60, above the 8 * ceil(2^53 / 5) symbols of an encoding of 2^53 octets.
-const column_ceiling : Int = 1152921504606846976
-
-fn saturated (value : Int) : Int =
-  match leq_int value column_ceiling {
-    True ↦ value;
-    False ↦ column_ceiling
-  }
+const longest_line : Int = 9223372036854775807
 ```
 
-## Reading the file
+## Reading the input
 
-FILE is read in order with `foldFile`, at most 4096 octets at a time, so it may
-also be a pipe. The strict decoder accepts or refuses its input as a whole, so
-the chunks are kept, newest first, and joined once the file has ended. The codec
-runs once, on the whole file, after the file is closed, and nothing is written
-until it has.
+`feedOperand` of `Capability.System.Operand` opens FILE, or takes standard input
+for `-`, reads it in pieces of at most 4096 octets, and closes it. The strict
+decoder accepts or refuses its input as a whole, so the pieces are kept, newest
+first, and joined once the input has ended. The codec runs once, on all of it,
+and nothing is written until it has.
 
-A file that cannot be opened yields the reason the host gave, and so do a
-read that fails after the open and a failed release of the file or its
-buffer. The [messages](#output-and-messages) tell an open from a read, as
-GNU does, and print a failed release as a read.
+An input that fails to open or to be read gives no output. One that cannot be
+closed has been read, so its output is written, and the failure is reported after
+it, as in GNU.
 
 ```ken
--- A read file holds its octets; a failure holds the reason to print.
-data Outcome = Read (List UInt8) | Unopenable Bytes | ReadFailed Bytes
-
-proc read_file (cap : Cap ReadOnly) (path : Bytes) : HostIO ReadOnly Outcome visits [FS] =
-  host_bind
+fn keep_piece
+      (earlier : List Bytes) (piece : Bytes)
+    : HostIO ReadOnly (Turn (List Bytes) Unit) =
+  host_pure
     ReadOnly
-    (FileFold (List Bytes))
-    Outcome
-    (foldFile
-      ReadOnly
-      (List Bytes)
-      cap
-      path
-      (Nil Bytes)
-      (λchunks octets. Cons Bytes octets chunks))
-    (λended.
-      host_pure
-        ReadOnly
-        Outcome
-        (match ended {
-          FileFolded chunks ↦ Read (joined chunks (Nil UInt8));
-          FileUnopenable cause ↦ Unopenable (io_error_text cause);
-          FileUnreadable _ failure ↦ ReadFailed (resource_reason failure);
-          FileExceeded _ ↦ ReadFailed file_too_large
-        }))
+    (Turn (List Bytes) Unit)
+    (Again (List Bytes) Unit (Cons Bytes piece earlier))
 
--- The chunks, newest first, joined in file order.
-fn joined (chunks : List Bytes) (tail : List UInt8) : List UInt8 =
-  match chunks {
+-- The pieces, newest first, and the message for an input that could not be closed; or the
+-- message for one that could not be read.
+data Contents = Contained (List Bytes) (Option Bytes) | Unreadable Bytes
+
+fn contents_of (name : Bytes) (answer : OperandAnswer (Fed (List Bytes) Unit)) : Contents =
+  match answer {
+    OperandUnopened why ↦ Unreadable (about name why);
+    OperandRead fed ↦ after_reading fed (None Bytes);
+    OperandUnclosed fed why ↦ after_reading fed (Some Bytes (about name why))
+  }
+
+fn after_reading (fed : Fed (List Bytes) Unit) (unclosed : Option Bytes) : Contents =
+  match fed {
+    FedToEnd pieces ↦ Contained pieces unclosed;
+    FedToFailure _ why ↦ Unreadable (bytes_concat b"read error: " (resource_error_text why));
+    -- Not reached: `keep_piece` always goes on.
+    FedUntil _ ↦ Contained (Nil Bytes) unclosed
+  }
+
+fn about (name : Bytes) (why : ResourceError) : Bytes =
+  around (shell_escape_bytes name) b": " (resource_error_text why)
+
+-- The pieces, newest first, joined in order.
+fn joined (pieces : List Bytes) (tail : List UInt8) : List UInt8 =
+  match pieces {
     Nil ↦ tail;
-    Cons chunk earlier ↦ joined earlier (list_append UInt8 (bytes_to_list chunk) tail)
+    Cons piece earlier ↦ joined earlier (list_append UInt8 (bytes_to_list piece) tail)
   }
 ```
 
@@ -328,94 +406,75 @@ const newline : UInt8 = (10 : UInt8)
 
 ## Output and messages
 
-The output is written to stdout in one write, and empty output is not
-written. A file that cannot be opened prints `base32: NAME: REASON`, and a
-read that fails after the open prints `base32: read error: REASON`, as GNU
-does. A failed release prints `base32: read error: REASON` too. REASON
-is the C library's text for the error the host gave. NAME is quoted by
-`Data.Text.ShellEscape.shell_escape_bytes`, as GNU quotes a name in its
-messages: bare when it needs no quotes, so `nope` stays `nope` and `nope:x`
-becomes `'nope:x'`. A failed write to stdout prints
-`base32: write error: REASON`. `Capability.Process.Report` writes the output and the
-messages, and gives the exit code.
+The output is written to stdout in one write, and empty output is not written, so
+it cannot fail. An input that cannot be opened prints `base32: NAME: REASON`, and a
+read that fails after the open prints `base32: read error: REASON`. REASON is the C
+library's text for the error the host gave. NAME is quoted by
+`Data.Text.ShellEscape.shell_escape_bytes`, as GNU quotes a name in its messages:
+bare when it needs no quotes, so `nope` stays `nope` and `nope:x` becomes
+`'nope:x'`. A failed write prints `base32: write error: REASON`.
+`Capability.Process.Report` writes the output and the messages, and gives the exit
+code.
 
 ```ken
--- The file is closed before anything is written.
-proc answer
-      (mode : Mode) (path : Bytes) (outcome : Outcome)
-    : HostIO ReadOnly ExitCode
-    visits [Console] =
-  match outcome {
-    Unopenable why ↦
-      stop ReadOnly b"base32" (bytes_concat (shell_escape_bytes path) (bytes_concat b": " why));
-    ReadFailed why ↦ stop ReadOnly b"base32" (bytes_concat b"read error: " why);
-    Read contents ↦
-      match mode {
-        Encode width ↦ emit (list_to_bytes (encoded width contents));
-        Decode ↦
-          match decoded contents {
-            None ↦ stop ReadOnly b"base32" b"invalid input";
-            Some payload ↦ emit (list_to_bytes payload)
-          }
+proc answer (mode : Mode) (contents : Contents) : HostIO ReadOnly ExitCode visits [Console] =
+  match contents {
+    Unreadable problem ↦ stop ReadOnly b"base32" problem;
+    Contained pieces unclosed ↦
+      match converted mode (joined pieces (Nil UInt8)) {
+        None ↦ stop ReadOnly b"base32" b"invalid input";
+        Some text ↦ emit (list_to_bytes text) unclosed
       }
   }
 
--- Writes `output` to stdout and ends the run. Empty output is not written, so
--- it cannot fail.
-proc emit (output : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
-  match output {
-    b"" ↦ host_pure ReadOnly ExitCode ExitCode.Success;
-    _ ↦
-      host_bind
-        ReadOnly
-        Report
-        ExitCode
-        (put_text ReadOnly output no_report)
-        (finish ReadOnly b"base32")
+fn converted (mode : Mode) (octets : List UInt8) : Option (List UInt8) =
+  match mode {
+    Encode width ↦ Some (List UInt8) (encoded width octets);
+    Decode ↦ decoded octets
   }
 
--- Writes the usage line to stderr and exits with 2.
-proc usage : HostIO ReadOnly ExitCode visits [Console] =
+-- Writes the output and then the problem with closing the input, and ends the run.
+proc emit
+      (output : Bytes) (unclosed : Option Bytes)
+    : HostIO ReadOnly ExitCode
+    visits [Console] =
   host_bind
     ReadOnly
-    (Result IOError Unit)
+    Sent
     ExitCode
-    (host_console
-      ReadOnly
-      (Result IOError Unit)
-      (write ConsoleStream.Stderr b"usage: base32 [-d] [-w COLS] FILE\n"))
-    (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 2))
+    (put_piece ReadOnly b"base32" lost_output_ends output no_report)
+    (λsent.
+      match sent {
+        RunEnds last ↦ finish ReadOnly b"base32" last;
+        StillOpen report ↦
+          match unclosed {
+            None ↦ finish ReadOnly b"base32" report;
+            Some problem ↦
+              host_bind
+                ReadOnly
+                Report
+                ExitCode
+                (complain ReadOnly b"base32" problem report)
+                (finish ReadOnly b"base32")
+          }
+      })
 
--- A host error carries its IOError, on open, read or release; every other
--- resource failure is the tool's own and has no errno.
-fn resource_reason (failure : ResourceError) : Bytes =
-  match resource_io_error failure {
-    Some cause ↦ io_error_text cause;
-    None ↦ t "Unrecognized error"
-  }
+-- GNU collects its output in 4096 octets, and reports at once when more than that is lost.
+const lost_output_ends : PieceRule = MkPieceRule 4097 b"write error"
 
 fn is_byte (b : UInt8) (code : Int) : Bool = eq_int (uint8_to_int b) code
-
-const file_too_large : Bytes = errno_text 27
-
-fn t (text : String) : Bytes = bytes_encode text
 ```
 
 ## Exit codes
 
-- **0:** The output was written.
-- **1:** The file could not be opened or read, and stderr says so; or `-d`
-  found invalid input, and stderr is `base32: invalid input`. Nothing is
-  written to stdout in either case. Or the output could not be written, and
-  stderr is `base32: write error: REASON`.
-- **2:** Invalid invocation, and stderr is the usage line
-  `usage: base32 [-d] [-w COLS] FILE`.
+- **0:** The output was written, or the text of `--help` or `--version`.
+- **1:** An argument was refused, the input could not be read or closed, `-d` found
+  invalid input, or output was lost. Stderr says which, unless the reader of a pipe
+  has gone.
 
 ## Divergences from GNU base32
 
-Each was measured against GNU `base32` 9.7 with `LC_ALL=C`, except three
-paths: a resource failure with no errno, a file that does not end, and a
-failed release. Those bullets say so.
+Each was measured against GNU `base32` 9.7 with `LC_ALL=C`:
 
 - **Partial output.** GNU writes the octets decoded before the first
   invalid input: `MZXW6YR=` (nonzero fill bits) prints `foob`, `MZXW61Q=`
@@ -430,48 +489,25 @@ failed release. Those bullets say so.
   `MZXW6YQ` prints `foob` and `MY` prints `f`. The strict decoder accepts
   only what the encoder writes, so this tool prints `base32: invalid input`
   and exits 1.
-- **Usage.** GNU accepts `-i` (ignore garbage), the long options, combined
-  flags such as `-dw` and `--`, and reads standard input for `-` or for no
-  FILE. This tool exits 2 with its usage line for each. For an extra
-  operand, a missing COLS and an invalid COLS GNU exits 1 with its own
-  message, and this tool exits 2 with the usage line, keeping head's scheme.
-- **`POSIXLY_CORRECT`** is ignored. With it GNU ends the options at the first
-  operand, so `base32 FILE -d` is refused.
-- **COLS spelling and overflow.** GNU reads COLS as a signed decimal: it
-  accepts leading blanks and a sign, so `-w +5`, `-w ' 5'` and `-w -0` work,
-  and a COLS above 2^63 - 1 is treated as 0, one line with no LF. This tool
-  accepts only decimal digits, exits 2 with its usage line for the others,
-  and saturates a large COLS, so `-w 9223372036854775808` prints one line
-  ended by LF.
+- **`-i` and `--ignore-garbage`** are refused as unknown options are. GNU skips
+  everything that is no symbol with them.
+- **`--help` and `--version`** print this tool's own text.
 - **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
   signal, so the tool exits with 1. Neither prints anything.
-- **Reasons without an errno.** A resource failure with no errno prints
-  `Unrecognized error`; that path needs a host failure and was not measured
-  against GNU.
-- **The empty name.** An empty FILE names the working directory to the host,
-  so the tool prints `base32: read error: Is a directory`, where GNU prints
-  `base32: '': No such file or directory`.
-- **A file that does not end.** After 2^54 reads the tool prints `base32: read
-  error: File too large`. A read takes at least a microsecond, so that is more
-  than 500 years away, and it was not measured.
-- **A failed release.** If closing FILE or releasing the read buffer
-  fails, the tool prints `base32: read error: REASON` with the host's reason
-  and exits 1. Nobody has measured this path against GNU, so the tool
-  claims no parity for it. It is reviewed, not pinned: no row of this tool's
-  test makes a release fail. The reason comes from `resource_io_error`, and
-  that function's own test has a row for `ReleaseFailed`. A test can make a close
-  fail: the `cat` tool's test does, with an `LD_PRELOAD` shim that fails
-  `close`. This tool's test has no such shim; its only `LD_PRELOAD` shim
-  caps the size of reads.
+- **Closed standard streams.** A closed standard input reads as empty, and a closed
+  standard output takes every write, with exit 0. GNU prints `Bad file descriptor`
+  for either and exits 1.
+- **An input that does not end.** After almost 2^55 reads the tool prints `base32:
+  read error: File too large`. A read takes at least a microsecond, so that is more
+  than 1,000 years away. Its memory is full long before that.
 
 ## Authoring findings
 
-- **Everything but the codec is the base64 tool's.** Apart from the
-  codec, the tool's name and the comment on `column_ceiling`, every
-  definition here is the one in `examples/base64/base64.ken.md`: the
-  arguments, reading the file, line wrapping (`encoded`, `wrapped`), LF
-  removal (`without_newlines`), the messages and the exit codes. No shared
-  component holds them yet, so each tool has its own copy.
+- **Everything but the codec is the base64 tool's.** Apart from the codec and the
+  tool's name, every definition here is the one in `examples/base64/base64.ken.md`:
+  the options, the reading, line wrapping (`encoded`, `wrapped`), LF removal
+  (`without_newlines`) and the messages. No shared component holds them yet, so
+  each tool has its own copy.
 - **The codec is not incremental.** `base32_encode` and `base32_decode`
   take the whole text as one `List Octet`, and the decoder must, to be
   strict. The tool keeps every chunk of the file and joins them once the
@@ -484,7 +520,7 @@ failed release. Those bullets say so.
 - **The tool builds natively, and holds a small file.** The resource profile that
   `ken native-build` is given fixes the memory of the program, and the whole file
   and its text are in it at once. With 65,536 nodes in each region the program
-  encodes a file of up to 6,944 octets, and with `-d` it writes up to 6,800. With one
+  encodes a file of up to 6,930 octets, and with `-d` it writes up to 6,800. With one
   more octet it prints `ken native trap: capacity exhausted: invocation nodes: limit
   65536, requested 65537` and ends by SIGABRT. Up to there its output and exit code
   equal GNU's for a file, an empty one, a missing one, `-w 0`, `-w 7` and `-d`. The

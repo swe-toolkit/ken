@@ -339,6 +339,7 @@ fn divergences_are_refused_without_waiting() {
     runs(&[b"inf"], 1, &invalid(&["'inf'"]));
     runs(&[b"0x0p0"], 1, &invalid(&["'0x0p0'"]));
     runs(&[b" 0"], 1, &invalid(&["' 0'"]));
+    runs(&[b"+0"], 1, &invalid(&["'+0'"]));
     runs(
         &[b"18446744073.709551616"],
         1,

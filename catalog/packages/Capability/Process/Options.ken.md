@@ -1855,8 +1855,8 @@ description would state the octet 233, which is not what `-é` has in UTF-8, and
 with `'š'` a number that is no octet. A check while the tool runs would find
 that only when somebody runs it. A letter with a refinement type would need no
 `Proved`, but `ken run` runs a program in which the condition of such a type is
-still open. Who builds a `MkDescribed` from octets of its own gives no evidence:
-any octet but the dash can stand in an argument.
+still open. Who builds a `MkDescribed` from octets of its own gives no evidence,
+and has to leave out the NUL and the dash.
 
 **A plain name for each option, not a function.** The list could hold what each
 option does. But a native program cannot be built with a list whose elements hold
@@ -1900,9 +1900,11 @@ All declarations are transparent checked terms over `List`, `Bytes` and
 `trusted_base()` delta is empty. The types `Split`, `Found` and `LettersRead`,
 `find_long` and what it calls are private, and so is the constructor of `Fit`.
 These describe their options:
-`examples/cat`, `examples/basename`, `examples/dirname`, `examples/mkdir`,
+`examples/cat`, `examples/base32`, `examples/base64`, `examples/basename`,
+`examples/basenc`, `examples/dirname`, `examples/expand`, `examples/mkdir`,
 `examples/nproc`, `examples/printenv`, `examples/pwd`, `examples/readlink`,
-`examples/realpath`, `examples/rmdir` and `examples/uname`. The other consumers
+`examples/realpath`, `examples/rmdir`, `examples/sha256sum`, `examples/uname`
+and `examples/unexpand`. The other consumers
 are `examples/yes`, `examples/sleep`, `examples/id`, `examples/whoami`,
 `examples/groups`, `examples/ls`, `examples/install`, `examples/dircolors`,
 `examples/nice` and

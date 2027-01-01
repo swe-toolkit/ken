@@ -1,77 +1,110 @@
 # `expand`: convert tabs to spaces
 
-`expand [-i] [-t N] FILE` writes FILE to stdout with each tab converted to
-spaces up to the next tab stop, as GNU `expand` does with `LC_ALL=C`. The
-stops are N columns apart, 8 when `-t` is absent. With `-i`, only the tabs
-in a line's leading run of blanks are converted.
+`expand [OPTION]... [FILE]...` writes the FILEs to standard output with each tab
+converted to spaces up to the next tab stop, as GNU `expand` 9.7 does with
+`LC_ALL=C`. With no FILE, or where FILE is `-`, it reads standard input.
 
 ```sh
-ken run examples/expand/expand.ken.md -- [-i] [-t N] FILE
+ken run examples/expand/expand.ken.md -- [OPTION]... [FILE]...
 ```
+
+| Option | Meaning |
+|---|---|
+| `-t N`, `--tabs=N` | tab stops every N columns, instead of 8 |
+| `-N` | the same as `-t N` |
+| `-i`, `--initial` | convert only the tabs among the blanks at the start of a line |
+| `--help`, `--version` | print this tool's text and exit |
 
 [README.md](README.md) states what the tool prints, the laws behind the
 output, the exit codes and the divergences from GNU. This file is the
 program, section by section. The conversion itself is the catalog's
-`Data.Text.Expand` (spec §80); the tool parses the options, reads the file
-and writes the result.
+`Data.Text.Expand` (spec §80); the tool reads the options and the input, and
+writes the result.
 
 ## Contents
 
-1. [The entry point](#the-entry-point)
+1. [The program](#the-program)
 2. [Options](#options)
 3. [The tab size](#the-tab-size)
-4. [Reading and expanding](#reading-and-expanding)
+4. [The operands in turn](#the-operands-in-turn)
 5. [Messages](#messages)
 6. [Authoring findings](#authoring-findings)
 
-## The entry point
+## The program
 
 The program declares `program capabilities FS ReadOnly "/" FollowWithinScope`:
 it can read any file that its user can read and cannot write one, and it follows
-every symbolic link. `RootExecution Allow` lets root run it. `main` reads the
-options, then expands the file.
+every symbolic link. `RootExecution Allow` lets root run it.
+
+`main` reads all the options before it opens a file. It builds the tab size once,
+and every piece of every input is converted with it.
 
 ```ken
 program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
-import Capability.Console.Text (write)
+import Capability.Parsing.Numeric (decimal_octets)
 
-import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.Process.Exit (host_bind, host_pure)
 
-import Capability.Process.Report (finish, no_report, report_write, stop)
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    OwnText,
+    Refusal,
+    ValueMayFollow,
+    ValueMustFollow,
+    ValueRule,
+    Valueless,
+    first_operand_ends,
+    letter_and_name,
+    only_letter,
+    only_name,
+    options_help,
+    read_described)
 
-import Capability.System.Buffer (BufferHandle)
+import Capability.Process.Report
+  (MkPieceRule,
+    PieceRule,
+    Report,
+    RunEnds,
+    Sent,
+    StillOpen,
+    complain,
+    finish,
+    finish_early,
+    no_report,
+    put_piece)
 
-import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
+import Capability.System.ErrorText (resource_error_text)
 
-import Capability.System.IO
-  (Again,
-    Done,
-    InputChunk,
-    InputEnd,
-    InputFailed,
-    InputOctets,
-    Turn,
-    loop_doublings,
-    readNextChunk,
-    repeat_turns)
+import Capability.System.IO (Again, Done, Turn)
 
-import Capability.System.Resource
-  (ResourceBodyResult,
-    ResourceBracketResult,
-    ResourceNoValue,
-    ResourceReleased,
-    ResourceUnreleased,
-    resource_as_error,
-    resource_bracket_end,
-    withBuffer,
-    withResource)
+import Capability.System.Operand
+  (Fed,
+    FedToEnd,
+    FedToFailure,
+    FedUntil,
+    OperandAnswer,
+    OperandRead,
+    OperandUnclosed,
+    OperandUnopened,
+    feedOperand)
 
-import Data.Numeric.Nat.Arithmetic (add, mul)
+import Data.Binary.BytesJoin (around, bytes_join)
 
-import Data.Text.Expand (ExpandState, MkExpandStep, expand_start, expand_step)
+import Data.Collections.Derived (list_append, reverse)
+
+import Data.Numeric.Binary (bin_of_digits, nat_of_bin)
+
+import Data.Text.Expand (ExpandState, ExpandStep, MkExpandStep, expand_start, expand_step)
 
 import Data.Text.ShellEscape (shell_escape_bytes)
+
+import Data.Text.TabStops
+  (OneTabSize, SeveralTabStops, TabStops, no_tab_stops, read_tab_stops, tab_size)
 
 proc main
       (input : ProcessInput) (caps : ProgramCaps ReadOnly)
@@ -80,10 +113,18 @@ proc main
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
-        MkProcessInput argv _ _ ↦
-          match invocation False (None (List UInt8)) (None Bytes) argv {
-            Usage ↦ usage;
-            Run initial digits path ↦ expand_file cap initial (digits_nat Zero digits) path
+        MkProcessInput argv env _ ↦
+          match read_command_line (first_operand_ends env) argv {
+            Err ending ↦ finish_early ReadOnly b"expand" ending;
+            Ok job ↦
+              match job {
+                MkJob initial size operands ↦
+                  expand_each
+                    cap
+                    (expand_step initial (columns size))
+                    (MkProgress expand_start no_report)
+                    operands
+              }
           }
       }
   }
@@ -91,398 +132,303 @@ proc main
 
 ## Options
 
-The arguments are `-i`, `-t N` or `-tN`, and exactly one FILE, in any
-order. `-i` may repeat. N is one or more decimal digits with a value of at
-least 1 and below 2^63; leading zeros are allowed. A size of 2^63 or more
-is a usage error, as a size of 0 is; GNU refuses it too, as "tab stop is
-too large". A second `-t` is a usage
-error: to GNU it adds a second stop, and the tool takes a single spacing.
-Every other argument that begins with `-`, a lone `-` and `--` included,
-is a usage error. So is a missing FILE or a second one.
+Options may come before or after the operands, and letters may share an argument,
+as in `-it4`. After `--` every argument is an operand, and a lone `-` is one
+anywhere. If `POSIXLY_CORRECT` is set, the first operand ends the options too. The
+arguments are read in order, and the first `--help`, `--version` or refused option
+ends the run. A tab size of 0 is found last, as in GNU, because it is asked for
+when every argument has been read.
 
-The size is kept as its digits. The section below turns them into the
-`Nat` that `Data.Text.Expand` takes.
+`Capability.Process.Options` does this, and makes the text of `--help` from
+`named_options`, which stand in the order in which GNU lists the names if a start
+fits several. A digit is an option too: it is the first digit of N, and the rest of
+the argument follows it.
 
 ```ken
-data Invocation = Usage | Run Bool (List UInt8) Bytes
+-- The tool's own name for each option. `SizeFrom` holds the digit.
+data Meaning = InitialOnly | SizeIs | SizeFrom Bytes | PrintsHelp | PrintsVersion
 
-data Argument = Operand | InitialFlag | SizeNext | SizeAttached (List UInt8) | Unsupported
+const options : List (Described Meaning) =
+  list_append (Described Meaning) named_options digit_options
 
--- `size` holds the digits of the -t seen so far; `file` holds the FILE.
-fn invocation
-      (initial : Bool) (size : Option (List UInt8)) (file : Option Bytes) (argv : List Bytes)
-    : Invocation =
-  match argv {
-    Nil ↦ settled initial size file;
-    Cons first rest ↦
-      match argument first {
-        Unsupported ↦ Usage;
-        InitialFlag ↦ invocation True size file rest;
-        SizeAttached digits ↦ sized initial size digits file rest;
-        SizeNext ↦
-          match rest {
-            Nil ↦ Usage;
-            Cons value more ↦ sized initial size (bytes_to_list value) file more
-          };
-        Operand ↦
-          match file {
-            None ↦ invocation initial size (Some Bytes first) rest;
-            Some _ ↦ Usage
+const named_options : List (Described Meaning) =
+  Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      't'
+      Proved
+      b"--tabs"
+      (ValueMustFollow b"N")
+      b"tab stops every N columns, not 8"
+      SizeIs)
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'i'
+      Proved
+      b"--initial"
+      Valueless
+      b"convert no tabs after the first other character of a line"
+      InitialOnly)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning)))))
+
+const digit_options : List (Described Meaning) =
+  Cons (Described Meaning) (only_letter Meaning '0' Proved more b"" (SizeFrom b"0"))
+  (Cons (Described Meaning) (only_letter Meaning '1' Proved more b"" (SizeFrom b"1"))
+  (Cons (Described Meaning) (only_letter Meaning '2' Proved more b"" (SizeFrom b"2"))
+  (Cons (Described Meaning) (only_letter Meaning '3' Proved more b"" (SizeFrom b"3"))
+  (Cons (Described Meaning) (only_letter Meaning '4' Proved more b"" (SizeFrom b"4"))
+  (Cons (Described Meaning) (only_letter Meaning '5' Proved more b"" (SizeFrom b"5"))
+  (Cons (Described Meaning) (only_letter Meaning '6' Proved more b"" (SizeFrom b"6"))
+  (Cons (Described Meaning) (only_letter Meaning '7' Proved more b"" (SizeFrom b"7"))
+  (Cons (Described Meaning) (only_letter Meaning '8' Proved more b"" (SizeFrom b"8"))
+  (Cons (Described Meaning) (only_letter Meaning '9' Proved more b"" (SizeFrom b"9"))
+  (Nil (Described Meaning)))))))))))
+
+const more : ValueRule = ValueMayFollow b"N"
+
+const help_text : Bytes =
+  bytes_join
+    (Cons Bytes b"usage: expand [OPTION]... [FILE]...\n"
+    (Cons Bytes b"Write each FILE with its tabs converted to spaces.\n"
+    (Cons Bytes b"With no FILE, or if FILE is -, read standard input.\n"
+    (Cons Bytes b"\n"
+    (Cons Bytes (options_help Meaning named_options)
+    (Cons Bytes b"\n"
+    (Cons Bytes b"-N is the same as -t N.\n"
+    (Nil Bytes))))))))
+
+-- Whether `-i` was given, the tab stops so far, and the operands, the last one first.
+data Asked = MkAsked Bool TabStops (List Bytes)
+
+-- Whether only the blanks at the start of a line count, the tab size, and the operands.
+data Job = MkJob Bool Int (List Bytes)
+
+fn read_command_line (posix : Bool) (argv : List Bytes) : Result Ending Job =
+  match read_described Meaning Asked b"expand" options posix after_argument
+    (MkAsked False no_tab_stops (Nil Bytes))
+    argv {
+    Err ending ↦ Err Ending Job ending;
+    Ok asked ↦ settled asked
+  }
+
+fn after_argument (asked : Asked) (chosen : Chosen Meaning) : Result Ending Asked =
+  match asked {
+    MkAsked initial stops operands ↦
+      match chosen {
+        ChosenOperand operand ↦
+          Ok Ending Asked (MkAsked initial stops (Cons Bytes operand operands));
+        ChosenOption meaning value ↦
+          match meaning {
+            InitialOnly ↦ Ok Ending Asked (MkAsked True stops operands);
+            SizeIs ↦ with_size (text_or_none value) asked;
+            SizeFrom digit ↦ with_size (bytes_concat digit (text_or_none value)) asked;
+            PrintsHelp ↦ Err Ending Asked (OwnText help_text);
+            PrintsVersion ↦ Err Ending Asked (OwnText b"expand (Ken examples)\n")
           }
       }
   }
 
-fn sized
-      (initial : Bool)
-      (size : Option (List UInt8))
-      (digits : List UInt8)
-      (file : Option Bytes)
-      (rest : List Bytes)
-    : Invocation =
-  match size {
-    Some _ ↦ Usage;
-    None ↦
-      match positive digits {
-        False ↦ Usage;
-        True ↦
-          match leq_int too_large (digits_int (0 : Int) digits) {
-            True ↦ Usage;
-            False ↦ invocation initial (Some (List UInt8) digits) file rest
+fn text_or_none (value : Option Bytes) : Bytes =
+  match value {
+    None ↦ b"";
+    Some text ↦ text
+  }
+
+fn with_size (text : Bytes) (asked : Asked) : Result Ending Asked =
+  match asked {
+    MkAsked initial stops operands ↦
+      match read_tab_stops b"expand" (bytes_to_list text) stops {
+        Err problem ↦ Err Ending Asked (Refusal problem);
+        Ok next ↦ Ok Ending Asked (MkAsked initial next operands)
+      }
+  }
+
+fn settled (asked : Asked) : Result Ending Job =
+  match asked {
+    MkAsked initial stops operands ↦
+      match tab_size stops {
+        Err problem ↦ Err Ending Job (Refusal problem);
+        Ok size ↦
+          match size {
+            SeveralTabStops ↦ Err Ending Job (Refusal b"a list of tab stops is not supported");
+            OneTabSize size ↦ Ok Ending Job (MkJob initial size (or_stdin operands))
           }
       }
   }
 
-fn settled (initial : Bool) (size : Option (List UInt8)) (file : Option Bytes) : Invocation =
-  match file {
-    None ↦ Usage;
-    Some path ↦
-      match size {
-        None ↦ Run initial default_size path;
-        Some digits ↦ Run initial digits path
-      }
+fn or_stdin (backwards : List Bytes) : List Bytes =
+  match backwards {
+    Nil ↦ Cons Bytes b"-" (Nil Bytes);
+    Cons _ _ ↦ reverse Bytes backwards
   }
-
--- The digit 8.
-const default_size : List UInt8 = Cons UInt8 (56 : UInt8) (Nil UInt8)
-
-fn argument (raw : Bytes) : Argument =
-  match bytes_to_list raw {
-    Nil ↦ Operand;
-    Cons dash rest ↦
-      match is_byte dash (45 : Int) {
-        False ↦ Operand;
-        True ↦
-          match rest {
-            Nil ↦ Unsupported;
-            Cons letter more ↦
-              match is_byte letter (116 : Int) {
-                True ↦
-                  match more {
-                    Nil ↦ SizeNext;
-                    Cons _ _ ↦ SizeAttached more
-                  };
-                False ↦
-                  match more {
-                    Cons _ _ ↦ Unsupported;
-                    Nil ↦
-                      match is_byte letter (105 : Int) {
-                        True ↦ InitialFlag;
-                        False ↦ Unsupported
-                      }
-                  }
-              }
-          }
-      }
-  }
-
--- One or more decimal digits, not all of them zero.
-fn positive (digits : List UInt8) : Bool =
-  match digits {
-    Nil ↦ False;
-    Cons _ _ ↦
-      match all_digits digits {
-        False ↦ False;
-        True ↦ any_nonzero digits
-      }
-  }
-
-fn all_digits (digits : List UInt8) : Bool =
-  match digits {
-    Nil ↦ True;
-    Cons d rest ↦
-      match is_digit d {
-        False ↦ False;
-        True ↦ all_digits rest
-      }
-  }
-
-fn any_nonzero (digits : List UInt8) : Bool =
-  match digits {
-    Nil ↦ False;
-    Cons d rest ↦
-      match is_byte d (48 : Int) {
-        True ↦ any_nonzero rest;
-        False ↦ True
-      }
-  }
-
-fn is_digit (d : UInt8) : Bool =
-  match leq_int (48 : Int) (uint8_to_int d) {
-    False ↦ False;
-    True ↦ leq_int (uint8_to_int d) (57 : Int)
-  }
-
--- The value of `digits`, which hold only decimal digits, as an Int.
-fn digits_int (acc : Int) (digits : List UInt8) : Int =
-  match digits {
-    Nil ↦ acc;
-    Cons d rest ↦
-      digits_int (add_int (mul_int acc (10 : Int)) (sub_int (uint8_to_int d) (48 : Int))) rest
-  }
-
--- 2^63, the first size GNU refuses as "tab stop is too large".
-const too_large : Int = 9223372036854775808
 ```
 
 ## The tab size
 
-`expand_step` takes the spacing as a `Nat`. `main` builds it once from the
-digits, and the same `Nat` goes to every chunk, as spec §80 §2 requires of
-a streaming client: one spacing for the whole file. The `Nat` is unary, one
-cell for each column of spacing, so a size below 2^63 that is still too
-large to build does not finish, on any file.
+`Data.Text.TabStops` reads N, which may be a list of tab stops, and gives GNU's
+message for each mistake in it. The tool takes one size, and a list ends the run
+with a message of its own. Blanks and commas around a number do not make a list,
+and neither do `/N` and `+N` alone.
+
+`expand_step` takes the spacing as a `Nat`. `main` builds it once, and the same
+`Nat` goes to every piece, as spec §80 §2 requires of a streaming client: one
+spacing for the whole input. The `Nat` is unary, one cell for each column of
+spacing, so a size below 2^63 that is still too large to build does not finish, on
+any input.
 
 ```ken
--- The value of `digits`, which hold only decimal digits, after `acc`.
-fn digits_nat (acc : Nat) (digits : List UInt8) : Nat =
-  match digits {
-    Nil ↦ acc;
-    Cons d rest ↦
-      digits_nat (add (mul acc ten) (digit_nat (uint8_to_int d) (48 : Int) ten Zero)) rest
+fn columns (size : Int) : Nat = nat_of_bin (bin_of_digits (decimal_octets size))
+```
+
+## The operands in turn
+
+The operands are one input: `expand_each` passes the state that each operand
+leaves to the next one. So a tab at the start of a file goes to the stop that the
+last line before it asks for, if that line has no newline. An operand that cannot
+be read is reported, the ones after it are still converted, and the run exits with
+1. The state is then that of the octets read before the failure.
+
+`feedOperand` of `Capability.System.Operand` opens an operand, or takes standard
+input for `-`, reads it in pieces of at most 4096 octets, and closes it. Each piece
+goes through `expand_step`, and what it gives is written before the next one is
+read. The `ExpandState`, the true column and whether the line so far is all blanks,
+is carried from piece to piece, starting at `expand_start`. So a line that crosses
+a read boundary is expanded as one line, which `expand_chunked` makes exact. The
+end of the input writes nothing more: the state holds no octets.
+
+```ken
+-- The state after the last octet read, and what has failed so far.
+data Progress = MkProgress ExpandState Report
+
+-- What an operand comes to: the run goes on, perhaps with something to report, or standard
+-- output has ended it.
+data Outcome = GoesOn Progress (Option ResourceError) | Halts Report
+
+proc expand_each
+      (cap : Cap ReadOnly)
+      (step : ExpandState → List UInt8 → ExpandStep)
+      (progress : Progress)
+      (operands : List Bytes)
+    : HostIO ReadOnly ExitCode
+    visits [FS, Console] =
+  match operands {
+    Nil ↦
+      match progress {
+        MkProgress _ report ↦ finish ReadOnly b"expand" report
+      };
+    Cons operand rest ↦
+      host_bind
+        ReadOnly
+        (OperandAnswer (Fed Progress Report))
+        ExitCode
+        (feedOperand ReadOnly Progress Report cap operand (expand_piece step) progress)
+        (λanswer.
+          match outcome_of progress answer {
+            Halts report ↦ finish ReadOnly b"expand" report;
+            GoesOn next problem ↦
+              host_bind
+                ReadOnly
+                Progress
+                ExitCode
+                (reported operand next problem)
+                (λlater. expand_each cap step later rest)
+          })
   }
 
--- Counts up from Zero until `value` reaches `code`, at most ten steps.
-fn digit_nat (code : Int) (value : Int) (fuel : Nat) (acc : Nat) : Nat =
-  match fuel {
-    Zero ↦ acc;
-    Suc rest ↦
-      match eq_int code value {
-        True ↦ acc;
-        False ↦ digit_nat code (add_int value (1 : Int)) rest (Suc acc)
+proc expand_piece
+      (step : ExpandState → List UInt8 → ExpandStep) (progress : Progress) (piece : Bytes)
+    : HostIO ReadOnly (Turn Progress Report)
+    visits [Console] =
+  match progress {
+    MkProgress state report ↦
+      match step state (bytes_to_list piece) {
+        MkExpandStep emitted next ↦
+          host_bind
+            ReadOnly
+            Sent
+            (Turn Progress Report)
+            (put_piece ReadOnly b"expand" lost_piece_ends (list_to_bytes emitted) report)
+            (λsent.
+              host_pure
+                ReadOnly
+                (Turn Progress Report)
+                (match sent {
+                  StillOpen later ↦ Again Progress Report (MkProgress next later);
+                  RunEnds last ↦ Done Progress Report last
+                }))
       }
   }
 
-const ten : Nat = Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero)))))))))
-```
-
-## Reading and expanding
-
-FILE is opened for reading and read in order, through a 4096-octet buffer. So it
-may also be a pipe or a terminal. Each chunk goes through `expand_step` with
-`-i` and the size fixed, and its emissions are written to stdout before the next
-read. The `ExpandState`, the true column and whether the line so far is all
-blanks, is carried from chunk to chunk, starting at `expand_start`. So a line
-that crosses a read boundary is expanded as one line, which `expand_chunked`
-makes exact. End of file writes nothing more: the state holds no bytes.
-
-```ken
--- A failure holds the reason to print.
-data Outcome = Printed | Unreadable Bytes | WriteFailed IOError
-
--- The client buffer's capacity in octets.
-const chunk_capacity : Int = 4096
-
-proc expand_file
-      (cap : Cap ReadOnly) (initial : Bool) (size : Nat) (path : Bytes)
-    : HostIO ReadOnly ExitCode
-    visits [FS, Console] =
-  host_bind
-    ReadOnly
-    (Result FileError (ResourceBracketResult Outcome Outcome))
-    ExitCode
-    (withResource
-      ReadOnly
-      Outcome
-      Outcome
-      cap
-      path
-      ResourceOpenMode.ResourceRead
-      (expand_open initial size))
-    (λopened.
-      match opened {
-        Err (MkFileError _ _ cause) ↦ answer path (Unreadable (io_error_text cause));
-        Ok bracket ↦ answer path (bracket_outcome bracket)
-      })
-
--- A failed release drops the value of the body and keeps its error. So each
--- body gives its `Outcome` as its error, and a failed write is not forgotten.
-proc expand_open
-      (initial : Bool) (size : Nat) (file : Resource ResourceKind.FsHandle)
-    : HostIO ReadOnly (ResourceBodyResult Outcome Outcome)
-    visits [FS, Console] =
-  resource_as_error
-    ReadOnly
-    Outcome
-    (host_bind
-      ReadOnly
-      (Result ResourceError (ResourceBracketResult Outcome Outcome))
-      Outcome
-      (withBuffer
-        ReadOnly
-        Outcome
-        Outcome
-        chunk_capacity
-        (λbuffer. resource_as_error ReadOnly Outcome (expand_read initial size file buffer)))
-      (λbuffered.
-        host_pure
-          ReadOnly
-          Outcome
-          (match buffered {
-            Err e ↦ Unreadable (resource_reason e);
-            Ok bracket ↦ bracket_outcome bracket
-          })))
-
-proc expand_read
-      (initial : Bool)
-      (size : Nat)
-      (file : Resource ResourceKind.FsHandle)
-      (buffer : BufferHandle)
-    : HostIO ReadOnly Outcome
-    visits [FS, Console] =
-  host_bind
-    ReadOnly
-    (Turn ExpandState Outcome)
-    Outcome
-    (repeat_turns
-      ReadOnly
-      ExpandState
-      Outcome
-      (expand_chunk initial size (readNextChunk ReadOnly file buffer))
-      loop_doublings
-      expand_start)
-    (λturn.
-      host_pure
-        ReadOnly
-        Outcome
-        (match turn {
-          Done outcome ↦ outcome;
-          Again _ ↦ Unreadable file_too_large
-        }))
-
--- Writes what the next chunk gives, then carries the state on.
-proc expand_chunk
-      (initial : Bool) (size : Nat) (source : HostIO ReadOnly InputChunk) (state : ExpandState)
-    : HostIO ReadOnly (Turn ExpandState Outcome)
-    visits [FS, Console] =
-  host_bind
-    ReadOnly
-    InputChunk
-    (Turn ExpandState Outcome)
-    source
-    (λchunk.
-      match chunk {
-        InputEnd ↦ done Printed;
-        InputFailed e ↦ done (Unreadable (resource_reason e));
-        InputOctets octets ↦
-          match expand_step initial size state (bytes_to_list octets) {
-            MkExpandStep emitted next ↦
-              host_bind
-                ReadOnly
-                (Result IOError Unit)
-                (Turn ExpandState Outcome)
-                (host_console
-                  ReadOnly
-                  (Result IOError Unit)
-                  (write ConsoleStream.Stdout (list_to_bytes emitted)))
-                (λwritten.
-                  match written {
-                    Err cause ↦ done (WriteFailed cause);
-                    Ok _ ↦
-                      host_pure
-                        ReadOnly
-                        (Turn ExpandState Outcome)
-                        (Again ExpandState Outcome next)
-                  })
-          }
-      })
-
-fn done (outcome : Outcome) : HostIO ReadOnly (Turn ExpandState Outcome) =
-  host_pure ReadOnly (Turn ExpandState Outcome) (Done ExpandState Outcome outcome)
-
-fn bracket_outcome (bracket : ResourceBracketResult Outcome Outcome) : Outcome =
-  match resource_bracket_end Outcome bracket {
-    ResourceReleased outcome ↦ outcome;
-    ResourceNoValue e ↦ Unreadable (resource_reason e);
-    ResourceUnreleased outcome e ↦ unreleased outcome (resource_reason e)
+-- As in GNU, a failed close is reported in place of a failed read.
+fn outcome_of (before : Progress) (answer : OperandAnswer (Fed Progress Report)) : Outcome =
+  match answer {
+    OperandUnopened why ↦ GoesOn before (Some ResourceError why);
+    OperandRead fed ↦ after_reading fed (None ResourceError);
+    OperandUnclosed fed why ↦ after_reading fed (Some ResourceError why)
   }
 
--- A failed release is reported in place of a failed read, but not in place of
--- a failed write.
-fn unreleased (outcome : Outcome) (why : Bytes) : Outcome =
-  match outcome {
-    Printed ↦ Unreadable why;
-    Unreadable _ ↦ Unreadable why;
-    WriteFailed cause ↦ WriteFailed cause
-  }
-
-proc answer (path : Bytes) (outcome : Outcome) : HostIO ReadOnly ExitCode visits [Console] =
-  match outcome {
-    Printed ↦ host_pure ReadOnly ExitCode ExitCode.Success;
-    WriteFailed cause ↦
-      finish ReadOnly b"expand" (report_write (Err IOError Unit cause) no_report);
-    Unreadable why ↦ stop ReadOnly b"expand" (cannot_read path why)
+fn after_reading (fed : Fed Progress Report) (unclosed : Option ResourceError) : Outcome =
+  match fed {
+    FedUntil report ↦ Halts report;
+    FedToEnd progress ↦ GoesOn progress unclosed;
+    FedToFailure progress why ↦
+      match unclosed {
+        None ↦ GoesOn progress (Some ResourceError why);
+        Some _ ↦ GoesOn progress unclosed
+      }
   }
 ```
 
 ## Messages
 
-A file that cannot be read prints `expand: NAME: REASON`, GNU's message.
-REASON is the C library's text for the error the host gave, except where
-the README's divergences say otherwise. NAME is written as
-`shell_escape_bytes` from `Data.Text.ShellEscape` writes it, which is how
-GNU quotes a name in messages. It is bare when every octet is a letter, a
-digit or one of `#%+,-./@]_{}~`, it does not begin with `#` or `~`, and it
-is not a lone `{` or `}`. Otherwise it is quoted: in double quotes when it
-has a single quote and every octet is a letter, a digit, a space, a single
-quote or one of `%+,-./:@]_`, except that the first octet may also be `#` or
-`~`, and in single quotes otherwise, with each single quote written `'\''`
-and each run of control octets written as `$'...'` with C escapes.
-
-A failed write prints `expand: write error: REASON`, and the run ends there.
-
-A failed release of FILE or of the read buffer prints the same line as a failed
-read, with the text for the error the host gave. The reasons are the ones
-`examples/sha256sum` writes.
+An operand that cannot be read prints `expand: NAME: REASON`, GNU's message.
+REASON is the C library's text for the error the host gave, except where the
+README's divergences say otherwise. NAME is quoted by `shell_escape_bytes`, as GNU
+quotes a name in its messages: bare when it needs no quotes, so `nope` stays `nope`
+and `a b` becomes `'a b'`.
 
 ```ken
-fn cannot_read (name : Bytes) (why : Bytes) : Bytes =
-  bytes_concat (shell_escape_bytes name) (bytes_concat b": " why)
-
--- A host error and a failed release carry the host's IOError; every other
--- resource failure is the tool's own and has no errno.
-fn resource_reason (failure : ResourceError) : Bytes =
-  match resource_io_error failure {
-    Some cause ↦ io_error_text cause;
-    None ↦ t "Unrecognized error"
+proc reported
+      (operand : Bytes) (progress : Progress) (problem : Option ResourceError)
+    : HostIO ReadOnly Progress
+    visits [Console] =
+  match problem {
+    None ↦ host_pure ReadOnly Progress progress;
+    Some why ↦
+      match progress {
+        MkProgress state report ↦
+          host_bind
+            ReadOnly
+            Report
+            Progress
+            (complain
+              ReadOnly
+              b"expand"
+              (around (shell_escape_bytes operand) b": " (resource_error_text why))
+              report)
+            (λlater. host_pure ReadOnly Progress (MkProgress state later))
+      }
   }
+```
 
--- Writes the usage line to stderr and exits with 2.
-proc usage : HostIO ReadOnly ExitCode visits [Console] =
-  host_bind
-    ReadOnly
-    (Result IOError Unit)
-    ExitCode
-    (host_console
-      ReadOnly
-      (Result IOError Unit)
-      (write ConsoleStream.Stderr b"usage: expand [-i] [-t N] FILE\n"))
-    (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 2))
+Output that cannot be written does not end the run at once, so later operands that
+cannot be read are still named. The end of the run prints
+`expand: write error: REASON`, without the reason if a message came after the last
+lost output. GNU collects its output in 4096 octets. When more than that is lost at
+once, it reports the loss and ends the run there, and so does the tool. If the
+reader of a pipe has gone, the run ends at once.
 
-fn is_byte (octet : UInt8) (code : Int) : Bool = eq_int (uint8_to_int octet) code
-
-const file_too_large : Bytes = errno_text 27
-
-fn t (text : String) : Bytes = bytes_encode text
+```ken
+const lost_piece_ends : PieceRule = MkPieceRule 4097 b"write error"
 ```
 
 ## Authoring findings
@@ -493,3 +439,6 @@ fn t (text : String) : Bytes = bytes_encode text
 - **Per-tab cost.** Each converted HT costs time linear in its column in
   the package (a known finding, its repair framed for Foundation). The
   tests keep the number of tabs small; the tool does not work around it.
+- **Each digit is an option of its own** in the description, ten in all. The step
+  gets the meaning of an option and not its letter, so the digit stands in the
+  meaning.

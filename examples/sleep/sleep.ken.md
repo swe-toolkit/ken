@@ -299,9 +299,9 @@ fn invalid_lines (names : List Bytes) : Bytes =
 
 - **Numbers `strtod` reads.** GNU reads a NUMBER with `strtod`, so it
   also accepts an exponent (`1e-9`), a hexadecimal number (`0x0p0`),
-  `inf`, and leading white space (`' 0'`). The §86 grammar refuses each,
-  and the tool reports it as an invalid time interval and exits 1 at once.
-  `sleep inf` waits forever under GNU.
+  `inf`, a sign (`+1`, `-- -0`), and leading white space (`' 0'`). The §86
+  grammar refuses each, and the tool reports it as an invalid time interval
+  and exits 1 at once. `sleep inf` waits forever under GNU.
 - **A total past the clock.** A total that would put the deadline at or
   past 2^64 nanoseconds on the monotonic clock, about 584 years after its
   baseline, exits 1 with `sleep: time interval too long for the clock`.

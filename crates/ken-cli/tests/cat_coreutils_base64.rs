@@ -13,6 +13,28 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "support/stream_rows.rs"]
+mod stream_rows;
+use stream_rows::{check_rows, ken_run, of, row, Folder, Stdout};
+
+const TOOL: &str = "base64";
+
+/// The folder of the rows in tables. `in` holds what standard input gives.
+fn fill(dir: &Path) {
+    let files: [(&str, &[u8]); 6] = [
+        ("man", b"Man"),
+        ("bad", b"!"),
+        ("ma", b"Ma"),
+        ("e", b""),
+        ("enc", b"TWFu\n"),
+        ("-d", b"Man"),
+    ];
+    for (name, contents) in files {
+        std::fs::write(dir.join(name), contents).unwrap();
+    }
+    std::fs::create_dir(dir.join("d")).unwrap();
+}
+
 // A run took about 40 s locally, one run at a time: checking the
 // Protocol.Encoding.Base64 import closure is most of it, before any byte is
 // read. The test binary runs its tests on parallel threads, which slows each
@@ -361,14 +383,12 @@ fn invalid_input_prints_nothing_and_exits_1() {
     }
 }
 
-/// AC-2. Promise class: normative compatibility vector. The codes are head's
-/// scheme. The four file messages are what GNU `base64` printed, with exit
+/// AC-2. Promise class: normative compatibility vector. The four file messages are what GNU `base64` printed, with exit
 /// 1: a missing name bare or quoted as GNU quotes it, a directory as a read
 /// error, and a name of 256 octets, whose errno `IOError` does not name. A
-/// failed stdout write prints GNU's message and exits 1, as GNU does; every unsupported
-/// invocation exits 2 with the usage line and no stdout.
+/// failed stdout write prints GNU's message and exits 1, as GNU does.
 #[test]
-fn files_writes_and_usage_have_their_codes() {
+fn files_and_writes_have_their_codes() {
     let long = "n".repeat(256);
     let files: [(&str, &[u8]); 3] = [("man", b"Man"), ("ma", b"Ma"), ("dir/", b"")];
     for (args, message) in [
@@ -389,21 +409,173 @@ fn files_writes_and_usage_have_their_codes() {
         full.stderr,
         b"base64: write error: No space left on device\n"
     );
+}
 
-    for args in [
-        &[][..],
-        &["-i", "man"],
-        &["-"],
-        &["man", "ma"],
-        &["-w", "x", "man"],
-        &["man", "-w"],
-    ] {
-        let ran = run(&files, args, None, false);
-        assert_eq!(ran.code, 2, "{args:?}");
-        assert!(ran.stdout.is_empty(), "{args:?}");
-        assert_eq!(
-            ran.stderr, b"usage: base64 [-d] [-w COLS] FILE\n",
-            "{args:?}"
-        );
-    }
+/// APP-COREUTILS-ONE-OPTION-READER. Promise class: normative compatibility vector. MEASURED: output,
+/// message and exit code for each way to write an option, a COLS and an operand. CLAIMED: the tool
+/// reads its arguments as GNU does. THE GAP: what `-i` does, which the tool lacks.
+#[test]
+fn options_match_gnu() {
+    let rows = vec![
+        of("", ""),
+        of("-", ""),
+        of("- -", "").misuses("extra operand '-'"),
+        of("man -", "").misuses("extra operand '-'"),
+        of("man ma", "").misuses("extra operand 'ma'"),
+        of("man ma man", "").misuses("extra operand 'ma'"),
+        of("man ma -w x", "").reports(&["invalid wrap size: 'x'"]),
+        of("man ma -x", "").misuses("invalid option -- 'x'"),
+        of("-- man", "TWFu\n"),
+        of("-- -d", "TWFu\n"),
+        of("man -- -d", "").misuses("extra operand '-d'"),
+        of("--", ""),
+        of("--wrap=2 man", "TW\nFu\n"),
+        of("--wrap 2 man", "TW\nFu\n"),
+        of("--w=2 man", "TW\nFu\n"),
+        of("-w 2 -w 3 man", "TWF\nu\n"),
+        of("-w man", "").reports(&["invalid wrap size: 'man'"]),
+        of("man -w", "").misuses("option requires an argument -- 'w'"),
+        of("--wrap", "").misuses("option '--wrap' requires an argument"),
+        of("--wrap= man", "").reports(&["invalid wrap size: ''"]),
+        of("-w x man", "").reports(&["invalid wrap size: 'x'"]),
+        of("-w -1 man", "").reports(&["invalid wrap size: '-1'"]),
+        of("-w -0 man", "TWFu"),
+        of("-w +5 man", "TWFu\n"),
+        row(&["-w", "", "man"], "").reports(&["invalid wrap size: ''"]),
+        row(&["-w", " 5", "man"], "TWFu\n"),
+        row(&["-w", "5 ", "man"], "").reports(&["invalid wrap size: '5 '"]),
+        of("-w 010 man", "TWFu\n"),
+        of("-w 5k man", "").reports(&["invalid wrap size: '5k'"]),
+        of("-w 9223372036854775807 man", "TWFu\n"),
+        of("-w 9223372036854775808 man", "TWFu"),
+        of("--decode enc", "Man"),
+        of("--d enc", "Man"),
+        of("enc -d", "Man"),
+        of("-d -d enc", "Man"),
+        of("-dw2 enc", "Man"),
+        of("-dw enc", "").reports(&["invalid wrap size: 'enc'"]),
+        of("-d enc -w x", "").reports(&["invalid wrap size: 'x'"]),
+        of("-d -w 5 enc", "Man"),
+        of("--decode=3 enc", "").misuses("option '--decode' doesn't allow an argument"),
+        of("-x", "").misuses("invalid option -- 'x'"),
+        of("-dx enc", "").misuses("invalid option -- 'x'"),
+        of("-w5x man", "").reports(&["invalid wrap size: '5x'"]),
+        of("--nope", "").misuses("unrecognized option '--nope'"),
+        of("--wrapper=3 man", "").misuses("unrecognized option '--wrapper=3'"),
+        of("--version=3", "").misuses("option '--version' doesn't allow an argument"),
+        of("--he=", "").misuses("option '--help' doesn't allow an argument"),
+        of("-x -w y", "").misuses("invalid option -- 'x'"),
+        of("-w y -x", "").reports(&["invalid wrap size: 'y'"]),
+        row(&[""], "").reports(&["'': No such file or directory"]),
+        of("nope/x", "").reports(&["nope/x: No such file or directory"]),
+        of("man/x", "").reports(&["man/x: Not a directory"]),
+        of(". man", "").misuses("extra operand 'man'"),
+        row(&["ma", "a b"], "").misuses("extra operand 'a b'"),
+        of("man -d", "").posix().misuses("extra operand '-d'"),
+        of("-d enc", "Man").posix(),
+        of("-- man", "TWFu\n").posix(),
+    ];
+    check_rows("options_match_gnu", rows);
+}
+
+/// APP-COREUTILS-ONE-OPTION-READER. Promise class: normative compatibility vector. MEASURED: output,
+/// message and exit code with standard input, with what cannot be read, written or closed. CLAIMED:
+/// the tool takes its input as GNU does. THE GAP: before the message on invalid input GNU prints
+/// what came before the bad symbol, and `bad` has nothing there.
+#[test]
+fn inputs_and_failures_match_gnu() {
+    let mut unclosed = of("man", "TWFu\n").reports(&["man: Input/output error"]);
+    unclosed.closes_fail = true;
+    let mut unclosed_full = of("man", "")
+        .into_full()
+        .reports(&["man: Input/output error", "write error"]);
+    unclosed_full.closes_fail = true;
+    let mut invalid = of("-d bad", "").reports(&["invalid input"]);
+    invalid.closes_fail = true;
+    let rows = vec![
+        of("", "TWFu\n").with_in("Man"),
+        of("-", "TWFu\n").with_in("Man"),
+        of("-d", "Man").with_in("TWFu\n"),
+        of("-d -", "Man").with_in("TWFu\n"),
+        of("d", "").reports(&["read error: Is a directory"]),
+        of("-d d", "").reports(&["read error: Is a directory"]),
+        of("", "")
+            .reads(Folder)
+            .reports(&["read error: Is a directory"]),
+        of("-d -", "")
+            .reads(Folder)
+            .reports(&["read error: Is a directory"]),
+        of("nope", "").reports(&["nope: No such file or directory"]),
+        of("man", "")
+            .into_full()
+            .reports(&["write error: No space left on device"]),
+        of("e", "").into_full(),
+        of("-d enc", "")
+            .into_full()
+            .reports(&["write error: No space left on device"]),
+        of("nope", "")
+            .into_full()
+            .reports(&["nope: No such file or directory"]),
+        of("d", "")
+            .into_full()
+            .reports(&["read error: Is a directory"]),
+        unclosed,
+        unclosed_full,
+        invalid,
+    ];
+    check_rows("inputs_and_failures_match_gnu", rows);
+}
+
+/// APP-COREUTILS-ONE-OPTION-READER. Promise class: transition sentinel for the divergences in the
+/// tool's text. GNU skips what is no symbol with `-i`. A row retires when the tool has the
+/// option.
+#[test]
+fn each_divergence_is_as_stated() {
+    let rows = vec![
+        of("-i man", "").misuses("invalid option -- 'i'"),
+        of("--ignore-garbage man", "").misuses("unrecognized option '--ignore-garbage'"),
+        of("--=3", "").misuses(
+            "option '--=3' is ambiguous; possibilities: '--decode' '--wrap' '--help' '--version'",
+        ),
+    ];
+    check_rows("each_divergence_is_as_stated", rows);
+}
+
+/// Promise class: normative compatibility vector for the tool's own texts. GNU prints others.
+#[test]
+fn help_and_version_print_the_tools_own_text() {
+    let help = "\
+usage: base64 [OPTION]... [FILE]
+Encode FILE as base64, or decode it.
+With no FILE, or if FILE is -, read standard input.
+
+  -d, --decode     decode
+  -w, --wrap=COLS  lines of COLS symbols, not 76; 0 for one line
+      --help       print this text
+      --version    print the tool's name
+";
+    let rows = vec![
+        of("--help", help),
+        of("nope --he x", help),
+        of("--version", "base64 (Ken examples)\n"),
+        of("--vers --nope", "base64 (Ken examples)\n"),
+    ];
+    check_rows("help_and_version_print_the_tools_own_text", rows);
+}
+
+/// APP-COREUTILS-ONE-OPTION-READER. Promise class: transition sentinel for the divergences in the
+/// tool's text. GNU ends by SIGPIPE when the reader has gone, and prints
+/// `Bad file descriptor` for a closed stream. A row retires when `ken` leaves SIGPIPE alone or the
+/// host reports a closed stream.
+#[test]
+fn closed_streams_end_as_stated() {
+    let quiet = |output: &[u8]| (Some(0), output.to_vec(), String::new());
+    std::thread::scope(|scope| {
+        let input = scope.spawn(|| ken_run("", "<&-"));
+        assert_eq!(ken_run("man", ">&-"), quiet(b""), "closed output");
+        assert_eq!(input.join().unwrap(), quiet(b""), "closed input");
+    });
+    let mut gone = of("man", "").reports(&[]);
+    gone.stdout_is = Stdout::Gone;
+    check_rows("closed_streams_end_as_stated", vec![gone]);
 }

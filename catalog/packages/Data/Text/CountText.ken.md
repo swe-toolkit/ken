@@ -1150,6 +1150,7 @@ here uses them.
 `leading_digits::rest_is_the_end`, `signed_count::{printed_number, reads_back}`,
 `whole_count::printed_number` and `scale_of::named_only`.
 
-**Consumers.** `examples/head`, `examples/nproc`, `examples/split`,
-`examples/tail` and
-[`Capability.System.OwnerWords`](../../Capability/System/OwnerWords.ken.md).
+**Consumers.** `examples/base32`, `examples/base64`, `examples/basenc`,
+`examples/head`, `examples/nproc`, `examples/split`, `examples/tail`,
+[`Capability.System.OwnerWords`](../../Capability/System/OwnerWords.ken.md) and
+[`Data.Text.TabStops`](TabStops.ken.md).
