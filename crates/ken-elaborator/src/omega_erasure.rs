@@ -16,6 +16,7 @@ use ken_kernel::{
 
 mod defined_functions;
 mod folds_as_functions;
+mod harmless_parameters;
 mod kept_choice;
 mod kept_functions;
 mod names_written_out;
@@ -23,6 +24,7 @@ mod taken_apart;
 use defined_functions::Defined;
 pub(crate) use defined_functions::NoDefinitions;
 pub(crate) use folds_as_functions::{with_definitions, Finished};
+use harmless_parameters::{function_parameters, with_those_they_name, Parameters};
 pub(crate) use kept_choice::ChoiceFamilies;
 use kept_choice::{mentions_any, KeptChoice};
 pub(crate) use kept_functions::kept_functions;
@@ -920,6 +922,8 @@ pub(crate) struct Reach {
     results: RefCell<Results>,
     /// The functions in scope that do not do this work when they are called.
     defined: Defined,
+    /// The parameters that no call hands a function that does this work.
+    harmless: Parameters,
 }
 
 /// Generated variables whose reading runs a fold that does the work, by the
@@ -1050,6 +1054,7 @@ impl KeptWork {
     pub(crate) fn of(
         env: &GlobalEnv,
         barrier: &GlobalEnv,
+        root: GlobalId,
         bodies: &[(GlobalId, &Term)],
         folds: &BTreeSet<GlobalId>,
         host_tree: GlobalId,
@@ -1059,7 +1064,7 @@ impl KeptWork {
         let defined = Defined::default();
         let faults = Reach {
             defined: defined.clone(),
-            ..Reach::of(env, barrier, bodies, folds, host_tree, &kept, families)
+            ..Reach::of(env, barrier, root, bodies, folds, host_tree, &kept, families)
         };
         let calls = Reach {
             defined: defined.clone(),
@@ -1165,6 +1170,13 @@ impl KeptWork {
         self.calls.definitions = cycle;
     }
 
+    /// The body that is normalized next is that of the given definition, which came from its
+    /// checked body, or one with other parameters.
+    pub(crate) fn enter_parameters(&mut self, of: Option<(GlobalId, &Term)>) {
+        let marks = of.map(|(id, body)| self.faults.harmless_in(id, body));
+        self.faults.results.replace(marks.unwrap_or_default());
+    }
+
     fn mentions(&self, env: &GlobalEnv, ctx: &Context, t: &Term) -> bool {
         self.faults.mentions(env, ctx.len(), t) || self.calls.mentions(env, ctx.len(), t)
     }
@@ -1187,8 +1199,9 @@ fn type_valued(env: &GlobalEnv) -> BTreeSet<GlobalId> {
 }
 
 impl Reach {
-    /// The set for a program whose executable declarations are `bodies`. `env`
-    /// is the checked environment; its barrier view hides recursive bodies.
+    /// The set for a program whose executable declarations are `bodies`. Of
+    /// these, only `root` is called from outside. `env` is the checked
+    /// environment; its barrier view hides recursive bodies.
     ///
     /// A source body shows a divisor only as a parameter, so the first pass
     /// keeps too much. It drops no fault but that of a recursive result that no
@@ -1198,6 +1211,7 @@ impl Reach {
     pub(crate) fn of(
         env: &GlobalEnv,
         barrier: &GlobalEnv,
+        root: GlobalId,
         bodies: &[(GlobalId, &Term)],
         folds: &BTreeSet<GlobalId>,
         host_tree: GlobalId,
@@ -1226,21 +1240,21 @@ impl Reach {
             hands_on: BTreeMap::new(),
             results: RefCell::default(),
             defined: Defined::default(),
+            harmless: Parameters::new(),
         };
         let sources = start(false).close(env, &BTreeMap::new());
         if !bodies.iter().any(|(_, body)| sources.mentions(env, 0, body)) {
             return Self::default();
         }
-        let hands_on = hands_on(env);
-        let start = |unknown_calls| Reach {
-            hands_on: hands_on.clone(),
-            ..start(unknown_calls)
+        let start_all = |harmless: &Parameters| Reach {
+            hands_on: hands_on(env, harmless),
+            ..start(true)
         };
         let defined = Defined::default();
         let widest = KeptWork {
             faults: Reach {
                 defined: defined.clone(),
-                ..start(true)
+                ..start_all(&Parameters::new())
                     .close(env, &BTreeMap::new())
                     .count_arguments(env, &BTreeMap::new())
             },
@@ -1280,7 +1294,9 @@ impl Reach {
         if !can_fault && !widest.placed.get() {
             return Self::default();
         }
-        start(true).close(env, &kept).count_arguments(env, &kept)
+        let kept = with_those_they_name(env, kept);
+        let all = function_parameters(env, root, &kept);
+        Self::with_harmless(env, &kept, all, start_all)
     }
 
     /// Fill in `runs_after`, reading `reduced` in place of the source where it
@@ -1292,7 +1308,8 @@ impl Reach {
             }
             _ => None,
         });
-        let after = fewest_arguments(bodies, |after, body, applied| {
+        let after = fewest_arguments(bodies, |after, id, body, applied| {
+            let _marked = self.mark(0, &self.harmless_in(id, body));
             self.runs(env, after, 0, body, applied)
         });
         self.runs_after = Some(after);
@@ -1513,10 +1530,13 @@ impl Reach {
             let found: Vec<GlobalId> = env
                 .decls()
                 .filter_map(|decl| match decl {
-                    Decl::Transparent { id, body, .. } => (!self.definitions.contains(id)
-                        && !self.types.contains(id)
-                        && self.mentions(env, 0, reduced.get(id).unwrap_or(body)))
-                    .then_some(*id),
+                    Decl::Transparent { id, body, .. }
+                        if !self.definitions.contains(id) && !self.types.contains(id) =>
+                    {
+                        let body = reduced.get(id).unwrap_or(body);
+                        let _marked = self.mark(0, &self.harmless_in(*id, body));
+                        self.mentions(env, 0, body).then_some(*id)
+                    }
                     _ => None,
                 })
                 .collect();
@@ -1660,7 +1680,7 @@ impl Drop for Marked<'_> {
 /// none can fall further.
 fn fewest_arguments<'t>(
     definitions: impl Iterator<Item = (GlobalId, &'t Term, &'t Term)>,
-    does: impl Fn(&BTreeMap<GlobalId, usize>, &Term, usize) -> bool,
+    does: impl Fn(&BTreeMap<GlobalId, usize>, GlobalId, &Term, usize) -> bool,
 ) -> BTreeMap<GlobalId, usize> {
     let mut counts = BTreeMap::new();
     let mut bodies = Vec::new();
@@ -1673,7 +1693,7 @@ fn fewest_arguments<'t>(
             .iter()
             .filter_map(|(id, body)| {
                 (0..counts[id])
-                    .find(|applied| does(&counts, body, *applied))
+                    .find(|applied| does(&counts, *id, body, *applied))
                     .map(|applied| (*id, applied))
             })
             .collect();
@@ -1685,14 +1705,24 @@ fn fewest_arguments<'t>(
 }
 
 /// For every definition, how many arguments a call needs before its body calls
-/// a function it was given.
-fn hands_on(env: &GlobalEnv) -> BTreeMap<GlobalId, usize> {
+/// a function it was given, if that is not one of the `harmless` parameters.
+fn hands_on(env: &GlobalEnv, harmless: &Parameters) -> BTreeMap<GlobalId, usize> {
     let definitions = env.decls().filter_map(|decl| match decl {
         Decl::Transparent { id, ty, body, .. } => Some((*id, ty, body)),
         _ => None,
     });
-    fewest_arguments(definitions, |hands_on, body, applied| {
-        calls_given(env, hands_on, &|_| false, body, applied)
+    fewest_arguments(definitions, |hands_on, id, mut body, mut applied| {
+        // Inside its first parameters, so that each is a variable here.
+        let mut entered = 0usize;
+        while let (Term::Lam(_, inner), 1..) = (body, applied) {
+            (body, applied, entered) = (inner, applied - 1, entered + 1);
+        }
+        let harmless = harmless.get(&id);
+        let harmless = |i: usize| {
+            let at = entered.checked_sub(i + 1);
+            harmless.zip(at).is_some_and(|(of, at)| of.contains_key(&at))
+        };
+        calls_given(env, hands_on, &harmless, body, applied)
     })
 }
 
@@ -6724,6 +6754,7 @@ mod tests {
             let mut work = KeptWork::of(
                 env,
                 env,
+                probe,
                 &[(probe, &body)],
                 &folds,
                 elaborated.prelude_env.itree_id,
@@ -6805,7 +6836,7 @@ mod tests {
         .expect("the functions that are compiled once");
         let bodies = [(probe, &body)];
         let families = ChoiceFamilies::of(&elaborated.prelude_env);
-        let mut work = KeptWork::of(env, &normal_env, &bodies, &folds, tree, kept, families);
+        let mut work = KeptWork::of(env, &normal_env, probe, &bodies, &folds, tree, kept, families);
         work.enter_definition(probe);
         let normalized = normalize_runtime_body(
             &normal_env,
@@ -6876,6 +6907,7 @@ mod tests {
             let mut work = KeptWork::of(
                 env,
                 &barrier,
+                id,
                 &[(id, &body)],
                 &folds,
                 elaborated.prelude_env.itree_id,
@@ -6974,6 +7006,7 @@ mod tests {
         let mut work = KeptWork::of(
             env,
             env,
+            fold,
             &[(fold, &body), (elaborated.globals["other"], &other)],
             &folds,
             elaborated.prelude_env.itree_id,
