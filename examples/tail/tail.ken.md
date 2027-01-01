@@ -177,7 +177,7 @@ import Core.Logic.Conjunction (And)
 
 import Data.Binary.BytesJoin (around, bytes_join, one_octet)
 
-import Data.Collections.Derived (contains, filter, list_append, map)
+import Data.Collections.Derived (contains, list_append, map)
 
 import Data.Filesystem.Metadata
   (metadata_device_major,
@@ -463,15 +463,6 @@ fn digit_option (digit : UInt8) : Described Meaning =
     (Nil Bytes)
     (Misplaced digit)
 
-fn has_text (option : Described Meaning) : Bool =
-  match option {
-    MkDescribed _ _ _ text _ ↦
-      match text {
-        Nil ↦ False;
-        Cons _ _ ↦ True
-      }
-  }
-
 const help_text : Bytes =
   bytes_join
     (Cons Bytes b"usage: tail [OPTION]... [FILE]...\n"
@@ -480,7 +471,7 @@ const help_text : Bytes =
       b"Write the last 10 lines of each FILE, or of standard input for - or no FILE.\n"
     (Cons Bytes b"With more than one FILE, a header with its name comes before each.\n"
     (Cons Bytes b"\n"
-    (Cons Bytes (options_help Meaning (filter (Described Meaning) has_text named_options))
+    (Cons Bytes (options_help Meaning named_options)
     (Cons Bytes b"\n"
     (Cons
       Bytes

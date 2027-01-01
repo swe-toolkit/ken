@@ -768,15 +768,15 @@ usage: wc [OPTION]... [FILE]...
        wc [OPTION]... --files0-from=F
 Count each FILE, or standard input for - or no FILE. The default is -lwc.
 
+  -c, --bytes            print the number of bytes
+  -m, --chars            print the number of characters, which are bytes
   -l, --lines            print the number of line ends
   -w, --words            print the number of words
-  -m, --chars            print the number of characters, which are bytes
-  -c, --bytes            print the number of bytes
-  -L, --max-line-length  print the width of the widest line
-      --total=WHEN       print a total: auto, always, only or never
+      --debug            ignored
       --files0-from=F    count the files named in F, each name ended by NUL;
                          with - the names come from standard input
-      --debug            ignored
+  -L, --max-line-length  print the width of the widest line
+      --total=WHEN       print a total: auto, always, only or never
       --help             print this text
       --version          print the tool's name
 ";

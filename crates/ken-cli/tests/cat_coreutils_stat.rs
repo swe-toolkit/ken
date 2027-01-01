@@ -16,7 +16,7 @@
 
 use std::fs::{File, FileTimes, Metadata, Permissions};
 use std::io::Write;
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{symlink, FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixListener;
@@ -42,6 +42,16 @@ const STACK: usize = 256 * 1024 * 1024;
 
 const HELP: &str = "Try 'stat --help' for more information.\n";
 
+const HELP_TEXT: &str = "\
+usage: stat [OPTION]... FILE...
+Print the metadata of each FILE. One of -c and -t is needed.
+
+  -c, --format=FORMAT  print FORMAT for each FILE
+  -t, --terse          print every field on one line
+      --help           print this text
+      --version        print the tool's name
+";
+
 fn tool() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/stat/stat.ken.md")
 }
@@ -53,6 +63,8 @@ enum Output {
     Apart,
     Together,
     Full,
+    /// A pipe that nobody reads.
+    Gone,
 }
 
 /// One run: its arguments, its working directory, and what it must print and
@@ -62,6 +74,7 @@ struct Row {
     args: Vec<String>,
     dir: PathBuf,
     output: Output,
+    posix: bool,
     code: i32,
     stdout: String,
     stderr: String,
@@ -81,6 +94,11 @@ impl Row {
 
     fn within(mut self, dir: &Path) -> Row {
         self.dir = dir.to_owned();
+        self
+    }
+
+    fn posix(mut self) -> Row {
+        self.posix = true;
         self
     }
 
@@ -150,6 +168,7 @@ impl Fixture {
             args: args.iter().map(|arg| (*arg).to_owned()).collect(),
             dir: self.root().to_owned(),
             output: Output::Apart,
+            posix: false,
             code: 0,
             stdout: String::new(),
             stderr: String::new(),
@@ -201,7 +220,13 @@ fn run_row(program: Program, row: &Row, out: &Path) -> Result<i32, String> {
             .write(true)
             .open("/dev/full")
             .map_err(|error| error.to_string())?,
+        // The reader is dropped here.
+        Output::Gone => OwnedFd::from(std::io::pipe().map_err(|error| error.to_string())?.1).into(),
     };
+    let mut environment = vec![(b"LC_ALL".to_vec(), b"C".to_vec())];
+    if row.posix {
+        environment.push((b"POSIXLY_CORRECT".to_vec(), Vec::new()));
+    }
     for (file, stream) in [(&stdout, 1), (&stderr, 2)] {
         // SAFETY: both descriptors are open, and this process is a forked
         // child whose standard streams nothing else uses.
@@ -215,7 +240,7 @@ fn run_row(program: Program, row: &Row, out: &Path) -> Result<i32, String> {
         env,
         results,
         &arguments,
-        &[(b"LC_ALL".to_vec(), b"C".to_vec())],
+        &environment,
         row.dir.as_os_str().as_bytes(),
         &mut ken_interp::PosixHost::new(),
     )
@@ -481,6 +506,14 @@ fn each_command_line_matches_gnu() {
         fx.row("a cluster", &["-tc", "%n", "f"]).prints("f\n"),
         fx.row("the rest of a cluster is the format", &["-ct", "f"])
             .prints("t\n"),
+        fx.row("option forms", &["--form=%n", "f"]).prints("f\n"),
+        fx.row("option forms", &["--fo", "%s", "f"]).prints("3\n"),
+        fx.row("option forms", &["--te", "-c", "%n", "f"])
+            .prints("f\n"),
+        fx.row("option forms", &["-c", "%n", "f", "-t"])
+            .prints("f\n")
+            .fails("stat: cannot statx '-t': No such file or directory\n")
+            .posix(),
         fx.row("the end of the options", &["-c", "%n", "--", "-t", "f"])
             .prints("f\n")
             .fails("stat: cannot statx '-t': No such file or directory\n"),
@@ -545,6 +578,18 @@ fn each_command_line_matches_gnu() {
             "option '--terse' doesn't allow an argument",
         ),
         (&["--bogus=3", "f"], "unrecognized option '--bogus=3'"),
+        (&["--ter=1", "f"], "option '--terse' doesn't allow an argument"),
+        (&["--f=%n", "f"], "option '--f=%n' is ambiguous; possibilities: '--file-system' '--format'"),
+        (&["--=3"], "option '--=3' is ambiguous; possibilities: '--dereference' '--file-system' '--format' '--printf' '--terse' '--cached' '--help' '--version'"),
+        (&["-c", "%n", "--nope", "f"], "unrecognized option '--nope'"),
+        (&["-5", "f"], "invalid option -- '5'"),
+        (&["--format="], "missing operand"),
+        (&["--h=1"], "option '--help' doesn't allow an argument"),
+        (&["--c"], "option '--cached' requires an argument"),
+        (&["--p"], "option '--printf' requires an argument"),
+        (&["--t"], "missing operand"),
+        (&["--d=1", "f"], "option '--dereference' doesn't allow an argument"),
+        (&["--file-system=1", "f"], "option '--file-system' doesn't allow an argument"),
     ] {
         rows.push(
             fx.row("a refused command line", args)
@@ -741,9 +786,14 @@ fn each_divergence_is_as_stated() {
                  9999-12-31 23:59:59.000000000 +0000\n\
                  253402300800.000000000\n",
         ),
-        // GNU accepts the start of a long option's name.
-        fx.row("a shortened option", &["--form=%n", "f"])
-            .fails(&format!("stat: unrecognized option '--form=%n'\n{HELP}")),
+        // The two texts are the tool's own.
+        fx.row("the help", &["-t", "--he", "f"]).prints(HELP_TEXT),
+        fx.row("the version", &["--vers"])
+            .prints("stat (Ken examples)\n"),
+        // GNU is ended by SIGPIPE.
+        fx.row("no reader", &["-c", "%n", "f", "nope"])
+            .to(Output::Gone)
+            .fails(""),
     ];
     // GNU accepts each of these.
     for option in [
@@ -753,8 +803,6 @@ fn each_divergence_is_as_stated() {
         "--file-system",
         "--printf",
         "--cached",
-        "--help",
-        "--version",
     ] {
         let value = match option {
             "--printf" => "--printf=%n",

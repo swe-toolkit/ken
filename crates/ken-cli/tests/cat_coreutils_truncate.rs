@@ -532,6 +532,58 @@ fn repeated_options_match_gnu() {
     check_rows("repeated_options_match_gnu", rows);
 }
 
+/// Promise class: normative compatibility vector. Long names, whole and shortened, and letters
+/// that share an argument.
+#[test]
+fn option_forms_match_gnu() {
+    let rows = vec![
+        of("--size=4 f").leaves(&[("f", 4, 0o644, "abcd")]),
+        of("--size 4 f").leaves(&[("f", 4, 0o644, "abcd")]),
+        of("--si 4 f").leaves(&[("f", 4, 0o644, "abcd")]),
+        of("--s=+2 f").leaves(&[("f", 12, 0o644, "abcdefghij")]),
+        of("-s 4 --size=6 f").leaves(&[("f", 6, 0o644, "abcdef")]),
+        of("--size=-3 f").leaves(&[("f", 7, 0o644, "abcdefg")]),
+        of("--reference=g f").leaves(&[("f", 3, 0o644, "abc")]),
+        of("--ref g f").leaves(&[("f", 3, 0o644, "abc")]),
+        of("--r=g -s +1 f").leaves(&[("f", 4, 0o644, "abcd")]),
+        of("--no-create -s 4 new f").leaves(&[("f", 4, 0o644, "abcd")]),
+        of("--no -s 4 new f").leaves(&[("f", 4, 0o644, "abcd")]),
+        of("-c --size=4 new"),
+        of("-cs4 f new").leaves(&[("f", 4, 0o644, "abcd")]),
+        of("-crg f new").leaves(&[("f", 3, 0o644, "abc")]),
+        of("f --size=4 g").leaves(&[("f", 4, 0o644, "abcd"), ("g", 4, 0o644, "xyz")]),
+        of("-s 4 -- f --size=3").leaves(&[("--size=3", 4, 0o644, ""), ("f", 4, 0o644, "abcd")]),
+        of("--size=<4 -- f g").leaves(&[("f", 4, 0o644, "abcd")]),
+        of("--size=4 f --no-create new").leaves(&[("f", 4, 0o644, "abcd")]),
+        of("-s 4 f --no-create").posix().leaves(&[("--no-create", 4, 0o644, ""), ("f", 4, 0o644, "abcd")]),
+        of("--size f").reports(&["Invalid number: 'f'"]),
+        of("--size").misuses("option '--size' requires an argument"),
+        of("--reference").misuses("option '--reference' requires an argument"),
+        of("--ref").misuses("option '--reference' requires an argument"),
+        of("f --size").misuses("option '--size' requires an argument"),
+        of("--no-create=1 f").misuses("option '--no-create' doesn't allow an argument"),
+        of("--size=x f").reports(&["Invalid number: 'x'"]),
+        of("--size= f").reports(&["Invalid number: ''"]),
+        of("--size=+1 --size=+2 f").misuses("multiple relative modifiers specified"),
+        of("--reference=g --size=4 f").misuses("you must specify a relative '--size' with '--reference'"),
+        of("--reference=nope f").reports(&["cannot stat 'nope': No such file or directory"]),
+        of("--=3 f").misuses("option '--=3' is ambiguous; possibilities: '--no-create' '--io-blocks' '--reference' '--size' '--help' '--version'"),
+        of("--h=1 f").misuses("option '--help' doesn't allow an argument"),
+        of("--version=1").misuses("option '--version' doesn't allow an argument"),
+        of("--no-create").misuses("you must specify either '--size' or '--reference'"),
+        of("--size=4").misuses("missing file operand"),
+        of("--size=4 --nope f").misuses("unrecognized option '--nope'"),
+        of("--size=4x --nope f").reports(&["Invalid number: '4x'"]),
+        of("--nope --size=4x f").misuses("unrecognized option '--nope'"),
+        of("-cs").misuses("option requires an argument -- 's'"),
+        of("-ro").misuses("missing file operand"),
+        of("--s").misuses("option '--size' requires an argument"),
+        of("-5 f").misuses("invalid option -- '5'"),
+        of("-s 4 -5 f").misuses("invalid option -- '5'"),
+    ];
+    check_rows("option_forms_match_gnu", rows);
+}
+
 /// AC-3. Promise class: normative compatibility vector (what GNU refuses), and a
 /// durable invariant: a refused command changes no file and creates none.
 #[test]
@@ -895,13 +947,13 @@ fn paths_that_lead_anywhere_match_gnu() {
 /// tool's text states, and goes when the tool can do what GNU does.
 #[test]
 fn each_divergence_is_as_stated() {
+    let blocks = "unsupported option '--io-blocks'";
     let rows = vec![
-        // GNU counts blocks with `-o` and takes the long options.
-        of("-o -s 1 f").misuses("invalid option -- 'o'"),
-        of("--size=4 f").misuses("unrecognized option '--size=4'"),
-        of("--no-create -s 4 new").misuses("unrecognized option '--no-create'"),
-        of("--help").misuses("unrecognized option '--help'"),
-        of("--version").misuses("unrecognized option '--version'"),
+        // GNU counts blocks.
+        of("-o -s 1 f").reports(&[blocks]),
+        of("-cos 1 f").reports(&[blocks]),
+        of("--io-blocks -s 1 f").reports(&[blocks]),
+        of("--io -s 1 f").reports(&[blocks]),
         // On ext4 GNU takes 2^63 - 1 for the length of a directory.
         of("-r d f").reports(&["cannot get the size of 'd': Invalid argument"]),
         of("-r d -s <4 f").reports(&["cannot get the size of 'd': Invalid argument"]),
@@ -954,6 +1006,38 @@ fn ken_run(base: &Path, args: &[&str], library: Option<&Path>) -> (Option<i32>, 
     eprintln!("ken run: {:?} (watchdog {RUN:?})", started.elapsed());
     let read = |name: &str| std::fs::read_to_string(out.path().join(name)).unwrap();
     (status.code(), read("stdout"), read("stderr"))
+}
+
+/// The texts that GNU has too, but not these. Promise class: normative compatibility vector for
+/// the tool's own answer. They end a run before a file is changed.
+#[test]
+fn ken_run_prints_its_own_help() {
+    let base = tempfile::tempdir_in("/tmp").unwrap();
+    fill(base.path());
+    // The first look opens the folder `cl` and leaves it open.
+    files(base.path());
+    let before = files(base.path());
+    let help = "\
+usage: truncate [OPTION]... FILE...
+Set the length of each FILE. A longer file ends in zeros.
+
+  -c, --no-create        create no file
+  -r, --reference=RFILE  start from the length of RFILE
+  -s, --size=SIZE        the new length, or the change of it
+      --help             print this text
+      --version          print the tool's name
+
+SIZE is a number, with K (1024), KB (1000), M, MB, and so on for G T P E Z Y R Q.
+A + or - before it changes the length, < and > give a limit, and / and % round.
+";
+    for (args, text) in [
+        (&["-s", "4", "f", "--help"][..], help),
+        (&["--vers", "-x"], "truncate (Ken examples)\n"),
+    ] {
+        let printed = (Some(0), text.to_owned(), String::new());
+        assert_eq!(ken_run(base.path(), args, None), printed);
+    }
+    assert!(files(base.path()) == before);
 }
 
 /// Promise class: normative compatibility vector. The same through `ken run`.

@@ -5,13 +5,13 @@ the zone UTC, when a FORMAT is given or the terse form is asked for. FILE is
 any path:
 
 ```sh
-ken run examples/stat/stat.ken.md -- -c FORMAT FILE...
-ken run examples/stat/stat.ken.md -- -t FILE...
+ken run examples/stat/stat.ken.md -- [OPTION]... FILE...
 ```
 
 - `-c FORMAT`, `--format=FORMAT`: the text of FORMAT and a newline, with each
   directive such as `%s` or `%a` replaced.
 - `-t`, `--terse`: every field on one line, which is a fixed FORMAT.
+- `--help` and `--version` print this tool's text and exit.
 
 The catalog does the reading: `Data.Text.PercentTemplate` splits FORMAT,
 `Data.Filesystem.Metadata` reads each field by name, `Data.Time.CivilDate`
@@ -29,11 +29,10 @@ messages.
 6. [Directives](#directives)
 7. [Numbers and text](#numbers-and-text)
 8. [Times](#times)
-9. [Output](#output)
-10. [Messages](#messages)
-11. [Exit codes](#exit-codes)
-12. [Divergences from GNU](#divergences-from-gnu)
-13. [Authoring findings](#authoring-findings)
+9. [Output and messages](#output-and-messages)
+10. [Exit codes](#exit-codes)
+11. [Divergences from GNU](#divergences-from-gnu)
+12. [Authoring findings](#authoring-findings)
 
 ## The entry point
 
@@ -46,16 +45,47 @@ writer.
 ```ken
 program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
-import Capability.Console.Text (write)
-
 import Capability.Filesystem.Authority (file_metadata)
 
-import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
+import Capability.Process.Exit (host_bind, host_fs, host_pure)
 
-import Capability.System.ErrorText
-  (LostOutput, NoneLost, after_message, after_write, io_error_text, write_error_text)
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    MkDescribed,
+    OwnText,
+    Refusal,
+    ValueMustFollow,
+    ValueRule,
+    Valueless,
+    first_operand_ends,
+    letter,
+    letter_and_name,
+    misuse,
+    only_name,
+    options_help,
+    read_described)
 
-import Core.Classes.LawfulClasses (bool_and, bool_not)
+import Capability.Process.Report
+  (Report,
+    RunEnds,
+    Sent,
+    StillOpen,
+    complain,
+    finish,
+    finish_early,
+    losses_never_end,
+    no_report,
+    put_piece)
+
+import Capability.System.ErrorText (io_error_text)
+
+import Core.Classes.LawfulClasses (bool_and)
+
+import Data.Binary.BytesJoin (around, bytes_join)
 
 import Data.Collections.Derived (list_append, reverse, take)
 
@@ -81,8 +111,6 @@ import Data.Filesystem.Metadata
 import Data.Filesystem.ModeText (mode_bits_from_int, mode_symbolic)
 
 import Data.Numeric.Binary (BinNat, bin_leq, bin_of_digits, int_to_bin, nat_of_bin)
-
-import Data.Numeric.Nat.Arithmetic (mul)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
@@ -127,10 +155,13 @@ proc main
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
-        MkProcessInput argv _ _ ↦
-          match invocation argv {
-            Refused message ↦ refuse message;
-            Run template operands ↦ stat_files cap template operands False NoneLost
+        MkProcessInput argv env _ ↦
+          match invocation (first_operand_ends env) argv {
+            Err ending ↦ finish_early ReadOnly b"stat" ending;
+            Ok job ↦
+              match job {
+                Run template operands ↦ stat_files cap template operands no_report
+              }
           }
       }
   }
@@ -141,126 +172,124 @@ proc main
 As in GNU, options may come before or after the operands, `--` ends them, and
 a lone `-` is an operand. `-c` takes the rest of its cluster or the next
 argument, the last `-c` wins, and `-c` beats `-t`. The arguments are read in
-order, so the first one that is refused is the one reported.
+order, so the first one that is refused is the one reported. If `POSIXLY_CORRECT`
+is set, the first operand ends the options too. A long name may be shortened.
+
+`Capability.Process.Options` does this, and makes the text of `--help` from
+`options`, which stand in the order in which GNU lists the names if a start fits
+several. The options that the tool does not have are among them, without a line for
+the help, so that each is refused by its name.
 
 ```ken
 -- The FORMAT, whether -t was given, and the operands, newest first.
 data Options = MkOptions (Option Bytes) Bool (List Bytes)
 
--- What one argument leaves: options to go on with, options that still need a
--- FORMAT with the message for a missing one, or a message.
-data Step = Continue Options | WantsFormat Options Bytes | Stop Bytes
+-- The tool's own name for each option. `Unsupported` holds what the message shows.
+data Meaning = Formats | PrintsTerse | Unsupported Bytes | PrintsHelp | PrintsVersion
 
-data Invocation = Refused Bytes | Run (List PercentSegment) (List Bytes)
+const options : List (Described Meaning) =
+  Cons
+    (Described Meaning)
+    (unsupported (Cons UInt8 (letter 'L' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-L")
+  (Cons
+    (Described Meaning)
+    (unsupported
+      (Nil UInt8)
+      (Cons Bytes b"--dereference" (Nil Bytes))
+      Valueless
+      b"--dereference")
+  (Cons
+    (Described Meaning)
+    (unsupported (Cons UInt8 (letter 'f' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-f")
+  (Cons
+    (Described Meaning)
+    (unsupported
+      (Nil UInt8)
+      (Cons Bytes b"--file-system" (Nil Bytes))
+      Valueless
+      b"--file-system")
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'c'
+      Proved
+      b"--format"
+      (ValueMustFollow b"FORMAT")
+      b"print FORMAT for each FILE"
+      Formats)
+  (Cons
+    (Described Meaning)
+    (unsupported
+      (Nil UInt8)
+      (Cons Bytes b"--printf" (Nil Bytes))
+      (ValueMustFollow b"FORMAT")
+      b"--printf")
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      't'
+      Proved
+      b"--terse"
+      Valueless
+      b"print every field on one line"
+      PrintsTerse)
+  (Cons
+    (Described Meaning)
+    (unsupported
+      (Nil UInt8)
+      (Cons Bytes b"--cached" (Nil Bytes))
+      (ValueMustFollow b"MODE")
+      b"--cached")
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning)))))))))))
 
-fn invocation (argv : List Bytes) : Invocation =
-  match read_options (MkOptions (None Bytes) False (Nil Bytes)) argv {
-    Err message ↦ Refused message;
-    Ok options ↦ settled options
+fn unsupported
+      (letters : List UInt8) (longs : List Bytes) (rule : ValueRule) (shown : Bytes)
+    : Described Meaning =
+  MkDescribed Meaning letters longs rule (Nil Bytes) (Unsupported shown)
+
+const help_text : Bytes =
+  bytes_join
+    (Cons Bytes b"usage: stat [OPTION]... FILE...\n"
+    (Cons Bytes b"Print the metadata of each FILE. One of -c and -t is needed.\n"
+    (Cons Bytes b"\n"
+    (Cons Bytes (options_help Meaning options)
+    (Nil Bytes)))))
+
+data Job = Run (List PercentSegment) (List Bytes)
+
+fn invocation (posix : Bool) (argv : List Bytes) : Result Ending Job =
+  match read_described Meaning Options b"stat" options posix after_argument
+    (MkOptions (None Bytes) False (Nil Bytes))
+    argv {
+    Err ending ↦ Err Ending Job ending;
+    Ok seen ↦ settled seen
   }
 
-fn read_options (seen : Options) (argv : List Bytes) : Result Bytes Options =
-  match argv {
-    Nil ↦ Ok Bytes Options seen;
-    Cons first rest ↦
-      match first {
-        b"--" ↦ Ok Bytes Options (with_operands seen rest);
-        _ ↦
-          match read_argument seen first {
-            Stop message ↦ Err Bytes Options message;
-            Continue options ↦ read_options options rest;
-            WantsFormat options missing ↦
-              match rest {
-                Nil ↦ Err Bytes Options missing;
-                Cons format more ↦ read_options (with_format options format) more
-              }
-          }
-      }
-  }
-
-fn read_argument (seen : Options) (argument : Bytes) : Step =
-  match bytes_to_list argument {
-    Nil ↦ Continue (with_operand seen argument);
-    Cons first rest ↦
-      match first {
-        45 ↦
-          match rest {
-            Nil ↦ Continue (with_operand seen argument);
-            Cons second _ ↦
-              match second {
-                45 ↦ read_long seen argument (split_value (bytes_to_list argument));
-                _ ↦ read_letters seen rest
-              }
+fn after_argument (seen : Options) (chosen : Chosen Meaning) : Result Ending Options =
+  match chosen {
+    ChosenOperand operand ↦ Ok Ending Options (with_operand seen operand);
+    ChosenOption meaning value ↦
+      match meaning {
+        Formats ↦
+          match value {
+            Some format ↦ Ok Ending Options (with_format seen format);
+            -- Not reached: `-c` comes with a value, by its rule.
+            None ↦ Ok Ending Options seen
           };
-        _ ↦ Continue (with_operand seen argument)
+        PrintsTerse ↦ Ok Ending Options (with_terse seen);
+        Unsupported shown ↦
+          Err Ending Options (Refusal (around b"unsupported option '" shown b"'"));
+        PrintsHelp ↦ Err Ending Options (OwnText help_text);
+        PrintsVersion ↦ Err Ending Options (OwnText b"stat (Ken examples)\n")
       }
-  }
-
-fn read_letters (seen : Options) (letters : List UInt8) : Step =
-  match letters {
-    Nil ↦ Continue seen;
-    Cons letter more ↦
-      match letter {
-        116 ↦ read_letters (with_terse seen) more;
-        99 ↦
-          match more {
-            Nil ↦ WantsFormat seen (with_help b"option requires an argument -- 'c'");
-            Cons _ _ ↦ Continue (with_format seen (list_to_bytes more))
-          };
-        76 ↦ Stop (unsupported_option b"-L");
-        102 ↦ Stop (unsupported_option b"-f");
-        _ ↦
-          Stop
-            (with_help
-              (around
-                b"invalid option -- '"
-                (list_to_bytes (Cons UInt8 letter (Nil UInt8)))
-                b"'"))
-      }
-  }
-
--- A long option's name with its two dashes, and what follows the first `=`.
-data Long = MkLong (List UInt8) (Option Bytes)
-
-fn split_value (octets : List UInt8) : Long =
-  match octets {
-    Nil ↦ MkLong (Nil UInt8) (None Bytes);
-    Cons first rest ↦
-      match first {
-        61 ↦ MkLong (Nil UInt8) (Some Bytes (list_to_bytes rest));
-        _ ↦
-          match split_value rest {
-            MkLong name value ↦ MkLong (Cons UInt8 first name) value
-          }
-      }
-  }
-
-fn read_long (seen : Options) (argument : Bytes) (long : Long) : Step =
-  match long {
-    MkLong octets value ↦
-      let name : Bytes =
-        list_to_bytes octets
-      in
-        match name {
-          b"--format" ↦
-            match value {
-              Some format ↦ Continue (with_format seen format);
-              None ↦
-                WantsFormat seen (with_help (around b"option '" name b"' requires an argument"))
-            };
-          b"--terse" ↦
-            match value {
-              None ↦ Continue (with_terse seen);
-              Some _ ↦ Stop (with_help (around b"option '" name b"' doesn't allow an argument"))
-            };
-          b"--printf" ↦ Stop (unsupported_option name);
-          b"--cached" ↦ Stop (unsupported_option name);
-          b"--dereference" ↦ Stop (unsupported_option name);
-          b"--file-system" ↦ Stop (unsupported_option name);
-          b"--help" ↦ Stop (unsupported_option name);
-          b"--version" ↦ Stop (unsupported_option name);
-          _ ↦ Stop (with_help (around b"unrecognized option '" argument b"'"))
-        }
   }
 
 fn with_format (seen : Options) (format : Bytes) : Options =
@@ -277,12 +306,6 @@ fn with_operand (seen : Options) (operand : Bytes) : Options =
   match seen {
     MkOptions format terse operands ↦ MkOptions format terse (Cons Bytes operand operands)
   }
-
-fn with_operands (seen : Options) (more : List Bytes) : Options =
-  match more {
-    Nil ↦ seen;
-    Cons operand rest ↦ with_operands (with_operand seen operand) rest
-  }
 ```
 
 The last three checks are on the whole command line. GNU's default output
@@ -290,11 +313,11 @@ shows user and group names, which the tool has no way to find, so a run needs
 `-c` or `-t`.
 
 ```ken
-fn settled (options : Options) : Invocation =
-  match options {
+fn settled (seen : Options) : Result Ending Job =
+  match seen {
     MkOptions format terse operands ↦
       match operands {
-        Nil ↦ Refused (with_help b"missing operand");
+        Nil ↦ Err Ending Job (misuse b"stat" b"missing operand");
         Cons _ _ ↦
           match format {
             Some template ↦ templated template (reverse Bytes operands);
@@ -302,7 +325,10 @@ fn settled (options : Options) : Invocation =
               match terse {
                 True ↦ templated terse_format (reverse Bytes operands);
                 False ↦
-                  Refused (message b"the default output is not supported; use -c FORMAT or -t")
+                  Err
+                    Ending
+                    Job
+                    (Refusal b"the default output is not supported; use -c FORMAT or -t")
               }
           }
       }
@@ -310,15 +336,21 @@ fn settled (options : Options) : Invocation =
 
 const terse_format : Bytes = b"%n %s %b %f %u %g %D %i %h %t %T %X %Y %Z %W %o"
 
-fn templated (template : Bytes) (operands : List Bytes) : Invocation =
-  let
-    segments : List PercentSegment = scan_percent_template stat_percent_dialect template;
-    messages : Bytes = refusals segments
+fn templated (template : Bytes) (operands : List Bytes) : Result Ending Job =
+  let segments : List PercentSegment =
+    scan_percent_template stat_percent_dialect template
   in
-    match messages {
-      b"" ↦ Run segments operands;
-      _ ↦ Refused messages
+    match refusals segments {
+      Nil ↦ Ok Ending Job (Run segments operands);
+      Cons first more ↦ Err Ending Job (Refusal (bytes_concat first (later_lines more)))
     }
+
+-- Each refusal has a line of its own, which begins with the name of the tool.
+fn later_lines (problems : List Bytes) : Bytes =
+  match problems {
+    Nil ↦ b"";
+    Cons problem more ↦ around b"\nstat: " problem (later_lines more)
+  }
 ```
 
 ## Refused directives
@@ -337,26 +369,32 @@ refused here too.
 ```ken
 const field_limit : BinNat = bin_of_digits (bytes_to_list b"65535")
 
-fn refusals (segments : List PercentSegment) : Bytes =
+fn refusals (segments : List PercentSegment) : List Bytes =
   match segments {
-    Nil ↦ b"";
-    Cons first rest ↦ bytes_concat (refusal first) (refusals rest)
+    Nil ↦ Nil Bytes;
+    Cons first rest ↦
+      match refusal first {
+        None ↦ refusals rest;
+        Some problem ↦ Cons Bytes problem (refusals rest)
+      }
   }
 
-fn refusal (segment : PercentSegment) : Bytes =
+fn refusal (segment : PercentSegment) : Option Bytes =
   match segment {
-    PercentLiteral _ ↦ b"";
-    PercentUnfinished _ ↦ b"";
+    PercentLiteral _ ↦ None Bytes;
+    PercentUnfinished _ ↦ None Bytes;
     PercentDirective prefix letter ↦
       match byte_member (bytes_to_list b"UGNmC") letter {
         True ↦
-          message
+          Some
+            Bytes
             (bytes_concat b"unsupported directive " (quote_operand_bytes (spelling segment)));
         False ↦
           match within_limit prefix {
-            True ↦ b"";
+            True ↦ None Bytes;
             False ↦
-              message
+              Some
+                Bytes
                 (bytes_concat
                   b"width or precision above 65535 in directive "
                   (quote_operand_bytes (spelling segment)))
@@ -383,25 +421,23 @@ fn spelling (segment : PercentSegment) : Bytes = list_to_bytes (percent_segment_
 A file that cannot be examined is reported, and the others still print. An
 invalid directive ends the run, after the text before it. A failed write is
 kept until the end, and the remaining files are still examined and written. The
-write error has a reason only if no message came after the last lost text.
+write error has a reason only if no message came after the last lost text. If the
+reader of a pipe has gone, the run ends at once.
 
 The capability takes an empty path as the working directory itself. GNU says
 that no such file exists, so the tool answers for an empty operand without
 asking the host.
 
 ```ken
--- `failed` says whether a file was reported, and `output` what became of the
--- texts.
 proc stat_files
       (cap : Cap ReadOnly)
       (template : List PercentSegment)
       (operands : List Bytes)
-      (failed : Bool)
-      (output : LostOutput)
+      (report : Report)
     : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match operands {
-    Nil ↦ finish failed output;
+    Nil ↦ finish ReadOnly b"stat" report;
     Cons operand rest ↦
       host_bind
         ReadOnly
@@ -413,39 +449,26 @@ proc stat_files
             Err cause ↦
               host_bind
                 ReadOnly
-                Unit
+                Report
                 ExitCode
-                (say (cannot_statx operand cause))
-                (λ_. stat_files cap template rest True (after_message output));
+                (complain ReadOnly b"stat" (cannot_statx operand cause) report)
+                (stat_files cap template rest);
             Ok metadata ↦
-              match expanded template operand metadata {
-                Whole text ↦
-                  host_bind
-                    ReadOnly
-                    LostOutput
-                    ExitCode
-                    (put output text)
-                    (λnow. stat_files cap template rest failed now);
-                Broken text directive ↦
-                  host_bind
-                    ReadOnly
-                    LostOutput
-                    ExitCode
-                    (put output text)
-                    (λnow.
-                      host_bind
-                        ReadOnly
-                        Unit
-                        ExitCode
-                        (say
-                          (message
-                            (bytes_concat
-                              (quote_operand_bytes directive)
-                              b": invalid directive")))
-                        (λ_. finish True (after_message now)))
-              }
+              host_bind
+                ReadOnly
+                Went
+                ExitCode
+                (tell (expanded template operand metadata) report)
+                (λwent.
+                  match went {
+                    Halted last ↦ finish ReadOnly b"stat" last;
+                    GoneOn later ↦ stat_files cap template rest later
+                  })
           })
   }
+
+-- After a file the run goes on, or a directive or standard output has ended it.
+data Went = GoneOn Report | Halted Report
 
 proc examine
       (cap : Cap ReadOnly) (operand : Bytes)
@@ -911,75 +934,61 @@ fn all_zeros (digits : List UInt8) : Bool =
   }
 ```
 
-## Output
+## Output and messages
 
 Each file's text is written before the next file is read, so a message stands
 after the text before it when both streams go to the same place. After a write
-error the next text is still tried, as in GNU.
-
-```ken
-proc put (output : LostOutput) (text : Bytes) : HostIO ReadOnly LostOutput visits [Console] =
-  host_bind
-    ReadOnly
-    (Result IOError Unit)
-    LostOutput
-    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout text))
-    (λwritten. host_pure ReadOnly LostOutput (after_write written output))
-
--- Writes to stderr. A failure to write there is not reported.
-proc say (text : Bytes) : HostIO ReadOnly Unit visits [Console] =
-  host_bind
-    ReadOnly
-    (Result IOError Unit)
-    Unit
-    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stderr text))
-    (λ_. host_pure ReadOnly Unit MkUnit)
-
-proc refuse (text : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
-  host_bind
-    ReadOnly
-    Unit
-    ExitCode
-    (say text)
-    (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 1))
-
-proc finish (failed : Bool) (output : LostOutput) : HostIO ReadOnly ExitCode visits [Console] =
-  match write_error_text output {
-    Some problem ↦ refuse (message problem);
-    None ↦
-      host_pure
-        ReadOnly
-        ExitCode
-        (match failed {
-          True ↦ ExitCode.Failure 1;
-          False ↦ ExitCode.Success
-        })
-  }
-```
-
-## Messages
+error the next text is still tried, as in GNU. `Capability.Process.Report` has the
+record of what has failed.
 
 The messages are GNU's, except where the tool refuses what GNU accepts. A
 file's name is always quoted, by `shell_escape_always_bytes` from
 `Data.Text.ShellEscape`. A directive is quoted by `Data.Text.OperandQuote`.
 
 ```ken
-fn message (text : Bytes) : Bytes = around b"stat: " text b"\n"
-
-fn with_help (text : Bytes) : Bytes =
-  bytes_concat (message text) b"Try 'stat --help' for more information.\n"
-
-fn unsupported_option (name : Bytes) : Bytes =
-  message (around b"unsupported option '" name b"'")
+proc tell (text : Expanded) (report : Report) : HostIO ReadOnly Went visits [Console] =
+  match text {
+    Whole whole ↦
+      host_bind
+        ReadOnly
+        Sent
+        Went
+        (put_piece ReadOnly b"stat" losses_never_end whole report)
+        (λsent.
+          host_pure
+            ReadOnly
+            Went
+            (match sent {
+              RunEnds last ↦ Halted last;
+              StillOpen later ↦ GoneOn later
+            }));
+    Broken before directive ↦
+      host_bind
+        ReadOnly
+        Sent
+        Went
+        (put_piece ReadOnly b"stat" losses_never_end before report)
+        (λsent.
+          match sent {
+            RunEnds last ↦ host_pure ReadOnly Went (Halted last);
+            StillOpen later ↦
+              host_bind
+                ReadOnly
+                Report
+                Went
+                (complain
+                  ReadOnly
+                  b"stat"
+                  (bytes_concat (quote_operand_bytes directive) b": invalid directive")
+                  later)
+                (λlast. host_pure ReadOnly Went (Halted last))
+          })
+  }
 
 fn cannot_statx (operand : Bytes) (cause : IOError) : Bytes =
-  message
-    (bytes_concat
-      (around b"cannot statx " (shell_escape_always_bytes operand) b": ")
-      (io_error_text cause))
-
-fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
-  bytes_concat before (bytes_concat text after)
+  bytes_concat
+    (around b"cannot statx " (shell_escape_always_bytes operand) b": ")
+    (io_error_text cause)
 ```
 
 ## Exit codes
@@ -996,12 +1005,11 @@ Measured against coreutils 9.7 with `LC_ALL=C` and `TZ=UTC`:
 - **The default output**, without `-c` or `-t`, is refused by name, because it
   shows user and group names. So are the directives `%U`, `%G`, `%N`, `%m` and
   `%C`, before any output.
-- **Other options.** `-L` (`--dereference`), `-f` (`--file-system`),
-  `--printf`, `--cached`, `--help` and `--version` are refused by name. GNU
-  also accepts the start of a long option's name, such as `--form`, which the
-  tool reports as unrecognized.
-- **`POSIXLY_CORRECT`** is ignored. With it GNU ends the options at the first
-  operand, so `stat f -c %s` looks for files `-c` and `%s`.
+- **Other options.** `-L` (`--dereference`), `-f` (`--file-system`), `--printf`
+  and `--cached` are refused by name.
+- **`--help` and `--version`** print this tool's own text.
+- **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
+  signal, so the tool exits with 1. Neither prints anything.
 - **The operand `-`** is a file named `-`. GNU reads standard input.
 - **A width or precision above 65535** is refused before any output. GNU
   writes the columns.

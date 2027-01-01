@@ -12,12 +12,13 @@ ken run examples/split/split.ken.md -- [OPTION]... [FILE [PREFIX]]
 
 | Option | Meaning |
 |---|---|
-| `-l N`, `--lines=N` | N lines a piece |
+| `-l N`, `--lines=N`, `-N` | N lines a piece |
 | `-b SIZE`, `--bytes=SIZE` | SIZE octets a piece |
 | `-a N`, `--suffix-length=N` | suffixes of exactly N; 0 means the default |
-| `-d` | suffixes of digits instead of letters |
+| `-d`, `--numeric-suffixes` | suffixes of digits instead of letters |
 | `--additional-suffix=S` | S after each name |
 | `--filter=COMMAND` | run COMMAND for each piece, with the name in `FILE` |
+| `--help`, `--version` | print this tool's text and exit |
 
 The pieces are named PREFIX and a suffix, `xaa`, `xab` and so on. PREFIX is `x`
 unless it is given.
@@ -26,20 +27,19 @@ unless it is given.
 
 1. [The entry point](#the-entry-point)
 2. [Options and operands](#options-and-operands)
-3. [Long options](#long-options)
-4. [Numbers and sizes](#numbers-and-sizes)
-5. [Names](#names)
-6. [Reading the input](#reading-the-input)
-7. [Cutting](#cutting)
-8. [One piece after another](#one-piece-after-another)
-9. [A piece in a file](#a-piece-in-a-file)
-10. [A piece for a command](#a-piece-for-a-command)
-11. [How a command ended](#how-a-command-ended)
-12. [Loops](#loops)
-13. [Messages](#messages)
-14. [Exit codes](#exit-codes)
-15. [Divergences from GNU](#divergences-from-gnu)
-16. [Authoring findings](#authoring-findings)
+3. [Numbers and sizes](#numbers-and-sizes)
+4. [Names](#names)
+5. [Reading the input](#reading-the-input)
+6. [Cutting](#cutting)
+7. [One piece after another](#one-piece-after-another)
+8. [A piece in a file](#a-piece-in-a-file)
+9. [A piece for a command](#a-piece-for-a-command)
+10. [How a command ended](#how-a-command-ended)
+11. [Loops](#loops)
+12. [Messages](#messages)
+13. [Exit codes](#exit-codes)
+14. [Divergences from GNU](#divergences-from-gnu)
+15. [Authoring findings](#authoring-findings)
 
 ## The entry point
 
@@ -55,9 +55,7 @@ first piece.
 ```ken
 program capabilities FS FullAccess "/" FollowWithinScope, Process, RootExecution Allow
 
-import Capability.Console.Text (write)
-
-import Capability.Parsing.Numeric (render_decimal)
+import Capability.Parsing.Numeric (decimal_text)
 
 import Capability.Process.Child
   (ChildInherit,
@@ -76,13 +74,37 @@ import Capability.Process.Child
 
 import Capability.Process.Environment (environment_value)
 
-import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    MkDescribed,
+    OwnText,
+    Refusal,
+    ValueMayFollow,
+    ValueMustFollow,
+    ValueRule,
+    Valueless,
+    first_operand_ends,
+    letter,
+    letter_and_name,
+    misuse,
+    only_letter,
+    only_name,
+    options_help,
+    read_described)
+
+import Capability.Process.Report (finish_early, stop, stop_with)
 
 import Capability.Process.Signal (signal_name_table)
 
 import Capability.System.Buffer (BufferHandle, thaw, transfer_count_int)
 
-import Capability.System.ErrorText (errno_text, io_error_text)
+import Capability.System.ErrorText (errno_text, io_error_text, resource_error_text)
 
 import Capability.System.IO
   (Again,
@@ -111,18 +133,19 @@ import Capability.System.Resource
     withBuffer,
     withResource)
 
-import Core.Classes.LawfulClasses (bytes_deceq_eq)
+import Data.Binary.BytesJoin (around, bytes_join)
 
-import Data.Collections.Derived (filter, map, reverse)
+import Data.Collections.Derived (filter, list_append, map, reverse)
 
 import Data.Filesystem.Metadata
   (metadata_device_major, metadata_device_minor, metadata_inode, metadata_kind)
 
 import Data.Numeric.FixedWidth (intToUInt8)
 
-import Data.Numeric.Nat.Arithmetic (mul)
+import Data.Numeric.Nat.Arithmetic (mul, nat_to_int)
 
-import Data.Text.CountText (size_units, whole_count, whole_size)
+import Data.Text.CountText
+  (MkCounted, MkSigned, leading_digits, signed_count, size_units, whole_count, whole_size)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
@@ -140,8 +163,8 @@ proc main
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput argv env _ ↦
-          match invocation argv {
-            Err refusal ↦ complain refusal (ExitCode.Failure 1);
+          match invocation (first_operand_ends env) argv {
+            Err ending ↦ finish_early FullAccess b"split" ending;
             Ok job ↦ with_buffer (split_input cap env job)
           }
       }
@@ -151,154 +174,335 @@ proc main
 ## Options and operands
 
 Options may come before, between or after the operands, until `--`. A lone `-`
-is an operand. Letters may share a cluster, and a letter with a value takes the
-rest of its cluster or the next argument. The arguments are read in order, so
-the first one that is refused is the one reported. `-l` and `-b` may be given
+is an operand. If `POSIXLY_CORRECT` is set, the first operand ends the options too.
+Letters may share a cluster, and a letter with a value takes the rest of its cluster
+or the next argument. A long name may be shortened. The arguments are read in order,
+so the first one that is refused is the one reported. `-l` and `-b` may be given
 once in all. The other options may be repeated, and the last one counts.
+
+`Capability.Process.Options` does this, and makes the text of `--help` from
+`options`, which stand in the order in which GNU lists the names if a start fits
+several. The options that the tool does not have are among them, without a line for
+the help, so that each is refused by its name.
+
+**The old form.** A number may be an option itself, so `-5` is `-l 5`, and `-d5` is
+`-d -l 5`. Each such argument replaces the one before. Each digit is described as an
+option, and the rest of its argument follows it. So the number has to end the
+argument: `-5d` is refused, which GNU takes.
 
 ```ken
 data Measure = LinesLeft Int | OctetsLeft Int
 
+-- How the measure was given: not at all, with `-l` or `-b`, or as a number of lines in the
+-- old form.
+data Way = NoWay | ByOption Measure | ByNumber Int
+
 -- The measure, the suffix length with 0 for the default, whether suffixes are
 -- digits, the additional suffix, the command, and the operands, newest first.
-data Settings = MkSettings (Option Measure) Int Bool Bytes (Option Bytes) (List Bytes)
+data Settings = MkSettings Way Int Bool Bytes (Option Bytes) (List Bytes)
 
-const no_settings : Settings = MkSettings (None Measure) 0 False b"" (None Bytes) (Nil Bytes)
+const no_settings : Settings = MkSettings NoWay 0 False b"" (None Bytes) (Nil Bytes)
 
 data Valued = LinesOption | BytesOption | LengthOption | SuffixOption | FilterOption
 
--- What one argument leaves: settings to go on with, an option that still needs
--- its value with the message for a missing one, or a message.
-data Step = Continue Settings | WantsValue Valued Settings Bytes | Stop Bytes
+-- The tool's own name for each option. `Unsupported` holds what the message shows.
+data Meaning =
+  Takes Valued
+  | Digits
+  | NumberFrom UInt8
+  | Unsupported Bytes
+  | PrintsHelp
+  | PrintsVersion
+
+const options : List (Described Meaning) =
+  list_append (Described Meaning) named_options digit_options
+
+const named_options : List (Described Meaning) =
+  Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'b'
+      Proved
+      b"--bytes"
+      (ValueMustFollow b"SIZE")
+      b"SIZE bytes in each piece"
+      (Takes BytesOption))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'l'
+      Proved
+      b"--lines"
+      (ValueMustFollow b"N")
+      b"N lines in each piece; 1000 without an option"
+      (Takes LinesOption))
+  (Cons
+    (Described Meaning)
+    (unsupported
+      (Cons UInt8 (letter 'C' Proved) (Nil UInt8))
+      (Nil Bytes)
+      (ValueMustFollow b"SIZE")
+      b"-C")
+  (Cons
+    (Described Meaning)
+    (unsupported
+      (Nil UInt8)
+      (Cons Bytes b"--line-bytes" (Nil Bytes))
+      (ValueMustFollow b"SIZE")
+      b"--line-bytes")
+  (Cons
+    (Described Meaning)
+    (unsupported
+      (Cons UInt8 (letter 'n' Proved) (Nil UInt8))
+      (Nil Bytes)
+      (ValueMustFollow b"CHUNKS")
+      b"-n")
+  (Cons
+    (Described Meaning)
+    (unsupported
+      (Nil UInt8)
+      (Cons Bytes b"--number" (Nil Bytes))
+      (ValueMustFollow b"CHUNKS")
+      b"--number")
+  (Cons
+    (Described Meaning)
+    (unsupported (Cons UInt8 (letter 'e' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-e")
+  (Cons
+    (Described Meaning)
+    (unsupported
+      (Nil UInt8)
+      (Cons Bytes b"--elide-empty-files" (Nil Bytes))
+      Valueless
+      b"--elide-empty-files")
+  (Cons
+    (Described Meaning)
+    (unsupported (Cons UInt8 (letter 'u' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-u")
+  (Cons
+    (Described Meaning)
+    (unsupported (Nil UInt8) (Cons Bytes b"--unbuffered" (Nil Bytes)) Valueless b"--unbuffered")
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'a'
+      Proved
+      b"--suffix-length"
+      (ValueMustFollow b"N")
+      b"suffixes of N characters; 0 for as many as needed"
+      (Takes LengthOption))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--additional-suffix"
+      (ValueMustFollow b"S")
+      b"put S after each name"
+      (Takes SuffixOption))
+  (Cons
+    (Described Meaning)
+    (only_letter Meaning 'd' Proved Valueless b"suffixes of digits instead of letters" Digits)
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--numeric-suffixes"
+      (ValueMayFollow b"FROM")
+      b"the same; FROM is not supported"
+      Digits)
+  (Cons
+    (Described Meaning)
+    (unsupported (Cons UInt8 (letter 'x' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-x")
+  (Cons
+    (Described Meaning)
+    (unsupported
+      (Nil UInt8)
+      (Cons Bytes b"--hex-suffixes" (Nil Bytes))
+      (ValueMayFollow b"FROM")
+      b"--hex-suffixes")
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--filter"
+      (ValueMustFollow b"COMMAND")
+      b"run COMMAND for each piece, with its name in FILE"
+      (Takes FilterOption))
+  (Cons
+    (Described Meaning)
+    (unsupported (Nil UInt8) (Cons Bytes b"--verbose" (Nil Bytes)) Valueless b"--verbose")
+  (Cons
+    (Described Meaning)
+    (unsupported
+      (Cons UInt8 (letter 't' Proved) (Nil UInt8))
+      (Nil Bytes)
+      (ValueMustFollow b"C")
+      b"-t")
+  (Cons
+    (Described Meaning)
+    (unsupported
+      (Nil UInt8)
+      (Cons Bytes b"--separator" (Nil Bytes))
+      (ValueMustFollow b"C")
+      b"--separator")
+  (Cons
+    (Described Meaning)
+    (unsupported
+      (Nil UInt8)
+      (Cons Bytes b"---io-blksize" (Nil Bytes))
+      (ValueMustFollow b"N")
+      b"---io-blksize")
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning))))))))))))))))))))))))
+
+fn unsupported
+      (letters : List UInt8) (longs : List Bytes) (rule : ValueRule) (shown : Bytes)
+    : Described Meaning =
+  MkDescribed Meaning letters longs rule (Nil Bytes) (Unsupported shown)
+
+const digit_options : List (Described Meaning) =
+  map UInt8 (Described Meaning) digit_option (bytes_to_list b"0123456789")
+
+fn digit_option (digit : UInt8) : Described Meaning =
+  MkDescribed
+    Meaning
+    (Cons UInt8 digit (Nil UInt8))
+    (Nil Bytes)
+    (ValueMayFollow b"N")
+    (Nil Bytes)
+    (NumberFrom digit)
+
+const help_text : Bytes =
+  bytes_join
+    (Cons Bytes b"usage: split [OPTION]... [FILE [PREFIX]]\n"
+    (Cons
+      Bytes
+      b"Cut FILE, or standard input for - or no FILE, into pieces PREFIXaa, PREFIXab\n"
+    (Cons Bytes b"and so on. PREFIX is x if it is not given.\n"
+    (Cons Bytes b"\n"
+    (Cons Bytes (options_help Meaning named_options)
+    (Cons Bytes b"\n"
+    (Cons
+      Bytes
+      b"-N is the same as -l N. SIZE may end in b (512), K (1024), KB (1000), M, MB,\n"
+    (Cons Bytes b"and so on for G T P E Z Y R Q.\n"
+    (Nil Bytes)))))))))
 
 -- The measure, the names, the prefix, the additional suffix, the command and
 -- FILE.
 data Job = MkJob Measure Names Bytes Bytes (Option Bytes) Bytes
 
-fn invocation (argv : List Bytes) : Result Bytes Job =
-  match read_options no_settings argv {
-    Err refusal ↦ Err Bytes Job refusal;
+fn invocation (posix : Bool) (argv : List Bytes) : Result Ending Job =
+  match read_described Meaning Settings b"split" options posix after_argument no_settings argv {
+    Err ending ↦ Err Ending Job ending;
     Ok settings ↦ settled settings
   }
 
-fn read_options (seen : Settings) (argv : List Bytes) : Result Bytes Settings =
-  match argv {
-    Nil ↦ Ok Bytes Settings seen;
-    Cons first rest ↦
-      match first {
-        b"--" ↦ Ok Bytes Settings (with_operands seen rest);
-        _ ↦
-          match read_argument seen first {
-            Stop refusal ↦ Err Bytes Settings refusal;
-            Continue settings ↦ read_options settings rest;
-            WantsValue option settings missing ↦
-              match rest {
-                Nil ↦ Err Bytes Settings missing;
-                Cons value more ↦
-                  match with_value option settings value {
-                    Err refusal ↦ Err Bytes Settings refusal;
-                    Ok changed ↦ read_options changed more
+fn after_argument (seen : Settings) (chosen : Chosen Meaning) : Result Ending Settings =
+  match chosen {
+    ChosenOperand operand ↦ Ok Ending Settings (with_operand seen operand);
+    ChosenOption meaning value ↦
+      match meaning {
+        Takes option ↦
+          match value {
+            Some text ↦ with_value option seen text;
+            -- Not reached: these options come with a value, by their rule.
+            None ↦ Ok Ending Settings seen
+          };
+        Digits ↦
+          match value {
+            None ↦ Ok Ending Settings (with_digits seen);
+            Some _ ↦ refused_option b"--numeric-suffixes=FROM"
+          };
+        NumberFrom digit ↦
+          with_number
+            seen
+            (Cons
+              UInt8
+              digit
+              (match value {
+                None ↦ Nil UInt8;
+                Some rest ↦ bytes_to_list rest
+              }));
+        Unsupported shown ↦ refused_option shown;
+        PrintsHelp ↦ Err Ending Settings (OwnText help_text);
+        PrintsVersion ↦ Err Ending Settings (OwnText b"split (Ken examples)\n")
+      }
+  }
+
+fn refused_option (shown : Bytes) : Result Ending Settings =
+  Err Ending Settings (Refusal (around b"unsupported option '" shown b"'"))
+
+fn with_number (seen : Settings) (text : List UInt8) : Result Ending Settings =
+  match leading_digits text {
+    -- Not reached: the text begins with a digit.
+    None ↦ Ok Ending Settings seen;
+    Some read ↦
+      match read {
+        MkCounted number rest ↦
+          match rest {
+            Cons _ _ ↦ refused_option (bytes_concat b"-" (list_to_bytes text));
+            Nil ↦
+              match seen {
+                MkSettings way width digits extra command operands ↦
+                  match way {
+                    ByOption _ ↦ Err Ending Settings two_ways;
+                    NoWay ↦
+                      Ok
+                        Ending
+                        Settings
+                        (MkSettings (ByNumber number) width digits extra command operands);
+                    ByNumber _ ↦
+                      Ok
+                        Ending
+                        Settings
+                        (MkSettings (ByNumber number) width digits extra command operands)
                   }
               }
           }
       }
   }
 
-fn read_argument (seen : Settings) (argument : Bytes) : Step =
-  match bytes_to_list argument {
-    Nil ↦ Continue (with_operand seen argument);
-    Cons first rest ↦
-      match first {
-        45 ↦
-          match rest {
-            Nil ↦ Continue (with_operand seen argument);
-            Cons second name ↦
-              match second {
-                45 ↦ read_long seen argument (split_value name);
-                _ ↦ read_letters seen rest
-              }
-          };
-        _ ↦ Continue (with_operand seen argument)
-      }
-  }
-
-fn read_letters (seen : Settings) (letters : List UInt8) : Step =
-  match letters {
-    Nil ↦ Continue seen;
-    Cons letter more ↦
-      match letter {
-        97 ↦ read_valued LengthOption seen letter more;
-        98 ↦ read_valued BytesOption seen letter more;
-        100 ↦ read_letters (with_digits seen) more;
-        108 ↦ read_valued LinesOption seen letter more;
-        _ ↦
-          match byte_member (bytes_to_list b"0123456789Centux") letter {
-            True ↦ Stop (unsupported_option (bytes_concat b"-" (single letter)));
-            False ↦ Stop (with_help (around b"invalid option -- '" (single letter) b"'"))
-          }
-      }
-  }
-
-fn read_valued
-      (option : Valued) (seen : Settings) (letter : UInt8) (attached : List UInt8)
-    : Step =
-  match attached {
-    Nil ↦
-      WantsValue
-        option
-        seen
-        (with_help (around b"option requires an argument -- '" (single letter) b"'"));
-    Cons _ _ ↦ continued (with_value option seen (list_to_bytes attached))
-  }
-
-fn continued (changed : Result Bytes Settings) : Step =
-  match changed {
-    Err refusal ↦ Stop refusal;
-    Ok settings ↦ Continue settings
-  }
-
-fn single (octet : UInt8) : Bytes = list_to_bytes (Cons UInt8 octet (Nil UInt8))
+const two_ways : Ending = misuse b"split" b"cannot split in more than one way"
 ```
 
 A value is checked as soon as it is read. A second `-l` or `-b` is refused
 before its value is looked at.
 
 ```ken
-fn with_value (option : Valued) (seen : Settings) (value : Bytes) : Result Bytes Settings =
+fn with_value (option : Valued) (seen : Settings) (value : Bytes) : Result Ending Settings =
   match seen {
-    MkSettings measure width digits extra command operands ↦
+    MkSettings way width digits extra command operands ↦
       match option {
         LinesOption ↦ measured b"lines" LinesLeft (whole_count value) seen value;
         BytesOption ↦ measured b"bytes" OctetsLeft (whole_size size_units value) seen value;
         LengthOption ↦
-          match whole_count value {
-            None ↦ Err Bytes Settings (invalid b"invalid suffix length: " value b"");
-            Some length ↦
-              match leq_int length length_limit {
-                False ↦
-                  Err
-                    Bytes
-                    Settings
-                    (invalid b"invalid suffix length: " value b": more than the limit of 255");
-                True ↦
-                  Ok Bytes Settings (MkSettings measure length digits extra command operands)
-              }
+          match suffix_length value {
+            Err ending ↦ Err Ending Settings ending;
+            Ok length ↦ Ok Ending Settings (MkSettings way length digits extra command operands)
           };
         SuffixOption ↦
           match byte_member (bytes_to_list value) 47 {
             True ↦
               Err
-                Bytes
+                Ending
                 Settings
-                (with_help
+                (misuse
+                  b"split"
                   (around
                     b"invalid suffix "
                     (quote_operand_bytes value)
                     b", contains directory separator"));
-            False ↦ Ok Bytes Settings (MkSettings measure width digits value command operands)
+            False ↦ Ok Ending Settings (MkSettings way width digits value command operands)
           };
         FilterOption ↦
-          Ok Bytes Settings (MkSettings measure width digits extra (Some Bytes value) operands)
+          Ok Ending Settings (MkSettings way width digits extra (Some Bytes value) operands)
       }
   }
 
@@ -308,29 +512,45 @@ fn measured
       (parsed : Option Int)
       (seen : Settings)
       (value : Bytes)
-    : Result Bytes Settings =
+    : Result Ending Settings =
   match seen {
-    MkSettings measure width digits extra command operands ↦
-      match measure {
-        Some _ ↦ Err Bytes Settings (with_help b"cannot split in more than one way");
-        None ↦
+    MkSettings way width digits extra command operands ↦
+      match way {
+        ByOption _ ↦ Err Ending Settings two_ways;
+        ByNumber _ ↦ Err Ending Settings two_ways;
+        NoWay ↦
           match positive parsed {
             None ↦
-              Err Bytes Settings (invalid (around b"invalid number of " what b": ") value b"");
+              Err Ending Settings (invalid (around b"invalid number of " what b": ") value b"");
             Some number ↦
               Ok
-                Bytes
+                Ending
                 Settings
-                (MkSettings
-                  (Some Measure (measure_of number))
-                  width
-                  digits
-                  extra
-                  command
-                  operands)
+                (MkSettings (ByOption (measure_of number)) width digits extra command operands)
           }
       }
   }
+
+-- GNU has a word of its own for a number below 0.
+fn suffix_length (value : Bytes) : Result Ending Int =
+  let bad : Bytes → Result Ending Int =
+    λreason. Err Ending Int (invalid b"invalid suffix length: " value reason)
+  in
+    match signed_count value {
+      None ↦ bad b"";
+      Some read ↦
+        match read {
+          MkSigned _ length ↦
+            match leq_int 0 length {
+              False ↦ bad b": Value too large for defined data type";
+              True ↦
+                match leq_int length length_limit {
+                  False ↦ bad b": more than the limit of 255";
+                  True ↦ Ok Ending Int length
+                }
+            }
+        }
+    }
 
 fn positive (parsed : Option Int) : Option Int =
   match parsed {
@@ -342,178 +562,65 @@ fn positive (parsed : Option Int) : Option Int =
       }
   }
 
-fn invalid (before : Bytes) (value : Bytes) (after : Bytes) : Bytes =
-  message (around before (quote_operand_bytes value) after)
+fn invalid (before : Bytes) (value : Bytes) (after : Bytes) : Ending =
+  Refusal (around before (quote_operand_bytes value) after)
 
 fn with_digits (seen : Settings) : Settings =
   match seen {
-    MkSettings measure width _ extra command operands ↦
-      MkSettings measure width True extra command operands
+    MkSettings way width _ extra command operands ↦
+      MkSettings way width True extra command operands
   }
 
 fn with_operand (seen : Settings) (operand : Bytes) : Settings =
   match seen {
-    MkSettings measure width digits extra command operands ↦
-      MkSettings measure width digits extra command (Cons Bytes operand operands)
-  }
-
-fn with_operands (seen : Settings) (more : List Bytes) : Settings =
-  match more {
-    Nil ↦ seen;
-    Cons operand rest ↦ with_operands (with_operand seen operand) rest
+    MkSettings way width digits extra command operands ↦
+      MkSettings way width digits extra command (Cons Bytes operand operands)
   }
 ```
 
-The operands are counted when all the options have been read.
+What the options say together, and the number of operands, is looked at when all
+arguments have been read.
 
 ```ken
-fn settled (settings : Settings) : Result Bytes Job =
+fn settled (settings : Settings) : Result Ending Job =
   match settings {
-    MkSettings measure width digits extra command operands ↦
-      let job : Bytes → Bytes → Job =
-        λfile prefix.
-          MkJob
-            (match measure {
-              None ↦ LinesLeft 1000;
-              Some given ↦ given
-            })
-            (first_names digits width)
-            prefix
-            extra
-            command
-            file
-      in
-        match reverse Bytes operands {
-          Nil ↦ Ok Bytes Job (job b"-" b"x");
-          Cons file more ↦
-            match more {
-              Nil ↦ Ok Bytes Job (job file b"x");
-              Cons prefix others ↦
-                match others {
-                  Nil ↦ Ok Bytes Job (job file prefix);
-                  Cons other _ ↦
-                    Err
-                      Bytes
-                      Job
-                      (with_help (bytes_concat b"extra operand " (quote_operand_bytes other)))
-                }
-            }
-        }
-  }
-```
-
-## Long options
-
-A long option may be shortened to any prefix that fits one name only, so
-`--by=3` is `--bytes=3`. The table also holds GNU's other names, so that a
-prefix is as ambiguous here as it is in GNU, and so that each is refused by
-name. It is in the order in which GNU lists the names when a prefix is
-ambiguous.
-
-```ken
-data LongKind = LongValued Valued | LongDigits | LongUnsupported
-
-data LongName = MkLongName Bytes LongKind
-
-const long_names : List LongName =
-  Cons
-    LongName
-    (MkLongName b"--bytes" (LongValued BytesOption))
-    (Cons LongName (MkLongName b"--lines" (LongValued LinesOption))
-    (Cons LongName (MkLongName b"--line-bytes" LongUnsupported)
-    (Cons LongName (MkLongName b"--number" LongUnsupported)
-    (Cons LongName (MkLongName b"--elide-empty-files" LongUnsupported)
-    (Cons LongName (MkLongName b"--unbuffered" LongUnsupported)
-    (Cons LongName (MkLongName b"--suffix-length" (LongValued LengthOption))
-    (Cons LongName (MkLongName b"--additional-suffix" (LongValued SuffixOption))
-    (Cons LongName (MkLongName b"--numeric-suffixes" LongDigits)
-    (Cons LongName (MkLongName b"--hex-suffixes" LongUnsupported)
-    (Cons LongName (MkLongName b"--filter" (LongValued FilterOption))
-    (Cons LongName (MkLongName b"--verbose" LongUnsupported)
-    (Cons LongName (MkLongName b"--separator" LongUnsupported)
-    (Cons LongName (MkLongName b"--help" LongUnsupported)
-    (Cons LongName (MkLongName b"--version" LongUnsupported)
-    (Nil LongName)))))))))))))))
-
--- A long option's name without its dashes, and what follows the first `=`.
-data Long = MkLong (List UInt8) (Option Bytes)
-
-fn split_value (octets : List UInt8) : Long =
-  match octets {
-    Nil ↦ MkLong (Nil UInt8) (None Bytes);
-    Cons first rest ↦
-      match first {
-        61 ↦ MkLong (Nil UInt8) (Some Bytes (list_to_bytes rest));
-        _ ↦
-          match split_value rest {
-            MkLong name value ↦ MkLong (Cons UInt8 first name) value
-          }
-      }
-  }
-
-fn read_long (seen : Settings) (argument : Bytes) (long : Long) : Step =
-  match long {
-    MkLong octets value ↦
-      let name : Bytes =
-        bytes_concat b"--" (list_to_bytes octets)
-      in
-        match filter LongName (is_named name) long_names {
-          Cons exact _ ↦ chosen seen exact value;
-          Nil ↦
-            match filter LongName (is_shortened name) long_names {
-              Nil ↦ Stop (with_help (around b"unrecognized option '" argument b"'"));
-              Cons only more ↦
+    MkSettings way width digits extra command operands ↦
+      match measure_of_way way {
+        Err ending ↦ Err Ending Job ending;
+        Ok measure ↦
+          let job : Bytes → Bytes → Job =
+            λfile prefix. MkJob measure (first_names digits width) prefix extra command file
+          in
+            match reverse Bytes operands {
+              Nil ↦ Ok Ending Job (job b"-" b"x");
+              Cons file more ↦
                 match more {
-                  Nil ↦ chosen seen only value;
-                  Cons _ _ ↦
-                    Stop
-                      (with_help
-                        (bytes_concat
-                          (around b"option '" argument b"' is ambiguous; possibilities:")
-                          (possibilities (Cons LongName only more))))
+                  Nil ↦ Ok Ending Job (job file b"x");
+                  Cons prefix others ↦
+                    match others {
+                      Nil ↦ Ok Ending Job (job file prefix);
+                      Cons other _ ↦
+                        Err
+                          Ending
+                          Job
+                          (misuse
+                            b"split"
+                            (bytes_concat b"extra operand " (quote_operand_bytes other)))
+                    }
                 }
             }
-        }
-  }
-
-fn chosen (seen : Settings) (found : LongName) (value : Option Bytes) : Step =
-  match found {
-    MkLongName name kind ↦
-      match kind {
-        LongUnsupported ↦ Stop (unsupported_option name);
-        LongDigits ↦
-          match value {
-            None ↦ Continue (with_digits seen);
-            Some _ ↦ Stop (unsupported_option (bytes_concat name b"=FROM"))
-          };
-        LongValued option ↦
-          match value {
-            Some given ↦ continued (with_value option seen given);
-            None ↦
-              WantsValue
-                option
-                seen
-                (with_help (around b"option '" name b"' requires an argument"))
-          }
       }
   }
 
-fn is_named (name : Bytes) (entry : LongName) : Bool =
-  match entry {
-    MkLongName known _ ↦ bytes_deceq_eq known name
-  }
-
-fn is_shortened (name : Bytes) (entry : LongName) : Bool =
-  match entry {
-    MkLongName known _ ↦ bytes_deceq_eq (part known 0 (bytes_length name)) name
-  }
-
-fn possibilities (names : List LongName) : Bytes =
-  match names {
-    Nil ↦ b"";
-    Cons entry more ↦
-      match entry {
-        MkLongName name _ ↦ bytes_concat (around b" '" name b"'") (possibilities more)
+-- A 0 in the old form is found here, after all arguments, as in GNU.
+fn measure_of_way (way : Way) : Result Ending Measure =
+  match way {
+    NoWay ↦ Ok Ending Measure (LinesLeft 1000);
+    ByOption measure ↦ Ok Ending Measure measure;
+    ByNumber number ↦
+      match eq_int number 0 {
+        True ↦ Err Ending Measure (misuse b"split" b"invalid number of lines: '0'");
+        False ↦ Ok Ending Measure (LinesLeft number)
       }
   }
 ```
@@ -676,7 +783,7 @@ proc pull (source : Source) (supply : Supply) : HostIO FullAccess Pull visits [F
                 Pull
                 (match observed {
                   InputEnd ↦ Drained;
-                  InputFailed e ↦ PullFailed (resource_reason e);
+                  InputFailed e ↦ PullFailed (resource_error_text e);
                   InputOctets octets ↦ Pulled octets
                 }));
         _ ↦ host_pure FullAccess Pull (Pulled held)
@@ -710,7 +817,7 @@ proc with_buffer
       (λbuffer. resource_as_error FullAccess ExitCode (body buffer)))
     (λdone.
       match done {
-        Err e ↦ complain (message (resource_reason e)) (ExitCode.Failure 1);
+        Err e ↦ stop FullAccess b"split" (resource_error_text e);
         Ok bracket ↦
           host_pure
             FullAccess
@@ -730,7 +837,7 @@ proc split_input
     MkJob _ _ _ _ _ file ↦
       match file {
         b"-" ↦ split_source cap env job buffer (readStdinChunk FullAccess) (None FileKey);
-        b"" ↦ complain (cannot_open file IOError.NotFound) (ExitCode.Failure 1);
+        b"" ↦ stop FullAccess b"split" (cannot_open file IOError.NotFound);
         _ ↦
           host_bind
             FullAccess
@@ -750,8 +857,7 @@ proc split_input
                   (split_file cap env job file buffer opened)))
             (λdone.
               match done {
-                Err (MkFileError _ _ cause) ↦
-                  complain (cannot_open file cause) (ExitCode.Failure 1);
+                Err (MkFileError _ _ cause) ↦ stop FullAccess b"split" (cannot_open file cause);
                 Ok bracket ↦ input_closed file (resource_bracket_end ExitCode bracket)
               })
       }
@@ -763,8 +869,8 @@ proc input_closed
     visits [Console] =
   match ended {
     ResourceReleased code ↦ host_pure FullAccess ExitCode code;
-    ResourceUnreleased _ e ↦ complain (about file (resource_reason e)) (ExitCode.Failure 1);
-    ResourceNoValue e ↦ complain (about file (resource_reason e)) (ExitCode.Failure 1)
+    ResourceUnreleased _ e ↦ stop FullAccess b"split" (about file (resource_error_text e));
+    ResourceNoValue e ↦ stop FullAccess b"split" (about file (resource_error_text e))
   }
 
 proc split_file
@@ -783,10 +889,10 @@ proc split_file
     (resourceMetadata FullAccess file)
     (λobserved.
       match observed {
-        Err failure ↦ complain (about name (resource_reason failure)) (ExitCode.Failure 1);
+        Err failure ↦ stop FullAccess b"split" (about name (resource_error_text failure));
         Ok metadata ↦
           match file_key metadata {
-            Err cause ↦ complain (about name (io_error_text cause)) (ExitCode.Failure 1);
+            Err cause ↦ stop FullAccess b"split" (about name (io_error_text cause));
             Ok key ↦
               split_source
                 cap
@@ -951,7 +1057,7 @@ there is more input.
 -- The names from the next piece on, or None when they have run out.
 data Splitting = MkSplitting (Option Names) Supply
 
-data Piece = PieceDone Supply | PieceFailed Bytes ExitCode
+data Piece = PieceDone Supply | PieceFailed Bytes UInt8
 
 proc split_source
       (cap : Cap FullAccess)
@@ -979,7 +1085,7 @@ proc split_source
             }))
         loop_doublings
         (MkSplitting (Some Names names) (MkSupply b""))
-        (λ_. complain (about file (errno_text 27)) (ExitCode.Failure 1))
+        (λ_. stop FullAccess b"split" (about file (errno_text 27)))
   }
 
 proc split_piece
@@ -1001,10 +1107,10 @@ proc split_piece
         (λpulled.
           match pulled {
             Drained ↦ done Splitting ExitCode ExitCode.Success;
-            PullFailed why ↦ stopped (about file why) (ExitCode.Failure 1);
+            PullFailed why ↦ stopped (about file why) 1;
             Pulled chunk ↦
               match names {
-                None ↦ stopped (message b"output file suffixes exhausted") (ExitCode.Failure 1);
+                None ↦ stopped b"output file suffixes exhausted" 1;
                 Some current ↦
                   host_bind
                     FullAccess
@@ -1025,14 +1131,14 @@ proc split_piece
   }
 
 proc stopped
-      (refusal : Bytes) (code : ExitCode)
+      (refusal : Bytes) (code : UInt8)
     : HostIO FullAccess (Turn Splitting ExitCode)
     visits [Console] =
   host_bind
     FullAccess
     ExitCode
     (Turn Splitting ExitCode)
-    (complain refusal code)
+    (stop_with FullAccess b"split" code refusal)
     (λgiven. done Splitting ExitCode given)
 ```
 
@@ -1093,10 +1199,9 @@ fn objection (origin : Option FileKey) (name : Bytes) (piece : FileMetadata) : O
             True ↦
               Some
                 Bytes
-                (message
-                  (bytes_concat
-                    (shell_escape_always_bytes name)
-                    b" would overwrite input; aborting"))
+                ((bytes_concat
+                  (shell_escape_always_bytes name)
+                  b" would overwrite input; aborting"))
           }
       }
   }
@@ -1155,7 +1260,7 @@ proc fill_piece
     (resourceMetadata FullAccess file)
     (λobserved.
       match observed {
-        Err e ↦ host_pure FullAccess Feed (FeedFailed (about name (resource_reason e)));
+        Err e ↦ host_pure FullAccess Feed (FeedFailed (about name (resource_error_text e)));
         Ok metadata ↦
           match objection origin name metadata {
             Some refusal ↦ host_pure FullAccess Feed (FeedFailed refusal);
@@ -1168,7 +1273,10 @@ proc fill_piece
                 (λdone.
                   match done {
                     Err e ↦
-                      host_pure FullAccess Feed (FeedFailed (about name (resource_reason e)));
+                      host_pure
+                        FullAccess
+                        Feed
+                        (FeedFailed (about name (resource_error_text e)));
                     Ok _ ↦ feed input name source (write_file_part buffer file) measure supply
                   })
           }
@@ -1197,8 +1305,8 @@ fn is_regular (kind : FileKind) : Bool =
 
 fn file_piece (name : Bytes) (ended : ResourceEnd Feed) : Piece =
   match ended {
-    ResourceUnreleased _ e ↦ failed (about name (resource_reason e));
-    ResourceNoValue e ↦ failed (about name (resource_reason e));
+    ResourceUnreleased _ e ↦ failed (about name (resource_error_text e));
+    ResourceNoValue e ↦ failed (about name (resource_error_text e));
     ResourceReleased fed ↦
       match fed {
         Fed supply ↦ PieceDone supply;
@@ -1206,7 +1314,7 @@ fn file_piece (name : Bytes) (ended : ResourceEnd Feed) : Piece =
       }
   }
 
-fn failed (refusal : Bytes) : Piece = PieceFailed refusal (ExitCode.Failure 1)
+fn failed (refusal : Bytes) : Piece = PieceFailed refusal 1
 
 proc write_file_part
       (buffer : BufferHandle) (file : Resource ResourceKind.FsHandle) (octets : Bytes)
@@ -1222,7 +1330,7 @@ proc write_file_part
         FullAccess
         Written
         (match written {
-          Err e ↦ Lost (resource_reason e);
+          Err e ↦ Lost (resource_error_text e);
           Ok _ ↦ Kept
         }))
 ```
@@ -1280,15 +1388,14 @@ proc piece_to_command
           (match spawned {
             Err e ↦
               failed
-                (message
-                  (bytes_concat
-                    (around b"failed to run command: \"" shell b" -c ")
-                    (around command b"\": " (resource_reason e))));
+                ((bytes_concat
+                  (around b"failed to run command: \"" shell b" -c ")
+                  (around command b"\": " (resource_error_text e))));
             Ok bracket ↦
               match resource_bracket_end Piece bracket {
                 ResourceReleased piece ↦ piece;
-                ResourceUnreleased _ e ↦ failed (about name (resource_reason e));
-                ResourceNoValue e ↦ failed (about name (resource_reason e))
+                ResourceUnreleased _ e ↦ failed (about name (resource_error_text e));
+                ResourceNoValue e ↦ failed (about name (resource_error_text e))
               }
           }))
 
@@ -1354,7 +1461,7 @@ proc feed_command
     (take_stdin FullAccess child)
     (λtaken.
       match taken {
-        Err e ↦ host_pure FullAccess Piece (failed (about name (resource_reason e)));
+        Err e ↦ host_pure FullAccess Piece (failed (about name (resource_error_text e)));
         Ok pipe ↦
           host_bind
             FullAccess
@@ -1381,7 +1488,7 @@ proc feed_command
                             FullAccess
                             Piece
                             (match waited {
-                              Err e ↦ failed (about name (resource_reason e));
+                              Err e ↦ failed (about name (resource_error_text e));
                               Ok status ↦ command_piece command name rest status
                             })))
               })
@@ -1420,7 +1527,7 @@ proc write_pipe_once
     (thaw FullAccess buffer 0 octets)
     (λstaged.
       match staged {
-        Err e ↦ done Bytes Written (Lost (resource_reason e));
+        Err e ↦ done Bytes Written (Lost (resource_error_text e));
         Ok span ↦
           host_bind
             FullAccess
@@ -1451,21 +1558,21 @@ fn pipe_failure (failure : ResourceError) : Written =
     ResourceError.ResourceHostIO cause ↦
       match cause_kind cause {
         ClosedPipe ↦ ReaderGone;
-        Missing ↦ Lost (resource_reason failure);
-        Directory ↦ Lost (resource_reason failure);
-        OtherCause ↦ Lost (resource_reason failure)
+        Missing ↦ Lost (resource_error_text failure);
+        Directory ↦ Lost (resource_error_text failure);
+        OtherCause ↦ Lost (resource_error_text failure)
       };
-    ResourceError.Closed ↦ Lost (resource_reason failure);
-    ResourceError.MalformedResource ↦ Lost (resource_reason failure);
-    ResourceError.RightNotHeld _ _ ↦ Lost (resource_reason failure);
-    ResourceError.ReleaseFailed _ _ _ ↦ Lost (resource_reason failure);
-    ResourceError.ResourceKindMismatch _ _ ↦ Lost (resource_reason failure);
-    ResourceError.BufferLimit ↦ Lost (resource_reason failure);
-    ResourceError.AllocationFailed ↦ Lost (resource_reason failure);
-    ResourceError.InvalidOffset ↦ Lost (resource_reason failure);
-    ResourceError.InvalidBounds ↦ Lost (resource_reason failure);
-    ResourceError.NoProgress ↦ Lost (resource_reason failure);
-    ResourceError.MappingLimit ↦ Lost (resource_reason failure)
+    ResourceError.Closed ↦ Lost (resource_error_text failure);
+    ResourceError.MalformedResource ↦ Lost (resource_error_text failure);
+    ResourceError.RightNotHeld _ _ ↦ Lost (resource_error_text failure);
+    ResourceError.ReleaseFailed _ _ _ ↦ Lost (resource_error_text failure);
+    ResourceError.ResourceKindMismatch _ _ ↦ Lost (resource_error_text failure);
+    ResourceError.BufferLimit ↦ Lost (resource_error_text failure);
+    ResourceError.AllocationFailed ↦ Lost (resource_error_text failure);
+    ResourceError.InvalidOffset ↦ Lost (resource_error_text failure);
+    ResourceError.InvalidBounds ↦ Lost (resource_error_text failure);
+    ResourceError.NoProgress ↦ Lost (resource_error_text failure);
+    ResourceError.MappingLimit ↦ Lost (resource_error_text failure)
   }
 ```
 
@@ -1484,8 +1591,11 @@ fn command_piece (command : Bytes) (name : Bytes) (rest : Supply) (status : Chil
         0 ↦ PieceDone rest;
         _ ↦
           PieceFailed
-            (command_failed command name (bytes_concat b"exit " (decimal (uint8_to_int code))))
-            (ExitCode.Failure code)
+            (command_failed
+              command
+              name
+              (bytes_concat b"exit " (decimal_text (uint8_to_int code))))
+            code
       };
     ChildExit.Signaled signal ↦
       match signal {
@@ -1497,17 +1607,16 @@ fn command_piece (command : Bytes) (name : Bytes) (rest : Supply) (status : Chil
             PieceFailed
               (command_failed command name (bytes_concat b"signal " (signal_name number)))
               (match intToUInt8 (add_int 128 number) {
-                None ↦ ExitCode.Failure 255;
-                Some code ↦ ExitCode.Failure code
+                None ↦ 255;
+                Some code ↦ code
               })
       }
   }
 
 fn command_failed (command : Bytes) (name : Bytes) (how : Bytes) : Bytes =
-  message
-    (bytes_concat
-      (around b"with FILE=" (shell_escape_bytes name) b", ")
-      (around how b" from command: " command))
+  (bytes_concat
+    (around b"with FILE=" (shell_escape_bytes name) b", ")
+    (around how b" from command: " command))
 ```
 
 A signal's name comes from `Capability.Process.Signal`. Where two names share a
@@ -1526,11 +1635,11 @@ fn signal_name (number : Int) : Bytes =
         Cons (MkProd name _) _ ↦ list_to_bytes name;
         Nil ↦
           match leq_int number 34 {
-            True ↦ decimal number;
+            True ↦ decimal_text number;
             False ↦
               match leq_int number 49 {
-                True ↦ bytes_concat b"RTMIN+" (decimal (sub_int number 34));
-                False ↦ bytes_concat b"RTMAX-" (decimal (sub_int 64 number))
+                True ↦ bytes_concat b"RTMIN+" (decimal_text (sub_int number 34));
+                False ↦ bytes_concat b"RTMAX-" (decimal_text (sub_int 64 number))
               }
           }
       }
@@ -1538,16 +1647,8 @@ fn signal_name (number : Int) : Bytes =
 
 fn is_numbered (number : Int) (entry : Prod (List UInt8) Nat) : Bool =
   match entry {
-    MkProd _ known ↦ eq_int number (nat_int known)
+    MkProd _ known ↦ eq_int number (nat_to_int known)
   }
-
-fn nat_int (n : Nat) : Int =
-  match n {
-    Zero ↦ 0;
-    Suc smaller ↦ add_int 1 (nat_int smaller)
-  }
-
-fn decimal (number : Int) : Bytes = bytes_encode (list_char_to_string (render_decimal number))
 ```
 
 ## Loops
@@ -1591,7 +1692,8 @@ const six : Nat = Suc (Suc four)
 
 ## Messages
 
-Every message is one line that starts with `split: `. The output file's name, or
+Every message is one line that starts with `split: `, which
+`Capability.Process.Report` writes. The output file's name, or
 FILE after a failed read, is quoted only when a shell would need it, by
 `shell_escape_bytes`. The names in `cannot open` and `would overwrite input` are
 always quoted, by `shell_escape_always_bytes`. An option's value and an extra
@@ -1599,31 +1701,13 @@ operand are quoted by `Data.Text.OperandQuote`. A message that cannot be written
 does not change the exit code.
 
 ```ken
-proc complain (text : Bytes) (code : ExitCode) : HostIO FullAccess ExitCode visits [Console] =
-  host_bind
-    FullAccess
-    (Result IOError Unit)
-    ExitCode
-    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stderr text))
-    (λ_. host_pure FullAccess ExitCode code)
-
-fn message (text : Bytes) : Bytes = around b"split: " text b"\n"
-
-fn with_help (text : Bytes) : Bytes =
-  bytes_concat (message text) b"Try 'split --help' for more information.\n"
-
-fn unsupported_option (name : Bytes) : Bytes =
-  message (around b"unsupported option '" name b"'")
-
-fn about (name : Bytes) (why : Bytes) : Bytes =
-  message (around (shell_escape_bytes name) b": " why)
+fn about (name : Bytes) (why : Bytes) : Bytes = around (shell_escape_bytes name) b": " why
 
 fn cannot_open (file : Bytes) (cause : IOError) : Bytes =
   let refusal : Bytes =
-    message
-      (bytes_concat
-        (around b"cannot open " (shell_escape_always_bytes file) b" for reading: ")
-        (io_error_text cause))
+    (bytes_concat
+      (around b"cannot open " (shell_escape_always_bytes file) b" for reading: ")
+      (io_error_text cause))
   in
     match cause_kind cause {
       Directory ↦ about file (io_error_text cause);
@@ -1651,27 +1735,6 @@ fn cause_kind (cause : IOError) : CauseKind =
     IOError.Revoked ↦ OtherCause;
     IOError.Other _ ↦ OtherCause
   }
-
-fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
-  bytes_concat before (bytes_concat text after)
-
--- A host error and a failed release carry the host's IOError. Every other
--- resource failure is the tool's own and has no errno.
-fn resource_reason (failure : ResourceError) : Bytes =
-  match failure {
-    ResourceError.ResourceHostIO cause ↦ io_error_text cause;
-    ResourceError.Closed ↦ b"Unrecognized error";
-    ResourceError.MalformedResource ↦ b"Unrecognized error";
-    ResourceError.RightNotHeld _ _ ↦ b"Unrecognized error";
-    ResourceError.ReleaseFailed _ _ cause ↦ io_error_text cause;
-    ResourceError.ResourceKindMismatch _ _ ↦ b"Unrecognized error";
-    ResourceError.BufferLimit ↦ b"Unrecognized error";
-    ResourceError.AllocationFailed ↦ b"Unrecognized error";
-    ResourceError.InvalidOffset ↦ b"Unrecognized error";
-    ResourceError.InvalidBounds ↦ b"Unrecognized error";
-    ResourceError.NoProgress ↦ b"Unrecognized error";
-    ResourceError.MappingLimit ↦ b"Unrecognized error"
-  }
 ```
 
 ## Exit codes
@@ -1687,13 +1750,18 @@ fn resource_reason (failure : ResourceError) : Bytes =
 
 ## Divergences from GNU
 
-Measured against coreutils 9.7 with `LC_ALL=C`. The first four, the piece that is a
-pipe and the negative suffix length have test rows:
+Measured against coreutils 9.7 with `LC_ALL=C`. The first six and the piece that is
+a pipe have test rows:
 
 - **Other options are refused**, before any output, with one line such as
   `split: unsupported option '-n'` and exit 1. They are `-n`, `-C`, `-e`, `-t`,
-  `-u`, `-x`, `-NUMBER`, a start value in `--numeric-suffixes=FROM`, and the
-  long names in the table. GNU has a use for each.
+  `-u`, `-x`, their long names, `--verbose`, and a start value in
+  `--numeric-suffixes=FROM`. So is a number with letters behind it, such as `-5d`.
+  GNU has a use for each.
+- **A number as an option after an operand.** `split FILE -12` cuts after 12 lines,
+  as `split -12 FILE` does. GNU loses the first digit if an operand stands right
+  before the number, and cuts after 2.
+- **`--help` and `--version`** print this tool's own text.
 - **A shell that cannot be started** is one line, `split: failed to run command:
   "/none -c cat": No such file or directory`, and exit 1. GNU prints that line
   from its child and then `split: with FILE=xaa, exit 1 from command: cat`.
@@ -1702,14 +1770,10 @@ pipe and the negative suffix length have test rows:
 - **Standard input that is also a piece.** `split < xaa` empties `xaa` before it
   has read it, because a program cannot ask which file its standard input is.
   GNU prints `'xaa' would overwrite input; aborting`.
-- **A negative suffix length** is only `invalid suffix length: '-1'`. GNU adds
-  `Value too large for defined data type`.
 - **An entry with an empty name in the environment,** such as `=x`, stops
   `--filter`: the spawn plan refuses an empty name. The line is `split: failed to
   run command: "/bin/sh -c cat": Invalid argument`, and the exit is 1. GNU runs
   the command.
-- **`POSIXLY_CORRECT`** is ignored. With it GNU ends the options at the first
-  operand.
 - **A closed standard input** reads as empty and the exit is 0. GNU prints
   `split: -: Bad file descriptor` and exits 1.
 
@@ -1736,5 +1800,3 @@ pipe and the negative suffix length have test rows:
 - **`signal_name_table` starts at the wrong end for one name.** It lists `IO`
   before `POLL` for 29, so a program that wants GNU's name has to know that.
   It has no real-time signals.
-- **Copied code.** The option loop follows `examples/cat`. No catalog package holds
-  an option parser.

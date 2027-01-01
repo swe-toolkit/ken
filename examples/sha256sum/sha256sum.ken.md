@@ -55,19 +55,16 @@ import Capability.Process.Options
     read_described)
 
 import Capability.Process.Report
-  (MkPieceRule,
-    PieceRule,
-    Report,
+  (Report,
     RunEnds,
     Sent,
     StillOpen,
     complain,
-    finish,
-    finish_early,
+    finish_early_without_reason,
+    finish_without_reason,
+    losses_never_end,
     no_report,
-    put_piece,
-    report_problem,
-    stop)
+    put_piece)
 
 import Capability.System.ErrorText (resource_error_text)
 
@@ -110,7 +107,7 @@ proc main
             after_argument
             (Nil Bytes)
             argv {
-            Err ending ↦ finish_early ReadOnly b"sha256sum" ending;
+            Err ending ↦ finish_early_without_reason ReadOnly b"sha256sum" ending;
             Ok operands ↦ digest_each cap no_report (or_stdin operands)
           }
       }
@@ -181,7 +178,7 @@ proc digest_each
     : HostIO ReadOnly ExitCode
     visits [FS, Console] =
   match operands {
-    Nil ↦ last_word report;
+    Nil ↦ finish_without_reason ReadOnly b"sha256sum" report;
     Cons operand rest ↦
       host_bind
         ReadOnly
@@ -196,7 +193,7 @@ proc digest_each
             (told report operand (digest_of answer))
             (λsent.
               match sent {
-                RunEnds last ↦ last_word last;
+                RunEnds last ↦ finish_without_reason ReadOnly b"sha256sum" last;
                 StillOpen later ↦ digest_each cap later rest
               }))
   }
@@ -254,19 +251,9 @@ proc told
 
 **A lost line does not end the run.** GNU goes on, names every later operand that
 it cannot read, and says `write error` at the end. It gives no reason there, also
-where nothing was said in between. If the reader of a pipe has gone, the run ends
-at once.
-
-```ken
--- No run writes this many octets.
-const losses_never_end : PieceRule = MkPieceRule 9223372036854775807 b"write error"
-
-proc last_word (report : Report) : HostIO ReadOnly ExitCode visits [Console] =
-  match report_problem report {
-    None ↦ finish ReadOnly b"sha256sum" report;
-    Some _ ↦ stop ReadOnly b"sha256sum" b"write error"
-  }
-```
+where nothing was said in between. `losses_never_end` and `finish_without_reason` of
+`Capability.Process.Report` do the same. If the reader of a pipe has gone, the run
+ends at once.
 
 ## The line of a file
 

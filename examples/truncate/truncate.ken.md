@@ -1,18 +1,22 @@
 # `truncate`: set the length of files
 
-`truncate [-c] [-s SIZE] [-r RFILE] [--] FILE...` sets the length of each FILE as
-GNU `truncate` 9.7 does with `LC_ALL=C`. It writes the same messages, exits with
-the same status, and leaves the same files. Octets past a shorter length are lost,
-and a longer file ends in zeros. Run it with filesystem write access, from the
-directory the operands are relative to:
+`truncate [OPTION]... FILE...` sets the length of each FILE as GNU `truncate` 9.7
+does with `LC_ALL=C`. It writes the same messages, exits with the same status, and
+leaves the same files. Octets past a shorter length are lost, and a longer file ends
+in zeros. Run it with filesystem write access, from the directory the operands are
+relative to:
 
 ```sh
-ken run examples/truncate/truncate.ken.md -- [-c] [-s SIZE] [-r RFILE] [--] FILE...
+ken run examples/truncate/truncate.ken.md -- [OPTION]... FILE...
 ```
 
-- **`-s SIZE`** is the new length, or how to get it from the present one.
-- **`-r RFILE`** takes the length of RFILE instead of the present length of FILE.
-- **`-c`** creates no file. Without it, a FILE that is missing is created.
+- **`-s SIZE`**, `--size=SIZE`, is the new length, or how to get it from the present
+  one.
+- **`-r RFILE`**, `--reference=RFILE`, takes the length of RFILE instead of the
+  present length of FILE.
+- **`-c`**, `--no-create`, creates no file. Without it, a FILE that is missing is
+  created.
+- **`--help`** and **`--version`** print this tool's text and exit.
 
 | SIZE | New length |
 |---|---|
@@ -47,13 +51,33 @@ lets the host follow links, since GNU changes what a link leads to.
 ```ken
 program capabilities FS FullAccess "/" FollowWithinScope, RootExecution Allow
 
-import Capability.Console.Text (write)
+import Capability.Parsing.Numeric (decimal_text)
 
-import Capability.Parsing.Numeric (render_decimal)
+import Capability.Process.Exit (host_bind, host_pure)
 
-import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    MkDescribed,
+    OwnText,
+    Refusal,
+    ValueMustFollow,
+    Valueless,
+    first_operand_ends,
+    letter,
+    letter_and_name,
+    misuse,
+    only_name,
+    options_help,
+    read_described)
 
-import Capability.System.ErrorText (io_error_errno, io_error_text, resource_io_error)
+import Capability.Process.Report (Report, complain, finish, finish_early, no_report, stop)
+
+import Capability.System.ErrorText
+  (io_error_errno, io_error_text, resource_error_text, resource_io_error)
 
 import Capability.System.IO (setLength)
 
@@ -68,12 +92,17 @@ import Capability.System.Resource
     resourceMetadata,
     withResource)
 
-import Core.Classes.LawfulClasses
-  (IsTrue, Ord, Ord_instance_Int, and_true, bool_and, bytes_deceq_eq)
+import Core.Classes.LawfulClasses (IsTrue, Ord_instance_Int, and_true, bool_and)
 
 import Data.Collections.Derived (reverse)
 
 import Data.Filesystem.Metadata (metadata_kind, metadata_size)
+
+import Data.Binary.BytesJoin (around, bytes_join)
+
+import Data.Text.CountText (PowerUnit, SizeUnit, whole_size, without_blanks)
+
+import Data.Text.Digits (starts_with_digit)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
@@ -87,28 +116,9 @@ proc main
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput argv env _ ↦
-          match settled (read_options (has_name b"POSIXLY_CORRECT" env) no_settings argv) {
-            Err problem ↦
-              host_bind
-                FullAccess
-                Unit
-                ExitCode
-                (complain problem)
-                (λ_. host_pure FullAccess ExitCode (ExitCode.Failure 1));
+          match read_command_line (first_operand_ends env) argv {
+            Err ending ↦ finish_early FullAccess b"truncate" ending;
             Ok job ↦ run_job cap job
-          }
-      }
-  }
-
-fn has_name (name : Bytes) (env : List (Prod Bytes Bytes)) : Bool =
-  match env {
-    Nil ↦ False;
-    Cons entry rest ↦
-      match entry {
-        MkProd key _ ↦
-          match bytes_deceq_eq key name {
-            True ↦ True;
-            False ↦ has_name name rest
           }
       }
   }
@@ -120,7 +130,7 @@ proc run_job
   match job {
     MkJob existing_only size reference files ↦
       match reference {
-        None ↦ change_files (MkChange cap existing_only size (None Int)) files ExitCode.Success;
+        None ↦ change_files (MkChange cap existing_only size (None Int)) files no_report;
         Some name ↦
           host_bind
             FullAccess
@@ -129,18 +139,12 @@ proc run_job
             (reference_length cap name)
             (λfound.
               match found {
-                Err problem ↦
-                  host_bind
-                    FullAccess
-                    Unit
-                    ExitCode
-                    (complain problem)
-                    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure 1));
+                Err problem ↦ stop FullAccess b"truncate" problem;
                 Ok length ↦
                   change_files
                     (MkChange cap existing_only size (Some Int length))
                     files
-                    ExitCode.Success
+                    no_report
               })
       }
   }
@@ -149,11 +153,11 @@ proc run_job
 data Change = MkChange (Cap FullAccess) Bool Size (Option Int)
 
 proc change_files
-      (change : Change) (files : List Bytes) (code : ExitCode)
+      (change : Change) (files : List Bytes) (report : Report)
     : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match files {
-    Nil ↦ host_pure FullAccess ExitCode code;
+    Nil ↦ finish FullAccess b"truncate" report;
     Cons name rest ↦
       host_bind
         FullAccess
@@ -162,25 +166,29 @@ proc change_files
         (change_file change name)
         (λproblem.
           match problem {
-            None ↦ change_files change rest code;
+            None ↦ change_files change rest report;
             Some message ↦
               host_bind
                 FullAccess
-                Unit
+                Report
                 ExitCode
-                (complain message)
-                (λ_. change_files change rest (ExitCode.Failure 1))
+                (complain FullAccess b"truncate" message report)
+                (change_files change rest)
           })
   }
 ```
 
 ## Options
 
-GNU reads options anywhere among the operands, until `--`. If the environment has
-`POSIXLY_CORRECT`, even empty, the first operand ends the options too. Letters may
-share an argument, as in `-cs4`, and the value of `-s` or `-r` may follow its
-letter. The arguments are read in order, and the first one that is refused ends
-the run.
+Options may come before or after the operands, and letters may share an argument, as
+in `-cs4`. After `--` every argument is an operand, and a lone `-` is one anywhere.
+If `POSIXLY_CORRECT` is set, the first operand ends the options too. The arguments
+are read in order, and the first `--help`, `--version` or refused option ends the
+run.
+
+`Capability.Process.Options` does this, and makes the text of `--help` from
+`options`, which stand in the order in which GNU lists the names if a start fits
+several.
 
 The last `-r` counts. A second `-s` is read with [the kind of the
 first](#reading-a-size).
@@ -191,121 +199,96 @@ data Settings = MkSettings Bool (Option Size) (Option Bytes) (List Bytes)
 
 const no_settings : Settings = MkSettings False (None Size) (None Bytes) (Nil Bytes)
 
-data Valued = SizeOption | ReferenceOption
+-- The tool's own name for each option.
+-- `Blocks` is only known to be refused.
+data Meaning = ExistingOnly | Blocks | Reference | NewSize | PrintsHelp | PrintsVersion
 
--- What one argument leaves: settings to go on with, an option that still needs
--- its value with the message for a missing one, or the message that ends the
--- run.
-data Step = Continue Settings | WantsValue Valued Settings Bytes | Stop Bytes
+const options : List (Described Meaning) =
+  Cons
+    (Described Meaning)
+    (letter_and_name Meaning 'c' Proved b"--no-create" Valueless b"create no file" ExistingOnly)
+  (Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Cons UInt8 (letter 'o' Proved) (Nil UInt8))
+      (Cons Bytes b"--io-blocks" (Nil Bytes))
+      Valueless
+      (Nil Bytes)
+      Blocks)
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'r'
+      Proved
+      b"--reference"
+      (ValueMustFollow b"RFILE")
+      b"start from the length of RFILE"
+      Reference)
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      's'
+      Proved
+      b"--size"
+      (ValueMustFollow b"SIZE")
+      b"the new length, or the change of it"
+      NewSize)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning)))))))
 
-fn read_options (posix : Bool) (seen : Settings) (argv : List Bytes) : Result Bytes Settings =
-  match argv {
-    Nil ↦ Ok Bytes Settings seen;
-    Cons first rest ↦
-      match argument_kind first {
-        Operand ↦
-          match posix {
-            True ↦ Ok Bytes Settings (with_operands seen argv);
-            False ↦ read_options posix (with_operand seen first) rest
-          };
-        EndOfOptions ↦ Ok Bytes Settings (with_operands seen rest);
-        LongOption ↦ Err Bytes Settings (misuse (around b"unrecognized option '" first b"'"));
-        Letters letters ↦
-          match read_letters seen letters {
-            Stop problem ↦ Err Bytes Settings problem;
-            Continue settings ↦ read_options posix settings rest;
-            WantsValue option settings missing ↦
-              match rest {
-                Nil ↦ Err Bytes Settings missing;
-                Cons value more ↦
-                  match with_value option settings value {
-                    Err problem ↦ Err Bytes Settings problem;
-                    Ok changed ↦ read_options posix changed more
+const help_text : Bytes =
+  bytes_join
+    (Cons Bytes b"usage: truncate [OPTION]... FILE...\n"
+    (Cons Bytes b"Set the length of each FILE. A longer file ends in zeros.\n"
+    (Cons Bytes b"\n"
+    (Cons Bytes (options_help Meaning options)
+    (Cons Bytes b"\n"
+    (Cons
+      Bytes
+      b"SIZE is a number, with K (1024), KB (1000), M, MB, and so on for G T P E Z Y R Q.\n"
+    (Cons
+      Bytes
+      b"A + or - before it changes the length, < and > give a limit, and / and % round.\n"
+    (Nil Bytes))))))))
+
+fn after_argument (seen : Settings) (chosen : Chosen Meaning) : Result Ending Settings =
+  match seen {
+    MkSettings existing_only size reference operands ↦
+      match chosen {
+        ChosenOperand operand ↦
+          Ok
+            Ending
+            Settings
+            (MkSettings existing_only size reference (Cons Bytes operand operands));
+        ChosenOption meaning value ↦
+          match meaning {
+            ExistingOnly ↦ Ok Ending Settings (MkSettings True size reference operands);
+            Reference ↦ Ok Ending Settings (MkSettings existing_only size value operands);
+            NewSize ↦
+              match value {
+                -- Not reached: `-s` comes with a value, by its rule.
+                None ↦ Ok Ending Settings seen;
+                Some text ↦
+                  match read_size (kind_so_far size) text {
+                    Err ending ↦ Err Ending Settings ending;
+                    Ok given ↦
+                      Ok
+                        Ending
+                        Settings
+                        (MkSettings existing_only (Some Size given) reference operands)
                   }
-              }
-          }
-      }
-  }
-
-data Argument = Operand | EndOfOptions | LongOption | Letters (List UInt8)
-
-fn argument_kind (argument : Bytes) : Argument =
-  match bytes_to_list argument {
-    Nil ↦ Operand;
-    Cons first rest ↦
-      match first {
-        45 ↦
-          match rest {
-            Nil ↦ Operand;
-            Cons second name ↦
-              match second {
-                45 ↦
-                  match name {
-                    Nil ↦ EndOfOptions;
-                    Cons _ _ ↦ LongOption
-                  };
-                _ ↦ Letters rest
-              }
-          };
-        _ ↦ Operand
-      }
-  }
-
-fn with_operand (seen : Settings) (operand : Bytes) : Settings =
-  match seen {
-    MkSettings existing_only size reference operands ↦
-      MkSettings existing_only size reference (Cons Bytes operand operands)
-  }
-
-fn with_operands (seen : Settings) (more : List Bytes) : Settings =
-  match more {
-    Nil ↦ seen;
-    Cons operand rest ↦ with_operands (with_operand seen operand) rest
-  }
-
-fn read_letters (seen : Settings) (letters : List UInt8) : Step =
-  match letters {
-    Nil ↦ Continue seen;
-    Cons letter more ↦
-      match letter {
-        99 ↦
-          match seen {
-            MkSettings _ size reference operands ↦
-              read_letters (MkSettings True size reference operands) more
-          };
-        114 ↦ letter_value ReferenceOption letter seen more;
-        115 ↦ letter_value SizeOption letter seen more;
-        _ ↦ Stop (misuse (around b"invalid option -- '" (one_octet letter) b"'"))
-      }
-  }
-
-fn letter_value
-      (option : Valued) (letter : UInt8) (seen : Settings) (more : List UInt8)
-    : Step =
-  match more {
-    Nil ↦
-      WantsValue
-        option
-        seen
-        (misuse (around b"option requires an argument -- '" (one_octet letter) b"'"));
-    Cons _ _ ↦
-      match with_value option seen (list_to_bytes more) {
-        Err problem ↦ Stop problem;
-        Ok settings ↦ Continue settings
-      }
-  }
-
-fn with_value (option : Valued) (seen : Settings) (value : Bytes) : Result Bytes Settings =
-  match seen {
-    MkSettings existing_only size reference operands ↦
-      match option {
-        ReferenceOption ↦
-          Ok Bytes Settings (MkSettings existing_only size (Some Bytes value) operands);
-        SizeOption ↦
-          match read_size (kind_so_far size) value {
-            Err problem ↦ Err Bytes Settings problem;
-            Ok given ↦
-              Ok Bytes Settings (MkSettings existing_only (Some Size given) reference operands)
+              };
+            Blocks ↦ Err Ending Settings (Refusal b"unsupported option '--io-blocks'");
+            PrintsHelp ↦ Err Ending Settings (OwnText help_text);
+            PrintsVersion ↦ Err Ending Settings (OwnText b"truncate (Ken examples)\n")
           }
       }
   }
@@ -318,44 +301,59 @@ it. With both options, SIZE has to be of a kind that starts from a length.
 -- `-c`, SIZE, RFILE and the files.
 data Job = MkJob Bool Size (Option Bytes) (List Bytes)
 
-fn settled (chosen : Result Bytes Settings) : Result Bytes Job =
-  match chosen {
-    Err problem ↦ Err Bytes Job problem;
+fn read_command_line (posix : Bool) (argv : List Bytes) : Result Ending Job =
+  match read_described
+  Meaning
+  Settings b"truncate" options
+  posix
+  after_argument
+  no_settings
+  argv {
+    Err ending ↦ Err Ending Job ending;
     Ok settings ↦
       match settings {
         MkSettings existing_only size reference newest_first ↦
           match full_size size reference {
-            Err problem ↦ Err Bytes Job problem;
+            Err ending ↦ Err Ending Job ending;
             Ok full ↦
               match newest_first {
-                Nil ↦ Err Bytes Job (misuse b"missing file operand");
+                Nil ↦ Err Ending Job (misuse b"truncate" b"missing file operand");
                 Cons _ _ ↦
-                  Ok Bytes Job (MkJob existing_only full reference (reverse Bytes newest_first))
+                  Ok
+                    Ending
+                    Job
+                    (MkJob existing_only full reference (reverse Bytes newest_first))
               }
           }
       }
   }
 
-fn full_size (size : Option Size) (reference : Option Bytes) : Result Bytes Size =
+fn full_size (size : Option Size) (reference : Option Bytes) : Result Ending Size =
   match size {
     None ↦
       match reference {
-        None ↦ Err Bytes Size (misuse b"you must specify either '--size' or '--reference'");
-        Some _ ↦ Ok Bytes Size (MkSize By 0)
+        None ↦
+          Err
+            Ending
+            Size
+            (misuse b"truncate" b"you must specify either '--size' or '--reference'");
+        Some _ ↦ Ok Ending Size (MkSize By 0)
       };
     Some given ↦
       match reference {
-        None ↦ Ok Bytes Size given;
+        None ↦ Ok Ending Size given;
         Some _ ↦
           match given {
             MkSize kind _ ↦
               match is_relative kind {
-                True ↦ Ok Bytes Size given;
+                True ↦ Ok Ending Size given;
                 False ↦
                   Err
-                    Bytes
+                    Ending
                     Size
-                    (misuse b"you must specify a relative '--size' with '--reference'")
+                    (misuse
+                      b"truncate"
+                      b"you must specify a relative '--size' with '--reference'")
               }
           }
       }
@@ -376,7 +374,9 @@ The unit is one of the letters `KMGTPEZYRQ` for a power of 1024, with or without
 may be small. A unit without digits, as in `-s K`, counts as one, but not after a
 sign.
 
-The number is at most 2^63 - 1, or 2^63 after a minus sign.
+The number is at most 2^63 - 1, or 2^63 after a minus sign. `whole_size` of
+`Data.Text.CountText` reads the digits and the unit, and the signs and the marks are
+read here.
 
 **The kind stays from one `-s` to the next.** `-s +4 -s 5` makes a file 5 octets
 longer, and `-s -3 -s 2` makes it 2 octets longer: the sign of the first says that
@@ -414,7 +414,7 @@ fn is_relative (kind : Kind) : Bool =
     RoundedUp ↦ True
   }
 
-fn read_size (earlier : Kind) (text : Bytes) : Result Bytes Size =
+fn read_size (earlier : Kind) (text : Bytes) : Result Ending Size =
   match without_blanks (bytes_to_list text) {
     Nil ↦ numbered earlier (Nil UInt8);
     Cons first rest ↦
@@ -433,7 +433,7 @@ fn mark_of (octet : UInt8) : Option Kind =
     _ ↦ None Kind
   }
 
-fn perhaps_signed (kind : Kind) (octets : List UInt8) : Result Bytes Size =
+fn perhaps_signed (kind : Kind) (octets : List UInt8) : Result Ending Size =
   match octets {
     Nil ↦ numbered kind octets;
     Cons first _ ↦
@@ -441,24 +441,26 @@ fn perhaps_signed (kind : Kind) (octets : List UInt8) : Result Bytes Size =
         False ↦ numbered kind octets;
         True ↦
           match is_relative kind {
-            True ↦ Err Bytes Size (misuse b"multiple relative modifiers specified");
+            True ↦
+              Err Ending Size (misuse b"truncate" b"multiple relative modifiers specified");
             False ↦ numbered By octets
           }
       }
   }
 
-fn numbered (kind : Kind) (octets : List UInt8) : Result Bytes Size =
+fn numbered (kind : Kind) (octets : List UInt8) : Result Ending Size =
   match number_of octets {
-    NoNumber ↦ Err Bytes Size (invalid_number octets);
+    NoNumber ↦ Err Ending Size (Refusal (invalid_number octets));
     TooLarge ↦
       Err
-        Bytes
+        Ending
         Size
-        (around (invalid_number octets) b": " b"Value too large for defined data type");
+        (Refusal
+          (bytes_concat (invalid_number octets) b": Value too large for defined data type"));
     Number value ↦
       match bool_and (is_rounded kind) (eq_int value 0) {
-        True ↦ Err Bytes Size b"division by zero";
-        False ↦ Ok Bytes Size (MkSize kind value)
+        True ↦ Err Ending Size (Refusal b"division by zero");
+        False ↦ Ok Ending Size (MkSize kind value)
       }
   }
 
@@ -482,43 +484,34 @@ fn number_of (octets : List UInt8) : Numeral =
     Nil ↦ NoNumber;
     Cons first rest ↦
       match first {
-        43 ↦ after_sign 1 rest;
-        45 ↦ after_sign (sub_int 0 1) rest;
-        _ ↦
-          match digit_of first {
-            Some digit ↦ digits 1 digit rest;
-            None ↦ with_unit 1 1 octets
-          }
+        45 ↦
+          match starts_with_digit rest {
+            False ↦ NoNumber;
+            True ↦ in_range (sub_int 0 1) (whole_size units (list_to_bytes rest))
+          };
+        _ ↦ in_range 1 (whole_size units (list_to_bytes octets))
       }
   }
 
-fn after_sign (sign : Int) (octets : List UInt8) : Numeral =
-  match octets {
-    Nil ↦ NoNumber;
-    Cons first rest ↦
-      match digit_of first {
-        None ↦ NoNumber;
-        Some digit ↦ digits sign digit rest
-      }
-  }
+const units : List SizeUnit =
+  Cons SizeUnit (PowerUnit b"Kk")
+  (Cons SizeUnit (PowerUnit b"Mm")
+  (Cons SizeUnit (PowerUnit b"Gg")
+  (Cons SizeUnit (PowerUnit b"Tt")
+  (Cons SizeUnit (PowerUnit b"P")
+  (Cons SizeUnit (PowerUnit b"E")
+  (Cons SizeUnit (PowerUnit b"Z")
+  (Cons SizeUnit (PowerUnit b"Y")
+  (Cons SizeUnit (PowerUnit b"R")
+  (Cons SizeUnit (PowerUnit b"Q")
+  (Nil SizeUnit))))))))))
 
--- `value` is that of the digits so far.
-fn digits (sign : Int) (value : Int) (octets : List UInt8) : Numeral =
-  match octets {
-    Nil ↦ with_unit sign value octets;
-    Cons first rest ↦
-      match digit_of first {
-        None ↦ with_unit sign value octets;
-        Some digit ↦ digits sign (add_int (mul_int value 10) digit) rest
-      }
-  }
-
-fn with_unit (sign : Int) (value : Int) (unit : List UInt8) : Numeral =
-  match unit_size unit {
+fn in_range (sign : Int) (size : Option Int) : Numeral =
+  match size {
     None ↦ NoNumber;
-    Some size ↦
+    Some value ↦
       let number : Int =
-        mul_int sign (mul_int value size)
+        mul_int sign value
       in
         match bool_and
           (leq_int (sub_int 0 9223372036854775808) number)
@@ -528,78 +521,10 @@ fn with_unit (sign : Int) (value : Int) (unit : List UInt8) : Numeral =
         }
   }
 
-fn unit_size (unit : List UInt8) : Option Int =
-  match unit {
-    Nil ↦ Some Int 1;
-    Cons letter rest ↦
-      match list_to_bytes rest {
-        b"" ↦ power_for letter 1024;
-        b"iB" ↦ power_for letter 1024;
-        b"B" ↦ power_for letter 1000;
-        b"D" ↦ power_for letter 1000;
-        _ ↦ None Int
-      }
-  }
-
-fn power_for (letter : UInt8) (base : Int) : Option Int =
-  power_among (as_capital letter) base base (bytes_to_list b"KMGTPEZYRQ")
-
--- `power` belongs to the first of `letters`.
-fn power_among (letter : UInt8) (base : Int) (power : Int) (letters : List UInt8) : Option Int =
-  match letters {
-    Nil ↦ None Int;
-    Cons first rest ↦
-      match eq_int (uint8_to_int first) (uint8_to_int letter) {
-        True ↦ Some Int power;
-        False ↦ power_among letter base (mul_int power base) rest
-      }
-  }
-
--- The four units that may be small.
-fn as_capital (letter : UInt8) : UInt8 =
-  match letter {
-    107 ↦ 75;
-    109 ↦ 77;
-    103 ↦ 71;
-    116 ↦ 84;
-    _ ↦ letter
-  }
-
 fn is_sign (octet : UInt8) : Bool =
   match octet {
     43 ↦ True;
     45 ↦ True;
-    _ ↦ False
-  }
-
-fn digit_of (octet : UInt8) : Option Int =
-  let digit : Int =
-    sub_int (uint8_to_int octet) 48
-  in
-    match bool_and (leq_int 0 digit) (leq_int digit 9) {
-      False ↦ None Int;
-      True ↦ Some Int digit
-    }
-
-fn without_blanks (octets : List UInt8) : List UInt8 =
-  match octets {
-    Nil ↦ Nil UInt8;
-    Cons first rest ↦
-      match is_blank first {
-        True ↦ without_blanks rest;
-        False ↦ octets
-      }
-  }
-
--- A space, or one of the octets from HT to CR.
-fn is_blank (octet : UInt8) : Bool =
-  match octet {
-    32 ↦ True;
-    9 ↦ True;
-    10 ↦ True;
-    11 ↦ True;
-    12 ↦ True;
-    13 ↦ True;
     _ ↦ False
   }
 ```
@@ -1030,7 +955,7 @@ fn message_or_unclosed
     None ↦
       match unclosed {
         None ↦ None Bytes;
-        Some failure ↦ Some Bytes (about b"failed to close " name (resource_reason failure))
+        Some failure ↦ Some Bytes (about b"failed to close " name (resource_error_text failure))
       }
   }
 
@@ -1063,7 +988,7 @@ proc set_length
                   Bytes
                   (bytes_concat
                     (around b"failed to truncate " (shell_escape_always_bytes name) b" at ")
-                    (around (decimal length) b" bytes: " (resource_reason failure)))
+                    (around (decimal_text length) b" bytes: " (resource_error_text failure)))
             }))
   }
 ```
@@ -1227,39 +1152,11 @@ Every message goes to stderr. The name of a file is quoted as a shell word, alwa
 in quotes, and a SIZE as GNU quotes an operand. The reason is the C library's text
 for the host's error.
 
+`Capability.Process.Report` writes the messages and gives the exit code.
+
 ```ken
--- The exit code does not depend on whether the message could be written.
-proc complain (problem : Bytes) : HostIO FullAccess Unit visits [Console] =
-  host_bind
-    FullAccess
-    (Result IOError Unit)
-    Unit
-    (host_console
-      FullAccess
-      (Result IOError Unit)
-      (write ConsoleStream.Stderr (around b"truncate: " problem b"\n")))
-    (λ_. host_pure FullAccess Unit MkUnit)
-
-fn misuse (problem : Bytes) : Bytes =
-  bytes_concat problem b"\nTry 'truncate --help' for more information."
-
 fn about (what : Bytes) (name : Bytes) (reason : Bytes) : Bytes =
   around what (shell_escape_always_bytes name) (bytes_concat b": " reason)
-
--- A host error has the C library's text. Every other resource failure is the
--- tool's own and has no errno.
-fn resource_reason (failure : ResourceError) : Bytes =
-  match resource_io_error failure {
-    Some cause ↦ io_error_text cause;
-    None ↦ b"Unrecognized error"
-  }
-
-fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
-  bytes_concat before (bytes_concat text after)
-
-fn one_octet (octet : UInt8) : Bytes = list_to_bytes (Cons UInt8 octet (Nil UInt8))
-
-fn decimal (value : Int) : Bytes = bytes_encode (list_char_to_string (render_decimal value))
 ```
 
 ## Exit codes
@@ -1273,8 +1170,9 @@ fn decimal (value : Int) : Bytes = bytes_encode (list_char_to_string (render_dec
 
 Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 
-- **`-o` and long options** are refused as unknown ones are, `--help` and
-  `--version` included.
+- **`-o` and `--io-blocks`** are refused with `truncate: unsupported option
+  '--io-blocks'` and exit 1.
+- **`--help` and `--version`** print this tool's own text.
 - **A directory as RFILE** fails with `cannot get the size of 'd': Invalid argument`.
   GNU says that on tmpfs. On ext4 it goes on with a length of 2^63 - 1.
 - **A named pipe as RFILE** fails with `cannot get the size of 'p': Illegal seek`.
@@ -1300,5 +1198,3 @@ otherwise.
   The rows of this tool's test run it under `ken run` only.
 - **A `match` in a proof does not refine a hypothesis bound before it.** So
   `checked_length_in_range` takes its hypotheses after the `match`, in its result.
-- **Copied code.** The option loop follows `examples/shuf`. No catalog package holds
-  an option parser or a reader of sizes with units.

@@ -448,6 +448,80 @@ fn pieces_and_names_match_gnu() {
     check_rows("pieces and names", rows);
 }
 
+/// Promise class: normative compatibility vector. Letters that share an argument, shortened
+/// names, a number as an option, where each argument with digits replaces the number of the one
+/// before, and the messages about them.
+#[test]
+fn option_forms_match_gnu() {
+    let rows = vec![
+        row(&["-2"]).makes("xaa", b"a\nb\n").makes("xab", b"c\nd\n").makes("xac", b"e"),
+        row(&["-12"]).makes("xaa", b"a\nb\nc\nd\ne"),
+        row(&["-02"]).makes("xaa", b"a\nb\n").makes("xab", b"c\nd\n").makes("xac", b"e"),
+        row(&["-1", "-2"]).makes("xaa", b"a\nb\n").makes("xab", b"c\nd\n").makes("xac", b"e"),
+        row(&["-d2"]).makes("x00", b"a\nb\n").makes("x01", b"c\nd\n").makes("x02", b"e"),
+        row(&["-2", "-d"]).makes("x00", b"a\nb\n").makes("x01", b"c\nd\n").makes("x02", b"e"),
+        row(&["-da1", "-2"]).makes("x0", b"a\nb\n").makes("x1", b"c\nd\n").makes("x2", b"e"),
+        row(&["-a1", "-3"]).makes("xa", b"a\nb\nc\n").makes("xb", b"d\ne"),
+        row(&["-1", "-a1", "-2"]).makes("xa", b"a\nb\n").makes("xb", b"c\nd\n").makes("xc", b"e"),
+        row(&["-3", "-", "p"]).makes("paa", b"a\nb\nc\n").makes("pab", b"d\ne"),
+        row(&["--numeric", "-3"]).makes("x00", b"a\nb\nc\n").makes("x01", b"d\ne"),
+        row(&["-d", "-2", "--", "-", "p"]).makes("p00", b"a\nb\n").makes("p01", b"c\nd\n").makes("p02", b"e"),
+        row(&["-l", "2", "-d"]).makes("x00", b"a\nb\n").makes("x01", b"c\nd\n").makes("x02", b"e"),
+        row(&["--lines=2", "--suffix-length=3"]).makes("xaaa", b"a\nb\n").makes("xaab", b"c\nd\n").makes("xaac", b"e"),
+        row(&["--l", "2"]).is_misused("option '--l' is ambiguous; possibilities: '--lines' '--line-bytes'"),
+        row(&["--suf=1", "-2"]).makes("xa", b"a\nb\n").makes("xb", b"c\nd\n").makes("xc", b"e"),
+        row(&["--additional=.t", "-3"]).makes("xaa.t", b"a\nb\nc\n").makes("xab.t", b"d\ne"),
+        row(&["--filter=cat>$FILE", "-3"]).makes("xaa", b"a\nb\nc\n").makes("xab", b"d\ne"),
+        row(&["-l", "2", "--he"])
+            .is_misused("option '--he' is ambiguous; possibilities: '--hex-suffixes' '--help'"),
+        row(&["-0"]).is_misused("invalid number of lines: '0'"),
+        row(&["-0", "-2"]).makes("xaa", b"a\nb\n").makes("xab", b"c\nd\n").makes("xac", b"e"),
+        row(&["-2", "-0"]).is_misused("invalid number of lines: '0'"),
+        row(&["-99999999999999999999999"]).makes("xaa", b"a\nb\nc\nd\ne"),
+        row(&["-2", "-l", "3"]).is_misused("cannot split in more than one way"),
+        row(&["-l", "2", "-3"]).is_misused("cannot split in more than one way"),
+        row(&["-l3", "-l3"]).is_misused("cannot split in more than one way"),
+        row(&["-b", "1", "-2"]).is_misused("cannot split in more than one way"),
+        row(&["-2", "-b", "2"]).is_misused("cannot split in more than one way"),
+        row(&["-a", "-1"]).fails("invalid suffix length: '-1': Value too large for defined data type"),
+        row(&["-a", "-0"]).makes("xaa", b"a\nb\nc\nd\ne"),
+        row(&["-a-5"]).fails("invalid suffix length: '-5': Value too large for defined data type"),
+        row(&["--suffix-length=-3"]).fails("invalid suffix length: '-3': Value too large for defined data type"),
+        row(&["-a", "+2"]).makes("xaa", b"a\nb\nc\nd\ne"),
+        row(&["-aa"]).fails("invalid suffix length: 'a'"),
+        row(&["--=3"]).is_misused("option '--=3' is ambiguous; possibilities: '--bytes' '--lines' '--line-bytes' '--number' '--elide-empty-files' '--unbuffered' '--suffix-length' '--additional-suffix' '--numeric-suffixes' '--hex-suffixes' '--filter' '--verbose' '--separator' '---io-blksize' '--help' '--version'"),
+        row(&["--n=2"]).is_misused("option '--n=2' is ambiguous; possibilities: '--number' '--numeric-suffixes'"),
+        row(&["--su"]).is_misused("option '--suffix-length' requires an argument"),
+        row(&["--l"]).is_misused("option '--l' is ambiguous; possibilities: '--lines' '--line-bytes'"),
+        row(&["--f"]).is_misused("option '--filter' requires an argument"),
+        row(&["--h=1"]).is_misused("option '--h=1' is ambiguous; possibilities: '--hex-suffixes' '--help'"),
+        row(&["--ver=1"]).is_misused("option '--ver=1' is ambiguous; possibilities: '--verbose' '--version'"),
+        row(&["--verbose=1"]).is_misused("option '--verbose' doesn't allow an argument"),
+        row(&["--unbuffered=2"]).is_misused("option '--unbuffered' doesn't allow an argument"),
+        row(&["--suffix-length"]).is_misused("option '--suffix-length' requires an argument"),
+        row(&["--additional-suffix"]).is_misused("option '--additional-suffix' requires an argument"),
+        row(&["--filter"]).is_misused("option '--filter' requires an argument"),
+        row(&["-2", "f", "g", "h"]).is_misused("extra operand 'h'"),
+        row(&["--", "-2"]).fails("cannot open '-2' for reading: No such file or directory"),
+        row(&["-2", "--", "-3"]).fails("cannot open '-3' for reading: No such file or directory"),
+        row(&["--5"]).is_misused("unrecognized option '--5'"),
+        row(&["-l2", "-", "-d"]).with_env("POSIXLY_CORRECT", "").makes("-daa", b"a\nb\n").makes("-dab", b"c\nd\n").makes("-dac", b"e"),
+        row(&["-12", "f"])
+            .given("f", &[b'\n'; 12])
+            .makes("xaa", &[b'\n'; 12]),
+        row(&["f", "-d", "-12"])
+            .given("f", &[b'\n'; 12])
+            .makes("x00", &[b'\n'; 12]),
+        row(&["f", "-d12"])
+            .given("f", &[b'\n'; 12])
+            .makes("x00", &[b'\n'; 12]),
+        row(&["f", "-3"])
+            .given("f", &[b'\n'; 3])
+            .makes("xaa", &[b'\n'; 3]),
+    ];
+    check_rows("option forms", rows);
+}
+
 /// Promise class: normative compatibility vector (GNU's names on both sides of
 /// the place where they grow, and where names of a fixed length run out).
 ///
@@ -634,6 +708,26 @@ fn a_command_may_stop_reading_early_or_start_late() {
     check_rows("early and late", rows);
 }
 
+const HELP_TEXT: &str = "\
+usage: split [OPTION]... [FILE [PREFIX]]
+Cut FILE, or standard input for - or no FILE, into pieces PREFIXaa, PREFIXab
+and so on. PREFIX is x if it is not given.
+
+  -b, --bytes=SIZE           SIZE bytes in each piece
+  -l, --lines=N              N lines in each piece; 1000 without an option
+  -a, --suffix-length=N      suffixes of N characters; 0 for as many as needed
+      --additional-suffix=S  put S after each name
+  -d                         suffixes of digits instead of letters
+      --numeric-suffixes[=FROM]
+                             the same; FROM is not supported
+      --filter=COMMAND       run COMMAND for each piece, with its name in FILE
+      --help                 print this text
+      --version              print the tool's name
+
+-N is the same as -l N. SIZE may end in b (512), K (1024), KB (1000), M, MB,
+and so on for G T P E Z Y R Q.
+";
+
 /// Promise class: durable invariant for the first four groups of rows, which
 /// are the divergences that the frame asks for: each says so by name, and GNU
 /// does something else. The rest pin the tool's own answers.
@@ -647,8 +741,6 @@ fn each_divergence_is_as_stated() {
         (&["-t", "b"], "-t"),
         (&["-u"], "-u"),
         (&["-dx"], "-x"),
-        (&["-2"], "-2"),
-        (&["-l2", "-d3"], "-3"),
         (&["--verbose"], "--verbose"),
         (&["--numeric-suffixes=5"], "--numeric-suffixes=FROM"),
         (&["--number=2"], "--number"),
@@ -657,8 +749,9 @@ fn each_divergence_is_as_stated() {
         (&["--separator=b"], "--separator"),
         (&["--unbuffered"], "--unbuffered"),
         (&["--hex"], "--hex-suffixes"),
-        (&["--help"], "--help"),
-        (&["--version"], "--version"),
+        // GNU reads the digits as `-5`.
+        (&["-5d"], "-5d"),
+        (&["-d5a1"], "-5a1"),
     ]
     .into_iter()
     .map(|(args, name)| row(args).fails(&format!("unsupported option '{name}'")))
@@ -678,8 +771,18 @@ fn each_divergence_is_as_stated() {
             .fails("invalid suffix length: '99999999999999999999': more than the limit of 255"),
         row(&["-a", "255"]).fails(&format!("x{}: File name too long", "a".repeat(255))),
         row(&["-a", "254"]).makes(&format!("x{}", "a".repeat(254)), LETTERS),
-        // GNU adds the reason `Value too large for defined data type`.
-        row(&["-a", "-1"]).fails("invalid suffix length: '-1'"),
+        // GNU reads 2 if an operand stands right before the number. It reads 12 too for
+        // `-12 f` and `f -d -12`, and 3 for `f -3`, as `option_forms_match_gnu` has it.
+        row(&["f", "-12"])
+            .given("f", &[b'\n'; 24])
+            .makes("xaa", &[b'\n'; 12])
+            .makes("xab", &[b'\n'; 12]),
+        row(&["f", "p", "-12"])
+            .given("f", &[b'\n'; 12])
+            .makes("paa", &[b'\n'; 12]),
+        // The two texts are the tool's own.
+        row(&["-l", "2", "--hel"]).prints(HELP_TEXT.as_bytes()),
+        row(&["--vers", "-q"]).prints(b"split (Ken examples)\n"),
     ]);
     check_rows("divergences", rows);
 }
