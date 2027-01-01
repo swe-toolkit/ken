@@ -33,6 +33,8 @@ pub struct PlanningWork {
     pub call_edge_lists_for_one_question: usize,
     /// Lists of the executable units, each of which asks for the call edges.
     pub executable_unit_lists: usize,
+    /// Occurrences that the walks for the sources of a continuation's values entered.
+    pub value_walks: usize,
 }
 
 thread_local! {
