@@ -565,14 +565,17 @@ fn an_unread_part_that_reads_an_octet_builds() {
     program.ends("bytes_at", &[Some(131), Some(107)]);
 }
 
-/// Native code has no form for a recursive function that answers a function. So the result
-/// that holds it is no function of its own in the end, but written at each read, where the
-/// part that nobody reads goes away (LANG-NATIVE-A-REFUSED-FORM-HAS-A-WAY-BACK).
+/// Native code has no form for a recursive function that answers a function after another
+/// recursion has run to its end. So the result that holds it is no function of its own in
+/// the end, but written at each read, where the part that nobody reads goes away
+/// (LANG-NATIVE-A-REFUSED-FORM-HAS-A-WAY-BACK).
 #[test]
 fn an_unread_part_that_native_code_has_no_form_for_still_builds() {
     let adds =
         "fn nat (xs : List Bytes) : Nat = match xs { Nil ↦ Suc Zero; Cons _ r ↦ Suc (nat r) }
-fn adds (n : Nat) : Int → Int = match n { Zero ↦ λq. q; Suc m ↦ λq. (adds m) (add_int q 1) }";
+fn size (n : Nat) : Int = match n { Zero ↦ 1; Suc m ↦ add_int 1 (size m) }
+fn adds (n : Nat) : Int → Int = match n {
+  Zero ↦ λq. q; Suc m ↦ let s : Int = size m in λq. (adds m) (add_int q s) }";
     let program = Program::built(&with_unread(adds, "adds (nat xs) k"));
     program.ends("adds", &[Some(131), Some(107)]);
 }

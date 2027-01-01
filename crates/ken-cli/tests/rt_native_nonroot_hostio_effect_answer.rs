@@ -348,27 +348,23 @@ fn p2e_hand_eta_control() {
     assert_parity("p2e_hand_eta_control", 14, "");
 }
 
-/// Promise class: transition sentinel, retired when native lowering supports
-/// the residual where the callee emits fewer parameters than its checked type
-/// declares. Ordinary erasure sees `walko smaller` as emission-saturated; it
-/// does not eta-expand the missing type-level argument.
+/// Promise class: durable invariant. `walko` binds one argument and answers a
+/// function that performs. It gets its second argument as a parameter, also in
+/// `walko smaller`, which lacks it (`spec/40-runtime/42-evaluation.md` section 2).
 #[test]
 fn o1_overapplied_zero() {
-    assert_build_refuses("o1_overapplied_zero", "N0001", "Call: callee is not a closure", 3, "w");
+    assert_parity("o1_overapplied_zero", 3, "w");
 }
 
-/// Promise class: transition sentinel, with the same residual as
-/// `o1_overapplied_zero` at `Suc` fuel.
+/// Promise class: durable invariant, as `o1_overapplied_zero` at `Suc` fuel.
 #[test]
 fn o1_overapplied_suc() {
-    assert_build_refuses("o1_overapplied_suc", "N0001", "Call: callee is not a closure", 3, "w");
+    assert_parity("o1_overapplied_suc", 3, "w");
 }
 
-/// Promise class: transition sentinel, retired by native over-application
-/// of an emission-saturated call. No recursive callee is first-unfolded, so
-/// the eta spelling leaves the call in `main` unchanged and reaches o1's
-/// refusal. `e0_three` is the emission-arity control, not the N0001 text.
+/// Promise class: durable invariant. The eta spelling of the recursive call
+/// behaves as `o1_overapplied_zero` does.
 #[test]
 fn o1e_hand_eta_control() {
-    assert_build_refuses("o1e_hand_eta_control", "N0001", "Call: callee is not a closure", 3, "w");
+    assert_parity("o1e_hand_eta_control", 3, "w");
 }

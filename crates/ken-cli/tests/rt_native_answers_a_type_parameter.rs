@@ -215,9 +215,9 @@ mod the_answer_is {
     }
 
     /// Transition sentinel. Boundary: the declared answer is a function that ends in the
-    /// parameter, `Int → a`. Why: a recursive function is compiled once and hands its answer
-    /// back as a word, and a closure has no such word. Retired when a compiled function can
-    /// hand back a closure.
+    /// parameter, `Int → a`. Why: the function gets that argument as a parameter of its own, but
+    /// the function that it then calls is another one in each turn, taken out of the list.
+    /// Retired when native code can keep a function made at run time in data.
     #[test]
     fn a_function_to_it_is_refused() {
         let last = last("(a : Type)", "a", "Int → a");
@@ -226,7 +226,7 @@ mod the_answer_is {
             &last,
             action,
             &[("", 5), ("", 6), ("", 8)],
-            "a closure cannot cross the boundary",
+            "parameter 1 of decl:native-program::last is not passed unchanged at a recursive call",
         );
     }
 

@@ -14,6 +14,7 @@ use ken_kernel::{
     Level, ParameterPolarity, PrimReduction, Term,
 };
 
+mod answers_functions;
 mod defined_functions;
 mod folds_as_functions;
 mod harmless_parameters;
@@ -21,6 +22,7 @@ mod kept_choice;
 mod kept_functions;
 mod names_written_out;
 mod taken_apart;
+pub(crate) use answers_functions::{all_arguments, with_all_arguments};
 use defined_functions::Defined;
 pub(crate) use defined_functions::NoDefinitions;
 pub(crate) use folds_as_functions::{with_definitions, Finished};
@@ -31,6 +33,7 @@ pub(crate) use kept_functions::kept_functions;
 use kept_functions::{
     holds_proof, is_constant, needs, storable, type_arguments, KeptFunction, KeptFunctions, Needs,
 };
+use names_written_out::domains_of;
 pub(crate) use names_written_out::{write_out_names, PassedFunctions};
 pub(crate) use taken_apart::{pass_parts, take_apart};
 
@@ -1304,7 +1307,8 @@ impl Reach {
     fn count_arguments(mut self, env: &GlobalEnv, reduced: &BTreeMap<GlobalId, Term>) -> Self {
         let bodies = env.decls().filter_map(|decl| match decl {
             Decl::Transparent { id, ty, body, .. } if self.definitions.contains(id) => {
-                Some((*id, ty, reduced.get(id).unwrap_or(body)))
+                let body = reduced.get(id).unwrap_or(body);
+                Some((*id, not_with_fewer(env, ty, body), body))
             }
             _ => None,
         });
@@ -1674,18 +1678,32 @@ impl Drop for Marked<'_> {
     }
 }
 
+/// One above the arguments that the type `ty` or the `body` shows, for a definition that
+/// does not do what is asked with any number of them. The type may end in a name for a
+/// function type.
+fn not_with_fewer(env: &GlobalEnv, ty: &Term, body: &Term) -> usize {
+    let mut answer = ty;
+    while let Term::Pi(_, codomain) = answer {
+        answer = codomain;
+    }
+    let arrows = match application_head(answer) {
+        Term::Const { .. } => domains_of(env, ty, usize::MAX).len(),
+        _ => leading_arrows(ty),
+    };
+    arrows.max(leading_lambdas(body)) + 1
+}
+
 /// For each definition, the fewest arguments with which its body `does` what is
-/// asked, given the counts of the others. The counts start one above what the
-/// type or the body shows, which stands for "not with fewer", and fall until
-/// none can fall further.
+/// asked, given the counts of the others. Each count starts at the most that it can be,
+/// as [`not_with_fewer`] says, and they fall until none can fall further.
 fn fewest_arguments<'t>(
-    definitions: impl Iterator<Item = (GlobalId, &'t Term, &'t Term)>,
+    definitions: impl Iterator<Item = (GlobalId, usize, &'t Term)>,
     does: impl Fn(&BTreeMap<GlobalId, usize>, GlobalId, &Term, usize) -> bool,
 ) -> BTreeMap<GlobalId, usize> {
     let mut counts = BTreeMap::new();
     let mut bodies = Vec::new();
-    for (id, ty, body) in definitions {
-        counts.insert(id, leading_arrows(ty).max(leading_lambdas(body)) + 1);
+    for (id, most, body) in definitions {
+        counts.insert(id, most);
         bodies.push((id, body));
     }
     loop {
@@ -1708,7 +1726,7 @@ fn fewest_arguments<'t>(
 /// a function it was given, if that is not one of the `harmless` parameters.
 fn hands_on(env: &GlobalEnv, harmless: &Parameters) -> BTreeMap<GlobalId, usize> {
     let definitions = env.decls().filter_map(|decl| match decl {
-        Decl::Transparent { id, ty, body, .. } => Some((*id, ty, body)),
+        Decl::Transparent { id, ty, body, .. } => Some((*id, not_with_fewer(env, ty, body), body)),
         _ => None,
     });
     fewest_arguments(definitions, |hands_on, id, mut body, mut applied| {
