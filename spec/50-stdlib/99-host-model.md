@@ -28,7 +28,8 @@ or of Linux. It contains the following ordinary Ken data:
   one invocation share this input; opening a named file does not reset it.
 - The bytes accepted on standard output and on standard error, separately and
   in order, and the next outcomes of writing to each. Record if any
-  undescribed operation was visited, even if it returned no useful value.
+  undescribed operation was visited, even if it returned no useful value,
+  and if a file was opened in a mode that can create or empty it (§3.5).
   The streams are separate from the files: a write to one changes no file.
   A host on which standard output is one of the files being read does not
   agree with this model, and a theorem says nothing about that run.
@@ -46,11 +47,12 @@ The state representation need not be public. Its observations distinguish
 positions, buffer bytes and each stream's accepted bytes. A law that counts
 visits or distinguishes their order can instantiate `after` with a world
 that also records the sequence of public requests.
-Folders, live changes to files and additional operations belong in a later
-model: add descriptions for the new requests and preserve the old answers
-and transitions on the old world and request domain. A theorem confined to
-that domain need not mention the additional state. There is no general
-confinement claim about operations outside it.
+No file of this model changes or comes into being. Folders, live changes to
+files and additional operations belong in a later model: add descriptions for
+the new requests and preserve the old answers and transitions on the old
+world and request domain. A theorem confined to that domain need not mention
+the additional state. There is no general confinement claim about operations
+outside it.
 
 ## 2. Short transfers and errors
 
@@ -257,6 +259,19 @@ none was recorded at the end. A proof of equality of the placeholder
 replies is not evidence of no visit, or permission to interpret an
 undescribed request as a no-op. At the boundary to a real execution, any
 claim about an operation not described here needs a separate contract.
+
+An opening can itself change a file, before anything is written. With
+`ResourceOpenMode.ResourceWriteCreate` the host may create the file, or empty
+it with `CreatePolicy.CreateOrTruncate`. `AskOpen` describes the answer to
+such an opening and not the change. Therefore `after` sets the same indicator
+at each `AskOpen` whose mode is `ResourceWriteCreate`, for every
+`CreatePolicy` and whatever the answer is, also an error. An `AskOpen` with
+`ResourceRead`, `ResourceMetadata` or `ResourceWriteExisting` leaves the
+indicator as it was: these openings create no file and keep its contents
+(`38 §1.3.1`). Every operation that writes through the handle is an
+`AskOther`. An opening with `ResourceWriteCreate` is outside the domain whose
+transitions §1 asks a later model to preserve: a model in which files change
+describes the change instead of setting the indicator.
 
 ## 4. Completion laws
 

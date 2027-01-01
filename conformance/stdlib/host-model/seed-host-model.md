@@ -253,6 +253,27 @@ negative changes only the named property and retains its positive control.
 - why: the sticky indicator makes the absence claim observable. It is not a
   claim that the undescribed operation preserved files or streams.
 
+### stdlib/host-model/an-opening-that-can-change-a-file-is-visible
+
+- spec: §§1 and 3.5; `spec/30-surface/38-ffi-io.md` §1.3.1.
+- promise class: durable invariant.
+- given: a host satisfying `HostAgrees`, any world, and a program that opens
+  one path with `withResource`, does nothing with the handle and returns.
+  The mode is `ResourceWriteCreate` with each `CreatePolicy`, and in the
+  control arm `ResourceRead`, `ResourceMetadata` or `ResourceWriteExisting`.
+  The world answers the opening with a file in one arm and with a
+  `FileError` in the other.
+- expect: with `ResourceWriteCreate` the indicator is set in the last world,
+  for every policy and for both answers. With each of the other three modes
+  it is what it was in the initial world. The proof that the indicator
+  stayed as it was checks for the control modes and is refused for
+  `ResourceWriteCreate`.
+- why: with `CreatePolicy.CreateOrTruncate` the opening alone empties an
+  existing file, and with every policy it can create a missing one. A model
+  that treats all modes alike proves of such a program that nothing outside
+  the description was visited. The control arm keeps a model that sets the
+  indicator at every opening from passing.
+
 ## Completion laws
 
 ### stdlib/host-model/package-laws-add-no-trusted-base-entries
@@ -498,8 +519,9 @@ negative changes only the named property and retains its positive control.
   `agreement-witness-rejects-wrong-open-number`, and
   `agreement-witness-rejects-effective-length-count`; the public boundary is
   `public-interface-does-not-yield-hostanswers`.
-- §3.5 `AskOther` disclosure:
-  `ask-other-is-sticky-and-not-a-no-op`.
+- §3.5 `AskOther` disclosure and openings that can change a file:
+  `ask-other-is-sticky-and-not-a-no-op` and
+  `an-opening-that-can-change-a-file-is-visible`.
 - §§3–4 fold and trust boundary:
   `run-host-fold-uses-answer-and-transition` and
   `package-laws-add-no-trusted-base-entries`.
