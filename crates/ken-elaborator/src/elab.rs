@@ -990,9 +990,9 @@ struct ElabCtx<'e> {
     /// values (`holds_under_enclosing_lets`). A performed `let`'s binder is a
     /// continuation's parameter and has none.
     let_values: Vec<(usize, Term)>,
-    /// Per entered match: (context base, virtual base, arm-stack base,
-    /// scrutinee latent).
-    match_entry_latents: Vec<(usize, usize, usize, crate::effects::RowType)>,
+    /// Per entered match: (context base, virtual base, arm-stack base, the
+    /// match's place, scrutinee latent).
+    match_entry_latents: Vec<(usize, usize, usize, Span, crate::effects::RowType)>,
     /// Per entered arm body: (lo, hi, vlo, vhi, latent).
     match_arm_latents: Vec<(usize, usize, usize, usize, crate::effects::RowType)>,
     /// The sink `§6.2` instance search appends its provenance to.
@@ -1369,32 +1369,51 @@ impl<'e> ElabCtx<'e> {
             })
     }
 
-    /// A match's scrutinee latent, read before any binder is pushed.
-    #[inline(never)]
-    fn enter_match_latent(&mut self, scrut: &RExpr) {
-        let latent = match self.effect_rows {
-            Some(rows) => {
-                let outer = |index, name: &str| self.surface_latent(index, name);
-                let mut scope = LatentScope::new(&outer)
-                    .with_alias(self.alias_latent())
-                    .with_cells(&self.cell_latents);
-                let row = infer_expr_row_type(scrut, &rows, None, &mut scope);
-                let named = bound_value_latent_from_row(scrut, &row, &rows, None, &scope);
-                row.join(named)
-            }
-            None => crate::effects::RowType::empty(),
+    /// With this a scan of a row sees what the reads of class values release that have been
+    /// noted so far (`note_class_read`): all those in an expression that is elaborated
+    /// already. The dictionary of a constraint is known by its note, so the constraints,
+    /// which could only name one of its instances, are left out.
+    fn noted_reads(&self) -> Option<ProjectionPurityCtx<'_>> {
+        Some(ProjectionPurityCtx {
+            env: &*self.env,
+            globals: self.globals,
+            class_env: self.class_env?,
+            local_constraints: &[],
+            class_reads: self.effect_rows?.class_reads?,
+        })
+    }
+
+    /// What a match's scrutinee and the names for its parts release.
+    fn scrutinee_latent(&self, scrut: &RExpr) -> crate::effects::RowType {
+        let Some(rows) = self.effect_rows else {
+            return crate::effects::RowType::empty();
         };
+        let outer = |index, name: &str| self.surface_latent(index, name);
+        let mut scope = LatentScope::new(&outer)
+            .with_alias(self.alias_latent())
+            .with_cells(&self.cell_latents);
+        let reads = self.noted_reads();
+        let row = infer_expr_row_type(scrut, &rows, reads.as_ref(), &mut scope);
+        let named = bound_value_latent_from_row(scrut, &row, &rows, reads.as_ref(), &scope);
+        row.join(named)
+    }
+
+    /// Opens the match at `span`, before any binder is pushed.
+    #[inline(never)]
+    fn enter_match_latent(&mut self, scrut: &RExpr, span: &Span) {
+        let latent = self.scrutinee_latent(scrut);
         self.match_entry_latents.push((
             self.ctx.len(),
             self.matrix_virtual_surface_positions.len(),
             self.match_arm_latents.len(),
+            span.clone(),
             latent,
         ));
     }
 
     #[inline(never)]
     fn leave_match_latent(&mut self) {
-        let (.., arm_base, _) = self
+        let (_, _, arm_base, ..) = self
             .match_entry_latents
             .pop()
             .expect("match latent is balanced with its match");
@@ -1406,9 +1425,15 @@ impl<'e> ElabCtx<'e> {
     /// so the arm-body choke stays a tail call.
     #[inline(never)]
     fn enter_arm_latent(&mut self) {
-        let Some((lo, vlo, arm_base, latent)) = self.match_entry_latents.last().cloned() else {
+        let Some((lo, vlo, arm_base, span, mut latent)) = self.match_entry_latents.last().cloned()
+        else {
             return;
         };
+        // The patterns of the arm are compiled. If they take a class value apart, the names
+        // in them release what that reads.
+        if let Some(reads) = self.effect_rows.and_then(|rows| rows.class_reads) {
+            latent = latent.join(reads.taken_apart.at(&span));
+        }
         self.match_arm_latents.truncate(arm_base);
         self.match_arm_latents.push((
             lo,
@@ -1436,7 +1461,7 @@ impl<'e> ElabCtx<'e> {
         let scope = LatentScope::new(&outer)
             .with_alias(self.alias_latent())
             .with_cells(&self.cell_latents);
-        let_binder_latent(ty_opt, rhs, &rows, &scope)
+        let_binder_latent(ty_opt, rhs, &rows, self.noted_reads().as_ref(), &scope)
     }
 
     fn push_let_latent(&mut self, latent: crate::effects::RowType) {
@@ -1538,13 +1563,27 @@ impl<'e> ElabCtx<'e> {
         self.space_state = Some((self.ctx.len() - 1, cell_types.to_vec()));
     }
 
+    /// The scrutinee is elaborated, and no binder of the match is pushed. Only now are the
+    /// reads of class values noted that stand in it.
+    #[inline(never)]
+    fn join_scrutinee_reads(&mut self, scrut: &RExpr) {
+        let reads = self.effect_rows.and_then(|rows| rows.class_reads);
+        if reads.is_none_or(ClassReads::is_empty) {
+            return;
+        }
+        let row = self.scrutinee_latent(scrut);
+        if let Some((.., latent)) = self.match_entry_latents.last_mut() {
+            *latent = latent.clone().join(row);
+        }
+    }
+
     /// A match scrutinee releases its checked type's carried rows into the
     /// innermost match's latent, whatever expression produced it. Its
     /// syntactic latent alone misses a cell, a projection or a call.
     fn join_scrutinee_carried_row(&mut self, scrut_ty: &Term) {
         let carried = type_carried_row(self, scrut_ty);
-        if let Some(entry) = self.match_entry_latents.last_mut() {
-            entry.3 = entry.3.clone().join(carried);
+        if let Some((.., latent)) = self.match_entry_latents.last_mut() {
+            *latent = latent.clone().join(carried);
         }
     }
 }
@@ -2370,7 +2409,8 @@ fn prepare_performed_let_rhs(
         .with_alias(cx.alias_latent())
         .with_cells(&cx.cell_latents);
     if cx.numeric_env.effect_sequencing_ids().is_none()
-        || (let_rhs_row(rhs, &rows, None, &mut scope) == crate::effects::RowType::empty()
+        || (let_rhs_row(rhs, &rows, cx.noted_reads().as_ref(), &mut scope)
+            == crate::effects::RowType::empty()
             && !recursive_result_slot_may_perform(cx, rhs))
     {
         return Ok(None);
@@ -2384,7 +2424,21 @@ fn prepare_performed_let_rhs(
         })
         .transpose()?;
     let snapshot = annotation.as_ref().map(|_| refinement_snapshot::Snapshot::capture(cx));
-    let (mut rhs_core, mut rhs_ty) = infer(cx, rhs)?;
+    let inferred = infer(cx, rhs);
+    if let (Err(error), Some(_)) = (&inferred, &annotation) {
+        let error = error.clone();
+        if let Some(snapshot) = snapshot {
+            snapshot.rollback(cx)?;
+        }
+        // A record literal, for example, that holds the field of a class value: it needs the
+        // written type, and performs nothing.
+        return if only_class_reads_perform(cx, rhs) {
+            Ok(None)
+        } else {
+            Err(error)
+        };
+    }
+    let (mut rhs_core, mut rhs_ty) = inferred?;
     refine_let_rhs(cx, &mut rhs_core, &mut rhs_ty)?;
     let Some(tree) = let_itree_parts(cx, &rhs_ty) else {
         if let Some(snapshot) = snapshot {
@@ -2444,6 +2498,44 @@ fn recursive_result_slot_may_perform(cx: &ElabCtx<'_>, rhs: &RExpr) -> bool {
         })
 }
 
+/// Whether nothing but a read of a class value says that `rhs` performs.
+#[inline(never)]
+fn only_class_reads_perform(cx: &ElabCtx<'_>, rhs: &RExpr) -> bool {
+    let Some(rows) = cx.effect_rows else {
+        return false;
+    };
+    let outer = |index, name: &str| cx.surface_latent(index, name);
+    let mut scope = LatentScope::new(&outer)
+        .with_alias(cx.alias_latent())
+        .with_cells(&cx.cell_latents);
+    let_rhs_row(rhs, &rows, None, &mut scope) == crate::effects::RowType::empty()
+        && !recursive_result_slot_may_perform(cx, rhs)
+}
+
+/// Whether `value`, which a `let` has elaborated from `rhs`, shows an action that
+/// [`let_may_perform`] did not see before. Only then are the reads of class values noted
+/// that stand in `rhs`. A value that holds the action in something else stays as it is.
+/// An error can come of an action that stands where its result is wanted. So can a wrong
+/// value, which only the kernel refuses, where `ty_opt` is written: the type of the value
+/// is then not its own, and the sequenced arm decides (`prepare_performed_let_rhs`).
+#[inline(never)]
+fn performs_by_its_class_reads(
+    cx: &ElabCtx<'_>,
+    ty_opt: &Option<RType>,
+    rhs: &RExpr,
+    value: &Result<(Term, Term), ElabError>,
+    expected: Option<&Term>,
+) -> bool {
+    cx.effect_rows
+        .and_then(|rows| rows.class_reads)
+        .is_some_and(|reads| !reads.is_empty())
+        && (ty_opt.is_some()
+            || value
+                .as_ref()
+                .map_or(true, |(_, ty)| let_itree_parts(cx, ty).is_some()))
+        && let_may_perform(cx, rhs, expected)
+}
+
 /// Whether a `let` can take the `36 §2.4` sequenced arm. It reads the
 /// syntactic row plane or the selected recursive result's checked tree type.
 /// An ordinary `let` holds only a bool in its recursive frame.
@@ -2455,7 +2547,8 @@ fn let_may_perform(cx: &ElabCtx<'_>, rhs: &RExpr, expected: Option<&Term>) -> bo
         .with_alias(cx.alias_latent())
         .with_cells(&cx.cell_latents);
     cx.numeric_env.effect_sequencing_ids().is_some()
-        && (let_rhs_row(rhs, &rows, None, &mut scope) != crate::effects::RowType::empty()
+        && (let_rhs_row(rhs, &rows, cx.noted_reads().as_ref(), &mut scope)
+            != crate::effects::RowType::empty()
             || recursive_result_slot_may_perform(cx, rhs))
         && expected.map_or(true, |expected| let_itree_parts(cx, expected).is_some())
 }
@@ -11742,7 +11835,7 @@ fn check_match_dependent(
 ) -> Result<Term, ElabError> {
     let split_id = cx.mint_split();
     cx.active_splits.push(split_id);
-    cx.enter_match_latent(scrut);
+    cx.enter_match_latent(scrut, span);
     let snapshot = refinement_snapshot::Snapshot::capture_boxed(cx);
     let first = check_match_dependent_once(cx, scrut, equation, arms, expected, span, predicates);
     let result = finish_dependent_match_retry(
@@ -11833,6 +11926,7 @@ fn check_match_dependent_mode<const MAY_REFINE_GROUP_RESULT: bool>(
     let expected_zonked = zonked_dependent_expected(cx, expected);
     let original_expected = expected_zonked.as_ref();
     let (scrut_core, scrut_ty) = infer_dependent_match_scrutinee(cx, scrut)?;
+    cx.join_scrutinee_reads(scrut);
     cx.join_scrutinee_carried_row(&scrut_ty);
 
     let (d_id, family_level_args, scrut_args) = dependent_scrutinee_family(&scrut_ty, span)?;
@@ -15862,7 +15956,7 @@ fn infer_sequenced_bind(
             infer_expr_row_type(
                 &body_expr,
                 &rows,
-                None,
+                cx.noted_reads().as_ref(),
                 &mut LatentScope::new(&outer)
                     .with_alias(cx.alias_latent())
                     .with_cells(&cx.cell_latents),
@@ -19444,6 +19538,7 @@ fn let_binder_latent(
     ty_opt: &Option<RType>,
     val: &RExpr,
     effect_rows: &CheckedEffectRows<'_>,
+    projection_ctx: Option<&ProjectionPurityCtx<'_>>,
     scope: &LatentScope<'_>,
 ) -> crate::effects::RowType {
     ty_opt
@@ -19451,11 +19546,12 @@ fn let_binder_latent(
         .map_or_else(crate::effects::RowType::empty, |ty| {
             written_type_row(ty, effect_rows)
         })
-        .join(bound_value_latent(val, effect_rows, None, scope))
+        .join(bound_value_latent(val, effect_rows, projection_ctx, scope))
 }
 
 /// The row a bound value releases when it is applied: a named value's row,
-/// a built closure's body row, and the rows an ascription writes.
+/// a built closure's body row, and the rows an ascription writes. A class
+/// value that is bound as its first field releases what that reads.
 fn bound_value_latent(
     val: &RExpr,
     effect_rows: &CheckedEffectRows<'_>,
@@ -19463,9 +19559,11 @@ fn bound_value_latent(
     scope: &LatentScope<'_>,
 ) -> crate::effects::RowType {
     match val {
-        RExpr::RVar(index, name, _) => scope.lookup(*index, name),
+        RExpr::RVar(index, name, _) => {
+            class_read_row(val, projection_ctx).join(scope.lookup(*index, name))
+        }
         RExpr::RSlotLocal { latent, .. } => latent.clone(),
-        RExpr::RPatternAlias(..) => scope.alias.clone(),
+        RExpr::RPatternAlias(..) => class_read_row(val, projection_ctx).join(scope.alias.clone()),
         RExpr::RCon(..) | RExpr::RCheckedGlobal { .. } => infer_expr_row_type(
             val,
             effect_rows,
@@ -19483,9 +19581,14 @@ fn bound_value_latent(
                     .with_cells(scope.cells),
             )
         }
-        RExpr::RAsc(inner, ty, _) => {
-            written_type_row(ty, effect_rows).join(bound_value_latent(inner, effect_rows, projection_ctx, scope))
-        }
+        RExpr::RAsc(inner, ty, _) => class_read_row(val, projection_ctx)
+            .join(written_type_row(ty, effect_rows))
+            .join(bound_value_latent(
+                inner,
+                effect_rows,
+                projection_ctx,
+                scope,
+            )),
         // Any other value releases what evaluating it performs, read in the
         // closure body's delegating scope. Types and literals read as pure.
         _ => {
@@ -19520,7 +19623,8 @@ fn bound_value_latent_from_row(
         | RExpr::RCon(..)
         | RExpr::RCheckedGlobal { .. }
         | RExpr::RLam(..) => bound_value_latent(val, effect_rows, projection_ctx, scope),
-        RExpr::RAsc(inner, ty, _) => written_type_row(ty, effect_rows)
+        RExpr::RAsc(inner, ty, _) => class_read_row(val, projection_ctx)
+            .join(written_type_row(ty, effect_rows))
             .join(bound_value_latent_from_row(inner, row, effect_rows, projection_ctx, scope)),
         _ => row.clone(),
     }
@@ -29422,6 +29526,7 @@ fn infer_tuple_match(
     }
 
     let (scrut_core, scrut_ty_raw) = infer(cx, scrut)?;
+    cx.join_scrutinee_reads(scrut);
     note_class_read(cx, &scrut_ty_raw, ClassRead::Whole, span);
     let scrut_ty = whnf(cx.env, &cx.ctx, &scrut_ty_raw);
     cx.join_scrutinee_carried_row(&scrut_ty);
@@ -29513,6 +29618,7 @@ fn infer_record_match(
     } else {
         forget_subset_at_elimination_head(cx, scrut_core, scrut_ty, scrut.span())
     };
+    cx.join_scrutinee_reads(scrut);
     record_pattern_projection(cx, &scrut_ty, span)?;
     let root_frame_depth = cx.indexed_match_roots.len();
     let seed = check_mode_result_seed(cx, expected);
@@ -29650,6 +29756,7 @@ fn infer_or_match(
     let (scrut_core, scrut_ty_raw) = infer(cx, scrut)?;
     let (scrut_core, scrut_ty_raw) =
         forget_subset_at_elimination_head(cx, scrut_core, scrut_ty_raw, scrut.span());
+    cx.join_scrutinee_reads(scrut);
     let scrut_ty = whnf(cx.env, &cx.ctx, &scrut_ty_raw);
     cx.join_scrutinee_carried_row(&scrut_ty);
     let (head, _) = peel_app(&scrut_ty);
@@ -29779,6 +29886,7 @@ fn infer_literal_match(
     } else {
         forget_subset_at_elimination_head(cx, scrut_core, scrut_ty, scrut.span())
     };
+    cx.join_scrutinee_reads(scrut);
     let root_frame_depth = cx.indexed_match_roots.len();
     let seed = check_mode_result_seed(cx, expected);
     let (body_core, ret_ty_slot, arm_used, subsumed_by) = compile_result_matrix_entry(
@@ -29841,7 +29949,7 @@ fn infer_match_entered(
     expected: Option<&Term>,
     predicates: &[ResultPredicate],
 ) -> Result<(Term, Term), ElabError> {
-    cx.enter_match_latent(scrut);
+    cx.enter_match_latent(scrut, span);
     let result = infer_match_with_predicates(cx, scrut, arms, span, expected, predicates);
     cx.leave_match_latent();
     result
@@ -29882,6 +29990,7 @@ fn infer_match_with_predicates(
     let (scrut_core, scrut_ty_raw) = infer(cx, scrut)?;
     let (scrut_core, scrut_ty_raw) =
         forget_subset_at_elimination_head(cx, scrut_core, scrut_ty_raw, scrut.span());
+    cx.join_scrutinee_reads(scrut);
     let scrut_ty = whnf(cx.env, &cx.ctx, &scrut_ty_raw);
     cx.join_scrutinee_carried_row(&scrut_ty);
 

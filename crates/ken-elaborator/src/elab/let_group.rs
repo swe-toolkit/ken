@@ -150,6 +150,10 @@ impl<'e, 'p> LetWalk<'e, 'p> {
             return false;
         }
         self.elaborate_value(cx);
+        if self.may_perform_after_all(cx) {
+            self.perform(cx);
+            return false;
+        }
         self.open_binders(cx)
     }
 
@@ -158,6 +162,35 @@ impl<'e, 'p> LetWalk<'e, 'p> {
         let sequencing = self.sequencing;
         let level = self.innermost();
         sequencing && let_may_perform(cx, level.rhs, level.goal.expected())
+    }
+
+    /// Asks again once the value is elaborated, because only that shows what it reads of
+    /// class values. If it performs, what the elaboration left is taken back. The reads stay
+    /// noted, so a `let` inside the value is not asked twice when it is elaborated again.
+    #[inline(never)]
+    fn may_perform_after_all(&mut self, cx: &mut ElabCtx) -> bool {
+        let sequencing = self.sequencing;
+        let level = self.innermost();
+        let value = level.value.as_ref().expect("the value was elaborated");
+        let expected = level.goal.expected();
+        if !sequencing || !performs_by_its_class_reads(cx, level.ty_opt, level.rhs, value, expected)
+        {
+            return false;
+        }
+        // A `let` that was entered again has none, and knew the reads from the start.
+        let Some(split) = &mut level.split else {
+            return false;
+        };
+        let Some(snapshot) = split.snapshot.take() else {
+            return false;
+        };
+        if let Err(error) = snapshot.rollback(cx) {
+            level.value = Some(Err(error));
+            return false;
+        }
+        split.snapshot = Some(refinement_snapshot::Snapshot::capture(cx));
+        level.value = None;
+        true
     }
 
     #[inline(never)]
