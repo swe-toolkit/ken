@@ -22,6 +22,7 @@
 #[path = "support/native_library.rs"]
 mod native_library;
 
+use native_library::{Folder, Library};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -309,5 +310,55 @@ proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullA
             program.ends(&vec!["x"; words], end("", status));
         }
         program.ends(&["x"; 3], fault(""));
+    }
+}
+
+/// The same kind of loop out of a compiled library. The function that can fault is one of the
+/// library's own, or the program hands it over.
+#[test]
+fn a_fault_in_a_loop_of_a_compiled_library_is_not_lost() {
+    let library = "
+fn bad (y : Int) : Int = div_int 10 (sub_int y 3)
+fn pf (n : Nat) (f : Int → Int) (x : Int) : Int =
+  let v : Int = f x in match n { Zero ↦ x; Suc m ↦ match leq_int x 5 { True ↦ pf m f x; False ↦ add_int v x } }
+pub fn calm (n : Nat) (x : Int) : Int = pf n (λy. y) x
+pub fn inside (n : Nat) (x : Int) : Int = pf n bad x
+pub fn given (n : Nat) (f : Int → Int) (x : Int) : Int = pf n f x
+";
+    let built = Library::new("L", library, &["calm", "inside", "given"], &[]);
+    for call in ["inside n x", "given n (λy. div_int 10 (sub_int y 3)) x"] {
+        let program = format!(
+            "import L (calm, inside, given)
+fn count (xs : List Bytes) : Nat = match xs {{ Nil ↦ Zero; Cons _ rest ↦ Suc (count rest) }}
+fn int_of (n : Nat) : Int = match n {{ Zero ↦ 0; Suc m ↦ add_int 1 (int_of m) }}
+fn run (n : Nat) (x : Int) : Int = add_int (calm n x) ({call})
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS] =
+  match input {{ MkProcessInput ws _ _ ↦ host_pure FullAccess ExitCode (ExitCode.Failure
+    (int_to_uint8_raw (add_int 10 (run (count ws) (int_of (count ws)))))) }}
+"
+        );
+        // The program that is built has the library alone, the one that is run its source.
+        let linked = Folder::new(&[]);
+        let output = linked.build(&program, &[built.pinned()]);
+        assert!(output.status.success(), "{call}: {output:?}");
+        let source = Folder::new(&[("L", library)]);
+        source.write_program(&program);
+        for (words, expected) in [
+            (0, end("", 10)),
+            (1, end("", 12)),
+            (2, end("", 14)),
+            (3, fault("")),
+            (4, end("", 18)),
+            (7, end("", 33)),
+        ] {
+            let words = vec!["x"; words];
+            let mut native = Command::new(linked.path("out/ken-starter"));
+            let native = ended(native.args(&words), 1, "ken native trap: division by zero");
+            assert_eq!(native, expected, "native, {call}: {words:?}");
+            let mut run = Command::new(env!("CARGO_BIN_EXE_ken"));
+            run.arg("run").arg(source.path("main.ken")).arg("--");
+            let run = ended(run.args(&words), 101, "div_int has zero divisor");
+            assert_eq!(run, expected, "ken run, {call}: {words:?}");
+        }
     }
 }

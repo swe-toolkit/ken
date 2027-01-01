@@ -327,6 +327,35 @@ fn run (n : Nat) (k : Int → Int) (x : Int) : Int =
         }
     }
 
+    /// Promise class: durable invariant (Architect evt_77kgx0137k5ek, condition 5). The analysis
+    /// gets the bodies of `run` and `gets` alone. `run` names `outer`, that names `inner`, and
+    /// only `inner` hands `gets` its second function. Both call themselves, so neither is unfolded
+    /// where it is named. MEASURED: whether the parameter of `gets` is harmless, for a function
+    /// that divides and for one that does not. CLAIMED: a call counts also if it stands in a
+    /// definition that the finished bodies only name, at any distance. THE GAP: no program is
+    /// known whose finished bodies leave such a definition out.
+    #[test]
+    fn a_call_in_a_definition_that_is_only_named_counts_too() {
+        for (handed, expected) in [("divides", vec![]), ("(λy. y)", vec![1])] {
+            let (elaborated, faults) = faults_of(
+                &format!(
+                    "fn divides (x : Int) : Int = div_int 10 x
+fn gets (n : Nat) (f : Int → Int) (x : Int) : Int =
+  match n {{ Zero ↦ f x; Suc m ↦ gets m f (add_int x 1) }}
+fn inner (n : Nat) (x : Int) : Int =
+  match n {{ Zero ↦ gets n {handed} x; Suc m ↦ inner m x }}
+fn outer (n : Nat) (x : Int) : Int = match n {{ Zero ↦ inner n x; Suc m ↦ outer m x }}
+fn run (n : Nat) (x : Int) : Int =
+  add_int (div_int 10 x) (add_int (gets n (λy. y) x) (outer n x))"
+                ),
+                &["run", "gets"],
+            );
+            let of = faults.harmless.get(&elaborated.globals["gets"]);
+            let harmless: Vec<_> = of.into_iter().flatten().map(|(at, _)| *at).collect();
+            assert_eq!(harmless, expected, "{handed}");
+        }
+    }
+
     /// Promise class: durable invariant (Architect evt_77kgx0137k5ek). In `behind`, the second
     /// parameter is a variable only after the match has bound `g`, which comes out of data.
     /// MEASURED: whether the calls of `g` and of the parameter can fault, and that of the same
