@@ -1250,7 +1250,9 @@ fn type_valued(env: &GlobalEnv) -> BTreeSet<GlobalId> {
 }
 
 impl Reach {
-    /// The work of primitives that can fault, alone.
+    /// The work of primitives that end a run, alone. A fixed-width overflow does not: the
+    /// interpreter goes on with an unknown value, and the backend has no such primitive. A
+    /// primitive that joins the backend and can end a run has to be named here.
     fn of_primitives(env: &GlobalEnv) -> Self {
         let partial = env.decls().filter_map(|decl| match decl {
             Decl::Primitive {

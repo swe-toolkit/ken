@@ -83,6 +83,12 @@ impl Program {
     /// arguments, after it has done `first`, if that is an action.
     #[track_caller]
     fn new(definitions: &str, first: &str, answer: &str) -> Self {
+        Self::attempt(definitions, first, answer)
+            .unwrap_or_else(|error| panic!("{error}{definitions}"))
+    }
+
+    /// The same, or why it is refused.
+    fn attempt(definitions: &str, first: &str, answer: &str) -> Result<Self, String> {
         // Under the workspace, so the program finds `catalog/packages` above it.
         let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
         let source = directory.path().join("program.ken");
@@ -109,9 +115,10 @@ proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess)
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(PROFILE))
             .output()
             .unwrap();
-        let error = String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success(), "{error}{text}");
-        Self { directory, source }
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+        }
+        Ok(Self { directory, source })
     }
 
     fn native(&self) -> PathBuf {
@@ -376,4 +383,32 @@ fn taken (x : Cell config) : Int = x\n",
     ] {
         Program::new(&format!("{tables}{definitions}"), first, answer).ends(name, &ends);
     }
+}
+
+/// Transition sentinel (Architect evt_1jqe1cg22z82f). A table with a number that overflows its
+/// width builds if the build sees that nobody reads that number, and is refused otherwise:
+/// native code has no arithmetic of a fixed width. So no constant that is compiled once can
+/// hold such an overflow. This row turns red when native code learns it. Then
+/// `Reach::of_primitives` has to be asked again which of its primitives end a run.
+#[test]
+fn a_table_with_an_overflow_builds_only_if_nobody_reads_that() {
+    let overflow = "(int8_to_int (add_int8 (int_to_int8_raw 100) (int_to_int8_raw 100)))";
+    let list = (1..=40)
+        .rev()
+        .fold(format!("Cons Int {overflow} (Nil Int)"), |rest, n| {
+            format!("Cons Int {n} ({rest})")
+        });
+    let definitions = format!(
+        "const big : List Int = {list}
+fn first (l : List Int) : Int = match l {{ Nil ↦ 0; Cons a _ ↦ a }}
+fn second (l : List Int) : Int = match l {{ Nil ↦ 0; Cons _ r ↦ first r }}\n"
+    );
+    let answer = "if leq_int (count a) 0 then first big else add_int (first big) (second big)";
+    let ends = [("", Some(21)), ("", Some(23))];
+    Program::new(&definitions, "", answer).ends("not read", &ends);
+
+    let refused = Program::attempt(&definitions, "", "sum big").err();
+    let refused = refused.expect("a number that overflows is read");
+    let reason = "is not in the supported native set";
+    assert!(refused.contains(reason), "{refused}");
 }
