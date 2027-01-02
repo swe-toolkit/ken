@@ -40,6 +40,9 @@ proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullA
     host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (answer args))) }
 ";
 
+/// The time for one build. One that runs the program would never end.
+const BUILD_SECONDS: &str = "140";
+
 struct Program {
     folder: tempfile::TempDir,
     source: PathBuf,
@@ -63,8 +66,8 @@ impl Program {
         let [profile, native] =
             ["profile.json", "native"].map(|name| self.folder.path().join(name));
         std::fs::write(&profile, PROFILE).unwrap();
-        let built = Command::new(env!("CARGO_BIN_EXE_ken"))
-            .arg("native-build")
+        let built = Command::new("timeout")
+            .args([BUILD_SECONDS, env!("CARGO_BIN_EXE_ken"), "native-build"])
             .args([&self.source, &native, &profile])
             .output()
             .unwrap();
@@ -590,6 +593,174 @@ fn answer (args : List Bytes) : Int = add_int 50 (nest (outs (nat args) 1) 7)",
             assert_eq!(ended.status.code(), Some(57), "{arguments}: {ended:?}");
         }
     }
+}
+
+/// LANG-NATIVE-A-STORED-FUNCTION-AND-WHAT-IT-COMPUTES, AC-1. The build runs nothing of what a
+/// stored function computes: 2^40 steps in the first program, which nobody calls for. The
+/// second has 18 functions that each call the one before it twice. MEASURED: the build ends
+/// within [`BUILD_SECONDS`], which is far more than it needs (2 s with an optimised compiler),
+/// and both lanes answer.
+#[test]
+fn what_a_stored_function_computes_is_not_run_by_the_build() {
+    let deep = (0..40).fold("Zero".to_string(), |n, _| format!("(Suc {n})"));
+    let slow = format!(
+        "fn slow (n : Nat) : Int = match n {{ Zero ↦ 1; Suc m ↦ add_int (slow m) (slow m) }}
+const deep : Nat = {deep}
+fn outs (xs : List Bytes) (n : Int) : List (Int → Int) = match xs {{ Nil ↦ no; Cons _ r ↦
+  Cons (Int → Int) (λt. add_int (slow deep) (add_int t n)) (outs r (add_int n 1)) }}
+fn size (os : List (Int → Int)) : Int = match os {{ Nil ↦ 7; Cons _ r ↦ add_int 1 (size r) }}
+fn answer (args : List Bytes) : Int = let os : List (Int → Int) = outs args 1 in
+  match leq_int (count args) 3 {{ True ↦ size os; False ↦ all os 1 }}"
+    );
+    let chain = (1..=18).fold(
+        "fn d0 (n : Int) : Int = add_int n 1\n".to_string(),
+        |d, k| d + &format!("fn d{k} (n : Int) : Int = d{0} (d{0} n)\n", k - 1),
+    );
+    let chain = chain
+        + "fn outs (xs : List Bytes) (n : Int) : List (Int → Int) = match xs { Nil ↦ no; Cons _ r ↦
+  Cons (Int → Int) (λt. add_int (d18 n) (add_int t n)) (outs r (add_int n 1)) }
+fn answer (args : List Bytes) : Int = mod_int (all (outs args 1) 1) 200";
+    for (name, declarations, codes) in [
+        ("2^40 steps", slow, [7, 8, 9, 10]),
+        ("a chain of functions", chain, [1, 147, 95, 45]),
+    ] {
+        Program::new(&declarations).answers(name, codes);
+    }
+}
+
+/// The same package, AC-2. One function of the type computes between two of its arguments, and
+/// the later argument is computed too: in front of a match, in a call of the same function, and
+/// behind the work of a function of three arguments. In the fourth the ends stand in a match.
+/// In the last two, an end uses a function of the type that the end has itself, so the type
+/// cannot be split; the last of them is refused.
+#[test]
+fn an_argument_behind_work_of_the_function_is_computed() {
+    let late = |argument: &str| {
+        format!(
+            "def Two = Int → Int → Int
+fn late (a : Int) : Int → Int = let v : Int = div_int 100 (add_int a 1) in λb. add_int v b
+fn outs (xs : List Bytes) (n : Int) : List Two = match xs {{ Nil ↦ Nil Two; Cons _ r ↦
+  Cons Two late (Cons Two (λa b. add_int a (add_int b n)) (outs r (add_int n 1))) }}
+fn every (os : List Two) (s : Int) : Int = match os {{ Nil ↦ s; Cons f r ↦ every r ({argument}) }}
+fn answer (args : List Bytes) : Int = mod_int (every (outs args 1) 2) 200"
+        )
+    };
+    let three = "def Three = Int → Int → Int → Int
+fn f0 (a : Int) : Int → Int → Int = let v : Int = div_int 100 (sub_int a 3) in
+  λb. let w : Int = div_int 50 (sub_int b 4) in λc. add_int v (add_int w c)
+fn f1 (a : Int) (b : Int) (c : Int) : Int = add_int a (add_int b c)
+fn outs (xs : List Bytes) : List Three = match xs {
+  Nil ↦ Nil Three; Cons _ r ↦ Cons Three f0 (Cons Three f1 (outs r)) }
+fn every (os : List Three) (n : Int) (s : Int) : Int = match os {
+  Nil ↦ s; Cons f r ↦ every r n (f (add_int n 1) (f 5 n s) (f 6 s (add_int s 1))) }
+fn answer (args : List Bytes) : Int =
+  mod_int (add_int 1000 (every (outs args) (count args) 2)) 200"
+        .to_string();
+    let in_a_match = "def Two = Int → Int → Int
+fn g (a : Int) : Int → Int = match leq_int a 2 {
+  True ↦ λb. add_int a b; False ↦ let v : Int = div_int 60 (sub_int a 4) in λb. mul_int v b }
+fn outs (xs : List Bytes) (n : Int) : List Two = match xs { Nil ↦ Nil Two; Cons _ r ↦
+  Cons Two g (Cons Two (λa b. add_int a (add_int b n)) (outs r (add_int n 1))) }
+fn every (os : List Two) (n : Int) (s : Int) : Int = match os {
+  Nil ↦ s; Cons f r ↦ every r n (f (add_int n 1) (f n s)) }
+fn answer (args : List Bytes) : Int = mod_int (every (outs args 1) (count args) 2) 200"
+        .to_string();
+    let handed = "def Two = Int → Int → Int
+fn h (k : Int → Int) (a : Int) : Int → Int = let v : Int = div_int 100 (add_int a 1) in λb. add_int v (k b)
+fn outs (xs : List Bytes) (n : Int) : List Two = match xs { Nil ↦ Nil Two; Cons _ r ↦
+  let k : Int → Int = λx. add_int x n in
+  Cons Two (h k) (Cons Two (λa b. add_int a b) (outs r (add_int n 1))) }
+fn every (os : List Two) (s : Int) : Int = match os { Nil ↦ s; Cons f r ↦ every r (f 2 s) }
+fn answer (args : List Bytes) : Int = mod_int (every (outs args 1) 2) 200"
+        .to_string();
+    let not_split = "def Two = Int → Int → Int
+fn ones (xs : List Bytes) (n : Int) : List (Int → Int) = match xs {
+  Nil ↦ no; Cons _ r ↦ Cons (Int → Int) (λx. add_int x n) (ones r (add_int n 1)) }
+fn two (fs : List (Int → Int)) : List Two = match fs { Nil ↦ Nil Two; Cons k r ↦
+  Cons Two (λa. let v : Int = div_int 100 (add_int a 1) in λb. add_int v (k b))
+    (Cons Two (λa b. add_int a b) (two r)) }
+fn every (os : List Two) (s : Int) : Int = match os { Nil ↦ s; Cons f r ↦ every r (f 2 s) }
+fn answer (args : List Bytes) : Int = mod_int (every (two (ones args 1)) 2) 200"
+        .to_string();
+    for (name, declarations, codes) in [
+        (
+            "a sum",
+            late("f 2 (add_int s 1)"),
+            [Some(2), Some(40), Some(79), Some(119)],
+        ),
+        (
+            "a call of the same function",
+            late("f 2 (f 1 s)"),
+            [Some(2), Some(90), Some(180), Some(72)],
+        ),
+        (
+            "three arguments",
+            three,
+            [Some(2), Some(151), None, Some(177)],
+        ),
+        (
+            "ends in a match",
+            in_a_match,
+            [Some(2), Some(10), Some(69), None],
+        ),
+        (
+            "a function that is handed a stored one",
+            handed,
+            [Some(2), Some(38), Some(75), Some(113)],
+        ),
+        (
+            "an end that uses a function of its own type",
+            not_split,
+            [Some(2), Some(38), Some(75), Some(113)],
+        ),
+    ] {
+        Program::new(&declarations).ends(name, codes);
+    }
+}
+
+/// The same package, AC-3. Three functions, each of which computes between its two arguments,
+/// and calls of them in each other's second argument, 2, 4 and 6 deep. MEASURED: the objects.
+/// CLAIMED: each call adds the same, and not a copy of what stands in it for every function.
+#[test]
+fn calls_in_a_later_argument_stay_small() {
+    calls_in_each_other("that cannot fault", "mul_int 3 (add_int a 1)");
+}
+
+/// The same with work that can fault, so that no argument may be computed before it.
+#[test]
+fn calls_behind_a_division_stay_small() {
+    calls_in_each_other("that divides", "div_int 100 (add_int a 1)");
+}
+
+#[track_caller]
+fn calls_in_each_other(name: &str, work: &str) {
+    let sizes = [2, 4, 6].map(|depth| {
+        let call = (1..=depth).fold("s".to_string(), |s, k| format!("f {k} ({s})"));
+        let functions = (1..=3).map(|k| {
+            let work = work.replace("a 1", &format!("a {k}"));
+            format!("fn f{k} (a : Int) : Int → Int = let v : Int = {work} in λb. add_int v b\n")
+        });
+        let program = Program::new(&format!(
+            "def Two = Int → Int → Int
+{}fn outs (xs : List Bytes) : List Two = match xs {{
+  Nil ↦ Nil Two; Cons _ r ↦ Cons Two f1 (Cons Two f2 (Cons Two f3 (outs r))) }}
+fn every (os : List Two) (s : Int) : Int = match os {{ Nil ↦ s; Cons f r ↦ every r ({call}) }}
+fn answer (args : List Bytes) : Int = mod_int (every (outs args) 2) 200",
+            functions.collect::<String>()
+        ));
+        let native = program
+            .built()
+            .unwrap_or_else(|refusal| panic!("{name}, {depth}: {refusal}"));
+        for arguments in 0..3 {
+            let [run, native] = program.run(&native, arguments);
+            assert!(run.stderr.is_empty(), "{name}, {depth}: {run:?}");
+            assert_eq!(run.status.code(), native.status.code(), "{name}, {depth}");
+        }
+        let object = native.with_file_name("ken-entrypoint.o");
+        std::fs::metadata(object).unwrap().len()
+    });
+    let [first, second] = [sizes[1] - sizes[0], sizes[2] - sizes[1]];
+    assert!(second < first + first / 4, "{name}: {sizes:?}");
 }
 
 /// `count` function types behind a first one. The functions of each call one of the type
