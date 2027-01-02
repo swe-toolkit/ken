@@ -52,6 +52,11 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   handoff.
 - **AC-2.** A row on the small program holds how its largest function grows. It is
   red without the repair.
+- **AC-3, added 2027-01-02.** No example that builds today takes clearly longer or
+  more memory. The first repair failed here: with UNION-103's compiler `factor`
+  takes 6 s of processor time and 158 MiB; with the repair it had not ended after
+  100 s and held more than 560 MiB. `factor`, `kv_service` and `datagram_probe` are
+  compared with the compiler of the base; times and peaks stand in the handoff.
 - **No program that builds today is refused.** CI is green.
 
 ## Stop

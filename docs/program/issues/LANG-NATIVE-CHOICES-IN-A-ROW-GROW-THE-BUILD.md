@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-CHOICES-IN-A-ROW-GROW-THE-BUILD
 title: "A native build takes several times longer with each choice between two functions that is built on the one before: seven in a row do not end in 45 seconds"
-status: ready
+status: active
 owner: runtime
 size: S
 tier: T1
