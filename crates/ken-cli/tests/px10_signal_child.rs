@@ -187,6 +187,13 @@ fn check_signal_case(
 /// `SignalContinue` ends no child, and has the rows at the end.
 #[test]
 fn other_five_signal_constructors_map_to_exact_numbers_in_interpreter() {
+    // The child of this test is started by its own process, and QUIT would leave a core file.
+    let none = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: setrlimit only reads the value.
+    assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_CORE, &none) }, 0);
     for (case, number) in [
         ("hangup", 1),
         ("interrupt", 2),
@@ -384,10 +391,13 @@ impl Stepped {
 
 impl Drop for Stepped {
     fn drop(&mut self) {
-        // A helper that is still stopped after a failed row would stay for ever.
-        for process in self.descendants() {
-            // SAFETY: the client, which has not been waited for, is above this process.
-            unsafe { libc::kill(process as i32, libc::SIGKILL) };
+        // A helper that is still stopped after a failed row would stay for ever. Once the client
+        // has been waited for, its number may belong to another process.
+        if matches!(self.client.try_wait(), Ok(None)) {
+            for process in self.descendants() {
+                // SAFETY: the client, which has not been waited for, is above this process.
+                unsafe { libc::kill(process as i32, libc::SIGKILL) };
+            }
         }
         let _ = self.client.kill();
         let _ = self.client.wait();

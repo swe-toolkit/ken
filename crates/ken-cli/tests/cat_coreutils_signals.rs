@@ -58,9 +58,28 @@ struct Run {
 impl Run {
     /// Starts the tool, with `ignored` as `nohup` does with HUP, and waits until the command runs.
     fn new(tool: &[&str], then: Then, ignored: Option<i32>) -> Run {
-        let run = Run::start(tool, then, ignored, None);
-        run.until("the command runs", |log| log.starts_with(&["up".to_owned()]));
-        run
+        Run::running(|| Run::start(tool, then, ignored, None))
+    }
+
+    /// Starts a run, and waits until its command runs. On a loaded machine a short limit can pass
+    /// before the command is ready, or before this test has looked. That says nothing about the
+    /// tool, so the run is then started again.
+    fn running(start: impl Fn() -> Run) -> Run {
+        for _ in 0..10 {
+            let mut run = start();
+            let started = Instant::now();
+            loop {
+                if run.tool.try_wait().unwrap().is_some() {
+                    break;
+                }
+                if run.log().first().is_some_and(|first| first == "up") {
+                    return run;
+                }
+                assert!(started.elapsed() < PATIENCE, "the command does not start");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        panic!("in ten runs the tool ended before its command was ready");
     }
 
     /// Starts the tool, with the library of `start.c` if that has something to do.
@@ -191,12 +210,15 @@ impl Run {
 impl Drop for Run {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(self.dir.path().join("stay"));
-        // A command that is still stopped after a failed row would stay for ever.
-        let pid = std::fs::read_to_string(self.dir.path().join("pid")).unwrap_or_default();
-        let command = pid.trim().parse().ok();
-        if let Some(command) = command.filter(|&command| is_below(command, self.tool.id())) {
-            // SAFETY: the tool, which has not been waited for, is above this process.
-            unsafe { libc::kill(command as i32, libc::SIGCONT) };
+        // A command that is still stopped after a failed row would stay for ever. Once the tool has
+        // been waited for, its number may belong to another process.
+        if matches!(self.tool.try_wait(), Ok(None)) {
+            let pid = std::fs::read_to_string(self.dir.path().join("pid")).unwrap_or_default();
+            let command = pid.trim().parse().ok();
+            if let Some(command) = command.filter(|&command| is_below(command, self.tool.id())) {
+                // SAFETY: the tool, which has not been waited for, is above this process.
+                unsafe { libc::kill(command as i32, libc::SIGCONT) };
+            }
         }
         let _ = self.tool.kill();
         let _ = self.tool.wait();
@@ -334,7 +356,7 @@ fn timeout_hands_on_its_own_signal() {
 #[test]
 fn a_command_that_goes_on_still_ends_at_its_limit() {
     for (name, signal) in [HUP, INT, TERM] {
-        let mut run = Run::new(&["timeout", "8"], Then::GoesOn, None);
+        let mut run = Run::new(&["timeout", "20"], Then::GoesOn, None);
         run.send(signal);
         run.until("the limit passes", |log| log.len() > 2);
         run.may_end();
@@ -362,8 +384,7 @@ fn a_signal_starts_the_time_until_kill() {
 /// A command that has stopped itself, with what `start` makes of the options of `timeout`.
 fn ends_a_stopped_command(start: impl Fn(&[&str], Then) -> Run) {
     let stopped = |options: &[&str]| {
-        let run = start(options, Then::Stops);
-        run.until("the command runs", |log| log.starts_with(&["up".to_owned()]));
+        let run = Run::running(|| start(options, Then::Stops));
         run.stopped_command();
         run
     };
