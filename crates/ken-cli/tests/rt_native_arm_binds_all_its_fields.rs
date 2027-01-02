@@ -337,8 +337,8 @@ fn answer (n : Int) : Int = f (mkw n)",
 }
 
 /// `steps` decisions one after another, each on a flag in a record inside a record. `pattern`
-/// is the match on the outer one, where FLAGS stands for the inner pattern and STEP for what
-/// follows.
+/// is the match on the outer one: FLAGS stands for the inner pattern, LATER for the fields
+/// behind it, OTHER for the arms of other constructors, and STEP for what the arm does.
 ///
 /// With `in_a_list` the outer record has one of its own type behind the field, so its
 /// constructor has a recursive result.
@@ -351,13 +351,16 @@ fn decided(steps: usize, pattern: &str, in_a_list: bool) -> String {
         let flags = (0..steps).map(|i| if i == step { " f" } else { " _" });
         let flags = format!("Mk0{}", flags.collect::<String>());
         let decides = format!("match f {{ True ↦ quiet; False ↦ say b\"{step}\" }}");
-        let matched = pattern.replace("FLAGS", &flags).replace("STEP", &decides);
-        let matched = match in_a_list {
-            true => matched
-                .replace(" _ ↦", " _ _ ↦")
-                .replace("{ Mk1", "{ End ↦ quiet; Mk1"),
-            false => matched,
+        let (other, later) = if in_a_list {
+            ("End ↦ quiet; ", "_ _")
+        } else {
+            ("", "_")
         };
+        let matched = pattern
+            .replace("OTHER", other)
+            .replace("LATER", later)
+            .replace("FLAGS", &flags)
+            .replace("STEP", &decides);
         format!("host_bind FullAccess Wrote ExitCode ({matched}) (λ_. {rest})")
     });
     let (data, rest) = match in_a_list {
@@ -389,8 +392,8 @@ fn what_follows_the_match_is_compiled_once() {
         .flat_map(|(steps, wrote)| [false, true].map(|list| (steps, wrote, list)))
     {
         let [nested, one_by_one] = [
-            "match o { Mk1 (FLAGS) _ ↦ STEP }",
-            "match o { Mk1 flags _ ↦ match flags { FLAGS ↦ STEP } }",
+            "match o { OTHERMk1 (FLAGS) LATER ↦ STEP }",
+            "match o { OTHERMk1 flags LATER ↦ match flags { FLAGS ↦ STEP } }",
         ]
         .map(|pattern| {
             let built = Built::new(&decided(steps, pattern, in_a_list));
