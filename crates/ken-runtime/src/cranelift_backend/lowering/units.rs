@@ -6770,6 +6770,7 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
             &mut function_local.unit_calls,
         )?;
         function_local.declaration_calls = declared_calls.declarations;
+        function_local.closed_joins = Some(required);
         for successor in &emission.successors {
             let instance = instance_of(&successor.row)?;
             let declared = call_edges.declare_in_func(instance, module, &mut func)?;
@@ -7608,7 +7609,7 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
                     ret_abi_word,
                 });
             }
-            compiler.validate_response_join_plan_consumption(&required)?;
+            compiler.validate_response_join_plan_consumption()?;
             builder.seal_all_blocks();
             builder.finalize();
             compiler.finish_carried_resumptions(&mut func)?;
@@ -7617,7 +7618,7 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
         frame_scope.close(compiler, &func)?;
         token_scope.close(compiler, &func)?;
         compiler.record_finished_grafted_spine_function(&func, bundle)?;
-        compiler.validate_materialized_dead_join_cfg_for(&required, &func)?;
+        compiler.validate_materialized_dead_join_cfg(&func)?;
         let transfer_helpers = compiler.take_transfer_helpers();
         let transfer_helper_ids =
             compiler.declare_transfer_helpers(module, &mut func, &transfer_helpers)?;
@@ -13184,6 +13185,11 @@ fn define_unit_body<M: Module>(
     compiler.begin_transfer_helpers(func.name.clone());
     function_local.unit_calls = declared_calls.static_bodies;
     function_local.declaration_calls = declared_calls.declarations;
+    function_local.closed_joins = Some(
+        compiler
+            .static_transition_plan
+            .required_join_origins(unit.function, unit.body_occurrence)?,
+    );
     // `RT-LEXICAL-RECURSOR-CONSUMERS` `D2f` — THE REDIRECT.
     //
     // Installing body ownership removed the producer's invocation from
@@ -13804,7 +13810,7 @@ fn define_unit_body<M: Module>(
         unit.body_occurrence,
         root_outcome.as_ref().map(|_| "root")
     ));
-    compiler.validate_materialized_dead_join_cfg(unit.function, unit.body_occurrence, &func)?;
+    compiler.validate_materialized_dead_join_cfg(&func)?;
     // `4b` -- the emission-seam equality gate, on the FINISHED function and
     // before it is defined into the module. The callee of every recorded causal
     // emission is decoded out of this CLIF and compared with the planner-issued

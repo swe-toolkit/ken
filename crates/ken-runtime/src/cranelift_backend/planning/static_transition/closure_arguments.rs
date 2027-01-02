@@ -2918,6 +2918,33 @@ impl StaticTransitionPlan<'_> {
         Ok(reads_capture(self.planned_occurrence_expr(closure)?, position))
     }
 
+    /// The closure whose body `body` is.
+    pub(in crate::cranelift_backend) fn closure_with_body(
+        &self,
+        body: StaticOriginId,
+    ) -> Result<StaticOriginId, CraneliftBackendError> {
+        for unit in self.emittable_units()? {
+            if let AbiUnitDefinition::ClosureBody {
+                defining_origin, ..
+            } = unit.definition()
+            {
+                if unit.body_occurrence() == body {
+                    return Ok(defining_origin);
+                }
+            }
+        }
+        Err(planner_error("a closure's body has no unit of its own"))
+    }
+
+    /// Whether `origin` refers to a declaration.
+    pub(in crate::cranelift_backend) fn is_declaration_reference(
+        &self,
+        origin: StaticOriginId,
+    ) -> Result<bool, CraneliftBackendError> {
+        let expr = self.planned_occurrence_expr(origin)?;
+        Ok(matches!(expr, RuntimeExpr::DeclarationRef { .. }))
+    }
+
     /// The literal capture that word `ordinal` of a static argument's run holds,
     /// as its closure and capture position. A specialized worker's run is its
     /// retained captures, then the run of each of its own static arguments. A

@@ -944,6 +944,57 @@ impl<'a> Lowering<'a> {
 
 }
 
+impl<'a> Lowering<'a> {
+    /// Call the unit of `body`, a closure's, with what the closure captures, as the ordinary
+    /// route does ([`Self::belongs_to_its_unit`]). In a function of its own, since
+    /// [`Self::source_call_state`] is part of a recursion.
+    #[inline(never)]
+    fn call_unit_of_body(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        body: StaticOriginId,
+        args: Vec<LoweringOperand>,
+        captures: Vec<LoweringOperand>,
+        words: Vec<SplicedCaptureWord>,
+    ) -> Result<LoweringOperand, CraneliftBackendError> {
+        if captures.len() != words.len() {
+            return Err(unsupported(
+                LoweringCause::PlannerInvariant,
+                "Call",
+                "a closure's captures and the places they stand at differ in number",
+            ));
+        }
+        let closure = self.static_transition_plan.closure_with_body(body)?;
+        #[cfg(test)]
+        let callee = self.generated_unit_call_body_callee(closure);
+        let mut inputs = self.carry_source_call_inputs(builder, body, args)?;
+        for (capture, word) in captures.into_iter().zip(words) {
+            let unread = match &capture {
+                LoweringOperand::Specialized(value) => {
+                    self.unread_result(builder, closure, word.origin(), value)?
+                }
+                LoweringOperand::Carried(_) | LoweringOperand::Residual(_) => None,
+            };
+            inputs.push(self.carry_call_input(
+                builder,
+                word.origin(),
+                unread.map_or(capture, LoweringOperand::Specialized),
+                #[cfg(test)]
+                GeneratedUnitCallInputCaller::SourceLexicalClosureCapture,
+                #[cfg(test)]
+                callee,
+            )?);
+        }
+        self.call_declared_unit(
+            builder,
+            body,
+            &inputs,
+            #[cfg(test)]
+            None,
+        )
+    }
+}
+
 /// Where one selected checked-IH transport leaves the source machine: the
 /// singleton seat and every issued-alternative arm share this exit.
 pub(super) enum SelectedCheckedIhTransportExit {
@@ -5934,7 +5985,7 @@ eliminated_origin: static_origin,
         match callee {
             Lowered::Closure {
                 captures,
-                words: _,
+                words,
                 params,
                 body,
                 boundary_environment,
@@ -5963,6 +6014,10 @@ eliminated_origin: static_origin,
                         body,
                         &inputs,
                     )?;
+                    return Ok(SourceCallOutcome::resume_with_value(called, control));
+                }
+                if self.belongs_to_its_unit(body)? {
+                    let called = self.call_unit_of_body(builder, body, args, captures, words)?;
                     return Ok(SourceCallOutcome::resume_with_value(called, control));
                 }
                 // Continued source evaluation: unwrap only, no crossing.
