@@ -385,14 +385,15 @@ fn taken (x : Cell config) : Int = x\n",
     }
 }
 
-/// Transition sentinel (Architect evt_1jqe1cg22z82f). A table with a number that overflows its
-/// width builds if the build sees that nobody reads that number, and is refused otherwise:
-/// native code has no arithmetic of a fixed width. So no constant that is compiled once can
-/// hold such an overflow. This row turns red when native code learns it. Then
-/// `Reach::of_primitives` has to be asked again which of its primitives end a run.
+/// Transition sentinel (Architect evt_1jqe1cg22z82f, runtime-qa evt_1rrw018yy95zh). A table
+/// with a number that overflows its width builds if the build sees that nobody reads that
+/// number, and is refused otherwise: native code has no arithmetic of a fixed width. So no
+/// constant that is compiled once can hold such an overflow. This row turns red when native
+/// code learns `add_int8`. Then `Reach::of_primitives` has to be asked again which of its
+/// primitives end a run.
 #[test]
 fn a_table_with_an_overflow_builds_only_if_nobody_reads_that() {
-    let overflow = "(int8_to_int (add_int8 (int_to_int8_raw 100) (int_to_int8_raw 100)))";
+    let overflow = "(int8_to_int (add_int8 (100 : Int8) (100 : Int8)))";
     let list = (1..=40)
         .rev()
         .fold(format!("Cons Int {overflow} (Nil Int)"), |rest, n| {
@@ -409,6 +410,7 @@ fn second (l : List Int) : Int = match l {{ Nil ↦ 0; Cons _ r ↦ first r }}\n
 
     let refused = Program::attempt(&definitions, "", "sum big").err();
     let refused = refused.expect("a number that overflows is read");
-    let reason = "is not in the supported native set";
+    // That primitive, and none that its numbers or its answer go through.
+    let reason = "primitive add_int8 is not in the supported native set";
     assert!(refused.contains(reason), "{refused}");
 }
