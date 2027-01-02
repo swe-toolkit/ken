@@ -39,6 +39,12 @@ long name behind a `=`, `--width=80`. If the option must take one and none is
 there, the next argument is the value, whatever it looks like: `-w 80`,
 `--width 80`.
 
+A tool may know an option only to refuse it, because GNU has it. `MkRefused`
+describes one by its letters, its long names and its rule. The reader ends the run
+there with `unsupported option '-w'`, or `'--width'`, the form that was given. A
+shortened name is shown in full. What is wrong with the value is said before that.
+The tool gives no name of its own for such an option, and its step never sees it.
+
 ```ken
 import Capability.Process.Environment (environment_value)
 
@@ -65,11 +71,19 @@ export Refusal, RefusalWith, OwnText
 
 pub data ValueRule = Valueless | ValueMayFollow Bytes | ValueMustFollow Bytes
 
-pub data Described a = MkDescribed (List UInt8) (List Bytes) ValueRule (List Bytes) a
+pub data Described a =
+  MkDescribed (List UInt8) (List Bytes) ValueRule (List Bytes) a
+  | MkRefused (List UInt8) (List Bytes) ValueRule
 
 pub data Chosen a = ChosenOption a (Option Bytes) | ChosenOperand Bytes
 
-export Valueless, ValueMayFollow, ValueMustFollow, MkDescribed, ChosenOption, ChosenOperand
+export Valueless,
+  ValueMayFollow,
+  ValueMustFollow,
+  MkDescribed,
+  MkRefused,
+  ChosenOption,
+  ChosenOperand
 
 -- Goes through the arguments from left to right with a state of the tool, `seen`. `first_ends`:
 -- whether the first operand ends the options.
@@ -100,7 +114,8 @@ fn described_names (a : Type) (options : List (Described a)) : List (ValuedName 
 
 fn names_of_one (a : Type) (option : Described a) : ValuedName a =
   match option {
-    MkDescribed _ longs rule _ meaning ↦ MkValuedNames a longs (takes_by rule) meaning
+    MkDescribed _ longs rule _ meaning ↦ MkValuedNames a longs (takes_by rule) meaning;
+    MkRefused _ longs rule ↦ MkRefusedNames a longs (takes_by rule)
   }
 
 fn takes_by (rule : ValueRule) : Takes =
@@ -118,7 +133,8 @@ fn found_takes (a : Type) (found : Option (Described a)) : Takes =
     None ↦ NoValue;
     Some option ↦
       match option {
-        MkDescribed _ _ rule _ _ ↦ takes_by rule
+        MkDescribed _ _ rule _ _ ↦ takes_by rule;
+        MkRefused _ _ rule ↦ takes_by rule
       }
   }
 
@@ -136,7 +152,8 @@ pub fn by_letter
 
 fn has_letter (a : Type) (letter : UInt8) (option : Described a) : Bool =
   match option {
-    MkDescribed letters _ _ _ _ ↦ contains UInt8 DecEq_instance_UInt8 letter letters
+    MkDescribed letters _ _ _ _ ↦ contains UInt8 DecEq_instance_UInt8 letter letters;
+    MkRefused letters _ _ ↦ contains UInt8 DecEq_instance_UInt8 letter letters
   }
 
 fn on_described
@@ -169,7 +186,8 @@ fn letter_step
     None ↦ Err Ending s (misuse tool (invalid_letter letter));
     Some option ↦
       match option {
-        MkDescribed _ _ _ _ meaning ↦ step seen (ChosenOption a meaning value)
+        MkDescribed _ _ _ _ meaning ↦ step seen (ChosenOption a meaning value);
+        MkRefused _ _ _ ↦ Err Ending s (unsupported (dash_letter letter))
       }
   }
 ```
@@ -228,6 +246,28 @@ pub fn only_name
     (Cons Bytes text (Nil Bytes))
     meaning
 
+-- The same three for options that are refused.
+
+pub fn refused
+      (a : Type)
+      (short : Char)
+      (fits : Equal Bool (fits_as_letter short) True)
+      (long : Bytes)
+      (rule : ValueRule)
+    : Described a =
+  MkRefused a (Cons UInt8 (letter short fits) (Nil UInt8)) (Cons Bytes long (Nil Bytes)) rule
+
+pub fn refused_letter
+      (a : Type)
+      (short : Char)
+      (fits : Equal Bool (fits_as_letter short) True)
+      (rule : ValueRule)
+    : Described a =
+  MkRefused a (Cons UInt8 (letter short fits) (Nil UInt8)) (Nil Bytes) rule
+
+pub fn refused_name (a : Type) (long : Bytes) (rule : ValueRule) : Described a =
+  MkRefused a (Nil UInt8) (Cons Bytes long (Nil Bytes)) rule
+
 pub fn letter (short : Char) (_fits : Equal Bool (fits_as_letter short) True) : UInt8 =
   int_to_uint8_raw (charToInt short)
 
@@ -243,7 +283,8 @@ pub fn letters_once (a : Type) (options : List (Described a)) : Bool =
 
 fn letters_of (a : Type) (option : Described a) : List UInt8 =
   match option {
-    MkDescribed letters _ _ _ _ ↦ letters
+    MkDescribed letters _ _ _ _ ↦ letters;
+    MkRefused letters _ _ ↦ letters
   }
 
 fn none_twice (letters : List UInt8) : Bool =
@@ -262,7 +303,7 @@ fn none_twice (letters : List UInt8) : Bool =
 `options_help` has the options in the order of the description, each with its
 letters, its names and its lines. The lines stand in a column that fits the widest
 label. A label over 28 octets stands on a line of its own and does not count. An
-option without lines is left out: it is one that the tool knows only to refuse.
+option without lines is left out, and so is one that is refused.
 
 A tool whose help has several tables, such as one for each topic, takes the lines
 of each with `option_lines`, one column for all of them with `help_column`, and
@@ -316,24 +357,28 @@ pub fn help_column (lines : List HelpLine) : Int = add_int (widest 0 lines) 2
 
 fn option_text (a : Type) (option : Described a) : List Bytes =
   match option {
-    MkDescribed _ _ _ text _ ↦ text
+    MkDescribed _ _ _ text _ ↦ text;
+    MkRefused _ _ _ ↦ Nil Bytes
   }
 
 pub fn option_label (a : Type) (option : Described a) : Bytes =
   match option {
-    MkDescribed letters longs rule _ _ ↦
-      bytes_concat
-        (match letters {
-          Nil ↦ b"      ";
-          Cons _ _ ↦ b"  "
-        })
-        (bytes_concat
-          (with_commas (list_append Bytes (map UInt8 Bytes dash_letter letters) longs))
-          (match longs {
-            Nil ↦ letter_value rule;
-            Cons _ _ ↦ name_value rule
-          }))
+    MkDescribed letters longs rule _ _ ↦ label_of letters longs rule;
+    MkRefused letters longs rule ↦ label_of letters longs rule
   }
+
+fn label_of (letters : List UInt8) (longs : List Bytes) (rule : ValueRule) : Bytes =
+  bytes_concat
+    (match letters {
+      Nil ↦ b"      ";
+      Cons _ _ ↦ b"  "
+    })
+    (bytes_concat
+      (with_commas (list_append Bytes (map UInt8 Bytes dash_letter letters) longs))
+      (match longs {
+        Nil ↦ letter_value rule;
+        Cons _ _ ↦ name_value rule
+      }))
 
 fn dash_letter (letter : UInt8) : Bytes = bytes_concat b"-" (one_octet letter)
 
@@ -475,9 +520,13 @@ they are, and refuses those that it does not know.
 ```ken
 pub data Takes = NoValue | MayTake | MustTake
 
--- The long name of an option, or all of them if it has several.
+-- The long name of an option, or all of them if it has several, or those of one that is
+-- refused.
 
-pub data ValuedName a = MkValuedName Bytes Takes a | MkValuedNames (List Bytes) Takes a
+pub data ValuedName a =
+  MkValuedName Bytes Takes a
+  | MkValuedNames (List Bytes) Takes a
+  | MkRefusedNames (List Bytes) Takes
 
 -- A letter or a long option with its value, if it has one, or an operand.
 
@@ -491,6 +540,7 @@ export NoValue,
   MustTake,
   MkValuedName,
   MkValuedNames,
+  MkRefusedNames,
   GivenLetter,
   GivenLong,
   GivenOperand
@@ -542,6 +592,7 @@ pub fn read_valued_arguments
         LongText text ↦
           match find_long a names first (split_value text) {
             NoSuchName problem ↦ Err Ending s (misuse tool problem);
+            NotSupported name ↦ Err Ending s (unsupported name);
             Named meaning value ↦
               match step seen (GivenLong a meaning value) {
                 Err ending ↦ Err Ending s ending;
@@ -564,7 +615,7 @@ pub fn read_valued_arguments
   }
 
 -- An option that has to take the next argument.
-data Wants a = LetterWants UInt8 | LongWants Bytes a
+data Wants a = LetterWants UInt8 | LongWants Bytes (Option a)
 
 fn read_next_as_value
       (a : Type)
@@ -581,23 +632,39 @@ fn read_next_as_value
   match rest {
     Nil ↦ Err Ending s (misuse tool (lacks_value a option));
     Cons value more ↦
-      match step seen (with_next a option value) {
+      match step_with_next a s step seen option value {
         Err ending ↦ Err Ending s ending;
         Ok later ↦ read_valued_arguments a s tool names takes first_ends step later more
       }
   }
 
-fn with_next (a : Type) (option : Wants a) (value : Bytes) : Given a =
+fn step_with_next
+      (a : Type)
+      (s : Type)
+      (step : s → Given a → Result Ending s)
+      (seen : s)
+      (option : Wants a)
+      (value : Bytes)
+    : Result Ending s =
   match option {
-    LetterWants letter ↦ GivenLetter a letter (Some Bytes value);
-    LongWants _ meaning ↦ GivenLong a meaning (Some Bytes value)
+    LetterWants letter ↦ step seen (GivenLetter a letter (Some Bytes value));
+    LongWants name meaning ↦
+      match meaning {
+        None ↦ Err Ending s (unsupported name);
+        Some known ↦ step seen (GivenLong a known (Some Bytes value))
+      }
   }
 
 fn lacks_value (a : Type) (option : Wants a) : Bytes =
   match option {
-    LetterWants letter ↦ around b"option requires an argument -- '" (one_octet letter) b"'";
-    LongWants name _ ↦ around b"option '" name b"' requires an argument"
+    LetterWants letter ↦ letter_lacks_value letter;
+    LongWants name _ ↦ name_lacks_value name
   }
+
+fn letter_lacks_value (letter : UInt8) : Bytes =
+  around b"option requires an argument -- '" (one_octet letter) b"'"
+
+fn name_lacks_value (name : Bytes) : Bytes = around b"option '" name b"' requires an argument"
 
 -- Takes every argument as an operand, whatever it looks like.
 
@@ -1037,9 +1104,13 @@ fn split_after (taken : List UInt8) (octets : List UInt8) : Split =
       }
   }
 
--- What an argument with two dashes names: nothing, with the reason, or an option with its
--- value, or one whose value has to be the next argument.
-data Found a = NoSuchName Bytes | Named a (Option Bytes) | NamedWithout Bytes a
+-- What an argument with two dashes names: nothing, with the reason, or an option that is
+-- refused, or one with its value, or one whose value has to be the next argument.
+data Found a =
+  NoSuchName Bytes
+  | NotSupported Bytes
+  | Named a (Option Bytes)
+  | NamedWithout Bytes (Option a)
 
 fn find_long
       (a : Type) (names : List (ValuedName a)) (argument : Bytes) (split : Split)
@@ -1065,9 +1136,12 @@ fn found_among
       }
   }
 
--- An option that fits, with the names of it that do, the first one apart.
+-- An option that fits, with the names of it that do, the first one apart. One that is refused
+-- has no meaning.
 
-pub data Fit a = MkFit Bytes (List Bytes) Takes a
+pub data Fit a = MkFit Bytes (List Bytes) Takes (Option a)
+
+export MkFit
 
 -- The option with this whole name, or else all with a name that starts with it.
 fn fitting (a : Type) (names : List (ValuedName a)) (start : Bytes) : List (Fit a) =
@@ -1081,13 +1155,17 @@ fn fit_by (a : Type) (fits : Bytes → Bool) (option : ValuedName a) : List (Fit
     MkValuedName name takes meaning ↦
       match fits name {
         False ↦ Nil (Fit a);
-        True ↦ Cons (Fit a) (MkFit a name (Nil Bytes) takes meaning) (Nil (Fit a))
+        True ↦ Cons (Fit a) (MkFit a name (Nil Bytes) takes (Some a meaning)) (Nil (Fit a))
       };
     MkValuedNames names takes meaning ↦
-      match filter Bytes fits names {
-        Nil ↦ Nil (Fit a);
-        Cons first others ↦ Cons (Fit a) (MkFit a first others takes meaning) (Nil (Fit a))
-      }
+      fit_of a takes (Some a meaning) (filter Bytes fits names);
+    MkRefusedNames names takes ↦ fit_of a takes (None a) (filter Bytes fits names)
+  }
+
+fn fit_of (a : Type) (takes : Takes) (meaning : Option a) (names : List Bytes) : List (Fit a) =
+  match names {
+    Nil ↦ Nil (Fit a);
+    Cons first others ↦ Cons (Fit a) (MkFit a first others takes meaning) (Nil (Fit a))
   }
 
 fn possibilities (a : Type) (first : Fit a) (others : List (Fit a)) : Bytes =
@@ -1116,27 +1194,40 @@ fn with_value (a : Type) (fit : Fit a) (value : Option Bytes) : Found a =
       match value {
         Some _ ↦
           match takes {
-            NoValue ↦ NoSuchName a (around b"option '" name b"' doesn't allow an argument");
-            MayTake ↦ Named a meaning value;
-            MustTake ↦ Named a meaning value
+            NoValue ↦ NoSuchName a (takes_no_value name);
+            MayTake ↦ named a name meaning value;
+            MustTake ↦ named a name meaning value
           };
         None ↦
           match takes {
-            NoValue ↦ Named a meaning value;
-            MayTake ↦ Named a meaning value;
+            NoValue ↦ named a name meaning value;
+            MayTake ↦ named a name meaning value;
             MustTake ↦ NamedWithout a name meaning
           }
       }
+  }
+
+fn takes_no_value (name : Bytes) : Bytes =
+  around b"option '" name b"' doesn't allow an argument"
+
+fn named (a : Type) (name : Bytes) (meaning : Option a) (value : Option Bytes) : Found a =
+  match meaning {
+    None ↦ NotSupported a name;
+    Some known ↦ Named a known value
   }
 ```
 
 ### Refusals
 
-`misuse` adds GNU's hint to a refusal.
+`misuse` adds GNU's hint to a refusal. `unsupported` is for what GNU does and
+the tool does not, so it has no hint.
 
 ```ken
 pub fn misuse (tool : Bytes) (problem : Bytes) : Ending =
   Refusal (bytes_concat problem (around b"\nTry '" tool b" --help' for more information."))
+
+pub fn unsupported (option : Bytes) : Ending =
+  Refusal (around b"unsupported option '" option b"'")
 
 pub fn invalid_letter (letter : UInt8) : Bytes =
   around b"invalid option -- '" (one_octet letter) b"'"
@@ -1272,9 +1363,9 @@ What a list has to say in some less common cases:
   and `--silent`. A start that fits both entries is ambiguous then.
 - **There are no hidden options.** A name that GNU's help leaves out is described,
   and stands in the help.
-- **An option that the tool knows only to refuse** has the empty list for its lines.
-  Its meaning holds the name for the message, such as `Unsupported b"--printf"`, and
-  the step ends the run with it.
+- **An option that the tool knows only to refuse** is one of `refused`,
+  `refused_letter` and `refused_name`, or a `MkRefused` if it has several letters or
+  names. Put it where GNU has it, so that a shortened name fits the same options.
 
 A tool that needs a step over letters gives its long names instead.
 
@@ -1316,15 +1407,16 @@ fn asked_to_be_loud (input : ProcessInput) : Result Ending Bool =
 
 ## Laws & proofs
 
-Three laws are about described options. `option_lines` has a line for each option and
-no other, in the order of the description, and each begins with the label of its
-option. So `options_help` has one for each option that has lines. That holds for any
-column. If the first letter of an argument is not described, or if its long name is
-not, the run ends there with GNU's message. A letter further on has no law, but rows
-in the tests.
+Five laws are about described options. `option_lines` has a line for each option
+and no other, in the order of the description, and each begins with the label of
+its option. So `options_help` has one for each option that has lines. That holds
+for any column. If the first letter of an argument is not described, or if its
+long name is not, the run ends there with GNU's message. If it is one that is
+refused, the run ends there too, and the tool's step is not asked. A letter
+further on has no law, but rows in the tests.
 
-The last two have two premises: the shape of the argument, and that the search in
-the description finds nothing. A tool can compute the second one for a letter,
+The last four have two premises: the shape of the argument, and what the search in
+the description finds. A tool can compute the second one for a letter,
 because a letter is a number. It cannot for a name, because the kernel does not
 compute with `Bytes`.
 
@@ -1458,6 +1550,7 @@ fn after_found
     : Result Ending s =
   match found {
     NoSuchName problem ↦ Err Ending s (misuse tool problem);
+    NotSupported name ↦ Err Ending s (unsupported name);
     Named meaning value ↦
       match on_described a s tool options step seen (GivenLong a meaning value) {
         Err ending ↦ Err Ending s ending;
@@ -1629,6 +1722,417 @@ fn after_letters
   }
 ```
 
+A refused option ends the run where it stands, whatever the tool's step would
+do: the answer on the right holds no step. `letter_refusal` and `name_refusal`
+say which message it is. That is the refusal, unless something is wrong with the
+value.
+
+```ken
+pub fn letter_refusal
+      (tool : Bytes) (letter : UInt8) (rule : ValueRule) (more : List UInt8) (rest : List Bytes)
+    : Ending =
+  match rule {
+    Valueless ↦ unsupported (dash_letter letter);
+    ValueMayFollow _ ↦ unsupported (dash_letter letter);
+    ValueMustFollow _ ↦
+      match more {
+        Cons _ _ ↦ unsupported (dash_letter letter);
+        Nil ↦
+          match rest {
+            Nil ↦ misuse tool (letter_lacks_value letter);
+            Cons _ _ ↦ unsupported (dash_letter letter)
+          }
+      }
+  }
+
+pub proof refused_by_letter for read_described
+      (a : Type)
+      (s : Type)
+      (tool : Bytes)
+      (options : List (Described a))
+      (first_ends : Bool)
+      (step : s → Chosen a → Result Ending s)
+      (seen : s)
+      (first : Bytes)
+      (rest : List Bytes)
+      (letter : UInt8)
+      (more : List UInt8)
+      (letters : List UInt8)
+      (longs : List Bytes)
+      (rule : ValueRule)
+      (shape : Equal Shape (shape_of first) (Letters (Cons UInt8 letter more)))
+      (known : Equal
+        (Option (Described a))
+        (by_letter a letter options)
+        (Some (Described a) (MkRefused a letters longs rule)))
+    : Equal
+        (Result Ending s)
+        (read_described a s tool options first_ends step seen (Cons Bytes first rest))
+        (Err Ending s (letter_refusal tool letter rule more rest)) =
+  trans
+    (Result Ending s)
+    (read_described a s tool options first_ends step seen (Cons Bytes first rest))
+    (first_letter
+      a
+      s
+      tool
+      options
+      first_ends
+      step
+      seen
+      first
+      rest
+      letter
+      more
+      (by_letter a letter options))
+    (Err Ending s (letter_refusal tool letter rule more rest))
+    (cong
+      Shape
+      (Result Ending s)
+      (shape_of first)
+      (Letters (Cons UInt8 letter more))
+      (read_first
+        a
+        s
+        tool
+        (described_names a options)
+        (described_takes a options)
+        first_ends
+        (on_described a s tool options step)
+        seen
+        first
+        rest)
+      shape)
+    (trans
+      (Result Ending s)
+      (first_letter
+        a
+        s
+        tool
+        options
+        first_ends
+        step
+        seen
+        first
+        rest
+        letter
+        more
+        (by_letter a letter options))
+      (first_letter
+        a
+        s
+        tool
+        options
+        first_ends
+        step
+        seen
+        first
+        rest
+        letter
+        more
+        (Some (Described a) (MkRefused a letters longs rule)))
+      (Err Ending s (letter_refusal tool letter rule more rest))
+      (cong
+        (Option (Described a))
+        (Result Ending s)
+        (by_letter a letter options)
+        (Some (Described a) (MkRefused a letters longs rule))
+        (first_letter a s tool options first_ends step seen first rest letter more)
+        known)
+      (refused_first
+        a
+        s
+        tool
+        options
+        first_ends
+        step
+        seen
+        first
+        rest
+        letter
+        more
+        letters
+        longs
+        rule
+        known))
+
+theorem refused_first
+      (a : Type)
+      (s : Type)
+      (tool : Bytes)
+      (options : List (Described a))
+      (first_ends : Bool)
+      (step : s → Chosen a → Result Ending s)
+      (seen : s)
+      (first : Bytes)
+      (rest : List Bytes)
+      (letter : UInt8)
+      (more : List UInt8)
+      (letters : List UInt8)
+      (longs : List Bytes)
+      (rule : ValueRule)
+      (known : Equal
+        (Option (Described a))
+        (by_letter a letter options)
+        (Some (Described a) (MkRefused a letters longs rule)))
+    : Equal
+        (Result Ending s)
+        (first_letter
+          a
+          s
+          tool
+          options
+          first_ends
+          step
+          seen
+          first
+          rest
+          letter
+          more
+          (Some (Described a) (MkRefused a letters longs rule)))
+        (Err Ending s (letter_refusal tool letter rule more rest)) =
+  match rule {
+    Valueless ↦ Refl;
+    ValueMayFollow _ ↦ Refl;
+    ValueMustFollow _ ↦
+      match more {
+        Cons _ _ ↦ Refl;
+        Nil ↦
+          match rest {
+            Nil ↦ Refl;
+            Cons value later ↦
+              cong
+                (Option (Described a))
+                (Result Ending s)
+                (by_letter a letter options)
+                (Some (Described a) (MkRefused a letters longs rule))
+                (after_next a s tool options first_ends step seen letter value later)
+                known
+          }
+      }
+  }
+
+-- What a letter comes to that took the next argument, given what it was found to be.
+fn after_next
+      (a : Type)
+      (s : Type)
+      (tool : Bytes)
+      (options : List (Described a))
+      (first_ends : Bool)
+      (step : s → Chosen a → Result Ending s)
+      (seen : s)
+      (letter : UInt8)
+      (value : Bytes)
+      (later : List Bytes)
+      (found : Option (Described a))
+    : Result Ending s =
+  match letter_step a s tool step seen letter (Some Bytes value) found {
+    Err ending ↦ Err Ending s ending;
+    Ok next ↦ read_described a s tool options first_ends step next later
+  }
+
+pub fn name_refusal
+      (tool : Bytes) (name : Bytes) (takes : Takes) (value : Option Bytes) (rest : List Bytes)
+    : Ending =
+  match takes {
+    NoValue ↦
+      match value {
+        None ↦ unsupported name;
+        Some _ ↦ misuse tool (takes_no_value name)
+      };
+    MayTake ↦ unsupported name;
+    MustTake ↦
+      match value {
+        Some _ ↦ unsupported name;
+        None ↦
+          match rest {
+            Nil ↦ misuse tool (name_lacks_value name);
+            Cons _ _ ↦ unsupported name
+          }
+      }
+  }
+
+-- What follows the first `=` of a long option, without its dashes.
+
+pub fn value_in (text : List UInt8) : Option Bytes = split_off (split_value text)
+
+fn split_off (split : Split) : Option Bytes =
+  match split {
+    MkSplit _ value ↦ value
+  }
+
+-- `name` is the one that fits, or the first if `others` of the same option fit too.
+
+pub proof refused_by_name for read_described
+      (a : Type)
+      (s : Type)
+      (tool : Bytes)
+      (options : List (Described a))
+      (first_ends : Bool)
+      (step : s → Chosen a → Result Ending s)
+      (seen : s)
+      (first : Bytes)
+      (rest : List Bytes)
+      (text : List UInt8)
+      (name : Bytes)
+      (others : List Bytes)
+      (takes : Takes)
+      (long : Equal Shape (shape_of first) (LongText text))
+      (known : Equal
+        (List (Fit a))
+        (names_for a options text)
+        (Cons (Fit a) (MkFit a name others takes (None a)) (Nil (Fit a))))
+    : Equal
+        (Result Ending s)
+        (read_described a s tool options first_ends step seen (Cons Bytes first rest))
+        (Err Ending s (name_refusal tool name takes (value_in text) rest)) =
+  trans
+    (Result Ending s)
+    (read_described a s tool options first_ends step seen (Cons Bytes first rest))
+    (after_found
+      a
+      s
+      tool
+      options
+      first_ends
+      step
+      seen
+      rest
+      (find_long a (described_names a options) first (split_value text)))
+    (Err Ending s (name_refusal tool name takes (value_in text) rest))
+    (cong
+      Shape
+      (Result Ending s)
+      (shape_of first)
+      (LongText text)
+      (read_first
+        a
+        s
+        tool
+        (described_names a options)
+        (described_takes a options)
+        first_ends
+        (on_described a s tool options step)
+        seen
+        first
+        rest)
+      long)
+    (trans
+      (Result Ending s)
+      (after_found
+        a
+        s
+        tool
+        options
+        first_ends
+        step
+        seen
+        rest
+        (find_long a (described_names a options) first (split_value text)))
+      (after_found
+        a
+        s
+        tool
+        options
+        first_ends
+        step
+        seen
+        rest
+        (with_value a (MkFit a name others takes (None a)) (value_in text)))
+      (Err Ending s (name_refusal tool name takes (value_in text) rest))
+      (cong
+        (Found a)
+        (Result Ending s)
+        (find_long a (described_names a options) first (split_value text))
+        (with_value a (MkFit a name others takes (None a)) (value_in text))
+        (after_found a s tool options first_ends step seen rest)
+        (found_one
+          a
+          (described_names a options)
+          first
+          (MkFit a name others takes (None a))
+          (split_value text)
+          known))
+      (refused_found
+        a
+        s
+        tool
+        options
+        first_ends
+        step
+        seen
+        rest
+        name
+        others
+        takes
+        (value_in text)))
+
+theorem found_one
+      (a : Type) (names : List (ValuedName a)) (argument : Bytes) (fit : Fit a) (split : Split)
+    : Equal (List (Fit a)) (fitting_split a names split) (Cons (Fit a) fit (Nil (Fit a)))
+      → Equal
+        (Found a)
+        (find_long a names argument split)
+        (with_value a fit (split_off split)) =
+  match split {
+    MkSplit octets value ↦
+      cong
+        (List (Fit a))
+        (Found a)
+        (fitting a names (dashed octets))
+        (Cons (Fit a) fit (Nil (Fit a)))
+        (found_among a argument value)
+  }
+
+theorem refused_found
+      (a : Type)
+      (s : Type)
+      (tool : Bytes)
+      (options : List (Described a))
+      (first_ends : Bool)
+      (step : s → Chosen a → Result Ending s)
+      (seen : s)
+      (rest : List Bytes)
+      (name : Bytes)
+      (others : List Bytes)
+      (takes : Takes)
+      (value : Option Bytes)
+    : Equal
+        (Result Ending s)
+        (after_found
+          a
+          s
+          tool
+          options
+          first_ends
+          step
+          seen
+          rest
+          (with_value a (MkFit a name others takes (None a)) value))
+        (Err Ending s (name_refusal tool name takes value rest)) =
+  match takes {
+    NoValue ↦
+      match value {
+        None ↦ Refl;
+        Some _ ↦ Refl
+      };
+    MayTake ↦
+      match value {
+        None ↦ Refl;
+        Some _ ↦ Refl
+      };
+    MustTake ↦
+      match value {
+        Some _ ↦ Refl;
+        None ↦
+          match rest {
+            Nil ↦ Refl;
+            Cons _ _ ↦ Refl
+          }
+      }
+  }
+```
+
 ### Laws of the reading below
 
 Three laws say what becomes of an operand and of all that stands behind it, for
@@ -1783,6 +2287,7 @@ fn read_first
     LongText text ↦
       match find_long a names first (split_value text) {
         NoSuchName problem ↦ Err Ending s (misuse tool problem);
+        NotSupported name ↦ Err Ending s (unsupported name);
         Named meaning value ↦
           match step seen (GivenLong a meaning value) {
             Err ending ↦ Err Ending s ending;
@@ -2148,13 +2653,18 @@ description would state the octet 233, which is not what `-é` has in UTF-8, and
 with `'š'` a number that is no octet. A check while the tool runs would find
 that only when somebody runs it. A letter with a refinement type would need no
 `Proved`, but `ken run` runs a program in which the condition of such a type is
-still open. Who builds a `MkDescribed` from octets of its own gives no evidence,
-and has to leave out the NUL and the dash.
+still open. Who builds a `MkDescribed` or a `MkRefused` from octets of its own gives
+no evidence, and has to leave out the NUL and the dash.
 
 **A plain name for each option, not a function.** The list could hold what each
 option does. But a native program cannot be built with a list whose elements hold
 functions, and a name leaves the meaning in one `match`, where the checker sees
 that none is missing.
+
+**A refused option has no meaning.** A tool could describe it like any other and
+refuse it in its step. But the message shows the form that was given, which the step
+does not see, so `-f` and `--file` would need an entry and a meaning each. With
+`MkRefused` the checker asks the step only for what the tool can do.
 
 **All names of an option in one entry.** GNU takes `date --u`, which fits `--utc`
 and `--universal`, because both are the same option. The reader sees that from the
@@ -2191,7 +2701,7 @@ a hypothesis, and the tests of the tools show that `--` has it.
 All declarations are transparent checked terms over `List`, `Bytes` and
 `Result`. The package adds no postulate and no primitive, so its
 `trusted_base()` delta is empty. The types `Split`, `Found` and `LettersRead`,
-`find_long` and what it calls are private, and so is the constructor of `Fit`.
+`find_long` and what it calls are private.
 These describe their options:
 `examples/base32`, `examples/base64`, `examples/basename`, `examples/basenc`,
 `examples/cat`, `examples/chmod`, `examples/cp`, `examples/cut`,

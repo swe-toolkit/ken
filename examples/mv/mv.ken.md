@@ -68,20 +68,19 @@ import Capability.Process.Options
     ChosenOption,
     Described,
     Ending,
-    MkDescribed,
     OwnText,
     Refusal,
     ValueMayFollow,
     ValueMustFollow,
-    ValueRule,
     Valueless,
     first_operand_ends,
-    letter,
     letter_and_name,
     misuse,
     only_name,
     options_help,
-    read_described)
+    read_described,
+    refused,
+    refused_name)
 
 import Capability.Process.Report (Report, complain, finish, finish_early, no_report, put_text)
 
@@ -139,135 +138,76 @@ const no_settings : Settings = MkSettings True False False (None Bytes) (Nil Byt
 
 data Switch = ReplaceSwitch | KeepSwitch | VerboseSwitch | ExactSwitch
 
--- The tool's own name for each option. `Unsupported` holds what the message shows.
-data Meaning = Sets Switch | TakesDirectory | Unsupported Bytes | PrintsHelp | PrintsVersion
+-- The tool's own name for each option.
+data Meaning = Sets Switch | TakesDirectory | PrintsHelp | PrintsVersion
 
 const options : List (Described Meaning) =
-  Cons
+  Cons (Described Meaning) (refused Meaning 'b' Proved b"--backup" (ValueMayFollow b""))
+  (Cons (Described Meaning) (refused Meaning 'Z' Proved b"--context" Valueless)
+  (Cons (Described Meaning) (refused_name Meaning b"--debug" Valueless)
+  (Cons (Described Meaning) (refused_name Meaning b"--exchange" Valueless)
+  (Cons
     (Described Meaning)
-    (refused (Cons UInt8 (letter 'b' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-b")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--backup" (Nil Bytes))
-        (ValueMayFollow b"")
-        b"--backup")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'Z' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-Z")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--context" (Nil Bytes)) Valueless b"--context")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--debug" (Nil Bytes)) Valueless b"--debug")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--exchange" (Nil Bytes)) Valueless b"--exchange")
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'f'
-        Proved
-        b"--force"
-        Valueless
-        b"replace existing files (default)"
-        (Sets ReplaceSwitch))
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'i' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-i")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--interactive" (Nil Bytes)) Valueless b"--interactive")
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'n'
-        Proved
-        b"--no-clobber"
-        Valueless
-        b"leave existing files alone"
-        (Sets KeepSwitch))
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--no-copy" (Nil Bytes)) Valueless b"--no-copy")
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'T'
-        Proved
-        b"--no-target-directory"
-        Valueless
-        b"take DEST as a name, never as a directory"
-        (Sets ExactSwitch))
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--strip-trailing-slashes" (Nil Bytes))
-        Valueless
-        b"--strip-trailing-slashes")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Cons UInt8 (letter 'S' Proved) (Nil UInt8))
-        (Nil Bytes)
-        (ValueMustFollow b"")
-        b"-S")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--suffix" (Nil Bytes))
-        (ValueMustFollow b"")
-        b"--suffix")
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        't'
-        Proved
-        b"--target-directory"
-        (ValueMustFollow b"DIR")
-        b"move every SOURCE into DIR"
-        TakesDirectory)
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'u' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-u")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--update" (Nil Bytes))
-        (ValueMayFollow b"")
-        b"--update")
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'v'
-        Proved
-        b"--verbose"
-        Valueless
-        b"print each move"
-        (Sets VerboseSwitch))
-    (Cons
-      (Described Meaning)
-      (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
-    (Cons
-      (Described Meaning)
-      (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
-    (Nil (Described Meaning))))))))))))))))))))))
-
--- An option that the tool knows only to refuse. It has no line in the help.
-fn refused
-      (letters : List UInt8) (longs : List Bytes) (rule : ValueRule) (shown : Bytes)
-    : Described Meaning =
-  MkDescribed Meaning letters longs rule (Nil Bytes) (Unsupported shown)
+    (letter_and_name
+      Meaning
+      'f'
+      Proved
+      b"--force"
+      Valueless
+      b"replace existing files (default)"
+      (Sets ReplaceSwitch))
+  (Cons (Described Meaning) (refused Meaning 'i' Proved b"--interactive" Valueless)
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'n'
+      Proved
+      b"--no-clobber"
+      Valueless
+      b"leave existing files alone"
+      (Sets KeepSwitch))
+  (Cons (Described Meaning) (refused_name Meaning b"--no-copy" Valueless)
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'T'
+      Proved
+      b"--no-target-directory"
+      Valueless
+      b"take DEST as a name, never as a directory"
+      (Sets ExactSwitch))
+  (Cons (Described Meaning) (refused_name Meaning b"--strip-trailing-slashes" Valueless)
+  (Cons (Described Meaning) (refused Meaning 'S' Proved b"--suffix" (ValueMustFollow b""))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      't'
+      Proved
+      b"--target-directory"
+      (ValueMustFollow b"DIR")
+      b"move every SOURCE into DIR"
+      TakesDirectory)
+  (Cons (Described Meaning) (refused Meaning 'u' Proved b"--update" (ValueMayFollow b""))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'v'
+      Proved
+      b"--verbose"
+      Valueless
+      b"print each move"
+      (Sets VerboseSwitch))
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning)))))))))))))))))
 
 const help_text : Bytes =
   bytes_join
@@ -294,8 +234,6 @@ fn after_argument (seen : Settings) (chosen : Chosen Meaning) : Result Ending Se
             -- Not reached: this option comes with a value, by its rule.
             None ↦ Ok Ending Settings seen
           };
-        Unsupported shown ↦
-          Err Ending Settings (Refusal (around b"unsupported option '" shown b"'"));
         PrintsHelp ↦ Err Ending Settings (OwnText help_text);
         PrintsVersion ↦ Err Ending Settings (OwnText b"mv (Ken examples)\n")
       }

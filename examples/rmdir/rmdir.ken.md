@@ -53,7 +53,6 @@ import Capability.Process.Options
     Ending,
     MkDescribed,
     OwnText,
-    RefusalWith,
     Valueless,
     first_operand_ends,
     letter,
@@ -62,7 +61,8 @@ import Capability.Process.Options
     misuse,
     only_name,
     options_help,
-    read_described)
+    read_described,
+    refused_name)
 
 import Capability.Process.Report (Report, complain, finish, finish_early, no_report, put_text)
 
@@ -152,18 +152,10 @@ fn verbose (options : Options) : Bool =
   }
 
 -- The tool's own name for each option.
-data Meaning = IgnoresFailure | ParentsToo | Verbose | PrintsHelp | PrintsVersion
+data Meaning = ParentsToo | Verbose | PrintsHelp | PrintsVersion
 
 const described : List (Described Meaning) =
-  Cons
-    (Described Meaning)
-    (MkDescribed
-      Meaning
-      (Nil UInt8)
-      (Cons Bytes b"--ignore-fail-on-non-empty" (Nil Bytes))
-      Valueless
-      (Nil Bytes)
-      IgnoresFailure)
+  Cons (Described Meaning) (refused_name Meaning b"--ignore-fail-on-non-empty" Valueless)
   (Cons
     (Described Meaning)
     (MkDescribed
@@ -214,13 +206,6 @@ fn after_argument (asked : Asked) (chosen : Chosen Meaning) : Result Ending Aske
         ChosenOperand operand ↦ Ok Ending Asked (MkAsked options (Cons Bytes operand operands));
         ChosenOption meaning _ ↦
           match meaning {
-            IgnoresFailure ↦
-              Err
-                Ending
-                Asked
-                (RefusalWith
-                  (ExitCode.Failure 1)
-                  b"unsupported option '--ignore-fail-on-non-empty'");
             ParentsToo ↦ Ok Ending Asked (MkAsked (MkOptions True (verbose options)) operands);
             Verbose ↦ Ok Ending Asked (MkAsked (MkOptions (parents_too options) True) operands);
             PrintsHelp ↦ Err Ending Asked (OwnText help_text);

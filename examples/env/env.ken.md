@@ -64,18 +64,16 @@ import Capability.Process.Options
     ChosenOption,
     Described,
     Ending,
-    MkDescribed,
     OwnText,
-    Refusal,
     ValueMayFollow,
     ValueMustFollow,
-    ValueRule,
     Valueless,
-    letter,
     letter_and_name,
     only_name,
     options_help,
-    read_described)
+    read_described,
+    refused,
+    refused_name)
 
 import Capability.Process.Report
   (Report, finish_early_with, finish_with, no_report, put_text, stop_with)
@@ -143,116 +141,45 @@ or they ended at `--` and a `-` follows it. So `env - -i` runs a command named `
 data Options = MkOptions Bool (List Bytes) (List Bytes)
 
 -- The tool's own name for each option.
-data Meaning = StartsEmpty | Removes | Unsupported Bytes | PrintsHelp | PrintsVersion
+data Meaning = StartsEmpty | Removes | PrintsHelp | PrintsVersion
 
 const options : List (Described Meaning) =
-  Cons
+  Cons (Described Meaning) (refused Meaning 'a' Proved b"--argv0" (ValueMustFollow b""))
+  (Cons
     (Described Meaning)
-    (refused
-      (Cons UInt8 (letter 'a' Proved) (Nil UInt8))
-      (Nil Bytes)
-      (ValueMustFollow b"")
-      b"-a")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--argv0" (Nil Bytes)) (ValueMustFollow b"") b"--argv0")
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'i'
-        Proved
-        b"--ignore-environment"
-        Valueless
-        b"start with an empty environment"
-        StartsEmpty)
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter '0' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-0")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--null" (Nil Bytes)) Valueless b"--null")
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'u'
-        Proved
-        b"--unset"
-        (ValueMustFollow b"NAME")
-        b"remove NAME from the environment"
-        Removes)
-    (Cons
-      (Described Meaning)
-      (refused
-        (Cons UInt8 (letter 'C' Proved) (Nil UInt8))
-        (Nil Bytes)
-        (ValueMustFollow b"")
-        b"-C")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--chdir" (Nil Bytes)) (ValueMustFollow b"") b"--chdir")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--default-signal" (Nil Bytes))
-        (ValueMayFollow b"")
-        b"--default-signal")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--ignore-signal" (Nil Bytes))
-        (ValueMayFollow b"")
-        b"--ignore-signal")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--block-signal" (Nil Bytes))
-        (ValueMayFollow b"")
-        b"--block-signal")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--list-signal-handling" (Nil Bytes))
-        Valueless
-        b"--list-signal-handling")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'v' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-v")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--debug" (Nil Bytes)) Valueless b"--debug")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Cons UInt8 (letter 'S' Proved) (Nil UInt8))
-        (Nil Bytes)
-        (ValueMustFollow b"")
-        b"-S")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--split-string" (Nil Bytes))
-        (ValueMustFollow b"")
-        b"--split-string")
-    (Cons
-      (Described Meaning)
-      (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
-    (Cons
-      (Described Meaning)
-      (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
-    (Nil (Described Meaning)))))))))))))))))))
-
--- An option that the tool knows only to refuse. It has no line in the help.
-fn refused
-      (letters : List UInt8) (longs : List Bytes) (rule : ValueRule) (shown : Bytes)
-    : Described Meaning =
-  MkDescribed Meaning letters longs rule (Nil Bytes) (Unsupported shown)
+    (letter_and_name
+      Meaning
+      'i'
+      Proved
+      b"--ignore-environment"
+      Valueless
+      b"start with an empty environment"
+      StartsEmpty)
+  (Cons (Described Meaning) (refused Meaning '0' Proved b"--null" Valueless)
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'u'
+      Proved
+      b"--unset"
+      (ValueMustFollow b"NAME")
+      b"remove NAME from the environment"
+      Removes)
+  (Cons (Described Meaning) (refused Meaning 'C' Proved b"--chdir" (ValueMustFollow b""))
+  (Cons (Described Meaning) (refused_name Meaning b"--default-signal" (ValueMayFollow b""))
+  (Cons (Described Meaning) (refused_name Meaning b"--ignore-signal" (ValueMayFollow b""))
+  (Cons (Described Meaning) (refused_name Meaning b"--block-signal" (ValueMayFollow b""))
+  (Cons (Described Meaning) (refused_name Meaning b"--list-signal-handling" Valueless)
+  (Cons (Described Meaning) (refused Meaning 'v' Proved b"--debug" Valueless)
+  (Cons (Described Meaning) (refused Meaning 'S' Proved b"--split-string" (ValueMustFollow b""))
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning))))))))))))))
 
 const help_text : Bytes =
   bytes_join
@@ -283,8 +210,6 @@ fn after_argument (seen : Options) (chosen : Chosen Meaning) : Result Ending Opt
           match meaning {
             StartsEmpty ↦ Ok Ending Options (MkOptions True names arguments);
             Removes ↦ Ok Ending Options (MkOptions ignore (with_name value names) arguments);
-            Unsupported shown ↦
-              Err Ending Options (Refusal (around b"unsupported option '" shown b"'"));
             PrintsHelp ↦ Err Ending Options (OwnText help_text);
             PrintsVersion ↦ Err Ending Options (OwnText b"env (Ken examples)\n")
           }

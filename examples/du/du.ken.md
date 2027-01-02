@@ -55,12 +55,11 @@ import Capability.Process.Options
     ChosenOption,
     Described,
     Ending,
-    MkDescribed,
+    MkRefused,
     OwnText,
     Refusal,
     ValueMayFollow,
     ValueMustFollow,
-    ValueRule,
     Valueless,
     first_operand_ends,
     letter,
@@ -68,7 +67,10 @@ import Capability.Process.Options
     misuse,
     only_name,
     options_help,
-    read_described)
+    read_described,
+    refused,
+    refused_letter,
+    refused_name)
 
 import Capability.Process.Report
   (Report,
@@ -105,7 +107,7 @@ import Core.Classes.LawfulClasses (DecEq, DecEq_instance_Int, DecEq_instance_Pai
 
 import Core.Logic.Transport (cong, sym, trans)
 
-import Data.Binary.BytesJoin (around, bytes_join)
+import Data.Binary.BytesJoin (bytes_join)
 
 import Data.Collections.Derived (map, reverse)
 
@@ -214,8 +216,8 @@ data Switch =
   | TotalSwitch
   | LinksSwitch
 
--- The tool's own name for each option. `Unsupported` holds what the message shows.
-data Meaning = Sets Switch | Unsupported Bytes | PrintsHelp | PrintsVersion
+-- The tool's own name for each option.
+data Meaning = Sets Switch | PrintsHelp | PrintsVersion
 
 const options : List (Described Meaning) =
   Cons
@@ -228,224 +230,95 @@ const options : List (Described Meaning) =
       Valueless
       b"print a line for every entry"
       (Sets AllSwitch))
-    (Cons
-      (Described Meaning)
-      (only_name
-        Meaning
-        b"--apparent-size"
-        Valueless
-        b"the sizes of the files, not of their blocks"
-        (Sets ApparentSwitch))
-    (Cons
-      (Described Meaning)
-      (refused
-        (Cons UInt8 (letter 'B' Proved) (Nil UInt8))
-        (Nil Bytes)
-        (ValueMustFollow b"")
-        b"-B")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--block-size" (Nil Bytes))
-        (ValueMustFollow b"")
-        b"--block-size")
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'b'
-        Proved
-        b"--bytes"
-        Valueless
-        b"apparent sizes in bytes"
-        (Sets BytesSwitch))
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'l'
-        Proved
-        b"--count-links"
-        Valueless
-        b"count an entry again each time"
-        (Sets LinksSwitch))
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'L' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-L")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--dereference" (Nil Bytes)) Valueless b"--dereference")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'D' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-D")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'H' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-H")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--dereference-args" (Nil Bytes))
-        Valueless
-        b"--dereference-args")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--exclude" (Nil Bytes))
-        (ValueMustFollow b"")
-        b"--exclude")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Cons UInt8 (letter 'X' Proved) (Nil UInt8))
-        (Nil Bytes)
-        (ValueMustFollow b"")
-        b"-X")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--exclude-from" (Nil Bytes))
-        (ValueMustFollow b"")
-        b"--exclude-from")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--files0-from" (Nil Bytes))
-        (ValueMustFollow b"")
-        b"--files0-from")
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'h'
-        Proved
-        b"--human-readable"
-        Valueless
-        b"sizes such as 1.5K, in powers of 1024"
-        (Sets PowersSwitch))
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--inodes" (Nil Bytes)) Valueless b"--inodes")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--si" (Nil Bytes)) Valueless b"--si")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'k' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-k")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'm' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-m")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Cons UInt8 (letter 'd' Proved) (Nil UInt8))
-        (Nil Bytes)
-        (ValueMustFollow b"")
-        b"-d")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--max-depth" (Nil Bytes))
-        (ValueMustFollow b"")
-        b"--max-depth")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter '0' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-0")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--null" (Nil Bytes)) Valueless b"--null")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'P' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-P")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--no-dereference" (Nil Bytes))
-        Valueless
-        b"--no-dereference")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'x' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-x")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--one-file-system" (Nil Bytes))
-        Valueless
-        b"--one-file-system")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'S' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-S")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--separate-dirs" (Nil Bytes))
-        Valueless
-        b"--separate-dirs")
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        's'
-        Proved
-        b"--summarize"
-        Valueless
-        b"print lines for the FILEs only"
-        (Sets SummarySwitch))
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'c'
-        Proved
-        b"--total"
-        Valueless
-        b"print a total"
-        (Sets TotalSwitch))
-    (Cons
-      (Described Meaning)
-      (refused
-        (Cons UInt8 (letter 't' Proved) (Nil UInt8))
-        (Nil Bytes)
-        (ValueMustFollow b"")
-        b"-t")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--threshold" (Nil Bytes))
-        (ValueMustFollow b"")
-        b"--threshold")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--time" (Nil Bytes)) (ValueMayFollow b"") b"--time")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--time-style" (Nil Bytes))
-        (ValueMustFollow b"")
-        b"--time-style")
-    (Cons
-      (Described Meaning)
-      (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
-    (Cons
-      (Described Meaning)
-      (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
-    (Nil (Described Meaning)))))))))))))))))))))))))))))))))))))))
-
--- An option that the tool knows only to refuse. It has no line in the help.
-fn refused
-      (letters : List UInt8) (longs : List Bytes) (rule : ValueRule) (shown : Bytes)
-    : Described Meaning =
-  MkDescribed Meaning letters longs rule (Nil Bytes) (Unsupported shown)
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--apparent-size"
+      Valueless
+      b"the sizes of the files, not of their blocks"
+      (Sets ApparentSwitch))
+  (Cons (Described Meaning) (refused Meaning 'B' Proved b"--block-size" (ValueMustFollow b""))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'b'
+      Proved
+      b"--bytes"
+      Valueless
+      b"apparent sizes in bytes"
+      (Sets BytesSwitch))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'l'
+      Proved
+      b"--count-links"
+      Valueless
+      b"count an entry again each time"
+      (Sets LinksSwitch))
+  (Cons (Described Meaning) (refused Meaning 'L' Proved b"--dereference" Valueless)
+  (Cons
+    (Described Meaning)
+    (MkRefused
+      Meaning
+      (Cons UInt8 (letter 'D' Proved) (Cons UInt8 (letter 'H' Proved) (Nil UInt8)))
+      (Cons Bytes b"--dereference-args" (Nil Bytes))
+      Valueless)
+  (Cons (Described Meaning) (refused_name Meaning b"--exclude" (ValueMustFollow b""))
+  (Cons (Described Meaning) (refused Meaning 'X' Proved b"--exclude-from" (ValueMustFollow b""))
+  (Cons (Described Meaning) (refused_name Meaning b"--files0-from" (ValueMustFollow b""))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'h'
+      Proved
+      b"--human-readable"
+      Valueless
+      b"sizes such as 1.5K, in powers of 1024"
+      (Sets PowersSwitch))
+  (Cons (Described Meaning) (refused_name Meaning b"--inodes" Valueless)
+  (Cons (Described Meaning) (refused_name Meaning b"--si" Valueless)
+  (Cons (Described Meaning) (refused_letter Meaning 'k' Proved Valueless)
+  (Cons (Described Meaning) (refused_letter Meaning 'm' Proved Valueless)
+  (Cons (Described Meaning) (refused Meaning 'd' Proved b"--max-depth" (ValueMustFollow b""))
+  (Cons (Described Meaning) (refused Meaning '0' Proved b"--null" Valueless)
+  (Cons (Described Meaning) (refused Meaning 'P' Proved b"--no-dereference" Valueless)
+  (Cons (Described Meaning) (refused Meaning 'x' Proved b"--one-file-system" Valueless)
+  (Cons (Described Meaning) (refused Meaning 'S' Proved b"--separate-dirs" Valueless)
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      's'
+      Proved
+      b"--summarize"
+      Valueless
+      b"print lines for the FILEs only"
+      (Sets SummarySwitch))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'c'
+      Proved
+      b"--total"
+      Valueless
+      b"print a total"
+      (Sets TotalSwitch))
+  (Cons (Described Meaning) (refused Meaning 't' Proved b"--threshold" (ValueMustFollow b""))
+  (Cons (Described Meaning) (refused_name Meaning b"--time" (ValueMayFollow b""))
+  (Cons (Described Meaning) (refused_name Meaning b"--time-style" (ValueMustFollow b""))
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning))))))))))))))))))))))))))))
 
 const help_text : Bytes =
   bytes_join
@@ -476,8 +349,6 @@ fn after_argument (seen : Settings) (chosen : Chosen Meaning) : Result Ending Se
         ChosenOption meaning _ ↦
           match meaning {
             Sets switch ↦ Ok Ending Settings (MkSettings (with_switch switch choices) operands);
-            Unsupported shown ↦
-              Err Ending Settings (Refusal (around b"unsupported option '" shown b"'"));
             PrintsHelp ↦ Err Ending Settings (OwnText help_text);
             PrintsVersion ↦ Err Ending Settings (OwnText b"du (Ken examples)\n")
           }

@@ -79,14 +79,13 @@ import Capability.Process.Options
     ChosenOption,
     Described,
     Ending,
-    MkDescribed,
     MkReading,
+    MkRefused,
     OwnText,
     Reading,
     Refusal,
     ValueMayFollow,
     ValueMustFollow,
-    ValueRule,
     Valueless,
     first_operand_ends,
     letter,
@@ -94,7 +93,8 @@ import Capability.Process.Options
     misuse,
     only_name,
     options_help,
-    read_described_up_to_ending)
+    read_described_up_to_ending,
+    refused)
 
 import Capability.Process.Report
   (Report, complain, finish, finish_early, no_report, put_text, stop)
@@ -188,148 +188,108 @@ data Switch =
   | NoFollowSwitch
   | VerboseSwitch
 
--- The tool's own name for each option. `Unsupported` holds what the message shows.
-data Meaning = Sets Switch | TakesDirectory | Unsupported Bytes | PrintsHelp | PrintsVersion
+-- The tool's own name for each option.
+data Meaning = Sets Switch | TakesDirectory | PrintsHelp | PrintsVersion
 
 const options : List (Described Meaning) =
-  Cons
+  Cons (Described Meaning) (refused Meaning 'b' Proved b"--backup" (ValueMayFollow b""))
+  (Cons
     (Described Meaning)
-    (refused (Cons UInt8 (letter 'b' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-b")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--backup" (Nil Bytes))
-        (ValueMayFollow b"")
-        b"--backup")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'd' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-d")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'F' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-F")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--directory" (Nil Bytes)) Valueless b"--directory")
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'n'
-        Proved
-        b"--no-dereference"
-        Valueless
-        b"take LINK as a name if it is a link"
-        (Sets NoFollowSwitch))
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'T'
-        Proved
-        b"--no-target-directory"
-        Valueless
-        b"take LINK as a name, never as a directory"
-        (Sets ExactSwitch))
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'f'
-        Proved
-        b"--force"
-        Valueless
-        b"replace what has the name already"
-        (Sets ReplaceSwitch))
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'i' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-i")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--interactive" (Nil Bytes)) Valueless b"--interactive")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Cons UInt8 (letter 'S' Proved) (Nil UInt8))
-        (Nil Bytes)
-        (ValueMustFollow b"")
-        b"-S")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--suffix" (Nil Bytes))
-        (ValueMustFollow b"")
-        b"--suffix")
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        't'
-        Proved
-        b"--target-directory"
-        (ValueMustFollow b"DIR")
-        b"make every link in DIR"
-        TakesDirectory)
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'L'
-        Proved
-        b"--logical"
-        Valueless
-        b"link to what a TARGET link leads to"
-        (Sets LogicalSwitch))
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'P'
-        Proved
-        b"--physical"
-        Valueless
-        b"link to a TARGET link itself (default)"
-        (Sets PhysicalSwitch))
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'r' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-r")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--relative" (Nil Bytes)) Valueless b"--relative")
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        's'
-        Proved
-        b"--symbolic"
-        Valueless
-        b"make symbolic links instead"
-        (Sets SymbolicSwitch))
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'v'
-        Proved
-        b"--verbose"
-        Valueless
-        b"print each link"
-        (Sets VerboseSwitch))
-    (Cons
-      (Described Meaning)
-      (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
-    (Cons
-      (Described Meaning)
-      (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
-    (Nil (Described Meaning))))))))))))))))))))))
-
--- An option that the tool knows only to refuse. It has no line in the help.
-fn refused
-      (letters : List UInt8) (longs : List Bytes) (rule : ValueRule) (shown : Bytes)
-    : Described Meaning =
-  MkDescribed Meaning letters longs rule (Nil Bytes) (Unsupported shown)
+    (MkRefused
+      Meaning
+      (Cons UInt8 (letter 'd' Proved) (Cons UInt8 (letter 'F' Proved) (Nil UInt8)))
+      (Cons Bytes b"--directory" (Nil Bytes))
+      Valueless)
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'n'
+      Proved
+      b"--no-dereference"
+      Valueless
+      b"take LINK as a name if it is a link"
+      (Sets NoFollowSwitch))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'T'
+      Proved
+      b"--no-target-directory"
+      Valueless
+      b"take LINK as a name, never as a directory"
+      (Sets ExactSwitch))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'f'
+      Proved
+      b"--force"
+      Valueless
+      b"replace what has the name already"
+      (Sets ReplaceSwitch))
+  (Cons (Described Meaning) (refused Meaning 'i' Proved b"--interactive" Valueless)
+  (Cons (Described Meaning) (refused Meaning 'S' Proved b"--suffix" (ValueMustFollow b""))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      't'
+      Proved
+      b"--target-directory"
+      (ValueMustFollow b"DIR")
+      b"make every link in DIR"
+      TakesDirectory)
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'L'
+      Proved
+      b"--logical"
+      Valueless
+      b"link to what a TARGET link leads to"
+      (Sets LogicalSwitch))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'P'
+      Proved
+      b"--physical"
+      Valueless
+      b"link to a TARGET link itself (default)"
+      (Sets PhysicalSwitch))
+  (Cons (Described Meaning) (refused Meaning 'r' Proved b"--relative" Valueless)
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      's'
+      Proved
+      b"--symbolic"
+      Valueless
+      b"make symbolic links instead"
+      (Sets SymbolicSwitch))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'v'
+      Proved
+      b"--verbose"
+      Valueless
+      b"print each link"
+      (Sets VerboseSwitch))
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning))))))))))))))))
 
 const help_text : Bytes =
   bytes_join
@@ -366,8 +326,6 @@ fn after_argument (seen : Settings) (chosen : Chosen Meaning) : Result Ending Se
             -- Not reached: this option comes with a value, by its rule.
             None ↦ Ok Ending Settings seen
           };
-        Unsupported shown ↦
-          Err Ending Settings (Refusal (around b"unsupported option '" shown b"'"));
         PrintsHelp ↦ Err Ending Settings (OwnText help_text);
         PrintsVersion ↦ Err Ending Settings (OwnText b"ln (Ken examples)\n")
       }

@@ -66,13 +66,13 @@ import Capability.Process.Options
     Letters,
     LongText,
     MkDescribed,
+    MkRefused,
     OwnText,
     Plain,
     Refusal,
     RefusalWith,
     TwoDashes,
     ValueMayFollow,
-    ValueRule,
     Valueless,
     first_operand_ends,
     letter,
@@ -81,6 +81,7 @@ import Capability.Process.Options
     only_name,
     options_help,
     read_described,
+    refused_name,
     shape_of)
 
 import Capability.Process.Report
@@ -229,15 +230,8 @@ fn verbose (options : Options) : Bool =
     MkOptions _ _ _ yes ↦ yes
   }
 
--- The tool's own name for each option. `Unsupported` holds what the message shows.
-data Meaning =
-  Recurses
-  | Forces
-  | TakesEmpty
-  | Tells
-  | Unsupported Bytes
-  | PrintsHelp
-  | PrintsVersion
+-- The tool's own name for each option.
+data Meaning = Recurses | Forces | TakesEmpty | Tells | PrintsHelp | PrintsVersion
 
 const options : List (Described Meaning) =
   Cons
@@ -250,89 +244,53 @@ const options : List (Described Meaning) =
       Valueless
       b"say nothing of a FILE that is not there"
       Forces)
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'i' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-i")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'I' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-I")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--interactive" (Nil Bytes))
-        (ValueMayFollow b"")
-        b"--interactive")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--one-file-system" (Nil Bytes))
-        Valueless
-        b"--one-file-system")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--no-preserve-root" (Nil Bytes))
-        Valueless
-        b"--no-preserve-root")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--preserve-root" (Nil Bytes))
-        (ValueMayFollow b"")
-        b"--preserve-root")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"---presume-input-tty" (Nil Bytes))
-        Valueless
-        b"---presume-input-tty")
-    (Cons
-      (Described Meaning)
-      (MkDescribed
-        Meaning
-        (Cons UInt8 (letter 'r' Proved) (Cons UInt8 (letter 'R' Proved) (Nil UInt8)))
-        (Cons Bytes b"--recursive" (Nil Bytes))
-        Valueless
-        (Cons Bytes b"remove directories with everything in them" (Nil Bytes))
-        Recurses)
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'd'
-        Proved
-        b"--dir"
-        Valueless
-        b"remove empty directories"
-        TakesEmpty)
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'v'
-        Proved
-        b"--verbose"
-        Valueless
-        b"print each thing that is removed"
-        Tells)
-    (Cons
-      (Described Meaning)
-      (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
-    (Cons
-      (Described Meaning)
-      (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
-    (Nil (Described Meaning))))))))))))))
-
--- An option that the tool knows only to refuse. It has no line in the help.
-fn refused
-      (letters : List UInt8) (longs : List Bytes) (rule : ValueRule) (shown : Bytes)
-    : Described Meaning =
-  MkDescribed Meaning letters longs rule (Nil Bytes) (Unsupported shown)
+  (Cons
+    (Described Meaning)
+    (MkRefused
+      Meaning
+      (Cons UInt8 (letter 'i' Proved) (Cons UInt8 (letter 'I' Proved) (Nil UInt8)))
+      (Cons Bytes b"--interactive" (Nil Bytes))
+      (ValueMayFollow b""))
+  (Cons (Described Meaning) (refused_name Meaning b"--one-file-system" Valueless)
+  (Cons (Described Meaning) (refused_name Meaning b"--no-preserve-root" Valueless)
+  (Cons (Described Meaning) (refused_name Meaning b"--preserve-root" (ValueMayFollow b""))
+  (Cons (Described Meaning) (refused_name Meaning b"---presume-input-tty" Valueless)
+  (Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Cons UInt8 (letter 'r' Proved) (Cons UInt8 (letter 'R' Proved) (Nil UInt8)))
+      (Cons Bytes b"--recursive" (Nil Bytes))
+      Valueless
+      (Cons Bytes b"remove directories with everything in them" (Nil Bytes))
+      Recurses)
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'd'
+      Proved
+      b"--dir"
+      Valueless
+      b"remove empty directories"
+      TakesEmpty)
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'v'
+      Proved
+      b"--verbose"
+      Valueless
+      b"print each thing that is removed"
+      Tells)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning))))))))))))
 
 const help_text : Bytes =
   bytes_join
@@ -368,8 +326,6 @@ fn after_argument (seen : Settings) (chosen : Chosen Meaning) : Result Ending Se
             Forces ↦ Ok Ending Settings (MkSettings (MkOptions r True d v) operands);
             TakesEmpty ↦ Ok Ending Settings (MkSettings (MkOptions r f True v) operands);
             Tells ↦ Ok Ending Settings (MkSettings (MkOptions r f d True) operands);
-            Unsupported shown ↦
-              Err Ending Settings (Refusal (around b"unsupported option '" shown b"'"));
             PrintsHelp ↦ Err Ending Settings (OwnText help_text);
             PrintsVersion ↦ Err Ending Settings (OwnText b"rm (Ken examples)\n")
           }
