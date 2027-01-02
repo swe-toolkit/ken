@@ -325,6 +325,36 @@ fn every (os : List (Int → Int)) (s : Int) : Int = all os s",
     ] {
         Program::new(&format!("{list}\n{choice}")).answers(name, codes);
     }
+
+    // The same choice, in front of procedures. What the build finds out about these, it has to
+    // find out in the program with the stored functions too.
+    let choice = choice.rsplit_once("\nfn answer").unwrap().0;
+    let program = Program::of(&format!(
+        "{HEAD}{SAY}{choice}
+def Two = Int → Int → Int
+fn outs (xs : List Int) (d : Int) : List Two = match xs {{ Nil ↦ Nil Two;
+  Cons x r ↦ Cons Two (λa b. add_int (add_int a b) (add_int x d)) (outs r (add_int d 1)) }}
+fn every (os : List Two) (s : Int) : Int = match os {{ Nil ↦ s; Cons f r ↦ every r (f s 1) }}
+proc leave (n : Int) : HostIO FullAccess ExitCode visits [Console] =
+  host_bind FullAccess Unit ExitCode (say ConsoleStream.Stdout b\"none\" b\"\")
+    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw n)))
+proc go (xs : List Int) : HostIO FullAccess ExitCode visits [Console] = match make xs {{
+  None ↦ leave (add_int 5 (every (outs xs 1) 2));
+  Some k ↦ match k {{ MkCert f ys t ↦ leave (add_int (every (outs xs 1) 2) (add_int (worth f t) (total ys))) }} }}
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS, Console] =
+  match input {{ MkProcessInput args _ _ ↦ go (sizes args) }}
+"
+    ));
+    let native = program
+        .built()
+        .unwrap_or_else(|refusal| panic!("{refusal}"));
+    for (arguments, code) in [7, 7, 14, 22].into_iter().enumerate() {
+        for ended in program.run(&native, arguments) {
+            assert_eq!(ended.status.code(), Some(code), "{arguments}: {ended:?}");
+            assert_eq!(String::from_utf8_lossy(&ended.stdout), "none\n");
+            assert!(ended.stderr.is_empty(), "{arguments}: {ended:?}");
+        }
+    }
 }
 
 const SAY: &str = "
@@ -408,9 +438,10 @@ proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullA
 /// is stored, also if nobody calls it, and when it gets the argument in front of it, also if
 /// its answer is dropped. An argument is computed though the function does not read it.
 ///
-/// The last four: a stored function is handed to a parameter that is not stored. Finding it
+/// The last six: a stored function is handed to a parameter that is not stored. Finding it
 /// divides by the number of arguments, and for none or one nobody calls it. The kernel's
 /// check in the build cannot see a fault that got lost there, so these rows are what does.
+/// Two of them have a name with an argument that is computed, which is computed once.
 #[test]
 fn a_fault_is_not_lost_or_moved() {
     let found = |declarations: &str, function: &str| {
@@ -430,6 +461,20 @@ fn answer (args : List Bytes) : Int = let n : Int = count args in {function}"
         "fn mk (os : List (Int → Int)) (n : Int) : Pair (Int → Int) Int = match os {
   Nil ↦ mk_pair (Int → Int) Int (λt. add_int t 9) (div_int 100 n); Cons f r ↦ mk_pair (Int → Int) Int f (div_int 100 n) }",
         "maybe (mk (outs (nat args) n) n).1 n",
+    );
+    // `g` is used in a stored function of its own type, so it is no stored function itself.
+    let of_its_own_type = |argument: &str| {
+        found(
+            &format!(
+                "fn more (k : Nat) (n : Int) : List (Int → Int) = match k {{ Zero ↦ no; Suc m ↦
+  let g : Int → Int = add_int ({argument}) in Cons (Int → Int) (λx. g (g x)) (more m n) }}"
+            ),
+            "let os : List (Int → Int) = more (Suc (nat args)) n in match leq_int n 1 { True ↦ 5; False ↦ all os 1 }",
+        )
+    };
+    let (divided, added) = (
+        of_its_own_type("div_int 20 n"),
+        of_its_own_type("add_int 7 n"),
     );
     // No type of `Int → Bool` is stored, as `p` in `λb. p b` is one itself.
     let beside_another_type = found(
@@ -490,6 +535,16 @@ fn answer (args : List Bytes) : Int = every (outs (Suc Zero)) (count args) 5",
             [None, Some(5), Some(4), Some(5)],
         ),
         (
+            "a name with an argument that is computed, in a function of its type",
+            &divided,
+            [None, Some(5), Some(61), Some(49)],
+        ),
+        (
+            "the same with an argument that cannot fault",
+            &added,
+            [Some(5), Some(5), Some(55), Some(81)],
+        ),
+        (
             "out of a pair, beside a type that cannot be stored",
             &beside_another_type,
             [None, Some(5), Some(4), Some(5)],
@@ -521,6 +576,39 @@ fn answer (args : List Bytes) : Int = add_int 50 (nest (outs (nat args) 1) 7)",
             assert_eq!(ended.status.code(), Some(57), "{arguments}: {ended:?}");
         }
     }
+}
+
+/// `count` function types behind a first one. The functions of each call one of the type
+/// before it twice, and each call holds all functions of its type.
+fn types_in_a_row(count: usize) -> String {
+    let types = (0..=count).map(|k| format!("data A{k} = Mk{k} Int\ndef F{k} = A{k} → Int\n"));
+    let mut declarations = types.collect::<String>()
+        + "fn of0 (xs : List Bytes) (n : Int) : List F0 = match xs { Nil ↦ Nil F0; Cons x r ↦
+  Cons F0 (λa. match a { Mk0 v ↦ add_int v n }) (Cons F0 (λa. match a { Mk0 v ↦ sub_int v n }) (of0 r (add_int n 1))) }";
+    for k in 1..=count {
+        let of = k - 1;
+        declarations += &format!(
+            "
+fn of{k} (os : List F{of}) : List F{k} = match os {{ Nil ↦ Nil F{k}; Cons f r ↦
+  Cons F{k} (λa. match a {{ Mk{k} v ↦ add_int (f (Mk{of} v)) (f (Mk{of} 1)) }}) (Cons F{k} (λa. f (Mk{of} 2)) (Nil F{k})) }}"
+        );
+    }
+    let all = (1..=count).fold("of0 args 1".to_string(), |list, k| {
+        format!("of{k} ({list})")
+    });
+    declarations
+        + &format!(
+            "
+fn end (os : List F{count}) (s : Int) : Int = match os {{ Nil ↦ s; Cons f r ↦ end r (f (Mk{count} s)) }}
+fn answer (args : List Bytes) : Int = end ({all}) 3"
+        )
+}
+
+/// The same program with two types and with eight: the first builds. The second would double
+/// with each type, so it stands in `still_refused`.
+#[test]
+fn functions_that_call_each_other_through_two_types() {
+    Program::new(&types_in_a_row(2)).answers("two types", [3, 5, 5, 5]);
 }
 
 /// Transition sentinels, not a promise that these forms stay out: each says which boundary
@@ -585,31 +673,11 @@ fn answer (args : List Bytes) : Int = all (outs Bytes (λb. bytes_length b) args
     }
     /// Boundary: eight function types, the functions of each of which call one of the type
     /// before it twice. Each call holds all functions of its type, so the program would double
-    /// with each type. A type whose functions are too much together is not stored. Retired by a
-    /// package that makes such a call a definition.
+    /// with each type. With more than `MOST_NODES` for one type it is not written again; where
+    /// that limit lies is a unit row of the rewrite. Retired by a package that makes such a
+    /// call a definition.
     #[test]
-    fn functions_that_call_each_other_through_many_types() {
-        let mut declarations = "fn of0 (xs : List Bytes) (n : Int) : List F0 = match xs { Nil ↦ Nil F0; Cons x r ↦
-  Cons F0 (λa. match a { Mk0 v ↦ add_int v n }) (Cons F0 (λa. match a { Mk0 v ↦ sub_int v n }) (of0 r (add_int n 1))) }"
-            .to_string();
-        let types = (0..=8).map(|k| format!("data A{k} = Mk{k} Int\ndef F{k} = A{k} → Int\n"));
-        declarations.insert_str(0, &types.collect::<String>());
-        for k in 1..=8 {
-            let of = k - 1;
-            declarations += &format!(
-                "
-fn of{k} (os : List F{of}) : List F{k} = match os {{ Nil ↦ Nil F{k}; Cons f r ↦
-  Cons F{k} (λa. match a {{ Mk{k} v ↦ add_int (f (Mk{of} v)) (f (Mk{of} 1)) }}) (Cons F{k} (λa. f (Mk{of} 2)) (Nil F{k})) }}"
-            );
-        }
-        let all = (1..=8).fold("of0 args 1".to_string(), |list, k| {
-            format!("of{k} ({list})")
-        });
-        declarations += &format!(
-            "
-fn end (os : List F8) (s : Int) : Int = match os {{ Nil ↦ s; Cons f r ↦ end r (f (Mk8 s)) }}
-fn answer (args : List Bytes) : Int = end ({all}) 3"
-        );
-        refused("eight types", &declarations, [3, 1]);
+    fn functions_that_call_each_other_through_eight_types() {
+        refused("eight types", &types_in_a_row(8), [3, 1]);
     }
 }

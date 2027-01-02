@@ -66,11 +66,14 @@ const ANSWER_ARGUMENT_NODES: usize = 4096;
 ///
 /// The normal form that is measured names what it uses more than once, as the one that
 /// is compiled does. With each name written out it could double with every name.
+///
+/// `root` is the definition that the program runs, with the body that is compiled for it if
+/// that is not the checked one.
 pub(crate) fn kept_functions(
     env: &GlobalEnv,
     mut barriers: Vec<GlobalId>,
     reachable: &BTreeSet<GlobalId>,
-    main: GlobalId,
+    (main, body_of_main): (GlobalId, Option<&Term>),
     answers: &[GlobalId],
     absent: &[GlobalId],
     folds: &BTreeSet<GlobalId>,
@@ -84,6 +87,7 @@ pub(crate) fn kept_functions(
             Decl::Transparent { body, .. } => Some((*id, body)),
             _ => None,
         })
+        .map(|(id, body)| (id, body_of_main.filter(|_| id == main).unwrap_or(body)))
         .collect();
     let mut uses = Uses::default();
     for body in bodies.values() {
@@ -1499,7 +1503,7 @@ const Asked : Type = Holds\n"
             &env.env,
             recursive.into_iter().collect(),
             &reachable,
-            root,
+            (root, None),
             &[
                 env.globals["Int"],
                 env.globals["UInt8"],

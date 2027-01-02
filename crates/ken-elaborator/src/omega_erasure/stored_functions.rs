@@ -40,8 +40,9 @@ const MOST_FUNCTIONS: usize = 64;
 
 /// The most nodes that the functions of one type may have together, as they are written for a
 /// call. Each call holds all of them, and each of them the calls of the next type, so types
-/// whose functions use each other in a row would otherwise make a program of any size. The
-/// largest sum in a program that was written to do something was 120, and 17 in `tee`.
+/// whose functions use each other in a row would otherwise make a program of any size. With
+/// more, the program is not written again. The largest sum in a program that was written to do
+/// something was 120, and 17 in `tee`.
 const MOST_NODES: usize = 500;
 
 /// The program written again.
@@ -900,6 +901,9 @@ impl<'a> Rewriting<'a> {
                 Ok(Term::pair(a, b))
             }
             (Term::Let { ty, val, body }, _) => {
+                if let Some(e) = self.with_arguments_named(scopes, (ty, val, body))? {
+                    return self.check(scopes, &e, expected);
+                }
                 let (ty, val) = self.bound(scopes, ty, val)?;
                 let body = self.check(scopes, body, &weaken(expected, 1));
                 scopes.truncate(depth);
@@ -917,11 +921,49 @@ impl<'a> Rewriting<'a> {
         }
     }
 
-    /// Binds `val : ty`, and answers both. A name with arguments that compute something is
-    /// stored where it is bound, so that they are computed once.
+    /// `let f : ty = val in body`, where `val` is a name with arguments that compute something:
+    /// they are bound in front, in their order, so that `f` can be written at each use and they
+    /// are computed once.
+    fn with_arguments_named(
+        &self,
+        scopes: &Scopes,
+        (ty, val, body): (&Term, &Term, &Term),
+    ) -> Step<Option<Term>> {
+        if !self.is_value(val) || self.is_free(val) {
+            return Ok(None);
+        }
+        let env = self.program.env;
+        let (head, args) = peel_app(bare(val));
+        let mut of = infer_node(env, &scopes.old, &head).map_err(|_| self.blame(val))?;
+        let (mut named, mut places) = (Vec::new(), Vec::new());
+        for arg in &args {
+            let Term::Pi(domain, codomain) = whnf(env, &scopes.old, &of) else {
+                return Err(self.blame(val));
+            };
+            of = subst0(&codomain, arg);
+            let computes = !self.computes_nothing(arg);
+            places.push(computes.then_some(named.len()));
+            if computes {
+                named.push((*domain, arg.clone()));
+            }
+        }
+        let count = named.len();
+        let inside = |t: &Term| weaken(t, count as i64);
+        let given = args.iter().zip(places);
+        let val = given.fold(inside(&head), |f, (arg, place)| {
+            let arg = place.map_or_else(|| inside(arg), |at| Term::var(count - 1 - at));
+            Term::app(f, arg)
+        });
+        let last = let_(inside(ty), val, shift(body, count as i64, 1));
+        let named = named.into_iter().enumerate().rev();
+        Ok(Some(named.fold(last, |rest, (at, (domain, arg))| {
+            let_(weaken(&domain, at as i64), weaken(&arg, at as i64), rest)
+        })))
+    }
+
+    /// Binds `val : ty`, and answers both.
     fn bound(&mut self, scopes: &mut Scopes, ty: &Term, val: &Term) -> Step<(Term, Term)> {
-        let is_stored = self.is_value(val) && !self.is_free(val);
-        let new = self.ty(scopes, ty, is_stored)?;
+        let new = self.ty(scopes, ty, false)?;
         let value = self.check(scopes, val, &new)?;
         scopes.push(ty.clone(), new.clone(), Origin::Let(val.clone()));
         Ok((new, value))
@@ -935,7 +977,7 @@ impl<'a> Rewriting<'a> {
         }
         let (found, asked) = (self.whnf(scopes, ty), self.whnf(scopes, expected));
         let kept = self.is_kept(&found);
-        if kept.is_none() && convert_type(&self.env, &scopes.new, &found, &asked) {
+        if convert_type(&self.env, &scopes.new, &found, &asked) {
             return Ok(t);
         }
         // Both forms below are a `λ` around `t`. What `t` computes is computed once, in front.
@@ -1031,6 +1073,9 @@ impl<'a> Rewriting<'a> {
                 Ok((Term::lam(domain.clone(), body), Term::pi(domain, ty)))
             }
             Term::Let { ty, val, body } => {
+                if let Some(e) = self.with_arguments_named(scopes, (ty, val, body))? {
+                    return self.infer(scopes, &e);
+                }
                 let (ty, val) = self.bound(scopes, ty, val)?;
                 let body = self.infer(scopes, body);
                 scopes.truncate(depth);
@@ -1208,6 +1253,9 @@ impl<'a> Rewriting<'a> {
         match e {
             Term::Ascript(e, _) => self.store(scopes, e, i),
             Term::Let { ty, val, body } => {
+                if let Some(e) = self.with_arguments_named(scopes, (ty, val, body))? {
+                    return self.store(scopes, &e, i);
+                }
                 let (ty, val) = self.bound(scopes, ty, val)?;
                 let body = self.store(scopes, body, i);
                 scopes.truncate(depth);
@@ -1296,6 +1344,7 @@ impl<'a> Rewriting<'a> {
             Term::Var(_) | Term::IntLit(_) => args.is_empty(),
             Term::Constructor { .. } | Term::IndFormer { .. } => true,
             Term::Pi(..) | Term::Sigma(..) | Term::Type(_) => true,
+            Term::Const { id, .. } if self.of_types(*id) => true,
             _ => self.is_value(e),
         };
         is_done && args.iter().all(|arg| self.computes_nothing(arg))
@@ -1476,7 +1525,9 @@ impl<'a> Rewriting<'a> {
             let of_type = self.written.iter().filter(|((of, _), _)| *of == i);
             let nodes: usize = of_type.map(|(_, t)| nodes_written_out(t)).sum();
             if nodes > MOST_NODES {
-                return Err(Stop::LeaveOut(i));
+                // Values of the type are stored, so the program would be refused without it
+                // too, and only after all the work for the other types.
+                return Err(Stop::GiveUp);
             }
         }
         Ok(written)
@@ -1978,5 +2029,59 @@ fn run (k : Nat) (n : Int) : Int = all (outs k n) 2",
         let [first, second] = [0, 1].map(|j| round.written[&(0, j)].clone());
         round.written = HashMap::from([((0, 0), second), ((0, 1), first)]);
         assert!(matches!(round.agree(), Ok(false)));
+    }
+    /// The limit for the functions of one type together. Promise class: durable invariant; the
+    /// number itself is a budget, and the row takes it from `MOST_NODES`. MEASURED: the nodes
+    /// of the written functions, and whether the program is written again, with none, with one
+    /// node less than the limit, at the limit, and with one more. CLAIMED: the limit decides
+    /// that: the program above it differs from the one at it by one name in the list. GAP:
+    /// what it is for, the growth through many types, stands in `rt_native_functions_in_a_list`.
+    #[test]
+    fn the_functions_of_one_type_have_a_limit_together() {
+        let steps =
+            |count: usize, of: &str| format!("{}{of}{}", "Suc (".repeat(count), ")".repeat(count));
+        // A function of `count` steps has 2 * count + 2 nodes, and a name has one.
+        let last = (MOST_NODES - 450) / 2 - 1;
+        for (name, nodes, with_last, with_name) in [
+            ("none", 0, None, false),
+            ("one less", MOST_NODES - 1, Some(last - 1), true),
+            ("at the limit", MOST_NODES, Some(last), false),
+            ("one more", MOST_NODES + 1, Some(last), true),
+        ] {
+            let mut functions = Vec::new();
+            if let Some(last) = with_last {
+                functions.extend((20..29).map(|count| format!("(λt. {})", steps(count, "t"))));
+                functions.push(format!("(λt. {})", steps(last, "Zero")));
+            }
+            functions.extend(with_name.then(|| "same".to_string()));
+            let list = functions
+                .iter()
+                .fold("Nil (Nat → Nat)".to_string(), |rest, function| {
+                    format!("Cons (Nat → Nat) {function} ({rest})")
+                });
+            let env = elaborated(&format!(
+                "fn same (n : Nat) : Nat = n
+fn each (os : List (Nat → Nat)) (s : Nat) : Nat = match os {{ Nil ↦ s; Cons f r ↦ each r (f s) }}
+fn run (n : Nat) : Nat = each ({list}) n"
+            ));
+            let program = storing(&env);
+            let found = Found {
+                types: stored_types(&program),
+                ..Found::default()
+            };
+            let round = Rewriting::declared(program, &found);
+            if nodes > MOST_NODES {
+                assert!(matches!(round, Err(Stop::GiveUp)), "{name}");
+                assert!(with_stored_functions(program).is_none(), "{name}");
+                continue;
+            }
+            let Ok((round, _)) = round else {
+                panic!("{name}: the program is written again");
+            };
+            assert_eq!(round.functions[0].len(), functions.len(), "{name}");
+            let written = round.written.values().map(nodes_written_out);
+            assert_eq!(written.sum::<usize>(), nodes, "{name}");
+            assert!(with_stored_functions(program).is_some(), "{name}");
+        }
     }
 }

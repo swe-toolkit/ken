@@ -6951,7 +6951,7 @@ mod tests {
             env,
             Vec::new(),
             &BTreeSet::from([probe]),
-            probe,
+            (probe, None),
             &[numbers.int_id],
             &[numbers.float_id],
             &folds,

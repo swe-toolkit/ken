@@ -6,12 +6,17 @@
 //! let-bound, and the bracket's own release continuation captures it, so
 //! response specialization needs a static source for that let.
 //!
-//! Promise class of each row: durable invariant. Status and both output
-//! streams agree with `ken run`. Every row but `y3` returns the arm's field as
-//! its exit status, so an arm that lost its value cannot pass; `y3` takes an
-//! error arm, whose status is fixed.
+//! Promise class of each row: durable invariant.
+//! - the parity rows: status and both output streams agree with `ken run`.
+//!   Every row but `y3` returns the arm's field as its exit status, so an arm
+//!   that lost its value cannot pass; `y3` takes an error arm, whose status is
+//!   fixed.
+//! - the refusal rows: a function that is not stored as data does not become
+//!   the answer. The build refuses by name and leaves no artifact. One of them
+//!   is a transition sentinel and says so.
 //!
-//! MEASURED: exit status and streams of one run per program.
+//! MEASURED: exit status and streams of one run per parity program, and the
+//! refusal of the others.
 //! CLAIMED: a join has its own let slot as its source when its arms build
 //! literals, primitive results, call results, variables with a source, or
 //! constructors of these, also when the arms return different variables. A
@@ -94,6 +99,23 @@ fn agrees(fixture: &'static str, expected: i32) {
     assert_eq!(native.stderr, interpreted.stderr, "{fixture}: stderr");
 }
 
+fn refuses(fixture: &'static str, reason: &str) {
+    let row = Row::new(fixture);
+    let built = row.build();
+    let stderr = String::from_utf8(built.stderr).unwrap();
+    assert_eq!(built.status.code(), Some(1), "{fixture}: {stderr}");
+    let error = stderr.lines().find(|line| line.starts_with("error["));
+    assert!(
+        error.is_some_and(|line| line.ends_with(reason)),
+        "{fixture}: {stderr}"
+    );
+    assert_eq!(
+        fs::read_dir(row.root.path().join("build")).unwrap().count(),
+        0,
+        "{fixture}: the refused build left an artifact"
+    );
+}
+
 #[test]
 fn an_error_arm_that_builds_a_literal_agrees() {
     agrees("y3_error_arm.ken", 84);
@@ -153,6 +175,18 @@ fn a_closure_field_agrees() {
     agrees("f3_closure_field.ken", 43);
 }
 
+/// The same where the function cannot be stored, as another function uses one
+/// of its own type. When such a type can be stored too, the row needs another
+/// one that cannot.
+#[test]
+fn a_closure_field_of_a_type_that_is_not_stored_refuses() {
+    refuses(
+        "f3_closure_field_not_stored.ken",
+        "StaticBracketResponsePlane: a bracket-bearing response plane is statically \
+         infeasible: a K capture has no closed static source coordinate",
+    );
+}
+
 /// The field is a call that answers data with a function in it. `holder` is
 /// recursive, so the call survives to the planner; a non-recursive one is unfolded
 /// into its body first.
@@ -161,13 +195,24 @@ fn a_field_of_a_record_that_a_call_answers_agrees() {
     agrees("m3_call_returns_holder.ken", 43);
 }
 
-/// A function by its name, one with too few arguments, and a call of a recursive
-/// function that answers a function (`m2`) get their `λ` before the planner sees
-/// them. So they are stored as a closure is that is written in the field.
+/// A function by its name, and one with too few arguments, get their `λ` before
+/// the planner sees them. So they are stored as a closure is that is written in
+/// the field.
 #[test]
 fn a_field_that_holds_a_function_by_its_name_agrees() {
     agrees("f4_function_name.ken", 21);
     agrees("f5_partial_call.ken", 43);
     agrees("f6_partial_primitive.ken", 43);
-    agrees("m2_call_returns_function.ken", 43);
+}
+
+/// The field is a call of a recursive function that answers a function. That one
+/// gets its `λ` too, but it is not stored where the call answers it. Promise
+/// class: transition sentinel. Retired by a build that stores what a recursive
+/// call answers.
+#[test]
+fn a_field_that_holds_the_function_that_a_call_answers_refuses() {
+    refuses(
+        "m2_call_returns_function.ken",
+        "a K capture has no closed static source coordinate",
+    );
 }

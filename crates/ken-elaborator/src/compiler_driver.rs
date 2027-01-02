@@ -3833,7 +3833,7 @@ fn normalize_native_closure(
         &env.env,
         barrier_ids,
         &reachable_ids,
-        root.id,
+        (root.id, root.body.as_ref()),
         &[env.numeric_env.int_id, env.numeric_env.uint8_id, env.bytes_env.bytes_id],
         &[env.numeric_env.float_id, env.numeric_env.float32_id],
         &type_level,

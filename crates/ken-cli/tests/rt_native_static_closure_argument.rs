@@ -487,6 +487,20 @@ fn r15_captured_static_formal_used_as_value_matches_interpreter() {
     check_row("r15_captured_value.ken", 8, None);
 }
 
+// Durable refusal: the same formal is not demoted either where its type cannot be
+// stored. The list has one more function here, which uses one of its own type. When
+// such a type can be stored too, the row needs another one that cannot.
+#[test]
+fn r15_captured_static_formal_of_a_type_that_is_not_stored_refuses() {
+    check_row(
+        "r15_captured_value_not_stored.ken",
+        8,
+        Some(
+            "ClosureArgument: parameter 2 of decl:native-program::go is captured by a closure and also used as a value",
+        ),
+    );
+}
+
 // Durable parity. The replacement `\x. k x` sits inside `\m.`, a closure
 // passed to `run`: `k x` is a depth-2 capture application, the shape of
 // readRange 1989 and tree_mirror 2238. It dispatches through the select on
