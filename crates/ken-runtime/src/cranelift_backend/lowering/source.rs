@@ -3772,11 +3772,16 @@ eliminated_origin: static_origin,
                     env: env.clone(),
                     next: Box::new(control.continuation),
                 };
-                SourceMachineState::Eval {
-                    expr: self.owned_child_occurrence(parent, 0, *value)?,
-                    env: env.clone(),
-                    control,
+                // A match that goes on in the machine writes what follows it once for each of
+                // its ends, the body of this `let` with it. On the ordinary route it joins.
+                let joins = match_joins_before_let_body(&self.process_symbols, &value);
+                let expr = self.owned_child_occurrence(parent, 0, *value)?;
+                let env = env.clone();
+                if joins {
+                    let input = SourceMatchReentry { expr, env, control };
+                    return Ok(SourceEvalStep::Delegate(Box::new(input)));
                 }
+                SourceMachineState::Eval { expr, env, control }
             }
             RuntimeExpr::Construct {
                 constructor,
@@ -7589,20 +7594,28 @@ mod tests {
         let case = |constructor: &str, binders, body| crate::RuntimeMatchCase {
             constructor: constructor.into(), binders, body,
         };
-        let cases = match probe {
-            SelectorProbe::Native | SelectorProbe::Opaque => vec![
-                case(&symbols.list_nil, 0, int(11)),
-                case(&symbols.list_cons, 2, int(22)),
-                case(&symbols.prod, 2, int(33)),
-            ],
-            SelectorProbe::Option => vec![
-                case("fixture::None", 0, int(23)),
-                case("fixture::Some", 1, RuntimeExpr::Var(0)),
-            ],
+        // The numbers are bound outside of the match. With a number at one of its ends the match
+        // would join before the body of its `let`, and not go on in the source machine.
+        let (numbers, cases) = match probe {
+            SelectorProbe::Native | SelectorProbe::Opaque => (
+                vec![11, 22, 33],
+                vec![
+                    case(&symbols.list_nil, 0, RuntimeExpr::Var(2)),
+                    case(&symbols.list_cons, 2, RuntimeExpr::Var(3)),
+                    case(&symbols.prod, 2, RuntimeExpr::Var(2)),
+                ],
+            ),
+            SelectorProbe::Option => (
+                vec![23],
+                vec![
+                    case("fixture::None", 0, RuntimeExpr::Var(0)),
+                    case("fixture::Some", 1, RuntimeExpr::Var(0)),
+                ],
+            ),
         };
         let fixture = RuntimeExpr::Let {
             value: Box::new(RuntimeExpr::Match {
-                scrutinee: Box::new(RuntimeExpr::Var(0)),
+                scrutinee: Box::new(RuntimeExpr::Var(numbers.len() as u32)),
                 cases,
                 borrowed_lane: crate::BorrowedLaneAdmission::ByCaseFamily,
                 default: RuntimeTrap {
@@ -7618,8 +7631,19 @@ mod tests {
                 args: vec![RuntimeExpr::Var(0), int(100)],
             }),
         };
+        let fixture = numbers
+            .iter()
+            .rev()
+            .fold(fixture, |body, number| RuntimeExpr::Let {
+                value: Box::new(int(*number)),
+                body: Box::new(body),
+            });
         let (plan, root) = planned_root_occurrence(&fixture);
-        let origin = plan.child_static_origin(root, 0)?;
+        let mut around = root;
+        for _ in &numbers {
+            around = plan.child_static_origin(around, 1)?;
+        }
+        let origin = plan.child_static_origin(around, 0)?;
         let seed_env = NativeSeedEnvironment::empty(
             crate::boundary_resource_profile::starter_smoke_profile(),
         );

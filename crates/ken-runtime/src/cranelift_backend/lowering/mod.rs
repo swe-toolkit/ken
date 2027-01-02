@@ -605,7 +605,7 @@ pub(in crate::cranelift_backend) use super::planning::{
     RecursiveCarrierSlot, RecursiveCarrierVariant,
     RecursiveResidualChildKind,
     SynthesizedAggregateNode, SynthesizedAggregatePath, SynthesizedAggregateRoot, PlannedAggregateOwnership,
-    dead_arm_effect_trap, joins_before_match, sleep_deadline_domain_trap, malformed_dynamic_constructor_trap,
+    dead_arm_effect_trap, joins_before_match, match_joins_before_let_body, sleep_deadline_domain_trap, malformed_dynamic_constructor_trap,
     produces_deforestable_aggregate_with_ih, requires_heterogeneous_deforestation,
     JoinResultRepresentation, PredeclaredFunctionId, StaticOriginId, WordJoins,
     StaticResponseContinuation, StaticResponseContinuationId, RelayHostResponseArm,

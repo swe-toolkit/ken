@@ -166,7 +166,7 @@ pub(super) use static_transition::{
 pub(super) use static_transition::{
     dead_arm_effect_trap, sleep_deadline_domain_trap, malformed_dynamic_constructor_trap, planned_partiality_trap,
     BoolMatchCaseOrdinals, CaseEmissionStatus, ConstructorIdentity, DeclarationCallTargetClass,
-    joins_before_match, produces_deforestable_aggregate_with_ih,
+    joins_before_match, match_joins_before_let_body, produces_deforestable_aggregate_with_ih,
     requires_heterogeneous_deforestation, JoinPlanToken,
     JoinResultRepresentation, StaticOriginId, StaticTransitionPlan, SynthesizedConstructorRole,
     WordJoins,
