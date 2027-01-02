@@ -287,13 +287,9 @@ fn answer (args : List Bytes) : Int =
     }
 }
 
-/// AC-4. A list of functions beside a choice whose type names its function, `Tagged f`. The
-/// choice needs LANG-NATIVE-FUNCTION-IN-ONE-CONSTRUCTOR-DATA-IN-ANOTHER, and the list needs
-/// this package: with one of the two alone the build refuses. The functions of the list have
-/// the type of the chosen one, or another one.
-#[test]
-fn a_list_beside_a_choice_that_names_its_function() {
-    let choice = "data Tagged (f : Int → Int) : Type where { MkTagged : Int → Tagged f }
+/// A choice with a function in it, whose type names that function in `Tagged f`.
+const CHOICE: &str = "
+data Tagged (f : Int → Int) : Type where { MkTagged : Int → Tagged f }
 data Cert : Type where { MkCert : (f : Int → Int) → List Int → Tagged f → Cert }
 fn sizes (xs : List Bytes) : List Int = match xs { Nil ↦ Nil Int; Cons x r ↦ Cons Int (bytes_length x) (sizes r) }
 fn total (xs : List Int) : Int = match xs { Nil ↦ 0; Cons x r ↦ add_int x (total r) }
@@ -304,37 +300,36 @@ fn check (f : Int → Int) (xs : List Int) : Option (Tagged f) = match xs {
 fn worth (f : Int → Int) (t : Tagged f) : Int = match t { MkTagged n ↦ add_int n (f 0) }
 fn make (xs : List Int) : Option Cert = match last xs { None ↦ None Cert; Some c ↦
   let f = at c in match check f xs { None ↦ None Cert; Some t ↦ Some Cert (MkCert f c t) } }
+";
+
+/// Uses the choice and a list `outs` of functions.
+const CHOICE_BESIDE_LIST: &str = "
 fn answer (args : List Bytes) : Int = let xs : List Int = sizes args in add_int (every (outs xs 1) 2)
-  (match make xs { None ↦ 5; Some k ↦ match k { MkCert f ys t ↦ add_int (worth f t) (total ys) } })";
-    for (name, list, codes) in [
-        (
-            "functions of another type",
-            "def Two = Int → Int → Int
+  (match make xs { None ↦ 5; Some k ↦ match k { MkCert f ys t ↦ add_int (worth f t) (total ys) } })
+";
+
+const LIST_OF_ANOTHER_TYPE: &str = "
+def Two = Int → Int → Int
 fn outs (xs : List Int) (d : Int) : List Two = match xs { Nil ↦ Nil Two;
   Cons x r ↦ Cons Two (λa b. add_int (add_int a b) (add_int x d)) (outs r (add_int d 1)) }
-fn every (os : List Two) (s : Int) : Int = match os { Nil ↦ s; Cons f r ↦ every r (f s 1) }",
-            [7, 7, 14, 22],
-        ),
-        (
-            "functions of the same type",
-            "fn outs (xs : List Int) (d : Int) : List (Int → Int) = match xs { Nil ↦ no;
-  Cons x r ↦ Cons (Int → Int) (λa. add_int a (add_int x d)) (outs r (add_int d 1)) }
-fn every (os : List (Int → Int)) (s : Int) : Int = all os s",
-            [7, 6, 12, 19],
-        ),
-    ] {
-        Program::new(&format!("{list}\n{choice}")).answers(name, codes);
-    }
+fn every (os : List Two) (s : Int) : Int = match os { Nil ↦ s; Cons f r ↦ every r (f s 1) }
+";
+
+/// AC-4. A list of functions beside a choice whose type names its function, `Tagged f`. The
+/// choice needs LANG-NATIVE-FUNCTION-IN-ONE-CONSTRUCTOR-DATA-IN-ANOTHER, and the list needs
+/// this package: with one of the two alone the build refuses. The functions of the list have
+/// another type than the chosen one; with the same type the program is in `still_refused`.
+#[test]
+fn a_list_beside_a_choice_that_names_its_function() {
+    Program::new(&format!(
+        "{LIST_OF_ANOTHER_TYPE}{CHOICE}{CHOICE_BESIDE_LIST}"
+    ))
+    .answers("answers", [7, 7, 14, 22]);
 
     // The same choice, in front of procedures. What the build finds out about these, it has to
     // find out in the program with the stored functions too.
-    let choice = choice.rsplit_once("\nfn answer").unwrap().0;
     let program = Program::of(&format!(
-        "{HEAD}{SAY}{choice}
-def Two = Int → Int → Int
-fn outs (xs : List Int) (d : Int) : List Two = match xs {{ Nil ↦ Nil Two;
-  Cons x r ↦ Cons Two (λa b. add_int (add_int a b) (add_int x d)) (outs r (add_int d 1)) }}
-fn every (os : List Two) (s : Int) : Int = match os {{ Nil ↦ s; Cons f r ↦ every r (f s 1) }}
+        "{HEAD}{SAY}{LIST_OF_ANOTHER_TYPE}{CHOICE}
 proc leave (n : Int) : HostIO FullAccess ExitCode visits [Console] =
   host_bind FullAccess Unit ExitCode (say ConsoleStream.Stdout b\"none\" b\"\")
     (λ_. host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw n)))
@@ -679,5 +674,19 @@ fn answer (args : List Bytes) : Int = all (outs Bytes (λb. bytes_length b) args
     #[test]
     fn functions_that_call_each_other_through_eight_types() {
         refused("eight types", &types_in_a_row(8), [3, 1]);
+    }
+
+    /// Boundary: the chosen function has to stay a function, as the type `Tagged f` beside it
+    /// names it, and those in the list have to be data. A function type is stored or not, at
+    /// all its places, so the list stays as it is too. Retired by a build that stores the
+    /// functions of some places alone, or data types that name a stored function.
+    #[test]
+    fn a_list_and_a_choice_of_one_function_type() {
+        let list = "
+fn outs (xs : List Int) (d : Int) : List (Int → Int) = match xs { Nil ↦ no;
+  Cons x r ↦ Cons (Int → Int) (λa. add_int a (add_int x d)) (outs r (add_int d 1)) }
+fn every (os : List (Int → Int)) (s : Int) : Int = all os s";
+        let program = format!("{list}{CHOICE}{CHOICE_BESIDE_LIST}");
+        refused("one type", &program, [7, 6]);
     }
 }
