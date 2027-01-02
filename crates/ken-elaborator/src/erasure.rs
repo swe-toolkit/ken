@@ -2235,12 +2235,26 @@ fn lower_emitted_member_call(
         }
         args.push(argument);
     }
-    Ok(Some(RuntimeExpr::Call {
-        callee: Box::new(RuntimeExpr::DeclarationRef {
-            symbol: symbol.to_string(),
-        }),
+    Ok(Some(emitted_member_call(symbol, declaration, args)))
+}
+
+/// The call of a definition that is compiled once. One without parameters is a value, and a
+/// reference to it computes that.
+fn emitted_member_call(
+    symbol: &StableSymbol,
+    declaration: &checked_core::CheckedCoreDeclarationBodyView,
+    args: Vec<RuntimeExpr>,
+) -> RuntimeExpr {
+    let callee = RuntimeExpr::DeclarationRef {
+        symbol: symbol.to_string(),
+    };
+    if !matches!(declaration.body, CheckedCoreBodyTerm::Lambda { .. }) {
+        return callee;
+    }
+    RuntimeExpr::Call {
+        callee: Box::new(callee),
         args,
-    }))
+    }
 }
 
 /// A discarded case may not contain work consuming another per-owner plan
@@ -6693,12 +6707,7 @@ fn lower_body_term_with_plans(
                         parent_oriented_frame,
                     )?);
                 }
-                return Ok(RuntimeExpr::Call {
-                    callee: Box::new(RuntimeExpr::DeclarationRef {
-                        symbol: symbol.to_string(),
-                    }),
-                    args,
-                });
+                return Ok(emitted_member_call(symbol, declaration, args));
             }
             if erased_parameters.len() == arguments.len() {
                 if stack.contains(symbol) {
@@ -10269,12 +10278,7 @@ fn lower_body_term_inner(
                     }
                 }
                 if recursive_callee {
-                    return Ok(RuntimeExpr::Call {
-                        callee: Box::new(RuntimeExpr::DeclarationRef {
-                            symbol: symbol.to_string(),
-                        }),
-                        args: values,
-                    });
+                    return Ok(emitted_member_call(symbol, declaration, values));
                 }
                 let mut inner_remap = branch_remap.cloned().unwrap_or_default();
                 for erased in &erased_parameters {

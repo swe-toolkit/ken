@@ -1,0 +1,2 @@
+crates/ken-cli/tests/rt_native_constant_compiled_once.rs	catalog/packages/	ken-cli::rt_native_constant_compiled_once
+crates/ken-cli/tests/rt_native_constant_compiled_once.rs	spec/40-runtime/42-evaluation.md	-
