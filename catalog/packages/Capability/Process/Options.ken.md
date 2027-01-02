@@ -259,7 +259,8 @@ fn none_twice (letters : List UInt8) : Bool =
 
 `options_help` has the options in the order of the description, each with its
 letters, its names and its lines. The lines stand in a column that fits the widest
-label. A label over 28 octets stands on a line of its own and does not count.
+label. A label over 28 octets stands on a line of its own and does not count. An
+option without lines is left out: it is one that the tool knows only to refuse.
 
 A tool whose help has several tables, such as one for each topic, takes the lines
 of each with `option_lines`, one column for all of them with `help_column`, and
@@ -271,7 +272,16 @@ pub data HelpLine = MkHelpLine Bytes (List Bytes)
 export MkHelpLine
 
 pub fn options_help (a : Type) (options : List (Described a)) : Bytes =
-  let lines = option_lines a options in help_text (help_column lines) lines
+  let lines =
+    option_lines a (filter (Described a) (has_lines a) options)
+  in
+    help_text (help_column lines) lines
+
+fn has_lines (a : Type) (option : Described a) : Bool =
+  match option_text a option {
+    Nil ↦ False;
+    Cons _ _ ↦ True
+  }
 
 pub fn option_lines (a : Type) (options : List (Described a)) : List HelpLine =
   map (Described a) HelpLine (option_line a) options
@@ -1097,6 +1107,9 @@ What a list has to say in some less common cases:
   and `--silent`. A start that fits both entries is ambiguous then.
 - **There are no hidden options.** A name that GNU's help leaves out is described,
   and stands in the help.
+- **An option that the tool knows only to refuse** has the empty list for its lines.
+  Its meaning holds the name for the message, such as `Unsupported b"--printf"`, and
+  the step ends the run with it.
 
 A tool that needs a step over letters gives its long names instead.
 
@@ -1138,11 +1151,12 @@ fn asked_to_be_loud (input : ProcessInput) : Result Ending Bool =
 
 ## Laws & proofs
 
-Three laws are about described options. The help has a line for each option and no
-other, in the order of the description, and each begins with the label of its
-option. That holds for any column. If the first letter of an argument is not
-described, or if its long name is not, the run ends there with GNU's message. A
-letter further on has no law, but rows in the tests.
+Three laws are about described options. `option_lines` has a line for each option and
+no other, in the order of the description, and each begins with the label of its
+option. So `options_help` has one for each option that has lines. That holds for any
+column. If the first letter of an argument is not described, or if its long name is
+not, the run ends there with GNU's message. A letter further on has no law, but rows
+in the tests.
 
 The last two have two premises: the shape of the argument, and that the search in
 the description finds nothing. A tool can compute the second one for a letter,
@@ -1902,10 +1916,12 @@ All declarations are transparent checked terms over `List`, `Bytes` and
 These describe their options:
 `examples/base32`, `examples/base64`, `examples/basename`, `examples/basenc`,
 `examples/cat`, `examples/cut`, `examples/dirname`, `examples/expand`,
-`examples/head`, `examples/mkdir`, `examples/nproc`, `examples/printenv`,
-`examples/pwd`, `examples/readlink`, `examples/realpath`, `examples/rmdir`,
-`examples/sha256sum`, `examples/tail`, `examples/tr`, `examples/uname` and
-`examples/unexpand`. The other consumers are `examples/yes`, `examples/sleep`,
-`examples/id`, `examples/whoami`, `examples/groups`, `examples/ls`,
+`examples/head`, `examples/mkdir`, `examples/mktemp`, `examples/nproc`,
+`examples/printenv`, `examples/pwd`, `examples/readlink`, `examples/realpath`,
+`examples/rmdir`, `examples/seq`, `examples/sha256sum`, `examples/split`,
+`examples/stat`, `examples/tail`, `examples/tr`, `examples/truncate`,
+`examples/uname`, `examples/unexpand` and `examples/wc`. The other consumers are
+`examples/yes`, `examples/sleep`, `examples/id`, `examples/whoami`,
+`examples/groups`, `examples/ls`,
 `examples/install`, `examples/dircolors`, `examples/nice` and
 [`Capability.Filesystem.OwnerChange`](../Filesystem/OwnerChange.ken.md).

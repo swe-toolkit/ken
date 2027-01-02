@@ -202,6 +202,18 @@ pub proc finish_with
     Some problem ↦ stop_with a tool code problem
   }
 
+-- The same for a tool that writes each line at once. GNU gives no reason there, also where
+-- no message came after the loss.
+
+pub proc finish_without_reason
+      (a : Auth) (tool : Bytes) (report : Report)
+    : HostIO a ExitCode
+    visits [Console] =
+  match report_problem report {
+    None ↦ finish a tool report;
+    Some _ ↦ stop a tool b"write error"
+  }
+
 -- Writes one message and ends the run.
 
 pub proc stop (a : Auth) (tool : Bytes) (message : Bytes) : HostIO a ExitCode visits [Console] =
@@ -247,6 +259,19 @@ pub proc finish_early_with
         (put_text a text no_report)
         (finish_with a tool code ExitCode.Success)
   }
+
+-- The same for a tool that ends with `finish_without_reason`.
+
+pub proc finish_early_without_reason
+      (a : Auth) (tool : Bytes) (ending : Ending)
+    : HostIO a ExitCode
+    visits [Console] =
+  match ending {
+    OwnText text ↦
+      host_bind a Report ExitCode (put_text a text no_report) (finish_without_reason a tool);
+    Refusal _ ↦ finish_early a tool ending;
+    RefusalWith _ _ ↦ finish_early a tool ending
+  }
 ```
 
 A tool that writes while it reads must stop when its output is refused, or `yes |
@@ -261,6 +286,10 @@ then, so the tool calls `finish`, which adds none.
 pub data PieceRule = MkPieceRule Int Bytes
 
 export MkPieceRule
+
+-- For a tool that goes on without its output. No run writes this many octets.
+
+pub const losses_never_end : PieceRule = MkPieceRule 9223372036854775807 b"write error"
 
 -- After a piece of output: the run goes on, or it ends now.
 
@@ -398,6 +427,12 @@ proc write_each
           })
   }
 ```
+
+**Tools that write line by line.** `sha256sum` and `wc` go on after a lost line, so
+that later files that cannot be read are still named. They write with
+`losses_never_end`, and end with `finish_without_reason`, or after an option with
+`finish_early_without_reason`. The run still ends at once if the reader of a pipe has
+gone.
 
 **Codes other than 1.** `finish_with`, `stop_with` and `finish_early_with` take the
 code for a failure. `finish_with` also takes the code for a run without one. So

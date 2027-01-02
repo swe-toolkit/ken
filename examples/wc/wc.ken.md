@@ -27,17 +27,16 @@ No option for a column means `-lwc`.
 
 1. [The entry point](#the-entry-point)
 2. [Options and operands](#options-and-operands)
-3. [Long options](#long-options)
-4. [Counting](#counting)
-5. [Names from a file](#names-from-a-file)
-6. [The width of the columns](#the-width-of-the-columns)
-7. [The operands in turn](#the-operands-in-turn)
-8. [Reading](#reading)
-9. [Output and messages](#output-and-messages)
-10. [Exit codes](#exit-codes)
-11. [Divergences from GNU](#divergences-from-gnu)
-12. [Memory and time](#memory-and-time)
-13. [Authoring findings](#authoring-findings)
+3. [Counting](#counting)
+4. [Names from a file](#names-from-a-file)
+5. [The width of the columns](#the-width-of-the-columns)
+6. [The operands in turn](#the-operands-in-turn)
+7. [Reading](#reading)
+8. [Output and messages](#output-and-messages)
+9. [Exit codes](#exit-codes)
+10. [Divergences from GNU](#divergences-from-gnu)
+11. [Memory and time](#memory-and-time)
+12. [Authoring findings](#authoring-findings)
 
 ## The entry point
 
@@ -50,32 +49,56 @@ first operand ends the options and the byte 0xA0 does not separate words.
 ```ken
 program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
-import Capability.Console.Text (write)
-
 import Capability.Filesystem.TreeWalk (target_metadata)
 
-import Capability.Parsing.Numeric (render_decimal)
+import Capability.Parsing.Numeric (decimal_text)
 
-import Capability.Process.Environment (environment_value)
+import Capability.Process.Exit (host_bind, host_pure)
 
-import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    MkDescribed,
+    OwnText,
+    ValueMustFollow,
+    Valueless,
+    first_operand_ends,
+    letter_and_name,
+    misuse,
+    only_name,
+    options_help,
+    read_described)
 
-import Capability.System.ErrorText (io_error_errno, io_error_text, resource_io_error)
+import Capability.Process.Report
+  (Report,
+    RunEnds,
+    Sent,
+    StillOpen,
+    complain,
+    finish_early_without_reason,
+    finish_without_reason,
+    losses_never_end,
+    no_report,
+    put_piece,
+    stop)
+
+import Capability.System.ErrorText (io_error_text, resource_error_text)
 
 import Capability.System.IO
   (FileExceeded, FileFold, FileFolded, FileUnopenable, FileUnreadable, foldFile, foldStdin)
 
-import Core.Classes.LawfulClasses (bytes_deceq_eq)
+import Core.Classes.LawfulClasses (bool_and, bool_not, bool_or, bytes_deceq_eq)
 
 import Core.Logic.Transport (cong)
 
-import Data.Binary.BytesJoin (bytes_join)
+import Data.Binary.BytesJoin (around, bytes_join)
 
 import Data.Collections.Derived (filter, list_append, reverse)
 
 import Data.Filesystem.Metadata (metadata_kind, metadata_size)
-
-import Data.Sums.Combinators (is_some)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
@@ -90,10 +113,10 @@ proc main
       match input {
         MkProcessInput argv env _ ↦
           let posix : Bool =
-            is_some Bytes (environment_value b"POSIXLY_CORRECT" env)
+            first_operand_ends env
           in
-            match read_options posix no_settings argv {
-              Err ending ↦ finish_early ending;
+            match read_options posix argv {
+              Err ending ↦ finish_early_without_reason ReadOnly b"wc" ending;
               Ok settings ↦ wc_settled cap posix settings
             }
       }
@@ -106,6 +129,10 @@ Options may come before, between or after the operands, until `--`. A lone `-`
 and an empty argument are operands. Letters may share a cluster, as in `-lw`.
 The arguments are read in order. The first `--help`, `--version` or refused
 option ends the reading, before any file is opened.
+
+`Capability.Process.Options` does this, and makes the text of `--help` from
+`options`, which stand in the order in which GNU lists the names if a start fits
+several.
 
 ```ken
 -- Whether to print lines, words, characters, bytes and the widest line.
@@ -121,91 +148,117 @@ data Settings = MkSettings Columns When (Option Bytes) (List Bytes)
 const no_settings : Settings =
   MkSettings (MkColumns False False False False False) Auto (None Bytes) (Nil Bytes)
 
--- Why the options ended the run: a refusal for stderr or a text for stdout.
-data Ending = Refusal Bytes | OwnText Bytes
-
 data Valued = TotalOption | NamesOption
 
--- What one argument leaves: settings to go on with, an option that still needs
--- its value with the message for a missing one, or the end of the run.
-data Step = Continue Settings | WantsValue Valued Settings Bytes | Stop Ending
+-- The tool's own name for each option.
+data Meaning = Prints Column | Takes Valued | Ignored | PrintsHelp | PrintsVersion
 
-fn read_options (posix : Bool) (seen : Settings) (argv : List Bytes) : Result Ending Settings =
-  match argv {
-    Nil ↦ Ok Ending Settings seen;
-    Cons first rest ↦
-      match argument_kind first {
-        Operand ↦
-          match posix {
-            True ↦ Ok Ending Settings (with_operands seen argv);
-            False ↦ read_options posix (with_operand seen first) rest
+const options : List (Described Meaning) =
+  Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'c'
+      Proved
+      b"--bytes"
+      Valueless
+      b"print the number of bytes"
+      (Prints BytesColumn))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'm'
+      Proved
+      b"--chars"
+      Valueless
+      b"print the number of characters, which are bytes"
+      (Prints CharsColumn))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'l'
+      Proved
+      b"--lines"
+      Valueless
+      b"print the number of line ends"
+      (Prints LinesColumn))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'w'
+      Proved
+      b"--words"
+      Valueless
+      b"print the number of words"
+      (Prints WordsColumn))
+  (Cons (Described Meaning) (only_name Meaning b"--debug" Valueless b"ignored" Ignored)
+  (Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Nil UInt8)
+      (Cons Bytes b"--files0-from" (Nil Bytes))
+      (ValueMustFollow b"F")
+      (Cons Bytes b"count the files named in F, each name ended by NUL;"
+      (Cons Bytes b"with - the names come from standard input"
+      (Nil Bytes)))
+      (Takes NamesOption))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'L'
+      Proved
+      b"--max-line-length"
+      Valueless
+      b"print the width of the widest line"
+      (Prints WidestColumn))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--total"
+      (ValueMustFollow b"WHEN")
+      b"print a total: auto, always, only or never"
+      (Takes TotalOption))
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning)))))))))))
+
+const help_text : Bytes =
+  bytes_join
+    (Cons Bytes b"usage: wc [OPTION]... [FILE]...\n"
+    (Cons Bytes b"       wc [OPTION]... --files0-from=F\n"
+    (Cons Bytes b"Count each FILE, or standard input for - or no FILE. The default is -lwc.\n"
+    (Cons Bytes b"\n"
+    (Cons Bytes (options_help Meaning options)
+    (Nil Bytes))))))
+
+fn read_options (posix : Bool) (argv : List Bytes) : Result Ending Settings =
+  read_described Meaning Settings b"wc" options posix after_argument no_settings argv
+
+fn after_argument (seen : Settings) (chosen : Chosen Meaning) : Result Ending Settings =
+  match chosen {
+    ChosenOperand operand ↦ Ok Ending Settings (with_operand seen operand);
+    ChosenOption meaning value ↦
+      match meaning {
+        Prints column ↦ Ok Ending Settings (with_column column seen);
+        Takes option ↦
+          match value {
+            Some text ↦ with_value option seen text;
+            -- Not reached: these options come with a value, by their rule.
+            None ↦ Ok Ending Settings seen
           };
-        EndOfOptions ↦ Ok Ending Settings (with_operands seen rest);
-        ShortOptions letters ↦
-          match read_letters seen letters {
-            Err ending ↦ Err Ending Settings ending;
-            Ok settings ↦ read_options posix settings rest
-          };
-        LongOption name ↦
-          match read_long seen first (split_value name) {
-            Stop ending ↦ Err Ending Settings ending;
-            Continue settings ↦ read_options posix settings rest;
-            WantsValue option settings missing ↦
-              match rest {
-                Nil ↦ Err Ending Settings (Refusal missing);
-                Cons value more ↦
-                  match with_value option settings value {
-                    Err ending ↦ Err Ending Settings ending;
-                    Ok changed ↦ read_options posix changed more
-                  }
-              }
-          }
-      }
-  }
-
-data Argument = Operand | EndOfOptions | LongOption (List UInt8) | ShortOptions (List UInt8)
-
-fn argument_kind (argument : Bytes) : Argument =
-  match bytes_to_list argument {
-    Nil ↦ Operand;
-    Cons first rest ↦
-      match first {
-        45 ↦
-          match rest {
-            Nil ↦ Operand;
-            Cons second name ↦
-              match second {
-                45 ↦
-                  match name {
-                    Nil ↦ EndOfOptions;
-                    Cons _ _ ↦ LongOption name
-                  };
-                _ ↦ ShortOptions rest
-              }
-          };
-        _ ↦ Operand
-      }
-  }
-
-fn read_letters (seen : Settings) (letters : List UInt8) : Result Ending Settings =
-  match letters {
-    Nil ↦ Ok Ending Settings seen;
-    Cons letter more ↦
-      match letter {
-        76 ↦ read_letters (with_column WidestColumn seen) more;
-        99 ↦ read_letters (with_column BytesColumn seen) more;
-        108 ↦ read_letters (with_column LinesColumn seen) more;
-        109 ↦ read_letters (with_column CharsColumn seen) more;
-        119 ↦ read_letters (with_column WordsColumn seen) more;
-        _ ↦
-          Err
-            Ending
-            Settings
-            (misuse
-              (around
-                b"invalid option -- '"
-                (list_to_bytes (Cons UInt8 letter (Nil UInt8)))
-                b"'"))
+        Ignored ↦ Ok Ending Settings seen;
+        PrintsHelp ↦ Err Ending Settings (OwnText help_text);
+        PrintsVersion ↦ Err Ending Settings (OwnText b"wc (Ken examples)\n")
       }
   }
 
@@ -232,12 +285,6 @@ fn with_operand (seen : Settings) (operand : Bytes) : Settings =
   match seen {
     MkSettings columns when names operands ↦
       MkSettings columns when names (Cons Bytes operand operands)
-  }
-
-fn with_operands (seen : Settings) (more : List Bytes) : Settings =
-  match more {
-    Nil ↦ seen;
-    Cons operand rest ↦ with_operands (with_operand seen operand) rest
   }
 ```
 
@@ -283,6 +330,7 @@ fn when_starts_with (text : Bytes) (entry : WhenName) : Bool =
 
 fn bad_when (what : Bytes) (value : Bytes) : Ending =
   misuse
+    b"wc"
     (bytes_concat
       (bytes_concat what (around b" argument " (quote_operand_bytes value) b" for '--total'"))
       b"\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'only'\n  - 'never'")
@@ -292,143 +340,6 @@ fn is_start_of (start : Bytes) (text : Bytes) : Bool =
     None ↦ False;
     Some found ↦ bytes_deceq_eq found start
   }
-
-fn misuse (problem : Bytes) : Ending =
-  Refusal (bytes_concat problem b"\nTry 'wc --help' for more information.")
-```
-
-## Long options
-
-A long option may be shortened to any prefix that fits one name only, so `--lin`
-is `--lines`. The table is in the order in which GNU lists the names when a
-prefix is ambiguous.
-
-```ken
-data LongKind = LongColumn Column | LongValued Valued | LongIgnored | LongText Bytes
-
-data LongName = MkLongName Bytes LongKind
-
-const long_names : List LongName =
-  Cons
-    LongName
-    (MkLongName b"--bytes" (LongColumn BytesColumn))
-    (Cons LongName (MkLongName b"--chars" (LongColumn CharsColumn))
-    (Cons LongName (MkLongName b"--lines" (LongColumn LinesColumn))
-    (Cons LongName (MkLongName b"--words" (LongColumn WordsColumn))
-    (Cons LongName (MkLongName b"--debug" LongIgnored)
-    (Cons LongName (MkLongName b"--files0-from" (LongValued NamesOption))
-    (Cons LongName (MkLongName b"--max-line-length" (LongColumn WidestColumn))
-    (Cons LongName (MkLongName b"--total" (LongValued TotalOption))
-    (Cons LongName (MkLongName b"--help" (LongText help_text))
-    (Cons LongName (MkLongName b"--version" (LongText b"wc (Ken examples)\n"))
-    (Nil LongName))))))))))
-
--- A long option's name without its dashes, and what follows the first `=`.
-data Long = MkLong (List UInt8) (Option Bytes)
-
-fn split_value (octets : List UInt8) : Long =
-  match octets {
-    Nil ↦ MkLong (Nil UInt8) (None Bytes);
-    Cons first rest ↦
-      match first {
-        61 ↦ MkLong (Nil UInt8) (Some Bytes (list_to_bytes rest));
-        _ ↦
-          match split_value rest {
-            MkLong name value ↦ MkLong (Cons UInt8 first name) value
-          }
-      }
-  }
-
--- No name starts with another, so a full name is a prefix of itself only.
-fn read_long (seen : Settings) (argument : Bytes) (long : Long) : Step =
-  match long {
-    MkLong octets value ↦
-      match filter LongName
-        (long_starts_with (bytes_concat b"--" (list_to_bytes octets)))
-        long_names {
-        Nil ↦ Stop (misuse (around b"unrecognized option '" argument b"'"));
-        Cons only more ↦
-          match more {
-            Nil ↦ chosen seen only value;
-            Cons _ _ ↦
-              Stop
-                (misuse
-                  (bytes_concat
-                    (around b"option '" argument b"' is ambiguous; possibilities:")
-                    (possibilities (Cons LongName only more))))
-          }
-      }
-  }
-
-fn long_starts_with (start : Bytes) (entry : LongName) : Bool =
-  match entry {
-    MkLongName name _ ↦ is_start_of start name
-  }
-
-fn possibilities (names : List LongName) : Bytes =
-  match names {
-    Nil ↦ b"";
-    Cons entry more ↦
-      match entry {
-        MkLongName name _ ↦ bytes_concat (around b" '" name b"'") (possibilities more)
-      }
-  }
-
-fn chosen (seen : Settings) (found : LongName) (value : Option Bytes) : Step =
-  match found {
-    MkLongName name kind ↦
-      match kind {
-        LongValued option ↦
-          match value {
-            None ↦
-              WantsValue
-                option
-                seen
-                (refusal_text (misuse (around b"option '" name b"' requires an argument")));
-            Some given ↦
-              match with_value option seen given {
-                Err ending ↦ Stop ending;
-                Ok settings ↦ Continue settings
-              }
-          };
-        LongColumn column ↦ without_value name value (Continue (with_column column seen));
-        LongIgnored ↦ without_value name value (Continue seen);
-        LongText text ↦ without_value name value (Stop (OwnText text))
-      }
-  }
-
-fn without_value (name : Bytes) (value : Option Bytes) (step : Step) : Step =
-  match value {
-    None ↦ step;
-    Some _ ↦ Stop (misuse (around b"option '" name b"' doesn't allow an argument"))
-  }
-
-fn refusal_text (ending : Ending) : Bytes =
-  match ending {
-    Refusal text ↦ text;
-    OwnText text ↦ text
-  }
-
-const help_text : Bytes =
-  bytes_join
-    (Cons Bytes b"usage: wc [OPTION]... [FILE]...\n"
-    (Cons Bytes b"       wc [OPTION]... --files0-from=F\n"
-    (Cons Bytes b"Count each FILE, or standard input for - or no FILE. The default is -lwc.\n"
-    (Cons Bytes b"\n"
-    (Cons Bytes b"  -l, --lines            print the number of line ends\n"
-    (Cons Bytes b"  -w, --words            print the number of words\n"
-    (Cons Bytes b"  -m, --chars            print the number of characters, which are bytes\n"
-    (Cons Bytes b"  -c, --bytes            print the number of bytes\n"
-    (Cons Bytes b"  -L, --max-line-length  print the width of the widest line\n"
-    (Cons Bytes b"      --total=WHEN       print a total: auto, always, only or never\n"
-    (Cons
-      Bytes
-      b"      --files0-from=F    count the files named in F, each name ended by NUL;\n"
-    (Cons Bytes b"                         with - the names come from standard input\n"
-    (Cons Bytes b"      --debug            ignored\n"
-    (Cons Bytes b"      --help             print this text\n"
-    (Cons Bytes b"      --version          print the tool's name\n"
-    (Nil Bytes))))))))))))))))
 ```
 
 ## Counting
@@ -689,7 +600,7 @@ fn listed_source (origin : Bytes) (place : Int) (name : Bytes) : Source =
         (bytes_join
           (Cons Bytes (shell_escape_bytes origin)
           (Cons Bytes b":"
-          (Cons Bytes (decimal place)
+          (Cons Bytes (decimal_text place)
           (Cons Bytes b": invalid zero-length file name"
           (Nil Bytes))))));
     b"-" ↦
@@ -741,7 +652,7 @@ proc planned_width
     : HostIO ReadOnly Int
     visits [FS] =
   match sources {
-    Nil ↦ host_pure ReadOnly Int (larger least (bytes_length (decimal sizes)));
+    Nil ↦ host_pure ReadOnly Int (larger least (bytes_length (decimal_text sizes)));
     Cons source rest ↦
       match source {
         UnnamedInput ↦ planned_width cap 7 sizes rest;
@@ -821,20 +732,14 @@ fn is_only (when : When) : Bool =
     Only ↦ True;
     Never ↦ False
   }
-
-fn both (a : Bool) (b : Bool) : Bool =
-  match a {
-    True ↦ b;
-    False ↦ False
-  }
 ```
 
 ## The operands in turn
 
 `wc_settled` finds out what to count. Then `wc_each` counts one source after
 another, printing each line as soon as it is known. An error is reported and the
-run goes on. If standard output refuses a line, the later ones are not written,
-but the sources are still read, so that their errors are reported as well.
+run goes on. If standard output refuses a line, the later sources are still
+counted, so that their errors are reported as well.
 
 ```ken
 proc wc_settled
@@ -862,8 +767,11 @@ proc wc_settled
           Some origin ↦
             match reverse Bytes operands {
               Cons operand _ ↦
-                finish_early
+                finish_early_without_reason
+                  ReadOnly
+                  b"wc"
                   (misuse
+                    b"wc"
                     (around
                       b"extra operand "
                       (shell_escape_always_bytes operand)
@@ -876,7 +784,7 @@ proc wc_settled
                   (names_from cap origin)
                   (λlisting.
                     match listing {
-                      Unlisted problem ↦ complain problem;
+                      Unlisted problem ↦ stop ReadOnly b"wc" problem;
                       Listed names problem as_it_goes ↦
                         wc_sources
                           cap
@@ -894,7 +802,7 @@ proc wc_settled
 fn or_default (columns : Columns) : Columns =
   match columns {
     MkColumns lines words chars octets widest ↦
-      match either lines (either words (either chars (either octets widest))) {
+      match bool_or lines (bool_or words (bool_or chars (bool_or octets widest))) {
         True ↦ columns;
         False ↦ MkColumns True True False True False
       }
@@ -914,9 +822,9 @@ proc wc_sources
     ReadOnly
     Int
     ExitCode
-    (match either
-      (either as_it_goes (is_only when))
-      (both (is_single sources) (has_one_column columns)) {
+    (match bool_or
+      (bool_or as_it_goes (is_only when))
+      (bool_and (is_single sources) (has_one_column columns)) {
       True ↦ host_pure ReadOnly Int 1;
       False ↦ planned_width cap 1 0 sources
     })
@@ -924,7 +832,7 @@ proc wc_sources
       wc_each
         cap
         (MkPlan columns posix when width)
-        (MkProgress no_sums True Open)
+        (MkProgress no_sums no_report)
         (totals_wanted when sources)
         (with_failure problem sources))
 
@@ -944,12 +852,8 @@ fn totals_wanted (when : When) (sources : List Source) : Bool =
       }
   }
 
--- Open: every line so far was written. Refused: one was not. Gone: nobody
--- reads standard output any more.
-data Output = Open | Refused | Gone
-
--- The total so far, whether every source was read, and standard output.
-data Progress = MkProgress Sums Bool Output
+-- The total so far, and what has failed.
+data Progress = MkProgress Sums Report
 
 -- What came of one source: the counts, if it could be opened, and a message.
 data Counted = MkCounted (Option Sums) (Option Bytes)
@@ -965,13 +869,17 @@ proc wc_each
   match sources {
     Nil ↦
       match progress {
-        MkProgress sums fine output ↦
+        MkProgress sums report ↦
           host_bind
             ReadOnly
-            Output
+            Sent
             ExitCode
-            (print_total plan sums total output)
-            (λlast. finish fine last)
+            (print_total plan sums total report)
+            (λsent.
+              match sent {
+                RunEnds last ↦ finish_without_reason ReadOnly b"wc" last;
+                StillOpen last ↦ finish_without_reason ReadOnly b"wc" last
+              })
       };
     Cons source rest ↦
       host_bind
@@ -982,42 +890,27 @@ proc wc_each
         (λcounted.
           host_bind
             ReadOnly
-            Progress
+            Went
             ExitCode
             (print_counted plan source counted progress)
-            (λnext.
-              match next {
-                MkProgress _ _ output ↦
-                  match output {
-                    Open ↦ wc_each cap plan next total rest;
-                    Refused ↦ wc_each cap plan next total rest;
-                    Gone ↦ finish False Gone
-                  }
+            (λwent.
+              match went {
+                GoneOn next ↦ wc_each cap plan next total rest;
+                Halted last ↦ finish_without_reason ReadOnly b"wc" last
               }))
   }
 
-proc finish (fine : Bool) (output : Output) : HostIO ReadOnly ExitCode visits [Console] =
-  match output {
-    Gone ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 1);
-    Refused ↦ complain b"write error";
-    Open ↦
-      host_pure
-        ReadOnly
-        ExitCode
-        (match fine {
-          True ↦ ExitCode.Success;
-          False ↦ ExitCode.Failure 1
-        })
-  }
+-- After a source the run goes on, or standard output has ended it.
+data Went = GoneOn Progress | Halted Report
 
 proc print_counted
       (plan : Plan) (source : Source) (counted : Counted) (progress : Progress)
-    : HostIO ReadOnly Progress
+    : HostIO ReadOnly Went
     visits [Console] =
   match counted {
     MkCounted found problem ↦
       match progress {
-        MkProgress total fine output ↦
+        MkProgress total report ↦
           let sums : Sums =
             (match found {
               None ↦ no_sums;
@@ -1026,27 +919,34 @@ proc print_counted
           in
             host_bind
               ReadOnly
-              Output
-              Progress
+              Sent
+              Went
               (match found {
-                None ↦ host_pure ReadOnly Output output;
-                Some _ ↦ print_source plan source sums output
+                None ↦ host_pure ReadOnly Sent (StillOpen report);
+                Some _ ↦ print_source plan source sums report
               })
               (λsent.
-                match problem {
-                  None ↦
-                    host_pure ReadOnly Progress (MkProgress (add_sums total sums) fine sent);
-                  Some message ↦
-                    host_bind
-                      ReadOnly
-                      (Result IOError Unit)
-                      Progress
-                      (report message)
-                      (λ_.
+                match sent {
+                  RunEnds last ↦ host_pure ReadOnly Went (Halted last);
+                  StillOpen later ↦
+                    match problem {
+                      None ↦
                         host_pure
                           ReadOnly
-                          Progress
-                          (MkProgress (add_sums total sums) False sent))
+                          Went
+                          (GoneOn (MkProgress (add_sums total sums) later));
+                      Some message ↦
+                        host_bind
+                          ReadOnly
+                          Report
+                          Went
+                          (complain ReadOnly b"wc" message later)
+                          (λlast.
+                            host_pure
+                              ReadOnly
+                              Went
+                              (GoneOn (MkProgress (add_sums total sums) last)))
+                    }
                 })
       }
   }
@@ -1104,7 +1004,9 @@ fn counted (name : Bytes) (folded : FileFold Tally) : Counted =
     FileUnopenable cause ↦
       MkCounted (None Sums) (Some Bytes (about name (io_error_text cause)));
     FileUnreadable tally failure ↦
-      MkCounted (Some Sums (sums_of tally)) (Some Bytes (about name (resource_reason failure)));
+      MkCounted
+        (Some Sums (sums_of tally))
+        (Some Bytes (about name (resource_error_text failure)));
     FileExceeded tally ↦
       MkCounted (Some Sums (sums_of tally)) (Some Bytes (about name too_large))
   }
@@ -1157,9 +1059,10 @@ proc names_from
 
 fn listing (origin : Bytes) (folded : FileFold Names) (read_whole : Bool) : Listing =
   match folded {
-    FileFolded names ↦ Listed (all_names names) (None Bytes) (negated read_whole);
+    FileFolded names ↦ Listed (all_names names) (None Bytes) (bool_not read_whole);
     FileUnopenable cause ↦ Unlisted (cannot_open origin cause);
-    FileUnreadable names failure ↦ cut_short origin names (resource_reason failure) read_whole;
+    FileUnreadable names failure ↦
+      cut_short origin names (resource_error_text failure) read_whole;
     FileExceeded names ↦ cut_short origin names too_large read_whole
   }
 
@@ -1197,12 +1100,6 @@ fn is_regular (kind : FileKind) : Bool =
     FileKind.KSocket ↦ False;
     FileKind.KBlockDevice ↦ False;
     FileKind.KCharDevice ↦ False
-  }
-
-fn negated (value : Bool) : Bool =
-  match value {
-    True ↦ False;
-    False ↦ True
   }
 
 theorem a_list_that_cannot_be_described_is_not_read_whole
@@ -1247,19 +1144,20 @@ fn read_error (origin : Bytes) (why : Bytes) : Bytes =
 ## Output and messages
 
 A name is printed raw after its counts, unless it holds an LF. Then it is
-quoted, as every name is that needs it in a message. A failed write is reported
-once, at the end, as `wc: write error`. If the reader of a pipe has gone, the
-run ends at once and nothing is printed.
+quoted, as every name is that needs it in a message. `Capability.Process.Report`
+writes the lines and the messages, and gives the exit code. A failed write is
+reported once, at the end, as `wc: write error`. If the reader of a pipe has gone,
+the run ends at once and nothing is printed.
 
 ```ken
 proc print_source
-      (plan : Plan) (source : Source) (sums : Sums) (output : Output)
-    : HostIO ReadOnly Output
+      (plan : Plan) (source : Source) (sums : Sums) (report : Report)
+    : HostIO ReadOnly Sent
     visits [Console] =
   match plan {
     MkPlan columns _ when width ↦
       match is_only when {
-        True ↦ host_pure ReadOnly Output output;
+        True ↦ host_pure ReadOnly Sent (StillOpen report);
         False ↦
           print_line
             (bytes_concat
@@ -1269,18 +1167,18 @@ proc print_source
                 Reported _ ↦ b"";
                 Named name ↦ bytes_concat b" " (line_name name)
               }))
-            output
+            report
       }
   }
 
 proc print_total
-      (plan : Plan) (sums : Sums) (wanted : Bool) (output : Output)
-    : HostIO ReadOnly Output
+      (plan : Plan) (sums : Sums) (wanted : Bool) (report : Report)
+    : HostIO ReadOnly Sent
     visits [Console] =
   match plan {
     MkPlan columns _ when width ↦
       match wanted {
-        False ↦ host_pure ReadOnly Output output;
+        False ↦ host_pure ReadOnly Sent (StillOpen report);
         True ↦
           print_line
             (bytes_concat
@@ -1289,7 +1187,7 @@ proc print_total
                 True ↦ b"";
                 False ↦ b" total"
               }))
-            output
+            report
       }
   }
 
@@ -1322,7 +1220,7 @@ fn count_line (columns : Columns) (width : Int) (sums : Sums) : Bytes =
 fn column (wanted : Bool) (width : Int) (count : Int) (later : List Bytes) : List Bytes =
   match wanted {
     False ↦ later;
-    True ↦ Cons Bytes (right_aligned width (decimal count)) later
+    True ↦ Cons Bytes (right_aligned width (decimal_text count)) later
   }
 
 fn spaced (parts : List Bytes) : Bytes =
@@ -1335,10 +1233,10 @@ fn spaced (parts : List Bytes) : Bytes =
       }
   }
 
--- A number has at most as many digits as the longest row of spaces here: a
--- width is 7 or the length of a `decimal`, which writes 16 digits.
+-- No sum of sizes has more digits than there are spaces here.
 fn right_aligned (width : Int) (digits : Bytes) : Bytes =
-  match bytes_slice b"                " 0 (sub_int width (bytes_length digits)) {
+  match bytes_slice b"                                " 0
+    (sub_int width (bytes_length digits)) {
     None ↦ digits;
     Some spaces ↦ bytes_concat spaces digits
   }
@@ -1349,76 +1247,12 @@ fn line_name (name : Bytes) : Bytes =
     False ↦ shell_escape_bytes name
   }
 
-fn decimal (value : Int) : Bytes = bytes_encode (list_char_to_string (render_decimal value))
-
-proc print_line (line : Bytes) (output : Output) : HostIO ReadOnly Output visits [Console] =
-  match output {
-    Refused ↦ host_pure ReadOnly Output Refused;
-    Gone ↦ host_pure ReadOnly Output Gone;
-    Open ↦ put (bytes_concat line b"\n")
-  }
-
-proc put (text : Bytes) : HostIO ReadOnly Output visits [Console] =
-  host_bind
-    ReadOnly
-    (Result IOError Unit)
-    Output
-    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout text))
-    (λwritten.
-      host_pure
-        ReadOnly
-        Output
-        (match written {
-          Ok _ ↦ Open;
-          Err cause ↦
-            match is_broken_pipe cause {
-              True ↦ Gone;
-              False ↦ Refused
-            }
-        }))
-
-fn is_broken_pipe (cause : IOError) : Bool =
-  match io_error_errno cause {
-    None ↦ False;
-    Some errno ↦ eq_int errno 32
-  }
-
-proc finish_early (ending : Ending) : HostIO ReadOnly ExitCode visits [Console] =
-  match ending {
-    Refusal problem ↦ complain problem;
-    OwnText text ↦ host_bind ReadOnly Output ExitCode (put text) (λoutput. finish True output)
-  }
-
--- Writes `wc: ` and the message to stderr.
-proc report (message : Bytes) : HostIO ReadOnly (Result IOError Unit) visits [Console] =
-  host_console
-    ReadOnly
-    (Result IOError Unit)
-    (write ConsoleStream.Stderr (around b"wc: " message b"\n"))
-
--- Reports the message and exits with 1, whether or not it could be written.
-proc complain (message : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
-  host_bind
-    ReadOnly
-    (Result IOError Unit)
-    ExitCode
-    (report message)
-    (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 1))
+proc print_line (line : Bytes) (report : Report) : HostIO ReadOnly Sent visits [Console] =
+  put_piece ReadOnly b"wc" losses_never_end (bytes_concat line b"\n") report
 
 fn about (name : Bytes) (why : Bytes) : Bytes = around (shell_escape_bytes name) b": " why
 
-fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
-  bytes_concat before (bytes_concat text after)
-
 const too_large : Bytes = b"File too large"
-
--- A host error has the C library's text. Every other resource failure is the
--- tool's own and has no errno.
-fn resource_reason (failure : ResourceError) : Bytes =
-  match resource_io_error failure {
-    Some cause ↦ io_error_text cause;
-    None ↦ b"Unrecognized error"
-  }
 ```
 
 ## Exit codes
@@ -1490,5 +1324,3 @@ ms with `-l`, 0.32 ms with `-w` or `-L`, and 0.39 ms with no option.
   checks, but the formatter stops with
   `formatter output does not parse: expected RParen, found RBrace`.
   `words_after` and `widths_after` are functions of their own for that reason.
-- **Copied code.** The option loop follows `examples/cat`. No catalog package holds
-  an option parser.

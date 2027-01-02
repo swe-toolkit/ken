@@ -1151,6 +1151,7 @@ here uses them.
 `whole_count::printed_number` and `scale_of::named_only`.
 
 **Consumers.** `examples/base32`, `examples/base64`, `examples/basenc`,
-`examples/head`, `examples/nproc`, `examples/split`, `examples/tail`,
+`examples/head`, `examples/nproc`, `examples/seq`, `examples/split`,
+`examples/tail`, `examples/truncate`,
 [`Capability.System.OwnerWords`](../../Capability/System/OwnerWords.ken.md) and
 [`Data.Text.TabStops`](TabStops.ken.md).

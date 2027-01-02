@@ -61,19 +61,38 @@ import Capability.Process.Environment (environment_value)
 
 import Capability.Process.Exit (host_bind, host_console, host_entropy, host_fs, host_pure)
 
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    OwnText,
+    Refusal,
+    ValueMayFollow,
+    ValueMustFollow,
+    Valueless,
+    first_operand_ends,
+    letter_and_name,
+    misuse,
+    only_letter,
+    only_name,
+    options_help,
+    read_described)
+
+import Capability.Process.Report (finish, finish_early, no_report, report_write, stop)
+
 import Capability.System.Entropy (random_bytes)
 
 import Capability.System.ErrorText (io_error_errno, io_error_text)
 
-import Core.Classes.LawfulClasses (bool_and, bool_not, bytes_deceq_eq)
+import Core.Classes.LawfulClasses (bool_and, bool_not)
 
-import Data.Binary.BytesJoin (bytes_join)
+import Data.Binary.BytesJoin (around, bytes_join)
 
-import Data.Collections.Derived (filter, list_append, reverse)
+import Data.Collections.Derived (list_append, reverse)
 
 import Data.Numeric.Nat.Arithmetic (add, mul)
-
-import Data.Sums.Combinators (is_some)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
@@ -85,20 +104,18 @@ proc main
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput argv env _ ↦
-          match read_options
-            (is_some Bytes (environment_value b"POSIXLY_CORRECT" env))
-            no_settings argv {
-            Err ending ↦ finish_early ending;
+          match read_options (first_operand_ends env) argv {
+            Err ending ↦ finish_early FullAccess b"mktemp" ending;
             Ok settings ↦
               match plan_of (environment_value b"TMPDIR" env) settings {
-                Err ending ↦ finish_early ending;
+                Err ending ↦ finish_early FullAccess b"mktemp" ending;
                 Ok plan ↦
                   host_bind
                     FullAccess
                     Outcome
                     ExitCode
                     (find_name cap plan)
-                    (λfound. finish cap plan found)
+                    (λfound. tell_name cap plan found)
               }
           }
       }
@@ -109,7 +126,12 @@ proc main
 
 Options may come before or after TEMPLATE, until `--`. If `POSIXLY_CORRECT` is
 set, even to nothing, TEMPLATE ends them. Letters may share a cluster, and `-p`
-takes the rest of its cluster or the next argument.
+takes the rest of its cluster or the next argument. A long name may be shortened, so
+`--dir` is `--directory`.
+
+`Capability.Process.Options` does this, and makes the text of `--help` from
+`options`, which stand in the order in which GNU lists the names if a start fits
+several.
 
 The last `--suffix` counts, and so does the last of `-p` and `--tmpdir`.
 `--tmpdir` takes a DIR only after `=`.
@@ -125,91 +147,115 @@ data Settings = MkSettings Manner (Option Bytes) (Option Bytes) (List Bytes)
 const no_settings : Settings =
   MkSettings (MkManner False False False False) (None Bytes) (None Bytes) (Nil Bytes)
 
--- Why the arguments ended the run: a refusal for stderr or a text for stdout.
-data Ending = Refusal Bytes | OwnText Bytes
-
 data Switch = DirectorySwitch | DrySwitch | QuietSwitch | TemporarySwitch
 
-data Valued = FolderOption | SuffixOption
+-- The tool's own name for each option.
+data Meaning = Sets Switch | Folder | Suffix | PrintsHelp | PrintsVersion
 
--- What one argument leaves: settings to go on with, an option that waits for its value
--- with the refusal for a missing one, or the end of the run.
-data Step = Continue Settings | WantsValue Valued Settings Ending | Stop Ending
+const options : List (Described Meaning) =
+  Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'd'
+      Proved
+      b"--directory"
+      Valueless
+      b"make a directory"
+      (Sets DirectorySwitch))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'q'
+      Proved
+      b"--quiet"
+      Valueless
+      b"say nothing if the entry cannot be made"
+      (Sets QuietSwitch))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'u'
+      Proved
+      b"--dry-run"
+      Valueless
+      b"print a free name and make nothing"
+      (Sets DrySwitch))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--suffix"
+      (ValueMustFollow b"TEXT")
+      b"put TEXT after TEMPLATE, which must end in X"
+      Suffix)
+  (Cons
+    (Described Meaning)
+    (only_letter Meaning 'p' Proved (ValueMustFollow b"DIR") b"make the entry in DIR" Folder)
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--tmpdir"
+      (ValueMayFollow b"DIR")
+      b"the same, or without DIR in TMPDIR"
+      Folder)
+  (Cons
+    (Described Meaning)
+    (only_letter
+      Meaning
+      't'
+      Proved
+      Valueless
+      b"make the entry in TMPDIR; TEMPLATE names no other"
+      (Sets TemporarySwitch))
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'V'
+      Proved
+      b"--version"
+      Valueless
+      b"print the tool's name"
+      PrintsVersion)
+  (Nil (Described Meaning))))))))))
 
-fn read_options (posix : Bool) (seen : Settings) (argv : List Bytes) : Result Ending Settings =
-  match argv {
-    Nil ↦ Ok Ending Settings seen;
-    Cons first rest ↦
-      match argument_kind first {
-        Operand ↦
-          match posix {
-            True ↦ Ok Ending Settings (with_operands seen argv);
-            False ↦ read_options posix (with_operand seen first) rest
-          };
-        EndOfOptions ↦ Ok Ending Settings (with_operands seen rest);
-        ShortOptions letters ↦ read_step posix (read_letters seen letters) rest;
-        LongOption name ↦ read_step posix (read_long seen first (split_value name)) rest
+const help_text : Bytes =
+  bytes_join
+    (Cons Bytes b"usage: mktemp [OPTION]... [TEMPLATE]\n"
+    (Cons Bytes b"Make a new private file under a random name, and print the name.\n"
+    (Cons Bytes b"The last run of X in TEMPLATE, three or more, becomes random. Without\n"
+    (Cons Bytes b"TEMPLATE it is tmp.XXXXXXXXXX in the directory TMPDIR, or in /tmp.\n"
+    (Cons Bytes b"\n"
+    (Cons Bytes (options_help Meaning options)
+    (Nil Bytes)))))))
+
+fn read_options (posix : Bool) (argv : List Bytes) : Result Ending Settings =
+  read_described Meaning Settings b"mktemp" options posix after_argument no_settings argv
+
+fn after_argument (seen : Settings) (chosen : Chosen Meaning) : Result Ending Settings =
+  match chosen {
+    ChosenOperand operand ↦ Ok Ending Settings (with_operand seen operand);
+    ChosenOption meaning value ↦
+      match meaning {
+        Sets switch ↦ Ok Ending Settings (with_switch switch seen);
+        Folder ↦ Ok Ending Settings (with_folder (or_empty value) seen);
+        Suffix ↦ Ok Ending Settings (with_suffix (or_empty value) seen);
+        PrintsHelp ↦ Err Ending Settings (OwnText help_text);
+        PrintsVersion ↦ Err Ending Settings (OwnText b"mktemp (Ken examples)\n")
       }
   }
 
-fn read_step (posix : Bool) (step : Step) (rest : List Bytes) : Result Ending Settings =
-  match step {
-    Stop ending ↦ Err Ending Settings ending;
-    Continue settings ↦ read_options posix settings rest;
-    WantsValue option settings missing ↦
-      match rest {
-        Nil ↦ Err Ending Settings missing;
-        Cons value more ↦ read_options posix (with_value option value settings) more
-      }
-  }
-
-data Argument = Operand | EndOfOptions | LongOption (List UInt8) | ShortOptions (List UInt8)
-
-fn argument_kind (argument : Bytes) : Argument =
-  match bytes_to_list argument {
-    Nil ↦ Operand;
-    Cons first rest ↦
-      match first {
-        45 ↦
-          match rest {
-            Nil ↦ Operand;
-            Cons second name ↦
-              match second {
-                45 ↦
-                  match name {
-                    Nil ↦ EndOfOptions;
-                    Cons _ _ ↦ LongOption name
-                  };
-                _ ↦ ShortOptions rest
-              }
-          };
-        _ ↦ Operand
-      }
-  }
-
-fn read_letters (seen : Settings) (letters : List UInt8) : Step =
-  match letters {
-    Nil ↦ Continue seen;
-    Cons letter more ↦
-      match letter {
-        100 ↦ read_letters (with_switch DirectorySwitch seen) more;
-        117 ↦ read_letters (with_switch DrySwitch seen) more;
-        113 ↦ read_letters (with_switch QuietSwitch seen) more;
-        116 ↦ read_letters (with_switch TemporarySwitch seen) more;
-        86 ↦ Stop (OwnText version_text);
-        112 ↦
-          match more {
-            Nil ↦ WantsValue FolderOption seen (misuse b"option requires an argument -- 'p'");
-            Cons _ _ ↦ Continue (with_value FolderOption (list_to_bytes more) seen)
-          };
-        _ ↦
-          Stop
-            (misuse
-              (around
-                b"invalid option -- '"
-                (list_to_bytes (Cons UInt8 letter (Nil UInt8)))
-                b"'"))
-      }
+fn or_empty (value : Option Bytes) : Bytes =
+  match value {
+    None ↦ b"";
+    Some given ↦ given
   }
 
 fn with_switch (switch : Switch) (seen : Settings) : Settings =
@@ -229,13 +275,14 @@ fn switched (switch : Switch) (manner : Manner) : Manner =
       }
   }
 
-fn with_value (option : Valued) (value : Bytes) (seen : Settings) : Settings =
+fn with_folder (folder : Bytes) (seen : Settings) : Settings =
   match seen {
-    MkSettings manner folder suffix operands ↦
-      match option {
-        FolderOption ↦ MkSettings manner (Some Bytes value) suffix operands;
-        SuffixOption ↦ MkSettings manner folder (Some Bytes value) operands
-      }
+    MkSettings manner _ suffix operands ↦ MkSettings manner (Some Bytes folder) suffix operands
+  }
+
+fn with_suffix (suffix : Bytes) (seen : Settings) : Settings =
+  match seen {
+    MkSettings manner folder _ operands ↦ MkSettings manner folder (Some Bytes suffix) operands
   }
 
 fn with_operand (seen : Settings) (operand : Bytes) : Settings =
@@ -243,147 +290,6 @@ fn with_operand (seen : Settings) (operand : Bytes) : Settings =
     MkSettings manner folder suffix operands ↦
       MkSettings manner folder suffix (Cons Bytes operand operands)
   }
-
-fn with_operands (seen : Settings) (more : List Bytes) : Settings =
-  match more {
-    Nil ↦ seen;
-    Cons operand rest ↦ with_operands (with_operand seen operand) rest
-  }
-
-fn misuse (problem : Bytes) : Ending =
-  Refusal (bytes_concat problem b"\nTry 'mktemp --help' for more information.")
-
-fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
-  bytes_concat before (bytes_concat text after)
-```
-
-### Long options
-
-A long option may be shortened to any prefix that fits one name only, so `--dir`
-is `--directory`. The table has the order in which GNU lists the names when a
-prefix is ambiguous.
-
-```ken
-data LongKind = LongSwitch Switch | LongSuffix | LongFolder | LongText Bytes
-
-data LongName = MkLongName Bytes LongKind
-
-const long_names : List LongName =
-  Cons
-    LongName
-    (MkLongName b"--directory" (LongSwitch DirectorySwitch))
-    (Cons LongName (MkLongName b"--quiet" (LongSwitch QuietSwitch))
-    (Cons LongName (MkLongName b"--dry-run" (LongSwitch DrySwitch))
-    (Cons LongName (MkLongName b"--suffix" LongSuffix)
-    (Cons LongName (MkLongName b"--tmpdir" LongFolder)
-    (Cons LongName (MkLongName b"--help" (LongText help_text))
-    (Cons LongName (MkLongName b"--version" (LongText version_text))
-    (Nil LongName)))))))
-
--- A long option's name without its dashes, and what follows the first `=`.
-data Long = MkLong (List UInt8) (Option Bytes)
-
-fn split_value (octets : List UInt8) : Long =
-  match octets {
-    Nil ↦ MkLong (Nil UInt8) (None Bytes);
-    Cons first rest ↦
-      match first {
-        61 ↦ MkLong (Nil UInt8) (Some Bytes (list_to_bytes rest));
-        _ ↦
-          match split_value rest {
-            MkLong name value ↦ MkLong (Cons UInt8 first name) value
-          }
-      }
-  }
-
--- No name starts with another, so a full name is a prefix of itself only.
-fn read_long (seen : Settings) (argument : Bytes) (long : Long) : Step =
-  match long {
-    MkLong octets value ↦
-      match filter LongName
-        (long_starts_with (bytes_concat b"--" (list_to_bytes octets)))
-        long_names {
-        Nil ↦ Stop (misuse (around b"unrecognized option '" argument b"'"));
-        Cons only more ↦
-          match more {
-            Nil ↦ chosen seen only value;
-            Cons _ _ ↦
-              Stop
-                (misuse
-                  (bytes_concat
-                    (around b"option '" argument b"' is ambiguous; possibilities:")
-                    (possibilities (Cons LongName only more))))
-          }
-      }
-  }
-
-fn long_starts_with (start : Bytes) (entry : LongName) : Bool =
-  match entry {
-    MkLongName name _ ↦
-      match bytes_slice name 0 (bytes_length start) {
-        None ↦ False;
-        Some found ↦ bytes_deceq_eq found start
-      }
-  }
-
-fn possibilities (names : List LongName) : Bytes =
-  match names {
-    Nil ↦ b"";
-    Cons entry more ↦
-      match entry {
-        MkLongName name _ ↦ bytes_concat (around b" '" name b"'") (possibilities more)
-      }
-  }
-
-fn chosen (seen : Settings) (found : LongName) (value : Option Bytes) : Step =
-  match found {
-    MkLongName name kind ↦
-      match kind {
-        LongSwitch switch ↦ without_value name value (Continue (with_switch switch seen));
-        LongText text ↦ without_value name value (Stop (OwnText text));
-        LongFolder ↦ Continue (with_value FolderOption (or_empty value) seen);
-        LongSuffix ↦
-          match value {
-            None ↦
-              WantsValue
-                SuffixOption
-                seen
-                (misuse (around b"option '" name b"' requires an argument"));
-            Some suffix ↦ Continue (with_value SuffixOption suffix seen)
-          }
-      }
-  }
-
-fn without_value (name : Bytes) (value : Option Bytes) (step : Step) : Step =
-  match value {
-    None ↦ step;
-    Some _ ↦ Stop (misuse (around b"option '" name b"' doesn't allow an argument"))
-  }
-
-fn or_empty (value : Option Bytes) : Bytes =
-  match value {
-    None ↦ b"";
-    Some given ↦ given
-  }
-
-const version_text : Bytes = b"mktemp (Ken examples)\n"
-
-const help_text : Bytes =
-  bytes_join
-    (Cons Bytes b"usage: mktemp [OPTION]... [TEMPLATE]\n"
-    (Cons Bytes b"Make a new private file under a random name, and print the name.\n"
-    (Cons Bytes b"The last run of X in TEMPLATE, three or more, becomes random. Without\n"
-    (Cons Bytes b"TEMPLATE it is tmp.XXXXXXXXXX in the directory TMPDIR, or in /tmp.\n"
-    (Cons Bytes b"\n"
-    (Cons Bytes b"  -d, --directory      make a directory\n"
-    (Cons Bytes b"  -u, --dry-run        print a free name and make nothing\n"
-    (Cons Bytes b"  -q, --quiet          say nothing if the entry cannot be made\n"
-    (Cons Bytes b"      --suffix=TEXT    put TEXT after TEMPLATE, which must end in X\n"
-    (Cons Bytes b"  -p DIR, --tmpdir[=DIR]  make the entry in DIR, or in TMPDIR\n"
-    (Cons Bytes b"  -t                   make the entry in TMPDIR; TEMPLATE names no other\n"
-    (Cons Bytes b"      --help           print this text\n"
-    (Cons Bytes b"  -V, --version        print the tool's name\n"
-    (Nil Bytes))))))))))))))
 ```
 
 ## The template
@@ -416,7 +322,7 @@ fn plan_of (temporary : Option Bytes) (settings : Settings) : Result Ending Plan
                 suffix
                 (place_of (is_temporary manner) False folder temporary)
                 template;
-            Cons _ _ ↦ Err Ending Plan (misuse b"too many templates")
+            Cons _ _ ↦ Err Ending Plan (misuse b"mktemp" b"too many templates")
           }
       }
   }
@@ -1028,7 +934,7 @@ about a failed write of its name. With `-u` a failed write is still reported,
 and so are wrong arguments. That is what GNU does.
 
 ```ken
-proc finish
+proc tell_name
       (cap : Cap FullAccess) (plan : Plan) (found : Outcome)
     : HostIO FullAccess ExitCode
     visits [FS, Console] =
@@ -1048,7 +954,7 @@ proc finish
                     Ok _ ↦ host_pure FullAccess ExitCode ExitCode.Success;
                     Err cause ↦
                       match dry {
-                        True ↦ complain (write_problem cause);
+                        True ↦ name_lost cause;
                         False ↦
                           host_bind
                             FullAccess
@@ -1058,7 +964,11 @@ proc finish
                               FullAccess
                               (Result FileError Unit)
                               (remove_entry cap directory path))
-                            (λ_. complain_unless quiet (write_problem cause))
+                            (λ_.
+                              match quiet {
+                                True ↦ host_pure FullAccess ExitCode (ExitCode.Failure 1);
+                                False ↦ name_lost cause
+                              })
                       }
                   });
             NotMade cause ↦
@@ -1088,7 +998,9 @@ proc remove_entry
     False ↦ remove_file FullAccess cap path
   }
 
-fn write_problem (cause : IOError) : Bytes = bytes_concat b"write error: " (io_error_text cause)
+-- Nothing is said if the reader of a pipe has gone.
+proc name_lost (cause : IOError) : HostIO FullAccess ExitCode visits [Console] =
+  finish FullAccess b"mktemp" (report_write (Err IOError Unit cause) no_report)
 
 proc put (text : Bytes) : HostIO FullAccess (Result IOError Unit) visits [Console] =
   host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text)
@@ -1104,53 +1016,23 @@ proc put (text : Bytes) : HostIO FullAccess (Result IOError Unit) visits [Consol
 These are GNU's codes.
 
 ```ken
-proc finish_early (ending : Ending) : HostIO FullAccess ExitCode visits [Console] =
-  match ending {
-    Refusal problem ↦ complain problem;
-    OwnText text ↦
-      host_bind
-        FullAccess
-        (Result IOError Unit)
-        ExitCode
-        (put text)
-        (λwritten.
-          match written {
-            Ok _ ↦ host_pure FullAccess ExitCode ExitCode.Success;
-            Err cause ↦ complain (write_problem cause)
-          })
-  }
-
 proc complain_unless
       (quiet : Bool) (message : Bytes)
     : HostIO FullAccess ExitCode
     visits [Console] =
   match quiet {
     True ↦ host_pure FullAccess ExitCode (ExitCode.Failure 1);
-    False ↦ complain message
+    False ↦ stop FullAccess b"mktemp" message
   }
-
--- Writes `mktemp: ` and the message to stderr, and exits with 1 whether or not it could
--- be written.
-proc complain (message : Bytes) : HostIO FullAccess ExitCode visits [Console] =
-  host_bind
-    FullAccess
-    (Result IOError Unit)
-    ExitCode
-    (host_console
-      FullAccess
-      (Result IOError Unit)
-      (write ConsoleStream.Stderr (around b"mktemp: " message b"\n")))
-    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure 1))
 ```
 
 ## Divergences from GNU
 
 Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 
-- **A pipe whose reader has gone.** GNU is ended by SIGPIPE without a word, and
-  the new entry stays. `ken` ignores that signal, so the tool removes the entry,
-  reports `write error: Broken pipe` and exits 1, as GNU does where SIGPIPE is
-  ignored.
+- **A pipe whose reader has gone.** GNU is ended by SIGPIPE, and the new entry
+  stays. `ken` ignores that signal, so the tool removes the entry and exits with 1.
+  Neither prints anything.
 - **A closed standard output** takes the name, with exit 0, and the entry stays.
   GNU removes it, prints `write error: Bad file descriptor` and exits 1.
 - **No random octets.** If the kernel gives none, the tool makes nothing, says
@@ -1166,10 +1048,7 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   letters.
 - **The law is split into blocks.** One equation over all 256 octets takes the
   kernel about four times as long as the four equations over 62 octets each.
-- **No native build.** `ken native-build` refuses this page after seconds, first
-  with `one response Vis selects a constructor with more than one host response
-  occurrence`. The place is a host call that picks between a file and a
-  directory. With two calls instead, it goes further and refuses a closure
-  argument. The tool runs under `ken run` and makes no native claim.
-- **Copied code.** The option loop follows `examples/ln`. No catalog package
-  holds it.
+- **The tool builds natively.** An earlier `ken` refused a host call that picks
+  between a file and a directory. The program answered as GNU does for 400 made-up
+  command lines, where the characters at random were not compared. The rows of this
+  tool's test run it under `ken run` only.

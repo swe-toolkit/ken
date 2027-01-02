@@ -1,249 +1,271 @@
-//! APP-COREUTILS-SEQ: the literate `examples/seq/seq.ken.md` on a real
-//! host, through `ken run`.
+//! APP-COREUTILS-SEQ: the literate `examples/seq/seq.ken.md` on a real host.
 //!
-//! The stdout constants are recorded from GNU coreutils 9.7 `seq` with
-//! `LC_ALL=C` on the same argv, not computed from the tool, with two
-//! exceptions. `the_separator_continues_across_writes` builds bytes equal to
-//! GNU's in Rust. The negative row of `values_past_2_to_the_64_stay_exact`
-//! is the tool's own, since GNU rounds there, as its comment says. The zero
-//! increment rows compare the first stderr line GNU prints. The usage rows
-//! are the tool's own: GNU accepts floating point and exits 1 for an invalid
-//! invocation, while the tool takes integers only and exits 2 with its usage
-//! line, a divergence `seq.ken.md` states. The exit codes follow the tac
-//! scheme.
+//! The output, the messages and the exit codes are recorded from GNU coreutils 9.7 `seq` with
+//! `LC_ALL=C` on the same arguments. No test runs a `seq` program.
+//! `the_separator_continues_across_writes` builds bytes equal to GNU's in Rust. The tests named
+//! `*_as_stated` pin the tool's own answers and say what GNU does.
 #![cfg(target_os = "linux")]
 
-use std::fs::File;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::path::Path;
 
-// One run took about 6 s locally, checking included. Twenty times that
-// absorbs a shared CI runner.
-const RUN: Duration = Duration::from_secs(120);
+#[path = "support/stream_rows.rs"]
+mod stream_rows;
+use stream_rows::{check_rows, ken_run, of, row, Stdout};
 
-const USAGE: &[u8] = b"usage: seq [-s SEP] [-w] [FIRST [INCREMENT]] LAST\n";
+const TOOL: &str = "seq";
 
-fn source() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/seq/seq.ken.md")
-}
+/// The tool reads no file.
+fn fill(_dir: &Path) {}
 
-struct Ran {
-    code: i32,
-    stdout: Vec<u8>,
-    stderr: Vec<u8>,
-}
-
-/// Runs the tool with `args` in a fresh empty directory. `full_stdout` sends
-/// stdout to `/dev/full`, so every write to it fails.
-fn run(args: &[&str], full_stdout: bool) -> Ran {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
-    let stdout = if full_stdout {
-        File::options().write(true).open("/dev/full").unwrap()
-    } else {
-        File::create(dir.path().join("stdout")).unwrap()
-    };
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
-    command
-        .arg("run")
-        .arg(source())
-        .arg("--")
-        .args(args)
-        .current_dir(dir.path())
-        .env_remove("RUST_MIN_STACK")
-        .stdin(Stdio::null())
-        .stdout(stdout)
-        .stderr(File::create(dir.path().join("stderr")).unwrap());
-    let started = Instant::now();
-    let mut child = command.spawn().expect("spawn ken run");
-    let status = loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            break status;
-        }
-        if started.elapsed() > RUN {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("ken run exceeded {RUN:?}");
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    eprintln!("seq {args:?}: {:?} (watchdog {RUN:?})", started.elapsed());
-    Ran {
-        code: status.code().expect("the tool exited with a code"),
-        stdout: if full_stdout {
-            Vec::new()
-        } else {
-            std::fs::read(dir.path().join("stdout")).unwrap()
-        },
-        stderr: std::fs::read(dir.path().join("stderr")).unwrap(),
-    }
-}
-
-/// Runs one row and asserts exit 0, exactly `expected` on stdout, and
-/// nothing on stderr.
-fn prints(args: &[&str], expected: &[u8]) {
-    let ran = run(args, false);
-    assert_eq!(
-        ran.code,
-        0,
-        "seq {args:?}: {:?}",
-        String::from_utf8_lossy(&ran.stderr)
-    );
-    assert_eq!(
-        ran.stdout,
-        expected,
-        "seq {args:?}: {:?}",
-        String::from_utf8_lossy(&ran.stdout)
-    );
-    assert!(ran.stderr.is_empty(), "seq {args:?}");
-}
-
-#[test]
-fn equal_width_counts_the_minus_sign() {
-    prints(&["-w", "-3", "3"], b"-3\n-2\n-1\n00\n01\n02\n03\n");
-    prints(&["-w", "10", "-3", "-2"], b"10\n07\n04\n01\n-2\n");
-}
-
-#[test]
-fn a_negative_descending_sequence_pads_after_the_sign() {
-    prints(&["-w", "-1", "-3", "-12"], b"-01\n-04\n-07\n-10\n");
-}
-
-/// The width is that of the wider of the FIRST and LAST operands as
-/// written: LAST counts though it is never printed, leading zeros count, a
-/// plus sign does not, and INCREMENT does not.
+/// Promise class: normative compatibility vector. The width is that of the wider of the FIRST
+/// and LAST operands as written: LAST counts though it is never printed, leading zeros and the
+/// minus sign count, blanks and a plus sign do not, and INCREMENT does not. The zeros go after
+/// the minus sign.
 #[test]
 fn equal_width_comes_from_the_operand_text() {
-    prints(&["-w", "1", "4", "10"], b"01\n05\n09\n");
-    prints(&["-w", "001", "3"], b"001\n002\n003\n");
-    prints(&["-w", "+3", "9"], b"3\n4\n5\n6\n7\n8\n9\n");
-    prints(&["-w", "1", "0010", "30"], b"01\n11\n21\n");
-    prints(&["-w", "007", "9"], b"007\n008\n009\n");
-    prints(&["-w", "-05", "0"], b"-05\n-04\n-03\n-02\n-01\n000\n");
-    prints(&["-w", "1", "100", "5"], b"1\n");
+    let rows = vec![
+        of("-w -3 3", "-3\n-2\n-1\n00\n01\n02\n03\n"),
+        of("-w 10 -3 -2", "10\n07\n04\n01\n-2\n"),
+        of("-w -1 -3 -12", "-01\n-04\n-07\n-10\n"),
+        of("-w 1 4 10", "01\n05\n09\n"),
+        of("-w 001 3", "001\n002\n003\n"),
+        of("-w +3 9", "3\n4\n5\n6\n7\n8\n9\n"),
+        of("-w 1 0010 30", "01\n11\n21\n"),
+        of("-w 007 9", "007\n008\n009\n"),
+        of("-w -05 0", "-05\n-04\n-03\n-02\n-01\n000\n"),
+        of("-w 1 100 5", "1\n"),
+        row(&["-w", " 2", "3"], "2\n3\n"),
+        row(&["-w", "\t+2", "3"], "2\n3\n"),
+    ];
+    check_rows("equal_width_comes_from_the_operand_text", rows);
 }
 
+/// Promise class: normative compatibility vector.
 #[test]
-fn the_separator_goes_between_values_not_after_the_last() {
-    prints(&["-s,", "3"], b"1,2,3\n");
-    prints(&["-s", "ab", "-w", "2"], b"1ab2\n");
+fn sequences_match_gnu() {
+    let rows = vec![
+        of("5 -2 0", "5\n3\n1\n"),
+        of("-1 -2 -5", "-1\n-3\n-5\n"),
+        of("1 0", ""),
+        of("0", ""),
+        of("-3", ""),
+        of("-3 -1", "-3\n-2\n-1\n"),
+        of("+2 3", "2\n3\n"),
+        of("3 -1", ""),
+        of(
+            "18446744073709551615 18446744073709551617",
+            "18446744073709551615\n18446744073709551616\n18446744073709551617\n",
+        ),
+        row(&[" 2", "3"], "2\n3\n"),
+        row(&["\t-1"], ""),
+    ];
+    check_rows("sequences_match_gnu", rows);
 }
 
-/// The tool writes up to 100 values at a time, so 205 values take three
-/// writes. The expected bytes are built here and equal GNU `seq -s, 205`:
-/// a comma between every two values, the two pairs that straddle a write
-/// included, and one LF at the end.
+/// The tool writes up to 100 values at a time, so 205 values take three writes. The expected
+/// bytes are built here and equal GNU `seq -s, 205`: a comma between every two values, the two
+/// pairs that straddle a write included, and one LF at the end.
 #[test]
 fn the_separator_continues_across_writes() {
     let values: Vec<String> = (1..=205).map(|value| value.to_string()).collect();
-    prints(
-        &["-s,", "205"],
-        format!("{}\n", values.join(",")).as_bytes(),
+    let all = format!("{}\n", values.join(","));
+    check_rows(
+        "the_separator_continues_across_writes",
+        vec![of("-s, 205", all)],
     );
 }
 
+/// Promise class: normative compatibility vector. The first operand ends the options, and a
+/// negative number is an operand, but not after `-s` or `--separator` without a value.
 #[test]
-fn a_negative_increment_counts_down() {
-    prints(&["5", "-2", "0"], b"5\n3\n1\n");
-    prints(&["-1", "-2", "-5"], b"-1\n-3\n-5\n");
-}
-
-#[test]
-fn a_sequence_that_starts_past_last_prints_nothing() {
-    prints(&["1", "0"], b"");
-}
-
-/// The first row is GNU's. The second is the tool's own: GNU computes a
-/// negative sequence in `long double` and starts it at
-/// `-18446744073709551616`, a divergence `seq.ken.md` states.
-#[test]
-fn values_past_2_to_the_64_stay_exact() {
-    prints(
-        &["18446744073709551615", "18446744073709551617"],
-        b"18446744073709551615\n18446744073709551616\n18446744073709551617\n",
-    );
-    prints(
-        &["-18446744073709551617", "-18446744073709551615"],
-        b"-18446744073709551617\n-18446744073709551616\n-18446744073709551615\n",
-    );
-}
-
-#[test]
-fn option_spellings_match_gnu() {
-    prints(&["3"], b"1\n2\n3\n");
-    prints(&["-ws,", "3"], b"1,2,3\n");
-    prints(&["-sw", "3"], b"1w2w3\n");
-    prints(&["-s", "-1", "3"], b"1-12-13\n");
-    prints(&["-w", "--", "-2", "0"], b"-2\n-1\n00\n");
-    prints(&["--", "3"], b"1\n2\n3\n");
-}
-
-/// GNU's first stderr line, with the operand quoted as given.
-#[test]
-fn a_zero_increment_exits_1_and_names_the_operand() {
-    for (args, stderr) in [
-        (
-            ["1", "0", "5"],
-            &b"seq: invalid Zero increment value: '0'\n"[..],
-        ),
-        (
-            ["1", "00", "5"],
-            b"seq: invalid Zero increment value: '00'\n",
-        ),
-        (
-            ["1", "-0", "5"],
-            b"seq: invalid Zero increment value: '-0'\n",
-        ),
-    ] {
-        let ran = run(&args, false);
-        assert_eq!(ran.code, 1, "seq {args:?}");
-        assert!(ran.stdout.is_empty(), "seq {args:?}");
-        assert_eq!(
-            ran.stderr,
-            stderr,
-            "seq {args:?}: {:?}",
-            String::from_utf8_lossy(&ran.stderr)
-        );
-    }
-}
-
-/// Integers only: a fractional, exponent or hexadecimal operand is invalid,
-/// as are a bad option, a missing SEP, a missing LAST, a fourth operand and
-/// an option after the first operand.
-#[test]
-fn invalid_invocations_exit_2_with_usage() {
-    let rows: [&[&str]; 10] = [
-        &["1.5"],
-        &["1e2"],
-        &["0x10"],
-        &["1", "1", "+-3"],
-        &["-x", "3"],
-        &["--equal-width", "3"],
-        &["-s"],
-        &[],
-        &["1", "2", "3", "4"],
-        &["1", "-w", "3"],
+fn options_match_gnu() {
+    let rows = vec![
+        of("3", "1\n2\n3\n"),
+        of("-s, 3", "1,2,3\n"),
+        of("-s ab -w 2", "1ab2\n"),
+        of("-ws, 3", "1,2,3\n"),
+        of("-sw 3", "1w2w3\n"),
+        of("-s -1 3", "1-12-13\n"),
+        of("-s -5 3", "1-52-53\n"),
+        of("-s -5 -1 1", "-1-50-51\n"),
+        of("-ws -5 -1 1", "-1-500-501\n"),
+        of("-w -- -2 0", "-2\n-1\n00\n"),
+        of("-- 3", "1\n2\n3\n"),
+        of("-- -3 -1", "-3\n-2\n-1\n"),
+        of("--equal-width 9 10", "09\n10\n"),
+        of("--eq 9 10", "09\n10\n"),
+        of("--e 9 10", "09\n10\n"),
+        of("--separator=: 3", "1:2:3\n"),
+        of("--separator : 3", "1:2:3\n"),
+        of("--sep -5 3", "1-52-53\n"),
+        of("--s -5 -1 1", "-1-50-51\n"),
+        of("--separator= 3", "123\n"),
+        row(&["-s", "", "3"], "123\n"),
+        row(&["--separator", "", "3"], "123\n"),
+        of("-s: -s, 3", "1,2,3\n"),
+        of("-s: --sep=, 3", "1,2,3\n"),
+        of("-s: -w --equal-width 9 10", "09:10\n"),
+        of("--separator=-5 -1 1", "-1-50-51\n"),
+        of("-w -3 -1", "-3\n-2\n-1\n"),
+        row(&["-s", "\n", "2"], "1\n2\n"),
+        row(&["-s", "é", "2"], b"1\xc3\xa92\n"),
+        of("3", "1\n2\n3\n").posix(),
+        of("-w 9 10", "09\n10\n").posix(),
     ];
-    for args in rows {
-        let ran = run(args, false);
-        assert_eq!(ran.code, 2, "seq {args:?}");
-        assert!(ran.stdout.is_empty(), "seq {args:?}");
-        assert_eq!(
-            ran.stderr,
-            USAGE,
-            "seq {args:?}: {:?}",
-            String::from_utf8_lossy(&ran.stderr)
-        );
-    }
+    check_rows("options_match_gnu", rows);
 }
 
-/// Promise class: normative compatibility vector; GNU's message and exit code.
+/// Promise class: normative compatibility vector.
+#[test]
+fn refusals_match_gnu() {
+    let rows = vec![
+        of("", "").misuses("missing operand"),
+        of("-w", "").misuses("missing operand"),
+        of("--", "").misuses("missing operand"),
+        of("1 2 3 4", "").misuses("extra operand '4'"),
+        of("1 2 3 4 5", "").misuses("extra operand '4'"),
+        of("x", "").misuses("invalid floating point argument: 'x'"),
+        of("x y", "").misuses("invalid floating point argument: 'x'"),
+        of("1 y", "").misuses("invalid floating point argument: 'y'"),
+        of("1 2 z", "").misuses("invalid floating point argument: 'z'"),
+        of("1 x y", "").misuses("invalid floating point argument: 'x'"),
+        row(&[""], "").misuses("invalid floating point argument: ''"),
+        of("-", "").misuses("invalid floating point argument: '-'"),
+        of("3 -w", "").misuses("invalid floating point argument: '-w'"),
+        of("1 -s, 3", "").misuses("invalid floating point argument: '-s,'"),
+        of("-5 -w 3", "").misuses("invalid floating point argument: '-w'"),
+        of("-- -w 3", "").misuses("invalid floating point argument: '-w'"),
+        of("+-3", "").misuses("invalid floating point argument: '+-3'"),
+        of("--3", "").misuses("unrecognized option '--3'"),
+        of("-x 3", "").misuses("invalid option -- 'x'"),
+        of("-w5 3", "").misuses("invalid option -- '5'"),
+        of("-wx", "").misuses("invalid option -- 'x'"),
+        of("-s", "").misuses("option requires an argument -- 's'"),
+        of("-ws", "").misuses("option requires an argument -- 's'"),
+        of("3 -s", "").misuses("invalid floating point argument: '-s'"),
+        of("--separator", "").misuses("option '--separator' requires an argument"),
+        of("--sep", "").misuses("option '--separator' requires an argument"),
+        of("--equal-width=1 3", "").misuses("option '--equal-width' doesn't allow an argument"),
+        of("--e=1 3", "").misuses("option '--equal-width' doesn't allow an argument"),
+        of("--help=1", "").misuses("option '--help' doesn't allow an argument"),
+        of("--nope 3", "").misuses("unrecognized option '--nope'"),
+        of("--nope=3", "").misuses("unrecognized option '--nope=3'"),
+        of("--=3", "").misuses("option '--=3' is ambiguous; possibilities: '--equal-width' '--format' '--separator' '--help' '--version'"),
+        of("--h=1", "").misuses("option '--help' doesn't allow an argument"),
+        of("--v=1", "").misuses("option '--version' doesn't allow an argument"),
+        of("1 0 5", "").misuses("invalid Zero increment value: '0'"),
+        of("1 00 5", "").misuses("invalid Zero increment value: '00'"),
+        of("1 -0 5", "").misuses("invalid Zero increment value: '-0'"),
+        of("1 +0 5", "").misuses("invalid Zero increment value: '+0'"),
+        of("1 0 x", "").misuses("invalid Zero increment value: '0'"),
+        of("x 0 1", "").misuses("invalid floating point argument: 'x'"),
+        of("-x x", "").misuses("invalid option -- 'x'"),
+        of("x -x", "").misuses("invalid floating point argument: 'x'"),
+        of("-s, x", "").misuses("invalid floating point argument: 'x'"),
+        row(&["a'b"], "").misuses("invalid floating point argument: 'a\\'b'"),
+        row(&["a\nb"], "").misuses("invalid floating point argument: 'a\\nb'"),
+    ];
+    check_rows("refusals_match_gnu", rows);
+}
+
+/// Promise class: normative compatibility vector; GNU's messages and exit codes.
 #[test]
 fn a_failed_write_matches_gnu() {
-    let ran = run(&["3"], true);
-    assert_eq!(ran.code, 1);
-    assert_eq!(
-        String::from_utf8_lossy(&ran.stderr),
-        "seq: write error: No space left on device\n"
+    let rows = vec![
+        of("3", "")
+            .into_full()
+            .reports(&["write error: No space left on device"]),
+        of("1 0", "").into_full(),
+        of("x", "")
+            .into_full()
+            .misuses("invalid floating point argument: 'x'"),
+        of("-s, 300", "")
+            .into_full()
+            .reports(&["write error: No space left on device"]),
+    ];
+    check_rows("a_failed_write_matches_gnu", rows);
+}
+
+/// The tool's own answers. Promise class: transition sentinel for the refused numbers and for
+/// `--format`, which go when the tool takes them; normative compatibility vector for the rest.
+#[test]
+fn each_divergence_is_as_stated() {
+    let whole = |operand: &str| {
+        row(&[operand], "").reports(&[&format!("only whole numbers are supported: '{operand}'")])
+    };
+    let format = "unsupported option '--format'";
+    let help = "\
+usage: seq [OPTION]... [FIRST [INCREMENT]] LAST
+Print the whole numbers from FIRST to LAST in steps of INCREMENT. Both are 1
+if they are not given.
+
+  -w, --equal-width    zeros in front, so that all are equally wide
+  -s, --separator=SEP  SEP between the values, not a newline
+      --help           print this text
+      --version        print the tool's name
+";
+    let mut gone = of("3", "").reports(&[]);
+    gone.stdout_is = Stdout::Gone;
+    let rows = vec![
+        // GNU prints these sequences.
+        whole("1.5"),
+        whole(".5"),
+        whole("-.5"),
+        whole("-1.5"),
+        whole("1e2"),
+        whole("0x10"),
+        whole("+1.0"),
+        whole(" 2."),
+        of("-w -.5 2", "").reports(&["only whole numbers are supported: '-.5'"]),
+        of("1 1.5 x", "").reports(&["only whole numbers are supported: '1.5'"]),
+        of("-s -.5 1.5", "").reports(&["only whole numbers are supported: '1.5'"]),
+        // GNU goes on without an end.
+        whole("inf"),
+        // GNU says `invalid 'not-a-number' argument: 'nan'`.
+        whole("nan"),
+        // GNU calls these an `invalid floating point argument`.
+        whole("5x"),
+        whole("3-"),
+        whole("-5x-"),
+        whole("3 "),
+        // GNU takes a format.
+        of("-f %g 3", "").reports(&[format]),
+        of("-wf%g 3", "").reports(&[format]),
+        of("--format=%g 3", "").reports(&[format]),
+        of("--f %g 3", "").reports(&[format]),
+        // GNU computes a negative sequence in `long double` and starts this one at
+        // `-18446744073709551616`.
+        of(
+            "-18446744073709551617 -18446744073709551615",
+            "-18446744073709551617\n-18446744073709551616\n-18446744073709551615\n",
+        ),
+        // GNU prints `18446744073709551616` twice.
+        of(
+            "-w 18446744073709551615 18446744073709551617",
+            "18446744073709551615\n18446744073709551616\n18446744073709551617\n",
+        ),
+        // GNU keeps the sign of a negative zero.
+        of("-w -0 1", "00\n01\n"),
+        of("-0 1", "0\n1\n"),
+        of("--help", help),
+        of("-w --he x", help),
+        of("--version", "seq (Ken examples)\n"),
+        // GNU is ended by SIGPIPE.
+        gone,
+    ];
+    check_rows("each_divergence_is_as_stated", rows);
+}
+
+/// Promise class: normative compatibility vector. The same through `ken run`, and the tool's own
+/// answer for a closed standard output, where GNU says `write error: Bad file descriptor`.
+#[test]
+fn ken_run_prints_a_sequence() {
+    let printed = (
+        Some(0),
+        b"01,02,03,04,05,06,07,08,09,10\n".to_vec(),
+        String::new(),
     );
+    assert_eq!(ken_run("-ws, 10", ""), printed);
+    let closed = (Some(0), Vec::new(), String::new());
+    assert_eq!(ken_run("3", ">&-"), closed);
 }

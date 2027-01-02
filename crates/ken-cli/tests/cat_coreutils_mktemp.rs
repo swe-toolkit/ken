@@ -116,6 +116,12 @@ impl Row {
         self
     }
 
+    /// Exit 1, and nothing on stderr.
+    fn ends_silently(mut self) -> Row {
+        self.exit = 1;
+        self
+    }
+
     fn makes(mut self, kind: char, mode: u32, name: &str) -> Row {
         self.made = Some((kind, mode, name.into()));
         self
@@ -692,12 +698,8 @@ fn each_divergence_is_as_stated() {
         row("--version").prints("mktemp (Ken examples)"),
         row("-V a b").prints("mktemp (Ken examples)"),
         // GNU is ended by SIGPIPE, and the entry stays.
-        row("aXXX")
-            .into(Out::Gone)
-            .fails("write error: Broken pipe"),
-        row("-d aXXX")
-            .into(Out::Gone)
-            .fails("write error: Broken pipe"),
+        row("aXXX").into(Out::Gone).ends_silently(),
+        row("-d aXXX").into(Out::Gone).ends_silently(),
         // GNU removes the entry, reports `Bad file descriptor` and exits 1.
         row("aXXX").into(Out::Closed).makes('f', 0o600, "a###"),
     ];
