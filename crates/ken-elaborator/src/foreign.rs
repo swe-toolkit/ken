@@ -107,6 +107,7 @@ pub struct ForeignBinding {
 // ─── Foreign environment ──────────────────────────────────────────────────────
 
 /// Registry of all elaborated `foreign` bindings (`38 §2`).
+#[derive(Clone)]
 pub struct ForeignEnv {
     /// Bindings keyed by the Ken name of the foreign.
     pub bindings: HashMap<String, ForeignBinding>,

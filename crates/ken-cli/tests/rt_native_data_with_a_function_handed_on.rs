@@ -5,16 +5,12 @@
 //! SOURCE: `spec/40-runtime/42-evaluation.md` §2 (both lanes give the same answer) and §3 (a
 //! constructor is strict in its fields).
 //!
-//! Durable invariant for every row but those of `still_refused`. MEASURED: the native build
-//! succeeds, and both lanes end with the stated exit code for no argument up to three; where
-//! a field divides by zero, both stop, and the same program answers for another number.
-//! CLAIMED: native code reads each field from the place where it was put, and computes it
-//! once and where the interpreter does. THE GAP: the listed types. The value is written as
-//! its constructor somewhere in the program; `still_refused` names the forms where the run
-//! decides which value it is.
-//!
-//! `still_refused` holds transition sentinels, with a promise of their own: the build refuses
-//! and makes no wrong program. Each names its boundary and what retires it.
+//! Durable invariant for every row. MEASURED: the native build succeeds, and both lanes end
+//! with the stated exit code for no argument up to three; where a field divides by zero, both
+//! stop, and the same program answers for another number. CLAIMED: native code reads each
+//! field from the place where it was put, and computes it once and where the interpreter
+//! does. THE GAP: the listed types. Except in the last test, the value is written as its
+//! constructor somewhere in the program.
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
 use std::path::PathBuf;
@@ -612,136 +608,61 @@ fn answer (n : Int) : Int = go (None Loop) n"
     }
 }
 
-/// Transition sentinels, not a promise that these forms stay out: each says which boundary
-/// it stands at and what retires it. Their promise is that the build refuses, so that no
-/// wrong program is made. All of them run in the interpreter.
-mod still_refused {
-    use super::*;
-
-    #[track_caller]
-    fn refused(name: &str, declarations: &str, answer: &str, codes: [i32; 2]) {
-        let program = Program::new(&format!(
-            "{declarations}\nfn answer (n : Int) : Int = {answer}"
-        ));
-        for (arguments, code) in codes.into_iter().enumerate() {
-            let run = program.interpreted(arguments);
-            assert_eq!(
-                run.status.code(),
-                Some(code),
-                "{name}, {arguments}: {run:?}"
-            );
-        }
-        let refusal = program.built().expect_err(name);
-        assert!(refusal.contains("error[N0001]"), "{name}: {refusal}");
-    }
-
-    /// Boundary: which constructor or which value it is, the run decides, and native code
-    /// has no value for the function in it. Retired by
-    /// LANG-NATIVE-FUNCTION-IN-ONE-CONSTRUCTOR-DATA-IN-ANOTHER for the first, and by a
-    /// package that takes a chosen value apart in front of a loop for the second.
-    #[test]
-    fn a_value_that_the_run_chooses() {
-        refused(
+/// The value is none that a second form of the loop can take apart: the run decides which one it
+/// is, its type has an index, only an argument says that a function is in it, or it stands in
+/// a value of its own type. The functions are stored as data then
+/// (LANG-NATIVE-FUNCTIONS-IN-A-LIST-MADE-AT-RUN-TIME), as those in a list are; the rows for
+/// lists stand in `rt_native_functions_in_a_list.rs`.
+#[test]
+fn a_value_whose_parts_the_loop_does_not_get() {
+    for (name, declarations, answer, codes) in [
+        (
             "two constructors",
             "data Step = Add (Int → Int → Int) | Plain Int
 fn run (b : Step) (s : Int) (w : List Int) : Int = match w {
-  Nil ↦ s; Cons x r ↦ match b { Add f ↦ run b (f s x) r; Plain k ↦ run b (add_int s k) r } }",
+  Nil ↦ s; Cons x r ↦ match b { Add f ↦ run b (f s x) r; Plain k ↦ run b (add_int s k) r } }".to_string(),
             "run (Add (λs. λx. add_int (mul_int s (add_int n 1)) x)) 1 two",
-            [7, 14],
-        );
-        refused(
+            [7, 14, 23, 34],
+        ),
+        (
             "a choice",
-            &format!(
+            format!(
                 "{RUN}
 fn pick (n : Int) : Box = match leq_int n 0 {{
   True ↦ MkBox (λs. λx. add_int s x) n; False ↦ MkBox (λs. λx. mul_int s x) n }}"
             ),
             "run (pick n) 1 two",
-            [7, 11],
-        );
-    }
-
-    /// Boundary: the parts of a type are those of its one constructor. For a type with an
-    /// index that constructor may have another type than the argument. Retired when `made` in
-    /// `taken_apart.rs` takes such a type.
-    #[test]
-    fn a_type_with_an_index() {
-        refused(
+            [7, 11, 14, 17],
+        ),
+        (
             "an index",
             "data Tag : Nat → Type where { MkTag : (Int → Int) → Tag Zero }
 fn run (b : Tag Zero) (s : Int) (w : List Int) : Int =
-  match w { Nil ↦ s; Cons x r ↦ run b (add_int s x) r }",
+  match w { Nil ↦ s; Cons x r ↦ run b (add_int s x) r }".to_string(),
             "add_int n (run (MkTag (λx. x)) 1 two)",
-            [7, 8],
-        );
-    }
-
-    /// Boundary: a list is handed on whole, and native code has no value for a function in it.
-    /// That holds for a list of functions as for a command with subcommands, also if nobody
-    /// reads the list. Retired by LANG-NATIVE-FUNCTIONS-IN-A-LIST-MADE-AT-RUN-TIME.
-    #[test]
-    fn a_function_in_a_list() {
-        refused(
-            "a list of functions",
-            "fn run (fs : List (Int → Int)) (s : Int) (w : List Int) : Int =
-  match w { Nil ↦ s; Cons x r ↦ run fs (add_int s x) r }",
-            "run (Cons (Int → Int) (λx. mul_int x n) (Nil (Int → Int))) n two",
-            [6, 7],
-        );
-        let chain = "data Chain = MkChain (List Chain) (Int → Int)
-const none : List Chain = Nil Chain";
-        refused(
-            "a command with a subcommand",
-            &format!(
-                "{chain}
-fn run (b : Chain) (s : Int) (w : List Int) : Int = match w {{
-  Nil ↦ s; Cons x r ↦ match b {{ MkChain _ f ↦ run b (add_int x (f s)) r }} }}"
-            ),
-            "run (MkChain (Cons Chain (MkChain none (λx. x)) none) (λx. mul_int x (add_int n 2))) 1 two",
-            [14, 23],
-        );
-        refused(
-            "a subcommand by its place",
-            &format!(
-                "{chain}
-fn at (k : Int) (cs : List Chain) (other : Chain) : Chain = match cs {{
-  Nil ↦ other; Cons c r ↦ match leq_int k 0 {{ True ↦ c; False ↦ at (sub_int k 1) r other }} }}
-fn sub (b : Chain) (k : Int) (s : Int) : Int =
-  match b {{ MkChain cs _ ↦ match at k cs b {{ MkChain _ g ↦ g s }} }}"
-            ),
-            "sub (MkChain (Cons Chain (MkChain none (λx. add_int x 10))
-  (Cons Chain (MkChain none (λx. mul_int x 7)) none)) (λx. x)) n 3",
-            [13, 21],
-        );
-    }
-
-    /// Boundary: a type that stands in its own fields is taken apart once, and stays whole
-    /// among its own parts, so that the compiler comes to an end. Here it is also its own
-    /// parameter. Retired when the type is remembered with its parameters.
-    #[test]
-    fn a_type_in_its_own_fields_that_is_given_to_itself() {
-        refused(
-            "one in the other",
-            "data Link a = MkLink (List (Link a)) a
-fn run (b : Link (Link (Int → Int))) (s : Int) (w : List Int) : Int = match w {
-  Nil ↦ s; Cons x r ↦ match b { MkLink _ c ↦ match c { MkLink _ f ↦ run b (add_int x (f s)) r } } }",
-            "run (MkLink (Link (Int → Int)) (Nil (Link (Link (Int → Int))))
-  (MkLink (Int → Int) (Nil (Link (Int → Int))) (λx. mul_int x (add_int n 2)))) 1 two",
-            [14, 23],
-        );
-    }
-
-    /// Boundary: the function is compiled for every type `a`, and only a call says that `a`
-    /// is a type of functions. Retired by a build that compiles it once for each such type.
-    #[test]
-    fn a_function_that_only_a_type_argument_shows() {
-        refused(
+            [7, 8, 9, 10],
+        ),
+        (
             "a type argument",
             "data Held a = MkHeld a
 fn run (a : Type) (by : a → Int → Int) (b : Held a) (s : Int) (w : List Int) : Int = match w {
-  Nil ↦ s; Cons x r ↦ match b { MkHeld f ↦ run a by b (add_int x (by f s)) r } }",
+  Nil ↦ s; Cons x r ↦ match b { MkHeld f ↦ run a by b (add_int x (by f s)) r } }".to_string(),
             "run (Int → Int) (λf. λx. f x) (MkHeld (Int → Int) (λx. mul_int x (add_int n 2))) 1 two",
-            [14, 23],
-        );
+            [14, 23, 34, 47],
+        ),
+        (
+            "a type in its own fields that is given to itself",
+            "data Link a = MkLink (List (Link a)) a
+fn run (b : Link (Link (Int → Int))) (s : Int) (w : List Int) : Int = match w {
+  Nil ↦ s; Cons x r ↦ match b { MkLink _ c ↦ match c { MkLink _ f ↦ run b (add_int x (f s)) r } } }".to_string(),
+            "run (MkLink (Link (Int → Int)) (Nil (Link (Link (Int → Int))))
+  (MkLink (Int → Int) (Nil (Link (Int → Int))) (λx. mul_int x (add_int n 2)))) 1 two",
+            [14, 23, 34, 47],
+        ),
+    ] {
+        Program::new(&format!(
+            "{declarations}\nfn answer (n : Int) : Int = {answer}"
+        ))
+        .answers(name, codes);
     }
 }

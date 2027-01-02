@@ -52,9 +52,11 @@ mod fold_slot_tests;
 mod native_library;
 #[cfg(test)]
 mod px10_plan_census_tests;
+mod stored_functions;
 mod way_back;
 use bracket_regions::collect_normalized_bracket_regions;
 use library_import::{import_libraries, ImportingProgram};
+use stored_functions::StoringProgram;
 use way_back::{with_way_back, Choices, FormTry, Forms};
 use constructor_digests::constructor_digests;
 pub use bracket_regions::NormalizedBracketRegion;
@@ -3041,6 +3043,7 @@ pub struct ElaboratedNativeProgramV1<E = ElabEnv> {
 
 /// The carrier owns the entry spelling; admission borrows it only while
 /// preparing the checked environment.
+#[derive(Clone)]
 enum NativeMainSelection {
     Isolated,
     LoadedUnit(String),
@@ -3282,7 +3285,7 @@ fn prepare_native_program_from_elaborated<E: std::borrow::Borrow<ElabEnv>>(
     elaborated: ElaboratedNativeProgramV1<E>,
     report: bool,
 ) -> Result<NativeProgramPreparationV1, NativeProgramBuildError> {
-    let admitted = admit_native_program(package_name, elaborated, report)?;
+    let admitted = admit_native_program(package_name, elaborated, report, None)?;
     prepare_admitted_program(&admitted, &FormTry::first())
 }
 
@@ -3290,6 +3293,8 @@ fn prepare_native_program_from_elaborated<E: std::borrow::Borrow<ElabEnv>>(
 /// of its definitions, so that more than one can be tried.
 struct AdmittedNativeProgram<E> {
     env: E,
+    /// Compiled instead of the checked body of `main`, and checked at its type.
+    main_body: Option<Term>,
     package_name: String,
     manifest: CompilerManifest,
     checked: Box<CheckedMainDescriptor>,
@@ -3309,6 +3314,7 @@ fn admit_native_program<E: std::borrow::Borrow<ElabEnv>>(
     package_name: &str,
     elaborated: ElaboratedNativeProgramV1<E>,
     report: bool,
+    main_body: Option<Term>,
 ) -> Result<AdmittedNativeProgram<E>, NativeProgramBuildError> {
     let ElaboratedNativeProgramV1 {
         env: holder,
@@ -3391,6 +3397,7 @@ fn admit_native_program<E: std::borrow::Borrow<ElabEnv>>(
         &example_ids,
         Some(plan_bytes),
         &libraries,
+        main_body.as_ref().map(|body| (checked.main, body)),
     )
     .map_err(NativeProgramBuildError::Driver)?;
     if main_has_host_effect {
@@ -3410,6 +3417,7 @@ fn admit_native_program<E: std::borrow::Borrow<ElabEnv>>(
     }
     Ok(AdmittedNativeProgram {
         env: holder,
+        main_body,
         package_name: package_name.to_string(),
         manifest,
         checked: Box::new(checked),
@@ -3434,6 +3442,7 @@ fn prepare_admitted_program<E: std::borrow::Borrow<ElabEnv>>(
 ) -> Result<NativeProgramPreparationV1, NativeProgramBuildError> {
     let AdmittedNativeProgram {
         env,
+        main_body,
         package_name,
         manifest,
         checked,
@@ -3470,7 +3479,7 @@ fn prepare_admitted_program<E: std::borrow::Borrow<ElabEnv>>(
             id: checked.main,
             symbol: plan.main.clone(),
             kind: CompilerTargetKind::Executable,
-            body: None,
+            body: main_body.clone(),
         },
         libraries,
         one,
@@ -4481,18 +4490,28 @@ fn build_native_program<E: std::borrow::Borrow<ElabEnv>>(
     elaborated: ElaboratedNativeProgramV1<E>,
     report: bool,
 ) -> Result<BuiltNativeProgramV1, NativeProgramBuildError> {
-    let mut admitted = admit_native_program(package_name, elaborated, report)?;
+    let storing = StoringProgram::of(&elaborated);
+    let mut admitted = admit_native_program(package_name, elaborated, report, None)?;
     let resolution_report = admitted.resolution_report.take();
+    let env: &ElabEnv = admitted.env.borrow();
     let outcome = with_way_back(|one| {
         let preparation = prepare_admitted_program(&admitted, one)?;
         // A run that asked for what was left out is repeated whatever it answers.
-        let env: &ElabEnv = admitted.env.borrow();
-        if one.is_the_only_one() || env.env.asked_for_left_out() {
+        let is_the_only_one = one.is_the_only_one() && storing.is_none();
+        if is_the_only_one || env.env.asked_for_left_out() {
             return Ok(BuildOutcome::Prepared(preparation));
         }
         let object = emit_native_program_object(&preparation)?;
         Ok(BuildOutcome::Object(preparation, Box::new(object)))
     });
+    let outcome = match (outcome, storing) {
+        (Err(error), Some(storing))
+            if way_back::refuses_the_program(&error) && !env.env.asked_for_left_out() =>
+        {
+            storing.build(&admitted).ok_or(error)
+        }
+        (outcome, _) => outcome,
+    };
     let outcome = match outcome {
         Err(NativeProgramBuildError::Packaging(error)) => BuildOutcome::Refused(error),
         outcome => outcome?,
@@ -5465,11 +5484,13 @@ fn emit_package_from_env(
         example_ids,
         native_entrypoint_plan,
         &ImportedLibraries::default(),
+        None,
     )
 }
 
 /// The functions of `libraries` stand in the package as operations, without their
 /// checked definitions: a native package that has them has a native entrypoint plan.
+/// `written` is a definition with the body that stands in the package instead of its own.
 #[allow(clippy::too_many_arguments)]
 fn emit_package_with_libraries(
     manifest: &CompilerManifest,
@@ -5480,6 +5501,7 @@ fn emit_package_with_libraries(
     example_ids: &BTreeSet<GlobalId>,
     native_entrypoint_plan: Option<Vec<u8>>,
     libraries: &ImportedLibraries,
+    written: Option<(GlobalId, &Term)>,
 ) -> Result<CheckedCorePackage, CompilerDriverError> {
     let admitted = &admitted
         .iter()
@@ -5527,6 +5549,24 @@ fn emit_package_with_libraries(
             .env
             .lookup(*id)
             .ok_or(CompilerDriverError::MissingStableSymbol { id: *id })?;
+        let decl = match (decl, written) {
+            (
+                Decl::Transparent {
+                    id,
+                    level_params,
+                    ty,
+                    ..
+                },
+                Some((of, body)),
+            ) if *id == of => std::borrow::Cow::Owned(Decl::Transparent {
+                id: *id,
+                level_params: level_params.clone(),
+                ty: ty.clone(),
+                body: body.clone(),
+            }),
+            _ => std::borrow::Cow::Borrowed(decl),
+        };
+        let decl = &*decl;
         if let Decl::Transparent { ty, body, .. } = decl {
             write_checked_transparent_declaration(
                 &mut semantic,

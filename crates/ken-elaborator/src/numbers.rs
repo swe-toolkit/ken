@@ -98,6 +98,7 @@ pub struct DivEntry {
 // ── NumericEnv ─────────────────────────────────────────────────────────────
 
 /// All GlobalIds and dispatch tables for the numeric tower (`35 §2`).
+#[derive(Clone)]
 pub struct NumericEnv {
     // --- type ids (for infer/check dispatch) ---
     pub int_id:     GlobalId,
@@ -187,6 +188,7 @@ pub struct NumericEnv {
     div_table: HashMap<GlobalId, DivEntry>,
 }
 
+#[derive(Clone)]
 struct FixedIntLiteralDescriptor {
     type_id: GlobalId,
     type_name: &'static str,

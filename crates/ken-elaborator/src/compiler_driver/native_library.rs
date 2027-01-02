@@ -383,6 +383,7 @@ pub fn build_native_library(
             &example_ids,
             native,
             libraries,
+            None,
         )
         .map_err(NativeProgramBuildError::Driver)
     };

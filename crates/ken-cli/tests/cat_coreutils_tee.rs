@@ -4,10 +4,14 @@
 //! exit code was recorded from GNU `tee` 9.7 with `LC_ALL=C` on the same
 //! bytes and arguments, except where a test says it pins one of the tool's
 //! stated divergences.
+//!
+//! One more test builds the tool natively and compares that program with
+//! `ken run`.
 #![cfg(target_os = "linux")]
 
 use std::fs::File;
 use std::io::{Read, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
@@ -18,6 +22,8 @@ use tempfile::TempDir;
 // A run took 12 to 55 s on a busy shared machine, checking included. The
 // watchdog leaves room for a shared CI runner.
 const RUN: Duration = Duration::from_secs(240);
+
+const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":64},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
 const USAGE: &str = "usage: tee [-a] [-p] [FILE]...\n";
 
@@ -37,12 +43,15 @@ fn directory(files: &[(&str, &[u8])]) -> TempDir {
     dir
 }
 
+fn tool() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/tee/tee.ken.md")
+}
+
 /// The tool in `dir`. Its stderr goes to a file beside `dir`'s contents.
 fn tee(dir: &TempDir, args: &[&str], stdin: Stdio, stdout: Stdio) -> Child {
-    let tool = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/tee/tee.ken.md");
     Command::new(env!("CARGO_BIN_EXE_ken"))
         .arg("run")
-        .arg(tool)
+        .arg(tool())
         .arg("--")
         .args(args)
         .current_dir(dir.path())
@@ -350,4 +359,91 @@ fn a_named_pipe_gets_the_text() {
         "tee: pipe: Illegal seek\n",
     );
     assert_file(&dir, "z", b"hey");
+}
+
+/// Everything that a run leaves: its exit code, standard output, its messages, and each file
+/// of its directory.
+type Left = (Option<i32>, Vec<u8>, String, Vec<(String, Vec<u8>)>);
+
+/// Runs `tool` in a fresh directory with an old file, a directory and a file that may not be
+/// written. Every name stands in this directory.
+fn left_by(mut tool: Command, args: &[&str], input: &[u8]) -> Left {
+    let dir = directory(&[("old", b"before\n"), ("shut", b"shut\n")]);
+    let shut = dir.path().join("shut");
+    std::fs::set_permissions(&shut, PermissionsExt::from_mode(0o444)).unwrap();
+    let streams = tempfile::tempdir_in("/tmp").unwrap();
+    let stdin = streams.path().join("in");
+    std::fs::write(&stdin, input).unwrap();
+    let ended = tool
+        .args(args)
+        .current_dir(dir.path())
+        .env_remove("RUST_MIN_STACK")
+        .stdin(File::open(&stdin).unwrap())
+        .output()
+        .unwrap();
+    let entries = std::fs::read_dir(dir.path()).unwrap();
+    let files = entries
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_file());
+    let mut files: Vec<_> = files
+        .map(|path| {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            (name, std::fs::read(path).unwrap())
+        })
+        .collect();
+    files.sort();
+    let messages = String::from_utf8_lossy(&ended.stderr).into_owned();
+    (ended.status.code(), ended.stdout, messages, files)
+}
+
+/// LANG-NATIVE-FUNCTIONS-IN-A-LIST-MADE-AT-RUN-TIME, AC-3. The tool keeps one function for each
+/// output in a list, and native code has no value for a function. Promise class: durable
+/// invariant. MEASURED: the native program against `ken run` on fifteen command lines: exit
+/// code, standard output, messages and every file. CLAIMED: the two are one tool. THE GAP:
+/// outputs that fail while the tool runs, and readers that go away, are tried with `ken run`
+/// alone, by the tests above.
+#[test]
+fn the_native_program_equals_the_interpreter() {
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let [profile, artifact] = ["profile.json", "artifact"].map(|name| directory.path().join(name));
+    std::fs::write(&profile, PROFILE).unwrap();
+    let started = Instant::now();
+    let built = Command::new(env!("CARGO_BIN_EXE_ken"))
+        .arg("native-build")
+        .args([&tool(), &artifact, &profile])
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "native build: {built:?}");
+    eprintln!("tee: built in {:?}", started.elapsed());
+    let large = three_reads();
+    let rows: [(&[&str], &[u8]); 15] = [
+        (&[], b"abc\n"),
+        (&["f"], b"abc\n"),
+        (&["f", "g"], &large),
+        (&["-a", "f"], b"more\n"),
+        (&["-a", "old", "new"], b"more\n"),
+        (&["old"], b"x"),
+        (&["d"], b"abc\n"),
+        (&["f", "d", "g"], b"abc\n"),
+        (&["-a", "d", "f"], b"abc\n"),
+        (&["", "f"], b"abc\n"),
+        (&["f", "f"], b"abc\n"),
+        (&["shut"], b"abc\n"),
+        (&["-p", "f"], b""),
+        (&["--nope"], b"abc\n"),
+        (&["f", "g", "h", "i", "j"], &large),
+    ];
+    for (args, input) in rows {
+        let mut interpreter = Command::new(env!("CARGO_BIN_EXE_ken"));
+        interpreter.arg("run").arg(tool()).arg("--");
+        let native = Command::new(artifact.join("ken-starter"));
+        let [interpreted, native] = [interpreter, native].map(|tool| left_by(tool, args, input));
+        assert!(
+            native == interpreted,
+            "{args:?}: {:?} and {:?}",
+            (native.0, &native.2),
+            (interpreted.0, &interpreted.2)
+        );
+        assert!(interpreted.1 == input || args == ["--nope"], "{args:?}");
+    }
 }
