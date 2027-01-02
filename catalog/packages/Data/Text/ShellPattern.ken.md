@@ -43,16 +43,11 @@ pieces so far fit it.
 
 ```ken
 import Core.Classes.LawfulClasses
-  (IsTrue,
-    Ord_instance_Int,
-    bool_and,
-    bool_not,
-    bool_or,
-    bytes_deceq_eq,
-    or_left,
-    uint8_to_int_injective)
+  (IsTrue, Ord_instance_Int, bool_and, bool_not, bool_or, or_left, uint8_to_int_injective)
 
 import Core.Logic.Transport (cong, sym, trans)
+
+import Data.Binary.BytesPrefix (starts_with)
 
 import Data.Collections.Derived (filter, list_append, map)
 
@@ -431,12 +426,6 @@ fn read_kind (text : Bytes) : Atom =
 fn names_kind (text : Bytes) (kind : NamedKind) : Bool =
   match kind {
     MkNamedKind name _ ↦ starts_with name text
-  }
-
-fn starts_with (start : Bytes) (whole : Bytes) : Bool =
-  match bytes_slice whole 0 (bytes_length start) {
-    None ↦ False;
-    Some found ↦ bytes_deceq_eq found start
   }
 
 -- Whether small letters and then `:]` come first.

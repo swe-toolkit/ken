@@ -568,6 +568,13 @@ fn arguments_match_gnu() {
     check_groups("arguments_match_gnu", &["ranges", "numbers", "letters"]);
 }
 
+/// Promise class: normative compatibility vector. Long names, whole and shortened, their
+/// values, and what `--` makes of a `+1` behind it.
+#[test]
+fn long_names_match_gnu() {
+    check_groups("long_names_match_gnu", &["long names"]);
+}
+
 /// AC-1. Promise class: normative compatibility vector. Backspaces, widths in the header,
 /// names in messages, and lost output.
 #[test]
@@ -683,18 +690,32 @@ fn each_divergence_is_as_stated() {
 }
 
 /// GNU does what these options say. With `-W 20` for one column that is only
-/// a narrower header.
+/// a narrower header. For `--help` and `--version` it has texts of its own.
 fn unsupported_rows() -> Vec<Row> {
     let refused = |args: &str, option: &str| {
         Row::new("", args).fails(&[&format!("option -{option} is not supported")])
     };
-    let long = |option: &str| {
-        let line = format!("unrecognized option '{option}'");
-        let mut row = Row::new("", &format!("-t {option} n5")).fails(&[&line]);
-        row.errors
-            .extend(b"Try 'pr --help' for more information.\n");
-        row
-    };
+    let help = "\
+usage: pr [+FIRST[:LAST]] [OPTION]... [FILE]...
+Write each FILE, or standard input for - or no FILE, as pages with a header.
+
+      --pages=FIRST[:LAST]  write only these pages, as +FIRST[:LAST] does
+  -d, --double-space        write a blank line after each line
+  -F, -f, --form-feed       end a page with a form feed, not with blank lines
+  -h, --header=TITLE        put TITLE in the header, not the file's name
+  -l, --length=LINES        the length of a page (66)
+  -n, --number-lines[=[SEP][DIGITS]]
+                            number the lines, in DIGITS places (5) and then SEP
+                            (a tab)
+  -N, --first-line-number=NUMBER
+                            give NUMBER to the first line that is written
+  -o, --indent=MARGIN       start each line with so many spaces
+  -r, --no-file-warnings    do not say which files cannot be opened
+  -t, --omit-header         write no header and no blank lines around a page
+  -T, --omit-pagination     as -t, and leave out form feeds
+      --help                print this text
+      --version             print the tool's name
+";
     let zone = |name: &str| {
         let line = format!("unsupported time zone TZ='{name}'; use TZ=UTC, or -t");
         let mut row = Row::new("", "-l 12 n5 missing").fails(&[&line]);
@@ -719,9 +740,22 @@ fn unsupported_rows() -> Vec<Row> {
         refused("-t -v oct", "v"),
         refused("-tw 20 n5", "w"),
         refused("-W 20 -l 12 n5", "W"),
-        long("--help"),
-        long("--pages=2"),
-        long("--header=x"),
+        refused("--columns=2 n5", "-columns"),
+        refused("-t --acr n5", "-across"),
+        refused("--show-c n5", "-show-control-chars"),
+        refused("--date-format %Y n5", "-date-format"),
+        refused("--expand-tabs tab", "-expand-tabs"),
+        refused("--output-tabs=x tab", "-output-tabs"),
+        refused("--join n5", "-join-lines"),
+        refused("--merge n5", "-merge"),
+        refused("--separator n5", "-separator"),
+        refused("--sep-string=x n5", "-sep-string"),
+        refused("--show-n n5", "-show-nonprinting"),
+        refused("--width=20 n5", "-width"),
+        refused("--page-width 20 n5", "-page-width"),
+        // The two texts are the tool's own.
+        Row::new("", "-t --help n5 -Z").gives(help.as_bytes()),
+        Row::new("", "--vers n5").gives(b"pr (Ken examples)\n"),
         zone("Asia/Tokyo"),
         zone("GMT"),
         without_header,
@@ -737,7 +771,7 @@ fn other_rows() -> Vec<Row> {
     vec![
         Row::new("", "-t n5 missing")
             .into(Stdout::Gone)
-            .fails(&["write error: Broken pipe"]),
+            .fails(&[]),
         Row::new("", "-t n5").into(Stdout::ReadOnly),
         closed,
     ]

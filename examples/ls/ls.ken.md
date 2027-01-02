@@ -156,6 +156,8 @@ import Core.Logic.Transport (cong, sym, trans)
 
 import Data.Binary.BytesJoin (bytes_join)
 
+import Data.Binary.BytesPrefix (starts_with)
+
 import Data.Collections.Derived
   (Perm,
     concat_map,
@@ -924,12 +926,6 @@ fn is_there (t : Type) (found : List t) : Bool =
   match found {
     Nil ↦ False;
     Cons _ _ ↦ True
-  }
-
-fn starts_with (start : Bytes) (whole : Bytes) : Bool =
-  match bytes_slice whole 0 (bytes_length start) {
-    None ↦ False;
-    Some found ↦ bytes_deceq_eq found start
   }
 
 fn wrong_word (what : Bytes) (words : List WordLine) (option : Bytes) (given : Bytes) : Ending =

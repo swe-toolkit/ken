@@ -6,8 +6,8 @@ for the operand itself, each with the total of the files under it. FILE
 is any path:
 
 ```sh
-ken run examples/du/du.ken.md -- -b [-acls] [FILE]...
-ken run examples/du/du.ken.md -- -h --apparent-size [-acls] [FILE]...
+ken run examples/du/du.ken.md -- -b [OPTION]... [FILE]...
+ken run examples/du/du.ken.md -- -h --apparent-size [OPTION]... [FILE]...
 ```
 
 The first form prints bytes. The second prints sizes such as `1.5K`. With
@@ -43,15 +43,47 @@ forest's lines, so nothing is printed before the walk ends.
 ```ken
 program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
-import Capability.Console.Text (write)
-
 import Capability.Filesystem.Authority (file_metadata, withDirectory)
 
 import Capability.Filesystem.TreeWalk (one_last_slash)
 
-import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
+import Capability.Process.Exit (host_bind, host_fs, host_pure)
 
-import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    MkDescribed,
+    OwnText,
+    Refusal,
+    ValueMayFollow,
+    ValueMustFollow,
+    ValueRule,
+    Valueless,
+    first_operand_ends,
+    letter,
+    letter_and_name,
+    misuse,
+    only_name,
+    options_help,
+    read_described)
+
+import Capability.Process.Report
+  (Report,
+    RunEnds,
+    Sent,
+    StillOpen,
+    complain,
+    finish,
+    finish_early,
+    finish_without_reason,
+    losses_never_end,
+    no_report,
+    put_piece)
+
+import Capability.System.ErrorText (errno_text, io_error_text, resource_error_text)
 
 import Capability.System.IO
   (DirectoryExceeded,
@@ -69,14 +101,13 @@ import Capability.System.Resource
     ResourceBracketReleaseError,
     ResourceBracketBodyAndReleaseError)
 
-import Core.Classes.LawfulClasses
-  (DecEq, DecEq_instance_Bytes, DecEq_instance_Int, DecEq_instance_Pair)
+import Core.Classes.LawfulClasses (DecEq, DecEq_instance_Int, DecEq_instance_Pair)
 
 import Core.Logic.Transport (cong, sym, trans)
 
-import Data.Collections.Derived (map, reverse)
+import Data.Binary.BytesJoin (around, bytes_join)
 
-import Data.Collections.List (reverse_onto)
+import Data.Collections.Derived (map, reverse)
 
 import Data.Filesystem.ApparentUsage
   (Walk,
@@ -108,14 +139,13 @@ proc main
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
-        MkProcessInput argv _ _ ↦
-          match invocation argv {
-            Usage ↦ refuse (t "usage: du (-b | -h --apparent-size) [-acls] [FILE]...");
-            Conflict ↦
-              refuse
-                (t
-                  "du: cannot both summarize and show all entries\nTry 'du --help' for more information.");
-            Run options operands ↦ du cap options operands
+        MkProcessInput argv env _ ↦
+          match invocation (first_operand_ends env) argv {
+            Err ending ↦ finish_early ReadOnly b"du" ending;
+            Ok job ↦
+              match job {
+                MkJob options operands ↦ du cap options operands
+              }
           }
       }
   }
@@ -130,32 +160,30 @@ proc du
     ExitCode
     (visit_operands cap operands (Nil Visited))
     (λfound. report options (forest found (WalkEnd Label FileKey)))
-
-proc refuse (message : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
-  host_bind
-    ReadOnly
-    Unit
-    ExitCode
-    (say_error message)
-    (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 1))
 ```
 
 ## Options and operands
 
 As in GNU `du`, options may stand before or after the operands, letters
-may be clustered, `--` ends the options, and a lone `-` is an operand.
+may be clustered, `--` ends the options, and a lone `-` is an operand. If
+`POSIXLY_CORRECT` is set, even to nothing, the first operand ends the options.
 
 - `-b` or `--bytes` selects apparent sizes, in bytes.
 - `--apparent-size` selects apparent sizes and leaves the unit alone.
-- `-h` selects sizes in powers of 1024. The later of `-b` and `-h` sets the
-  unit, so `-bh` prints `1.5K` and `-hb` prints `1500`.
-- `-a` prints a line for every entry, and `-s` only for the operands. Both
-  together are refused with GNU's message.
-- `-c` adds a line with the total of all operands.
-- `-l` counts an entry again each time the walk meets it.
+- `-h` or `--human-readable` selects sizes in powers of 1024. The later of `-b` and
+  `-h` sets the unit, so `-bh` prints `1.5K` and `-hb` prints `1500`.
+- `-a` or `--all` prints a line for every entry, and `-s` or `--summarize` only for
+  the operands. Both together are refused with GNU's message.
+- `-c` or `--total` adds a line with the total of all operands.
+- `-l` or `--count-links` counts an entry again each time the walk meets it.
 
-A run must ask for apparent sizes and name a unit. Any other option, and a
-run without those two, prints the usage line and exits 1.
+A run must ask for apparent sizes and name a unit. GNU's other options are refused by
+name, before anything is walked.
+
+`Capability.Process.Options` reads the arguments and makes the text of `--help`
+from `options`. They stand in the order in which GNU lists the names if a start
+fits several, and every name that GNU knows is there. So a start never means
+something here that it does not mean to GNU.
 
 ```ken
 data SizeUnit = NoUnit | InBytes | InPowers
@@ -169,129 +197,330 @@ data Choices = MkChoices Bool SizeUnit Bool Bool Bool Bool
 -- there is a total line, and whether repeated entries count again.
 data Options = MkOptions Rows Bool Bool Bool
 
-data Invocation = Usage | Conflict | Run Options (List Bytes)
+-- The operands come newest first.
+data Settings = MkSettings Choices (List Bytes)
 
-data Argument = Operand | EndOfOptions | Bundle (List UInt8) | Word
+const no_settings : Settings =
+  MkSettings (MkChoices False NoUnit False False False False) (Nil Bytes)
 
-const no_choices : Choices = MkChoices False NoUnit False False False False
+data Job = MkJob Options (List Bytes)
 
-fn invocation (argv : List Bytes) : Invocation = scan argv no_choices (Nil Bytes)
+data Switch =
+  ApparentSwitch
+  | BytesSwitch
+  | PowersSwitch
+  | AllSwitch
+  | SummarySwitch
+  | TotalSwitch
+  | LinksSwitch
 
--- `operands` holds the operands so far, newest first.
-fn scan (arguments : List Bytes) (chosen : Choices) (operands : List Bytes) : Invocation =
-  match arguments {
-    Nil ↦ settled chosen (reverse Bytes operands);
-    Cons first rest ↦
-      match argument (bytes_to_list first) {
-        Operand ↦ scan rest chosen (Cons Bytes first operands);
-        EndOfOptions ↦ settled chosen (reverse_onto Bytes operands rest);
-        Bundle letters ↦
-          match with_letters letters chosen {
-            None ↦ Usage;
-            Some more ↦ scan rest more operands
-          };
-        Word ↦
-          match with_word first chosen {
-            None ↦ Usage;
-            Some more ↦ scan rest more operands
+-- The tool's own name for each option. `Unsupported` holds what the message shows.
+data Meaning = Sets Switch | Unsupported Bytes | PrintsHelp | PrintsVersion
+
+const options : List (Described Meaning) =
+  Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'a'
+      Proved
+      b"--all"
+      Valueless
+      b"print a line for every entry"
+      (Sets AllSwitch))
+    (Cons
+      (Described Meaning)
+      (only_name
+        Meaning
+        b"--apparent-size"
+        Valueless
+        b"the sizes of the files, not of their blocks"
+        (Sets ApparentSwitch))
+    (Cons
+      (Described Meaning)
+      (refused
+        (Cons UInt8 (letter 'B' Proved) (Nil UInt8))
+        (Nil Bytes)
+        (ValueMustFollow b"")
+        b"-B")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--block-size" (Nil Bytes))
+        (ValueMustFollow b"")
+        b"--block-size")
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        'b'
+        Proved
+        b"--bytes"
+        Valueless
+        b"apparent sizes in bytes"
+        (Sets BytesSwitch))
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        'l'
+        Proved
+        b"--count-links"
+        Valueless
+        b"count an entry again each time"
+        (Sets LinksSwitch))
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter 'L' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-L")
+    (Cons
+      (Described Meaning)
+      (refused (Nil UInt8) (Cons Bytes b"--dereference" (Nil Bytes)) Valueless b"--dereference")
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter 'D' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-D")
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter 'H' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-H")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--dereference-args" (Nil Bytes))
+        Valueless
+        b"--dereference-args")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--exclude" (Nil Bytes))
+        (ValueMustFollow b"")
+        b"--exclude")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Cons UInt8 (letter 'X' Proved) (Nil UInt8))
+        (Nil Bytes)
+        (ValueMustFollow b"")
+        b"-X")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--exclude-from" (Nil Bytes))
+        (ValueMustFollow b"")
+        b"--exclude-from")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--files0-from" (Nil Bytes))
+        (ValueMustFollow b"")
+        b"--files0-from")
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        'h'
+        Proved
+        b"--human-readable"
+        Valueless
+        b"sizes such as 1.5K, in powers of 1024"
+        (Sets PowersSwitch))
+    (Cons
+      (Described Meaning)
+      (refused (Nil UInt8) (Cons Bytes b"--inodes" (Nil Bytes)) Valueless b"--inodes")
+    (Cons
+      (Described Meaning)
+      (refused (Nil UInt8) (Cons Bytes b"--si" (Nil Bytes)) Valueless b"--si")
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter 'k' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-k")
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter 'm' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-m")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Cons UInt8 (letter 'd' Proved) (Nil UInt8))
+        (Nil Bytes)
+        (ValueMustFollow b"")
+        b"-d")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--max-depth" (Nil Bytes))
+        (ValueMustFollow b"")
+        b"--max-depth")
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter '0' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-0")
+    (Cons
+      (Described Meaning)
+      (refused (Nil UInt8) (Cons Bytes b"--null" (Nil Bytes)) Valueless b"--null")
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter 'P' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-P")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--no-dereference" (Nil Bytes))
+        Valueless
+        b"--no-dereference")
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter 'x' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-x")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--one-file-system" (Nil Bytes))
+        Valueless
+        b"--one-file-system")
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter 'S' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-S")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--separate-dirs" (Nil Bytes))
+        Valueless
+        b"--separate-dirs")
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        's'
+        Proved
+        b"--summarize"
+        Valueless
+        b"print lines for the FILEs only"
+        (Sets SummarySwitch))
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        'c'
+        Proved
+        b"--total"
+        Valueless
+        b"print a total"
+        (Sets TotalSwitch))
+    (Cons
+      (Described Meaning)
+      (refused
+        (Cons UInt8 (letter 't' Proved) (Nil UInt8))
+        (Nil Bytes)
+        (ValueMustFollow b"")
+        b"-t")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--threshold" (Nil Bytes))
+        (ValueMustFollow b"")
+        b"--threshold")
+    (Cons
+      (Described Meaning)
+      (refused (Nil UInt8) (Cons Bytes b"--time" (Nil Bytes)) (ValueMayFollow b"") b"--time")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--time-style" (Nil Bytes))
+        (ValueMustFollow b"")
+        b"--time-style")
+    (Cons
+      (Described Meaning)
+      (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+    (Cons
+      (Described Meaning)
+      (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+    (Nil (Described Meaning)))))))))))))))))))))))))))))))))))))))
+
+-- An option that the tool knows only to refuse. It has no line in the help.
+fn refused
+      (letters : List UInt8) (longs : List Bytes) (rule : ValueRule) (shown : Bytes)
+    : Described Meaning =
+  MkDescribed Meaning letters longs rule (Nil Bytes) (Unsupported shown)
+
+const help_text : Bytes =
+  bytes_join
+    (Cons Bytes b"usage: du -b [OPTION]... [FILE]...\n"
+    (Cons Bytes b"       du -h --apparent-size [OPTION]... [FILE]...\n"
+    (Cons
+      Bytes
+      b"Print how large the files in each FILE are together, or in the working directory.\n"
+    (Cons Bytes b"\n"
+    (Cons Bytes (options_help Meaning options)
+    (Nil Bytes))))))
+
+fn invocation (posix : Bool) (argv : List Bytes) : Result Ending Job =
+  match read_described Meaning Settings b"du" options posix after_argument no_settings argv {
+    Err ending ↦ Err Ending Job ending;
+    Ok settings ↦
+      match settings {
+        MkSettings chosen operands ↦ settled chosen (reverse Bytes operands)
+      }
+  }
+
+fn after_argument (seen : Settings) (chosen : Chosen Meaning) : Result Ending Settings =
+  match seen {
+    MkSettings choices operands ↦
+      match chosen {
+        ChosenOperand operand ↦
+          Ok Ending Settings (MkSettings choices (Cons Bytes operand operands));
+        ChosenOption meaning _ ↦
+          match meaning {
+            Sets switch ↦ Ok Ending Settings (MkSettings (with_switch switch choices) operands);
+            Unsupported shown ↦
+              Err Ending Settings (Refusal (around b"unsupported option '" shown b"'"));
+            PrintsHelp ↦ Err Ending Settings (OwnText help_text);
+            PrintsVersion ↦ Err Ending Settings (OwnText b"du (Ken examples)\n")
           }
       }
   }
 
-fn argument (raw : List UInt8) : Argument =
-  match raw {
-    Nil ↦ Operand;
-    Cons first rest ↦
-      match is_byte first (45 : Int) {
-        False ↦ Operand;
-        True ↦
-          match rest {
-            Nil ↦ Operand;
-            Cons second more ↦
-              match is_byte second (45 : Int) {
-                False ↦ Bundle rest;
-                True ↦
-                  match more {
-                    Nil ↦ EndOfOptions;
-                    Cons _ _ ↦ Word
-                  }
-              }
-          }
-      }
-  }
-
-fn with_word (word : Bytes) (chosen : Choices) : Option Choices =
-  match chosen {
-    MkChoices _ unit all summary total links ↦
-      match (DecEq_instance_Bytes).eq word (t "--bytes") {
-        True ↦ Some Choices (MkChoices True InBytes all summary total links);
-        False ↦
-          match (DecEq_instance_Bytes).eq word (t "--apparent-size") {
-            True ↦ Some Choices (MkChoices True unit all summary total links);
-            False ↦ None Choices
-          }
-      }
-  }
-
-fn with_letters (letters : List UInt8) (chosen : Choices) : Option Choices =
-  match letters {
-    Nil ↦ Some Choices chosen;
-    Cons letter rest ↦
-      match with_letter (uint8_to_int letter) chosen {
-        None ↦ None Choices;
-        Some more ↦ with_letters rest more
-      }
-  }
-
--- The codes are those of `b`, `h`, `a`, `s`, `c` and `l`.
-fn with_letter (letter : Int) (chosen : Choices) : Option Choices =
-  match chosen {
+fn with_switch (switch : Switch) (choices : Choices) : Choices =
+  match choices {
     MkChoices apparent unit all summary total links ↦
-      match eq_int letter (98 : Int) {
-        True ↦ Some Choices (MkChoices True InBytes all summary total links);
-        False ↦
-          match eq_int letter (104 : Int) {
-            True ↦ Some Choices (MkChoices apparent InPowers all summary total links);
-            False ↦
-              match eq_int letter (97 : Int) {
-                True ↦ Some Choices (MkChoices apparent unit True summary total links);
-                False ↦
-                  match eq_int letter (115 : Int) {
-                    True ↦ Some Choices (MkChoices apparent unit all True total links);
-                    False ↦
-                      match eq_int letter (99 : Int) {
-                        True ↦ Some Choices (MkChoices apparent unit all summary True links);
-                        False ↦
-                          match eq_int letter (108 : Int) {
-                            True ↦
-                              Some Choices (MkChoices apparent unit all summary total True);
-                            False ↦ None Choices
-                          }
-                      }
-                  }
-              }
-          }
+      match switch {
+        ApparentSwitch ↦ MkChoices True unit all summary total links;
+        BytesSwitch ↦ MkChoices True InBytes all summary total links;
+        PowersSwitch ↦ MkChoices apparent InPowers all summary total links;
+        AllSwitch ↦ MkChoices apparent unit True summary total links;
+        SummarySwitch ↦ MkChoices apparent unit all True total links;
+        TotalSwitch ↦ MkChoices apparent unit all summary True links;
+        LinksSwitch ↦ MkChoices apparent unit all summary total True
       }
   }
 
 -- With no operand the operand is the working directory.
-fn settled (chosen : Choices) (operands : List Bytes) : Invocation =
+fn settled (chosen : Choices) (operands : List Bytes) : Result Ending Job =
   match chosen {
     MkChoices apparent unit all summary total links ↦
       match rows_chosen all summary {
-        None ↦ Conflict;
+        None ↦ Err Ending Job (misuse b"du" b"cannot both summarize and show all entries");
         Some rows ↦
           match apparent {
-            False ↦ Usage;
+            False ↦ Err Ending Job other_sizes;
             True ↦
               match unit {
-                NoUnit ↦ Usage;
-                InBytes ↦ Run (MkOptions rows False total links) (or_here operands);
-                InPowers ↦ Run (MkOptions rows True total links) (or_here operands)
+                NoUnit ↦ Err Ending Job other_sizes;
+                InBytes ↦
+                  Ok Ending Job (MkJob (MkOptions rows False total links) (or_here operands));
+                InPowers ↦
+                  Ok Ending Job (MkJob (MkOptions rows True total links) (or_here operands))
               }
           }
       }
   }
+
+const other_sizes : Ending =
+  Refusal b"only apparent sizes are supported, with -b or with -h --apparent-size"
 
 fn rows_chosen (all : Bool) (summary : Bool) : Option Rows =
   match all {
@@ -407,7 +636,7 @@ proc visit_operand
     : HostIO ReadOnly Visited
     visits [FS] =
   match operand {
-    b"" ↦ host_pure ReadOnly Visited (absent (t "du: invalid zero-length file name"));
+    b"" ↦ host_pure ReadOnly Visited (absent b"invalid zero-length file name");
     _ ↦ visit cap depth_bound (one_last_slash operand)
   }
 
@@ -423,7 +652,7 @@ fn ends_in_slash (octets : List UInt8) : Bool =
     Nil ↦ False;
     Cons octet rest ↦
       match rest {
-        Nil ↦ is_byte octet (47 : Int);
+        Nil ↦ eq_int (uint8_to_int octet) 47;
         Cons _ _ ↦ ends_in_slash rest
       }
   }
@@ -582,7 +811,7 @@ proc list_directory (cap : Cap ReadOnly) (path : Bytes) : HostIO ReadOnly Listin
             match bracket {
               ResourceBracketOk listing ↦ listing;
               ResourceBracketBodyError listing ↦ listing;
-              ResourceBracketReleaseError failure ↦ unlisted path (resource_reason failure);
+              ResourceBracketReleaseError failure ↦ unlisted path (resource_error_text failure);
               ResourceBracketBodyAndReleaseError listing _ ↦ listing
             }
         }))
@@ -612,8 +841,8 @@ proc read_names
           DirectoryExceeded entries ↦ stopped path entries file_too_large;
           DirectoryUnreadable entries failure ↦
             match entries {
-              Nil ↦ unlisted path (resource_reason failure);
-              Cons _ _ ↦ stopped path entries (resource_reason failure)
+              Nil ↦ unlisted path (resource_error_text failure);
+              Cons _ _ ↦ stopped path entries (resource_error_text failure)
             }
         }))
 
@@ -1062,7 +1291,8 @@ label and a LF. By default only directories and operands have lines, with
 
 The lines are gathered and written at the end, or before a message, so
 that a message stands after the lines before it when both streams go to
-the same place. A failed write ends the run.
+the same place. After a lost line the walk's messages still come, as in GNU, and the
+last message is `write error`.
 
 ```ken
 proc report
@@ -1090,7 +1320,7 @@ proc report_walk
     })
     (walk_lines Label FileKey counted)
     (t "")
-    False
+    no_report
 
 -- `pending` is the output not yet written, and `last` ends it.
 proc print_lines
@@ -1099,51 +1329,39 @@ proc print_lines
       (last : Bytes)
       (lines : List (WalkLine Label))
       (pending : Bytes)
-      (failed : Bool)
+      (seen : Report)
     : HostIO ReadOnly ExitCode
     visits [Console] =
   match lines {
-    Nil ↦ put (bytes_concat pending last) (λ_. finish failed);
+    Nil ↦ put (bytes_concat pending last) seen (finish_without_reason ReadOnly b"du");
     Cons first rest ↦
-      match first {
-        WalkRow depth is_directory size label ↦
-          match label {
-            Plain path ↦
-              print_lines
-                rows
-                powers
-                last
-                rest
-                (bytes_concat pending (shown rows powers depth is_directory size path))
-                failed;
-            Unread path message ↦
-              put
-                pending
-                (λ_.
-                  host_bind
-                    ReadOnly
-                    Unit
-                    ExitCode
-                    (say_error message)
-                    (λ_.
-                      print_lines
-                        rows
-                        powers
-                        last
-                        rest
-                        (shown rows powers depth is_directory size path)
-                        True));
-            Absent message ↦
-              put
-                pending
-                (λ_.
-                  host_bind
-                    ReadOnly
-                    Unit
-                    ExitCode
-                    (say_error message)
-                    (λ_. print_lines rows powers last rest (t "") True))
-          }
+      match said rows powers first {
+        Line text ↦ print_lines rows powers last rest (bytes_concat pending text) seen;
+        Problem message text ↦
+          put
+            pending
+            seen
+            (λbefore.
+              host_bind
+                ReadOnly
+                Report
+                ExitCode
+                (complain ReadOnly b"du" message before)
+                (print_lines rows powers last rest text))
+      }
+  }
+
+-- What an entry gives: a line, or a message and the line after it. Either line may be
+-- empty.
+data Said = Line Bytes | Problem Bytes Bytes
+
+fn said (rows : Rows) (powers : Bool) (entry : WalkLine Label) : Said =
+  match entry {
+    WalkRow depth is_directory size label ↦
+      match label {
+        Plain path ↦ Line (shown rows powers depth is_directory size path);
+        Unread path message ↦ Problem message (shown rows powers depth is_directory size path);
+        Absent message ↦ Problem message b""
       }
   }
 
@@ -1180,47 +1398,22 @@ fn line (powers : Bool) (size : BinNat) (label : Bytes) : Bytes =
     })
     (bytes_concat (t "\t") (bytes_concat label (t "\n")))
 
--- Writes to stdout, then runs `next`. Empty output is not written. `next`
--- is a function so that what follows is built only after the write.
+-- Writes to stdout, then runs `next`. Nothing follows if the reader of a pipe has gone.
+-- `next` is a function so that what follows is built only after the write.
 proc put
-      (output : Bytes) (next : Unit → HostIO ReadOnly ExitCode)
+      (output : Bytes) (seen : Report) (next : Report → HostIO ReadOnly ExitCode)
     : HostIO ReadOnly ExitCode
     visits [Console] =
-  match eq_int (bytes_length output) (0 : Int) {
-    True ↦ next MkUnit;
-    False ↦
-      host_bind
-        ReadOnly
-        (Result IOError Unit)
-        ExitCode
-        (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout output))
-        (λwritten.
-          match written {
-            Err _ ↦ refuse (t "du: write error");
-            Ok _ ↦ next MkUnit
-          })
-  }
-
--- Writes one line to stderr. A failure to write it is not reported.
-proc say_error (message : Bytes) : HostIO ReadOnly Unit visits [Console] =
   host_bind
     ReadOnly
-    (Result IOError Unit)
-    Unit
-    (host_console
-      ReadOnly
-      (Result IOError Unit)
-      (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
-    (λ_. host_pure ReadOnly Unit MkUnit)
-
-fn finish (failed : Bool) : HostIO ReadOnly ExitCode =
-  host_pure
-    ReadOnly
+    Sent
     ExitCode
-    (match failed {
-      True ↦ ExitCode.Failure 1;
-      False ↦ ExitCode.Success
-    })
+    (put_piece ReadOnly b"du" losses_never_end output seen)
+    (λsent.
+      match sent {
+        StillOpen later ↦ next later;
+        RunEnds later ↦ finish ReadOnly b"du" later
+      })
 ```
 
 ## Messages
@@ -1243,13 +1436,13 @@ are no host error print `Unrecognized error`.
 
 ```ken
 fn cannot_access (path : Bytes) (why : IOError) : Bytes =
-  about (t "du: cannot access ") (shell_escape_always_bytes path) (io_error_text why)
+  about b"cannot access " (shell_escape_always_bytes path) (io_error_text why)
 
 fn cannot_read (path : Bytes) (why : Bytes) : Bytes =
-  about (t "du: cannot read directory ") (shell_escape_always_bytes path) why
+  about b"cannot read directory " (shell_escape_always_bytes path) why
 
 fn stopped_reading (path : Bytes) (why : Bytes) : Bytes =
-  about (t "du: ") (shell_escape_bytes path) why
+  about b"" (shell_escape_bytes path) why
 
 fn about (what : Bytes) (name : Bytes) (why : Bytes) : Bytes =
   bytes_concat what (bytes_concat name (bytes_concat (t ": ") why))
@@ -1258,14 +1451,6 @@ fn cause (failure : FileError) : IOError =
   match failure {
     MkFileError _ _ why ↦ why
   }
-
-fn resource_reason (failure : ResourceError) : Bytes =
-  match resource_io_error failure {
-    Some cause ↦ io_error_text cause;
-    None ↦ t "Unrecognized error"
-  }
-
-fn is_byte (octet : UInt8) (code : Int) : Bool = eq_int (uint8_to_int octet) code
 
 const file_too_large : Bytes = errno_text 27
 
@@ -1279,7 +1464,7 @@ fn t (text : String) : Bytes = bytes_encode text
 - **0:** Every entry was examined and every line was written.
 - **1:** An option was refused, and nothing was walked. Or an entry could not
   be examined or a directory could not be read, and stderr names each; the
-  others were still reported. Or a write to stdout failed, and stderr is
+  others were still reported. Or a write to stdout failed, and stderr ends with
   `du: write error`.
 
 ## Cost
@@ -1304,14 +1489,20 @@ entries (`spec/50-stdlib/91-apparent-usage.md` section 5). `-l` skips it.
 
 - **Apparent sizes only.** GNU reports disk blocks unless `-b` or
   `--apparent-size` is given. The tool does not read the allocated block
-  count that `metadata_blocks` gives, so it prints its usage line.
+  count that `metadata_blocks` gives, so it refuses the run with `du: only apparent
+  sizes are supported, with -b or with -h --apparent-size` and exit 1.
 - **`--apparent-size` needs a unit.** Without `-b` or `-h` GNU prints apparent
-  sizes in blocks of 1024 bytes. The tool prints its usage line.
-- **No other options.** Every option that is not listed above, including
-  GNU's long names for `-h`, `-a`, `-s`, `-c` and `-l` and its shortened long
-  names, prints the usage line and exits 1.
-- **`POSIXLY_CORRECT`** is ignored. With it GNU ends the options at the first
-  operand, so `du d -b` looks for a file `-b`.
+  sizes in blocks of 1024 bytes. The tool refuses that in the same words.
+- **No other options.** GNU's other options are refused by name, such as `du:
+  unsupported option '-x'`, with exit 1.
+- **`--help` and `--version`** print this tool's own text.
+- **One wrong option is reported.** GNU goes on after it and reports each one before
+  the `Try` line. The tool stops at the first, as GNU does in other tools. With one
+  wrong option both say the same.
+- **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
+  signal, so the tool exits with 1. Neither prints anything about it.
+- **A closed standard output** takes every line, with exit 0. GNU prints
+  `write error: Bad file descriptor` and exits 1.
 - **Totals of `2^64` bytes and more.** GNU prints `Infinity` where the tool
   prints the sum with `-b`. With `-h` such a total is outside what
   `human_size` specifies, and GNU again prints `Infinity`.

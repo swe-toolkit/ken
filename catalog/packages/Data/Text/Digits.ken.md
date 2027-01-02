@@ -99,4 +99,5 @@ laws `is_digit::{above, below, first, last}`. The consumers are
 [`PrintfFormat`](PrintfFormat.ken.md), [`TabStops`](TabStops.ken.md),
 [`VersionOrder`](VersionOrder.ken.md),
 [`Capability.Parsing.Numeric`](../../Capability/Parsing/Numeric.ken.md),
-`examples/head`, `examples/seq`, `examples/tail` and `examples/truncate`.
+`examples/head`, `examples/pr`, `examples/seq`, `examples/tail`, `examples/touch`
+and `examples/truncate`.

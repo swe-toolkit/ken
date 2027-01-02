@@ -4,23 +4,23 @@
 of text with `LC_ALL=C` and the zone UTC:
 
 ```sh
-ken run examples/pr/pr.ken.md -- [+FIRST[:LAST]] [-dFfrtT] [-h TITLE] \
-  [-l LINES] [-n[SEP][DIGITS]] [-N NUMBER] [-o MARGIN] [--] [FILE]...
+ken run examples/pr/pr.ken.md -- [+FIRST[:LAST]] [OPTION]... [FILE]...
 ```
 
 | Option | Effect |
 |---|---|
-| `+FIRST[:LAST]` | write only these pages |
-| `-d` | write a blank line after each line |
-| `-F`, `-f` | end a page with a form feed, not with blank lines |
-| `-h TITLE` | put TITLE in the header in place of the file's name |
-| `-l LINES` | the length of a page, 66 without this option |
-| `-n[SEP][DIGITS]` | number the lines, in DIGITS places (5) and then SEP (a tab) |
-| `-N NUMBER` | give this number to the first line that is written |
-| `-o MARGIN` | start each line with so many spaces |
-| `-r` | do not say which files cannot be opened |
-| `-t` | write no header and no blank lines around a page, but keep form feeds |
-| `-T` | as `-t`, and leave out form feeds |
+| `+FIRST[:LAST]`, `--pages=FIRST[:LAST]` | write only these pages |
+| `-d`, `--double-space` | write a blank line after each line |
+| `-F`, `-f`, `--form-feed` | end a page with a form feed, not with blank lines |
+| `-h TITLE`, `--header=TITLE` | put TITLE in the header in place of the file's name |
+| `-l LINES`, `--length=LINES` | the length of a page, 66 without this option |
+| `-n[SEP][DIGITS]`, `--number-lines[=[SEP][DIGITS]]` | number the lines, in DIGITS places (5) and then SEP (a tab) |
+| `-N NUMBER`, `--first-line-number=NUMBER` | give this number to the first line that is written |
+| `-o MARGIN`, `--indent=MARGIN` | start each line with so many spaces |
+| `-r`, `--no-file-warnings` | do not say which files cannot be opened |
+| `-t`, `--omit-header` | write no header and no blank lines around a page, but keep form feeds |
+| `-T`, `--omit-pagination` | as `-t`, and leave out form feeds |
+| `--help`, `--version` | print this tool's text and exit |
 
 With no FILE, or where FILE is `-`, it reads standard input. A file is read and
 written a piece at a time, so it need not fit in memory, and neither need a line.
@@ -57,27 +57,52 @@ nothing written.
 ```ken
 program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
-import Capability.Console.Text (write)
-
 import Capability.Parsing.Numeric (render_decimal)
 
 import Capability.Process.Arguments (process_arguments)
 
 import Capability.Process.Environment (environment_value, process_environment)
 
-import Capability.Process.Exit (host_bind, host_clock, host_console, host_pure)
+import Capability.Process.Exit (host_bind, host_clock, host_pure)
+
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    MkDescribed,
+    OwnText,
+    Refusal,
+    ValueMayFollow,
+    ValueMustFollow,
+    ValueRule,
+    Valueless,
+    letter,
+    letter_and_name,
+    misuse,
+    only_name,
+    options_help,
+    read_described)
+
+import Capability.Process.Report
+  (Report,
+    RunEnds,
+    Sent,
+    StillOpen,
+    complain,
+    finish,
+    finish_early,
+    losses_never_end,
+    no_report,
+    put_piece,
+    report_failure,
+    stop,
+    warn)
 
 import Capability.System.Buffer (BufferHandle)
 
-import Capability.System.ErrorText
-  (LostOutput,
-    NoneLost,
-    after_message,
-    after_write,
-    io_error_errno,
-    io_error_text,
-    resource_io_error,
-    write_error_text)
+import Capability.System.ErrorText (io_error_text, resource_error_text)
 
 import Capability.System.IO
   (Again,
@@ -112,22 +137,25 @@ import Capability.System.Resource
 
 import Capability.Time.WallClock (wall_now)
 
-import Core.Classes.LawfulClasses (DecEq_instance_UInt8, bool_and, bool_not, bool_or)
+import Core.Classes.LawfulClasses (bool_and, bool_not, bool_or)
 
-import Data.Binary.BytesJoin (bytes_join)
+import Data.Binary.BytesJoin (around, bytes_join, one_octet)
 
-import Data.Collections.Derived (contains, reverse)
+import Data.Collections.Derived (reverse)
 
 import Data.Filesystem.Metadata (metadata_modified)
 
 import Data.Sums.Combinators (is_some)
 
+import Data.Text.CountText (Counted, MkCounted, MkSigned, leading_count, signed_count)
+
+import Data.Text.Digits (starts_with_digit)
+
 import Data.Text.OperandQuote (quote_operand_bytes)
 
 import Data.Text.ShellEscape (shell_escape_bytes)
 
-import Data.Time.CivilDate
-  (UtcDateTime, utc_clock, utc_clock_text, utc_date, utc_date_text, utc_from_unix)
+import Data.Time.CivilDate (utc_clock, utc_clock_text, utc_date, utc_date_text, utc_from_unix)
 
 proc main
       (input : ProcessInput) (caps : ProgramCaps ReadOnly)
@@ -135,11 +163,11 @@ proc main
     visits [FS, Console, Clock] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
-      match read_arguments no_options (process_arguments input) {
-        Err problem ↦ refuse problem;
+      match read_arguments (process_arguments input) {
+        Err ending ↦ finish_early ReadOnly b"pr" ending;
         Ok options ↦
           match unknown_zone options (environment_value b"TZ" (process_environment input)) {
-            Some problem ↦ refuse problem;
+            Some problem ↦ stop ReadOnly b"pr" problem;
             None ↦
               run
                 cap
@@ -164,6 +192,17 @@ only the rest of its own. Where an option is given twice, the last one counts, b
 option of GNU is refused by its name.
 
 The arguments are read in order, and the first one that is refused is reported.
+
+`Capability.Process.Options` does this, and makes the text of `--help` from
+`options`. They stand in the order in which GNU lists the names if a start fits
+several, and every name that GNU knows is there. So a start never means
+something here that it does not mean to GNU.
+
+**A page range is an operand to the reader.** It gives `+2` to the tool as it
+gives a FILE, and does not say whether `--` came before. Behind `--` it is a
+FILE. So `read_arguments` looks for that `--` first: what stands before it can
+be read by itself. In `pr -h -- f` it cannot, since `-h` lacks its value. There
+`--` is the title, and the search goes on.
 
 ```ken
 -- The length of a page; for `-t` and `-T`, whether a form feed is kept; `-d`; `-F`.
@@ -191,113 +230,394 @@ const no_options : Options =
     (MkSwitches False False)
     (Nil Bytes)
 
--- What an option still needs from the next argument.
-data Need = ForLength | ForTitle | ForNumber | ForMargin
+data Switch = DoubleSwitch | FeedSwitch | QuietSwitch | PlainSwitch | NoFeedSwitch
 
-data Step = Continue Options | Wants Need Options | OnlyFilesFollow | Stop Bytes
+data Need = ForPages | ForLength | ForTitle | ForNumber | ForMargin
 
-fn read_arguments (seen : Options) (argv : List Bytes) : Result Bytes Options =
+-- The tool's own name for each option. `Unsupported` holds what the message shows.
+data Meaning =
+  Sets Switch
+  | Takes Need
+  | Numbers
+  | OneColumn
+  | Unsupported Bytes
+  | PrintsHelp
+  | PrintsVersion
+
+const options : List (Described Meaning) =
+  Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--pages"
+      (ValueMustFollow b"FIRST[:LAST]")
+      b"write only these pages, as +FIRST[:LAST] does"
+      (Takes ForPages))
+    (Cons
+      (Described Meaning)
+      (MkDescribed
+        Meaning
+        (Cons UInt8 (letter '1' Proved) (Nil UInt8))
+        (Nil Bytes)
+        Valueless
+        (Nil Bytes)
+        OneColumn)
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter '0' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-0")
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter '2' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-2")
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter '3' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-3")
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter '4' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-4")
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter '5' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-5")
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter '6' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-6")
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter '7' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-7")
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter '8' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-8")
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter '9' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-9")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--columns" (Nil Bytes))
+        (ValueMustFollow b"")
+        b"--columns")
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter 'a' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-a")
+    (Cons
+      (Described Meaning)
+      (refused (Nil UInt8) (Cons Bytes b"--across" (Nil Bytes)) Valueless b"--across")
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter 'c' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-c")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--show-control-chars" (Nil Bytes))
+        Valueless
+        b"--show-control-chars")
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        'd'
+        Proved
+        b"--double-space"
+        Valueless
+        b"write a blank line after each line"
+        (Sets DoubleSwitch))
+    (Cons
+      (Described Meaning)
+      (refused
+        (Cons UInt8 (letter 'D' Proved) (Nil UInt8))
+        (Nil Bytes)
+        (ValueMustFollow b"")
+        b"-D")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--date-format" (Nil Bytes))
+        (ValueMustFollow b"")
+        b"--date-format")
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter 'e' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-e")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--expand-tabs" (Nil Bytes))
+        (ValueMayFollow b"")
+        b"--expand-tabs")
+    (Cons
+      (Described Meaning)
+      (MkDescribed
+        Meaning
+        (Cons UInt8 (letter 'F' Proved) (Cons UInt8 (letter 'f' Proved) (Nil UInt8)))
+        (Cons Bytes b"--form-feed" (Nil Bytes))
+        Valueless
+        (Cons Bytes b"end a page with a form feed, not with blank lines" (Nil Bytes))
+        (Sets FeedSwitch))
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        'h'
+        Proved
+        b"--header"
+        (ValueMustFollow b"TITLE")
+        b"put TITLE in the header, not the file's name"
+        (Takes ForTitle))
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter 'i' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-i")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--output-tabs" (Nil Bytes))
+        (ValueMayFollow b"")
+        b"--output-tabs")
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter 'J' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-J")
+    (Cons
+      (Described Meaning)
+      (refused (Nil UInt8) (Cons Bytes b"--join-lines" (Nil Bytes)) Valueless b"--join-lines")
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        'l'
+        Proved
+        b"--length"
+        (ValueMustFollow b"LINES")
+        b"the length of a page (66)"
+        (Takes ForLength))
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter 'm' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-m")
+    (Cons
+      (Described Meaning)
+      (refused (Nil UInt8) (Cons Bytes b"--merge" (Nil Bytes)) Valueless b"--merge")
+    (Cons
+      (Described Meaning)
+      (MkDescribed
+        Meaning
+        (Cons UInt8 (letter 'n' Proved) (Nil UInt8))
+        (Cons Bytes b"--number-lines" (Nil Bytes))
+        (ValueMayFollow b"[SEP][DIGITS]")
+        (Cons Bytes b"number the lines, in DIGITS places (5) and then SEP"
+        (Cons Bytes b"(a tab)"
+        (Nil Bytes)))
+        Numbers)
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        'N'
+        Proved
+        b"--first-line-number"
+        (ValueMustFollow b"NUMBER")
+        b"give NUMBER to the first line that is written"
+        (Takes ForNumber))
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        'o'
+        Proved
+        b"--indent"
+        (ValueMustFollow b"MARGIN")
+        b"start each line with so many spaces"
+        (Takes ForMargin))
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        'r'
+        Proved
+        b"--no-file-warnings"
+        Valueless
+        b"do not say which files cannot be opened"
+        (Sets QuietSwitch))
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter 's' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-s")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--separator" (Nil Bytes))
+        (ValueMayFollow b"")
+        b"--separator")
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter 'S' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-S")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--sep-string" (Nil Bytes))
+        (ValueMayFollow b"")
+        b"--sep-string")
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        't'
+        Proved
+        b"--omit-header"
+        Valueless
+        b"write no header and no blank lines around a page"
+        (Sets PlainSwitch))
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        'T'
+        Proved
+        b"--omit-pagination"
+        Valueless
+        b"as -t, and leave out form feeds"
+        (Sets NoFeedSwitch))
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter 'v' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-v")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--show-nonprinting" (Nil Bytes))
+        Valueless
+        b"--show-nonprinting")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Cons UInt8 (letter 'w' Proved) (Nil UInt8))
+        (Nil Bytes)
+        (ValueMustFollow b"")
+        b"-w")
+    (Cons
+      (Described Meaning)
+      (refused (Nil UInt8) (Cons Bytes b"--width" (Nil Bytes)) (ValueMustFollow b"") b"--width")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Cons UInt8 (letter 'W' Proved) (Nil UInt8))
+        (Nil Bytes)
+        (ValueMustFollow b"")
+        b"-W")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--page-width" (Nil Bytes))
+        (ValueMustFollow b"")
+        b"--page-width")
+    (Cons
+      (Described Meaning)
+      (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+    (Cons
+      (Described Meaning)
+      (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+    (Nil (Described Meaning)))))))))))))))))))))))))))))))))))))))))))))))))
+
+-- An option that the tool knows only to refuse. It has no line in the help.
+fn refused
+      (letters : List UInt8) (longs : List Bytes) (rule : ValueRule) (shown : Bytes)
+    : Described Meaning =
+  MkDescribed Meaning letters longs rule (Nil Bytes) (Unsupported shown)
+
+const help_text : Bytes =
+  bytes_join
+    (Cons Bytes b"usage: pr [+FIRST[:LAST]] [OPTION]... [FILE]...\n"
+    (Cons
+      Bytes
+      b"Write each FILE, or standard input for - or no FILE, as pages with a header.\n"
+    (Cons Bytes b"\n"
+    (Cons Bytes (options_help Meaning options)
+    (Nil Bytes)))))
+
+-- The arguments before a `--` or before the end, and those after it.
+data Part = MkPart (List Bytes) (List Bytes)
+
+fn read_arguments (argv : List Bytes) : Result Ending Options =
+  first_that_reads (parts (Nil Bytes) argv)
+
+-- `before` holds the arguments that were passed, the last one first.
+fn parts (before : List Bytes) (argv : List Bytes) : List Part =
   match argv {
-    Nil ↦ Ok Bytes Options seen;
+    Nil ↦ Cons Part (MkPart (reverse Bytes before) argv) (Nil Part);
     Cons first rest ↦
-      match read_argument seen first {
-        Stop problem ↦ Err Bytes Options problem;
-        OnlyFilesFollow ↦ Ok Bytes Options (with_files seen rest);
-        Continue options ↦ read_arguments options rest;
-        Wants need options ↦
-          match rest {
-            Nil ↦ Err Bytes Options (no_value need);
-            Cons value more ↦
-              match supply need options value {
-                Err problem ↦ Err Bytes Options problem;
-                Ok supplied ↦ read_arguments supplied more
-              }
-          }
-      }
-  }
-
-fn read_argument (seen : Options) (argument : Bytes) : Step =
-  match bytes_to_list argument {
-    Nil ↦ Continue (with_file seen argument);
-    Cons first letters ↦
       match first {
-        43 ↦ read_pages seen argument letters;
-        45 ↦
-          match letters {
-            Nil ↦ Continue (with_file seen argument);
-            Cons second name ↦
-              match second {
-                45 ↦
-                  match name {
-                    Nil ↦ OnlyFilesFollow;
-                    Cons _ _ ↦ Stop (misuse (in_ticks b"unrecognized option " argument))
-                  };
-                _ ↦ read_letters seen letters
-              }
-          };
-        _ ↦ Continue (with_file seen argument)
+        b"--" ↦
+          Cons Part (MkPart (reverse Bytes before) rest) (parts (Cons Bytes first before) rest);
+        _ ↦ parts (Cons Bytes first before) rest
       }
   }
 
-fn read_letters (seen : Options) (letters : List UInt8) : Step =
-  match letters {
-    Nil ↦ Continue seen;
-    Cons letter more ↦
-      match letter {
-        49 ↦
-          match one_column_given seen {
-            True ↦ Stop (not_supported letter);
-            False ↦ read_letters (with_one_column seen) more
-          };
-        70 ↦ read_letters (with_look seen (look_feed (look_of seen))) more;
-        78 ↦ with_value ForNumber seen more;
-        84 ↦ read_letters (with_look seen (look_plain False (look_of seen))) more;
-        100 ↦ read_letters (with_look seen (look_double (look_of seen))) more;
-        102 ↦ read_letters (with_look seen (look_feed (look_of seen))) more;
-        104 ↦ with_value ForTitle seen more;
-        108 ↦ with_value ForLength seen more;
-        110 ↦ continued (read_numbering seen more);
-        111 ↦ with_value ForMargin seen more;
-        114 ↦ read_letters (with_quiet seen) more;
-        116 ↦ read_letters (with_look seen (look_plain True (look_of seen))) more;
-        _ ↦
-          match is_member letter b"023456789DJSWaceimsvw" {
-            True ↦ Stop (not_supported letter);
-            False ↦ Stop (misuse (in_ticks b"invalid option -- " (one_octet letter)))
+-- The last part has all arguments, so its refusal is the one to report.
+fn first_that_reads (candidates : List Part) : Result Ending Options =
+  match candidates {
+    -- Not reached: there is always a last part.
+    Nil ↦ Ok Ending Options no_options;
+    Cons part others ↦
+      match part {
+        MkPart before files ↦
+          match read_options before {
+            Ok seen ↦ Ok Ending Options (with_files seen files);
+            Err ending ↦
+              match others {
+                Nil ↦ Err Ending Options ending;
+                Cons _ _ ↦ first_that_reads others
+              }
           }
       }
   }
 
-fn with_value (need : Need) (seen : Options) (more : List UInt8) : Step =
-  match more {
-    Nil ↦ Wants need seen;
-    Cons _ _ ↦ continued (supply need seen (list_to_bytes more))
+fn read_options (argv : List Bytes) : Result Ending Options =
+  read_described Meaning Options b"pr" options False after_argument no_options argv
+
+fn after_argument (seen : Options) (chosen : Chosen Meaning) : Result Ending Options =
+  match chosen {
+    ChosenOperand argument ↦ pages_or_file seen argument;
+    ChosenOption meaning value ↦
+      match meaning {
+        Sets switch ↦ Ok Ending Options (with_switch switch seen);
+        Takes need ↦
+          match value {
+            Some text ↦ supply need seen text;
+            -- Not reached: these options come with a value, by their rule.
+            None ↦ Ok Ending Options seen
+          };
+        Numbers ↦ read_numbering seen value;
+        OneColumn ↦
+          match one_column_given seen {
+            True ↦ not_supported b"-1";
+            False ↦ Ok Ending Options (with_one_column seen)
+          };
+        Unsupported shown ↦ not_supported shown;
+        PrintsHelp ↦ Err Ending Options (OwnText help_text);
+        PrintsVersion ↦ Err Ending Options (OwnText b"pr (Ken examples)\n")
+      }
   }
 
-fn continued (options : Result Bytes Options) : Step =
-  match options {
-    Err problem ↦ Stop problem;
-    Ok next ↦ Continue next
-  }
+fn not_supported (shown : Bytes) : Result Ending Options =
+  refusal (around b"option " shown b" is not supported")
 
-fn no_value (need : Need) : Bytes =
-  misuse
-    (in_ticks
-      b"option requires an argument -- "
-      (match need {
-        ForLength ↦ b"l";
-        ForTitle ↦ b"h";
-        ForNumber ↦ b"N";
-        ForMargin ↦ b"o"
-      }))
-
-fn not_supported (letter : UInt8) : Bytes =
-  bytes_concat b"option -" (bytes_concat (one_octet letter) b" is not supported")
+fn refusal (problem : Bytes) : Result Ending Options = Err Ending Options (Refusal problem)
 ```
 
 These functions put one more thing into the options.
 
 ```ken
+fn with_switch (switch : Switch) (seen : Options) : Options =
+  match switch {
+    DoubleSwitch ↦ with_look seen (look_double (look_of seen));
+    FeedSwitch ↦ with_look seen (look_feed (look_of seen));
+    PlainSwitch ↦ with_look seen (look_plain True (look_of seen));
+    NoFeedSwitch ↦ with_look seen (look_plain False (look_of seen));
+    QuietSwitch ↦ with_quiet seen
+  }
+
 fn look_of (seen : Options) : Look =
   match seen {
     MkOptions look _ _ _ _ ↦ look
@@ -396,95 +716,56 @@ fn with_files (seen : Options) (files : List Bytes) : Options =
 
 ## Numbers in arguments
 
-A number may have spaces and a sign before its digits, and nothing after them. Its
-size is not limited when it is read, so that a number that is too large is told from
-one that is none. LINES is at least 1, MARGIN at least 0, and none of the three is
-more than 2147483647.
+`Data.Text.CountText` reads the numbers: blanks and a sign may stand before the
+digits, and nothing after them. The size is not limited when it is read, so that
+a number that is too large is told from one that is none. LINES is at least 1,
+MARGIN at least 0, and none of the three is more than 2147483647.
 
 `-n` takes its first octet as SEP, unless that is a digit. What follows is DIGITS.
+Only the long name can come with an empty value, and GNU refuses that.
 
 ```ken
--- A number, and the octets after it.
-data Counted = MkCounted Int (List UInt8)
-
-fn read_number (text : List UInt8) : Option Counted =
-  match text {
-    Nil ↦ None Counted;
-    Cons octet more ↦
-      match is_member octet b" \t\n\x0b\x0c\r" {
-        True ↦ read_number more;
-        False ↦
-          match octet {
-            43 ↦ read_digits more;
-            45 ↦
-              match read_digits more {
-                None ↦ None Counted;
-                Some (MkCounted size rest) ↦ Some Counted (MkCounted (sub_int 0 size) rest)
-              };
-            _ ↦ read_digits text
-          }
-      }
-  }
-
-fn read_digits (text : List UInt8) : Option Counted =
-  match text {
-    Nil ↦ None Counted;
-    Cons first _ ↦
-      match is_digit first {
-        False ↦ None Counted;
-        True ↦ Some Counted (more_digits 0 text)
-      }
-  }
-
-fn more_digits (so_far : Int) (text : List UInt8) : Counted =
-  match text {
-    Nil ↦ MkCounted so_far text;
-    Cons octet more ↦
-      match is_digit octet {
-        False ↦ MkCounted so_far text;
-        True ↦ more_digits (add_int (mul_int so_far 10) (sub_int (uint8_to_int octet) 48)) more
-      }
-  }
-
 fn whole_number (text : Bytes) : Option Int =
-  match read_number (bytes_to_list text) {
+  match signed_count text {
     None ↦ None Int;
-    Some (MkCounted number rest) ↦
-      match rest {
-        Nil ↦ Some Int number;
-        Cons _ _ ↦ None Int
-      }
+    Some (MkSigned _ number) ↦ Some Int number
   }
 
 const largest : Int = 2147483647
 
 const least_number : Int = sub_int 0 2147483648
 
-fn supply (need : Need) (seen : Options) (value : Bytes) : Result Bytes Options =
+fn supply (need : Need) (seen : Options) (value : Bytes) : Result Ending Options =
   match need {
-    ForTitle ↦ Ok Bytes Options (with_marks seen (marks_title value (marks_of seen)));
+    ForPages ↦
+      match read_range b"--pages" (bytes_to_list value) {
+        Pages range ↦ Ok Ending Options (with_range seen range);
+        WrongPages problem ↦ refusal problem;
+        NoPages ↦ refusal (around b"invalid page range '" value b"'")
+      };
+    ForTitle ↦ Ok Ending Options (with_marks seen (marks_title value (marks_of seen)));
     ForLength ↦
       match whole_number value {
-        None ↦ Err Bytes Options (wrong_length value b"");
+        None ↦ wrong_length value b"";
         Some lines ↦
           match leq_int 1 lines {
-            False ↦ Err Bytes Options (wrong_length value b": Numerical result out of range");
+            False ↦ wrong_length value b": Numerical result out of range";
             True ↦
               match leq_int lines largest {
-                False ↦ Err Bytes Options (wrong_length value too_large);
-                True ↦ Ok Bytes Options (with_look seen (look_length lines (look_of seen)))
+                False ↦ wrong_length value too_large;
+                True ↦ Ok Ending Options (with_look seen (look_length lines (look_of seen)))
               }
           }
       };
     ForMargin ↦
       match limited b"'-o MARGIN' invalid line offset: " 0 value {
-        Err problem ↦ Err Bytes Options problem;
-        Ok margin ↦ Ok Bytes Options (with_marks seen (marks_margin margin (marks_of seen)))
+        Err problem ↦ refusal problem;
+        Ok margin ↦ Ok Ending Options (with_marks seen (marks_margin margin (marks_of seen)))
       };
     ForNumber ↦
       match limited b"'-N NUMBER' invalid starting line number: " least_number value {
-        Err problem ↦ Err Bytes Options problem;
-        Ok number ↦ Ok Bytes Options (with_marks seen (marks_number number (marks_of seen)))
+        Err problem ↦ refusal problem;
+        Ok number ↦ Ok Ending Options (with_marks seen (marks_number number (marks_of seen)))
       }
   }
 
@@ -499,34 +780,37 @@ fn limited (what : Bytes) (least : Int) (value : Bytes) : Result Bytes Int =
       }
   }
 
-fn wrong_length (value : Bytes) (why : Bytes) : Bytes =
-  bytes_concat
-    b"'-l PAGE_LENGTH' invalid number of lines: "
-    (bytes_concat (quote_operand_bytes value) why)
+fn wrong_length (value : Bytes) (why : Bytes) : Result Ending Options =
+  refusal
+    (bytes_concat
+      b"'-l PAGE_LENGTH' invalid number of lines: "
+      (bytes_concat (quote_operand_bytes value) why))
 
 const too_large : Bytes = b": Value too large for defined data type"
 
-fn read_numbering (seen : Options) (text : List UInt8) : Result Bytes Options =
+fn read_numbering (seen : Options) (value : Option Bytes) : Result Ending Options =
   match numbering_of (marks_of seen) {
     MkNumbering separator width ↦
-      match text {
-        Nil ↦ numbered seen separator width;
-        Cons first more ↦
-          match is_digit first {
-            True ↦ read_width seen separator text;
-            False ↦
-              match more {
-                Nil ↦ numbered seen (one_octet first) width;
-                Cons _ _ ↦ read_width seen (one_octet first) more
+      match value {
+        None ↦ numbered seen separator width;
+        Some text ↦
+          match bytes_to_list text {
+            Nil ↦ Err Ending Options (misuse b"pr" b"'-n': Invalid argument: ''");
+            Cons first more ↦
+              match starts_with_digit (Cons UInt8 first more) {
+                True ↦ read_width seen separator text;
+                False ↦
+                  match more {
+                    Nil ↦ numbered seen (one_octet first) width;
+                    Cons _ _ ↦ read_width seen (one_octet first) (list_to_bytes more)
+                  }
               }
           }
       }
   }
 
-fn read_width
-      (seen : Options) (separator : Bytes) (digits : List UInt8)
-    : Result Bytes Options =
-  match whole_number (list_to_bytes digits) {
+fn read_width (seen : Options) (separator : Bytes) (digits : Bytes) : Result Ending Options =
+  match whole_number digits {
     None ↦ wrong_width digits b"";
     Some width ↦
       match leq_int 1 width {
@@ -539,18 +823,19 @@ fn read_width
       }
   }
 
-fn wrong_width (digits : List UInt8) (why : Bytes) : Result Bytes Options =
+fn wrong_width (digits : Bytes) (why : Bytes) : Result Ending Options =
   Err
-    Bytes
+    Ending
     Options
     (misuse
+      b"pr"
       (bytes_concat
         b"'-n' extra characters or invalid number in the argument: "
-        (bytes_concat (quote_operand_bytes (list_to_bytes digits)) why)))
+        (bytes_concat (quote_operand_bytes digits) why)))
 
-fn numbered (seen : Options) (separator : Bytes) (width : Int) : Result Bytes Options =
+fn numbered (seen : Options) (separator : Bytes) (width : Int) : Result Ending Options =
   Ok
-    Bytes
+    Ending
     Options
     (with_marks seen (marks_numbering (MkNumbering separator width) (marks_of seen)))
 
@@ -573,75 +858,85 @@ or has something else than `:` after it, or if LAST is less than FIRST, the argu
 is taken as the name of a file, as by GNU. So `pr +3:2 f` says that there is no file
 `+3:2`, and goes on with `f`.
 
+`--pages` takes the same texts, but of several the last one counts, and what would
+name a file is refused. The number of a page has no limit but 2^64 - 1.
+
 ```ken
--- `text` is the argument after the `+`.
-fn read_pages (seen : Options) (argument : Bytes) (text : List UInt8) : Step =
-  match range_given seen {
-    True ↦ Continue (with_file seen argument);
-    False ↦
-      match read_page text {
-        None ↦ Stop (wrong_pages b"invalid + argument " text b"");
-        Some (MkCounted first rest) ↦
-          match rest {
-            Nil ↦ from_page seen argument text first;
-            Cons mark last ↦
-              match largest_page_exceeded first {
-                True ↦ Stop (wrong_pages b"invalid suffix in + argument " text b"");
-                False ↦
-                  match bool_and (is_member mark b":") (bool_not (eq_int first 0)) {
-                    False ↦ Continue (with_file seen argument);
-                    True ↦ to_page seen argument text first (read_page last)
-                  }
+-- What a text says of the pages: a range, nothing that is one, or a mistake with its
+-- message.
+data PagesRead = Pages Range | NoPages | WrongPages Bytes
+
+fn pages_or_file (seen : Options) (argument : Bytes) : Result Ending Options =
+  let file : Result Ending Options =
+    Ok Ending Options (with_file seen argument)
+  in
+    match bytes_to_list argument {
+      Nil ↦ file;
+      Cons first text ↦
+        match first {
+          43 ↦
+            match range_given seen {
+              True ↦ file;
+              False ↦
+                match read_range b"+" text {
+                  Pages range ↦ Ok Ending Options (with_range seen range);
+                  NoPages ↦ file;
+                  WrongPages problem ↦ refusal problem
+                }
+            };
+          _ ↦ file
+        }
+    }
+
+-- `what` is the name of the option in the messages.
+fn read_range (what : Bytes) (text : List UInt8) : PagesRead =
+  match leading_count text {
+    None ↦ wrong_pages b"invalid " what text b"";
+    Some (MkCounted first rest) ↦
+      match rest {
+        Nil ↦ from_page what text first;
+        Cons mark last ↦
+          match largest_page_exceeded first {
+            True ↦ wrong_pages b"invalid suffix in " what text b"";
+            False ↦
+              match mark {
+                58 ↦
+                  match first {
+                    0 ↦ NoPages;
+                    _ ↦ to_page what text first (leading_count last)
+                  };
+                _ ↦ NoPages
               }
           }
       }
   }
 
-fn from_page (seen : Options) (argument : Bytes) (text : List UInt8) (first : Int) : Step =
+fn from_page (what : Bytes) (text : List UInt8) (first : Int) : PagesRead =
   match largest_page_exceeded first {
-    True ↦ Stop (wrong_pages b"+ argument " text b" too large");
+    True ↦ wrong_pages b"" what text b" too large";
     False ↦
       match first {
-        0 ↦ Continue (with_file seen argument);
-        _ ↦ Continue (with_range seen (MkRange first (None Int)))
+        0 ↦ NoPages;
+        _ ↦ Pages (MkRange first (None Int))
       }
   }
 
 fn to_page
-      (seen : Options)
-      (argument : Bytes)
-      (text : List UInt8)
-      (first : Int)
-      (found : Option Counted)
-    : Step =
+      (what : Bytes) (text : List UInt8) (first : Int) (found : Option Counted)
+    : PagesRead =
   match found {
-    None ↦ Stop (wrong_pages b"invalid + argument " text b"");
+    None ↦ wrong_pages b"invalid " what text b"";
     Some (MkCounted last rest) ↦
       match rest {
-        Cons _ _ ↦ Stop (wrong_pages b"invalid suffix in + argument " text b"");
+        Cons _ _ ↦ wrong_pages b"invalid suffix in " what text b"";
         Nil ↦
           match largest_page_exceeded last {
-            True ↦ Stop (wrong_pages b"+ argument " text b" too large");
+            True ↦ wrong_pages b"" what text b" too large";
             False ↦
               match leq_int first last {
-                False ↦ Continue (with_file seen argument);
-                True ↦ Continue (with_range seen (MkRange first (Some Int last)))
+                False ↦ NoPages;
+                True ↦ Pages (MkRange first (Some Int last))
               }
-          }
-      }
-  }
-
--- A number without a minus sign.
-fn read_page (text : List UInt8) : Option Counted =
-  match text {
-    Nil ↦ None Counted;
-    Cons octet more ↦
-      match is_member octet b" \t\n\x0b\x0c\r" {
-        True ↦ read_page more;
-        False ↦
-          match octet {
-            43 ↦ read_digits more;
-            _ ↦ read_digits text
           }
       }
   }
@@ -653,8 +948,11 @@ fn range_given (seen : Options) : Bool =
 
 fn largest_page_exceeded (page : Int) : Bool = bool_not (leq_int page 18446744073709551615)
 
-fn wrong_pages (before : Bytes) (text : List UInt8) (after : Bytes) : Bytes =
-  bytes_concat (in_ticks before (list_to_bytes text)) after
+fn wrong_pages (before : Bytes) (what : Bytes) (text : List UInt8) (after : Bytes) : PagesRead =
+  WrongPages
+    (bytes_concat
+      (around before what b" argument ")
+      (bytes_concat (around b"'" (list_to_bytes text) b"'") after))
 ```
 
 ## The layout of a page
@@ -1025,13 +1323,13 @@ before the first page to write, GNU says so, and that is no failure.
 
 ```ken
 -- The last output, and what to report.
-data Ending = MkEnding Bytes (Option Bytes)
+data LastOutput = MkLastOutput Bytes (Option Bytes)
 
-fn input_ended (sheet : Sheet) (spot : Spot) : Ending =
+fn input_ended (sheet : Sheet) (spot : Spot) : LastOutput =
   match spot {
     MkSpot place page number ↦
       match place {
-        Between _ ↦ MkEnding b"" (missing_page sheet (add_int page 1));
+        Between _ ↦ MkLastOutput b"" (missing_page sheet (add_int page 1));
         AtLine lines ↦ last_page_ended sheet page b"" lines True;
         InLine lines _ _ ↦ last_page_ended sheet page b"\n" (add_int lines 1) False
       }
@@ -1039,10 +1337,10 @@ fn input_ended (sheet : Sheet) (spot : Spot) : Ending =
 
 fn last_page_ended
       (sheet : Sheet) (page : Int) (before : Bytes) (lines : Int) (ended_by_newline : Bool)
-    : Ending =
+    : LastOutput =
   match sheet {
     MkSheet (MkLayout room each frame) _ _ _ _ _ ↦
-      MkEnding
+      MkLastOutput
         (if_shown
           sheet
           page
@@ -1347,9 +1645,8 @@ If the last page to write comes before the end of standard input, the rest is ke
 A second `-` goes on there. At the end of standard input, a further `-` is empty.
 
 ```ken
--- What is unread of standard input, what became of the output, and whether a file
--- failed.
-data Progress = MkProgress (List Piece) LostOutput Bool
+-- What is unread of standard input, and what failed.
+data Progress = MkProgress (List Piece) Report
 
 data Outcome = GoOn Progress | EndNow Progress
 
@@ -1377,7 +1674,7 @@ proc run
             options
             posix
             (files_of options)
-            (MkProgress (Nil Piece) NoneLost False))
+            (MkProgress (Nil Piece) no_report))
           (λcode.
             host_pure
               ReadOnly
@@ -1385,13 +1682,13 @@ proc run
               (ResourceBodyOk Unit ExitCode code))))
     (λdone.
       match done {
-        Err e ↦ refuse (resource_reason e);
+        Err e ↦ stop ReadOnly b"pr" (resource_error_text e);
         Ok bracket ↦
           match bracket {
             ResourceBracketOk code ↦ host_pure ReadOnly ExitCode code;
             ResourceBracketBodyError _ ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 1);
-            ResourceBracketReleaseError e ↦ refuse (resource_reason e);
-            ResourceBracketBodyAndReleaseError _ e ↦ refuse (resource_reason e)
+            ResourceBracketReleaseError e ↦ stop ReadOnly b"pr" (resource_error_text e);
+            ResourceBracketBodyAndReleaseError _ e ↦ stop ReadOnly b"pr" (resource_error_text e)
           }
       })
 
@@ -1414,7 +1711,7 @@ proc each_file
     : HostIO ReadOnly ExitCode
     visits [FS, Console, Clock] =
   match files {
-    Nil ↦ finish progress;
+    Nil ↦ finish_progress progress;
     Cons name rest ↦
       host_bind
         ReadOnly
@@ -1427,24 +1724,13 @@ proc each_file
         (λoutcome.
           match outcome {
             GoOn next ↦ each_file cap buffer options posix rest next;
-            EndNow next ↦ finish next
+            EndNow next ↦ finish_progress next
           })
   }
 
-proc finish (progress : Progress) : HostIO ReadOnly ExitCode visits [Console] =
+proc finish_progress (progress : Progress) : HostIO ReadOnly ExitCode visits [Console] =
   match progress {
-    MkProgress _ lost failed ↦
-      match write_error_text lost {
-        Some problem ↦ refuse problem;
-        None ↦
-          host_pure
-            ReadOnly
-            ExitCode
-            (match failed {
-              True ↦ ExitCode.Failure 1;
-              False ↦ ExitCode.Success
-            })
-      }
+    MkProgress _ report ↦ finish ReadOnly b"pr" report
   }
 
 proc standard_input
@@ -1471,13 +1757,13 @@ proc standard_pages
     : HostIO ReadOnly Outcome
     visits [FS, Console] =
   match progress {
-    MkProgress unread lost failed ↦
+    MkProgress unread report ↦
       host_bind
         ReadOnly
         Reached
         Outcome
-        (write_pages (sheet_of options time b"") (readStdinChunk ReadOnly) unread lost)
-        (outcome_of b"-" failed)
+        (write_pages (sheet_of options time b"") (readStdinChunk ReadOnly) unread report)
+        (outcome_of b"-")
   }
 
 proc named_file
@@ -1530,7 +1816,7 @@ proc file_pages
     : HostIO ReadOnly Outcome
     visits [FS, Console] =
   match progress {
-    MkProgress unread lost failed ↦
+    MkProgress unread report ↦
       host_bind
         ReadOnly
         (Result FileError (ResourceBracketResult Reached Reached))
@@ -1550,33 +1836,29 @@ proc file_pages
                 (sheet_of options time name)
                 (readNextChunk ReadOnly file buffer)
                 (Nil Piece)
-                lost)))
+                report)))
         (λopened.
           match opened {
             Err (MkFileError _ _ cause) ↦ unopenable options name cause progress;
             Ok bracket ↦
               match resource_bracket_end Reached bracket {
-                ResourceReleased reached ↦ outcome_of name failed (with_unread unread reached);
+                ResourceReleased reached ↦ outcome_of name (with_unread unread reached);
                 ResourceUnreleased reached e ↦
                   outcome_of
                     name
-                    failed
-                    (with_unread unread (failed_release reached (resource_reason e)));
-                ResourceNoValue e ↦ unreadable name (resource_reason e) progress
+                    (with_unread unread (failed_release reached (resource_error_text e)));
+                ResourceNoValue e ↦ unreadable name (resource_error_text e) progress
               }
           })
   }
 
-proc outcome_of
-      (name : Bytes) (failed : Bool) (reached : Reached)
-    : HostIO ReadOnly Outcome
-    visits [Console] =
+proc outcome_of (name : Bytes) (reached : Reached) : HostIO ReadOnly Outcome visits [Console] =
   match reached {
-    MkReached how unread lost ↦
+    MkReached how unread report ↦
       match how {
-        AllWritten ↦ host_pure ReadOnly Outcome (GoOn (MkProgress unread lost failed));
-        ReaderGone ↦ host_pure ReadOnly Outcome (EndNow (MkProgress unread lost True));
-        ReadFailed why ↦ unreadable name why (MkProgress unread lost failed)
+        AllWritten ↦ host_pure ReadOnly Outcome (GoOn (MkProgress unread report));
+        ReaderGone ↦ host_pure ReadOnly Outcome (EndNow (MkProgress unread report));
+        ReadFailed why ↦ unreadable name why (MkProgress unread report)
       }
   }
 
@@ -1585,17 +1867,16 @@ proc unopenable
     : HostIO ReadOnly Outcome
     visits [Console] =
   match progress {
-    MkProgress unread lost _ ↦
+    MkProgress unread report ↦
       match is_quiet options {
-        True ↦ host_pure ReadOnly Outcome (GoOn (MkProgress unread lost True));
+        True ↦ host_pure ReadOnly Outcome (GoOn (MkProgress unread (report_failure report)));
         False ↦
           host_bind
             ReadOnly
-            Unit
+            Report
             Outcome
-            (say (about name (io_error_text cause)))
-            (λ_.
-              host_pure ReadOnly Outcome (GoOn (MkProgress unread (after_message lost) True)))
+            (complain ReadOnly b"pr" (about name (io_error_text cause)) report)
+            (λlater. host_pure ReadOnly Outcome (GoOn (MkProgress unread later)))
       }
   }
 
@@ -1604,13 +1885,13 @@ proc unreadable
     : HostIO ReadOnly Outcome
     visits [Console] =
   match progress {
-    MkProgress unread lost _ ↦
+    MkProgress unread report ↦
       host_bind
         ReadOnly
-        Unit
+        Report
         Outcome
-        (say (about name why))
-        (λ_. host_pure ReadOnly Outcome (EndNow (MkProgress unread (after_message lost) True)))
+        (complain ReadOnly b"pr" (about name why) report)
+        (λlater. host_pure ReadOnly Outcome (EndNow (MkProgress unread later)))
   }
 
 fn is_quiet (options : Options) : Bool =
@@ -1687,18 +1968,17 @@ octet took 0.1 seconds of processor time, so the bound is over 50 million years 
 data How = AllWritten | ReaderGone | ReadFailed Bytes
 
 -- That, the pieces that were read and belong to no page that is written, and what
--- became of the output.
-data Reached = MkReached How (List Piece) LostOutput
+-- failed.
+data Reached = MkReached How (List Piece) Report
 
--- Where the text stands, the pieces to write before the
--- next read, and what became of the output.
-data Reading = MkReading Spot (List Piece) LostOutput
+-- Where the text stands, the pieces to write before the next read, and what failed.
+data Reading = MkReading Spot (List Piece) Report
 
 proc write_pages
       (sheet : Sheet)
       (source : HostIO ReadOnly InputChunk)
       (unread : List Piece)
-      (lost : LostOutput)
+      (report : Report)
     : HostIO ReadOnly Reached
     visits [FS, Console] =
   host_bind
@@ -1711,7 +1991,7 @@ proc write_pages
       Reached
       (write_chunk sheet source)
       loop_doublings
-      (MkReading at_the_start unread lost))
+      (MkReading at_the_start unread report))
     (λturn.
       host_pure
         ReadOnly
@@ -1726,9 +2006,9 @@ proc write_chunk
     : HostIO ReadOnly (Turn Reading Reached)
     visits [FS, Console] =
   match reading {
-    MkReading spot unread lost ↦
+    MkReading spot unread report ↦
       match unread {
-        Cons _ _ ↦ write_paged lost (page_pieces sheet spot b"" unread);
+        Cons _ _ ↦ write_paged report (page_pieces sheet spot b"" unread);
         Nil ↦
           host_bind
             ReadOnly
@@ -1738,8 +2018,8 @@ proc write_chunk
             (λchunk.
               match chunk {
                 InputOctets octets ↦
-                  write_paged lost (page_pieces sheet spot b"" (pieces octets));
-                InputEnd ↦ write_end (input_ended sheet spot) lost;
+                  write_paged report (page_pieces sheet spot b"" (pieces octets));
+                InputEnd ↦ write_end (input_ended sheet spot) report;
                 InputFailed e ↦
                   host_pure
                     ReadOnly
@@ -1747,117 +2027,82 @@ proc write_chunk
                     (Done
                       Reading
                       Reached
-                      (MkReached (ReadFailed (resource_reason e)) (Nil Piece) lost))
+                      (MkReached (ReadFailed (resource_error_text e)) (Nil Piece) report))
               })
       }
   }
 
 proc write_paged
-      (lost : LostOutput) (paged : Paged)
+      (report : Report) (paged : Paged)
     : HostIO ReadOnly (Turn Reading Reached)
     visits [Console] =
   match paged {
     Going output spot ↦
       host_bind
         ReadOnly
-        Written
+        Sent
         (Turn Reading Reached)
-        (put output lost)
-        (λwritten.
+        (put_piece ReadOnly b"pr" losses_never_end output report)
+        (λsent.
           host_pure
             ReadOnly
             (Turn Reading Reached)
-            (match written {
-              MkWritten now gone ↦
-                match gone {
-                  True ↦ Done Reading Reached (MkReached ReaderGone (Nil Piece) now);
-                  False ↦ Again Reading Reached (MkReading spot (Nil Piece) now)
-                }
+            (match sent {
+              RunEnds later ↦ Done Reading Reached (MkReached ReaderGone (Nil Piece) later);
+              StillOpen later ↦ Again Reading Reached (MkReading spot (Nil Piece) later)
             }));
     Finished output left ↦
       host_bind
         ReadOnly
-        Written
+        Sent
         (Turn Reading Reached)
-        (put output lost)
-        (λwritten.
+        (put_piece ReadOnly b"pr" losses_never_end output report)
+        (λsent.
           host_pure
             ReadOnly
             (Turn Reading Reached)
-            (Done Reading Reached (after_last_page left written)))
+            (Done Reading Reached (after_last_page left sent)))
   }
 
-fn after_last_page (left : List Piece) (written : Written) : Reached =
-  match written {
-    MkWritten now gone ↦
-      match gone {
-        True ↦ MkReached ReaderGone left now;
-        False ↦ MkReached AllWritten left now
-      }
+fn after_last_page (left : List Piece) (sent : Sent) : Reached =
+  match sent {
+    RunEnds later ↦ MkReached ReaderGone left later;
+    StillOpen later ↦ MkReached AllWritten left later
   }
 
 proc write_end
-      (ending : Ending) (lost : LostOutput)
+      (ending : LastOutput) (report : Report)
     : HostIO ReadOnly (Turn Reading Reached)
     visits [Console] =
   match ending {
-    MkEnding output report ↦
-      match report {
-        None ↦ write_paged lost (Finished output (Nil Piece));
+    MkLastOutput output past_the_end ↦
+      match past_the_end {
+        None ↦ write_paged report (Finished output (Nil Piece));
         Some problem ↦
           host_bind
             ReadOnly
-            Unit
+            Report
             (Turn Reading Reached)
-            (say problem)
-            (λ_.
+            (warn ReadOnly b"pr" problem report)
+            (λlater.
               host_pure
                 ReadOnly
                 (Turn Reading Reached)
-                (Done Reading Reached (MkReached AllWritten (Nil Piece) (after_message lost))))
-      }
-  }
-
--- What became of the output after a write, and whether its reader has gone.
-data Written = MkWritten LostOutput Bool
-
-proc put (output : Bytes) (lost : LostOutput) : HostIO ReadOnly Written visits [Console] =
-  match bytes_length output {
-    0 ↦ host_pure ReadOnly Written (MkWritten lost False);
-    _ ↦
-      host_bind
-        ReadOnly
-        (Result IOError Unit)
-        Written
-        (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout output))
-        (λwritten.
-          host_pure
-            ReadOnly
-            Written
-            (MkWritten (after_write written lost) (is_broken_pipe written)))
-  }
-
-fn is_broken_pipe (written : Result IOError Unit) : Bool =
-  match written {
-    Ok _ ↦ False;
-    Err cause ↦
-      match io_error_errno cause {
-        None ↦ False;
-        Some found ↦ eq_int found 32
+                (Done Reading Reached (MkReached AllWritten (Nil Piece) later)))
       }
   }
 
 fn with_unread (unread : List Piece) (reached : Reached) : Reached =
   match reached {
-    MkReached how _ lost ↦ MkReached how unread lost
+    MkReached how _ report ↦ MkReached how unread report
   }
 
 -- An error from before counts more than that of the release.
 fn failed_release (reached : Reached) (why : Bytes) : Reached =
   match reached {
-    MkReached how unread lost ↦
+    MkReached how unread report ↦
       match how {
-        AllWritten ↦ MkReached (ReadFailed why) unread lost;
+        AllWritten ↦ MkReached (ReadFailed why) unread report;
         ReaderGone ↦ reached;
         ReadFailed _ ↦ reached
       }
@@ -1893,28 +2138,9 @@ fn sheet_of (options : Options) (time : Bytes) (name : Bytes) : Sheet =
 A file's name is quoted by `Data.Text.ShellEscape`, as by GNU, which writes it
 bare if it needs no quotes. A wrong number is quoted by
 `Data.Text.OperandQuote`, and a wrong range of pages stands between ticks as it
-is. A message that cannot be written is dropped, and the exit is the same.
+is. `Capability.Process.Report` writes the messages and gives the exit code.
 
 ```ken
-proc say (message : Bytes) : HostIO ReadOnly Unit visits [Console] =
-  host_bind
-    ReadOnly
-    (Result IOError Unit)
-    Unit
-    (host_console
-      ReadOnly
-      (Result IOError Unit)
-      (write ConsoleStream.Stderr (bytes_concat b"pr: " (bytes_concat message b"\n"))))
-    (λ_. host_pure ReadOnly Unit MkUnit)
-
-proc refuse (problem : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
-  host_bind
-    ReadOnly
-    Unit
-    ExitCode
-    (say problem)
-    (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 1))
-
 fn about (name : Bytes) (why : Bytes) : Bytes =
   bytes_concat
     (match name {
@@ -1922,28 +2148,6 @@ fn about (name : Bytes) (why : Bytes) : Bytes =
       _ ↦ shell_escape_bytes name
     })
     (bytes_concat b": " why)
-
-fn misuse (problem : Bytes) : Bytes =
-  bytes_concat problem b"\nTry 'pr --help' for more information."
-
-fn in_ticks (before : Bytes) (text : Bytes) : Bytes =
-  bytes_concat before (bytes_concat b"'" (bytes_concat text b"'"))
-
-fn one_octet (octet : UInt8) : Bytes = list_to_bytes (Cons UInt8 octet (Nil UInt8))
-
-fn is_member (octet : UInt8) (set : Bytes) : Bool =
-  contains UInt8 DecEq_instance_UInt8 octet (bytes_to_list set)
-
-fn is_digit (octet : UInt8) : Bool =
-  bool_and (leq_int 48 (uint8_to_int octet)) (leq_int (uint8_to_int octet) 57)
-
--- A host error has the C library's text. Every other failure of a resource is the
--- tool's own and has no such text.
-fn resource_reason (failure : ResourceError) : Bytes =
-  match resource_io_error failure {
-    Some cause ↦ io_error_text cause;
-    None ↦ b"Unrecognized error"
-  }
 ```
 
 ## Exit codes
@@ -1959,14 +2163,13 @@ fn resource_reason (failure : ResourceError) : Bytes =
 Measured against coreutils 9.7 with `LC_ALL=C`:
 
 - **Options that are not supported.** Several columns (`-2`, `-a`, `-m`), `-c`,
-  `-D`, `-e`, `-i`, `-J`, `-s`, `-S`, `-v`, `-w` and `-W` are refused by name,
-  with exit 1, and nothing is written. Long options are refused like unknown
-  ones.
+  `-D`, `-e`, `-i`, `-J`, `-s`, `-S`, `-v`, `-w` and `-W` and their long names are
+  refused by name, with exit 1, and nothing is written.
+- **`--help` and `--version`** print this tool's own text.
 - **The time zone.** A `TZ` other than UTC is refused, with exit 1, if pages have a
   header, even if no file has one. GNU writes the time of that zone.
-- **A reader that goes away.** GNU dies of SIGPIPE. Ken ignores that signal, so
-  the tool ends with `pr: write error: Broken pipe` and exit 1. Where the signal
-  is ignored GNU reads on to the end of its input.
+- **A reader that goes away.** GNU dies of SIGPIPE. `ken` ignores that signal, so the
+  tool stops reading and exits with 1. Neither prints anything about it.
 - **A standard output that is closed, or open only for reading,** takes every
   write, and the tool exits 0. GNU prints `pr: write error: Bad file descriptor`
   and exits 1.

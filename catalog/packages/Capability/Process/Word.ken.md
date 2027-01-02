@@ -34,6 +34,8 @@ import Core.Logic.Transport (cong)
 
 import Data.Binary.BytesJoin (around, bytes_join)
 
+import Data.Binary.BytesPrefix (starts_with)
+
 import Data.Collections.Derived (filter, map)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
@@ -99,12 +101,6 @@ fn fits (a : Type) (test : Bytes → Bool) (word : Word a) : Bool =
         None ↦ test name;
         Some second ↦ bool_or (test name) (test second)
       }
-  }
-
-fn starts_with (start : Bytes) (text : Bytes) : Bool =
-  match bytes_slice text 0 (bytes_length start) {
-    None ↦ False;
-    Some found ↦ bytes_deceq_eq found start
   }
 
 fn no_word

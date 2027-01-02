@@ -9,6 +9,7 @@
 #![cfg(target_os = "linux")]
 
 use std::fs::{File, Permissions};
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -18,8 +19,6 @@ use std::time::{Duration, Instant};
 // took up to 90 s on a busy shared machine. The watchdog leaves room for a
 // shared CI runner.
 const RUN: Duration = Duration::from_secs(240);
-
-const USAGE: &str = "usage: du (-b | -h --apparent-size) [-acls] [FILE]...\n";
 
 fn tool() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/du/du.ken.md")
@@ -31,12 +30,15 @@ struct Ran {
     stderr: Vec<u8>,
 }
 
-/// Where the tool's output goes: two files, one file for both streams, or
-/// `/dev/full`, where every write fails.
+/// Where the tool's output goes: two files, one file for both streams,
+/// `/dev/full`, where every write fails, or a pipe that nobody reads. Or
+/// standard output is closed.
 enum Output {
     Apart,
     Together,
     Full,
+    Gone,
+    Closed,
 }
 
 /// A tree in a fresh directory:
@@ -115,17 +117,35 @@ impl Fixture {
 
     /// Runs the tool in the directory `below` the root.
     fn run_in(&self, below: &str, args: &[&str], output: Output) -> Ran {
+        self.run_with(&[], below, args, output)
+    }
+
+    fn run_with(
+        &self,
+        environment: &[(&str, &str)],
+        below: &str,
+        args: &[&str],
+        output: Output,
+    ) -> Ran {
         let stdout = self.dir.path().join("stdout");
         let stderr = self.dir.path().join("stderr");
         let out = File::create(&stdout).unwrap();
         let err = File::create(&stderr).unwrap();
+        let mut redirection = "";
         let (out, err) = match output {
             Output::Apart => (out, err),
             Output::Together => (out.try_clone().unwrap(), out),
             Output::Full => (File::options().write(true).open("/dev/full").unwrap(), err),
+            Output::Gone => (File::from(OwnedFd::from(std::io::pipe().unwrap().1)), err),
+            Output::Closed => {
+                redirection = ">&-";
+                (out, err)
+            }
         };
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
+        let mut command = Command::new("/bin/sh");
         command
+            .args(["-c", &format!("exec \"$@\" {redirection}"), "sh"])
+            .arg(env!("CARGO_BIN_EXE_ken"))
             .arg("run")
             .arg(tool())
             .arg("--")
@@ -133,6 +153,8 @@ impl Fixture {
             .current_dir(self.root().join(below))
             .env("LC_ALL", "C")
             .env_remove("RUST_MIN_STACK")
+            .env_remove("POSIXLY_CORRECT")
+            .envs(environment.iter().copied())
             .stdin(Stdio::null())
             .stdout(out)
             .stderr(err);
@@ -430,26 +452,129 @@ fn summary_and_all_conflict() {
     );
 }
 
-/// Promise class: normative compatibility vector; the tool's own usage line
-/// for what it does not support, a stated divergence. A run has to ask for
-/// apparent sizes and name a unit.
+/// Promise class: normative compatibility vector; the tool's own messages
+/// for what it does not support, each a stated divergence. A run has to ask
+/// for apparent sizes and name a unit.
 #[test]
-fn other_uses_print_the_usage_line() {
+fn other_uses_are_refused() {
     let fx = Fixture::new();
-    for args in [
-        &["-h", "a"][..],
-        &["--apparent-size", "a"],
-        &["-bx", "a"],
-        &["-b", "a", "--total"],
-    ] {
-        assert_ran(&fx.run(args), 1, "", USAGE);
+    let sizes = "du: only apparent sizes are supported, with -b or with -h --apparent-size\n";
+    for args in [&["-h", "a"][..], &["--apparent-size", "a"]] {
+        assert_ran(&fx.run(args), 1, "", sizes);
     }
+    for (args, name) in [
+        (&["-bx", "a"][..], "-x"),
+        (&["-b", "a", "--max-depth=1"], "--max-depth"),
+        (&["-bd1", "a"], "-d"),
+        (&["--si", "a"], "--si"),
+    ] {
+        let refused = format!("du: unsupported option '{name}'\n");
+        assert_ran(&fx.run(args), 1, "", &refused);
+    }
+    // GNU goes on and names `-Q` as well, before the same last line and with the same exit.
+    let first = "du: option '--total' doesn't allow an argument\n\
+                 Try 'du --help' for more information.\n";
+    let two_wrong = fx.run(&["-b", "--total=1", "-Q", "a"]);
+    assert_ran(&two_wrong, 1, "", first);
+    let version = fx.run(&["--vers", "-Q"]);
+    assert_ran(&version, 0, "du (Ken examples)\n", "");
+    let help = "\
+usage: du -b [OPTION]... [FILE]...
+       du -h --apparent-size [OPTION]... [FILE]...
+Print how large the files in each FILE are together, or in the working directory.
+
+  -a, --all             print a line for every entry
+      --apparent-size   the sizes of the files, not of their blocks
+  -b, --bytes           apparent sizes in bytes
+  -l, --count-links     count an entry again each time
+  -h, --human-readable  sizes such as 1.5K, in powers of 1024
+  -s, --summarize       print lines for the FILEs only
+  -c, --total           print a total
+      --help            print this text
+      --version         print the tool's name
+";
+    assert_ran(&fx.run(&["-b", "--he", "a"]), 0, help, "");
+}
+
+/// Promise class: normative compatibility vector for the tool's own answers. GNU is ended by
+/// SIGPIPE if the reader has gone. It reports `Bad file descriptor` for a closed output.
+#[test]
+fn an_output_that_cannot_be_used_is_as_stated() {
+    let fx = Fixture::new();
+    let gone = fx.run_in("", &["-b", "a", "none"], Output::Gone);
+    assert_ran(&gone, 1, "", "");
+    let closed = fx.run_in("", &["-b", "a"], Output::Closed);
+    assert_ran(&closed, 0, "", "");
+}
+
+/// Promise class: normative compatibility vector. Long names, whole and shortened.
+#[test]
+fn long_names_match_gnu() {
+    let fx = Fixture::new();
+    let total = fx.run(&["-b", "a", "--total"]);
+    assert_ran(&total, 0, "1500\ta/b\n1507\ta\n1507\ttotal\n", "");
+    let twice = fx.run(&["--byt", "--count-links", "--summ", "a", "a"]);
+    assert_ran(&twice, 0, "1507\ta\n1507\ta\n", "");
+    let powers = fx.run(&["--app", "--human-readable", "a/b/g1500"]);
+    assert_ran(&powers, 0, "1.5K\ta/b/g1500\n", "");
+    let every = fx.run(&["--all", "--bytes", "a/b"]);
+    assert_ran(&every, 0, "1500\ta/b/g1500\n1500\ta/b\n", "");
+    for (args, problem) in [
+        (
+            &["--al", "--sum", "-b", "a"][..],
+            "cannot both summarize and show all entries",
+        ),
+        (
+            &["-b", "--total=1", "a"],
+            "option '--total' doesn't allow an argument",
+        ),
+        (&["-b", "--nope", "a"], "unrecognized option '--nope'"),
+        (&["-bQ", "a"], "invalid option -- 'Q'"),
+        (
+            &["-b", "--max-depth"],
+            "option '--max-depth' requires an argument",
+        ),
+        (
+            &["--s", "a"],
+            "option '--s' is ambiguous; possibilities: '--si' '--separate-dirs' '--summarize'",
+        ),
+        (
+            &["--=x"],
+            "option '--=x' is ambiguous; possibilities: '--all' '--apparent-size' \
+             '--block-size' '--bytes' '--count-links' '--dereference' \
+             '--dereference-args' '--exclude' '--exclude-from' '--files0-from' \
+             '--human-readable' '--inodes' '--si' '--max-depth' '--null' \
+             '--no-dereference' '--one-file-system' '--separate-dirs' '--summarize' \
+             '--total' '--threshold' '--time' '--time-style' '--help' '--version'",
+        ),
+    ] {
+        let misuse = format!("du: {problem}\nTry 'du --help' for more information.\n");
+        assert_ran(&fx.run(args), 1, "", &misuse);
+    }
+}
+
+/// Promise class: normative compatibility vector. With `POSIXLY_CORRECT`, also empty, the
+/// first operand ends the options.
+#[test]
+fn the_first_operand_ends_the_options_as_in_gnu() {
+    let fx = Fixture::new();
+    let environment = [("POSIXLY_CORRECT", "")];
+    let ran = fx.run_with(&environment, "", &["-b", "c", "-c"], Output::Apart);
+    let missing = "du: cannot access '-c': No such file or directory\n";
+    assert_ran(&ran, 1, "5\tc\n", missing);
 }
 
 /// Promise class: normative compatibility vector; GNU's message and exit
 /// code when standard output cannot be written.
 #[test]
 fn a_failed_write_exits_1() {
-    let ran = Fixture::new().run_in("", &["-b", "a"], Output::Full);
+    let fx = Fixture::new();
+    let ran = fx.run_in("", &["-b", "a"], Output::Full);
     assert_ran(&ran, 1, "", "du: write error\n");
+    // The walk's messages still come, and a loss after the last of them is reported too.
+    let between = fx.run_in("", &["-b", "a", "none", "c"], Output::Full);
+    let messages = "du: cannot access 'none': No such file or directory\ndu: write error\n";
+    assert_ran(&between, 1, "", messages);
+    let help = fx.run_in("", &["--help"], Output::Full);
+    assert_ran(&help, 1, "", "du: write error: No space left on device\n");
 }

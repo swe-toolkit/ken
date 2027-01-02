@@ -90,11 +90,13 @@ import Capability.System.ErrorText (io_error_text, resource_error_text)
 import Capability.System.IO
   (FileExceeded, FileFold, FileFolded, FileUnopenable, FileUnreadable, foldFile, foldStdin)
 
-import Core.Classes.LawfulClasses (bool_and, bool_not, bool_or, bytes_deceq_eq)
+import Core.Classes.LawfulClasses (bool_and, bool_not, bool_or)
 
 import Core.Logic.Transport (cong)
 
 import Data.Binary.BytesJoin (around, bytes_join)
+
+import Data.Binary.BytesPrefix (starts_with)
 
 import Data.Collections.Derived (filter, list_append, reverse)
 
@@ -325,7 +327,7 @@ fn when_of (entry : WhenName) : When =
 
 fn when_starts_with (text : Bytes) (entry : WhenName) : Bool =
   match entry {
-    MkWhenName word _ ↦ is_start_of text word
+    MkWhenName word _ ↦ starts_with text word
   }
 
 fn bad_when (what : Bytes) (value : Bytes) : Ending =
@@ -334,12 +336,6 @@ fn bad_when (what : Bytes) (value : Bytes) : Ending =
     (bytes_concat
       (bytes_concat what (around b" argument " (quote_operand_bytes value) b" for '--total'"))
       b"\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'only'\n  - 'never'")
-
-fn is_start_of (start : Bytes) (text : Bytes) : Bool =
-  match bytes_slice text 0 (bytes_length start) {
-    None ↦ False;
-    Some found ↦ bytes_deceq_eq found start
-  }
 ```
 
 ## Counting
