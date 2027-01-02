@@ -95,8 +95,9 @@ enum Place {
 /// match to the innermost branch, as `join_once_suffix` does.
 ///
 /// Lowering knows more. It can choose an arm while it compiles, and then there is no join
-/// for the word foreseen here. An arm can also go on into the body of a `let` or back into
-/// a call. In the programs measured for this rule, neither changed the object.
+/// for the word foreseen here. An arm can also go back into a call, or on into the body of a
+/// `let` if its match is not joined before that (`match_joins_before_let_body`). In the
+/// programs measured for this rule, neither changed the object.
 pub(super) fn foreseen_refusals(
     plan: &StaticTransitionPlan<'_>,
     joins: &[Option<PlannedJoinResult>],

@@ -355,7 +355,7 @@ pub(in crate::cranelift_backend) use effects::{set_effect_seat_plan_mutation, Ef
 #[allow(unused_imports)]
 pub(in crate::cranelift_backend) use joins_traps::{
     dead_arm_effect_trap, sleep_deadline_domain_trap, malformed_dynamic_constructor_trap, planned_partiality_trap,
-    joins_before_match, JoinPlanToken, JoinResultRepresentation, WordJoins,
+    joins_before_match, match_joins_before_let_body, JoinPlanToken, JoinResultRepresentation, WordJoins,
 };
 use joins_traps::PlannedJoinResult;
 

@@ -1,0 +1,2 @@
+crates/ken-cli/tests/rt_native_field_that_no_run_reads.rs	catalog/packages/	ken-cli::rt_native_field_that_no_run_reads
+crates/ken-cli/tests/support/native_library.rs	catalog/packages/	ken-cli::rt_native_field_that_no_run_reads

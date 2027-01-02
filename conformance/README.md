@@ -495,8 +495,10 @@ claim with no conformance case is a claim no one can rely on
   layers-may-differ), the **not-in-TCB** posture (a codegen bug is a wrong
   observation, **never a false `proved`** — the trust chain kernel `Q` /
   interpreter-oracle `tested` / backend `tested`, **not** kernel-backed),
-  determinism-carries, and the `44` capacity cross-ref. A design/discipline
-  corpus: the interpreter half is landed (`crates/ken-interp`), the backend half
+  determinism-carries, the `44` capacity cross-ref, and `47 §1`/`46 §4`
+  function-field erasure with unread, read-once, and faulting-fill controls.
+  A design/discipline corpus: the interpreter half is landed
+  (`crates/ken-interp`), the backend half
   is `(oracle)`/X3-build-deferred; target-agnostic (`OQ-backend-target` stays
   operator-open).
 - `runtime/seed-checked-core-literal-values.md` — Chapter 46 literal payload

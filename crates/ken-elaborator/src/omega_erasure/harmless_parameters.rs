@@ -218,13 +218,13 @@ impl Reach {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::ElabEnv;
 
     /// The program `source`, and what can fault in it if it holds the definitions `names`, of
     /// which the first is called from outside.
-    fn faults_of(source: &str, names: &[&str]) -> (ElabEnv, Reach) {
+    pub(in crate::omega_erasure) fn faults_of(source: &str, names: &[&str]) -> (ElabEnv, Reach) {
         let mut elaborated = ElabEnv::new().expect("checked prelude");
         elaborated
             .elaborate_file(source)

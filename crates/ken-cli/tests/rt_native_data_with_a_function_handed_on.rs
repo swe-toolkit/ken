@@ -637,10 +637,10 @@ fn pick (n : Int) : Box = match leq_int n 0 {{
         (
             "an index",
             "data Tag : Nat → Type where { MkTag : (Int → Int) → Tag Zero }
-fn run (b : Tag Zero) (s : Int) (w : List Int) : Int =
-  match w { Nil ↦ s; Cons x r ↦ run b (add_int s x) r }".to_string(),
-            "add_int n (run (MkTag (λx. x)) 1 two)",
-            [7, 8, 9, 10],
+fn run (b : Tag Zero) (s : Int) (w : List Int) : Int = match w {
+  Nil ↦ match b { MkTag f ↦ f s }; Cons x r ↦ run b (add_int s x) r }".to_string(),
+            "run (MkTag (λx. mul_int x (add_int n 1))) 1 two",
+            [7, 14, 21, 28],
         ),
         (
             "a type argument",
@@ -665,4 +665,27 @@ fn run (b : Link (Link (Int → Int))) (s : Int) (w : List Int) : Int = match w 
         ))
         .answers(name, codes);
     }
+}
+
+/// LANG-NATIVE-RECURSION-ANSWERS-DATA-WITH-A-FUNCTION: no run reads the function in the data
+/// that is handed on whole, so it is left out. In the second program that is the function of
+/// the subcommand; the one of the command itself is an argument of `run`.
+#[test]
+fn a_function_that_no_run_reads_is_left_out() {
+    Program::new(
+        "data Tag : Nat → Type where { MkTag : (Int → Int) → Tag Zero }
+fn run (b : Tag Zero) (s : Int) (w : List Int) : Int =
+  match w { Nil ↦ s; Cons x r ↦ run b (add_int s x) r }
+fn answer (n : Int) : Int = add_int n (run (MkTag (λx. x)) 1 two)",
+    )
+    .answers("an index", [7, 8, 9, 10]);
+    Program::new(
+        "data Chain = MkChain (List Chain) (Int → Int)
+const none : List Chain = Nil Chain
+fn run (b : Chain) (s : Int) (w : List Int) : Int = match w {
+  Nil ↦ s; Cons x r ↦ match b { MkChain _ f ↦ run b (add_int x (f s)) r } }
+fn answer (n : Int) : Int =
+  run (MkChain (Cons Chain (MkChain none (λx. x)) none) (λx. mul_int x (add_int n 2))) 1 two",
+    )
+    .answers("a command with a subcommand", [14, 23, 34, 47]);
 }

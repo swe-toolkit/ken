@@ -39,7 +39,8 @@ The line format and the parsing are the tool's own definitions.
 
 The entrypoint declares `program capabilities FS ReadOnly`, as the other
 example tools do, but reads no file. `RootExecution Allow` lets root run
-it. It uses the interpreter and makes no native parity claim.
+it. It runs with `ken run`, and `ken native-build` makes a native program
+of it that prints the same.
 
 It differs from GNU `factor` in these ways:
 
@@ -67,3 +68,7 @@ with the square of the prime: `101` (10^2 + 1) took 9.1 s, `211` 13.5 s,
 (10^3 + 9) not within 120 s. The largest prime of the form 10^k + small that
 finishes within 60 s is therefore 101. The fix belongs to the package or the
 runtime, not to this tool.
+
+The native program takes 0.2 s for `1009`. It ends at the limit of its resource
+profile where the unary numbers need more than that holds: `65536` needs more
+than the 65536 nodes of the profile that the tests use.

@@ -49,6 +49,64 @@ pub(in crate::cranelift_backend) fn joins_before_match(
     !is_recursion || settles_here || is_forced
 }
 
+/// Whether `value`, which a `let` binds, is a match that is joined before the body of the
+/// `let`, so that the body stands once behind it and not once behind each end.
+///
+/// The ends of a match all have one type, and no type is at hand here, so one end that shows
+/// it decides: a number, a truth value, the result of a primitive, or a finished piece of data.
+/// No primitive answers a function or a host computation. A match that answers a function is
+/// not joined, since no word can carry one, nor is one that answers a host computation or an
+/// exit code, which have lanes of their own.
+pub(in crate::cranelift_backend) fn match_joins_before_let_body(
+    symbols: &crate::NativeProcessSymbols,
+    value: &RuntimeExpr,
+) -> bool {
+    use crate::RuntimeValue as V;
+    if !matches!(value, RuntimeExpr::If { .. } | RuntimeExpr::Match { .. }) {
+        return false;
+    }
+    let is_data = |constructor: &crate::RuntimeSymbol| {
+        ![
+            &symbols.itree_ret,
+            &symbols.itree_vis,
+            &symbols.exit_success,
+            &symbols.exit_failure,
+        ]
+        .contains(&constructor)
+    };
+    let holds_no_function = || !may_hold_a_function(value);
+    any_end(value, &mut |end| match end {
+        RuntimeExpr::PrimitiveCall { .. } | RuntimeExpr::Value(V::Int(_) | V::Bool(_)) => true,
+        RuntimeExpr::Value(V::Bytes(_) | V::String(_) | V::Record { .. })
+        | RuntimeExpr::Record { .. } => holds_no_function(),
+        RuntimeExpr::Construct { constructor, .. }
+        | RuntimeExpr::Value(V::Constructor { constructor, .. }) => {
+            is_data(constructor) && holds_no_function()
+        }
+        _ => false,
+    })
+}
+
+/// Whether `shows` holds for an end of `expr`: of what its value is, behind the `let`s and
+/// matches around it.
+fn any_end(expr: &RuntimeExpr, shows: &mut dyn FnMut(&RuntimeExpr) -> bool) -> bool {
+    match expr {
+        RuntimeExpr::Let { body, .. }
+        | RuntimeExpr::CheckedJoinSite { body, .. }
+        | RuntimeExpr::CheckedSubcontinuationFrame { body, .. } => any_end(body, shows),
+        RuntimeExpr::If {
+            then_expr,
+            else_expr,
+            ..
+        } => any_end(then_expr, shows) || any_end(else_expr, shows),
+        RuntimeExpr::Match { cases, .. } => cases.iter().any(|case| any_end(&case.body, shows)),
+        RuntimeExpr::ComputationalMatch { cases, .. } => {
+            cases.iter().any(|case| any_end(&case.body, shows))
+        }
+        end => shows(end),
+    }
+}
+
 /// The complete, pre-emission result representation of one source join.
 ///
 /// This is deliberately a two-way type rather than a phase bit threaded through
@@ -2000,6 +2058,74 @@ mod tests {
             .join_plan_token(all_trap_plan.root_static_origin().expect("all-trap root"))
             .expect("all-trap join token");
         assert!(!all_trap_token.has_continuing_predecessor);
+    }
+
+    /// Durable invariant. SOURCE: Architect evt_5fnc5k2c29jzx. MEASURED: for one match after
+    /// the other, whether it joins before the body of a `let` that binds it: with an end that
+    /// shows data, where the other end is a variable that shows nothing, and with one that is or
+    /// holds a function, a host computation or an exit code. CLAIMED: whatever a word carries
+    /// joins, and nothing else. THE GAP: that the body then stands once is in
+    /// `rt_native_let_joins_in_a_fold`; no program brings a function there.
+    #[test]
+    fn a_match_joins_before_the_body_of_a_let_if_an_end_shows_data() {
+        let symbols = crate::NativeProcessSymbols::legacy_prelude();
+        let choice = |chosen: RuntimeExpr, other: RuntimeExpr| RuntimeExpr::Match {
+            scrutinee: Box::new(RuntimeExpr::Value(RuntimeValue::Bool(true))),
+            cases: [("True", chosen), ("False", other)]
+                .map(|(name, body)| RuntimeMatchCase {
+                    constructor: format!("ctor:fixture::Bool::{name}"),
+                    binders: 0,
+                    body,
+                })
+                .into(),
+            default: trap("no case"),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
+        };
+        let number = || RuntimeExpr::Value(RuntimeValue::Int(7.into()));
+        let function = || RuntimeExpr::Closure {
+            captures: Vec::new(),
+            params: vec!["x".to_string()],
+            body: Box::new(RuntimeExpr::Var(0)),
+        };
+        let made = |constructor: &str, field: RuntimeExpr| RuntimeExpr::Construct {
+            constructor: constructor.to_string(),
+            args: vec![field],
+        };
+        let some = "ctor:fixture::Option::Some";
+        let sum = RuntimeExpr::PrimitiveCall {
+            primitive: crate::RuntimePrimitive {
+                symbol: "add_int".to_string(),
+                partiality: crate::RuntimePartiality::Total,
+            },
+            args: vec![number(), number()],
+        };
+        let behind_a_let = RuntimeExpr::Let {
+            value: Box::new(function()),
+            body: Box::new(choice(number(), RuntimeExpr::Var(0))),
+        };
+        for (end, joins) in [
+            (number(), true),
+            (sum, true),
+            (behind_a_let, true),
+            (RuntimeExpr::Value(RuntimeValue::Bytes(Vec::new())), true),
+            (made(some, number()), true),
+            (RuntimeExpr::Var(3), false),
+            (function(), false),
+            (made(some, function()), false),
+            (made(&symbols.itree_ret, number()), false),
+            (made(&symbols.exit_failure, number()), false),
+        ] {
+            for (chosen, other) in [
+                (end.clone(), RuntimeExpr::Var(1)),
+                (RuntimeExpr::Var(1), end.clone()),
+            ] {
+                let value = choice(chosen, other);
+                let found = match_joins_before_let_body(&symbols, &value);
+                assert_eq!(found, joins, "{value:?}");
+            }
+            // What is no match has nothing to join.
+            assert!(!match_joins_before_let_body(&symbols, &end));
+        }
     }
 
     /// Durable invariant. SOURCE: `36 §2.4`, a host operation answers its response type.

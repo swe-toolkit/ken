@@ -66,6 +66,18 @@ incorrect plan can miscompile, not prove. Obligations, assumptions, trust
 metadata, runtime checks, capabilities, effects, and lowerability
 blockers remain attached as auditable metadata and hash inputs.
 
+**Function fields that no run reads.** A native build may add to the plans of
+its normalized bodies the constructor fields of function type that its
+program never reads. The argument that fills such a field joins
+`erased_subterms`, without marks inside it, and the binder of the field in an
+arm joins `erased_binders`. The field keeps its slot, as an erased proof
+does. This is no Ω classification, and only the package that the native
+build makes for itself carries it. A field may be added only if no body that
+the root reaches reads it outside another such argument, if no argument that
+fills it can fault while it is evaluated (`42 §2`), and if its family is not
+named, at any depth, in the type of the root or of anything that is called
+without a body in this build.
+
 `Ken runtime IR` is the first operational artifact. It makes data, control,
 effects, traps, primitives, closures, ADTs, records, and calls explicit enough
 for execution and later backend lowering, while keeping backend layout and
