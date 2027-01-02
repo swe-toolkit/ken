@@ -28,7 +28,7 @@ pub(crate) use defined_functions::NoDefinitions;
 pub(crate) use folds_as_functions::{with_definitions, Finished};
 use harmless_parameters::{function_parameters, with_those_they_name, Parameters};
 pub(crate) use kept_choice::ChoiceFamilies;
-use kept_choice::{mentions_any, KeptChoice};
+use kept_choice::{mentions_any, InArms, KeptChoice, Outer};
 pub(crate) use kept_functions::kept_functions;
 use kept_functions::{
     holds_proof, is_constant, needs, storable, type_arguments, KeptFunction, KeptFunctions, Needs,
@@ -2142,19 +2142,16 @@ impl StrictHead<'_> {
                             }
                         }
                     }
-                    let methods = self.write_out_pairs(ctx, fam, &motive, methods, &s);
-                    return (
-                        kept,
-                        Term::Elim {
-                            fam,
-                            level_args,
-                            params,
-                            motive: Box::new(motive),
-                            methods,
-                            indices,
-                            scrut: Box::new(s),
-                        },
-                    );
+                    let stuck = Term::Elim {
+                        fam,
+                        level_args,
+                        params,
+                        motive: Box::new(motive),
+                        methods,
+                        indices,
+                        scrut: Box::new(s),
+                    };
+                    return self.head_of_stuck_match(ctx, kept, stuck);
                 }
                 Term::Cast(a, b, e, x) => {
                     let depth = ctx.len();
@@ -2669,6 +2666,64 @@ impl StrictHead<'_> {
         self.work.only_asks.set(before);
         self.work.copies.set(copies);
         more.is_empty() && stuck_on_newest(&head) && runtime_uses(&head, 0) == 1
+    }
+
+    /// The head of a match whose scrutinee is reduced and no constructor. In a function of its
+    /// own, since [`Self::head`] calls itself and what this holds is large.
+    fn head_of_stuck_match(
+        &self,
+        ctx: &mut Scope,
+        kept: Vec<Kept>,
+        stuck: Term,
+    ) -> (Vec<Kept>, Term) {
+        let Term::Elim {
+            fam,
+            level_args,
+            params,
+            motive,
+            methods,
+            indices,
+            scrut,
+        } = stuck
+        else {
+            return (kept, stuck);
+        };
+        let outer = Outer {
+            fam,
+            level_args: &level_args,
+            params: &params,
+            motive: &motive,
+            methods: &methods,
+            indices: &indices,
+        };
+        match self.match_in_arms(ctx, &outer, &scrut) {
+            Some(InArms::Pushed(choice)) => return (kept, choice),
+            Some(InArms::KeptFirst(choice, ty)) => {
+                let w = |ts: &[Term]| ts.iter().map(|t| weaken(t, 1)).collect();
+                let body = Term::Elim {
+                    fam,
+                    level_args,
+                    params: w(&params),
+                    motive: Box::new(weaken(&motive, 1)),
+                    methods: w(&methods),
+                    indices: w(&indices),
+                    scrut: Box::new(Term::var(0)),
+                };
+                return self.enter_choice(ctx, kept, choice, &ty, &body);
+            }
+            None => {}
+        }
+        let methods = self.write_out_pairs(ctx, fam, &motive, methods, &scrut);
+        let head = Term::Elim {
+            fam,
+            level_args,
+            params,
+            motive,
+            methods,
+            indices,
+            scrut,
+        };
+        (kept, head)
     }
 
     /// Reduce `body` with its variable 0 bound to the value of `choice`, of type `ty`.

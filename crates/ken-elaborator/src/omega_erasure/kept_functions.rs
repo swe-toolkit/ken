@@ -154,10 +154,14 @@ pub(crate) fn kept_functions(
                 } else {
                     KEPT_FUNCTION_NODES
                 };
-                let large = memo.steps != Some(0)
-                    && nodes_written_out(&normal) >= least
-                    && (open || nodes_that_run(&normal) <= room);
-                large.then(|| {
+                if memo.steps == Some(0) || !(open || nodes_that_run(&normal) <= room) {
+                    return None;
+                }
+                let nodes = nodes_written_out(&normal);
+                if nodes < least {
+                    work.kept.small.insert(id, nodes);
+                }
+                (nodes >= least).then(|| {
                     let function = KeptFunction {
                         needs: needs_of_kept(env, &work.kept, &normal, performs),
                         steps: STEPS_PER_NODE * room,
@@ -346,6 +350,12 @@ pub(crate) struct KeptFunction {
 #[derive(Default)]
 pub(crate) struct KeptFunctions {
     pub(super) functions: BTreeMap<GlobalId, KeptFunction>,
+    /// The nodes of the normal form of each function that was measured and is too small to be
+    /// kept: see [`nodes_written_out`]. One that grew, or whose measurement was not finished,
+    /// has no size here. Nor has a procedure that stands at one place, or any in a try that
+    /// keeps none, as those are not measured. A size holds in this try only: a kept function
+    /// that is called counts one node in it.
+    pub(super) small: BTreeMap<GlobalId, usize>,
     /// The primitive types that a function compiled once may answer.
     pub(super) answers: Vec<GlobalId>,
     /// Primitive types that native code has no value for.
@@ -1463,8 +1473,9 @@ const Asked : Type = Holds\n"
         }
     }
 
-    /// The names of the functions of `source` that are kept for a program that runs `Root`.
-    fn kept_of(source: &str) -> Vec<String> {
+    /// The names of the functions of `source` that are kept for a program that runs `Root`, and
+    /// of those with a size.
+    fn kept_of(source: &str) -> [Vec<String>; 2] {
         let mut env = ElabEnv::new().expect("checked prelude");
         let catalog =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages");
@@ -1505,9 +1516,15 @@ const Asked : Type = Holds\n"
             let mut named = env.globals.iter().filter(|(_, other)| *other == id);
             named.next().expect("a name").0.clone()
         };
-        let mut names: Vec<_> = kept.ids().map(name).collect();
-        names.sort();
-        names
+        let sorted = |ids: Vec<&GlobalId>| {
+            let mut names: Vec<_> = ids.into_iter().map(name).collect();
+            names.sort();
+            names
+        };
+        [
+            sorted(kept.ids().collect()),
+            sorted(kept.small.keys().collect()),
+        ]
     }
 
     /// Durable invariant (Architect evt_4zcddmbqc1m4d). MEASURED: which functions of one
@@ -1518,7 +1535,7 @@ const Asked : Type = Holds\n"
     /// and what a call of each does, which `rt_native_kept_procedures` shows.
     #[test]
     fn a_large_procedure_that_stands_twice_is_kept() {
-        let kept = kept_of(
+        let [kept, small] = kept_of(
             "import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 proc say (b : Bytes) : HostIO FullAccess (Result IOError Unit) visits [Console] =
@@ -1563,5 +1580,35 @@ proc Root (b : Bytes) (file : Resource ResourceKind.FsHandle) : HostIO FullAcces
 ",
         );
         assert_eq!(kept, ["large", "of_file"]);
+        assert!(small.contains(&"small".to_string()), "{small:?}");
+    }
+
+    /// Durable invariant (Architect evt_2z9tjk1nzp5cr). MEASURED: which functions have a size
+    /// after they were measured. CLAIMED: one that is too small to be kept has, and one whose
+    /// measurement takes too many steps has none and is not kept. THE GAP: one that grew past
+    /// its room within its steps.
+    #[test]
+    fn a_function_that_is_not_measured_to_its_end_has_no_size() {
+        // Each calls the one before from two arms and twice more, and answers what no kept
+        // function may.
+        let doubling: String = (1..=12)
+            .map(|at| {
+                let below = at - 1;
+                format!(
+                    "fn g{at} (x : Int) : Bool = match g{below} (add_int x {at}) {{
+  True ↦ g{below} (mul_int x 3); False ↦ g{below} (sub_int x {at}) }}\n"
+                )
+            })
+            .collect();
+        let [kept, small] = kept_of(&format!(
+            "fn g0 (x : Int) : Bool = leq_int x 7\n{doubling}
+fn grown (x : Int) : Int = match g12 x {{ True ↦ 1; False ↦ 2 }}
+fn short (x : Int) : Int = match g0 x {{ True ↦ 1; False ↦ 2 }}
+fn Root (x : Int) : Int = add_int (add_int (grown x) (grown 1)) (add_int (short x) (short 2))
+"
+        ));
+        assert!(!kept.contains(&"grown".to_string()), "{kept:?}");
+        assert!(small.contains(&"short".to_string()), "{small:?}");
+        assert!(!small.contains(&"grown".to_string()), "{small:?}");
     }
 }

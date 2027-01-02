@@ -11,11 +11,29 @@
 //!   match small n { True ↦ Err (costly n); False ↦ Ok MkUnit } in
 //! let h = MkH (λx. match d { Err c ↦ add x c; Ok _ ↦ x }) in ..
 //! ```
+//!
+//! If the arms make values with two constructors, no one value can be built around the
+//! choice. The decision then says first which constructor was made, and the value is a match
+//! with one arm for each:
+//!
+//! ```text
+//! let h = match small n { True ↦ Fn (λx. add x n); False ↦ Num n } in ..
+//! let h = match d { Err _ ↦ Fn (λx. add x n); Ok _ ↦ Num n } in ..
+//! ```
+//! A match on such a value goes into those arms, where the constructor is known, so native
+//! code never has to keep the function ([`StrictHead::match_in_arms`]). No arm of that match
+//! is copied, as each constructor is made once. The exception is a choice that no decision
+//! can hold, as the type of one part names another: a small arm is then written for each end.
 
 use super::*;
 
 /// The most arms that one choice may end in. A choice with more stays as it is.
 const MOST_ENDS: usize = 64;
+
+/// An arm with fewer nodes than this may be written for more than one end of a choice. That is
+/// little more than a procedure that is written out at every call has: in `tsort` the arm is a
+/// call of one with 135 nodes, and counts 151.
+const COPIED_ARM_NODES: usize = 200;
 
 /// The families of the prelude that hold a choice as data.
 #[derive(Clone, Copy)]
@@ -39,6 +57,26 @@ pub(super) struct KeptChoice {
     /// Whether the value is a constructor, a pair or a function, with the choice
     /// further in, and not itself a match on the decision.
     pub(super) opened: bool,
+    /// Whether no constructor is made by two arms of the value.
+    made_once: bool,
+}
+
+/// A match on a value that is chosen while the program runs.
+pub(super) struct Outer<'a> {
+    pub(super) fam: GlobalId,
+    pub(super) level_args: &'a [Level],
+    pub(super) params: &'a [Term],
+    pub(super) motive: &'a Term,
+    pub(super) methods: &'a [Term],
+    pub(super) indices: &'a [Term],
+}
+
+/// What [`StrictHead::match_in_arms`] makes of a match on a choice.
+pub(super) enum InArms {
+    /// The choice, with the arms of the match in its own.
+    Pushed(Term),
+    /// Two arms make one constructor. The choice is to be kept first, here with its type.
+    KeptFirst(KeptChoice, Term),
 }
 
 /// What can stand in a value, as far as native code cares.
@@ -91,8 +129,23 @@ struct End {
     /// How many variables the arms on the way here bind.
     inner: usize,
     /// Those of them that `value` reads, outermost first, each with its type in the
-    /// scope of the whole choice.
-    reads: Vec<(usize, Term)>,
+    /// scope of the whole choice. `None` if a decision cannot hold one of them.
+    reads: Option<Vec<(usize, Term)>>,
+}
+
+/// The order in which a decision tells its ends apart.
+#[derive(Clone)]
+enum Split {
+    /// The number of an [`End`].
+    End(usize),
+    Two(Box<Split>, Box<Split>),
+}
+
+/// An end that a decision can hold.
+struct Held<'a> {
+    value: &'a Term,
+    inner: usize,
+    reads: &'a [(usize, Term)],
 }
 
 /// An end while the value is built: scoped in the decision, then what it reads, then
@@ -133,7 +186,10 @@ fn all_common(parts: &[Part], built: usize) -> Option<Term> {
 struct Building<'a> {
     families: ChoiceFamilies,
     /// The types that each end keeps, in the scope of the whole choice.
-    ends: &'a [End],
+    ends: Vec<&'a Held<'a>>,
+    split: Split,
+    /// The binders between the scope of the whole choice and the decision.
+    outside: usize,
 }
 
 /// Where a variable of an end is found again below a match on the decision.
@@ -185,35 +241,30 @@ impl ChoiceFamilies {
         }
     }
 
-    /// The type of a decision between `ends`: `Result` over the two halves of them, so
-    /// that no end is wrapped more often than their number can be halved.
-    fn decision(&self, ends: &[End]) -> Term {
-        match ends {
-            [] => Term::indformer(self.unit, vec![]),
-            [end] => self.content(&end.reads),
-            _ => {
-                let (first, second) = ends.split_at(ends.len() / 2);
-                self.result(self.decision(first), self.decision(second))
+    /// The type of a decision between those of `ends` that are in `split`.
+    fn decision(&self, split: &Split, ends: &[&Held<'_>]) -> Term {
+        match split {
+            Split::End(at) => self.content(ends[*at].reads),
+            Split::Two(first, second) => {
+                self.result(self.decision(first, ends), self.decision(second, ends))
             }
         }
     }
 
-    /// What end `at` answers, `inner` variables below the choice.
-    fn answer(&self, ends: &[End], at: usize, inner: i64) -> Term {
-        if let [end] = ends {
-            return self.keep(&end.reads, inner);
-        }
-        let (first, second) = ends.split_at(ends.len() / 2);
-        let (constructor, answer) = if at < first.len() {
-            (self.err, self.answer(first, at, inner))
-        } else {
-            (self.ok, self.answer(second, at - first.len(), inner))
+    /// What end `at` answers, `inner` variables below the choice. `None` if it is not in
+    /// `split`.
+    fn answer(&self, split: &Split, ends: &[&Held<'_>], at: usize, inner: i64) -> Option<Term> {
+        let (first, second) = match split {
+            Split::End(end) => return (*end == at).then(|| self.keep(ends[at].reads, inner)),
+            Split::Two(first, second) => (first, second),
         };
-        let types = [first, second].map(|half| weaken(&self.decision(half), inner));
-        types
-            .into_iter()
-            .chain([answer])
-            .fold(Term::constructor(constructor, vec![]), Term::app)
+        let (constructor, answer) = match self.answer(first, ends, at, inner) {
+            Some(answer) => (self.err, answer),
+            None => (self.ok, self.answer(second, ends, at, inner)?),
+        };
+        let types = [first, second].map(|half| weaken(&self.decision(half, ends), inner));
+        let arguments = types.into_iter().chain([answer]);
+        Some(arguments.fold(Term::constructor(constructor, vec![]), Term::app))
     }
 
     fn keep(&self, reads: &[(usize, Term)], inner: i64) -> Term {
@@ -280,28 +331,145 @@ impl StrictHead<'_> {
         if !function && self.holds(ctx, ty, &mut Vec::new()) != Holds::Function {
             return None;
         }
+        let (choice, ends) = self.ends_of(ctx, v, ty)?;
+        self.decide_first(ctx, families, &choice, &ends, ty, function)
+    }
+
+    /// The match `outer` on the stuck match `scrut`, which holds a function. Native code
+    /// cannot keep that, so it goes into the arms of `scrut`, each of which ends in a
+    /// constructor. The work and its order stay: what `scrut` is decided by, its arm, the
+    /// fields, then the arm of `outer`. Like `apply_in_arms` this is no step of the kernel.
+    ///
+    /// If two arms of `scrut` make the same constructor, `scrut` is to be kept first, so each
+    /// arm of `outer` is written once. Where no decision can hold `scrut`, the arm for that
+    /// constructor is written for both if it is [small](Self::is_small). Else `None` leaves the
+    /// match as it is.
+    pub(super) fn match_in_arms(
+        &self,
+        ctx: &mut Scope,
+        outer: &Outer<'_>,
+        scrut: &Term,
+    ) -> Option<InArms> {
+        let families = self.work.choice.filter(|_| self.once && self.choices)?;
+        if !matches!(scrut, Term::Elim { .. })
+            || Some(outer.fam) == self.work.host_tree
+            || uses_induction(self.checked, outer.fam, outer.methods)
+        {
+            return None;
+        }
+        let of = outer.params.iter().chain(outer.indices).cloned();
+        let family = Term::indformer(outer.fam, outer.level_args.to_vec());
+        let ty = of.fold(family, Term::app);
+        if self.holds(ctx, &ty, &mut Vec::new()) != Holds::Function {
+            return None;
+        }
+        let (domains, answer) = motive_parts(outer.motive, outer.indices.len() + 1)?;
+        let answer = shift(answer, -(domains.len() as i64), 0);
+        let (choice, ends) = self.ends_of(ctx, scrut, &ty)?;
+        let made = constructors_of(self.env, &ends, |end| &end.value)?;
+        if has_two_alike(&made) {
+            let kept = self.decide_first(ctx, families, &choice, &ends, &ty, false);
+            if let Some(kept) = kept.filter(|kept| kept.made_once) {
+                return Some(InArms::KeptFirst(kept, ty));
+            }
+            let copied = |k: &usize| made.iter().filter(|other| *other == k).count() > 1;
+            if !made
+                .iter()
+                .filter(|k| copied(k))
+                .all(|k| self.is_small(&outer.methods[*k]))
+            {
+                return None;
+            }
+        }
+        let depth = ctx.len();
+        let mut arm = |ctx: &mut Scope, at: usize| {
+            let by = (ctx.len() - depth) as i64;
+            let w = |ts: &[Term]| ts.iter().map(|t| weaken(t, by)).collect::<Vec<_>>();
+            let (head, args) = peel_app(&ends[at].value);
+            let Term::Constructor { id, .. } = head else {
+                return None;
+            };
+            let (ind, k) = self.env.constructor(id)?;
+            iota_reduct_in(
+                self.env,
+                ctx,
+                ind,
+                k,
+                outer.level_args,
+                &w(outer.params),
+                &weaken(outer.motive, by),
+                &w(outer.methods),
+                &args,
+            )
+            .ok()
+        };
+        let pushed = self.decide(ctx, &choice, &answer, depth, &mut arm);
+        ctx.truncate(depth);
+        pushed.map(InArms::Pushed)
+    }
+
+    /// Whether an arm may be written more than once.
+    fn is_small(&self, arm: &Term) -> bool {
+        let small = &self.work.kept.small;
+        nodes_with_definitions(self.env, small, arm, COPIED_ARM_NODES) < COPIED_ARM_NODES
+    }
+
+    /// The matches of `v : ty` and the values that they end in.
+    fn ends_of(&self, ctx: &mut Scope, v: &Term, ty: &Term) -> Option<(Match, Vec<End>)> {
         let depth = ctx.len();
         let mut found = Gathered::default();
         let gathered = self.gather(ctx, v.clone(), ty, depth, &mut found);
         ctx.truncate(depth);
-        let ends = found.ends;
         // A match on a type without constructors ends nowhere.
-        let choice = gathered.filter(|_| !ends.is_empty())?;
-        let decision_ty = families.decision(&ends);
-        let decision = self.decide(ctx, &choice, &decision_ty, depth, families, &ends);
+        gathered
+            .filter(|_| !found.ends.is_empty())
+            .map(|choice| (choice, found.ends))
+    }
+
+    /// `choice`, a value of `ty` with these `ends`, as a decision and the value built from it.
+    fn decide_first(
+        &self,
+        ctx: &mut Scope,
+        families: ChoiceFamilies,
+        choice: &Match,
+        ends: &[End],
+        ty: &Term,
+        function: bool,
+    ) -> Option<KeptChoice> {
+        let depth = ctx.len();
+        let held = ends.iter().map(End::held).collect::<Option<Vec<_>>>()?;
+        let ends: Vec<_> = held.iter().collect();
+        let made = (!function)
+            .then(|| constructors_of(self.checked, &held, |end| end.value))
+            .flatten()
+            .filter(|made| made.iter().any(|k| *k != made[0]));
+        let split = Split::of(made.as_deref(), ends.len());
+        let decision_ty = families.decision(&split, &ends);
+        let mut answer =
+            |ctx: &mut Scope, at| families.answer(&split, &ends, at, (ctx.len() - depth) as i64);
+        let decision = self.decide(ctx, choice, &decision_ty, depth, &mut answer);
         ctx.truncate(depth);
         let decision = decision?;
-        let parts: Vec<Part> = ends.iter().map(End::part).collect();
+        let parts: Vec<Part> = ends.iter().map(|end| end.part()).collect();
         ctx.push(decision_ty.clone());
         let building = Building {
             families,
-            ends: &ends,
+            ends,
+            split,
+            outside: 0,
         };
-        let built = self.build(ctx, &building, &parts, 0, &weaken(ty, 1));
+        let built = match &made {
+            Some(made) => self.build_each(ctx, &building, made, &parts, &weaken(ty, 1)),
+            None => self
+                .build(ctx, &building, &parts, 0, &weaken(ty, 1))
+                .map(|(value, opened)| (value, opened, opened)),
+        };
         ctx.truncate(depth);
-        let (value, opened) = built?;
-        // Without work to keep, only an open form is better than the match itself.
-        if !computes(&choice) && (function || !opened) {
+        let (value, opened, made_once) = built?;
+        // Without work to keep, only a form that is open, or has one arm for constructors that
+        // more made, is better than the match itself.
+        let fewer = made_once && made.is_some_and(|made| has_two_alike(&made));
+        if !computes(choice) && (function || !opened) && !fewer {
             return None;
         }
         Some(KeptChoice {
@@ -309,6 +477,7 @@ impl StrictHead<'_> {
             decision_ty,
             value,
             opened: opened && !function,
+            made_once,
         })
     }
 
@@ -388,21 +557,7 @@ impl StrictHead<'_> {
         {
             return None;
         }
-        let mut domains = Vec::new();
-        let mut answer = &*motive;
-        while domains.len() < indices.len() + 1 {
-            match answer {
-                Term::Ascript(x, _) => answer = x,
-                Term::Lam(domain, body) => {
-                    domains.push((**domain).clone());
-                    answer = body;
-                }
-                _ => return None,
-            }
-        }
-        if mentions_any(answer, 0, domains.len()) {
-            return None;
-        }
+        let (domains, _) = motive_parts(&motive, indices.len() + 1)?;
         let faults = &self.work.faults;
         let results = faults.arm_results_at(self.env, ctx.len(), fam, &motive, &methods, &scrut);
         let mut arms = Vec::new();
@@ -440,7 +595,7 @@ impl StrictHead<'_> {
                 {
                     return None;
                 }
-                ends.push(self.end(ctx, v, outer)?);
+                ends.push(self.end(ctx, v, outer));
                 Rest::End(ends.len() - 1)
             };
             found.once.truncate(around.0);
@@ -486,23 +641,23 @@ impl StrictHead<'_> {
         })
     }
 
-    fn end(&self, ctx: &Scope, value: Term, outer: usize) -> Option<End> {
+    fn end(&self, ctx: &Scope, value: Term, outer: usize) -> End {
         let inner = ctx.len() - outer;
-        let mut reads = Vec::new();
-        for i in (0..inner).rev().filter(|i| mentions_any(&value, *i, 1)) {
-            // The type stands in the scope of the variables before this one.
-            let before = inner - 1 - i;
-            let ty = ctx.lookup(i)?;
-            if mentions_any(ty, 0, before) || !self.fits_decision(ctx, &weaken(ty, i as i64 + 1)) {
-                return None;
+        let read = |i: usize| {
+            let mut ty = weaken(ctx.lookup(i)?, i as i64 + 1);
+            // The type of a match is its motive applied, which names what is matched on.
+            if mentions_any(&ty, 0, inner) {
+                ty = whnf(self.checked, ctx, &ty);
             }
-            reads.push((i, shift(ty, -(before as i64), 0)));
-        }
-        Some(End {
+            (!mentions_any(&ty, 0, inner) && self.fits_decision(ctx, &ty))
+                .then(|| (i, shift(&ty, -(inner as i64), 0)))
+        };
+        let reads = (0..inner).rev().filter(|i| mentions_any(&value, *i, 1));
+        End {
+            reads: reads.map(read).collect(),
             value,
             inner,
-            reads,
-        })
+        }
     }
 
     /// Whether a decision can hold a value of `ty`.
@@ -512,21 +667,20 @@ impl StrictHead<'_> {
             && storable(self.checked, ctx, ty, &self.work.kept.absent)
     }
 
-    /// The matches of `choice` with what each end keeps in place of its value.
-    /// `decision_ty` stands in the scope of the first `outer` variables.
+    /// The matches of `choice` with `answer`, a term of type `answer_ty`, in place of the value
+    /// of each end. `answer_ty` stands in the scope of the first `outer` variables.
     fn decide(
         &self,
         ctx: &mut Scope,
         choice: &Match,
-        decision_ty: &Term,
+        answer_ty: &Term,
         outer: usize,
-        families: ChoiceFamilies,
-        ends: &[End],
+        answer: &mut dyn FnMut(&mut Scope, usize) -> Option<Term>,
     ) -> Option<Term> {
         let depth = ctx.len();
         let ind = self.checked.inductive(choice.fam)?;
         let by = (depth - outer + choice.domains.len()) as i64;
-        let motive = under_lambdas(choice.domains.clone(), weaken(decision_ty, by));
+        let motive = under_lambdas(choice.domains.clone(), weaken(answer_ty, by));
         let mut methods = Vec::new();
         for (k, arm) in choice.arms.iter().enumerate() {
             // The type of a hypothesis names the match's answer.
@@ -545,15 +699,13 @@ impl StrictHead<'_> {
             for kept in &arm.kept {
                 ctx.keep(self.checked, kept);
             }
-            let answer = match &arm.rest {
-                Rest::End(at) => families.answer(ends, *at, ends[*at].inner as i64),
-                Rest::Match(choice) => {
-                    self.decide(ctx, choice, decision_ty, outer, families, ends)?
-                }
+            let body = match &arm.rest {
+                Rest::End(at) => answer(ctx, *at)?,
+                Rest::Match(choice) => self.decide(ctx, choice, answer_ty, outer, answer)?,
             };
             ctx.truncate(depth);
             // A function stays only in front of what calls it.
-            let answer = arm.kept.iter().rev().fold(answer, |body, kept| {
+            let body = arm.kept.iter().rev().fold(body, |body, kept| {
                 if kept.function && !mentions_any(&body, 0, 1) {
                     return subst0(&body, &kept.written);
                 }
@@ -563,7 +715,7 @@ impl StrictHead<'_> {
                     body: Box::new(body),
                 }
             });
-            methods.push(under_lambdas(domains, answer));
+            methods.push(under_lambdas(domains, body));
         }
         Some(Term::Elim {
             fam: choice.fam,
@@ -574,6 +726,58 @@ impl StrictHead<'_> {
             indices: choice.indices.clone(),
             scrut: Box::new(choice.scrut.clone()),
         })
+    }
+
+    /// The value of type `ty` that is `parts[i]` if end `i` was taken, where the ends make more
+    /// than one constructor: a match on the decision with one arm for each. Then whether it is
+    /// open, which it is not, and whether each constructor was made once. End `i` makes the
+    /// constructor `made[i]`.
+    fn build_each(
+        &self,
+        ctx: &mut Scope,
+        building: &Building<'_>,
+        made: &[usize],
+        parts: &[Part],
+        ty: &Term,
+    ) -> Option<(Term, bool, bool)> {
+        let mut made_once = true;
+        let depth = ctx.len();
+        let alike = |split: &Split| {
+            let of = split.ends();
+            of.iter().all(|at| made[*at] == made[of[0]])
+        };
+        let value = building.arms(
+            self.checked,
+            &building.split,
+            ty,
+            Spot::decision(0),
+            &mut Vec::new(),
+            &alike,
+            &mut |split, binders, _| {
+                let of = split.ends();
+                let outside = binders.len();
+                binders.iter().for_each(|ty| ctx.push(ty.clone()));
+                // What the decision holds for this constructor is a decision of its own. It
+                // stands behind the decision and the binders of the match.
+                let below = Building {
+                    families: building.families,
+                    ends: of.iter().map(|at| building.ends[*at]).collect(),
+                    split: Split::halves((0..of.len()).map(Split::End).collect()),
+                    outside,
+                };
+                let parts: Vec<_> = of
+                    .iter()
+                    .map(|at| &parts[*at])
+                    .map(|part| part.with(shift(&part.term, outside as i64, part.reads + 1)))
+                    .collect();
+                let built = self.build(ctx, &below, &parts, 0, &weaken(ty, outside as i64));
+                ctx.truncate(depth);
+                let (value, opened) = built?;
+                made_once &= opened || of.len() == 1;
+                Some(value)
+            },
+        )?;
+        Some((value, false, made_once))
     }
 
     /// The value of type `ty` that is `parts[i]` if end `i` was taken, and whether it
@@ -726,11 +930,21 @@ impl Gathered {
 }
 
 impl End {
+    fn held(&self) -> Option<Held<'_>> {
+        Some(Held {
+            value: &self.value,
+            inner: self.inner,
+            reads: self.reads.as_deref()?,
+        })
+    }
+}
+
+impl Held<'_> {
     fn part(&self) -> Part {
         let reads = self.reads.len();
         // Make room for the decision and for what the end reads, then put the
         // variables of the arms there, innermost first.
-        let mut term = shift(&self.value, 1 + reads as i64, self.inner);
+        let mut term = shift(self.value, 1 + reads as i64, self.inner);
         for i in 0..self.inner {
             let left = self.inner - 1 - i;
             let at = self.reads.iter().position(|(read, _)| *read == i);
@@ -741,6 +955,41 @@ impl End {
     }
 }
 
+impl Split {
+    /// Ends that make different constructors are told apart by that first, in the order of the
+    /// family, as `made` has it. So no end is wrapped more often than their number can be halved.
+    fn of(made: Option<&[usize]>, ends: usize) -> Self {
+        let Some(made) = made else {
+            return Self::halves((0..ends).map(Self::End).collect());
+        };
+        let mut groups: BTreeMap<usize, Vec<Self>> = BTreeMap::new();
+        for (at, k) in made.iter().enumerate() {
+            groups.entry(*k).or_default().push(Self::End(at));
+        }
+        Self::halves(groups.into_values().map(Self::halves).collect())
+    }
+
+    fn halves(mut of: Vec<Self>) -> Self {
+        if of.len() == 1 {
+            return of.remove(0);
+        }
+        let second = of.split_off(of.len() / 2);
+        Self::Two(Box::new(Self::halves(of)), Box::new(Self::halves(second)))
+    }
+
+    /// The numbers of the ends, in the order of the splits.
+    fn ends(&self) -> Vec<usize> {
+        match self {
+            Self::End(at) => vec![*at],
+            Self::Two(first, second) => [first.ends(), second.ends()].concat(),
+        }
+    }
+}
+
+/// What [`Building::arms`] writes in an arm: for a part of the splits, the types of the binders
+/// around it, and where it is.
+type WriteArm<'a> = dyn FnMut(&Split, &[Term], Spot) -> Option<Term> + 'a;
+
 impl Building<'_> {
     /// `match decision { .. }`, with the parts as its arms.
     fn by_decision(
@@ -750,45 +999,65 @@ impl Building<'_> {
         built: usize,
         ty: &Term,
     ) -> Option<Term> {
-        let spot = Spot {
-            built,
-            below: 0,
-            whole: Found::Decision,
-        };
-        self.arms(env, parts, self.ends, ty, spot)
+        self.arms(
+            env,
+            &self.split,
+            ty,
+            Spot::decision(built),
+            &mut Vec::new(),
+            &|split| matches!(split, Split::End(_)),
+            &mut |split, _, spot| {
+                let Split::End(at) = split else {
+                    unreachable!("an arm is an end")
+                };
+                self.open(env, &parts[*at], self.ends[*at].reads, ty, spot, Vec::new())
+            },
+        )
     }
 
-    /// `parts` as the arms of a match on what `spot` names, which is a decision between
-    /// `ends`.
+    /// The match on what `spot` names, which is a decision between the ends in `split`. Where
+    /// `is_arm` holds, `write` gives the arm.
     fn arms(
         &self,
         env: &GlobalEnv,
-        parts: &[Part],
-        ends: &[End],
+        split: &Split,
         ty: &Term,
         spot: Spot,
+        binders: &mut Vec<Term>,
+        is_arm: &dyn Fn(&Split) -> bool,
+        write: &mut WriteArm<'_>,
     ) -> Option<Term> {
-        if let ([part], [end]) = (parts, ends) {
-            return self.open(env, part, &end.reads, ty, spot, Vec::new());
-        }
-        let half = ends.len() / 2;
+        let halves = match split {
+            Split::Two(first, second) if !is_arm(split) => [first, second],
+            _ => return write(split, binders, spot),
+        };
         let taken = Spot {
             below: spot.below + 1,
             whole: Found::Binder(spot.below),
             ..spot
         };
-        let err = self.arms(env, &parts[..half], &ends[..half], ty, taken)?;
-        let ok = self.arms(env, &parts[half..], &ends[half..], ty, taken)?;
         // Types stand in the scope of the choice; the decision and what is built follow.
-        let types = [&ends[..half], &ends[half..]]
-            .map(|half| weaken(&self.families.decision(half), spot.inside()));
-        let methods = vec![
-            (self.families.err, Term::lam(types[0].clone(), err)),
-            (self.families.ok, Term::lam(types[1].clone(), ok)),
-        ];
+        let types =
+            halves.map(|half| weaken(&self.families.decision(half, &self.ends), self.inside(spot)));
+        let mut methods = Vec::new();
+        for (constructor, (half, domain)) in [self.families.err, self.families.ok]
+            .into_iter()
+            .zip(halves.into_iter().zip(&types))
+        {
+            binders.push(domain.clone());
+            let arm = self.arms(env, half, ty, taken, binders, is_arm, write);
+            binders.pop();
+            methods.push((constructor, Term::lam(domain.clone(), arm?)));
+        }
         let answer = weaken(ty, spot.below as i64);
         let scrut = Term::var(spot.whole.index(spot, 0));
         ChoiceFamilies::split(env, self.families.result, types, &answer, methods, scrut)
+    }
+
+    /// How much deeper than the choice `spot` is: the decision, what is built around the
+    /// match, and the binders of the match.
+    fn inside(&self, spot: Spot) -> i64 {
+        (self.outside + 1 + spot.built + spot.below) as i64
     }
 
     /// `part`, where what its end keeps is what `spot` names.
@@ -803,8 +1072,8 @@ impl Building<'_> {
     ) -> Option<Term> {
         if let [(_, first), rest @ ..] = reads {
             if !rest.is_empty() && mentions_any(&part.term, spot.built, part.reads) {
-                let first = weaken(first, spot.inside());
-                let rest_ty = weaken(&self.families.content(rest), spot.inside());
+                let first = weaken(first, self.inside(spot));
+                let rest_ty = weaken(&self.families.content(rest), self.inside(spot));
                 found.push(Found::Binder(spot.below));
                 let next = Spot {
                     below: spot.below + 2,
@@ -841,10 +1110,13 @@ impl Building<'_> {
 }
 
 impl Spot {
-    /// How much deeper than the choice this is: the decision, what is built around the
-    /// match, and the binders of the match.
-    fn inside(self) -> i64 {
-        (1 + self.built + self.below) as i64
+    /// The decision itself, with `built` binders in front of the match on it.
+    fn decision(built: usize) -> Self {
+        Self {
+            built,
+            below: 0,
+            whole: Found::Decision,
+        }
     }
 }
 
@@ -866,4 +1138,63 @@ fn computes(choice: &Match) -> bool {
             arm.kept.iter().any(|kept| !kept.function)
                 || matches!(&arm.rest, Rest::Match(choice) if computes(choice))
         })
+}
+
+/// The binders of a motive with `count` of them, and its answer. `None` if it has fewer, or if
+/// the answer depends on one.
+fn motive_parts(motive: &Term, count: usize) -> Option<(Vec<Term>, &Term)> {
+    let mut domains = Vec::new();
+    let mut answer = motive;
+    while domains.len() < count {
+        match answer {
+            Term::Ascript(x, _) => answer = x,
+            Term::Lam(domain, body) => {
+                domains.push((**domain).clone());
+                answer = body;
+            }
+            _ => return None,
+        }
+    }
+    (!mentions_any(answer, 0, count)).then_some((domains, answer))
+}
+
+/// The number of the constructor that each of `ends` makes. `None` if one makes none.
+fn constructors_of<T>(
+    env: &GlobalEnv,
+    ends: &[T],
+    value: impl Fn(&T) -> &Term,
+) -> Option<Vec<usize>> {
+    let made = ends.iter().map(|end| match application_head(value(end)) {
+        Term::Constructor { id, .. } => env.constructor(*id).map(|(_, k)| k),
+        _ => None,
+    });
+    made.collect()
+}
+
+fn has_two_alike(made: &[usize]) -> bool {
+    let different: BTreeSet<_> = made.iter().collect();
+    different.len() < made.len()
+}
+
+/// The nodes of `t` written out, and with them those of each definition that is written out
+/// too, which is one that `env` has a body for. That is its size in `small`, and where it has
+/// none, the nodes of its body as it is written. The count may stop once there are `most`.
+fn nodes_with_definitions(
+    env: &GlobalEnv,
+    small: &BTreeMap<GlobalId, usize>,
+    t: &Term,
+    most: usize,
+) -> usize {
+    let mut nodes = kept_functions::nodes_written_out(t);
+    for_each_named(t, &mut |id| {
+        if nodes >= most {
+            return;
+        }
+        let more = small.get(&id).copied().or_else(|| {
+            let (_, body) = env.transparent_body(id)?;
+            Some(nodes_with_definitions(env, small, &body, most - nodes))
+        });
+        nodes = nodes.saturating_add(more.unwrap_or(0));
+    });
+    nodes
 }

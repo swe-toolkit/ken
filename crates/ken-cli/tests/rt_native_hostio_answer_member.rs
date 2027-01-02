@@ -6,11 +6,11 @@ use std::process::Command;
 
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
-fn row(name: &str, exit: i32, stdout: &[u8], refusal: Option<&str>) {
-    row_with_inputs(name, &[("abc", exit, stdout)], refusal);
+fn row(name: &str, exit: i32, stdout: &[u8]) {
+    row_with_inputs(name, &[("abc", exit, stdout)]);
 }
 
-fn row_with_inputs(name: &str, inputs: &[(&str, i32, &[u8])], refusal: Option<&str>) {
+fn row_with_inputs(name: &str, inputs: &[(&str, i32, &[u8])]) {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/native_hostio_answer_member")
         .join(format!("{name}.ken"));
@@ -50,17 +50,6 @@ fn row_with_inputs(name: &str, inputs: &[(&str, i32, &[u8])], refusal: Option<&s
         .output()
         .unwrap();
     let stderr = String::from_utf8(built.stderr).unwrap();
-    if let Some(refusal) = refusal {
-        assert_eq!(built.status.code(), Some(1), "{name}: {stderr}");
-        let first = stderr.lines().find(|line| line.starts_with("error["));
-        assert!(
-            first.is_some_and(|line| line.starts_with("error[E0079]") && line.contains(refusal)),
-            "{name}: {stderr}"
-        );
-        assert!(built.stdout.is_empty());
-        assert_eq!(fs::read_dir(artifacts.path()).unwrap().count(), 0);
-        return;
-    }
     assert!(built.status.success(), "{name}: {stderr}");
     let executable = PathBuf::from(String::from_utf8(built.stdout).unwrap().trim());
     assert!(
@@ -99,7 +88,7 @@ fn row_with_inputs(name: &str, inputs: &[(&str, i32, &[u8])], refusal: Option<&s
 macro_rules! parity {
     ($($name:ident: $code:literal, $stdout:literal;)*) => {$ (
         #[test]
-        fn $name() { row(stringify!($name), $code, $stdout, None); }
+        fn $name() { row(stringify!($name), $code, $stdout); }
     )*};
 }
 
@@ -134,7 +123,7 @@ parity! {
 
 #[test]
 fn bracket_body_recursion_after_bind_keeps_parity() {
-    row("line-wrap-control", 0, b"action\n", None);
+    row("line-wrap-control", 0, b"action\n");
 }
 
 // Promise class: durable invariant. MEASURED: native and interpreter agree
@@ -146,26 +135,18 @@ fn bracket_body_recursion_after_bind_keeps_parity() {
 // forced at one site, with a pure argument.
 #[test]
 fn c10_match_scrutinee() {
-    row_with_inputs(
-        "c10_match_scrutinee",
-        &[("abc", 7, b""), ("", 1, b"k")],
-        None,
-    );
+    row_with_inputs("c10_match_scrutinee", &[("abc", 7, b""), ("", 1, b"k")]);
 }
 
-// Transition sentinel, until a checked producer route carries a direct-style
-// callback through aggregate fields. MEASURED: the interpreter executes but
-// erasure refuses the uncertified formal before artifacts exist. CLAIMED:
-// the direct-style path does not treat a matched field as certified. GAP:
-// this exercises the non-Lambda route, not every failed Lambda probe.
+// Promise class: durable invariant. MEASURED: native and interpreter agree on a
+// callback in a field of a record that is chosen in two arms and taken apart
+// once: one arm writes, for 3, and each hands on to the recursion. CLAIMED: the
+// choice is kept as data, so the matched field is a static callback for `go`.
+// GAP: one record, with one field.
 #[test]
 fn g1_boxed_closure() {
-    row(
+    row_with_inputs(
         "g1_boxed_closure",
-        5,
-        b"l",
-        Some(
-            "[host_answer_member_not_performed]: decl:native-program::go requires a host-lowered closure at formal parameter 3",
-        ),
+        &[("abc", 5, b"l"), ("ab", 4, b"l"), ("abcd", 6, b"")],
     );
 }

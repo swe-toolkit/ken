@@ -44,7 +44,12 @@ with exit status 1.
 The entrypoint declares `program capabilities FS ReadOnly "/"
 FollowWithinScope`, so it can read any file that its user can read and cannot
 write one, and it follows every symbolic link. `RootExecution Allow` lets root
-run it. It uses the interpreter and makes no native parity claim.
+run it.
+
+**The tool builds natively.** `ken native-build` took 19 s of processor time. For ten
+inputs the program ends and writes as `ken run` does: orders, loops, an odd number of
+tokens, an empty file and a missing one. The rows of this tool's test run it in the
+interpreter only.
 
 **Time grows with the cube of the token count (GAP).** The checks behind the
 `TopoOrder` compare tokens through `DecEq (Fin n)`, which walks the unary

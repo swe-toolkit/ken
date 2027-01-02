@@ -1,0 +1,2 @@
+crates/ken-cli/tests/rt_native_function_in_one_constructor.rs	catalog/packages/	ken-cli::rt_native_function_in_one_constructor
+crates/ken-cli/tests/support/native_library.rs	catalog/packages/	ken-cli::rt_native_function_in_one_constructor
