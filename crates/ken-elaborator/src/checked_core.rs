@@ -5657,7 +5657,7 @@ fn decode_supported_match_view(
     plan: Option<&ErasureDecodeContext<'_>>,
     node_id: Option<u32>,
 ) -> Result<CheckedCoreBodyTerm, CheckedCoreBodyViewError> {
-    let header = decode_match_header(cursor, semantic, owner, type_context)?;
+    let mut header = decode_match_header(cursor, semantic, owner, type_context)?;
     let answer = match_pair_answer(semantic, &header)
         .map_err(|reason| malformed_body(owner, reason))?;
     let mut branches = Vec::with_capacity(header.method_count);
@@ -5677,7 +5677,22 @@ fn decode_supported_match_view(
             method_type.as_deref(),
             plan,
         )?;
-        branches.push(finish_match_branch(&header, owner, constructor, method)?);
+        branches.push(CheckedCoreMatchBranchView {
+            constructor,
+            method,
+        });
+    }
+    if header.convoy_erased_proof_binder && !branches.iter().all(takes_a_proof_itself) {
+        header.convoy_erased_proof_binder = false;
+        // In the body as it is written nothing is asked of the arguments of a match.
+        if cursor.body_match_arguments == BodyMatchArguments::InTheArms {
+            header.arguments = arguments_of_a_proof_form(semantic, type_context, &header)
+                .map_err(|reason| malformed_body(owner, reason))?
+                .ok_or_else(|| CheckedCoreBodyViewError::UnsupportedDependentMotive {
+                    symbol: owner.clone(),
+                    family: header.family_symbol.clone(),
+                })?;
+        }
     }
     let indices = decode_match_indices(cursor, owner, &header)?;
     let scrutinee =
@@ -5872,41 +5887,45 @@ fn decode_match_constructor(
     )
 }
 
-#[inline(never)]
-fn finish_match_branch(
-    header: &MatchDecodeHeader<'_>,
-    owner: &StableSymbol,
-    constructor: CheckedCoreConstructorView,
-    method: CheckedCoreBodyTerm,
-) -> Result<CheckedCoreMatchBranchView, CheckedCoreBodyViewError> {
-    if header.convoy_erased_proof_binder {
-        let mut trailing = &method;
-        for _ in 0..constructor.argument_count + constructor.ih_binder_count() {
-            let CheckedCoreBodyTerm::Lambda { body, .. } = trailing else {
-                return Err(CheckedCoreBodyViewError::UnsupportedDependentMotive {
-                    symbol: owner.clone(),
-                    family: header.family_symbol.clone(),
-                });
-            };
-            trailing = body;
-        }
-        if !matches!(
-            trailing,
-            CheckedCoreBodyTerm::Lambda {
-                erased_parameter: true,
-                ..
-            }
-        ) {
-            return Err(CheckedCoreBodyViewError::UnsupportedDependentMotive {
-                symbol: owner.clone(),
-                family: header.family_symbol.clone(),
-            });
-        }
+/// Whether the arm is a function of the fields of its constructor and then of a proof. An
+/// arm that answers such a function through a match or a `let` of its own is not. Nor is one
+/// that no run reaches. Whether it is does not change when an argument goes into the arm.
+fn takes_a_proof_itself(branch: &CheckedCoreMatchBranchView) -> bool {
+    let mut rest = &branch.method;
+    for _ in 0..branch.constructor.argument_count + branch.constructor.ih_binder_count() {
+        let CheckedCoreBodyTerm::Lambda { body, .. } = rest else {
+            return false;
+        };
+        rest = body;
     }
-    Ok(CheckedCoreMatchBranchView {
-        constructor,
-        method,
-    })
+    matches!(
+        rest,
+        CheckedCoreBodyTerm::Lambda {
+            erased_parameter: true,
+            ..
+        }
+    )
+}
+
+/// The arguments that a match takes whose motive has one of the two forms for a proof, if its
+/// arms do not take the proof themselves. `None` if it can't be said that the first one is a
+/// proof.
+fn arguments_of_a_proof_form(
+    semantic: &CheckedCoreSemanticInputs,
+    type_context: &[Vec<u8>],
+    header: &MatchDecodeHeader<'_>,
+) -> Result<Option<Vec<MatchArgument>>, String> {
+    let binders = header.data.index_count + 1;
+    let arguments = given_arguments::of_motive(semantic, type_context, &header.motive, binders)?;
+    // What stands behind the proof names no binder of the motive. Or it is one value of a
+    // family that names them in an index, of which nothing is stored, and then that.
+    debug_assert!(
+        arguments.is_none()
+            || given_arguments::has_one_form(semantic, type_context, &header.motive, binders)?,
+        "the answer of {} depends on what is matched on",
+        header.family_symbol
+    );
+    Ok(arguments)
 }
 
 #[inline(never)]
@@ -6143,46 +6162,6 @@ fn index_only_dependent_motive_body(
     for parameter in &args[..data.parameter_count] {
         if mentions_motive_binder(parameter, binders)? {
             return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-/// Whether every constructor field of `family` whose checked type mentions the parameter at
-/// `position` is Ω-sorted. Those fields are erased, so what is stored does not depend on the
-/// parameter. Unreadable data gives no.
-fn parameter_reaches_only_proofs(
-    semantic: &CheckedCoreSemanticInputs,
-    family: &StableSymbol,
-    position: usize,
-) -> Result<bool, String> {
-    // The declared constructor population, from the family's delivered
-    // declaration bytes: `data.constructors` may be partial or empty.
-    let Some((parameters, constructors)) =
-        delivered_family_constructor_signatures(semantic, family)?
-    else {
-        return Ok(false);
-    };
-    let parameters = parameters.len();
-    for (fields, mut ty) in constructors {
-        for depth in 0..parameters + fields {
-            let mut pi = CanonicalCursor::new(&ty);
-            if pi.read_tag()? != "pi" {
-                return Ok(false);
-            }
-            let domain = capture_canonical_term(&mut pi)?;
-            let codomain = capture_canonical_term(&mut pi)?;
-            if pi.remaining() != 0 {
-                return Ok(false);
-            }
-            if depth >= parameters
-                && canonical_term_contains_free_var(&domain, depth - 1 - position)?
-                && delivered_sort_kind(semantic, SortScope::EMPTY, &domain)?
-                    != Some(SortKind::Omega)
-            {
-                return Ok(false);
-            }
-            ty = codomain;
         }
     }
     Ok(true)
@@ -9201,6 +9180,17 @@ fn target (n : Int) : Int = n
             // A dependent Pi with a constant codomain is only a candidate:
             // the checked per-method plan must prove its binder is erased.
             Some(MotiveShape::Convoyed)
+        );
+        assert_eq!(
+            given_arguments::of_motive(
+                &semantic,
+                &[],
+                &canonical_term_bytes(&dependent_type, &table).unwrap(),
+                1,
+            )
+            .unwrap(),
+            None,
+            "an argument whose sort can't be read is not taken for a proof"
         );
         let sigma = Term::Sigma(Box::new(ty), Box::new(result));
         assert_eq!(

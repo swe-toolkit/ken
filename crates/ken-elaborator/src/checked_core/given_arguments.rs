@@ -48,6 +48,17 @@ pub(super) fn of_motive(
     same_form::arguments(semantic, type_context, answer, binders)
 }
 
+/// Whether what a match with this `motive` of `binders` binders answers has one form.
+pub(super) fn has_one_form(
+    semantic: &CheckedCoreSemanticInputs,
+    type_context: &[Vec<u8>],
+    motive: &[u8],
+    binders: usize,
+) -> Result<bool, String> {
+    let answer = &motive[answer_of(motive, binders)?];
+    same_form::has_one_form(semantic, type_context, answer, binders)
+}
+
 /// Whether the arguments that `view` takes can be handed into its arms at all. What a fold
 /// answers for a child would be a function too, and the arm expects one.
 pub(super) fn can_be_given(view: &CheckedCoreMatchView) -> bool {
