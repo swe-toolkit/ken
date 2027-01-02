@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-RECURSION-ANSWERS-DATA-WITH-A-FUNCTION
 title: "Ordinary code: a recursive function that answers a data value with a function in it is refused natively, also if nobody calls the function. factor stops there"
-status: ready
+status: active
 owner: language
 size: M
 tier: T1
@@ -68,6 +68,9 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   `LANG-NATIVE-RECURSIVE-FUNCTION-ANSWERS-A-FUNCTION` can then build. The second one
   repeats work, and AC-0 says for whom that is acceptable. A smaller rule that
   covers only fields nobody reads is a good first step.
+- **AC-0 is ruled** (`evt_5zcv50hmr9yeh`): a field of function type that no run reads
+  is left out, always and not only after a refusal. A filling that can fault keeps
+  its field. 47 §1 and 46 §4 are amended in the same candidate.
 - **AC-1.** `h_data` builds and equals `ken run` for 0 to 6 operands. `h_num` does
   too, or the rule names it as left out.
 - **AC-2.** `examples/factor` builds and equals `ken run` on its recorded rows, or
