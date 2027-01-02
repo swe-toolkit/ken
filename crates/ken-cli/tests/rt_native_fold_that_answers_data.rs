@@ -610,3 +610,85 @@ fn answer (a : Int) : Int = {}",
         }
     }
 }
+
+/// A statement about the number that stands beside it.
+const ABOUT_ITSELF: Answer = Answer {
+    ty: "((n : Int) × Equal Int n n)",
+    made: "(($x, itself ($x)) : (n : Int) × Equal Int n n)",
+    taken: "$r.1",
+};
+const ITSELF: &str = "theorem itself (x : Int) : Equal Int x x = Refl";
+
+/// A number, a proof, a number and a proof.
+const TWO_PROOFS: Answer = Answer {
+    ty: "((_ : Int) × ((_ : Holds True) × ((_ : Int) × Holds True)))",
+    made: "(($x, (about k, (k, about k)))
+      : (_ : Int) × ((_ : Holds True) × ((_ : Int) × Holds True)))",
+    taken: "$r.1",
+};
+
+/// Nothing of a proof is compiled, so it must not cost the build a factor with each level.
+/// Each of these had no program when a proof kept the proofs of the levels below it, and the
+/// last had none when the kernel met the number in one spelling and its proof in another.
+#[test]
+fn a_proof_that_names_a_result_does_not_grow_the_build_with_each_level() {
+    let number = format!("mod_int ({IN_SOME_ARMS}) 97");
+    let six = "about (add_int $p (add_int $p (add_int $p (add_int $p (add_int $p $p)))))";
+    let proved = |proof: &str| format!("(({number}, {proof}) : (_ : Int) × Holds True)");
+    let twice = format!(
+        "(({number}, ({six}, (k, {six})))
+           : (_ : Int) × ((_ : Holds True) × ((_ : Int) × Holds True)))"
+    );
+    for (name, answer, declarations, arm) in [
+        ("six times", &PROVED, PROOFS, proved(six)),
+        ("six times in two proofs", &TWO_PROOFS, PROOFS, twice),
+        (
+            "about the number",
+            &ABOUT_ITSELF,
+            ITSELF,
+            ABOUT_ITSELF.made(&number),
+        ),
+    ] {
+        let fold = answer.with_arm(declarations, "", &arm, &tree(8));
+        Program::built(&whole(&fold, "")).ends(name, &[Some(107), Some(107)]);
+    }
+}
+
+/// The type written around a pair is what gives a function in it its type (Architect
+/// evt_102hgf8y6vqer): a question about the function alone, without the pair, has no answer.
+#[test]
+fn a_function_taken_out_of_a_written_pair_still_has_its_type() {
+    let ops = "record Ops { plus : Int → Int, k : Int }";
+    for (name, declaration, function) in [
+        (
+            "pair",
+            "",
+            "((λx. add_int x a, 7) : (_ : Int → Int) × Int).1",
+        ),
+        (
+            "record",
+            ops,
+            "({ plus = λx. add_int x a, k = 7 } : Ops).plus",
+        ),
+    ] {
+        let functions = format!("{declaration}\nfn answer (a : Int) : Int = ({function}) 4");
+        Program::built(&whole(&functions, "")).ends(name, &[Some(104), Some(105)]);
+    }
+}
+
+/// A short proof is a proof that was checked: one that does not fit is refused as before.
+#[test]
+fn a_wrong_proof_beside_a_result_is_refused() {
+    let number = format!("mod_int ({IN_SOME_ARMS}) 97");
+    for (proof, builds) in [
+        (format!("itself ({number})"), true),
+        ("itself k".into(), false),
+    ] {
+        let arm = format!("(({number}, {proof}) : (n : Int) × Equal Int n n)");
+        let fold = ABOUT_ITSELF.with_arm(ITSELF, "", &arm, &tree(2));
+        let (_, output) = native_build(&whole(&fold, ""));
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.success(), builds, "{proof}: {error}");
+        assert_eq!(error.contains("mismatch"), !builds, "{proof}: {error}");
+    }
+}
