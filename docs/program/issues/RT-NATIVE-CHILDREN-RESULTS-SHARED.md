@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CHILDREN-RESULTS-SHARED
 title: "A native fold that matches its list of children twice, or reads one child of a pair twice, still computes the child again at each read: 30 levels do not end"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1
