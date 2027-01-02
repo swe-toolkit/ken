@@ -95,8 +95,8 @@ impl Place {
         std::fs::symlink_metadata(self.at(name)).is_ok()
     }
 
-    /// Starts the tool with `ken run` in this folder, with the C functions of `library`.
-    fn start(&self, tool: &str, args: &[&str], library: Option<&str>, stdout: Stdio) -> Run {
+    /// The tool as `ken run` starts it in this folder.
+    fn command(&self, tool: &str, args: &[&str], stdout: Stdio) -> Command {
         let page = format!("../../examples/{tool}/{tool}.ken.md");
         let mut command = Command::new("/bin/sh");
         command
@@ -112,6 +112,12 @@ impl Place {
             .stdin(Stdio::null())
             .stdout(stdout)
             .stderr(File::create(self.at("errors")).unwrap());
+        command
+    }
+
+    /// Starts the tool, with the C functions of `library`.
+    fn start(&self, tool: &str, args: &[&str], library: Option<&str>, stdout: Stdio) -> Run {
+        let mut command = self.command(tool, args, stdout);
         let library = library.map(|functions| {
             let kept = tempfile::tempdir_in("/tmp").unwrap();
             let (source, built) = (kept.path().join("lib.c"), kept.path().join("lib.so"));
@@ -124,12 +130,7 @@ impl Place {
             command.env("LD_PRELOAD", built);
             kept
         });
-        Run {
-            what: format!("{tool} {}", args.join(" ")),
-            child: command.spawn().unwrap(),
-            started: Instant::now(),
-            _library: library,
-        }
+        Run::of(format!("{tool} {}", args.join(" ")), command, library)
     }
 }
 
@@ -141,6 +142,15 @@ struct Run {
 }
 
 impl Run {
+    fn of(what: String, mut command: Command, library: Option<tempfile::TempDir>) -> Run {
+        Run {
+            what,
+            child: command.spawn().unwrap(),
+            started: Instant::now(),
+            _library: library,
+        }
+    }
+
     /// Looks again and again until `done`. The tool must be running all the while.
     fn until(&mut self, why: &str, mut done: impl FnMut() -> bool) {
         while !done() {
@@ -374,16 +384,22 @@ fn a_copy_is_written_while_the_pipe_is_read() {
     }
 }
 
-/// Compares the most memory that `ken run` has in use for 64 KiB and for 2 MiB out of a pipe.
+/// Compares the most memory that `ken run` has in use for 64 KiB and for 4 MiB out of a pipe.
 ///
-/// Other work on the machine only adds to what a run needs: of six runs of the short copy, five
-/// were within 0.5 MiB and one had 5.5 MiB more. So the least of several counts. The short copy
-/// runs three times before anything is compared, because one high value there would hide a tool
-/// that keeps the text. The long one runs until it is low enough, up to five times.
+/// What a run needs depends on the saved modules that it finds: for `cp` 98 MiB with all of them,
+/// 102 MiB without, and 125 MiB if it is the one that saves them. Other tests fill their folder
+/// meanwhile. So these runs use none, and then the same copy needs the same to about 0.5 MiB.
+///
+/// Measured so, 4 MiB took no more than 64 KiB did. A `cp` that kept what it had read took 3 to
+/// 4 MiB more. The limit is between the two. The least of a few runs counts, in case one of them
+/// needs more for another reason: three of the short copy, since a high value there would hide a
+/// tool that keeps the text, and a second one of the long copy only if the first is too high.
 fn check_memory(tool: &str) {
     let most = |size: usize| {
         let place = Place::new(b"");
-        let mut run = place.start(tool, &["p", "n"], None, Stdio::null());
+        let mut command = place.command(tool, &["p", "n"], Stdio::null());
+        command.env("KEN_MODULE_CACHE", "off");
+        let mut run = Run::of(format!("{tool} {size}"), command, None);
         let text = vec![b'x'; size];
         let mut writer = place.writer(&mut run);
         writer.write_all(&text).unwrap();
@@ -404,10 +420,10 @@ fn check_memory(tool: &str) {
     };
     let short = (0..3).map(|_| most(1 << 16)).min().unwrap();
     let mut long = i64::MAX;
-    for _ in 0..5 {
-        long = long.min(most(1 << 21));
+    for _ in 0..2 {
+        long = long.min(most(1 << 22));
         eprintln!("{tool}: {short} KiB, {long} KiB");
-        if long < short + 1024 {
+        if long < short + 1536 {
             return;
         }
     }
@@ -417,7 +433,7 @@ fn check_memory(tool: &str) {
 /// AC-3. Promise class: durable invariant.
 ///
 /// MEASURED: the most memory that a short and a long copy had in use, the least of a few runs
-/// each. CLAIMED: the tool does not keep what it has copied. THE GAP: 1 MiB.
+/// each. CLAIMED: the tool does not keep what it has copied. THE GAP: 1.5 MiB of 4.
 #[test]
 fn a_long_copy_from_a_pipe_needs_no_more_memory() {
     check_memory("cp");
