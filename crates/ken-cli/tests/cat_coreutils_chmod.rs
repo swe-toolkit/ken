@@ -66,8 +66,6 @@ enum Setup {
     Link(&'static str, &'static str),
 }
 
-/// What a row has if it does not say otherwise. The links in `d` lead out of
-/// `d`, and two of them out of `root`.
 const HELP_TEXT: [&str; 16] = [
     "usage: chmod [OPTION]... MODE[,MODE]... FILE...",
     "       chmod [OPTION]... OCTAL-MODE FILE...",
@@ -87,6 +85,8 @@ const HELP_TEXT: [&str; 16] = [
     "or an = with one of ugo behind it.",
 ];
 
+/// What a row has if it does not say otherwise. The links in `d` lead out of
+/// `d`, and two of them out of `root`.
 const FIXTURE: [Setup; 24] = [
     Setup::File("f", 0o644),
     Setup::File("g", 0o600),

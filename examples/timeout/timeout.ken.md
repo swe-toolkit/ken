@@ -91,18 +91,16 @@ import Capability.Process.Options
     ChosenOption,
     Described,
     Ending,
-    MkDescribed,
     OwnText,
     Refusal,
     ValueMustFollow,
-    ValueRule,
     Valueless,
-    letter,
     letter_and_name,
     misuse,
     only_name,
     options_help,
-    read_described)
+    read_described,
+    refused)
 
 import Capability.Process.Report (finish_early_with, stop_with)
 
@@ -112,7 +110,7 @@ import Capability.System.Readiness (Signal)
 
 import Core.Classes.LawfulClasses (bool_or)
 
-import Data.Binary.BytesJoin (around, bytes_join)
+import Data.Binary.BytesJoin (bytes_join)
 
 import Data.Collections.Derived (reverse)
 
@@ -205,70 +203,48 @@ several. GNU's `-f` and `-v` are in the list too, without a line in the help, so
 data Options = MkOptions Int Bytes Int Bool (List Bytes)
 
 -- The tool's own name for each option.
-data Meaning =
-  TakesSignal
-  | TakesGrace
-  | PreservesStatus
-  | Unsupported Bytes
-  | PrintsHelp
-  | PrintsVersion
+data Meaning = TakesSignal | TakesGrace | PreservesStatus | PrintsHelp | PrintsVersion
 
 const options : List (Described Meaning) =
-  Cons
+  Cons (Described Meaning) (refused Meaning 'f' Proved b"--foreground" Valueless)
+  (Cons
     (Described Meaning)
-    (refused (Cons UInt8 (letter 'f' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-f")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--foreground" (Nil Bytes)) Valueless b"--foreground")
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'k'
-        Proved
-        b"--kill-after"
-        (ValueMustFollow b"DURATION")
-        b"send KILL so long after the first signal"
-        TakesGrace)
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'p'
-        Proved
-        b"--preserve-status"
-        Valueless
-        b"exit with the status of COMMAND, always"
-        PreservesStatus)
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        's'
-        Proved
-        b"--signal"
-        (ValueMustFollow b"SIGNAL")
-        b"send this signal instead of TERM"
-        TakesSignal)
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'v' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-v")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--verbose" (Nil Bytes)) Valueless b"--verbose")
-    (Cons
-      (Described Meaning)
-      (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
-    (Cons
-      (Described Meaning)
-      (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
-    (Nil (Described Meaning))))))))))
-
--- An option that the tool knows only to refuse. It has no line in the help.
-fn refused
-      (letters : List UInt8) (longs : List Bytes) (rule : ValueRule) (shown : Bytes)
-    : Described Meaning =
-  MkDescribed Meaning letters longs rule (Nil Bytes) (Unsupported shown)
+    (letter_and_name
+      Meaning
+      'k'
+      Proved
+      b"--kill-after"
+      (ValueMustFollow b"DURATION")
+      b"send KILL so long after the first signal"
+      TakesGrace)
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'p'
+      Proved
+      b"--preserve-status"
+      Valueless
+      b"exit with the status of COMMAND, always"
+      PreservesStatus)
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      's'
+      Proved
+      b"--signal"
+      (ValueMustFollow b"SIGNAL")
+      b"send this signal instead of TERM"
+      TakesSignal)
+  (Cons (Described Meaning) (refused Meaning 'v' Proved b"--verbose" Valueless)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning))))))))
 
 const help_text : Bytes =
   bytes_join
@@ -305,8 +281,6 @@ fn after_argument (seen : Options) (chosen : Chosen Meaning) : Result Ending Opt
             PreservesStatus ↦ Ok Ending Options (MkOptions number operand kill True operands);
             TakesSignal ↦ with_signal seen (or_empty value);
             TakesGrace ↦ with_grace seen (or_empty value);
-            Unsupported shown ↦
-              Err Ending Options (Refusal (around b"unsupported option '" shown b"'"));
             PrintsHelp ↦ Err Ending Options (OwnText help_text);
             PrintsVersion ↦ Err Ending Options (OwnText b"timeout (Ken examples)\n")
           }

@@ -55,11 +55,9 @@ import Capability.Process.Options
     ChosenOption,
     Described,
     Ending,
-    MkDescribed,
     OwnText,
     Refusal,
     ValueMustFollow,
-    ValueRule,
     Valueless,
     first_operand_ends,
     letter,
@@ -67,7 +65,9 @@ import Capability.Process.Options
     misuse,
     only_name,
     options_help,
-    read_described)
+    read_described,
+    refused,
+    refused_name)
 
 import Capability.Process.Report
   (Report,
@@ -184,30 +184,12 @@ the help, so that each is refused by its name.
 -- The FORMAT, whether -t was given, and the operands, newest first.
 data Options = MkOptions (Option Bytes) Bool (List Bytes)
 
--- The tool's own name for each option. `Unsupported` holds what the message shows.
-data Meaning = Formats | PrintsTerse | Unsupported Bytes | PrintsHelp | PrintsVersion
+-- The tool's own name for each option.
+data Meaning = Formats | PrintsTerse | PrintsHelp | PrintsVersion
 
 const options : List (Described Meaning) =
-  Cons
-    (Described Meaning)
-    (unsupported (Cons UInt8 (letter 'L' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-L")
-  (Cons
-    (Described Meaning)
-    (unsupported
-      (Nil UInt8)
-      (Cons Bytes b"--dereference" (Nil Bytes))
-      Valueless
-      b"--dereference")
-  (Cons
-    (Described Meaning)
-    (unsupported (Cons UInt8 (letter 'f' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-f")
-  (Cons
-    (Described Meaning)
-    (unsupported
-      (Nil UInt8)
-      (Cons Bytes b"--file-system" (Nil Bytes))
-      Valueless
-      b"--file-system")
+  Cons (Described Meaning) (refused Meaning 'L' Proved b"--dereference" Valueless)
+  (Cons (Described Meaning) (refused Meaning 'f' Proved b"--file-system" Valueless)
   (Cons
     (Described Meaning)
     (letter_and_name
@@ -218,13 +200,7 @@ const options : List (Described Meaning) =
       (ValueMustFollow b"FORMAT")
       b"print FORMAT for each FILE"
       Formats)
-  (Cons
-    (Described Meaning)
-    (unsupported
-      (Nil UInt8)
-      (Cons Bytes b"--printf" (Nil Bytes))
-      (ValueMustFollow b"FORMAT")
-      b"--printf")
+  (Cons (Described Meaning) (refused_name Meaning b"--printf" (ValueMustFollow b"FORMAT"))
   (Cons
     (Described Meaning)
     (letter_and_name
@@ -235,25 +211,14 @@ const options : List (Described Meaning) =
       Valueless
       b"print every field on one line"
       PrintsTerse)
-  (Cons
-    (Described Meaning)
-    (unsupported
-      (Nil UInt8)
-      (Cons Bytes b"--cached" (Nil Bytes))
-      (ValueMustFollow b"MODE")
-      b"--cached")
+  (Cons (Described Meaning) (refused_name Meaning b"--cached" (ValueMustFollow b"MODE"))
   (Cons
     (Described Meaning)
     (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
   (Cons
     (Described Meaning)
     (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
-  (Nil (Described Meaning)))))))))))
-
-fn unsupported
-      (letters : List UInt8) (longs : List Bytes) (rule : ValueRule) (shown : Bytes)
-    : Described Meaning =
-  MkDescribed Meaning letters longs rule (Nil Bytes) (Unsupported shown)
+  (Nil (Described Meaning)))))))))
 
 const help_text : Bytes =
   bytes_join
@@ -285,8 +250,6 @@ fn after_argument (seen : Options) (chosen : Chosen Meaning) : Result Ending Opt
             None ↦ Ok Ending Options seen
           };
         PrintsTerse ↦ Ok Ending Options (with_terse seen);
-        Unsupported shown ↦
-          Err Ending Options (Refusal (around b"unsupported option '" shown b"'"));
         PrintsHelp ↦ Err Ending Options (OwnText help_text);
         PrintsVersion ↦ Err Ending Options (OwnText b"stat (Ken examples)\n")
       }

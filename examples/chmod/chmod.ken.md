@@ -75,13 +75,10 @@ import Capability.Process.Options
     Ending,
     Letters,
     LongText,
-    MkDescribed,
     OwnText,
     Plain,
-    Refusal,
     TwoDashes,
     ValueMustFollow,
-    ValueRule,
     Valueless,
     first_operand_ends,
     letter,
@@ -90,6 +87,9 @@ import Capability.Process.Options
     only_name,
     options_help,
     read_described_with_own,
+    refused,
+    refused_letter,
+    refused_name,
     shape_of)
 
 import Capability.Process.Report
@@ -345,7 +345,6 @@ data Meaning =
   | Hushes
   | KeepsRoot
   | ChangesRoot
-  | Unsupported Bytes
   | PrintsHelp
   | PrintsVersion
 
@@ -360,97 +359,63 @@ const described : List (Described Meaning) =
       Valueless
       b"say what became of each mode that changed"
       TellsChanges)
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--dereference" (Nil Bytes)) Valueless b"--dereference")
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'R'
-        Proved
-        b"--recursive"
-        Valueless
-        b"change directories with all that is in them"
-        Walks)
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'h' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-h")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--no-dereference" (Nil Bytes))
-        Valueless
-        b"--no-dereference")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'H' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-H")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'L' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-L")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'P' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-P")
-    (Cons
-      (Described Meaning)
-      (only_name
-        Meaning
-        b"--no-preserve-root"
-        Valueless
-        b"let -R change all of / (the default)"
-        ChangesRoot)
-    (Cons
-      (Described Meaning)
-      (only_name
-        Meaning
-        b"--preserve-root"
-        Valueless
-        b"keep -R from changing all of /"
-        KeepsRoot)
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'f'
-        Proved
-        b"--quiet"
-        Valueless
-        b"no message about a file that stays as it was"
-        Hushes)
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--reference" (Nil Bytes))
-        (ValueMustFollow b"")
-        b"--reference")
-    (Cons
-      (Described Meaning)
-      (only_name Meaning b"--silent" Valueless b"the same as --quiet" Hushes)
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'v'
-        Proved
-        b"--verbose"
-        Valueless
-        b"say what became of each mode"
-        TellsAll)
-    (Cons
-      (Described Meaning)
-      (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
-    (Cons
-      (Described Meaning)
-      (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
-    (Nil (Described Meaning)))))))))))))))))
-
--- An option that the tool knows only to refuse. It has no line in the help.
-fn refused
-      (letters : List UInt8) (longs : List Bytes) (rule : ValueRule) (shown : Bytes)
-    : Described Meaning =
-  MkDescribed Meaning letters longs rule (Nil Bytes) (Unsupported shown)
+  (Cons (Described Meaning) (refused_name Meaning b"--dereference" Valueless)
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'R'
+      Proved
+      b"--recursive"
+      Valueless
+      b"change directories with all that is in them"
+      Walks)
+  (Cons (Described Meaning) (refused Meaning 'h' Proved b"--no-dereference" Valueless)
+  (Cons (Described Meaning) (refused_letter Meaning 'H' Proved Valueless)
+  (Cons (Described Meaning) (refused_letter Meaning 'L' Proved Valueless)
+  (Cons (Described Meaning) (refused_letter Meaning 'P' Proved Valueless)
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--no-preserve-root"
+      Valueless
+      b"let -R change all of / (the default)"
+      ChangesRoot)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--preserve-root" Valueless b"keep -R from changing all of /" KeepsRoot)
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'f'
+      Proved
+      b"--quiet"
+      Valueless
+      b"no message about a file that stays as it was"
+      Hushes)
+  (Cons (Described Meaning) (refused_name Meaning b"--reference" (ValueMustFollow b""))
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--silent" Valueless b"the same as --quiet" Hushes)
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'v'
+      Proved
+      b"--verbose"
+      Valueless
+      b"say what became of each mode"
+      TellsAll)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning))))))))))))))))
 
 const help_text : Bytes =
   bytes_join
@@ -545,8 +510,6 @@ fn with_option (options : Options) (meaning : Meaning) : Result Ending Options =
         Hushes ↦ Ok Ending Options (MkOptions walk telling True keep);
         KeepsRoot ↦ Ok Ending Options (MkOptions walk telling hush True);
         ChangesRoot ↦ Ok Ending Options (MkOptions walk telling hush False);
-        Unsupported shown ↦
-          Err Ending Options (Refusal (around b"unsupported option '" shown b"'"));
         PrintsHelp ↦ Err Ending Options (OwnText help_text);
         PrintsVersion ↦ Err Ending Options (OwnText b"chmod (Ken examples)\n")
       }

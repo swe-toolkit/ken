@@ -50,13 +50,13 @@ import Capability.Process.Options
     Refusal,
     ValueMayFollow,
     ValueMustFollow,
-    ValueRule,
     Valueless,
     first_operand_ends,
-    letter,
     only_name,
     options_help,
-    read_described)
+    read_described,
+    refused,
+    refused_name)
 
 import Capability.Process.Report
   (Report,
@@ -92,7 +92,7 @@ import Capability.System.IO
 
 import Core.Classes.LawfulClasses (leq_nat)
 
-import Data.Binary.BytesJoin (around, bytes_join)
+import Data.Binary.BytesJoin (bytes_join)
 
 import Data.Collections.Derived (reverse)
 
@@ -173,124 +173,42 @@ data ScaleChoice = Unscaled | Scaled HumanScale
 data Settings = MkSettings ScaleChoice (List Bytes)
 
 -- The tool's own name for each option.
-data Meaning = TakesScale | Unsupported Bytes | PrintsHelp | PrintsVersion
+data Meaning = TakesScale | PrintsHelp | PrintsVersion
 
 const options : List (Described Meaning) =
-  Cons
+  Cons (Described Meaning) (refused_name Meaning b"--from" (ValueMustFollow b""))
+  (Cons (Described Meaning) (refused_name Meaning b"--from-unit" (ValueMustFollow b""))
+  (Cons
     (Described Meaning)
-    (refused (Nil UInt8) (Cons Bytes b"--from" (Nil Bytes)) (ValueMustFollow b"") b"--from")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--from-unit" (Nil Bytes))
-        (ValueMustFollow b"")
-        b"--from-unit")
-    (Cons
-      (Described Meaning)
-      (MkDescribed
-        Meaning
-        (Nil UInt8)
-        (Cons Bytes b"--to" (Nil Bytes))
-        (ValueMustFollow b"SCALE")
-        (Cons Bytes b"scale to si (1000 is 1.0k), iec (1024 is 1.0K)"
-        (Cons Bytes b"or iec-i (1024 is 1.0Ki)"
-        (Nil Bytes)))
-        TakesScale)
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--to-unit" (Nil Bytes))
-        (ValueMustFollow b"")
-        b"--to-unit")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--round" (Nil Bytes)) (ValueMustFollow b"") b"--round")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--padding" (Nil Bytes))
-        (ValueMustFollow b"")
-        b"--padding")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--suffix" (Nil Bytes))
-        (ValueMustFollow b"")
-        b"--suffix")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--grouping" (Nil Bytes)) Valueless b"--grouping")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Cons UInt8 (letter 'd' Proved) (Nil UInt8))
-        (Nil Bytes)
-        (ValueMustFollow b"")
-        b"-d")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--delimiter" (Nil Bytes))
-        (ValueMustFollow b"")
-        b"--delimiter")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--field" (Nil Bytes)) (ValueMustFollow b"") b"--field")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--debug" (Nil Bytes)) Valueless b"--debug")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"---debug" (Nil Bytes)) Valueless b"---debug")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--header" (Nil Bytes))
-        (ValueMayFollow b"")
-        b"--header")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--format" (Nil Bytes))
-        (ValueMustFollow b"")
-        b"--format")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--invalid" (Nil Bytes))
-        (ValueMustFollow b"")
-        b"--invalid")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'z' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-z")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--zero-terminated" (Nil Bytes))
-        Valueless
-        b"--zero-terminated")
-    (Cons
-      (Described Meaning)
-      (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
-    (Cons
-      (Described Meaning)
-      (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
-    (Nil (Described Meaning)))))))))))))))))))))
-
--- An option that the tool knows only to refuse. It has no line in the help.
-fn refused
-      (letters : List UInt8) (longs : List Bytes) (rule : ValueRule) (shown : Bytes)
-    : Described Meaning =
-  MkDescribed Meaning letters longs rule (Nil Bytes) (Unsupported shown)
+    (MkDescribed
+      Meaning
+      (Nil UInt8)
+      (Cons Bytes b"--to" (Nil Bytes))
+      (ValueMustFollow b"SCALE")
+      (Cons Bytes b"scale to si (1000 is 1.0k), iec (1024 is 1.0K)"
+      (Cons Bytes b"or iec-i (1024 is 1.0Ki)"
+      (Nil Bytes)))
+      TakesScale)
+  (Cons (Described Meaning) (refused_name Meaning b"--to-unit" (ValueMustFollow b""))
+  (Cons (Described Meaning) (refused_name Meaning b"--round" (ValueMustFollow b""))
+  (Cons (Described Meaning) (refused_name Meaning b"--padding" (ValueMustFollow b""))
+  (Cons (Described Meaning) (refused_name Meaning b"--suffix" (ValueMustFollow b""))
+  (Cons (Described Meaning) (refused_name Meaning b"--grouping" Valueless)
+  (Cons (Described Meaning) (refused Meaning 'd' Proved b"--delimiter" (ValueMustFollow b""))
+  (Cons (Described Meaning) (refused_name Meaning b"--field" (ValueMustFollow b""))
+  (Cons (Described Meaning) (refused_name Meaning b"--debug" Valueless)
+  (Cons (Described Meaning) (refused_name Meaning b"---debug" Valueless)
+  (Cons (Described Meaning) (refused_name Meaning b"--header" (ValueMayFollow b""))
+  (Cons (Described Meaning) (refused_name Meaning b"--format" (ValueMustFollow b""))
+  (Cons (Described Meaning) (refused_name Meaning b"--invalid" (ValueMustFollow b""))
+  (Cons (Described Meaning) (refused Meaning 'z' Proved b"--zero-terminated" Valueless)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning)))))))))))))))))))
 
 const help_text : Bytes =
   bytes_join
@@ -324,8 +242,6 @@ fn after_argument (seen : Settings) (chosen : Chosen Meaning) : Result Ending Se
                 Err problem ↦ Err Ending Settings (Refusal problem);
                 Ok named ↦ Ok Ending Settings (MkSettings named operands)
               };
-            Unsupported shown ↦
-              Err Ending Settings (Refusal (around b"unsupported option '" shown b"'"));
             PrintsHelp ↦ Err Ending Settings (OwnText help_text);
             PrintsVersion ↦ Err Ending Settings (OwnText b"numfmt (Ken examples)\n")
           }

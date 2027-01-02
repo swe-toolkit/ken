@@ -87,7 +87,6 @@ import Capability.Process.Options
     Refusal,
     ValueMayFollow,
     ValueMustFollow,
-    ValueRule,
     Valueless,
     first_operand_ends,
     letter,
@@ -96,7 +95,10 @@ import Capability.Process.Options
     only_letter,
     only_name,
     options_help,
-    read_described)
+    read_described,
+    refused,
+    refused_name,
+    unsupported)
 
 import Capability.Process.Report (finish_early, stop, stop_with)
 
@@ -205,14 +207,8 @@ const no_settings : Settings = MkSettings NoWay 0 False b"" (None Bytes) (Nil By
 
 data Valued = LinesOption | BytesOption | LengthOption | SuffixOption | FilterOption
 
--- The tool's own name for each option. `Unsupported` holds what the message shows.
-data Meaning =
-  Takes Valued
-  | Digits
-  | NumberFrom UInt8
-  | Unsupported Bytes
-  | PrintsHelp
-  | PrintsVersion
+-- The tool's own name for each option.
+data Meaning = Takes Valued | Digits | NumberFrom UInt8 | PrintsHelp | PrintsVersion
 
 const options : List (Described Meaning) =
   list_append (Described Meaning) named_options digit_options
@@ -240,48 +236,10 @@ const named_options : List (Described Meaning) =
       (Takes LinesOption))
   (Cons
     (Described Meaning)
-    (unsupported
-      (Cons UInt8 (letter 'C' Proved) (Nil UInt8))
-      (Nil Bytes)
-      (ValueMustFollow b"SIZE")
-      b"-C")
-  (Cons
-    (Described Meaning)
-    (unsupported
-      (Nil UInt8)
-      (Cons Bytes b"--line-bytes" (Nil Bytes))
-      (ValueMustFollow b"SIZE")
-      b"--line-bytes")
-  (Cons
-    (Described Meaning)
-    (unsupported
-      (Cons UInt8 (letter 'n' Proved) (Nil UInt8))
-      (Nil Bytes)
-      (ValueMustFollow b"CHUNKS")
-      b"-n")
-  (Cons
-    (Described Meaning)
-    (unsupported
-      (Nil UInt8)
-      (Cons Bytes b"--number" (Nil Bytes))
-      (ValueMustFollow b"CHUNKS")
-      b"--number")
-  (Cons
-    (Described Meaning)
-    (unsupported (Cons UInt8 (letter 'e' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-e")
-  (Cons
-    (Described Meaning)
-    (unsupported
-      (Nil UInt8)
-      (Cons Bytes b"--elide-empty-files" (Nil Bytes))
-      Valueless
-      b"--elide-empty-files")
-  (Cons
-    (Described Meaning)
-    (unsupported (Cons UInt8 (letter 'u' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-u")
-  (Cons
-    (Described Meaning)
-    (unsupported (Nil UInt8) (Cons Bytes b"--unbuffered" (Nil Bytes)) Valueless b"--unbuffered")
+    (refused Meaning 'C' Proved b"--line-bytes" (ValueMustFollow b"SIZE"))
+  (Cons (Described Meaning) (refused Meaning 'n' Proved b"--number" (ValueMustFollow b"CHUNKS"))
+  (Cons (Described Meaning) (refused Meaning 'e' Proved b"--elide-empty-files" Valueless)
+  (Cons (Described Meaning) (refused Meaning 'u' Proved b"--unbuffered" Valueless)
   (Cons
     (Described Meaning)
     (letter_and_name
@@ -313,14 +271,7 @@ const named_options : List (Described Meaning) =
       Digits)
   (Cons
     (Described Meaning)
-    (unsupported (Cons UInt8 (letter 'x' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-x")
-  (Cons
-    (Described Meaning)
-    (unsupported
-      (Nil UInt8)
-      (Cons Bytes b"--hex-suffixes" (Nil Bytes))
-      (ValueMayFollow b"FROM")
-      b"--hex-suffixes")
+    (refused Meaning 'x' Proved b"--hex-suffixes" (ValueMayFollow b"FROM"))
   (Cons
     (Described Meaning)
     (only_name
@@ -329,42 +280,16 @@ const named_options : List (Described Meaning) =
       (ValueMustFollow b"COMMAND")
       b"run COMMAND for each piece, with its name in FILE"
       (Takes FilterOption))
-  (Cons
-    (Described Meaning)
-    (unsupported (Nil UInt8) (Cons Bytes b"--verbose" (Nil Bytes)) Valueless b"--verbose")
-  (Cons
-    (Described Meaning)
-    (unsupported
-      (Cons UInt8 (letter 't' Proved) (Nil UInt8))
-      (Nil Bytes)
-      (ValueMustFollow b"C")
-      b"-t")
-  (Cons
-    (Described Meaning)
-    (unsupported
-      (Nil UInt8)
-      (Cons Bytes b"--separator" (Nil Bytes))
-      (ValueMustFollow b"C")
-      b"--separator")
-  (Cons
-    (Described Meaning)
-    (unsupported
-      (Nil UInt8)
-      (Cons Bytes b"---io-blksize" (Nil Bytes))
-      (ValueMustFollow b"N")
-      b"---io-blksize")
+  (Cons (Described Meaning) (refused_name Meaning b"--verbose" Valueless)
+  (Cons (Described Meaning) (refused Meaning 't' Proved b"--separator" (ValueMustFollow b"C"))
+  (Cons (Described Meaning) (refused_name Meaning b"---io-blksize" (ValueMustFollow b"N"))
   (Cons
     (Described Meaning)
     (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
   (Cons
     (Described Meaning)
     (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
-  (Nil (Described Meaning))))))))))))))))))))))))
-
-fn unsupported
-      (letters : List UInt8) (longs : List Bytes) (rule : ValueRule) (shown : Bytes)
-    : Described Meaning =
-  MkDescribed Meaning letters longs rule (Nil Bytes) (Unsupported shown)
+  (Nil (Described Meaning))))))))))))))))))
 
 const digit_options : List (Described Meaning) =
   map UInt8 (Described Meaning) digit_option (bytes_to_list b"0123456789")
@@ -430,14 +355,13 @@ fn after_argument (seen : Settings) (chosen : Chosen Meaning) : Result Ending Se
                 None ↦ Nil UInt8;
                 Some rest ↦ bytes_to_list rest
               }));
-        Unsupported shown ↦ refused_option shown;
         PrintsHelp ↦ Err Ending Settings (OwnText help_text);
         PrintsVersion ↦ Err Ending Settings (OwnText b"split (Ken examples)\n")
       }
   }
 
 fn refused_option (shown : Bytes) : Result Ending Settings =
-  Err Ending Settings (Refusal (around b"unsupported option '" shown b"'"))
+  Err Ending Settings (unsupported shown)
 
 fn with_number (seen : Settings) (text : List UInt8) : Result Ending Settings =
   match leading_digits text {

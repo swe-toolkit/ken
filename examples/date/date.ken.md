@@ -64,14 +64,15 @@ import Capability.Process.Options
     Refusal,
     ValueMayFollow,
     ValueMustFollow,
-    ValueRule,
     Valueless,
     first_operand_ends,
     letter,
     misuse,
     only_name,
     options_help,
-    read_described)
+    read_described,
+    refused,
+    refused_name)
 
 import Capability.Process.Report (Report, finish, finish_early, no_report, put_text, stop)
 
@@ -185,14 +186,7 @@ data Options = MkOptions Bool (Option Bytes) (Option Form) (List Bytes)
 const no_options : Options = MkOptions False (None Bytes) (None Form) (Nil Bytes)
 
 -- The tool's own name for each option.
-data Meaning =
-  TakesDate
-  | TakesUtc
-  | WritesEmail
-  | WritesIso
-  | Unsupported Bytes
-  | PrintsHelp
-  | PrintsVersion
+data Meaning = TakesDate | TakesUtc | WritesEmail | WritesIso | PrintsHelp | PrintsVersion
 
 const options : List (Described Meaning) =
   Cons
@@ -206,99 +200,52 @@ const options : List (Described Meaning) =
       (Cons Bytes b"an optional sign and fraction"
       (Nil Bytes)))
       TakesDate)
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--debug" (Nil Bytes)) Valueless b"--debug")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Cons UInt8 (letter 'f' Proved) (Nil UInt8))
-        (Nil Bytes)
-        (ValueMustFollow b"")
-        b"-f")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--file" (Nil Bytes)) (ValueMustFollow b"") b"--file")
-    (Cons
-      (Described Meaning)
-      (MkDescribed
-        Meaning
-        (Cons UInt8 (letter 'I' Proved) (Nil UInt8))
-        (Cons Bytes b"--iso-8601" (Nil Bytes))
-        (ValueMayFollow b"FMT")
-        (Cons Bytes b"print the form of ISO 8601, up to FMT:"
-        (Cons Bytes b"date (the default), hours, minutes, seconds"
-        (Cons Bytes b"or ns"
-        (Nil Bytes))))
-        WritesIso)
-    (Cons
-      (Described Meaning)
-      (refused
-        (Cons UInt8 (letter 'r' Proved) (Nil UInt8))
-        (Nil Bytes)
-        (ValueMustFollow b"")
-        b"-r")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--reference" (Nil Bytes))
-        (ValueMustFollow b"")
-        b"--reference")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--resolution" (Nil Bytes)) Valueless b"--resolution")
-    (Cons
-      (Described Meaning)
-      (MkDescribed
-        Meaning
-        (Cons UInt8 (letter 'R' Proved) (Nil UInt8))
-        (Cons Bytes b"--rfc-email"
-        (Cons Bytes b"--rfc-822"
-        (Cons Bytes b"--rfc-2822"
-        (Nil Bytes))))
-        Valueless
-        (Cons Bytes b"print the form used in email" (Nil Bytes))
-        WritesEmail)
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--rfc-3339" (Nil Bytes))
-        (ValueMustFollow b"")
-        b"--rfc-3339")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Cons UInt8 (letter 's' Proved) (Nil UInt8))
-        (Nil Bytes)
-        (ValueMustFollow b"")
-        b"-s")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--set" (Nil Bytes)) (ValueMustFollow b"") b"--set")
-    (Cons
-      (Described Meaning)
-      (MkDescribed
-        Meaning
-        (Cons UInt8 (letter 'u' Proved) (Nil UInt8))
-        (Cons Bytes b"--uct" (Cons Bytes b"--utc" (Cons Bytes b"--universal" (Nil Bytes))))
-        Valueless
-        (Cons Bytes b"print UTC whatever TZ says" (Nil Bytes))
-        TakesUtc)
-    (Cons
-      (Described Meaning)
-      (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
-    (Cons
-      (Described Meaning)
-      (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
-    (Nil (Described Meaning))))))))))))))))
-
--- An option that the tool knows only to refuse. It has no line in the help.
-fn refused
-      (letters : List UInt8) (longs : List Bytes) (rule : ValueRule) (shown : Bytes)
-    : Described Meaning =
-  MkDescribed Meaning letters longs rule (Nil Bytes) (Unsupported shown)
+  (Cons (Described Meaning) (refused_name Meaning b"--debug" Valueless)
+  (Cons (Described Meaning) (refused Meaning 'f' Proved b"--file" (ValueMustFollow b""))
+  (Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Cons UInt8 (letter 'I' Proved) (Nil UInt8))
+      (Cons Bytes b"--iso-8601" (Nil Bytes))
+      (ValueMayFollow b"FMT")
+      (Cons Bytes b"print the form of ISO 8601, up to FMT:"
+      (Cons Bytes b"date (the default), hours, minutes, seconds"
+      (Cons Bytes b"or ns"
+      (Nil Bytes))))
+      WritesIso)
+  (Cons (Described Meaning) (refused Meaning 'r' Proved b"--reference" (ValueMustFollow b""))
+  (Cons (Described Meaning) (refused_name Meaning b"--resolution" Valueless)
+  (Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Cons UInt8 (letter 'R' Proved) (Nil UInt8))
+      (Cons Bytes b"--rfc-email"
+      (Cons Bytes b"--rfc-822"
+      (Cons Bytes b"--rfc-2822"
+      (Nil Bytes))))
+      Valueless
+      (Cons Bytes b"print the form used in email" (Nil Bytes))
+      WritesEmail)
+  (Cons (Described Meaning) (refused_name Meaning b"--rfc-3339" (ValueMustFollow b""))
+  (Cons (Described Meaning) (refused Meaning 's' Proved b"--set" (ValueMustFollow b""))
+  (Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Cons UInt8 (letter 'u' Proved) (Nil UInt8))
+      (Cons Bytes b"--uct" (Cons Bytes b"--utc" (Cons Bytes b"--universal" (Nil Bytes))))
+      Valueless
+      (Cons Bytes b"print UTC whatever TZ says" (Nil Bytes))
+      TakesUtc)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning)))))))))))))
 
 const help_text : Bytes =
   bytes_join
@@ -327,8 +274,6 @@ fn after_argument (seen : Options) (chosen : Chosen Meaning) : Result Ending Opt
                 Err problem ↦ Err Ending Options (Refusal problem);
                 Ok chosen_form ↦ with_form seen chosen_form
               };
-            Unsupported shown ↦
-              Err Ending Options (Refusal (around b"unsupported option '" shown b"'"));
             PrintsHelp ↦ Err Ending Options (OwnText help_text);
             PrintsVersion ↦ Err Ending Options (OwnText b"date (Ken examples)\n")
           }

@@ -72,18 +72,21 @@ import Capability.Process.Options
     Described,
     Ending,
     MkDescribed,
+    MkRefused,
     OwnText,
     Refusal,
     ValueMayFollow,
     ValueMustFollow,
-    ValueRule,
     Valueless,
     letter,
     letter_and_name,
     misuse,
     only_name,
     options_help,
-    read_described)
+    read_described,
+    refused,
+    refused_name,
+    unsupported)
 
 import Capability.Process.Report
   (Report,
@@ -234,15 +237,8 @@ data Switch = DoubleSwitch | FeedSwitch | QuietSwitch | PlainSwitch | NoFeedSwit
 
 data Need = ForPages | ForLength | ForTitle | ForNumber | ForMargin
 
--- The tool's own name for each option. `Unsupported` holds what the message shows.
-data Meaning =
-  Sets Switch
-  | Takes Need
-  | Numbers
-  | OneColumn
-  | Unsupported Bytes
-  | PrintsHelp
-  | PrintsVersion
+-- The tool's own name for each option.
+data Meaning = Sets Switch | Takes Need | Numbers | OneColumn | PrintsHelp | PrintsVersion
 
 const options : List (Described Meaning) =
   Cons
@@ -253,278 +249,151 @@ const options : List (Described Meaning) =
       (ValueMustFollow b"FIRST[:LAST]")
       b"write only these pages, as +FIRST[:LAST] does"
       (Takes ForPages))
-    (Cons
-      (Described Meaning)
-      (MkDescribed
-        Meaning
-        (Cons UInt8 (letter '1' Proved) (Nil UInt8))
-        (Nil Bytes)
-        Valueless
-        (Nil Bytes)
-        OneColumn)
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter '0' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-0")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter '2' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-2")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter '3' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-3")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter '4' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-4")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter '5' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-5")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter '6' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-6")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter '7' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-7")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter '8' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-8")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter '9' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-9")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--columns" (Nil Bytes))
-        (ValueMustFollow b"")
-        b"--columns")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'a' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-a")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--across" (Nil Bytes)) Valueless b"--across")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'c' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-c")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--show-control-chars" (Nil Bytes))
-        Valueless
-        b"--show-control-chars")
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'd'
-        Proved
-        b"--double-space"
-        Valueless
-        b"write a blank line after each line"
-        (Sets DoubleSwitch))
-    (Cons
-      (Described Meaning)
-      (refused
-        (Cons UInt8 (letter 'D' Proved) (Nil UInt8))
-        (Nil Bytes)
-        (ValueMustFollow b"")
-        b"-D")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--date-format" (Nil Bytes))
-        (ValueMustFollow b"")
-        b"--date-format")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'e' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-e")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--expand-tabs" (Nil Bytes))
-        (ValueMayFollow b"")
-        b"--expand-tabs")
-    (Cons
-      (Described Meaning)
-      (MkDescribed
-        Meaning
-        (Cons UInt8 (letter 'F' Proved) (Cons UInt8 (letter 'f' Proved) (Nil UInt8)))
-        (Cons Bytes b"--form-feed" (Nil Bytes))
-        Valueless
-        (Cons Bytes b"end a page with a form feed, not with blank lines" (Nil Bytes))
-        (Sets FeedSwitch))
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'h'
-        Proved
-        b"--header"
-        (ValueMustFollow b"TITLE")
-        b"put TITLE in the header, not the file's name"
-        (Takes ForTitle))
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'i' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-i")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--output-tabs" (Nil Bytes))
-        (ValueMayFollow b"")
-        b"--output-tabs")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'J' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-J")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--join-lines" (Nil Bytes)) Valueless b"--join-lines")
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'l'
-        Proved
-        b"--length"
-        (ValueMustFollow b"LINES")
-        b"the length of a page (66)"
-        (Takes ForLength))
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'm' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-m")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--merge" (Nil Bytes)) Valueless b"--merge")
-    (Cons
-      (Described Meaning)
-      (MkDescribed
-        Meaning
-        (Cons UInt8 (letter 'n' Proved) (Nil UInt8))
-        (Cons Bytes b"--number-lines" (Nil Bytes))
-        (ValueMayFollow b"[SEP][DIGITS]")
-        (Cons Bytes b"number the lines, in DIGITS places (5) and then SEP"
-        (Cons Bytes b"(a tab)"
-        (Nil Bytes)))
-        Numbers)
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'N'
-        Proved
-        b"--first-line-number"
-        (ValueMustFollow b"NUMBER")
-        b"give NUMBER to the first line that is written"
-        (Takes ForNumber))
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'o'
-        Proved
-        b"--indent"
-        (ValueMustFollow b"MARGIN")
-        b"start each line with so many spaces"
-        (Takes ForMargin))
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'r'
-        Proved
-        b"--no-file-warnings"
-        Valueless
-        b"do not say which files cannot be opened"
-        (Sets QuietSwitch))
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 's' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-s")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--separator" (Nil Bytes))
-        (ValueMayFollow b"")
-        b"--separator")
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'S' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-S")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--sep-string" (Nil Bytes))
-        (ValueMayFollow b"")
-        b"--sep-string")
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        't'
-        Proved
-        b"--omit-header"
-        Valueless
-        b"write no header and no blank lines around a page"
-        (Sets PlainSwitch))
-    (Cons
-      (Described Meaning)
-      (letter_and_name
-        Meaning
-        'T'
-        Proved
-        b"--omit-pagination"
-        Valueless
-        b"as -t, and leave out form feeds"
-        (Sets NoFeedSwitch))
-    (Cons
-      (Described Meaning)
-      (refused (Cons UInt8 (letter 'v' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-v")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--show-nonprinting" (Nil Bytes))
-        Valueless
-        b"--show-nonprinting")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Cons UInt8 (letter 'w' Proved) (Nil UInt8))
-        (Nil Bytes)
-        (ValueMustFollow b"")
-        b"-w")
-    (Cons
-      (Described Meaning)
-      (refused (Nil UInt8) (Cons Bytes b"--width" (Nil Bytes)) (ValueMustFollow b"") b"--width")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Cons UInt8 (letter 'W' Proved) (Nil UInt8))
-        (Nil Bytes)
-        (ValueMustFollow b"")
-        b"-W")
-    (Cons
-      (Described Meaning)
-      (refused
-        (Nil UInt8)
-        (Cons Bytes b"--page-width" (Nil Bytes))
-        (ValueMustFollow b"")
-        b"--page-width")
-    (Cons
-      (Described Meaning)
-      (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
-    (Cons
-      (Described Meaning)
-      (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
-    (Nil (Described Meaning)))))))))))))))))))))))))))))))))))))))))))))))))
-
--- An option that the tool knows only to refuse. It has no line in the help.
-fn refused
-      (letters : List UInt8) (longs : List Bytes) (rule : ValueRule) (shown : Bytes)
-    : Described Meaning =
-  MkDescribed Meaning letters longs rule (Nil Bytes) (Unsupported shown)
+  (Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Cons UInt8 (letter '1' Proved) (Nil UInt8))
+      (Nil Bytes)
+      Valueless
+      (Nil Bytes)
+      OneColumn)
+  (Cons
+    (Described Meaning)
+    (MkRefused
+      Meaning
+      (Cons UInt8 (letter '0' Proved)
+      (Cons UInt8 (letter '2' Proved)
+      (Cons UInt8 (letter '3' Proved)
+      (Cons UInt8 (letter '4' Proved)
+      (Cons UInt8 (letter '5' Proved)
+      (Cons UInt8 (letter '6' Proved)
+      (Cons UInt8 (letter '7' Proved)
+      (Cons UInt8 (letter '8' Proved)
+      (Cons UInt8 (letter '9' Proved)
+      (Nil UInt8))))))))))
+      (Nil Bytes)
+      Valueless)
+  (Cons (Described Meaning) (refused_name Meaning b"--columns" (ValueMustFollow b""))
+  (Cons (Described Meaning) (refused Meaning 'a' Proved b"--across" Valueless)
+  (Cons (Described Meaning) (refused Meaning 'c' Proved b"--show-control-chars" Valueless)
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'd'
+      Proved
+      b"--double-space"
+      Valueless
+      b"write a blank line after each line"
+      (Sets DoubleSwitch))
+  (Cons (Described Meaning) (refused Meaning 'D' Proved b"--date-format" (ValueMustFollow b""))
+  (Cons (Described Meaning) (refused Meaning 'e' Proved b"--expand-tabs" (ValueMayFollow b""))
+  (Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Cons UInt8 (letter 'F' Proved) (Cons UInt8 (letter 'f' Proved) (Nil UInt8)))
+      (Cons Bytes b"--form-feed" (Nil Bytes))
+      Valueless
+      (Cons Bytes b"end a page with a form feed, not with blank lines" (Nil Bytes))
+      (Sets FeedSwitch))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'h'
+      Proved
+      b"--header"
+      (ValueMustFollow b"TITLE")
+      b"put TITLE in the header, not the file's name"
+      (Takes ForTitle))
+  (Cons (Described Meaning) (refused Meaning 'i' Proved b"--output-tabs" (ValueMayFollow b""))
+  (Cons (Described Meaning) (refused Meaning 'J' Proved b"--join-lines" Valueless)
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'l'
+      Proved
+      b"--length"
+      (ValueMustFollow b"LINES")
+      b"the length of a page (66)"
+      (Takes ForLength))
+  (Cons (Described Meaning) (refused Meaning 'm' Proved b"--merge" Valueless)
+  (Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Cons UInt8 (letter 'n' Proved) (Nil UInt8))
+      (Cons Bytes b"--number-lines" (Nil Bytes))
+      (ValueMayFollow b"[SEP][DIGITS]")
+      (Cons Bytes b"number the lines, in DIGITS places (5) and then SEP"
+      (Cons Bytes b"(a tab)"
+      (Nil Bytes)))
+      Numbers)
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'N'
+      Proved
+      b"--first-line-number"
+      (ValueMustFollow b"NUMBER")
+      b"give NUMBER to the first line that is written"
+      (Takes ForNumber))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'o'
+      Proved
+      b"--indent"
+      (ValueMustFollow b"MARGIN")
+      b"start each line with so many spaces"
+      (Takes ForMargin))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'r'
+      Proved
+      b"--no-file-warnings"
+      Valueless
+      b"do not say which files cannot be opened"
+      (Sets QuietSwitch))
+  (Cons (Described Meaning) (refused Meaning 's' Proved b"--separator" (ValueMayFollow b""))
+  (Cons (Described Meaning) (refused Meaning 'S' Proved b"--sep-string" (ValueMayFollow b""))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      't'
+      Proved
+      b"--omit-header"
+      Valueless
+      b"write no header and no blank lines around a page"
+      (Sets PlainSwitch))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'T'
+      Proved
+      b"--omit-pagination"
+      Valueless
+      b"as -t, and leave out form feeds"
+      (Sets NoFeedSwitch))
+  (Cons (Described Meaning) (refused Meaning 'v' Proved b"--show-nonprinting" Valueless)
+  (Cons (Described Meaning) (refused Meaning 'w' Proved b"--width" (ValueMustFollow b""))
+  (Cons (Described Meaning) (refused Meaning 'W' Proved b"--page-width" (ValueMustFollow b""))
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning)))))))))))))))))))))))))))))
 
 const help_text : Bytes =
   bytes_join
@@ -591,17 +460,13 @@ fn after_argument (seen : Options) (chosen : Chosen Meaning) : Result Ending Opt
         Numbers ↦ read_numbering seen value;
         OneColumn ↦
           match one_column_given seen {
-            True ↦ not_supported b"-1";
+            True ↦ Err Ending Options (unsupported b"-1");
             False ↦ Ok Ending Options (with_one_column seen)
           };
-        Unsupported shown ↦ not_supported shown;
         PrintsHelp ↦ Err Ending Options (OwnText help_text);
         PrintsVersion ↦ Err Ending Options (OwnText b"pr (Ken examples)\n")
       }
   }
-
-fn not_supported (shown : Bytes) : Result Ending Options =
-  refusal (around b"option " shown b" is not supported")
 
 fn refusal (problem : Bytes) : Result Ending Options = Err Ending Options (Refusal problem)
 ```

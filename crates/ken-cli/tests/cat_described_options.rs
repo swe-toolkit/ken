@@ -20,9 +20,18 @@ fn fixture(name: &str) -> PathBuf {
 /// The message of the program, which is all that these programs say, without the end of its line.
 fn said(program: &Path, args: &[&str]) -> String {
     let mut ken = Command::new(env!("CARGO_BIN_EXE_ken"));
-    ken.arg("run").arg(program).arg("--").args(args).stdin(Stdio::null());
+    ken.arg("run")
+        .arg(program)
+        .arg("--")
+        .args(args)
+        .stdin(Stdio::null());
     let ran = ken.env_remove("POSIXLY_CORRECT").output().unwrap();
-    assert_eq!(ran.status.code(), Some(0), "{args:?}: {}", String::from_utf8_lossy(&ran.stderr));
+    assert_eq!(
+        ran.status.code(),
+        Some(0),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
     let said = String::from_utf8(ran.stderr).unwrap();
     said.strip_suffix('\n').expect("a whole line").to_owned()
 }
@@ -38,13 +47,25 @@ fn a_description_is_read_as_getopt_reads_its_table() {
     let rows: [(&[&str], &str); 9] = [
         // `--u` fits two names of one option.
         (&["--u", "--uni", "-u"], "universal universal universal "),
-        (&["-n5", "-n", "6", "--lines=7", "--li", "8"], "lines<5> lines<6> lines<7> lines<8> "),
+        (
+            &["-n5", "-n", "6", "--lines=7", "--li", "8"],
+            "lines<5> lines<6> lines<7> lines<8> ",
+        ),
         (&["-n", "--help"], "lines<--help> "),
-        (&["--backup", "x", "--backup=y", "--back="], "backup <x> backup<y> backup<> "),
+        (
+            &["--backup", "x", "--backup=y", "--back="],
+            "backup <x> backup<y> backup<> ",
+        ),
         (&["-f", "x", "-fy"], "follow <x> follow<y> "),
-        (&["-sSn", "1", "-Sfs"], "shell shell lines<1> shell follow<s> "),
+        (
+            &["-sSn", "1", "-Sfs"],
+            "shell shell lines<1> shell follow<s> ",
+        ),
         (&["--sh", "--bourne"], "shell shell "),
-        (&["a", "-s", "-", "--", "-s", "--help"], "<a> shell <-> <-s> <--help> "),
+        (
+            &["a", "-s", "-", "--", "-s", "--help"],
+            "<a> shell <-> <-s> <--help> ",
+        ),
         (&[], ""),
     ];
     for (args, words) in rows {
@@ -59,8 +80,11 @@ fn a_description_is_read_as_getopt_reads_its_table() {
 fn an_option_that_is_not_described_is_refused() {
     let rows: [(&[&str], &str); 8] = [
         (&["--u=1"], "option '--utc' doesn't allow an argument"),
-        (&["--uni=1"], "option '--universal' doesn't allow an argument"),
-        (&["-sx", "--help"], "invalid option -- 'x'"),
+        (
+            &["--uni=1"],
+            "option '--universal' doesn't allow an argument",
+        ),
+        (&["-sz", "--help"], "invalid option -- 'z'"),
         (&["--shell"], "unrecognized option '--shell'"),
         (
             &["--b=3"],
@@ -71,13 +95,72 @@ fn an_option_that_is_not_described_is_refused() {
         (&["--sh=1"], "option '--sh' doesn't allow an argument"),
     ];
     for (args, problem) in rows {
-        assert_eq!(said(&fixture("tool.ken"), args), format!("{problem}{TRY}"), "{args:?}");
+        assert_eq!(
+            said(&fixture("tool.ken"), args),
+            format!("{problem}{TRY}"),
+            "{args:?}"
+        );
     }
+}
+
+/// Promise class: normative compatibility vector; the words are the package's own, and GNU has
+/// the options. MEASURED: the message for an option that is described as refused, given by each
+/// letter and name, shortened, with and without a value, and after an option that is read.
+/// CLAIMED: the run ends there with the form that was given, a shortened name in full, unless
+/// its value is missing or not allowed, or the name fits several options. THE GAP: one table.
+#[test]
+fn a_refused_option_is_named_in_the_form_that_was_given() {
+    let rows: [(&[&str], &str); 14] = [
+        (&["-q"], "-q"),
+        (&["-sqz", "--nope"], "-q"),
+        (&["a", "-n5", "-q"], "-q"),
+        (&["-xa"], "-x"),
+        (&["-x", "a"], "-x"),
+        (&["-sX", "--help"], "-X"),
+        (&["--exclude=a"], "--exclude"),
+        (&["--exclude-dir", "a"], "--exclude-dir"),
+        // It fits both names of one option, and stands for the first.
+        (&["--ex", "a"], "--exclude"),
+        (&["--exclude-", "--help"], "--exclude-dir"),
+        (&["--ref"], "--reflink"),
+        (&["--reflink=a"], "--reflink"),
+        (&["--reset"], "--reset"),
+        (&["--res", "-z"], "--reset"),
+    ];
+    for (args, option) in rows {
+        let message = format!("unsupported option '{option}'");
+        assert_eq!(said(&fixture("tool.ken"), args), message, "{args:?}");
+    }
+    let rows: [(&[&str], &str); 6] = [
+        (&["-x"], "option requires an argument -- 'x'"),
+        (&["-sX"], "option requires an argument -- 'X'"),
+        (&["--ex"], "option '--exclude' requires an argument"),
+        (
+            &["--exclude-dir"],
+            "option '--exclude-dir' requires an argument",
+        ),
+        (&["--res=1"], "option '--reset' doesn't allow an argument"),
+        (
+            &["--re"],
+            "option '--re' is ambiguous; possibilities: '--reflink' '--reset'",
+        ),
+    ];
+    for (args, problem) in rows {
+        assert_eq!(
+            said(&fixture("tool.ken"), args),
+            format!("{problem}{TRY}"),
+            "{args:?}"
+        );
+    }
+    // After `--` nothing is an option, and a value is none either.
+    let words = said(&fixture("tool.ken"), &["-n", "-q", "--", "-q", "--reset"]);
+    assert_eq!(words, "lines<-q> <-q> <--reset> ");
 }
 
 /// AC-4. Promise class: durable invariant for the order and the labels, and transition sentinel
 /// for the columns, until the layout is changed on purpose. MEASURED: the whole help of a tool
-/// with one label that is too long for the column. THE GAP: one table.
+/// with one label that is too long for the column, and with options that are refused, which have
+/// no line. THE GAP: one table.
 #[test]
 fn the_help_has_each_option_in_the_order_of_the_description() {
     let help = "  -n, --lines=NUM         so many lines
@@ -102,7 +185,11 @@ fn a_letter_that_is_described_twice_is_refused_by_the_checker() {
     for (letter, accepted) in [("'f'", true), ("'n'", false)] {
         let program = dir.path().join("tool.ken");
         let described = source.replace("Name 'f' ", &format!("Name {letter} "));
-        assert_eq!(described == source, accepted, "the fixture has the letter in this form");
+        assert_eq!(
+            described == source,
+            accepted,
+            "the fixture has the letter in this form"
+        );
         std::fs::write(&program, described).unwrap();
         check(&program, accepted, letter);
     }
@@ -124,9 +211,20 @@ fn a_letter_that_cannot_be_given_is_refused_by_the_checker() {
         std::fs::write(&program, described).unwrap();
         check(&program, false, letter);
         let mut ken = Command::new(env!("CARGO_BIN_EXE_ken"));
-        let ran = ken.arg("run").arg(&program).args(["--", "--help"]).output().unwrap();
-        assert!(!ran.status.success() && ran.stdout.is_empty(), "{letter}: {ran:?}");
-        assert!(String::from_utf8_lossy(&ran.stderr).contains("K0004"), "{letter}: {ran:?}");
+        let ran = ken
+            .arg("run")
+            .arg(&program)
+            .args(["--", "--help"])
+            .output()
+            .unwrap();
+        assert!(
+            !ran.status.success() && ran.stdout.is_empty(),
+            "{letter}: {ran:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&ran.stderr).contains("K0004"),
+            "{letter}: {ran:?}"
+        );
     }
 }
 
@@ -153,7 +251,10 @@ fn with_catalog() -> tempfile::TempDir {
 fn a_subcommand_has_options_of_its_own() {
     let page = repository().join("catalog/examples/CommandLine/Forge.ken.md");
     let page = std::fs::read_to_string(page).unwrap();
-    let fences = page.split("```ken\n").skip(1).map(|part| part.split("```").next().unwrap());
+    let fences = page
+        .split("```ken\n")
+        .skip(1)
+        .map(|part| part.split("```").next().unwrap());
     let mut program = "program capabilities FS NoAccess\n\n".to_owned();
     program.extend(fences);
     program += &std::fs::read_to_string(fixture("forge_client.ken")).unwrap();
@@ -161,14 +262,25 @@ fn a_subcommand_has_options_of_its_own() {
     let forge = dir.path().join("forge.ken");
     std::fs::write(&forge, program).unwrap();
 
-    let refused = |tool: &str, problem: &str| {
-        format!("{problem}\nTry '{tool} --help' for more information.")
-    };
+    let refused =
+        |tool: &str, problem: &str| format!("{problem}\nTry '{tool} --help' for more information.");
     let rows: [(&[&str], String); 9] = [
-        (&["-v", "build", "-o", "out", "in"], "build yes out in".into()),
-        (&["inspect", "-qf", "json", "--", "-x"], "inspect no json yes -x".into()),
-        (&["build", "-v", "in"], refused("forge build", "invalid option -- 'v'")),
-        (&["-q", "inspect", "a"], refused("forge", "invalid option -- 'q'")),
+        (
+            &["-v", "build", "-o", "out", "in"],
+            "build yes out in".into(),
+        ),
+        (
+            &["inspect", "-qf", "json", "--", "-x"],
+            "inspect no json yes -x".into(),
+        ),
+        (
+            &["build", "-v", "in"],
+            refused("forge build", "invalid option -- 'v'"),
+        ),
+        (
+            &["-q", "inspect", "a"],
+            refused("forge", "invalid option -- 'q'"),
+        ),
         (&[], refused("forge", "missing command")),
         (&["frob"], refused("forge", "unrecognized command 'frob'")),
         (&["build"], refused("forge build", "missing operand")),

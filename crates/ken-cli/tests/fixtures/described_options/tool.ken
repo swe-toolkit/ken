@@ -9,6 +9,7 @@ import Capability.Process.Options
     Described,
     Ending,
     MkDescribed,
+    MkRefused,
     OwnText,
     Refusal,
     RefusalWith,
@@ -22,7 +23,9 @@ import Capability.Process.Options
     only_letter,
     only_name,
     options_help,
-    read_described)
+    read_described,
+    refused_letter,
+    refused_name)
 
 import Data.Binary.BytesJoin (bytes_join)
 
@@ -54,8 +57,18 @@ const options : List (Described Name) =
       Valueless
       (Cons Bytes b"that time" (Nil Bytes))
       Universal)
+  (Cons
+    (Described Name)
+    (MkRefused
+      Name
+      (Cons UInt8 (letter 'x' Proved) (Cons UInt8 (letter 'X' Proved) (Nil UInt8)))
+      (Cons Bytes b"--exclude" (Cons Bytes b"--exclude-dir" (Nil Bytes)))
+      (ValueMustFollow b"PATTERN"))
+  (Cons (Described Name) (refused_letter Name 'q' Proved Valueless)
+  (Cons (Described Name) (refused_name Name b"--reflink" (ValueMayFollow b""))
+  (Cons (Described Name) (refused_name Name b"--reset" Valueless)
   (Cons (Described Name) (only_name Name b"--help" Valueless b"print this text" Help)
-  (Nil (Described Name)))))))
+  (Nil (Described Name)))))))))))
 
 theorem each_letter_once : Equal Bool (letters_once Name options) True = Proved
 
