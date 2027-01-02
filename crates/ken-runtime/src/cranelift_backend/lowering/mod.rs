@@ -1459,6 +1459,7 @@ impl ArtifactHelpers<'_> {
             closed_joins: None,
             consumed_join_origins: BTreeSet::new(),
             dispositioned_join_origins: BTreeSet::new(),
+            dead_arms: BTreeSet::new(),
             join_disposition_finalized: false,
             final_reachable_join_origins: BTreeSet::new(),
             materialized_join_blocks: BTreeMap::new(),
@@ -1900,6 +1901,9 @@ struct FunctionLocalRefs {
     /// entering a dead join rejects, while failing to disposition one leaves
     /// the generated-function closure check red.
     dispositioned_join_origins: BTreeSet<StaticOriginId>,
+    /// The bodies of arms that no run reaches, of which an effect was lowered to a trap. Their
+    /// joins are settled when this function is closed.
+    dead_arms: BTreeSet<StaticOriginId>,
     /// Whether the owner-bound reachable/dead partition has been closed.
     ///
     /// The boolean is separate from either partition because a generated

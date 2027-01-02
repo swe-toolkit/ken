@@ -199,6 +199,7 @@ fn run_checked_bounded_nat_fixture(
             closed_joins: None,
             consumed_join_origins: BTreeSet::new(),
             dispositioned_join_origins: BTreeSet::new(),
+            dead_arms: BTreeSet::new(),
             join_disposition_finalized: false,
             final_reachable_join_origins: BTreeSet::new(),
             materialized_join_blocks: BTreeMap::new(),

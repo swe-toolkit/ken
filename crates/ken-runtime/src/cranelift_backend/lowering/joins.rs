@@ -3038,6 +3038,35 @@ impl<'a> Lowering<'a> {
         })
     }
 
+    /// Settle the joins that were left out behind a trap in an arm that no run reaches: those
+    /// of the arm, or all of this function if its own body `unit_body` stands in such an arm.
+    /// The arm is then another function's. What was emitted stays emitted.
+    fn close_dead_arms(
+        &mut self,
+        unit_body: Option<StaticOriginId>,
+    ) -> Result<(), CraneliftBackendError> {
+        if self.function_local.dead_arms.is_empty() {
+            return Ok(());
+        }
+        let whole = match unit_body {
+            Some(body) => self.provably_dead_arm_body_for_relay(body)?.is_some(),
+            None => false,
+        };
+        let mut joins = BTreeSet::new();
+        if whole {
+            joins.extend(self.closed_joins()?.iter().copied());
+        } else {
+            for arm in &self.function_local.dead_arms {
+                let plan = &self.static_transition_plan;
+                joins.extend(plan.source_join_origins_in_owner_subtree(*arm)?);
+            }
+        }
+        let local = &mut self.function_local;
+        let left_out = joins.difference(&local.consumed_join_origins).copied();
+        local.dispositioned_join_origins.extend(left_out);
+        Ok(())
+    }
+
     /// Whether this function may not lower `body`, a closure's, in place: it has a join
     /// that the closing check of this function would refuse, or a reference to a
     /// declaration that this function has no target for. Both stand in the body's own unit.
@@ -3080,6 +3109,7 @@ impl<'a> Lowering<'a> {
             body_occurrence: StaticOriginId,
         ) -> Result<(), CraneliftBackendError> {
             self.close_statically_unselected_match_cases()?;
+            self.close_dead_arms(Some(body_occurrence))?;
             let required = self.closed_joins()?.clone();
             let outcome = self.finalize_join_disposition(&required);
             #[cfg(not(any(test, feature = "checked-ih-realization-observation")))]
@@ -3182,6 +3212,7 @@ impl<'a> Lowering<'a> {
             &mut self,
         ) -> Result<(), CraneliftBackendError> {
             self.close_statically_unselected_match_cases()?;
+            self.close_dead_arms(None)?;
             let required = self.closed_joins()?.clone();
             let outcome = self.finalize_join_disposition(&required);
             #[cfg(any(test, feature = "checked-ih-realization-observation"))]

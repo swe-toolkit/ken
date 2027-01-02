@@ -1,5 +1,6 @@
 //! RT-NATIVE-LOOP-OVER-BLOCKS-OF-DD: a function that is chosen while the program runs, and holds
-//! a `match` or a call, can be handed to a fold over a tree.
+//! a `match` or a call, can be handed to a fold over a tree. An arm that no run reaches may hold
+//! a loop.
 //!
 //! **Source.** `spec/40-runtime/42-evaluation.md` §2; Architect evt_5nvs1v4m80hyw.
 //!
@@ -8,7 +9,7 @@
 //!
 //! **MEASURED:** how both lanes end for 0 to 3 operands, and what they write. **CLAIMED:** the
 //! body of a function literal is lowered in the unit that the planner gave it, wherever a part of
-//! it may stand in no other.
+//! it may stand in no other, and a unit that ends in a trap settles only joins of its own.
 //! **THE GAP:** no program here has a function without a closing check lower such a body in place.
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
@@ -22,6 +23,8 @@ const HEAD: &str = "program capabilities FS FullAccess, RootExecution Allow
 
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.System.Buffer (BufferHandle)
+import Capability.System.IO (writeNextBytes)
 
 fn count (xs : List Bytes) : Nat = match xs { Nil ↦ Zero; Cons _ rest ↦ Suc (count rest) }
 fn int_of (n : Nat) : Int = match n { Zero ↦ 0; Suc m ↦ add_int 1 (int_of m) }
@@ -150,5 +153,27 @@ fn chosen (n : Nat) : Int → Int = match n { Zero ↦ λx. x;
   Suc m ↦ λx. match leq_int x 1 { True ↦ 1; False ↦ div_int x (sub_int 2 (int_of m)) } }",
         "quotients (chosen n) (Node (row n))",
         [24, 26, 32, FAULT],
+    );
+}
+
+/// Nothing builds `ToFile`, so its arm ends in a trap. The loop of `writeNextBytes` has a unit
+/// of its own, which stands in that arm, and the arm's own function has joins before the trap.
+#[test]
+fn a_loop_in_an_arm_that_no_run_reaches() {
+    runs(
+        "data Writer = ToStdout | ToFile BufferHandle (Resource ResourceKind.FsHandle)
+proc give (to : Writer) (text : Bytes) : HostIO FullAccess Int visits [FS, Console] = match to {
+  ToStdout ↦ host_bind FullAccess (Result IOError Unit) Int
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (λ_. host_pure FullAccess Int 1);
+  ToFile buffer file ↦ host_bind FullAccess (Result ResourceError Unit) Int
+    (writeNextBytes FullAccess file buffer text)
+    (λwritten. host_pure FullAccess Int (match written { Err _ ↦ 2; Ok _ ↦ 3 })) }
+proc each (words : List Bytes) (to : Writer) (n : Int) : HostIO FullAccess Int visits [FS, Console] =
+  match words { Nil ↦ host_pure FullAccess Int n;
+    Cons w rest ↦ host_bind FullAccess Int Int (give to w) (λk. each rest to (add_int n k)) }",
+        "host_bind FullAccess Int ExitCode (each words ToStdout 1) leave",
+        [1, 2, 3, 4],
+        "w",
     );
 }
