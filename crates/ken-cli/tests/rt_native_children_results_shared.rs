@@ -15,9 +15,12 @@
 //! for itself: a result that can fault only where every run reads it.
 //!
 //! **THE GAP:** a result that can fault and is read under more than one condition is still
-//! computed at each read, in a container or not, and in the turns of an inner fold. Such a
-//! fold doubles its work at each level. To avoid that, name the result inside each arm of the
-//! decisions that reads it, as [`a_result_that_can_fault_is_named_where_it_is_read`] does.
+//! computed at each read, in a container or not, and so is one that the turns of an inner fold
+//! read. Such a fold doubles its work at each level. One with the turns can also be refused
+//! (N0003), if the number of turns is known only at run time. To avoid that, name the result
+//! inside each arm of the decisions that reads it, as
+//! [`a_result_that_can_fault_is_named_where_it_is_read`] does.
+//!
 //! A container is also left closed if the arm would grow to more than four times its size, if
 //! a match on it has a type that names what is matched, if what a match on it answers is
 //! projected or called at once, or if the matches stand in a function. A container inside a
