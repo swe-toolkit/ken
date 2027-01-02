@@ -78,8 +78,8 @@ import Capability.System.Readiness
     ReadinessOutcome,
     ReadinessReady,
     Signal,
+    await_readiness,
     readiness_register,
-    readiness_wait,
     signal_claim_take,
     with_readiness_set,
     with_signal_claim)
@@ -595,8 +595,8 @@ ended command comes first, then the time, then a signal. The set names a signal
 that waits even if the time is up, so the clock is read before a signal is
 taken. Otherwise signals without a pause would put the limit off. After a
 failure the command is lost, because a watch that goes on without its set or its
-claim would miss something. An interrupted wait is no such failure: it is begun
-again, with the same reading of the clock at which the time is up.
+claim would miss something. A stop of the program is no such failure:
+`await_readiness` waits on after it, to the same deadline.
 
 The bound of 2^54 rounds is out of reach. A native program that got a signal
 every microsecond would come to it after 570 years.
@@ -681,7 +681,7 @@ proc watch_once
         FullAccess
         (Result ResourceError ReadinessOutcome)
         (Turn (Watch s) (Option (Prod s ChildExit)))
-        (readiness_wait FullAccess set (deadline_of up_at))
+        (await_readiness FullAccess set (deadline_of up_at))
         (λanswer.
           match seen_in answer {
             WaitFailed ↦ watch_ends s (None (Prod s ChildExit));
@@ -742,11 +742,8 @@ fn with_state
 
 data Seen = WaitFailed | CommandIsOver | CommandRuns
 
--- A program that is stopped and then goes on, as after Ctrl-Z and `fg`, has its wait
--- interrupted. Nothing has ended by that, and the watch goes round once more.
 fn seen_in (answer : Result ResourceError ReadinessOutcome) : Seen =
   match answer {
-    Err (ResourceError.ResourceHostIO IOError.Interrupted) ↦ CommandRuns;
     Err _ ↦ WaitFailed;
     Ok outcome ↦
       match outcome {
