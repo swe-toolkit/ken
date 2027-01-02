@@ -444,7 +444,7 @@ pub const PRELUDE_FLOOR_NAMES: [&str; 64] = [
 /// Each checked package identity has exactly one explicit-import home. The
 /// pre-source ID is bound only in that home's scope, then published by its
 /// ordinary `export`; it does not become an ambient floor binding.
-pub const PRELUDE_PACKAGE_HOMES: [(&str, &str); 312] = [
+pub const PRELUDE_PACKAGE_HOMES: [(&str, &str); 313] = [
     ("Capability.Console.Text", "IO"),
     ("Capability.Console.Text", "write"),
     ("Capability.Console.Text", "read"),
@@ -633,6 +633,7 @@ pub const PRELUDE_PACKAGE_HOMES: [(&str, &str); 312] = [
     ("Capability.Process.Child", "SignalUser1"),
     ("Capability.Process.Child", "SignalUser2"),
     ("Capability.Process.Child", "SignalTerminate"),
+    ("Capability.Process.Child", "SignalContinue"),
     ("Capability.Process.Child", "signal_child"),
     ("Capability.Process.Child", "change_niceness"),
     ("Capability.Net.Stream", "with_socket_accept_nonblocking"),

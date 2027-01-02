@@ -47,6 +47,7 @@ export ChildStdio,
   SignalUser1,
   SignalUser2,
   SignalTerminate,
+  SignalContinue,
   signal_child,
   change_niceness
 ```
@@ -63,6 +64,14 @@ caller. `close_pipe_write` sends EOF to a child reading stdin before the
 parent waits, and `close_pipe_read` closes a readable end early. The program
 still needs the Process and full FS grants required by the
 [checked process contract](../../../../spec/30-surface/38-ffi-io.md).
+
+### Ending a child that may be stopped
+
+A signal that ends a child, such as `SignalTerminate`, waits in a child that is
+stopped, as by Ctrl-Z. Only `SignalKill` ends it at once. So a program that wants
+its child to end sends `SignalContinue` after the signal: a stopped child then
+goes on, and the signal reaches it. A child that runs goes on as before, and sees
+`SignalContinue` only if it catches that.
 
 ### A lower priority for what comes next
 
@@ -116,8 +125,9 @@ kernel proof introduced by this export.
 
 ## Design notes
 
-`ChildStdio` is exported with all three public cases. `ChildSignal` has seven
+`ChildStdio` is exported with all three public cases. `ChildSignal` has eight
 cases; `signal_child` uses the held child resource, not a PID or a new grant.
+No case stops a child, because a wait for a stopped child may never end.
 The private positional plan constructor stays unavailable. `ChildExit` is
 already a scoped floor family, so waiting does not give it a second package
 identity.

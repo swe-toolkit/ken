@@ -2279,7 +2279,7 @@ fn register_prelude_resource_seed(elab: &mut ElabEnv, type0: &Term) -> Result<Pr
         .map_err(|e| ElabError::Internal(format!("prelude ChildStdio failed: {e}")))?;
     elab.elaborate_decl("data ChildExit = Exited UInt8 | Signaled UInt8")
         .map_err(|e| ElabError::Internal(format!("prelude ChildExit failed: {e}")))?;
-    elab.elaborate_decl("data ChildSignal = SignalHangup | SignalInterrupt | SignalQuit | SignalKill | SignalUser1 | SignalUser2 | SignalTerminate")
+    elab.elaborate_decl("data ChildSignal = SignalHangup | SignalInterrupt | SignalQuit | SignalKill | SignalUser1 | SignalUser2 | SignalTerminate | SignalContinue")
         .map_err(|e| ElabError::Internal(format!("prelude ChildSignal failed: {e}")))?;
     // `ResourceKind.SpawnPlan` and the type `SpawnPlan` legitimately share
     // their terminal spelling. Surface `data` preflight rejects that overlap

@@ -38,13 +38,24 @@ The helper observes the target but never waits for or reaps it. It writes no
 other stdout data. `watcher-ready` is emitted only after the exit witness is
 armed, and the target cannot exit normally until the Ken client closes stdin.
 
-Each client declares `Process` and `FS FullAccess`, imports the required names from
-`Capability.Process.Child`, and explicitly imports every other package-home
-name it uses from its owning Buffer, Resource, or IO module. In particular,
-`BufferHandle`, `BufferWindow`, `withBuffer`, `spanBytes`, and `read_pipe` are
-not obtained from an ambient implementation-global table. Effect names in
-`visits` rows and `program capabilities` clauses remain outside ordinary
-import resolution. The client uses
+The stopped-child case uses a separate absolute-path executable,
+`px10-self-stop-then-exit`. It writes `stopped-ready\n`, sends SIGSTOP to
+itself, and exits 0 after continuation if no terminating signal is pending.
+The harness observes its stopped state in `/proc`; the target installs no
+signal handlers.
+
+The running-child continuation arm uses `px10-running-continue-observer`. It
+installs a SIGCONT handler, writes `continue-ready\n`, and waits for stdin EOF.
+The handler writes `continue-seen\n` and returns; the target then exits 0 at
+EOF.
+
+Each client declares `Process` and `FS FullAccess`, imports the required names
+from `Capability.Process.Child`, and explicitly imports every other
+package-home name it uses from its owning Buffer, Resource, or IO module. In
+particular, `BufferHandle`, `BufferWindow`, `withBuffer`, `spanBytes`, and
+`read_pipe` are not obtained from an ambient implementation-global table.
+Effect names in `visits` rows and `program capabilities` clauses remain outside
+ordinary import resolution. The common pipe client uses
 `spawn_plan`, `with_stdin`, and `with_stdout` to build a plan for the fixture's
 absolute path with nonempty argv
 `[b"px10-child-exit-witness"]`. It selects `ChildPipe` for stdin and stdout,
@@ -263,6 +274,57 @@ target's exit state.
 - why: a wrong mapping gives a different exit signal or no marker; a no-op
   leaves the target blocked and fails the bounded run.
 
+### surface/ffi-io/process-signal-continue-releases-pending-termination
+
+- promise class: normative compatibility vector.
+- spec: §1.11.2 and §1.11.4; exact Spec tip
+  `7e48b9ee71e5054838764602215d9be3130ecf93`.
+- given: On the supported Linux host, use fresh
+  `px10-self-stop-then-exit` children with the common Process authority and
+  `SIGCHLD`/`SIGTERM` preconditions for the first three arms. Build each child
+  with public `spawn_plan` and `withChild`; keep signal and wait calls inside
+  the bracket body. Run four arms; the harness confirms each stop fixture is
+  stopped before its signal sequence. In the pending-wait arm, call
+  `signal_child ChildSignal.SignalTerminate`, then call `wait_child`. The
+  harness emits `wait-entered` immediately before the call and `wait-result`
+  with any result only after it returns. Keep the child
+  stopped; before any continuation, the harness observes that it remains
+  stopped in `/proc` and no wait-result marker has appeared. Send SIGCONT from
+  the harness only to release the blocked run. In the pending-Term arm, on a fresh
+  stopped child, call `signal_child ChildSignal.SignalTerminate`, then
+  `signal_child ChildSignal.SignalContinue`, then `wait_child`. In the
+  no-pending-Term control, use a fresh stopped child and call
+  `signal_child ChildSignal.SignalContinue`, then `wait_child`. In a running-
+  child arm, with SIGCONT unblocked in the spawning thread, use
+  `px10-running-continue-observer`: read `continue-ready`, call
+  `signal_child ChildSignal.SignalContinue`, read `continue-seen`, close stdin,
+  and call `wait_child`.
+- expect: in the pending-wait arm, the termination signal call returns
+  `Ok Unit` and no `ChildExit` is produced while the child is stopped. The
+  harness release allows the wait to return `Ok (ChildExit.Signaled 15)`. In
+  the pending-Term arm, both signal calls return `Ok Unit`, and the wait returns
+  `Ok (ChildExit.Signaled 15)`. In the no-pending-Term control, the signal
+  returns `Ok Unit` and the wait returns `Ok (ChildExit.Exited 0)`. In the
+  running-child arm, the signal returns `Ok Unit`, `continue-seen` arrives, and
+  the wait returns `Ok (ChildExit.Exited 0)` after EOF. No stopped or continued
+  state is a `ChildExit`.
+- measured: the `/proc` stopped-state witness before continuation, the
+  absence of a wait-result marker before release, the running child's handler
+  marker, all public signal results, and each final typed wait result.
+- claimed: TERM alone leaves the wait unfinished while the child is stopped;
+  SIGCONT resumes it so a pending TERM can take effect, but the same resume
+  without a pending TERM leaves the child to exit normally. A running child
+  that catches SIGCONT can observe it. The harness's external SIGCONT is only
+  the pending-wait arm's release, not evidence for the public mapping.
+- gap: `/proc` and the external continuation are harness controls, not
+  assertions about Ken's syscall or identity path. This case does not specify
+  GNU `timeout`'s later escalation policy or claim native Process parity.
+- why: `process-spawn-waits-through-stop-and-continue` covers a stopped child
+  without pending TERM and returns `Exited 0`; it does not cover this pending
+  termination or the new public `SignalContinue` constructor. The stopped arms
+  distinguish a pending TERM from no pending TERM; the running handler arm
+  observes SIGCONT delivery when the child was already running.
+
 For repeatability, the harness supplies a separate absolute-path executable,
 `px10-child-signal-counter`. It installs a `SIGUSR1` handler and unblocks that
 signal before emitting `counter-ready`. Each handled delivery emits one marker,
@@ -290,8 +352,10 @@ then exits 0. It writes no other stdout data.
   cannot produce `signal-two`.
 
 The lifecycle rows cover `SignalTerminate` on live, exited-but-unwaited,
-cached-waited, auto-reaped, and settled children. The six mapping rows cover
-the other constructors, and the counter row observes repeated `SignalUser1`
-delivery. The companion revocation row in `seed-spawn-plan-wait.md` also
-checks `signal_child` after grant revocation. These cases do not cover
-descriptor-limit or SIGCHLD mint-failure repair.
+cached-waited, auto-reaped, and settled children. The six signal-map rows cover
+Hangup, Interrupt, Quit, Kill, User1, and User2; the stopped-child case covers
+`SignalContinue` with pending TERM, and the running-child arm observes its
+handler delivery. The counter row observes repeated
+`SignalUser1` delivery. The companion revocation row in
+`seed-spawn-plan-wait.md` also checks `signal_child` after grant revocation.
+These cases do not cover descriptor-limit or SIGCHLD mint-failure repair.

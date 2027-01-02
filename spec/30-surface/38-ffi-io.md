@@ -1357,22 +1357,23 @@ pub fn with_stderr (plan : SpawnPlan) (target : ChildStdio) : SpawnPlan
 payloads, not bare `Exited` or `Signaled`. This does not make the
 separate `ChildStdio` family a floor admission.
 
-**Child-process package home (Increment 2b, extended in Increment 3a).**
-`Capability.Process.Child` is the explicit-import home for twenty-eight
+**Child-process package home.**
+`Capability.Process.Child` is the explicit-import home for twenty-nine
 checked pre-source names: `ChildStdio`, `ChildPipe`, `ChildNull`,
 `ChildInherit`, `SpawnPlan`, `spawn_plan`, `with_environment`,
 `with_stdin`, `with_stdout`, `with_stderr`, `withChild`, `wait_child`,
 `take_stdin`, `take_stdout`, `take_stderr`, `read_pipe`, `write_pipe`,
 `close_pipe_write`, `close_pipe_read`, `ChildSignal`, `SignalHangup`,
 `SignalInterrupt`, `SignalQuit`, `SignalKill`, `SignalUser1`,
-`SignalUser2`, `SignalTerminate` and `signal_child`.
+`SignalUser2`, `SignalTerminate`, `SignalContinue` and `signal_child`.
 The first twelve were homed in Increment 2b; Increment 3a added
 `SpawnPlan`, `with_stderr`, `take_stdin` and `take_stderr` at their
-existing IDs. The nine signal names are the §1.11.4 addition.
+existing IDs. The original signalling addition homed nine names;
+`SignalContinue` extends that roster by one (§1.11.4).
 The three pipe names reuse their existing prelude IDs, with no
 change to §1.11.2's types, lowering or native availability.
 The `ChildStdio` export carries its complete three-constructor public
-family; `ChildSignal` carries the seven §1.11.4 constructors, and the
+family; `ChildSignal` carries the eight §1.11.4 constructors, and the
 `SpawnPlan` export exposes the type without its private constructor.
 `ChildExit` and its qualified cases remain in the scoped floor
 (§30 §4), not in this package. Other child and pipe operations
@@ -1617,20 +1618,21 @@ slice.
 
 #### 1.11.4 Signalling a held child (PX10 Increment 2)
 
-`Capability.Process.Child` exports one closed, seven-constructor
+`Capability.Process.Child` exports one closed, eight-constructor
 `ChildSignal` family and the following effectful operation:
 
 ```ken
-pub data ChildSignal = SignalHangup | SignalInterrupt | SignalQuit | SignalKill | SignalUser1 | SignalUser2 | SignalTerminate
-export SignalHangup, SignalInterrupt, SignalQuit, SignalKill, SignalUser1, SignalUser2, SignalTerminate
+pub data ChildSignal = SignalHangup | SignalInterrupt | SignalQuit | SignalKill | SignalUser1 | SignalUser2 | SignalTerminate | SignalContinue
+export SignalHangup, SignalInterrupt, SignalQuit, SignalKill, SignalUser1, SignalUser2, SignalTerminate, SignalContinue
 
 proc signal_child (a : Auth) (child : Resource ResourceKind.ChildProcess) (sig : ChildSignal)
   : HostIO a (Result ResourceError Unit) visits [Process]
 ```
 
-In constructor order, the signal numbers are **1, 2, 3, 9, 10, 12
-and 15**, matching the numbers reported by `ChildExit.Signaled`.
-The family does not include STOP, TSTP, TTIN, TTOU or CONT: a
+In constructor order, the Linux signal numbers are **1, 2, 3, 9, 10, 12,
+15 and 18**. `SignalContinue` sends SIGCONT. `ChildExit.Signaled` reports
+numbers in the same Linux numbering for signals that end a child.
+The family does not include STOP, TSTP, TTIN or TTOU: a
 stopped child is not a `wait_child` result, so a wait or normal
 settlement could block indefinitely. Signal zero probes liveness
 without a useful Ken PID meaning and is excluded. CHLD, PIPE,
@@ -1662,6 +1664,14 @@ auto-reaped child (`ReapedAtSpawn`, or later kernel ESRCH) returns
 the same `Other 3` error. Use after the bracket has settled returns
 `Closed`, not ESRCH. None of these arms grants authority to signal
 any other process.
+
+`SignalContinue` uses the same held child, admission checks, and post-exit
+outcomes as the other signals; no additional right is required. It resumes a
+stopped child, so a pending terminating signal can take effect. The resume
+itself is not a `wait_child` result and does not promise termination. The host
+delivers SIGCONT to a running child too: the default action leaves its
+execution state unchanged, but a child that catches the signal can observe
+delivery.
 
 `Capability.System.Error` classifies the new
 `ProcessOperation.SignalChild` as `NonIdempotent` beside the

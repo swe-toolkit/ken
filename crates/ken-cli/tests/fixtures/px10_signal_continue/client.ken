@@ -1,0 +1,251 @@
+-- client.ken HELPER STEP... : starts HELPER with pipes, and takes each step in turn.
+program capabilities FS FullAccess, Process, RootExecution Allow
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Child
+  (ChildPipe,
+    ChildSignal,
+    SignalContinue,
+    SignalTerminate,
+    close_pipe_write,
+    read_pipe,
+    signal_child,
+    spawn_plan,
+    take_stdin,
+    take_stdout,
+    wait_child,
+    withChild,
+    with_stdin,
+    with_stdout)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Buffer (BufferHandle, MkBufferWindow)
+
+import Capability.System.IO (InputChunk, readStdinChunk, spanBytes)
+
+import Capability.System.Resource
+  (ResourceBodyOk, ResourceBodyResult, ResourceBracketOk, ResourceBracketResult, withBuffer)
+
+data Held =
+  MkHeld BufferHandle
+    (Resource ResourceKind.ChildProcess)
+    (Resource ResourceKind.PipeWrite)
+    (Resource ResourceKind.PipeRead)
+
+proc say (text : Bytes) : HostIO FullAccess Unit visits [Console] =
+  host_bind
+    FullAccess
+    (Result IOError Unit)
+    Unit
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (λ_. host_pure FullAccess Unit MkUnit)
+
+proc take_steps
+      (held : Held) (steps : List Bytes)
+    : HostIO FullAccess Unit
+    visits [FS, Process, Console] =
+  match steps {
+    Nil ↦ host_pure FullAccess Unit MkUnit;
+    Cons step rest ↦
+      host_bind FullAccess Unit Unit (take_step held step) (λ_. take_steps held rest)
+  }
+
+proc take_step
+      (held : Held) (step : Bytes)
+    : HostIO FullAccess Unit
+    visits [FS, Process, Console] =
+  match held {
+    MkHeld buffer child input output ↦
+      match step {
+        b"term" ↦ send child SignalTerminate;
+        b"cont" ↦ send child SignalContinue;
+        b"close" ↦
+          host_bind
+            FullAccess
+            (Result ResourceError Unit)
+            Unit
+            (close_pipe_write FullAccess input)
+            (λclosed. say (outcome_text closed));
+        b"read" ↦ tell_output buffer output;
+        b"go" ↦
+          host_bind
+            FullAccess
+            InputChunk
+            Unit
+            (readStdinChunk FullAccess)
+            (λ_. host_pure FullAccess Unit MkUnit);
+        b"wait" ↦
+          host_bind
+            FullAccess
+            Unit
+            Unit
+            (say b"wait-entered\n")
+            (λ_.
+              host_bind
+                FullAccess
+                (Result ResourceError ChildExit)
+                Unit
+                (wait_child FullAccess child)
+                (λended. say (end_text ended)));
+        _ ↦ say b"no such step\n"
+      }
+  }
+
+proc send
+      (child : Resource ResourceKind.ChildProcess) (signal : ChildSignal)
+    : HostIO FullAccess Unit
+    visits [Process, Console] =
+  host_bind
+    FullAccess
+    (Result ResourceError Unit)
+    Unit
+    (signal_child FullAccess child signal)
+    (λsent. say (outcome_text sent))
+
+fn outcome_text (outcome : Result ResourceError Unit) : Bytes =
+  match outcome {
+    Ok _ ↦ b"ok\n";
+    Err _ ↦ b"error\n"
+  }
+
+proc tell_output
+      (buffer : BufferHandle) (output : Resource ResourceKind.PipeRead)
+    : HostIO FullAccess Unit
+    visits [FS, Process, Console] =
+  host_bind
+    FullAccess
+    (Result ResourceError ReadProgress)
+    Unit
+    (read_pipe FullAccess output buffer (MkBufferWindow (0 : Int) (256 : Int)))
+    (λprogress.
+      match progress {
+        Err _ ↦ say b"error\n";
+        Ok ReadProgress.ReadEof ↦ say b"no output\n";
+        Ok (ReadProgress.ReadSome span _) ↦
+          host_bind
+            FullAccess
+            (Result ResourceError Bytes)
+            Unit
+            (spanBytes FullAccess buffer span)
+            (λtext.
+              match text {
+                Err _ ↦ say b"error\n";
+                Ok octets ↦ say octets
+              })
+      })
+
+fn end_text (ended : Result ResourceError ChildExit) : Bytes =
+  match ended {
+    Err _ ↦ b"wait-result error\n";
+    Ok (ChildExit.Exited code) ↦
+      match code {
+        0 ↦ b"wait-result exited 0\n";
+        _ ↦ b"wait-result exited otherwise\n"
+      };
+    Ok (ChildExit.Signaled signal) ↦
+      match signal {
+        15 ↦ b"wait-result signaled 15\n";
+        _ ↦ b"wait-result signaled otherwise\n"
+      }
+  }
+
+proc with_child
+      (buffer : BufferHandle) (steps : List Bytes) (child : Resource ResourceKind.ChildProcess)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
+    visits [FS, Process, Console] =
+  host_bind
+    FullAccess
+    (Result ResourceError (Resource ResourceKind.PipeWrite))
+    (ResourceBodyResult Unit Unit)
+    (take_stdin FullAccess child)
+    (λinput.
+      host_bind
+        FullAccess
+        (Result ResourceError (Resource ResourceKind.PipeRead))
+        (ResourceBodyResult Unit Unit)
+        (take_stdout FullAccess child)
+        (λoutput.
+          host_bind
+            FullAccess
+            Unit
+            (ResourceBodyResult Unit Unit)
+            (with_pipes buffer child steps input output)
+            (λ_.
+              host_pure
+                FullAccess
+                (ResourceBodyResult Unit Unit)
+                (ResourceBodyOk Unit Unit MkUnit))))
+
+proc with_pipes
+      (buffer : BufferHandle)
+      (child : Resource ResourceKind.ChildProcess)
+      (steps : List Bytes)
+      (input : Result ResourceError (Resource ResourceKind.PipeWrite))
+      (output : Result ResourceError (Resource ResourceKind.PipeRead))
+    : HostIO FullAccess Unit
+    visits [FS, Process, Console] =
+  match input {
+    Err _ ↦ say b"no standard input\n";
+    Ok writable ↦
+      match output {
+        Err _ ↦ say b"no standard output\n";
+        Ok readable ↦ take_steps (MkHeld buffer child writable readable) steps
+      }
+  }
+
+proc with_room
+      (cap : Cap FullAccess) (helper : Bytes) (steps : List Bytes) (buffer : BufferHandle)
+    : HostIO FullAccess (ResourceBodyResult Unit Unit)
+    visits [FS, Process, Console] =
+  host_bind
+    FullAccess
+    (Result ResourceError (ResourceBracketResult Unit Unit))
+    (ResourceBodyResult Unit Unit)
+    (withChild
+      FullAccess
+      Unit
+      Unit
+      cap
+      (with_stdin
+        (with_stdout (spawn_plan helper (Cons Bytes helper (Nil Bytes))) ChildPipe)
+        ChildPipe)
+      (with_child buffer steps))
+    (λended.
+      host_bind
+        FullAccess
+        Unit
+        (ResourceBodyResult Unit Unit)
+        (say
+          (match ended {
+            Ok (ResourceBracketOk _) ↦ b"settled\n";
+            Ok _ ↦ b"not settled\n";
+            Err _ ↦ b"not started\n"
+          }))
+        (λ_.
+          host_pure
+            FullAccess
+            (ResourceBodyResult Unit Unit)
+            (ResourceBodyOk Unit Unit MkUnit)))
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps FullAccess)
+    : HostIO FullAccess ExitCode
+    visits [FS, Process, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      match input {
+        MkProcessInput argv _ _ ↦
+          match argv {
+            Nil ↦ host_pure FullAccess ExitCode (ExitCode.Failure 2);
+            Cons helper steps ↦
+              host_bind
+                FullAccess
+                (Result ResourceError (ResourceBracketResult Unit Unit))
+                ExitCode
+                (withBuffer FullAccess Unit Unit (256 : Int) (with_room cap helper steps))
+                (λ_. host_pure FullAccess ExitCode ExitCode.Success)
+          }
+      }
+  }

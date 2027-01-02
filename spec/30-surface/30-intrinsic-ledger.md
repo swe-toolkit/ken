@@ -300,6 +300,7 @@ alone reserves a name.
 | `ReadOnly` (qualified floor constructor) | Checked mapping protection, source `MappingProt.ReadOnly`. The bare name is a level of `Auth`. |
 | `ReadWrite` (qualified floor constructor) | Checked mapping protection, source `MappingProt.ReadWrite`, not bare. |
 | `ChildExit` (floor, scoped) | Native child wait returns this exact checked family (`38 §1.11`); source matches its code or signal. |
+| `SignalContinue` (package constructor) | Checked `ChildSignal` constructor exported by `Capability.Process.Child` for `signal_child`, not a floor name (`38 §1.11.4`). |
 | `ReadResult` (floor, scoped) | The Console-read dispatcher creates exact `Chunk`/`Eof` IDs (`ken-interp/eval.rs`); §38 §1.12 requires source to name the result family. |
 | `FileMetadata` (floor, scoped) | Native metadata replies create `MkFileMetadata` by exact ID; §38 §1.12 requires source to name the result. |
 | `FileKind` (floor, scoped) | Native metadata and directory replies create exact kind constructors; §38 §1.12 requires source case analysis. |

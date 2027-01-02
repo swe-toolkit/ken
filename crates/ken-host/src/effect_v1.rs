@@ -4522,7 +4522,7 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
     if let (HostOpV1::ProcessSignal, CanonicalRequestV1::ProcessSignal { signal }) =
         (operation, request)
     {
-        if !matches!(*signal, 1 | 2 | 3 | 9 | 10 | 12 | 15) {
+        if !matches!(*signal, 1 | 2 | 3 | 9 | 10 | 12 | 15 | 18) {
             return Err(TerminalErrorV1::MalformedHostAbiField);
         }
     }

@@ -43,6 +43,10 @@ enum Then {
     GoesOn,
     /// It has left all signals as they were.
     Nothing,
+    /// As `Nothing`, and it has stopped itself. It notes when it goes on.
+    Stops,
+    /// As `GoesOn`, and it notes CONT as well.
+    SeesCont,
 }
 
 /// A tool with its command. The command ends with 3 once it may.
@@ -54,9 +58,28 @@ struct Run {
 impl Run {
     /// Starts the tool, with `ignored` as `nohup` does with HUP, and waits until the command runs.
     fn new(tool: &[&str], then: Then, ignored: Option<i32>) -> Run {
-        let run = Run::start(tool, then, ignored, None);
-        run.until("the command runs", |log| log.starts_with(&["up".to_owned()]));
-        run
+        Run::running(|| Run::start(tool, then, ignored, None))
+    }
+
+    /// Starts a run, and waits until its command runs. On a loaded machine a short limit can pass
+    /// before the command is ready, or before this test has looked. That says nothing about the
+    /// tool, so the run is then started again.
+    fn running(start: impl Fn() -> Run) -> Run {
+        for _ in 0..10 {
+            let mut run = start();
+            let started = Instant::now();
+            loop {
+                if run.tool.try_wait().unwrap().is_some() {
+                    break;
+                }
+                if run.log().first().is_some_and(|first| first == "up") {
+                    return run;
+                }
+                assert!(started.elapsed() < PATIENCE, "the command does not start");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        panic!("in ten runs the tool ended before its command was ready");
     }
 
     /// Starts the tool, with the library of `start.c` if that has something to do.
@@ -80,10 +103,20 @@ impl Run {
     ) -> Run {
         let end = if then == Then::Ends { "; exit 7" } else { "" };
         let mut script = "echo $$ >pid\n".to_owned();
-        for (name, _) in ALL.iter().filter(|_| then != Then::Nothing) {
+        let cont = [("CONT", libc::SIGCONT)];
+        let caught = match then {
+            Then::Ends | Then::GoesOn => &ALL[..],
+            Then::Nothing | Then::Stops => &[],
+            Then::SeesCont => &[TERM, cont[0]],
+        };
+        for (name, _) in caught {
             script += &format!("trap 'echo {name} >>log{end}' {name}\n");
         }
-        script += "echo up >>log\nwhile [ -e stay ]; do :; done\necho end >>log\nexit 3\n";
+        script += "echo up >>log\n";
+        if then == Then::Stops {
+            script += "kill -STOP $$\necho on >>log\n";
+        }
+        script += "while [ -e stay ]; do :; done\necho end >>log\nexit 3\n";
 
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("stay"), "").unwrap();
@@ -142,6 +175,15 @@ impl Run {
         eventually("the tool is stopped", || matches!(state(tool), Some('T' | 't')));
     }
 
+    /// The command, once it has stopped itself.
+    fn stopped_command(&self) -> u32 {
+        let pid = std::fs::read_to_string(self.dir.path().join("pid")).unwrap();
+        let command = pid.trim().parse().unwrap();
+        // A tracer, as in CI, makes the letter a small one.
+        eventually("the command is stopped", || matches!(state(command), Some('T' | 't')));
+        command
+    }
+
     /// Lets the command end by itself.
     fn may_end(&self) {
         std::fs::remove_file(self.dir.path().join("stay")).unwrap();
@@ -168,6 +210,16 @@ impl Run {
 impl Drop for Run {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(self.dir.path().join("stay"));
+        // A command that is still stopped after a failed row would stay for ever. Once the tool has
+        // been waited for, its number may belong to another process.
+        if matches!(self.tool.try_wait(), Ok(None)) {
+            let pid = std::fs::read_to_string(self.dir.path().join("pid")).unwrap_or_default();
+            let command = pid.trim().parse().ok();
+            if let Some(command) = command.filter(|&command| is_below(command, self.tool.id())) {
+                // SAFETY: the tool, which has not been waited for, is above this process.
+                unsafe { libc::kill(command as i32, libc::SIGCONT) };
+            }
+        }
         let _ = self.tool.kill();
         let _ = self.tool.wait();
     }
@@ -186,6 +238,16 @@ fn eventually(what: &str, seen: impl Fn() -> bool) {
 fn state(process: u32) -> Option<char> {
     let stat = std::fs::read_to_string(format!("/proc/{process}/stat")).ok()?;
     stat.rsplit_once(") ")?.1.chars().next()
+}
+
+/// Whether `process` was started by `above`, or by a process that is below it. `ken run` works in
+/// a process of its own, so the command may be a child of a child.
+fn is_below(process: u32, above: u32) -> bool {
+    let parent = |process: u32| -> Option<u32> {
+        let stat = std::fs::read_to_string(format!("/proc/{process}/stat")).ok()?;
+        stat.rsplit_once(") ")?.1.split(' ').nth(1)?.parse().ok()
+    };
+    std::iter::successors(parent(process), |&next| parent(next)).any(|next| next == above)
 }
 
 /// The tool as a native program, in `dir`.
@@ -294,7 +356,7 @@ fn timeout_hands_on_its_own_signal() {
 #[test]
 fn a_command_that_goes_on_still_ends_at_its_limit() {
     for (name, signal) in [HUP, INT, TERM] {
-        let mut run = Run::new(&["timeout", "8"], Then::GoesOn, None);
+        let mut run = Run::new(&["timeout", "20"], Then::GoesOn, None);
         run.send(signal);
         run.until("the limit passes", |log| log.len() > 2);
         run.may_end();
@@ -317,6 +379,85 @@ fn a_signal_starts_the_time_until_kill() {
     run.until("the first signal", |log| log.len() > 1);
     run.send(libc::SIGINT);
     assert_eq!(run.told(), (Some(137), noted(&["TERM", "INT"])));
+}
+
+/// A command that has stopped itself, with what `start` makes of the options of `timeout`.
+fn ends_a_stopped_command(start: impl Fn(&[&str], Then) -> Run) {
+    let stopped = |options: &[&str]| {
+        let run = Run::running(|| start(options, Then::Stops));
+        run.stopped_command();
+        run
+    };
+    // The signal of the limit ends it, also if KILL would come later.
+    for options in [&["3"][..], &["-k", "600", "3"]] {
+        assert_eq!(stopped(options).told(), (Some(124), noted(&[])), "{options:?}");
+    }
+    // So does a signal that the tool hands on.
+    for (name, signal) in [HUP, INT, TERM] {
+        let mut run = stopped(&["600"]);
+        run.send(signal);
+        assert_eq!(run.told(), (Some(128 + signal), noted(&[])), "{name}");
+    }
+    // CONT as the signal of the limit lets it go on to an end of its own.
+    let mut run = stopped(&["-s", "CONT", "3"]);
+    run.until("the command goes on", |log| log == ["up", "on"]);
+    run.may_end();
+    assert_eq!(run.told(), (Some(124), noted(&["on", "end"])));
+}
+
+/// APP-COREUTILS-TIMEOUT-WAKES-A-STOPPED-COMMAND, AC-1, AC-2. Promise class: normative
+/// compatibility vector. MEASURED: the code of the tool, and what the command notes, if the
+/// command is stopped when a signal comes for it. CLAIMED: a stopped command ends at its limit
+/// and at a signal to the tool. A handed-on signal gives 128 and its number, where GNU's tool
+/// ends by the signal. THE GAP: under `ken run`; the next row asks the native program.
+#[test]
+fn a_stopped_command_ends_at_its_limit() {
+    ends_a_stopped_command(|options, then| {
+        Run::start(&[&["timeout"], options].concat(), then, None, None)
+    });
+}
+
+/// As `a_stopped_command_ends_at_its_limit`, for the native program.
+#[test]
+fn a_native_timeout_ends_a_stopped_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let tool = native("timeout", dir.path());
+    ends_a_stopped_command(|options, then| {
+        let mut native = Command::new(&tool);
+        native.args(options);
+        Run::of(native, then, None, None)
+    });
+}
+
+/// AC-3. Promise class: normative compatibility vector. MEASURED: what a command that runs and
+/// catches TERM and CONT notes. CLAIMED: CONT comes after the signal, of the limit and of a
+/// signal to the tool, and comes once if it is the signal itself. THE GAP: GNU signals the
+/// group as well, so its command can note each twice. Two signals that wait at the same time
+/// have no order of their own for a shell, so the row compares what has come, not when.
+#[test]
+fn a_running_command_gets_cont_after_the_signal() {
+    let sorted = |mut log: Vec<String>| {
+        log.sort();
+        log
+    };
+    let mut run = Run::new(&["timeout", "3"], Then::SeesCont, None);
+    run.until("both signals", |log| log.len() > 2);
+    run.may_end();
+    let (code, log) = run.told();
+    assert_eq!((code, sorted(log)), (Some(124), noted(&["CONT", "TERM", "end"])));
+
+    let mut run = Run::new(&["timeout", "600"], Then::SeesCont, None);
+    run.send(libc::SIGTERM);
+    run.until("both signals", |log| log.len() > 2);
+    run.may_end();
+    let (code, log) = run.told();
+    assert_eq!((code, sorted(log)), (Some(3), noted(&["CONT", "TERM", "end"])));
+
+    let mut run = Run::new(&["timeout", "-s", "CONT", "3"], Then::SeesCont, None);
+    run.until("the signal", |log| log.len() > 1);
+    std::thread::sleep(Duration::from_millis(500));
+    run.may_end();
+    assert_eq!(run.told(), (Some(124), noted(&["CONT", "end"])));
 }
 
 /// AC-2. Promise class: durable invariant. MEASURED: the limit, if the claim holds a signal at

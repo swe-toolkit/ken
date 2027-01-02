@@ -89,7 +89,8 @@ pub(super) fn register_prelude_process(elab: &mut ElabEnv) -> Result<(), ElabErr
             SignalKill |-> 9;
             SignalUser1 |-> 10;
             SignalUser2 |-> 12;
-            SignalTerminate |-> 15
+            SignalTerminate |-> 15;
+            SignalContinue |-> 18
           }
     "#)?;
     checked(elab, "private_process_push_stdio", r#"
