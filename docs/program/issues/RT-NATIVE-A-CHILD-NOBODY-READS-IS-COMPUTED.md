@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-A-CHILD-NOBODY-READS-IS-COMPUTED
 title: "A native fold computes the result of a child that the run never reads, if that result cannot fault. A program that ends at once under ken run may not end"
-status: active
+status: merged
 owner: verify
 size: S
 tier: T1

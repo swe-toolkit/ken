@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-FOLD-THAT-STAYS-IS-WALKED-TWICE
 title: "A native build doubles its work with each fold that stays where it is inside another one"
-status: ready
+status: active
 owner: runtime
 size: S
 tier: T2
@@ -46,11 +46,13 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Acceptance
 
-- **AC-1.** With 24 folds the build takes at most twice the time of 12, and with
-  12 at most a second more than UNION-88 took.
-- **AC-2.** The objects of the rows in `rt_native_folds_decided_one_by_one` stay
-  as they are, and that file gets a row for this chain that counts the walks and
-  not seconds.
+- **AC-1** (`evt_3dy389hg4bc8g`). Twice as many folds need at most four times as many
+  walks, counted with 6, 12 and 24 folds. With 12 folds the whole build takes at most
+  a second more than UNION-88 took, both measured on the same machine in the same
+  hour.
+- **AC-2.** No object changes: the rows of `rt_native_folds_decided_one_by_one`, the
+  chains, and three programs in which the same fold stands twice. A unit row beside
+  `folds_as_functions` counts the walks with 6 and 12 folds.
 - **Mutation.** The second walk put back turns that row red. CI is green.
 
 ## Stop

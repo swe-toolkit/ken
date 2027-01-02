@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-FUNCTIONS-IN-A-LIST-MADE-AT-RUN-TIME]
-blocks: []
+blocks: [LANG-NATIVE-FOLD-IN-A-CONTAINER-ANSWERS-A-STORED-FUNCTION]
 github: null
 origin: "Adversary evt_zdyf10yaygx6, evt_1r5zax8mjrgf3, evt_6sewevg3npgmr and evt_6m8m5ce5scmky, 2027-01-02, on UNION-98; all four built again and Steward-framed the same day. L1b."
 ---

@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-TIMEOUT-WAKES-A-STOPPED-COMMAND
 title: "timeout never ends when its command is stopped at the time limit. GNU sends CONT after its signal, and Ken has no word for CONT"
-status: ready
+status: active
 owner: ergo
 size: S
 tier: T1
