@@ -53,6 +53,7 @@ import Capability.Process.Options
     Ending,
     MkDescribed,
     OwnText,
+    RefusalWith,
     Valueless,
     first_operand_ends,
     letter,
@@ -132,7 +133,9 @@ empty argument are operands.
 `Capability.Process.Options` reads the arguments and makes the text of `--help`
 from the list `described`. The first `--help`, `--version` or refused option ends
 the run, before anything is removed. `--path` is an old name of `--parents`, which
-GNU takes too.
+GNU takes too. `--ignore-fail-on-non-empty` is in the list only to be refused, so it
+has no line in the help. The options stand in the order in which GNU lists the names
+if a start fits several, so `--=` gets the same list here as there.
 
 ```ken
 -- -p and -v.
@@ -149,10 +152,19 @@ fn verbose (options : Options) : Bool =
   }
 
 -- The tool's own name for each option.
-data Meaning = ParentsToo | Verbose | PrintsHelp | PrintsVersion
+data Meaning = IgnoresFailure | ParentsToo | Verbose | PrintsHelp | PrintsVersion
 
 const described : List (Described Meaning) =
   Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Nil UInt8)
+      (Cons Bytes b"--ignore-fail-on-non-empty" (Nil Bytes))
+      Valueless
+      (Nil Bytes)
+      IgnoresFailure)
+  (Cons
     (Described Meaning)
     (MkDescribed
       Meaning
@@ -177,7 +189,7 @@ const described : List (Described Meaning) =
   (Cons
     (Described Meaning)
     (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
-  (Nil (Described Meaning)))))
+  (Nil (Described Meaning))))))
 
 theorem each_letter_once : Equal Bool (letters_once Meaning described) True = Proved
 
@@ -202,6 +214,13 @@ fn after_argument (asked : Asked) (chosen : Chosen Meaning) : Result Ending Aske
         ChosenOperand operand ↦ Ok Ending Asked (MkAsked options (Cons Bytes operand operands));
         ChosenOption meaning _ ↦
           match meaning {
+            IgnoresFailure ↦
+              Err
+                Ending
+                Asked
+                (RefusalWith
+                  (ExitCode.Failure 1)
+                  b"unsupported option '--ignore-fail-on-non-empty'");
             ParentsToo ↦ Ok Ending Asked (MkAsked (MkOptions True (verbose options)) operands);
             Verbose ↦ Ok Ending Asked (MkAsked (MkOptions (parents_too options) True) operands);
             PrintsHelp ↦ Err Ending Asked (OwnText help_text);
@@ -699,9 +718,9 @@ error`.
 
 Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row.
 
-- **`--ignore-fail-on-non-empty`** is refused in the words GNU has for an option that
-  it does not know, and so is what GNU takes as a short form of it. It is not named
-  where a short start fits several options.
+- **`--ignore-fail-on-non-empty`** ends the run with `rmdir: unsupported option
+  '--ignore-fail-on-non-empty'` and exit 1, and so does a short form of it. Nothing
+  is removed.
 - **`--help` and `--version`** print this tool's own text.
 - **A pipe whose reader has gone.** `ken` ignores SIGPIPE. So the tool goes on to
   the last operand, and exits 1 without a word about it. GNU is ended by the signal

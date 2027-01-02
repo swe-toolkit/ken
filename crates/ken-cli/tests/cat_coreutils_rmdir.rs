@@ -816,7 +816,9 @@ fn options_match_gnu() {
             row(&["a/"], &["-v", "--"]).misused("missing operand"),
             row(&["a/"], &["-x", "a"]).misused("invalid option -- 'x'"),
             row(&["a/"], &["a", "-v"]).tries(&["'a'"]).removes(&["a"]),
-            row(&["a/b/"], &["-v", "a/b"]).tries(&["'a/b'"]).removes(&["a/b"]),
+            row(&["a/b/"], &["-v", "a/b"])
+                .tries(&["'a/b'"])
+                .removes(&["a/b"]),
             row(&["a/"], &["a", "-pvx"]).misused("invalid option -- 'x'"),
             row(&["a/"], &["a", "-vZp"]).misused("invalid option -- 'Z'"),
             row(&["a/"], &["a", "-m"]).misused("invalid option -- 'm'"),
@@ -835,6 +837,10 @@ fn options_match_gnu() {
             row(&["a/"], &["a", "--par="]).misused("option '--parents' doesn't allow an argument"),
             row(&["a/"], &["a", "--v"])
                 .misused("option '--v' is ambiguous; possibilities: '--verbose' '--version'"),
+            row(&["a/"], &["a", "--="]).misused(
+                "option '--=' is ambiguous; possibilities: '--ignore-fail-on-non-empty' \
+                 '--path' '--parents' '--verbose' '--help' '--version'",
+            ),
             row(&["-v/"], &["--", "-v"]).removes(&["-v"]),
             row(&["a/", "--/"], &["--", "--", "a"]).removes(&["--", "a"]),
             row(&["a/"], &["a", "--", "-v"])
@@ -1105,13 +1111,11 @@ fn each_divergence_is_as_stated() {
             ..row(&["a/"], &["--vers", "a"])
         },
     ];
-    // GNU obeys these, and names the option among those that `--=` fits.
+    // GNU obeys these.
+    let refused = "unsupported option '--ignore-fail-on-non-empty'";
     for option in ["--ignore-fail-on-non-empty", "--ignore"] {
-        rows.push(row(&["a/"], &["a", option]).misused(&format!("unrecognized option '{option}'")));
+        rows.push(row(&["a/"], &["a", option]).fails(&[refused]));
     }
-    let all = "'--path' '--parents' '--verbose' '--help' '--version'";
-    let problem = format!("option '--=' is ambiguous; possibilities: {all}");
-    rows.push(row(&["a/"], &["a", "--="]).misused(&problem));
     check_rows("divergences", rows);
 }
 
