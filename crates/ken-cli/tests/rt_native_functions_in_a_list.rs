@@ -374,6 +374,57 @@ fn answer (args : List Bytes) : Int = let n : Int = count args in
     .answers("a list and a box", [51, 65, 82, 102]);
 }
 
+/// The same with a name for the large function, which the run picks (`evt_5vdc8hj01362b`). Its
+/// value could be bound as data only if it were not too large. The build then goes back to
+/// the form without the bound name, and the list is stored all the same.
+#[test]
+fn a_list_beside_a_large_function_with_a_name_that_is_gone() {
+    let large = (2..62).fold("k a".to_string(), |rest, k| {
+        format!("mod_int (add_int (mul_int ({rest}) {k}) b) 97")
+    });
+    Program::new(&format!(
+        "def Two = Int → Int → Int
+fn ones (xs : List Bytes) (n : Int) : List (Int → Int) = match xs {{ Nil ↦ no; Cons _ r ↦
+  Cons (Int → Int) (λx. add_int x n) (Cons (Int → Int) (λx. mul_int x 2) (ones r (add_int n 1))) }}
+fn first (os : List Two) (s : Int) : Int = match os {{ Nil ↦ s; Cons h _ ↦ h s 2 }}
+fn run (os : List (Int → Int)) (s : Int) : Int = match os {{ Nil ↦ s; Cons k r ↦
+  let g : Two = match leq_int s 9 {{ True ↦ λa b. {large}; False ↦ λa b. k (sub_int a b) }} in
+  run r (mod_int (first (Cons Two g (Nil Two)) s) 90) }}
+fn answer (args : List Bytes) : Int = run (ones args 1) 2"
+    ))
+    .answers("a list and a name", [2, 66, 38, 74]);
+}
+
+/// A stored function that holds one which computes between its two arguments
+/// (`evt_5vdc8hj01362b`). In the first program it holds a function by its name. The two texts of
+/// the check differ there, so the type is not split, and that is no fault of the build: the row
+/// watches it only in a build with debug assertions. In the second program the run picks the
+/// function, and it has a name. Without the split types, that name still has to be data.
+#[test]
+fn a_stored_function_that_holds_one_of_two_arguments() {
+    let holds = |made: &str| {
+        format!(
+            "def Two = Int → Int → Int
+def Asks = Bool → Int
+fn late (a : Int) : Int → Int = let v : Int = div_int 100 (add_int a 1) in λb. add_int v b
+fn more (q : Int) (a : Int) : Int → Int = let v : Int = mul_int q a in λb. add_int v b
+fn h (k : Two) (t : Bool) : Int = match t {{ True ↦ k 3 1; False ↦ k 1 2 }}
+fn twos (xs : List Bytes) (n : Int) : List Two = match xs {{ Nil ↦ Nil Two; Cons _ r ↦
+  Cons Two late (Cons Two (λa b. add_int a (add_int b n)) (twos r (add_int n 1))) }}
+fn two (os : List Two) (s : Int) : Int = match os {{ Nil ↦ s; Cons f r ↦ two r (f 2 s) }}
+fn asks (xs : List Bytes) (n : Int) : List Asks = match xs {{ Nil ↦ Nil Asks; Cons _ r ↦
+  {made} (asks r (add_int n 1)) }}
+fn one (fs : List Asks) (s : Int) : Int = match fs {{
+  Nil ↦ s; Cons f r ↦ one r (mod_int (add_int (f (leq_int s 4)) (f True)) 90) }}
+fn answer (args : List Bytes) : Int = add_int (mod_int (two (twos args 1) 2) 90) (one (asks args 1) 3)"
+        )
+    };
+    Program::new(&holds("Cons Asks (h late)")).answers("by its name", [5, 90, 153, 101]);
+    let picked =
+        "let k : Two = match leq_int n 1 { True ↦ late; False ↦ more n } in Cons Asks (h k)";
+    Program::new(&holds(picked)).answers("picked", [5, 90, 86, 38]);
+}
+
 const SAY: &str = "
 proc say (to : ConsoleStream) (a : Bytes) (b : Bytes) : HostIO FullAccess Unit visits [Console] =
   host_bind FullAccess (Result IOError Unit) Unit
