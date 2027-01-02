@@ -103,6 +103,9 @@ const MOST_GROWTH: usize = 4;
 struct Evidence<'a> {
     i: usize,
     ty: &'a Term,
+    /// The type of the part at hand, if it is written around it. That of a pair cannot be
+    /// inferred.
+    answer: Option<Term>,
     /// Its mark, if the results in it can fault, and the family of their fold.
     mark: Option<ResultOf>,
     family: Option<GlobalId>,
@@ -110,7 +113,7 @@ struct Evidence<'a> {
 
 /// `body` of an arm with one match on variable `i`, the evidence of a container of type `ty`,
 /// where one run can match that more than once. `mark` and `family` are those of the
-/// evidence. `None` if a use of it is no match that the one in front can take the place of,
+/// evidence, `answer` is the type of the body if it is known. `None` if a use of it is no match that the one in front can take the place of,
 /// if the arm would grow too much, or if no result in it gets bound then.
 ///
 /// The new match stands in front of the smallest part that holds all the others. So the
@@ -125,8 +128,8 @@ pub(super) fn with_container_opened(
     body: &Term,
     i: usize,
     ty: &Term,
-    mark: Option<ResultOf>,
-    family: Option<GlobalId>,
+    (mark, family): (Option<ResultOf>, Option<GlobalId>),
+    answer: Option<&Term>,
 ) -> Option<Term> {
     if !reads_again(head, body, i) {
         return None;
@@ -140,6 +143,7 @@ pub(super) fn with_container_opened(
     let evidence = Evidence {
         i,
         ty,
+        answer: answer.cloned(),
         mark,
         family,
     };
@@ -153,7 +157,8 @@ pub(super) fn with_container_opened(
 /// Why a container was not opened.
 #[derive(PartialEq)]
 enum Closed {
-    /// The part at hand is a function, and nothing may be bound in front of one.
+    /// The part at hand is a function, and nothing may be bound in front of one, or its type
+    /// is not known. A larger part may do.
     Function,
     Other,
 }
@@ -168,30 +173,35 @@ fn opened_within(
     let i = evidence.i;
     let all = runtime_uses(t, i);
     let holds_all = |part: &Term, i: usize| runtime_uses(part, i) == all;
+    // No type is written around a part that is an argument or a side of a pair.
+    let part = evidence.with_answer(None);
     let depth = ctx.len();
     let within = match t {
         Term::App(f, a) if holds_all(a, i) => {
-            opened_within(head, ctx, a, evidence).map(|a| Term::app((**f).clone(), a))
+            opened_within(head, ctx, a, &part).map(|a| Term::app((**f).clone(), a))
         }
         Term::App(f, a) if holds_all(f, i) => {
-            opened_within(head, ctx, f, evidence).map(|f| Term::app(f, (**a).clone()))
+            opened_within(head, ctx, f, &part).map(|f| Term::app(f, (**a).clone()))
         }
         Term::Pair(a, b) if holds_all(a, i) => {
-            opened_within(head, ctx, a, evidence).map(|a| Term::pair(a, (**b).clone()))
+            opened_within(head, ctx, a, &part).map(|a| Term::pair(a, (**b).clone()))
         }
         Term::Pair(a, b) if holds_all(b, i) => {
-            opened_within(head, ctx, b, evidence).map(|b| Term::pair((**a).clone(), b))
+            opened_within(head, ctx, b, &part).map(|b| Term::pair((**a).clone(), b))
         }
-        Term::Let { ty, val, body } if holds_all(val, i) => opened_within(head, ctx, val, evidence)
-            .map(|val| Term::Let {
+        Term::Let { ty, val, body } if holds_all(val, i) => {
+            let value = evidence.with_answer(Some((**ty).clone()));
+            opened_within(head, ctx, val, &value).map(|val| Term::Let {
                 ty: ty.clone(),
                 val: Box::new(val),
                 body: body.clone(),
-            }),
+            })
+        }
         Term::Let { ty, val, body } if holds_all(body, i + 1) => {
             ctx.bind(head.checked, ty, val);
             let inner = evidence.under(1);
-            let body = opened_within(head, ctx, body, &inner.as_evidence());
+            let answer = evidence.answer.as_ref().map(|ty| weaken(ty, 1));
+            let body = opened_within(head, ctx, body, &inner.as_evidence(answer));
             ctx.truncate(depth);
             body.map(|body| Term::Let {
                 ty: ty.clone(),
@@ -239,7 +249,8 @@ fn opened_in_an_arm(
     let depth = ctx.len();
     domains.iter().for_each(|domain| ctx.push(domain.clone()));
     let inner = evidence.under(binders);
-    let body = opened_within(head, ctx, body, &inner.as_evidence());
+    let answer = constant_answer(head.env, *fam, motive).map(|ty| weaken(&ty, binders as i64));
+    let body = opened_within(head, ctx, body, &inner.as_evidence(answer));
     ctx.truncate(depth);
     let mut methods = methods.clone();
     methods[at] = under_lambdas(domains, body?);
@@ -262,6 +273,11 @@ struct Under<'a> {
 }
 
 impl<'a> Evidence<'a> {
+    /// The same for a part of this type.
+    fn with_answer(&self, answer: Option<Term>) -> Self {
+        Evidence { answer, ..*self }
+    }
+
     fn under(&'a self, binders: usize) -> Under<'a> {
         let ty = weaken(self.ty, binders as i64);
         Under {
@@ -273,10 +289,11 @@ impl<'a> Evidence<'a> {
 }
 
 impl Under<'_> {
-    fn as_evidence(&self) -> Evidence<'_> {
+    fn as_evidence(&self, answer: Option<Term>) -> Evidence<'_> {
         Evidence {
             i: self.of.i + self.binders,
             ty: &self.ty,
+            answer,
             ..*self.of
         }
     }
@@ -289,16 +306,21 @@ fn opened_here(
     body: &Term,
     evidence: &Evidence<'_>,
 ) -> Result<Term, Closed> {
-    if is_function(head.checked, ctx, body) {
+    let inferred = infer_node(head.checked, ctx, body).ok();
+    let answer = inferred.or_else(|| evidence.answer.clone());
+    let answer = answer.ok_or(Closed::Function)?;
+    let answers_function = matches!(whnf(head.checked, ctx, &answer), Term::Pi(..));
+    if answers_function || matches!(body, Term::Lam(..)) {
         return Err(Closed::Function);
     }
-    in_front_of(head, ctx, body, evidence).ok_or(Closed::Other)
+    in_front_of(head, ctx, body, &answer, evidence).ok_or(Closed::Other)
 }
 
 fn in_front_of(
     head: &StrictHead<'_>,
     ctx: &mut Scope,
     body: &Term,
+    answer: &Term,
     evidence: &Evidence<'_>,
 ) -> Option<Term> {
     let &Evidence {
@@ -306,10 +328,10 @@ fn in_front_of(
         ty,
         mark,
         family,
+        ..
     } = evidence;
     let fam = evidence_family(head.checked, ctx, ty)?;
-    let answer = infer_node(head.checked, ctx, body).ok()?;
-    let (methods, motive) = opened_arms(head.env, body, i, fam, &answer)?;
+    let (methods, motive) = opened_arms(head.env, body, i, fam, answer)?;
     let work = head.work;
     let (before, moved) = (work.may_add.get(), work.moved_fault.get());
     let nodes = nodes_that_run(body);
@@ -320,7 +342,15 @@ fn in_front_of(
     let families = arm_results(head.env, fam, methods.len(), family.map(result_of), None);
     let families: Vec<_> = families.iter().map(families_of).collect();
     let mut methods = methods;
-    if !share_results(head, ctx, fam, &mut methods, &marks, &families) {
+    if !share_results(
+        head,
+        ctx,
+        fam,
+        &mut methods,
+        &marks,
+        &families,
+        Some(answer),
+    ) {
         work.may_add.set(before);
         work.moved_fault.set(moved);
         return None;
@@ -385,7 +415,6 @@ fn opened_arms(
             fam,
             arm: at,
             binders,
-            indices: ind.indices.len(),
         };
         let arm = under.in_place(&weaken(body, binders as i64), i + binders, 0);
         if runtime_uses(&arm, i + binders) > 0 {
@@ -394,6 +423,13 @@ fn opened_arms(
         arms.push(under_lambdas(domains, arm));
     }
     Some((arms, motive))
+}
+
+/// What a match on `fam` with this `motive` answers, if that does not name what is matched.
+pub(super) fn constant_answer(env: &GlobalEnv, fam: GlobalId, motive: &Term) -> Option<Term> {
+    let named = env.inductive(fam)?.indices.len() + 1;
+    let (_, ty) = opened(without_ascription(motive), named)?;
+    (!mentions_any(ty, 0, named)).then(|| shift(ty, -(named as i64), 0))
 }
 
 fn without_ascription(mut t: &Term) -> &Term {
@@ -434,6 +470,22 @@ fn first_match(t: &Term, i: usize, depth: usize) -> Option<(usize, &Term, &[Term
     }
 }
 
+/// Whether `t` takes apart or calls what a match on variable `i` answers. That may be a pair
+/// or a function, and nothing says the type of one that is written in such a place.
+fn takes_answer_apart(t: &Term, i: usize) -> bool {
+    let taken = match t {
+        Term::App(f, _) | Term::Proj1(f) | Term::Proj2(f) => f,
+        Term::QuotElim { scrut, .. } => scrut,
+        _ => return false,
+    };
+    match without_ascription(taken) {
+        Term::Elim { scrut, .. } => {
+            matches!(without_ascription(scrut), Term::Var(j) if *j == i)
+        }
+        _ => false,
+    }
+}
+
 /// The arm of a match in front that a term stands in.
 struct Taken<'a> {
     env: &'a GlobalEnv,
@@ -441,8 +493,6 @@ struct Taken<'a> {
     /// The place of the arm.
     arm: usize,
     binders: usize,
-    /// How many indices the family has.
-    indices: usize,
 }
 
 impl Taken<'_> {
@@ -450,7 +500,7 @@ impl Taken<'_> {
     /// what they answer in this arm. `depth` binders stand between the arm's own and `t`. A
     /// match that recurs, or whose type names what is matched, stays.
     fn in_place(&self, t: &Term, i: usize, depth: usize) -> Term {
-        if runtime_uses(t, i) == 0 {
+        if runtime_uses(t, i) == 0 || takes_answer_apart(t, i) {
             return t.clone();
         }
         let here = |t: &Term| Box::new(self.in_place(t, i, depth));
@@ -514,11 +564,7 @@ impl Taken<'_> {
     /// What a match with these `methods` answers in this arm, if its type does not name what
     /// is matched: then it is the type of each of its arms too.
     fn answer(&self, motive: &Term, methods: &[Term], depth: usize) -> Option<Term> {
-        let named = self.indices + 1;
-        let (_, ty) = opened(without_ascription(motive), named)?;
-        if mentions_any(ty, 0, named) {
-            return None;
-        }
+        constant_answer(self.env, self.fam, motive)?;
         let mut answer = methods.get(self.arm)?.clone();
         for binder in (0..self.binders).rev() {
             let Term::Lam(_, body) = answer else {

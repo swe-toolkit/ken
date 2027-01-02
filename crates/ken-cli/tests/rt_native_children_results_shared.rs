@@ -18,9 +18,11 @@
 //! computed at each read, in a container or not, and in the turns of an inner fold. Such a
 //! fold doubles its work at each level. To avoid that, name the result inside each arm of the
 //! decisions that reads it, as [`a_result_that_can_fault_is_named_where_it_is_read`] does.
-//! One more: a container is not opened if the arm would grow to more than four times its
-//! size, if a match on it has a type that names what is matched, or if the matches stand in a
-//! function.
+//! A container is also left closed if the arm would grow to more than four times its size, if
+//! a match on it has a type that names what is matched, if what a match on it answers is
+//! projected or called at once, or if the matches stand in a function. A container inside a
+//! pair is not opened either, but no fold can read a child's result there: the elaborator
+//! refuses to name it (E0016).
 #![cfg(target_os = "linux")]
 
 use std::os::unix::process::CommandExt;
@@ -233,6 +235,58 @@ fn total (z : Int) (t : R) : Int = match t {{ N x {} ↦ mod_int {sum} 1000 }}
             [(0, Some(183)), (1, Some(11)), (3, Some(51))],
         ),
     ]);
+}
+
+/// A fold for two numbers at once, which matches its children in each half of the pair. Its
+/// leaf divides by its number, or does not.
+#[test]
+fn a_container_is_opened_in_front_of_a_pair() {
+    let fold = |leaf: &str| {
+        format!(
+            "{ROSE}
+fn sides (t : R) : (_ : Int) × Int = match t {{ N x kids ↦
+  (match kids {{ Nil ↦ {leaf}; Cons k _ ↦ mod_int (add_int (recursive result for k).1 (recursive result for k).2) 1000 }},
+   match kids {{ Nil ↦ 1; Cons k _ ↦ mod_int (add_int (recursive result for k).1 x) 1000 }}) }}
+fn total (z : Int) (t : R) : Int = add_int (sides t).1 (sides t).2
+"
+        )
+    };
+    let (harmless, divides) = (fold("x"), fold("div_int 60 x"));
+    all_end(&[
+        (
+            "two numbers",
+            &harmless,
+            [(0, Some(99)), (1, Some(34)), (3, Some(64))],
+        ),
+        (
+            "two numbers and a fault",
+            &divides,
+            [(0, FAULT), (1, Some(36)), (3, Some(149))],
+        ),
+    ]);
+}
+
+/// Each match on the children answers a pair, and one half of it is taken at once. A pair
+/// written in that place would have no type. So the list stays closed, and the program
+/// builds as it always did. The tree is small: this fold still doubles its work.
+#[test]
+fn a_match_whose_answer_is_taken_apart_stays_where_it_is() {
+    let program = format!(
+        "{}
+fn grow (_ : Nat) (n : Int) : R = small five n
+{}",
+        ROSE.replace("grow", "small"),
+        total(
+            "mod_int (add_int
+    (let p : (_ : Int) × Int = match kids { Nil ↦ (x, 1); Cons k _ ↦ (recursive result for k, x) } in p.1)
+    (let r : (_ : Int) × Int = match kids { Nil ↦ (x, 1); Cons k _ ↦ (z, recursive result for k) } in r.2)) 1000"
+        )
+    );
+    all_end(&[(
+        "one half of each",
+        &program,
+        [(0, Some(42)), (1, Some(74)), (3, Some(138))],
+    )]);
 }
 
 /// A built-in pair in a field: one of two children is read twice, the pair of their results

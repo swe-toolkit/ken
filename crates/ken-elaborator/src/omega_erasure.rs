@@ -24,7 +24,9 @@ mod kept_functions;
 mod names_written_out;
 mod taken_apart;
 pub(crate) use answers_functions::{all_arguments, with_all_arguments};
-use children_results::{families_of, with_container_opened, Families, FamiliesInScope};
+use children_results::{
+    constant_answer, families_of, with_container_opened, Families, FamiliesInScope,
+};
 use defined_functions::Defined;
 pub(crate) use defined_functions::NoDefinitions;
 pub(crate) use folds_as_functions::{with_definitions, Finished};
@@ -4587,7 +4589,8 @@ fn normalize_arm(
 /// A result that cannot fault is bound at the start of the arm. One that can is evaluated
 /// only by a run that reads it (`42 §3.3`), so it is bound where every run does. `marks`
 /// says for each arm which results those are, and `families` what each result's fold recurs
-/// over. Answers whether a result was bound.
+/// over. `answer` is the type of the match if it does not name what is matched. Answers
+/// whether a result was bound.
 fn share_results(
     head: &StrictHead<'_>,
     ctx: &mut Scope,
@@ -4595,6 +4598,7 @@ fn share_results(
     methods: &mut [Term],
     marks: &[Results],
     families: &[Families],
+    answer: Option<&Term>,
 ) -> bool {
     let mut any = false;
     let depth = ctx.len();
@@ -4616,7 +4620,8 @@ fn share_results(
             body = inner;
         }
         if ctx.len() == depth + results.binders {
-            if let Some(shared) = share_in_arm(head, ctx, body, c, &results, known) {
+            let answer = answer.map(|ty| weaken(ty, results.binders as i64));
+            if let Some(shared) = share_in_arm(head, ctx, body, c, &results, known, answer) {
                 any = true;
                 *method = (0..results.binders).fold(shared, |body, i| {
                     let domain = ctx.lookup(i).expect("a binder of the arm");
@@ -4701,6 +4706,7 @@ fn share_in_arm(
     c: &ConstructorDecl,
     results: &ArmResults,
     (marks, families): (&Results, &Families),
+    answer: Option<Term>,
 ) -> Option<Term> {
     let index = |binder: usize| results.binders - 1 - binder;
     let may_add = head.work.may_add.get();
@@ -4726,7 +4732,9 @@ fn share_in_arm(
                 shared.then(|| bind_result(body, i, ty.clone()))
             }
         };
-        let with = with.or_else(|| with_container_opened(head, ctx, body, i, &ty, mark, family));
+        let known = (mark, family);
+        let with = with
+            .or_else(|| with_container_opened(head, ctx, body, i, &ty, known, answer.as_ref()));
         bound = with.or(bound);
     }
     if may_add.is_none() {
@@ -5398,7 +5406,9 @@ fn normalize_components(
                     in_front: work.binds_in_front,
                 };
                 let moved = work.moved_fault.get();
-                share_results(&head, ctx, *fam, &mut methods, &results, &families);
+                let answer = constant_answer(env, *fam, motive);
+                let answer = answer.as_ref();
+                share_results(&head, ctx, *fam, &mut methods, &results, &families, answer);
                 // What is only asked about goes into no program.
                 if memo.asking {
                     work.moved_fault.set(moved);
