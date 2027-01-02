@@ -4444,9 +4444,10 @@ fn normalize_in(
 ///
 /// The match compiler writes this form for a pattern that splits a field before
 /// others: each arm is a function of the later fields. No arm is copied. `None`
-/// stands for a match with an arm that reads a recursive result or does not
-/// bind all its fields, for an argument whose type depends on the value matched
-/// on, and for what erasure repairs itself.
+/// stands for a match with an arm that reads a recursive result, for one with an
+/// arm that [`with_all_fields_bound`] leaves without all its fields, for an
+/// argument whose type depends on the value matched on, and for what erasure
+/// repairs itself.
 fn apply_in_arms(
     env: &GlobalEnv,
     checked: &GlobalEnv,
@@ -4523,6 +4524,134 @@ fn apply_in_arms(
         indices,
         scrut,
     })
+}
+
+/// The match `t` with arms that bind all their fields, or `None` where it has no other arm
+/// that can.
+///
+/// The match compiler stops an arm at a pattern that splits a field, and binds the later
+/// fields behind the split:
+///
+/// ```text
+/// λd. match d { Mk0 f _ ↦ λk. body }     becomes     λd k. match d { Mk0 f _ ↦ body }
+/// ```
+/// What reads a match takes the arm for its answer, so a bind over the first form stays data,
+/// and what follows it is copied into each arm. No fault moves: a method always gets all its
+/// fields at once, and they are variables here. Nothing is copied.
+///
+/// An arm keeps its form as a whole where [`apply_in_arms`] gives the later fields to no arm
+/// behind the split, or where one of those reads a recursive result of `t`.
+fn with_all_fields_bound(
+    env: &GlobalEnv,
+    checked: &GlobalEnv,
+    ctx: &mut Scope,
+    work: &KeptWork,
+    t: &Term,
+) -> Option<Term> {
+    let Term::Elim {
+        fam,
+        level_args,
+        params,
+        motive,
+        methods,
+        indices,
+        scrut,
+    } = t
+    else {
+        return None;
+    };
+    let stops = |(method, binders): (&Term, &usize)| {
+        let mut body = method;
+        let mut bound = 0;
+        while let (Term::Lam(_, inner), true) = (body, bound < *binders) {
+            (body, bound) = (inner, bound + 1);
+        }
+        bound < *binders && matches!(body, Term::Elim { .. })
+    };
+    let binders = known_method_binders(checked, *fam, methods)?;
+    if !methods.iter().zip(&binders).any(stops) {
+        return None;
+    }
+    let ind = checked.inductive(*fam)?;
+    let results = method_binders(checked, *fam);
+    let mut changed = false;
+    let methods = methods
+        .iter()
+        .zip(&binders)
+        .enumerate()
+        .map(|(k, (method, binders))| {
+            let bound = stops((method, binders)).then(|| {
+                let ty = method_type_node(checked, ctx, ind, k, motive, params, level_args).ok()?;
+                let depth = ctx.len();
+                let bound = arm_with_all_fields(env, checked, ctx, work, method, ty, *binders);
+                ctx.truncate(depth);
+                let Term::Lam(..) = bound.as_ref()? else {
+                    return None;
+                };
+                let mut body = bound.as_ref()?;
+                for _ in 0..*binders {
+                    let Term::Lam(_, inner) = body else {
+                        return None;
+                    };
+                    body = inner;
+                }
+                // The recursive results stand behind the fields.
+                let reads = (0..results[k].1).any(|i| runtime_uses(body, i) > 0);
+                bound.filter(|_| !reads)
+            });
+            let bound = bound.flatten();
+            changed |= bound.is_some();
+            bound.unwrap_or_else(|| method.clone())
+        })
+        .collect();
+    changed.then(|| Term::Elim {
+        fam: *fam,
+        level_args: level_args.clone(),
+        params: params.clone(),
+        motive: motive.clone(),
+        methods,
+        indices: indices.clone(),
+        scrut: scrut.clone(),
+    })
+}
+
+/// `method : ty`, which stops at a match before it has its `binders`, as one that binds them
+/// all in front of that match. Leaves `ctx` extended.
+fn arm_with_all_fields(
+    env: &GlobalEnv,
+    checked: &GlobalEnv,
+    ctx: &mut Scope,
+    work: &KeptWork,
+    method: &Term,
+    mut ty: Term,
+    binders: usize,
+) -> Option<Term> {
+    let mut domains = Vec::new();
+    let mut body = method;
+    while let Term::Lam(_, inner) = body {
+        let Term::Pi(domain, rest) = whnf(checked, ctx, &ty) else {
+            return None;
+        };
+        ctx.push((*domain).clone());
+        domains.push(*domain);
+        (body, ty) = (inner, *rest);
+    }
+    // The arms of the split bind their own fields first.
+    let split = with_all_fields_bound(env, checked, ctx, work, body);
+    let split = split.as_ref().unwrap_or(body);
+    let later = binders - domains.len();
+    for _ in 0..later {
+        let Term::Pi(domain, rest) = whnf(checked, ctx, &ty) else {
+            return None;
+        };
+        ctx.push((*domain).clone());
+        domains.push(*domain);
+        ty = *rest;
+    }
+    let fields = (0..later).rev().map(Term::var);
+    let given = fields.fold(weaken(split, later as i64), Term::app);
+    let body = apply_in_arms(env, checked, ctx, work, &given)?;
+    Some(under_lambdas(domains, body))
 }
 
 /// The motive with `binders` binders whose answer is what `motive` answers once
@@ -5504,6 +5633,14 @@ fn normalize_components(
     memo: &mut ClassifyMemo,
 ) -> Term {
     if !memo.in_type {
+        // Also the head of an application: its arms get their own fields before the arguments.
+        if matches!(application_head(&h), Term::Elim { .. }) {
+            let (head, args) = peel_app(&h);
+            if let Some(bound) = with_all_fields_bound(env, checked, ctx, work, &head) {
+                let bound = args.into_iter().fold(bound, Term::app);
+                return normalize_components(env, checked, ctx, bound, folds, work, memo);
+            }
+        }
         if let Some(applied) = apply_in_arms(env, checked, ctx, work, &h) {
             return normalize_components(env, checked, ctx, applied, folds, work, memo);
         }
@@ -7108,6 +7245,103 @@ mod tests {
             let binds_the_argument = matches!(inner, Term::Let { val, .. }
                 if peel_app(val).1.first() == Some(&Term::IntLit(7.into())));
             assert_eq!(binds_the_argument, bound_first, "{inner:?}");
+        }
+    }
+
+    /// The normal form of the body of `name`.
+    fn normal_form(elaborated: &ElabEnv, name: &str) -> Term {
+        let env = &elaborated.env;
+        let id = elaborated.globals[name];
+        let (_, body) = env.transparent_body(id).expect("it has a body");
+        let folds = recursive_transparent_ids(env);
+        let mut work = KeptWork::of(
+            env,
+            env,
+            id,
+            &[(id, &body)],
+            &folds,
+            elaborated.prelude_env.itree_id,
+            KeptFunctions::default(),
+            ChoiceFamilies::of(&elaborated.prelude_env),
+        );
+        work.enter_definition(id);
+        let (ctx, memo) = (&mut Context::new(), &mut ClassifyMemo::new());
+        normalize_runtime_body(env, env, ctx, &body, &folds, &work, memo)
+    }
+
+    /// Whether an arm in `t` has a match before it has bound all its fields.
+    fn has_short_arm(env: &GlobalEnv, t: &Term) -> bool {
+        let short = match t {
+            Term::Elim { fam, methods, .. } => {
+                let binders = known_method_binders(env, *fam, methods).expect("a known family");
+                methods.iter().zip(binders).any(|(method, binders)| {
+                    let mut body = method;
+                    for _ in 0..leading_lambdas(method).min(binders) {
+                        let Term::Lam(_, inner) = body else {
+                            unreachable!("they were counted")
+                        };
+                        body = inner;
+                    }
+                    leading_lambdas(method) < binders && matches!(body, Term::Elim { .. })
+                })
+            }
+            _ => false,
+        };
+        short || t.children().into_iter().any(|t| has_short_arm(env, t))
+    }
+
+    /// Durable invariant (Architect evt_1krrdnh1kg139), but for the last two programs, which
+    /// are transition sentinels. MEASURED: whether an arm of the normal form has a match before
+    /// it has bound all its fields, and whether that form is the one of the same matches
+    /// written one inside the other. CLAIMED: each arm binds all its fields first, at every
+    /// depth, and an arm that cannot keeps its form as a whole. THE GAP: what such programs do
+    /// is in `rt_native_arm_binds_all_its_fields`.
+    ///
+    /// The sentinels: a later field whose type names the split one, retired by a form for it;
+    /// and a pattern with one split whose one later field erasure gives to the arms itself,
+    /// retired with that step of erasure.
+    #[test]
+    fn an_arm_binds_all_its_fields_before_a_match() {
+        const DATA: &str = "
+data I = P Bool Int | Q
+data E = A Int | B I Int
+data S = MkS E Int Int
+data D : Type where { MkD : (b : Bool) → Equal Bool b b → Int → D }
+data One = MkOne Bool Int
+fn f (a : Int) (b : Int) (c : Int) : Int = add_int a (add_int b c)
+";
+        for (name, nested, apart) in [
+            (
+                "one split",
+                "(s : S) : Int = match s { MkS (A x) y z ↦ f x y z; MkS (B i x) y z ↦ f z x y }",
+                Some("(s : S) : Int = match s { MkS e y z ↦ match e { A x ↦ f x y z; B i x ↦ f z x y } }"),
+            ),
+            (
+                "three deep",
+                "(s : S) : Int = match s { MkS (A x) y z ↦ f x y z; MkS (B Q x) y z ↦ f z x y;
+  MkS (B (P True k) x) y z ↦ f k x z; MkS (B (P False k) x) y z ↦ f y x k }",
+                Some("(s : S) : Int = match s { MkS e y z ↦ match e { A x ↦ f x y z; B i x ↦ match i {
+  Q ↦ f z x y; P b k ↦ match b { True ↦ f k x z; False ↦ f y x k } } } }"),
+            ),
+            (
+                "a type that depends",
+                "(d : D) : Int = match d { MkD True _ y ↦ y; MkD False _ y ↦ f y y 1 }",
+                None,
+            ),
+            (
+                "erasure gives the field",
+                "(o : One) : Int = match o { MkOne True y ↦ y; MkOne False y ↦ f y y 1 }",
+                None,
+            ),
+        ] {
+            let mut elaborated = ElabEnv::new().expect("checked prelude");
+            let twin = apart.unwrap_or(nested);
+            elaborated
+                .elaborate_file(&format!("{DATA}fn nested {nested}\nfn apart {twin}\n"))
+                .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+            let [nested, twin] = ["nested", "apart"].map(|name| normal_form(&elaborated, name));
+            assert_eq!(has_short_arm(&elaborated.env, &nested), apart.is_none(), "{name}");
+            assert_eq!(nested, twin, "{name}");
         }
     }
 
