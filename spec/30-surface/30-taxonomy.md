@@ -849,6 +849,13 @@ None of these homes joins the ambient floor or allocates a new ID.
 ABI-S2 later removes the whole-list directory read's H row and adds
 `withDirectory` and `readDirectoryBatch`, a net gain of one H row.
 
+The stopped-command extension adds one explicit-import home outside the
+Increment 3a census. It adds no floor name.
+
+| Additional name | Disposition | Source use |
+|---|---|---|
+| `SignalContinue` | H: `Capability.Process.Child` | Import the checked `ChildSignal` constructor for `signal_child` (§38 §1.11.4). |
+
 `Ordering` is **not** prelude — no built-in primitive returns it (comparisons
 return `Bool`, and 3-way `compare` is an `Ord` **class method**, a package, F2),
 and it has no internal-provision witness. It is therefore a standard-package
