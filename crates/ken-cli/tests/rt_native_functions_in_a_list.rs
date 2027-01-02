@@ -763,6 +763,65 @@ fn answer (args : List Bytes) : Int = mod_int (every (outs args) 2) 200",
     assert!(second < first + first / 4, "{name}: {sizes:?}");
 }
 
+/// The same package, AC-4. A function that the run chooses or computes has a name before it is
+/// stored: once, twice, by a call, where the choice divides, and where the name is called and
+/// handed on besides. That the value is computed once is a unit row of the rewrite.
+#[test]
+fn a_function_under_a_name_is_stored() {
+    let make = |value: &str, stored: &str| {
+        format!(
+            "fn sign (a : Int) : Int → Int = match leq_int a 1 {{ True ↦ λx. add_int x a; False ↦ λx. sub_int x a }}
+fn twice (f : Int → Int) (x : Int) : Int = add_int (f x) (f 1)
+fn outs (xs : List Bytes) (n : Int) : List (Int → Int) = match xs {{ Nil ↦ no; Cons _ r ↦
+  let g : Int → Int = {value} in {stored} }}
+fn walk (os : List (Int → Int)) (s : Int) : Int = match os {{
+  Nil ↦ s; Cons f r ↦ walk r (mod_int (f (add_int s 1)) 100) }}
+fn answer (args : List Bytes) : Int = add_int 1 (walk (outs args 1) 2)"
+        )
+    };
+    let chosen = "match leq_int n 1 { True ↦ λy. mul_int y 3; False ↦ λy. add_int y n }";
+    let divides = "match leq_int n 2 { True ↦ λy. add_int y n;
+    False ↦ (let v : Int = div_int 10 (sub_int n 3) in λy. mul_int y v) }";
+    let once = "Cons (Int → Int) g (outs r (add_int n 1))";
+    let twice = "Cons (Int → Int) g (Cons (Int → Int) g (outs r (add_int n 1)))";
+    let used = "let k : Int = add_int (g n) (twice g 2) in
+    Cons (Int → Int) g (Cons (Int → Int) (λz. add_int z k) (outs r (add_int n 1)))";
+    for (name, value, stored, codes) in [
+        (
+            "once",
+            chosen,
+            once,
+            [Some(3), Some(10), Some(13), Some(17)],
+        ),
+        (
+            "twice",
+            chosen,
+            twice,
+            [Some(3), Some(31), Some(37), Some(45)],
+        ),
+        (
+            "a call",
+            "sign n",
+            once,
+            [Some(3), Some(5), Some(4), Some(2)],
+        ),
+        (
+            "a choice that divides",
+            divides,
+            twice,
+            [Some(3), Some(7), Some(13), None],
+        ),
+        (
+            "called too",
+            chosen,
+            used,
+            [Some(3), Some(23), Some(38), Some(58)],
+        ),
+    ] {
+        Program::new(&make(value, stored)).ends(name, codes);
+    }
+}
+
 /// `count` function types behind a first one. The functions of each call one of the type
 /// before it twice, and each call holds all functions of its type.
 fn types_in_a_row(count: usize) -> String {

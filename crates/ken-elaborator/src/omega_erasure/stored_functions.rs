@@ -36,6 +36,7 @@ use ken_kernel::{
     stage_placeholders, LevelVar,
 };
 use ken_kernel::{CtorSpec, InductiveSpec};
+use std::collections::HashSet;
 
 use super::kept_functions::nodes_written_out;
 use super::taken_apart::is_function_type;
@@ -98,6 +99,9 @@ enum Stop {
     LeaveOut(usize),
     /// The value of this parameter is stored.
     Parameter(GlobalId, usize),
+    /// The value of a `let` with this value is stored, and it is no name for a function that
+    /// is written out.
+    Binding(Term),
     /// A stored function of the type with this number uses one of this type.
     Uses(usize, Term),
     /// A function of the type with this number computes when it has got so many arguments, and
@@ -115,6 +119,9 @@ struct Found {
     types: Vec<FunctionType>,
     left_out: BTreeSet<usize>,
     parameters: BTreeSet<(GlobalId, usize)>,
+    /// The values of each `let` that binds data in place of a function. Two with the same text
+    /// are treated alike, and a use as a function calls what is bound.
+    bindings: HashSet<Term>,
     /// The types whose functions are data again after so many arguments, with the number of
     /// the type of what is left.
     split: BTreeMap<usize, (usize, usize)>,
@@ -129,6 +136,7 @@ impl Found {
         let is_new = match stop {
             Stop::LeaveOut(_) | Stop::GiveUp => return Err(stop),
             Stop::Parameter(id, at) => self.parameters.insert((id, at)),
+            Stop::Binding(value) => self.bindings.insert(value),
             Stop::Uses(by, ty) => {
                 let one = as_function_type(env, &ty);
                 match one.filter(|_| self.number_of(env, &ty).is_none()) {
@@ -398,6 +406,7 @@ pub(crate) fn with_stored_functions(program: Storing<'_>) -> Option<WithStoredFu
         };
         found.left_out.insert(i);
         found.parameters.clear();
+        found.bindings.clear();
     }
 }
 
@@ -1084,7 +1093,8 @@ impl<'a> Rewriting<'a> {
 
     /// Binds `val : ty`, and answers both.
     fn bound(&mut self, scopes: &mut Scopes, ty: &Term, val: &Term) -> Step<(Term, Term)> {
-        let new = self.ty(scopes, ty, false)?;
+        let stored = self.found.bindings.contains(val);
+        let new = self.ty(scopes, ty, stored)?;
         let value = self.check(scopes, val, &new)?;
         scopes.push(ty.clone(), new.clone(), Origin::Let(val.clone()));
         Ok((new, value))
@@ -1399,6 +1409,7 @@ impl<'a> Rewriting<'a> {
                     Origin::Let(val) if self.is_free(&val) => {
                         self.store(scopes, &weaken(&val, *at as i64 + 1), i)
                     }
+                    Origin::Let(val) => Err(self.stored_binding(val, i)),
                     _ => Err(Stop::LeaveOut(i)),
                 }
             }
@@ -1438,6 +1449,14 @@ impl<'a> Rewriting<'a> {
                     _ => Err(Stop::LeaveOut(i)),
                 }
             }
+        }
+    }
+
+    /// The value `val` of a `let` is used as a stored function of type `i`.
+    fn stored_binding(&self, val: Term, i: usize) -> Stop {
+        match self.found.bindings.contains(&val) {
+            true => Stop::LeaveOut(i),
+            false => Stop::Binding(val),
         }
     }
 
@@ -1527,6 +1546,7 @@ impl<'a> Rewriting<'a> {
                 if self.is_kept(&self.whnf(scopes, &new)).is_none() {
                     return Err(match scopes.at(&scopes.from, *at) {
                         Origin::Parameter(id, position) => Stop::Parameter(*id, *position),
+                        Origin::Let(val) => self.stored_binding(val.clone(), i),
                         _ => Stop::LeaveOut(i),
                     });
                 }
@@ -2231,6 +2251,41 @@ fn mk (k : Nat) (n : Int) : P = match k {{ Zero ↦ Leaf n; Suc m ↦ Node (λt.
             check(&written.env, &Context::new(), &written.main, &ty).expect(name);
             let before = env.env.declarations().len();
             assert_eq!(&written.env.declarations()[..before], env.env.declarations());
+        }
+    }
+
+    /// SOURCE: `spec/40-runtime/42-evaluation.md` §2 (a `let` computes its value once).
+    /// Promise class: durable invariant. MEASURED: how often the written program divides, if the
+    /// function that the run picks divides, has a name, and is stored once or twice. CLAIMED:
+    /// what has a name is computed where the name is bound, and not where it is stored. GAP:
+    /// one form of a choice.
+    #[test]
+    fn a_function_under_a_name_is_computed_once() {
+        fn divisions(t: &Term, divides: GlobalId) -> usize {
+            let is_one = matches!(t, Term::Const { id, .. } if *id == divides);
+            let parts = t.children().into_iter();
+            usize::from(is_one) + parts.map(|t| divisions(t, divides)).sum::<usize>()
+        }
+        for stored in [
+            "Cons (Int → Int) g (outs m (sub_int n 1))",
+            "Cons (Int → Int) g (Cons (Int → Int) g (outs m (sub_int n 1)))",
+        ] {
+            let env = elaborated(&format!(
+                "fn outs (k : Nat) (n : Int) : List (Int → Int) = match k {{ Zero ↦ no; Suc m ↦
+  let g : Int → Int = match leq_int n 1 {{
+    True ↦ (let v : Int = div_int 9 n in λt. add_int t v); False ↦ λt. t }} in {stored} }}
+fn run (k : Nat) (n : Int) : Int = all (outs k n) 2"
+            ));
+            let written = with_stored_functions(storing(&env)).expect("it is written again");
+            let bodies = written.forms.iter().filter_map(|(new, _)| {
+                let Some(Decl::Transparent { body, .. }) = written.env.lookup(*new) else {
+                    return None;
+                };
+                Some(body)
+            });
+            let divides = env.globals["div_int"];
+            let count: usize = bodies.map(|body| divisions(body, divides)).sum();
+            assert_eq!(count, 1, "{stored}");
         }
     }
 
