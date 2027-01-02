@@ -30,9 +30,10 @@
 //! use, and the rows show only that such a program builds and is right: data that holds
 //! a proof and is made by a call, and those of a value with more than 64 fields that
 //! compute. Refused are a record of functions that a recursive function answers, one
-//! chosen from more than 64, and one whose arm keeps a value of a type in `Type 1`.
-//! So is a record that is taken apart once, in front of the loop. Nothing is said about
-//! a function that a declaration answers and that is not unfolded.
+//! chosen from more than 64, and one whose arm keeps a value of a type in `Type 1`, or
+//! two of which the type of one names the other. Nothing is said about a function that a
+//! declaration answers and that is not unfolded. A value that is a function in one arm
+//! and data in another is the subject of `rt_native_function_in_one_constructor`.
 
 #![cfg(target_os = "linux")]
 

@@ -9,10 +9,13 @@
 //! identifies a marker's call from the Runtime program alone: its callee,
 //! and the de Bruijn index of its argument.
 //!
-//! The programs keep the function that they choose in a constructor. A
-//! function that is chosen by a `match` and applied at once is given its
+//! The programs keep the function that they choose in a constructor of an
+//! indexed family. A function that is chosen by a `match` and applied at once,
+//! or taken out of a constructor of a family without an index, is given its
 //! operands in each arm before erasure, so its recursive calls are performed
-//! there and carry no marker (RT-NATIVE-NESTED-PATTERN-BEFORE-A-FIELD).
+//! there and carry no marker (RT-NATIVE-NESTED-PATTERN-BEFORE-A-FIELD,
+//! LANG-NATIVE-FUNCTION-IN-ONE-CONSTRUCTOR-DATA-IN-ANOTHER). If a match on an
+//! indexed family is taken apart too, these rows need another form that is kept.
 //!
 //! `repro_c_binds_and_is_refused_as_kept_data`. Promise class: transition
 //! sentinel, retired when native code can keep a HostIO computation as data.
@@ -26,9 +29,10 @@
 //! and its new first refusal is to be pinned.
 //!
 //! `repro_c_as_written_runs_as_in_ken_run`. Promise class: durable invariant.
-//! MEASURED: output and exit code of repro c itself, native and in `ken run`.
+//! MEASURED: output and exit code of repro c itself, and of repro c with its
+//! function in a constructor without an index, native and in `ken run`.
 //! CLAIMED: no call is lost or repeated. THE GAP: the lines that `pong` prints
-//! are alike, so their order is not seen, and the program holds no marker, so
+//! are alike, so their order is not seen, and the programs hold no marker, so
 //! this row says nothing about binding.
 //!
 //! `same_callee_twin_binds_each_occurrence_to_its_node_template`. Promise
@@ -80,7 +84,7 @@ const RESOURCE_PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709
 const HEADER: &str = r#"program capabilities FS ReadOnly
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_bind, host_console, host_program, host_pure)
-data Step = MkStep (HostIO ReadOnly Unit → HostIO ReadOnly Unit)
+data Step : Bool → Type where { MkStep : (HostIO ReadOnly Unit → HostIO ReadOnly Unit) → Step True }
 "#;
 
 /// The plain `pong` of repro c prints only when `ping` starts at an odd depth.
@@ -95,7 +99,7 @@ const MAIN: &str = r#"proc main (_input : ProcessInput) (_caps : ProgramCaps Rea
 const PONG_WITH_FRAME: &str = r#"proc pong (n : Nat) : HostIO ReadOnly Unit visits [Console] =
   match n {
     Zero ↦ host_console ReadOnly Unit (print_line "pong") ;
-    Suc m ↦ let f : Step = match m {
+    Suc m ↦ let f : Step True = match m {
         Zero ↦ MkStep (\h. h) ;
         Suc k ↦ MkStep (\h. host_bind ReadOnly Unit Unit h (\done. ping k))
       } in match f { MkStep g ↦ g (ping m) }
@@ -125,7 +129,7 @@ const REPRO_C_PING: &str = r#"proc ping (n : Nat) : HostIO ReadOnly Unit visits 
 const KEPT_REPRO_C_PING: &str = r#"proc ping (n : Nat) : HostIO ReadOnly Unit visits [Console] =
   match n {
     Zero ↦ host_pure ReadOnly Unit MkUnit ;
-    Suc m ↦ let f : Step = match m {
+    Suc m ↦ let f : Step True = match m {
         Zero ↦ MkStep (\h. h) ;
         Suc k ↦ MkStep (\h. host_bind ReadOnly Unit Unit h (\done. ping k))
       } in match f { MkStep g ↦ g (pong m) }
@@ -135,13 +139,13 @@ const KEPT_REPRO_C_PING: &str = r#"proc ping (n : Nat) : HostIO ReadOnly Unit vi
 /// `join` is a field of the stuck `g`, so `join (ping m) (ping k)` takes the
 /// generic application arm. The `Zero` arm of `g` gives `ping` its oriented
 /// frame.
-const TWIN_PING: &str = r#"data Join = MkJoin (HostIO ReadOnly Unit → HostIO ReadOnly Unit → HostIO ReadOnly Unit)
+const TWIN_PING: &str = r#"data Join : Bool → Type where { MkJoin : (HostIO ReadOnly Unit → HostIO ReadOnly Unit → HostIO ReadOnly Unit) → Join True }
 proc ping (n : Nat) : HostIO ReadOnly Unit visits [Console] =
   match n {
     Zero ↦ host_pure ReadOnly Unit MkUnit ;
     Suc m ↦ match m {
       Zero ↦ pong m ;
-      Suc k ↦ let g : Join = match k {
+      Suc k ↦ let g : Join True = match k {
           Zero ↦ MkJoin (\x. \y. host_bind ReadOnly Unit Unit x (\done. y)) ;
           Suc j ↦ MkJoin (\x. \y. y)
         } in match g { MkJoin join ↦ join (ping m) (ping k) }
@@ -150,13 +154,13 @@ proc ping (n : Nat) : HostIO ReadOnly Unit visits [Console] =
 "#;
 
 const CONSTRUCTOR_PING: &str = r#"data Two = MkTwo (HostIO ReadOnly Unit) (HostIO ReadOnly Unit)
-data Use = MkUse (Two → HostIO ReadOnly Unit)
+data Use : Bool → Type where { MkUse : (Two → HostIO ReadOnly Unit) → Use True }
 proc ping (n : Nat) : HostIO ReadOnly Unit visits [Console] =
   match n {
     Zero ↦ host_pure ReadOnly Unit MkUnit ;
     Suc m ↦ match m {
       Zero ↦ pong m ;
-      Suc k ↦ let g : Use = match k {
+      Suc k ↦ let g : Use True = match k {
           Zero ↦ MkUse (\t. match t { MkTwo x y ↦ host_bind ReadOnly Unit Unit x (\done. y) }) ;
           Suc j ↦ MkUse (\t. match t { MkTwo x y ↦ y })
         } in match g { MkUse use_two ↦ use_two (MkTwo (ping m) (pong k)) }
@@ -344,24 +348,31 @@ fn repro_c_binds_and_is_refused_as_kept_data() {
     );
     assert!(
         stderr.contains("::ping [host_computation_as_data]")
-            && stderr.contains("the call at checked path [14, 20, 1, 20, 0, 16] performs"),
+            && stderr.contains("the call at checked path [14, 20, 1, 15, 20, 0, 14, 16] performs"),
         "the first refusal is the operand `pong m`: {stderr}"
     );
 }
 
 #[test]
 fn repro_c_as_written_runs_as_in_ken_run() {
-    let (run, build, native) = run_and_build(&program(REPRO_C_PING, PLAIN_PONG));
-    let native = native.unwrap_or_else(|| {
-        panic!("native-build: {}", String::from_utf8_lossy(&build.stderr))
-    });
-    for (route, output) in [("ken run", run), ("native", native)] {
-        assert_eq!(output.status.code(), Some(0), "{route}: {output:?}");
-        assert_eq!(
-            String::from_utf8_lossy(&output.stdout),
-            "pong\npong\npong\npong\nb\n",
-            "{route}"
-        );
+    let without_index = program(KEPT_REPRO_C_PING, PLAIN_PONG)
+        .replace(
+            "data Step : Bool → Type where { MkStep :",
+            "data Step : Type where { MkStep :",
+        )
+        .replace("Step True", "Step");
+    for source in [program(REPRO_C_PING, PLAIN_PONG), without_index] {
+        let (run, build, native) = run_and_build(&source);
+        let native = native
+            .unwrap_or_else(|| panic!("native-build: {}", String::from_utf8_lossy(&build.stderr)));
+        for (route, output) in [("ken run", run), ("native", native)] {
+            assert_eq!(output.status.code(), Some(0), "{route}: {output:?}");
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                "pong\npong\npong\npong\nb\n",
+                "{route}: {source}"
+            );
+        }
     }
 }
 

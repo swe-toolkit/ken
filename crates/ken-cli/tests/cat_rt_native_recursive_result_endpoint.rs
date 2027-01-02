@@ -4,13 +4,18 @@
 //!
 //! Two rows are durable invariants. Each pins one fail-closed refusal on a
 //! program authored to reach it. Both programs keep the function that they
-//! choose in a constructor. A function that is chosen by a `match` and applied
-//! at once is given its arguments in each arm before erasure, so such a program
-//! does not reach these refusals (RT-NATIVE-NESTED-PATTERN-BEFORE-A-FIELD). The
-//! third row is the second program written that way.
+//! choose in a constructor of an indexed family. A function that is chosen by a
+//! `match` and applied at once, or taken out of a constructor of a family
+//! without an index, is given its arguments in each arm before erasure, so such
+//! a program does not reach these refusals
+//! (RT-NATIVE-NESTED-PATTERN-BEFORE-A-FIELD,
+//! LANG-NATIVE-FUNCTION-IN-ONE-CONSTRUCTOR-DATA-IN-ANOTHER). If a match on an
+//! indexed family is taken apart too, these rows need another form that is kept.
+//! The third row has both programs written without an index, and the second one
+//! without a constructor.
 //!
 //! MEASURED: the first native-build refusal of two programs, and the output and
-//! exit code of a third against `ken run`.
+//! exit code of three others against `ken run`.
 //! CLAIMED: a framed callee's call-local result, and two unequal results for
 //! one framed callee, each refuse with their own reason. Without a frame, two
 //! unequal results do not conflict.
@@ -58,16 +63,16 @@ import Capability.Process.Exit (host_bind, host_console, host_program, host_pure
 /// `keep` owns an oriented frame (the function in `f` binds its variable `h`).
 /// The function in `g` calls `keep` under its own type binder `t`, so that
 /// call's result `HostIO ReadOnly t` mentions a call-local binder.
-const CALL_LOCAL: &str = r#"data Step (s : Type) : Type where { MkStep : (HostIO ReadOnly s → HostIO ReadOnly s) → Step s }
-data Any : Type 1 where { MkAny : ((t : Type) → t → HostIO ReadOnly t) → Any }
+const CALL_LOCAL: &str = r#"data Step (s : Type) : Bool → Type where { MkStep : (HostIO ReadOnly s → HostIO ReadOnly s) → Step s True }
+data Any : Bool → Type 1 where { MkAny : ((t : Type) → t → HostIO ReadOnly t) → Any True }
 
 proc keep (s : Type) (x : s) (n : Nat) : HostIO ReadOnly s visits [Console] =
   match n {
     Zero ↦ host_pure ReadOnly s x ;
-    Suc m ↦ let f : Step s = match m {
+    Suc m ↦ let f : Step s True = match m {
         Zero ↦ MkStep s (\h. host_bind ReadOnly s s h (\y. host_pure ReadOnly s y)) ;
         Suc k ↦ MkStep s (\h. h)
-      } in let g : Any = match m {
+      } in let g : Any True = match m {
         Zero ↦ MkAny (\t. \y. keep t y m) ;
         Suc k ↦ MkAny (\t. \y. keep t y k)
       } in match f { MkStep step ↦ match g { MkAny any ↦ step (any s x) } }
@@ -81,12 +86,12 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
 
 /// `twice` owns an oriented frame and calls itself at `Bool` and at its own
 /// `s`: two owner-relative results that differ, for one shared endpoint.
-const DISAGREEING: &str = r#"data Step (s : Type) : Type where { MkStep : (HostIO ReadOnly Bool → HostIO ReadOnly s) → Step s }
+const DISAGREEING: &str = r#"data Step (s : Type) : Bool → Type where { MkStep : (HostIO ReadOnly Bool → HostIO ReadOnly s) → Step s True }
 
 proc twice (s : Type) (x : s) (n : Nat) : HostIO ReadOnly s visits [Console] =
   match n {
     Zero ↦ host_pure ReadOnly s x ;
-    Suc m ↦ let f : Step s = match m {
+    Suc m ↦ let f : Step s True = match m {
         Zero ↦ MkStep s (\h. host_bind ReadOnly Bool s h (\b. twice s x m)) ;
         Suc k ↦ MkStep s (\h. twice s x k)
       } in match f { MkStep step ↦ step (twice Bool True m) }
@@ -97,6 +102,21 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps ReadOnly)
   host_bind ReadOnly Unit ExitCode (twice Unit MkUnit (Suc (Suc Zero)))
     (\done. host_program ReadOnly (print_line "b"))
 "#;
+
+/// `program` with families that have no index. Each call prints where it ends, and starts one
+/// deeper, so that both arms of each choice run.
+fn without_an_index(program: &str) -> String {
+    program
+        .replace(": Bool → Type", ": Type")
+        .replace("Step s True", "Step s")
+        .replace("Any True", "Any")
+        .replace(
+            "Zero ↦ host_pure ReadOnly s x ;",
+            "Zero ↦ host_bind ReadOnly Unit s (host_console ReadOnly Unit (print_line \"z\"))
+      (\\u. host_pure ReadOnly s x) ;",
+        )
+        .replace("(Suc (Suc Zero))", "(Suc (Suc (Suc Zero)))")
+}
 
 /// The same calls, with `f` applied where it is chosen: `twice` owns no frame.
 /// Its `Zero` arm prints, so a lost or repeated call changes the output.
@@ -206,6 +226,13 @@ fn disagreeing_results_at_one_framed_callee_refuse() {
 
 #[test]
 fn disagreeing_results_without_a_frame_run_as_in_ken_run() {
+    runs_as_in_ken_run(DISAGREEING_WITHOUT_A_FRAME, "z\nz\nb\n");
+    runs_as_in_ken_run(&without_an_index(DISAGREEING), "z\nz\nb\n");
+    runs_as_in_ken_run(&without_an_index(CALL_LOCAL), "z\nb\n");
+}
+
+#[track_caller]
+fn runs_as_in_ken_run(program: &str, output: &str) {
     // An isolated source finds the catalog by searching its ancestors, so the
     // program lies under this checkout's target directory.
     let scratch = Path::new(REPO).join("target/tmp");
@@ -213,7 +240,7 @@ fn disagreeing_results_without_a_frame_run_as_in_ken_run() {
     let scratch = tempfile::tempdir_in(&scratch).expect("isolated native fixture");
     let path = |name: &str| scratch.path().join(name);
     let (source, profile, artifact) = (path("main.ken"), path("profile.json"), path("native"));
-    std::fs::write(&source, format!("{HEADER}{DISAGREEING_WITHOUT_A_FRAME}")).unwrap();
+    std::fs::write(&source, format!("{HEADER}{program}")).unwrap();
     std::fs::write(&profile, PROFILE).unwrap();
     let ken = |command: &str, arguments: &[&Path]| {
         let mut ken = Command::new("timeout");
@@ -232,6 +259,6 @@ fn disagreeing_results_without_a_frame_run_as_in_ken_run() {
     let interpreted = ken("run", &[&source]);
     for (route, run) in [("ken run", interpreted), ("native", native)] {
         assert_eq!(run.status.code(), Some(0), "{route}: {run:?}");
-        assert_eq!(String::from_utf8_lossy(&run.stdout), "z\nz\nb\n", "{route}");
+        assert_eq!(String::from_utf8_lossy(&run.stdout), output, "{route}");
     }
 }

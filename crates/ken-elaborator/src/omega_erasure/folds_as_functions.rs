@@ -729,7 +729,17 @@ fn bound_in_front(
                 })
                 .collect();
             if has_results {
-                share_results(head, ctx, *fam, &mut bound, &marks);
+                let families: Vec<_> = marks.iter().map(families_of).collect();
+                let answer = constant_answer(head.env, *fam, motive);
+                share_results(
+                    head,
+                    ctx,
+                    *fam,
+                    &mut bound,
+                    &marks,
+                    &families,
+                    answer.as_ref(),
+                );
             }
             Term::Elim {
                 fam: *fam,

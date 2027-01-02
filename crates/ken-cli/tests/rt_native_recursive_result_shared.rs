@@ -12,10 +12,9 @@
 //! processor time and the nodes of `PROFILE`; one that doubles its work at 30 levels needs
 //! about a thousand million calls. **CLAIMED:** a result that one run can read more than
 //! once is computed once: at the start of the arm, or, if it can fault, where every run
-//! reads it. **THE GAP:** four kinds still run once per use: a child of a pair that holds
-//! two children, a container that is matched twice, a pair that is answered for a child in
-//! a pair, and a result that can fault and is read twice under a call, but not in every
-//! run.
+//! reads it. **THE GAP:** a result that can fault and is read twice under a call, but not in
+//! every run, still runs once per use. Children in a pair or in a container that is matched
+//! twice are in `rt_native_children_results_shared`.
 #![cfg(target_os = "linux")]
 
 use std::os::unix::process::CommandExt;
@@ -273,9 +272,9 @@ fn answer (n : Int) : Int = total (deep thirty (Leaf n))";
 }
 
 /// Here one variable holds the results of several children, and native code has no value
-/// for them together. The programs build as before, with one call for each read.
+/// for them together. That each is computed once shows in deeper trees only.
 #[test]
-fn results_of_several_children_in_one_variable_are_read_as_before() {
+fn results_of_several_children_in_one_variable_are_right() {
     let two = |read: &str| {
         format!(
             "

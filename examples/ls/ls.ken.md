@@ -7060,24 +7060,10 @@ Measured against coreutils 9.7 with `LC_ALL=C` and `TZ=UTC`:
   version asked for the date of each file and took 80 ms for each. Now each day
   is reckoned once, and `Data.Time.CivilDate` passes over whole years instead of
   counting days.
-- **There is no native program.** The version of this page without options was
-  built by `ken native-build`. This one is refused after two to three minutes:
-
-  ```text
-  error[E0079]: ken native-build: unsupported checked-core expression lowering for
-  decl:native-program::main [host_computation_as_data]: the function passed at
-  checked path [1, 1, 0, 1, 0, 3, 1, 1, 1, 0, 1, 0, 1, 0, 1, 0, 18, 18, 18, 17, 1,
-  0, 11, 2] performs a HostIO computation, but the callee keeps its answer as data;
-  native code cannot keep the computation as data
-  ```
-
-  The function is no procedure. It is one of those given to `map` that quote
-  octets, and quoting divides. Before there were columns, the page was tried
-  with plain recursion in place of `map`. The next refusal was in
-  `Data.Time.TimeFormat`, for a computed number that is passed on, and the one
-  behind it in `Data.Text.PercentTemplate`, whose `span` takes a function:
-  `ClosureArgument: the argument at parameter 0 is not a static lexical
-  closure`.
+- **The tool builds natively.** `ken native-build` took 269 s of processor time. For 48
+  command lines over one folder the program gives what GNU `ls` gives: output,
+  messages and exit status. The folder holds odd names, links, a broken link, modes
+  and dates. The rows of this tool's test run it in the interpreter only.
 - **Records are not used here.** They would suit the settings of this page, but
   a program with a record is refused by `ken native-build`, with `pair body has
   no package-owned expected record/Sigma type`.
