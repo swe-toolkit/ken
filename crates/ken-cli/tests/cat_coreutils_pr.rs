@@ -693,7 +693,7 @@ fn each_divergence_is_as_stated() {
 /// a narrower header. For `--help` and `--version` it has texts of its own.
 fn unsupported_rows() -> Vec<Row> {
     let refused = |args: &str, option: &str| {
-        Row::new("", args).fails(&[&format!("option -{option} is not supported")])
+        Row::new("", args).fails(&[&format!("unsupported option '-{option}'")])
     };
     let help = "\
 usage: pr [+FIRST[:LAST]] [OPTION]... [FILE]...
