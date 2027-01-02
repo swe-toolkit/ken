@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-LINES-TAKEN-WITH-THE-PLAN-OF-SORT
 title: "A native build of sort ends at take_lines: the function that reads a line, a part of the plan, is not known there"
-status: ready
+status: active
 owner: foundation
 size: S
 tier: T1
