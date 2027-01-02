@@ -1,4 +1,5 @@
-//! Which functions that do not recur native code still compiles once and calls.
+//! Which definitions that do not recur native code still compiles once: functions, which it
+//! calls, and constants that are data, which it computes where they are named.
 
 use super::kept_choice::mentions_any;
 use super::*;
@@ -40,10 +41,16 @@ const COPIES_PER_NODE: usize = 16;
 /// type may call itself with them.
 const ANSWER_ARGUMENT_NODES: usize = 4096;
 
-/// The functions beside the recursive ones that native code compiles once, and
-/// the view in which they and `barriers`, the recursive ones, are opaque.
-/// `answers` are the primitive types a kept function may answer, `absent` those
+/// The definitions beside the recursive ones that native code compiles once, and
+/// the view in which the functions among them and `barriers`, the recursive ones, are
+/// opaque. `answers` are the primitive types a kept function may answer, `absent` those
 /// native code has no value for.
+///
+/// A constant is kept if its type is data through and through, its normal form is a
+/// [finished](is_finished) value, and that is as large as a kept function's. One use is
+/// enough: a large value written in place costs its caller more than a declaration of its
+/// own. It is not opaque, as a type or a primitive can depend on its value. The normalizer
+/// leaves a reference to it, except where a match looks at it (`StrictHead::looked_at`).
 ///
 /// With `procedures`, a function that answers a host computation is kept too, if it is
 /// large and would be written out at more than one place. Its call performs, as that of a
@@ -103,11 +110,19 @@ pub(crate) fn kept_functions(
             **id != main && !env.is_recursive_transparent(**id) && !uses.as_value.contains(id)
         })
         .filter_map(|(id, body)| {
-            let performs = performs(*id, body);
-            (performs || plain_signature(env, *id, body, answers, absent))
-                .then(|| (*id, (reached(&bodies, *id), performs)))
+            let kind = if performs(*id, body) {
+                Kind::Procedure
+            } else if plain_signature(env, *id, body, answers, absent) {
+                Kind::Function
+            } else if is_plain_constant(env, *id, absent) {
+                Kind::Constant
+            } else {
+                return None;
+            };
+            Some((*id, (reached(&bodies, *id), kind)))
         })
         .collect();
+    let faults = Reach::of_primitives(env);
     let mut memo = ClassifyMemo::measuring();
     let mut view = env.with_recursion_barriers(&barriers)?;
     let mut work = KeptWork {
@@ -126,13 +141,14 @@ pub(crate) fn kept_functions(
         let ready: Vec<_> = waiting
             .iter()
             .filter(|(_, (below, _))| !below.iter().any(|id| waiting.contains_key(id)))
-            .map(|(id, (_, performs))| (*id, *performs))
+            .map(|(id, (_, kind))| (*id, *kind))
             .collect();
         assert!(!ready.is_empty(), "a function that reaches itself recurs");
         ready.iter().for_each(|(id, _)| drop(waiting.remove(id)));
         let large: Vec<_> = ready
             .into_iter()
-            .filter_map(|(id, performs)| {
+            .filter_map(|(id, kind)| {
+                let performs = kind == Kind::Procedure;
                 let ctx = &mut Context::new();
                 let room = room(&bodies, id);
                 let open = uses.open.contains(&id);
@@ -162,6 +178,15 @@ pub(crate) fn kept_functions(
                     return None;
                 }
                 let nodes = nodes_written_out(&normal);
+                if kind == Kind::Constant {
+                    let is_kept = nodes >= least
+                        && is_finished(env, &work.kept, &normal)
+                        && !faults.evaluation_reaches(env, 0, &normal);
+                    if is_kept {
+                        work.kept.constants.insert(id);
+                    }
+                    return None;
+                }
                 if nodes < least {
                     work.kept.small.insert(id, nodes);
                 }
@@ -183,6 +208,14 @@ pub(crate) fn kept_functions(
         }
     }
     Ok((work.kept, view))
+}
+
+/// What a definition is kept as.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Function,
+    Procedure,
+    Constant,
 }
 
 /// Every constant that the body of `id` names where it runs, or that the body
@@ -354,6 +387,9 @@ pub(crate) struct KeptFunction {
 #[derive(Default)]
 pub(crate) struct KeptFunctions {
     pub(super) functions: BTreeMap<GlobalId, KeptFunction>,
+    /// The constants that are compiled once. Each is a [finished](is_finished) value, so a
+    /// reference to one may be copied, moved and dropped.
+    pub(super) constants: BTreeSet<GlobalId>,
     /// The nodes of the normal form of each function that was measured and is too small to be
     /// kept: see [`nodes_written_out`]. One that grew, or whose measurement was not finished,
     /// has no size here. Nor has a procedure that stands at one place, or any in a try that
@@ -377,7 +413,12 @@ impl KeptFunctions {
     }
 
     pub(crate) fn ids(&self) -> impl Iterator<Item = &GlobalId> {
-        self.functions.keys()
+        self.functions.keys().chain(&self.constants)
+    }
+
+    /// Whether `id` is a constant that is compiled once.
+    pub(super) fn is_constant(&self, id: GlobalId) -> bool {
+        self.constants.contains(&id)
     }
 }
 
@@ -923,6 +964,43 @@ fn plain_signature(
     level_params.is_empty()
         && plain_arrows(env, &ty, answers, absent)
             .is_some_and(|count| leading_lambdas(body) >= count)
+}
+
+/// Whether `id` is a constant that is data through and through.
+fn is_plain_constant(env: &GlobalEnv, id: GlobalId, absent: &[GlobalId]) -> bool {
+    env.const_type(id).is_some_and(|(level_params, ty)| {
+        level_params.is_empty() && plain(env, &Context::new(), &ty, absent)
+    })
+}
+
+/// Whether the normal form `t` of a constant is a value with nothing left to compute but
+/// primitives: constructors, literals, kept constants, and `let`s of these. A match, a fold
+/// or a call would run again at each use of the constant.
+fn is_finished(env: &GlobalEnv, kept: &KeptFunctions, t: &Term) -> bool {
+    let finished = |t: &Term| is_finished(env, kept, t);
+    match t {
+        Term::Var(_) | Term::IntLit(_) => true,
+        Term::Ascript(x, _) => finished(x),
+        Term::Let { val, body, .. } => finished(val) && finished(body),
+        Term::Const { .. } | Term::Constructor { .. } | Term::App(..) => {
+            let (args, waits) = application_arguments(env, t);
+            match application_head(t) {
+                Term::Constructor { id, .. } => {
+                    let types = env
+                        .constructor(*id)
+                        .map_or(0, |(family, _)| family.params.len());
+                    args.into_iter().skip(types).all(finished)
+                }
+                Term::Const { id, .. } if kept.is_constant(*id) => true,
+                Term::Const { id, .. } => {
+                    let is_primitive = matches!(env.lookup(*id), Some(Decl::Primitive { .. }));
+                    is_primitive && !waits && args.into_iter().all(finished)
+                }
+                _ => false,
+            }
+        }
+        _ => false,
+    }
 }
 
 /// Whether `id` takes plain data only, at least one, where a resource and a capability count
@@ -1585,6 +1663,46 @@ proc Root (b : Bytes) (file : Resource ResourceKind.FsHandle) : HostIO FullAcces
         );
         assert_eq!(kept, ["large", "of_file"]);
         assert!(small.contains(&"small".to_string()), "{small:?}");
+    }
+
+    /// Durable invariant (Architect evt_7bq1pds5yj08s). MEASURED: which constants of one
+    /// program are kept. CLAIMED: one that is data, finished and large is, also if it names
+    /// another or computes with primitives. One is not if it calls a function, can fault, is
+    /// small, holds a function, or takes a parameter. None of them has a size. THE GAP: what
+    /// that does to a program, which `rt_native_constant_compiled_once` shows.
+    #[test]
+    fn a_large_constant_is_kept_if_nothing_in_it_runs_again() {
+        let table = |name: &str, number: &str| {
+            let rows = (0..12).fold("Nil Row".to_string(), |rows, at| {
+                format!("Cons Row (MkRow {number} b\"row {at}\" True) ({rows})")
+            });
+            format!("const {name} : List Row = {rows}\n")
+        };
+        let [kept, small] = kept_of(&format!(
+            "data Row = MkRow Int Bytes Bool
+data Op = MkOp (Int → Int)
+data Both = MkBoth (List Row) (List Int)
+fn twice (x : Nat) : Int = match x {{ Zero ↦ 0; Suc y ↦ add_int 2 (twice y) }}
+{}{}{}{}const few : List Int = Cons Int 1 (Nil Int)
+const names_one : Both = MkBoth table ({}Nil Int{})
+const functions : List Op = {}Nil Op{}
+fn Root (x : Int) : Int = match functions {{ Nil ↦ 0; Cons _ _ ↦ size (Cons (List Row) table
+  (Cons (List Row) computed (Cons (List Row) calls (Cons (List Row) faults (Nil (List Row)))))) few names_one }}
+fn size (xs : List (List Row)) (ys : List Int) (z : Both) : Int = match xs {{ Nil ↦ 0; Cons _ r ↦ size r ys z }}
+",
+            table("table", "7"),
+            table("computed", "(add_int 3 4)"),
+            table("calls", "(twice (Suc Zero))"),
+            table("faults", "(div_int 1 0)"),
+            "Cons Int 1 (".repeat(40),
+            ")".repeat(40),
+            "Cons Op (MkOp (λx. add_int x 1)) (".repeat(30),
+            ")".repeat(30),
+        ));
+        assert_eq!(kept, ["computed", "names_one", "table"]);
+        for name in ["few", "table", "calls", "faults", "functions"] {
+            assert!(!small.contains(&name.to_string()), "{name}: {small:?}");
+        }
     }
 
     /// Durable invariant (Architect evt_2z9tjk1nzp5cr). MEASURED: which functions have a size

@@ -124,6 +124,33 @@ return status != 0 || result[0] == 0 || result[1] != 0;"
     assert_eq!(run(&control, &["5"]).stdout, b"20000000000000000020\n");
 }
 
+/// A large table of the library that two exports read. It is compiled once, as a declaration
+/// that is no export.
+#[test]
+fn a_table_that_two_exports_read_stays_in_the_library() {
+    let rows = (0..20).rev().fold("Nil Row".to_string(), |rest, at| {
+        format!("Cons Row (MkRow ({at} : Int) \"text {at:02}\") ({rest})")
+    });
+    let library = format!(
+        "data Row = MkRow Int String
+const table : List Row = {rows}
+fn find (rows : List Row) (key : Int) : Int = match rows {{ Nil ↦ (3 : Int);
+  Cons row rest ↦ match row {{ MkRow n text ↦ match eq_int n key {{
+    True ↦ bytes_length (bytes_encode text); False ↦ add_int (1 : Int) (find rest key) }} }} }}
+pub fn first_way (key : Int) : Int = find table key
+pub fn second_way (key : Int) : Int =
+  add_int (find table key) (find table (add_int key (5 : Int)))
+"
+    );
+    all_answer(
+        &[("L", &library, &["first_way", "second_way"])],
+        "import L (first_way, second_way)
+fn answer (n : Int) : Int = add_int (mul_int (first_way n) (100 : Int)) (second_way n)
+",
+        &[(&["0", "3", "17", "40"], "719\n1025\n2447\n2346\n")],
+    );
+}
+
 /// §4.3: a second word that is not zero traps, where the program reads an answer and
 /// where the library reads an argument.
 #[test]
