@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-LOOP-OVER-BLOCKS-OF-DD
 title: "Ordinary code: a function chosen at run time with a match in it, handed to a fold over a tree, ends the native build with an error of the compiler about itself"
-status: active
+status: merged
 owner: verify
 size: S
 tier: T1

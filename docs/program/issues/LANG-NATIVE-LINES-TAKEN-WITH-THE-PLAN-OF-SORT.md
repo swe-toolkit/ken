@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-FUNCTIONS-IN-A-LIST-MADE-AT-RUN-TIME]
-blocks: []
+blocks: [RT-NATIVE-ONE-FUNCTION-OF-SORT-IS-TOO-LARGE]
 github: null
 origin: "runtime-qa evt_29cwk2tjq6zkv, 2027-01-02: the one native build of sort on the tree of UNION-94. Operator 2026-12-31: clear the common native refusals before linux ABI 2."
 ---
@@ -16,7 +16,9 @@ origin: "runtime-qa evt_29cwk2tjq6zkv, 2027-01-02: the one native build of sort 
 
 ## Objective
 
-`examples/sort` builds natively, unchanged, and equals `ken run`.
+The plan of `sort` reaches the loop that gets it. (Recut 2027-01-02: with the repair
+`sort` stops later, at the size of one function. That, and the build of the whole
+`sort`, is `RT-NATIVE-ONE-FUNCTION-OF-SORT-IS-TOO-LARGE`.)
 
 ## Fixed inputs
 
@@ -42,9 +44,7 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 - **AC-0, before code.** A small program with the same refusal, and the cause, go to
   the Architect.
-- **AC-1.** `examples/sort`, unchanged, builds and equals `ken run` in the rows of
-  `cat_coreutils_sort.rs` that need no clock. Time, memory and size are in the
-  handoff.
+- **AC-1.** The native build of `examples/sort`, unchanged, passes `take_lines`.
 - **AC-2.** The small program is a row. Without the repair it is red.
 - **No program that builds today is refused.** CI is green.
 
