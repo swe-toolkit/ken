@@ -6,10 +6,10 @@
 //! let-bound, and the bracket's own release continuation captures it, so
 //! response specialization needs a static source for that let.
 //!
-//! Promise class of each row: durable invariant. Status and both output streams agree
-//! with `ken run`. Every row but `y3` returns the arm's field as its exit
-//!   status, so an arm that lost its value cannot pass; `y3` takes an error
-//!   arm, whose status is fixed.
+//! Promise class of each row: durable invariant. Status and both output
+//! streams agree with `ken run`. Every row but `y3` returns the arm's field as
+//! its exit status, so an arm that lost its value cannot pass; `y3` takes an
+//! error arm, whose status is fixed.
 //!
 //! MEASURED: exit status and streams of one run per program.
 //! CLAIMED: a join has its own let slot as its source when its arms build

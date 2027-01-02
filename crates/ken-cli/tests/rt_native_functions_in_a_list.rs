@@ -287,6 +287,46 @@ fn answer (args : List Bytes) : Int =
     }
 }
 
+/// AC-4. A list of functions beside a choice whose type names its function, `Tagged f`. The
+/// choice needs LANG-NATIVE-FUNCTION-IN-ONE-CONSTRUCTOR-DATA-IN-ANOTHER, and the list needs
+/// this package: with one of the two alone the build refuses. The functions of the list have
+/// the type of the chosen one, or another one.
+#[test]
+fn a_list_beside_a_choice_that_names_its_function() {
+    let choice = "data Tagged (f : Int → Int) : Type where { MkTagged : Int → Tagged f }
+data Cert : Type where { MkCert : (f : Int → Int) → List Int → Tagged f → Cert }
+fn sizes (xs : List Bytes) : List Int = match xs { Nil ↦ Nil Int; Cons x r ↦ Cons Int (bytes_length x) (sizes r) }
+fn total (xs : List Int) : Int = match xs { Nil ↦ 0; Cons x r ↦ add_int x (total r) }
+fn at (xs : List Int) (i : Int) : Int = match xs { Nil ↦ 0; Cons x r ↦ match leq_int i 0 { True ↦ x; False ↦ at r (sub_int i 1) } }
+fn last (xs : List Int) : Option (List Int) = match xs { Nil ↦ None (List Int); Cons x r ↦ match r { Nil ↦ Some (List Int) (Cons Int x (Nil Int)); Cons _ _ ↦ last r } }
+fn check (f : Int → Int) (xs : List Int) : Option (Tagged f) = match xs {
+  Nil ↦ Some (Tagged f) (MkTagged f (f 1)); Cons x r ↦ match leq_int 3 x { True ↦ None (Tagged f); False ↦ check f r } }
+fn worth (f : Int → Int) (t : Tagged f) : Int = match t { MkTagged n ↦ add_int n (f 0) }
+fn make (xs : List Int) : Option Cert = match last xs { None ↦ None Cert; Some c ↦
+  let f = at c in match check f xs { None ↦ None Cert; Some t ↦ Some Cert (MkCert f c t) } }
+fn answer (args : List Bytes) : Int = let xs : List Int = sizes args in add_int (every (outs xs 1) 2)
+  (match make xs { None ↦ 5; Some k ↦ match k { MkCert f ys t ↦ add_int (worth f t) (total ys) } })";
+    for (name, list, codes) in [
+        (
+            "functions of another type",
+            "def Two = Int → Int → Int
+fn outs (xs : List Int) (d : Int) : List Two = match xs { Nil ↦ Nil Two;
+  Cons x r ↦ Cons Two (λa b. add_int (add_int a b) (add_int x d)) (outs r (add_int d 1)) }
+fn every (os : List Two) (s : Int) : Int = match os { Nil ↦ s; Cons f r ↦ every r (f s 1) }",
+            [7, 7, 14, 22],
+        ),
+        (
+            "functions of the same type",
+            "fn outs (xs : List Int) (d : Int) : List (Int → Int) = match xs { Nil ↦ no;
+  Cons x r ↦ Cons (Int → Int) (λa. add_int a (add_int x d)) (outs r (add_int d 1)) }
+fn every (os : List (Int → Int)) (s : Int) : Int = all os s",
+            [7, 6, 12, 19],
+        ),
+    ] {
+        Program::new(&format!("{list}\n{choice}")).answers(name, codes);
+    }
+}
+
 const SAY: &str = "
 proc say (to : ConsoleStream) (a : Bytes) (b : Bytes) : HostIO FullAccess Unit visits [Console] =
   host_bind FullAccess (Result IOError Unit) Unit
