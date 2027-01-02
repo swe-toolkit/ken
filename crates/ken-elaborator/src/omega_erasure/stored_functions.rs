@@ -41,8 +41,10 @@ const MOST_FUNCTIONS: usize = 64;
 /// The most nodes that the functions of one type may have together, as they are written for a
 /// call. Each call holds all of them, and each of them the calls of the next type, so types
 /// whose functions use each other in a row would otherwise make a program of any size. With
-/// more, the program is not written again. The largest sum in a program that was written to do
-/// something was 120, and 17 in `tee`.
+/// more, the type is left out, and if one of its functions calls one of another type, the
+/// program is not written again. That also refuses a program in which such a type would be
+/// gone before it runs. The largest sum in a program that was written to do something was 120,
+/// and 17 in `tee`.
 const MOST_NODES: usize = 500;
 
 /// The program written again.
@@ -478,6 +480,7 @@ impl<'a> Rewriting<'a> {
         second.changed_families = first.changed_families;
         second.changed = first.changed;
         second.definitions = first.definitions;
+        second.calls_of = first.calls_of;
         let main = second.write(&order)?;
         Ok((second, main))
     }
@@ -1525,9 +1528,15 @@ impl<'a> Rewriting<'a> {
             let of_type = self.written.iter().filter(|((of, _), _)| *of == i);
             let nodes: usize = of_type.map(|(_, t)| nodes_written_out(t)).sum();
             if nodes > MOST_NODES {
-                // Values of the type are stored, so the program would be refused without it
-                // too, and only after all the work for the other types.
-                return Err(Stop::GiveUp);
+                // Types whose functions call each other in a row grow with each type, and the
+                // work for the smaller ones would be for nothing. Functions that are large by
+                // themselves may be gone before the program runs, so their type is left out.
+                let calls = |j| self.calls_of.get(&(i, j)).is_some_and(|to| !to.is_empty());
+                let calls_another = (0..self.functions[i].len()).any(calls);
+                return Err(match calls_another {
+                    true => Stop::GiveUp,
+                    false => Stop::LeaveOut(i),
+                });
             }
         }
         Ok(written)
@@ -2033,9 +2042,11 @@ fn run (k : Nat) (n : Int) : Int = all (outs k n) 2",
     /// The limit for the functions of one type together. Promise class: durable invariant; the
     /// number itself is a budget, and the row takes it from `MOST_NODES`. MEASURED: the nodes
     /// of the written functions, and whether the program is written again, with none, with one
-    /// node less than the limit, at the limit, and with one more. CLAIMED: the limit decides
-    /// that: the program above it differs from the one at it by one name in the list. GAP:
-    /// what it is for, the growth through many types, stands in `rt_native_functions_in_a_list`.
+    /// node less than the limit, at the limit, and with one more; and the same for functions
+    /// that call one of another type, few and many. CLAIMED: the limit decides that: the
+    /// program above it differs from the one at it by one name in the list. Above it the type
+    /// is left out, and only if its functions call another type no other type is stored
+    /// either. GAP: what both are for stands in `rt_native_functions_in_a_list`.
     #[test]
     fn the_functions_of_one_type_have_a_limit_together() {
         let steps =
@@ -2071,7 +2082,7 @@ fn run (n : Nat) : Nat = each ({list}) n"
             };
             let round = Rewriting::declared(program, &found);
             if nodes > MOST_NODES {
-                assert!(matches!(round, Err(Stop::GiveUp)), "{name}");
+                assert!(matches!(round, Err(Stop::LeaveOut(0))), "{name}");
                 assert!(with_stored_functions(program).is_none(), "{name}");
                 continue;
             }
@@ -2082,6 +2093,32 @@ fn run (n : Nat) : Nat = each ({list}) n"
             let written = round.written.values().map(nodes_written_out);
             assert_eq!(written.sum::<usize>(), nodes, "{name}");
             assert!(with_stored_functions(program).is_some(), "{name}");
+        }
+
+        for (count, is_written) in [(2, true), (10, false)] {
+            let list = (20..20 + count).fold("Nil Two".to_string(), |rest, count| {
+                format!("Cons Two (λa b. {}) ({rest})", steps(count, "f a"))
+            });
+            let env = elaborated(&format!(
+                "def Two = Nat → Nat → Nat
+fn ones (k : Nat) : List (Nat → Nat) = match k {{ Zero ↦ Nil (Nat → Nat); Suc m ↦ Cons (Nat → Nat) (λt. Suc t) (ones m) }}
+fn twos (os : List (Nat → Nat)) : List Two = match os {{ Nil ↦ Nil Two; Cons f r ↦ {list} }}
+fn each (os : List Two) (s : Nat) : Nat = match os {{ Nil ↦ s; Cons f r ↦ each r (f s s) }}
+fn run (n : Nat) : Nat = each (twos (ones n)) n"
+            ));
+            let program = storing(&env);
+            let found = Found {
+                types: stored_types(&program),
+                ..Found::default()
+            };
+            let round = Rewriting::declared(program, &found);
+            assert_eq!(round.is_ok(), is_written, "{count} functions");
+            assert!(is_written || matches!(round, Err(Stop::GiveUp)), "{count}");
+            assert_eq!(
+                with_stored_functions(program).is_some(),
+                is_written,
+                "{count}"
+            );
         }
     }
 }

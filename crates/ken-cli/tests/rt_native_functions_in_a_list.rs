@@ -352,6 +352,25 @@ proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullA
     }
 }
 
+/// A function that is too large to be stored, in a value that is taken apart at once: it is
+/// gone before the program runs. So its type is left out, and the list beside it is stored
+/// all the same.
+#[test]
+fn a_list_beside_a_large_function_that_is_gone() {
+    let large = (2..=71).fold("a".to_string(), |rest, k| {
+        format!("add_int (mul_int ({rest}) {k}) b")
+    });
+    Program::new(&format!(
+        "def Two = Int → Int → Int
+data Box = MkBox Two
+fn open (b : Box) (n : Int) : Int = match b {{ MkBox f ↦ f n 2 }}
+fn outs (k : Nat) (n : Int) : List (Int → Int) = match k {{ Zero ↦ no; Suc m ↦ Cons (Int → Int) (λt. add_int t n) (outs m (add_int n 1)) }}
+fn answer (args : List Bytes) : Int = let n : Int = count args in
+  add_int (all (outs (nat args) n) 1) (open (MkBox (λa b. mod_int ({large}) 97)) n)"
+    ))
+    .answers("a list and a box", [51, 65, 82, 102]);
+}
+
 const SAY: &str = "
 proc say (to : ConsoleStream) (a : Bytes) (b : Bytes) : HostIO FullAccess Unit visits [Console] =
   host_bind FullAccess (Result IOError Unit) Unit
