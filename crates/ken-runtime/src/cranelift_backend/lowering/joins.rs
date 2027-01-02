@@ -3028,6 +3028,73 @@ pub(super) fn joined_value_continues(joined: &LoweringOperand) -> bool {
 }
 
 impl<'a> Lowering<'a> {
+    /// The joins that the closing checks of this function ask for.
+    fn closed_joins(&self) -> Result<&BTreeSet<StaticOriginId>, CraneliftBackendError> {
+        self.function_local.closed_joins.as_ref().ok_or_else(|| {
+            backend_module(
+                LoweringCause::PlannerInvariant,
+                "a function without joins of its own reached a closing check".to_string(),
+            )
+        })
+    }
+
+    /// Settle the joins that were left out behind a trap in an arm that no run reaches: those
+    /// of the arm, or all of this function if its own body `unit_body` stands in such an arm.
+    /// The arm is then another function's. What was emitted stays emitted.
+    fn close_dead_arms(
+        &mut self,
+        unit_body: Option<StaticOriginId>,
+    ) -> Result<(), CraneliftBackendError> {
+        if self.function_local.dead_arms.is_empty() {
+            return Ok(());
+        }
+        let whole = match unit_body {
+            Some(body) => self.provably_dead_arm_body_for_relay(body)?.is_some(),
+            None => false,
+        };
+        let mut joins = BTreeSet::new();
+        if whole {
+            joins.extend(self.closed_joins()?.iter().copied());
+        } else {
+            for arm in &self.function_local.dead_arms {
+                let plan = &self.static_transition_plan;
+                joins.extend(plan.source_join_origins_in_owner_subtree(*arm)?);
+            }
+        }
+        let local = &mut self.function_local;
+        let left_out = joins.difference(&local.consumed_join_origins).copied();
+        local.dispositioned_join_origins.extend(left_out);
+        Ok(())
+    }
+
+    /// Whether this function may not lower `body`, a closure's, in place: it has a join
+    /// that the closing check of this function would refuse, or a reference to a
+    /// declaration that this function has no target for. Both stand in the body's own unit.
+    pub(super) fn belongs_to_its_unit(
+        &self,
+        body: StaticOriginId,
+    ) -> Result<bool, CraneliftBackendError> {
+        let local = &self.function_local;
+        if !local.unit_calls.contains_key(&body) {
+            return Ok(false);
+        }
+        let plan = &self.static_transition_plan;
+        for origin in plan.source_origins_in_owner_subtree(body)? {
+            let closed = local.closed_joins.as_ref();
+            let foreign_join = closed.is_some_and(|own| !own.contains(&origin))
+                && plan.join_plan_token_if_planned(origin)?.is_some();
+            if foreign_join
+                || (plan.is_declaration_reference(origin)?
+                    && !local.declaration_calls.contains_key(&origin))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+impl<'a> Lowering<'a> {
         /// Close AC-14 at the generated-function boundary.
         ///
         /// Duplicate consumption already rejects at [`Self::consume_join_plan`].
@@ -3042,10 +3109,11 @@ impl<'a> Lowering<'a> {
             body_occurrence: StaticOriginId,
         ) -> Result<(), CraneliftBackendError> {
             self.close_statically_unselected_match_cases()?;
-            let required = self
-                .static_transition_plan
-                .required_join_origins(function, body_occurrence)?;
+            self.close_dead_arms(Some(body_occurrence))?;
+            let required = self.closed_joins()?.clone();
             let outcome = self.finalize_join_disposition(&required);
+            #[cfg(not(any(test, feature = "checked-ih-realization-observation")))]
+            let _ = function;
             #[cfg(any(test, feature = "checked-ih-realization-observation"))]
             if outcome.is_ok() {
                 record_checked_ih_realization_observation(
@@ -3142,10 +3210,11 @@ impl<'a> Lowering<'a> {
         /// own copy of its effect and operation-argument subtrees.
         pub(super) fn validate_response_join_plan_consumption(
             &mut self,
-            required: &BTreeSet<StaticOriginId>,
         ) -> Result<(), CraneliftBackendError> {
             self.close_statically_unselected_match_cases()?;
-            let outcome = self.finalize_join_disposition(required);
+            self.close_dead_arms(None)?;
+            let required = self.closed_joins()?.clone();
+            let outcome = self.finalize_join_disposition(&required);
             #[cfg(any(test, feature = "checked-ih-realization-observation"))]
             if outcome.is_ok() {
                 if let Some(GraftedSpineFunctionScope::Response(id)) =
@@ -3264,23 +3333,9 @@ impl<'a> Lowering<'a> {
         /// closes the remaining SSA dominance and use-def obligations.
         pub(super) fn validate_materialized_dead_join_cfg(
             &self,
-            function: PredeclaredFunctionId,
-            body_occurrence: StaticOriginId,
             func: &Function,
         ) -> Result<(), CraneliftBackendError> {
-            let required = self
-                .static_transition_plan
-                .required_join_origins(function, body_occurrence)?;
-            self.validate_materialized_dead_join_cfg_for(&required, func)
-        }
-}
-
-impl<'a> Lowering<'a> {
-        pub(super) fn validate_materialized_dead_join_cfg_for(
-            &self,
-            required: &BTreeSet<StaticOriginId>,
-            func: &Function,
-        ) -> Result<(), CraneliftBackendError> {
+            let required = self.closed_joins()?;
             if !self.function_local.join_disposition_finalized {
                 return Err(backend_module(LoweringCause::FinishedCode,
                     "generated function checked materialized joins before final disposition"

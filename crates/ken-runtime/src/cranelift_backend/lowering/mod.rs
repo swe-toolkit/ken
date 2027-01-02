@@ -1456,8 +1456,10 @@ impl ArtifactHelpers<'_> {
             declaration_calls: BTreeMap::new(),
             trap_exit,
             terminal_result_origins: BTreeSet::new(),
+            closed_joins: None,
             consumed_join_origins: BTreeSet::new(),
             dispositioned_join_origins: BTreeSet::new(),
+            dead_arms: BTreeSet::new(),
             join_disposition_finalized: false,
             final_reachable_join_origins: BTreeSet::new(),
             materialized_join_blocks: BTreeMap::new(),
@@ -1885,6 +1887,9 @@ struct FunctionLocalRefs {
     /// position. Process-exit constructors are normalized only at these
     /// occurrences, never merely because an exit-shaped value appears nested.
     terminal_result_origins: BTreeSet<StaticOriginId>,
+    /// The joins that the closing check of this function asks for, and no others. `None` for
+    /// a function that has no such check.
+    closed_joins: Option<BTreeSet<StaticOriginId>>,
     /// Join-plan entries consumed while defining this function.  Each
     /// `FunctionLocalRefs` is freshly declared for one generated function, so
     /// this set cannot alias consumption across unit bodies.
@@ -1896,6 +1901,9 @@ struct FunctionLocalRefs {
     /// entering a dead join rejects, while failing to disposition one leaves
     /// the generated-function closure check red.
     dispositioned_join_origins: BTreeSet<StaticOriginId>,
+    /// The bodies of arms that no run reaches, of which an effect was lowered to a trap. Their
+    /// joins are settled when this function is closed.
+    dead_arms: BTreeSet<StaticOriginId>,
     /// Whether the owner-bound reachable/dead partition has been closed.
     ///
     /// The boolean is separate from either partition because a generated

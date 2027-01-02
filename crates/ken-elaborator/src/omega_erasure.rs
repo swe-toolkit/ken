@@ -22,6 +22,7 @@ mod harmless_parameters;
 mod kept_choice;
 mod kept_functions;
 mod names_written_out;
+mod short_proofs;
 mod stored_functions;
 mod taken_apart;
 pub(crate) use answers_functions::{all_arguments, with_all_arguments};
@@ -502,20 +503,21 @@ pub(crate) fn map_children(term: &Term, map: &mut dyn FnMut(&Term) -> Term) -> T
     }
 }
 
-/// `ty` with every projection of a written-out pair taken, and no other step: anything more
+/// `t` with every projection of a written-out pair taken, and no other step: anything more
 /// could unfold a definition whose body the kernel infers no type for. It drops the pair's
-/// other half, so it is for types alone, where nothing runs.
-fn take_pair_projections(ty: &Term) -> Term {
-    match map_children(ty, &mut take_pair_projections) {
-        Term::Proj1(pair) => match *pair {
-            Term::Pair(first, _) => *first,
-            pair => Term::proj1(pair),
+/// other half, so it is for types, proofs and definitions in the kernel's context, where
+/// nothing runs.
+fn take_pair_projections(t: &Term) -> Term {
+    match map_children(t, &mut take_pair_projections) {
+        Term::Proj1(pair) => match pair_parts(&pair) {
+            Some((first, _)) => first.clone(),
+            None => Term::Proj1(pair),
         },
-        Term::Proj2(pair) => match *pair {
-            Term::Pair(_, second) => *second,
-            pair => Term::proj2(pair),
+        Term::Proj2(pair) => match pair_parts(&pair) {
+            Some((_, second)) => second.clone(),
+            None => Term::Proj2(pair),
         },
-        ty => ty,
+        t => t,
     }
 }
 
@@ -1966,12 +1968,18 @@ impl Scope {
     fn bind(&mut self, env: &GlobalEnv, ty: &Term, val: &Term) {
         self.defined.borrow_mut().remove(&self.types.len());
         self.run.push(ty.clone());
-        let defined = self.types.define(env, ty.clone(), val.clone()).or_else(|_| {
-            // The value's motives lost their ascriptions, as in `infer_node`. The type can
-            // name a part of a written-out pair, as in `keep_bindings`.
-            let hinted = reascribe_motives(env, &mut self.types.clone(), val)?;
-            self.types.define(env, take_pair_projections(ty), hinted)
-        });
+        // In short form, so that the value has one spelling here and in a proof about it
+        // (`short_proofs`). If the kernel does not accept that, as the value is written.
+        let short_ty = take_pair_projections(ty);
+        let mut define = |ty: &Term, val: &Term| {
+            self.types.define(env, ty.clone(), val.clone()).or_else(|_| {
+                // The value's motives lost their ascriptions, as in `infer_node`. The type can
+                // name a part of a written-out pair, as in `keep_bindings`.
+                let hinted = reascribe_motives(env, &mut self.types.clone(), val)?;
+                self.types.define(env, short_ty.clone(), hinted)
+            })
+        };
+        let defined = define(&short_ty, &take_pair_projections(val)).or_else(|_| define(ty, val));
         if let Err(error) = defined {
             debug_assert!(false, "a kept value does not have its type: {error}");
             self.types.push(ty.clone());
@@ -2579,6 +2587,9 @@ impl StrictHead<'_> {
         let by = (ctx.len() - depth) as i64;
         let body = shift(&body, by, 1);
         let ty = weaken(&ty, by);
+        v = self.with_short_proofs(ctx, v, &ty);
+        #[cfg(test)]
+        LARGEST_VALUE.with(|nodes| nodes.set(nodes.get().max(node_count(&v))));
         let faults = self.work.faults.evaluation_reaches(self.env, ctx.len(), &v);
         let shares = shares && self.shareable(ctx, &v, &ty) && !builds_value(self.env, &v);
         let repeated = once;
@@ -5780,6 +5791,8 @@ pub(crate) fn checked_body_preorder_id_at_path(
 thread_local! {
     /// How many bodies were reduced with their variable bound, or to learn what they run first.
     pub(crate) static BODIES_REDUCED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The nodes of the largest value that was finished and then written at its uses.
+    static LARGEST_VALUE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]

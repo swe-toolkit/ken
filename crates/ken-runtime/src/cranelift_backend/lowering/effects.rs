@@ -628,10 +628,9 @@ impl<'a> Lowering<'a> {
     /// this identical refusal.
     ///
     /// The `"neither emitted nor statically unselected"` refusal stays as the
-    /// fail-closed backstop, and `validate_materialized_dead_join_cfg` still
-    /// runs afterwards -- it additionally requires the emitted and dispositioned
-    /// sets to be DISJOINT, so dispositioning a join that was in fact emitted
-    /// refuses rather than passing.
+    /// fail-closed backstop. A join of the arm that was emitted before the trap
+    /// stays an emitted one, as in
+    /// [`Self::disposition_statically_unselected_source_subtree`].
     pub(super) fn provably_dead_arm_body_for_relay(
         &self,
         effect_origin: StaticOriginId,
@@ -645,15 +644,10 @@ impl<'a> Lowering<'a> {
         &mut self,
         effect_origin: StaticOriginId,
     ) -> Result<(), CraneliftBackendError> {
-        let Some(arm_body) = self.provably_dead_arm_body_for_relay(effect_origin)? else {
-            return Ok(());
-        };
-        let joins = self
-            .static_transition_plan
-            .source_join_origins_in_owner_subtree(arm_body)?;
-        for origin in joins {
-            self.function_local.dispositioned_join_origins.insert(origin);
-        }
+        // The trap leaves out only what follows it in the arm. Which joins that were is known
+        // when the function is closed ([`Self::close_dead_arms`]).
+        let arm = self.provably_dead_arm_body_for_relay(effect_origin)?;
+        self.function_local.dead_arms.extend(arm);
         Ok(())
     }
 
