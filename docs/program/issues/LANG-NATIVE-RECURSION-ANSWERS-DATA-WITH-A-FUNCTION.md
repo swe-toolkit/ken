@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-RECURSION-ANSWERS-DATA-WITH-A-FUNCTION
 title: "Ordinary code: a recursive function that answers a data value with a function in it is refused natively, also if nobody calls the function. factor stops there"
-status: active
+status: merged
 owner: language
 size: M
 tier: T1

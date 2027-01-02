@@ -1,15 +1,15 @@
 ---
 id: LANG-NATIVE-BIND-OVER-A-LISTED-RESULT
-title: "The native build panics on a step that binds the result for the rest of a list of children: checked computational IH call is not enclosed by its slot frame"
+title: "A procedure that walks a tree made at run time and performs at its nodes does not build natively: E0079 when it binds the result of a child, N0003 when it does not"
 status: ready
 owner: language
-size: S
+size: M
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-BIND-MATCH-ON-LISTED-CHILDREN, RT-NATIVE-FOLD-OVER-A-RUNTIME-TREE, RT-NATIVE-RECURSIVE-RESULT-SHARED]
 blocks: []
 github: null
-origin: "research evt_5z1yydbampbwj, found beside RT-NATIVE-PLANNER-COUNTS-CONTAINER-RESULTS; reproduced by the Steward 2026-12-26."
+origin: "research evt_5z1yydbampbwj, found beside RT-NATIVE-PLANNER-COUNTS-CONTAINER-RESULTS; reproduced by the Steward 2026-12-26. Widened 2027-01-02 by adversary evt_2356qvprncq9h, built again by the Steward."
 ---
 
 # Bind the result for a list of children
@@ -36,6 +36,14 @@ Node k kids ↦ match kids {
   native planner.
 - **A refusal since `LANG-NATIVE-FOLD-IN-A-HOST-ARGUMENT`:** E0079,
   `checked_computational_ih_outside_its_frame`, in place of the panic.
+- **Without a bind the walk ends in the planner.** `walk.ken` in
+  `/workspaces/ken/tmp/stw-walk.n9gr/` answers the result of its first child and
+  writes at the leaves. UNION-99 ends with N0003, "a multi-member result reader has
+  no issued producer alternative set" (`planning/static_transition/alternatives.rs`).
+  `one_writes`, whose arm for no children only answers, ends with another N0003.
+  Three controls build: the tree known to the compiler (`known_tree`), the child
+  without a list (`no_list`), the text answered and written by `main`
+  (`answers_bytes`).
 - The same walk over a plain list, written as a direct call, builds (`c1`, in
   `/workspaces/ken/tmp/research-ihcount.ofBC/p/`).
 
@@ -65,6 +73,8 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   2 arguments: a node with two containers, the second matched inside an arm of the
   first. UNION-62 refuses them with `checked_computational_ih_outside_its_frame`;
   `w_two_beside`, where the two matches stand beside each other, builds.
+- **AC-1d.** `walk` and `one_writes` equal `ken run` for 0 to 2 arguments, and the
+  three controls still do.
 - **AC-2.** The repair undone brings back the refusal on `c3`. CI is green.
 
 ## Stop
