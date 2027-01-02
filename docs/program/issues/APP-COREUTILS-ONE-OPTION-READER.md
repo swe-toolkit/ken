@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-ONE-OPTION-READER
 title: "46 coreutils read their options with code of their own. They move to the catalog's reader, in batches, and answer as before"
-status: active
+status: merged
 owner: ergo
 size: L
 tier: T2
