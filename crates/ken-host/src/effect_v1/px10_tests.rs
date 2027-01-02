@@ -129,15 +129,16 @@ fn process_dispatch_requires_declared_execute_and_releases_child_pipes_before_wa
         settled.resource_kind == ResourceKindV1::Buffer));
 }
 
-/// Promise class: normative compatibility vector for the seven public Linux
-/// signal numbers; durable invariant for Target admission and held identity.
-/// MEASURED: each signal through ProcessSignal returns Unit and a matching
-/// waited Signaled exit; 0 and 4 terminal-refuse while the held child lives.
-/// CLAIMED: only the seven numbers can be sent to a child resource by this
-/// operation. THE GAP: a raw PID send to a different process needs the decoy
-/// mutation; that is not implied by a matching exit on this child.
+/// Promise class: normative compatibility vector for the public Linux signal
+/// numbers that end a child; durable invariant for Target admission and held
+/// identity. MEASURED: each signal through ProcessSignal returns Unit and a
+/// matching waited Signaled exit; 0, 4 and the numbers of the signals that stop
+/// a child terminal-refuse while the held child lives. CLAIMED: only these
+/// numbers and 18, which has the next row, can be sent to a child resource by
+/// this operation. THE GAP: a raw PID send to a different process needs the
+/// decoy mutation; that is not implied by a matching exit on this child.
 #[test]
-fn process_signal_dispatches_seven_and_refuses_invalid_numbers() {
+fn process_signal_ends_a_child_and_refuses_invalid_numbers() {
     let mut backend = ProcessBackend;
     for signal in [1_u64, 2, 3, 9, 10, 12, 15] {
         let mut revocation = crate::RevocationDomain::default();
@@ -217,7 +218,7 @@ fn process_signal_dispatches_seven_and_refuses_invalid_numbers() {
         resources.finalize_all_with(&mut backend);
     }
 
-    for invalid in [0_u64, 4] {
+    for invalid in [0_u64, 4, 19, 20, 21, 22] {
         let mut revocation = crate::RevocationDomain::default();
         let provenance = revocation.mint_root();
         let mut plan = crate::SpawnPlanV1::new(b"/bin/sh".to_vec()).unwrap();
@@ -267,6 +268,68 @@ fn process_signal_dispatches_seven_and_refuses_invalid_numbers() {
         );
         resources.finalize_all_with(&mut backend);
     }
+}
+
+/// Promise class: normative compatibility vector for number 18. MEASURED: a
+/// child that has stopped itself gets TERM and then 18 through ProcessSignal,
+/// and is waited for. CLAIMED: 18 is admitted as the other numbers are, and
+/// lets a stopped child go on to the end that TERM gives it. THE GAP: that
+/// TERM alone does not end it is a row of `px10_signal_child` in ken-cli.
+#[test]
+fn process_signal_continues_a_stopped_child() {
+    let mut backend = ProcessBackend;
+    let mut revocation = crate::RevocationDomain::default();
+    let provenance = revocation.mint_root();
+    let mut plan = crate::SpawnPlanV1::new(b"/bin/sh".to_vec()).unwrap();
+    for arg in [b"sh".as_slice(), b"-c", b"kill -STOP $$; exec sleep 30"] {
+        plan.push_argument(arg.to_vec()).unwrap();
+    }
+    let child = plan.spawn().unwrap();
+    let stat = format!("/proc/{}/stat", child.pid());
+    let started = std::time::Instant::now();
+    loop {
+        let text = std::fs::read_to_string(&stat).unwrap();
+        // A tracer, as in CI, makes the letter a small one.
+        if text.rsplit_once(") ").unwrap().1.starts_with(['T', 't']) {
+            break;
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(60), "{text}");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let mut resources = ResourceTableV1::default();
+    let (token, _) = resources.insert_child(child, provenance);
+    let capabilities = CapabilityTableV1::default();
+    for (operation, request, reply) in [
+        (
+            HostOpV1::ProcessSignal,
+            CanonicalRequestV1::ProcessSignal { signal: 15 },
+            CanonicalReplyV1::Unit,
+        ),
+        (
+            HostOpV1::ProcessSignal,
+            CanonicalRequestV1::ProcessSignal { signal: 18 },
+            CanonicalReplyV1::Unit,
+        ),
+        (
+            HostOpV1::ProcessWait,
+            CanonicalRequestV1::ProcessWait,
+            CanonicalReplyV1::ChildExit(crate::ChildExitV1::Signaled(15)),
+        ),
+    ] {
+        let dispatched = dispatch_host_op_v1(
+            &mut backend,
+            &capabilities,
+            &revocation,
+            &mut resources,
+            operation,
+            None,
+            ResourceInputsV1::Target(token),
+            &request,
+        )
+        .unwrap();
+        assert_eq!(dispatched.outcome, CanonicalOutcomeV1::Success(reply));
+    }
+    resources.finalize_all_with(&mut backend);
 }
 
 // Independent liveness observation before cleanup: an immediate SIGKILL can

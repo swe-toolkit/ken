@@ -63,7 +63,8 @@ import Capability.Process.Child
     SignalKill,
     SignalUser1,
     SignalUser2,
-    SignalTerminate)
+    SignalTerminate,
+    SignalContinue)
 
 import Capability.Process.Command
   (CommandEnd,
@@ -534,7 +535,8 @@ fn claimed (limits : Limits) : List Signal =
         SignalInterrupt ↦ always_claimed;
         SignalTerminate ↦ always_claimed;
         SignalQuit ↦ always_claimed;
-        SignalKill ↦ always_claimed
+        SignalKill ↦ always_claimed;
+        SignalContinue ↦ always_claimed
       }
   }
 

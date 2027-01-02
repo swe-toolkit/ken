@@ -18,6 +18,9 @@
 // a claim that future builds cannot exceed the measured peak.
 const NATIVE_SIGNAL_STACK_BYTES: usize = 16 * 1024 * 1024;
 
+/// Room for a program that makes its steps from its command line.
+const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":4194304,"words":33554432,"data_bytes":16777216,"native_int_limbs":65536},"persistent":{"nodes":4194304,"words":33554432,"data_bytes":16777216,"native_int_limbs":65536}}"#;
+
 const TEMPLATE: &str = include_str!("fixtures/px10_signal_child.ken");
 const SIGNAL_BODY: &str = r#"
   host_bind FullAccess (Result ResourceError Unit) (ResourceBodyResult Unit Unit)
@@ -179,8 +182,9 @@ fn check_signal_case(
 }
 
 /// Promise class: normative compatibility vector. The five constructor
-/// scalars not exercised by the native differential remain distinct and map
+/// scalars that no native row here covers remain distinct and map
 /// to the exact Linux wait result in a checked interpreter program.
+/// `SignalContinue` ends no child, and has the rows at the end.
 #[test]
 fn other_five_signal_constructors_map_to_exact_numbers_in_interpreter() {
     for (case, number) in [
@@ -290,4 +294,199 @@ fn signal_after_wait_returns_esrch_on_both_executors() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+/// A run of `fixtures/px10_signal_continue/client.ken`: it starts a helper and takes steps with
+/// it. What it says is in a file, and a line to its standard input lets it past `go`.
+struct Stepped {
+    client: std::process::Child,
+    dir: tempfile::TempDir,
+}
+
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(150);
+
+/// The fields of `/proc/PID/stat` behind the name: the state and the parent come first.
+fn fields_of(process: u32) -> Option<Vec<String>> {
+    let stat = std::fs::read_to_string(format!("/proc/{process}/stat")).ok()?;
+    let (_, fields) = stat.rsplit_once(") ")?;
+    Some(fields.split(' ').map(str::to_owned).collect())
+}
+
+fn eventually<T>(what: &str, mut seen: impl FnMut() -> Option<T>) -> T {
+    let started = std::time::Instant::now();
+    loop {
+        if let Some(found) = seen() {
+            return found;
+        }
+        assert!(started.elapsed() < PATIENCE, "not seen: {what}");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+impl Stepped {
+    fn new(mut client: std::process::Command, helper: (&str, &str), steps: &[&str]) -> Stepped {
+        let (name, source) = helper;
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join(name);
+        std::fs::write(dir.path().join("helper.c"), source).unwrap();
+        let mut cc = std::process::Command::new("cc");
+        cc.arg("-o").args([&program, &dir.path().join("helper.c")]);
+        assert!(cc.status().unwrap().success(), "compile {name}");
+        client.arg(&program).args(steps);
+        client.stdin(std::process::Stdio::piped());
+        client.stdout(std::fs::File::create(dir.path().join("said")).unwrap());
+        Stepped {
+            client: client.spawn().unwrap(),
+            dir,
+        }
+    }
+
+    fn said(&self) -> String {
+        std::fs::read_to_string(self.dir.path().join("said")).unwrap()
+    }
+
+    fn until(&self, text: &str) {
+        eventually(text, || (self.said() == text).then_some(()));
+    }
+
+    /// The processes below the client. `ken run` works in a process of its own, so the helper
+    /// may be a child of a child.
+    fn descendants(&self) -> Vec<u32> {
+        let numbers = std::fs::read_dir("/proc").unwrap().flatten();
+        numbers
+            .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+            .filter(|&process| is_below(process, self.client.id()))
+            .collect()
+    }
+
+    /// The helper, once it is stopped. A tracer, as in CI, makes the letter a small one.
+    fn stopped_helper(&self) -> u32 {
+        eventually("the helper is stopped", || {
+            let below = self.descendants();
+            below.into_iter().find(|&process| is_stopped(process))
+        })
+    }
+
+    fn may_go(&mut self) {
+        use std::io::Write;
+        let input = self.client.stdin.as_mut().unwrap();
+        input.write_all(b"go\n").unwrap();
+    }
+
+    /// What the client has said when it has ended.
+    fn told(&mut self) -> String {
+        let client = &mut self.client;
+        let status = eventually("the client ends", || client.try_wait().unwrap());
+        assert!(status.success(), "{status:?}: {:?}", self.said());
+        self.said()
+    }
+}
+
+impl Drop for Stepped {
+    fn drop(&mut self) {
+        // A helper that is still stopped after a failed row would stay for ever.
+        for process in self.descendants() {
+            // SAFETY: the client, which has not been waited for, is above this process.
+            unsafe { libc::kill(process as i32, libc::SIGKILL) };
+        }
+        let _ = self.client.kill();
+        let _ = self.client.wait();
+    }
+}
+
+/// Whether `process` was started by `above`, or by a process that is below it.
+fn is_below(process: u32, above: u32) -> bool {
+    let parent = |process| fields_of(process)?[1].parse().ok();
+    std::iter::successors(parent(process), |&next| parent(next)).any(|next| next == above)
+}
+
+fn is_stopped(process: u32) -> bool {
+    fields_of(process).is_some_and(|fields| matches!(fields[0].as_str(), "T" | "t"))
+}
+
+const SELF_STOP: (&str, &str) = (
+    "px10-self-stop-then-exit",
+    include_str!("fixtures/px10_signal_continue/self_stop.c"),
+);
+const OBSERVER: (&str, &str) = (
+    "px10-running-continue-observer",
+    include_str!("fixtures/px10_signal_continue/observer.c"),
+);
+
+fn continue_client() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/px10_signal_continue/client.ken")
+}
+
+/// The four arms of the case, with the client that `client` starts.
+fn a_child_goes_on(client: impl Fn() -> std::process::Command) {
+    // TERM waits in a stopped child, and so does the wait for its end.
+    let mut run = Stepped::new(client(), SELF_STOP, &["read", "go", "term", "wait"]);
+    run.until("stopped-ready\n");
+    let helper = run.stopped_helper();
+    run.may_go();
+    run.until("stopped-ready\nok\nwait-entered\n");
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert!(is_stopped(helper));
+    assert_eq!(run.said(), "stopped-ready\nok\nwait-entered\n");
+    // SAFETY: the helper is stopped, as just seen, so nobody has waited for its end.
+    assert_eq!(unsafe { libc::kill(helper as i32, libc::SIGCONT) }, 0);
+    let after_term = "wait-entered\nwait-result signaled 15\nsettled\n";
+    assert_eq!(run.told(), format!("stopped-ready\nok\n{after_term}"));
+
+    // CONT lets the waiting TERM end it.
+    let mut run = Stepped::new(client(), SELF_STOP, &["read", "go", "term", "cont", "wait"]);
+    run.until("stopped-ready\n");
+    run.stopped_helper();
+    run.may_go();
+    assert_eq!(run.told(), format!("stopped-ready\nok\nok\n{after_term}"));
+
+    // CONT alone ends nothing.
+    let after_exit = "wait-entered\nwait-result exited 0\nsettled\n";
+    let mut run = Stepped::new(client(), SELF_STOP, &["read", "go", "cont", "wait"]);
+    run.until("stopped-ready\n");
+    run.stopped_helper();
+    run.may_go();
+    assert_eq!(run.told(), format!("stopped-ready\nok\n{after_exit}"));
+
+    // A child that runs and catches CONT sees it.
+    let steps = ["read", "cont", "read", "close", "wait"];
+    let mut run = Stepped::new(client(), OBSERVER, &steps);
+    let seen = "continue-ready\nok\ncontinue-seen\nok\n";
+    assert_eq!(run.told(), format!("{seen}{after_exit}"));
+}
+
+/// conformance `surface/ffi-io/process-signal-continue-releases-pending-termination`. Promise
+/// class: normative compatibility vector. MEASURED: the answers of `signal_child` and
+/// `wait_child` for a child that is stopped and one that runs, and the state of the stopped one
+/// in `/proc`. CLAIMED: TERM alone leaves a stopped child and the wait as they are, and
+/// `SignalContinue` lets the child go on, so that a waiting TERM ends it. THE GAP: under
+/// `ken run`; the next row asks the native program.
+#[test]
+fn a_continued_child_ends_by_its_waiting_signal() {
+    a_child_goes_on(|| {
+        let mut ken = std::process::Command::new(env!("CARGO_BIN_EXE_ken"));
+        ken.arg("run").arg(continue_client()).arg("--");
+        ken
+    });
+}
+
+/// As `a_continued_child_ends_by_its_waiting_signal`, for the native program.
+#[test]
+fn a_child_continued_natively_ends_by_its_waiting_signal() {
+    let dir = tempfile::tempdir().unwrap();
+    let (profile, artifact) = (dir.path().join("profile.json"), dir.path().join("artifact"));
+    std::fs::write(&profile, PROFILE).unwrap();
+    std::fs::create_dir(&artifact).unwrap();
+    let mut build = std::process::Command::new(env!("CARGO_BIN_EXE_ken"));
+    build
+        .arg("native-build")
+        .args([&continue_client(), &artifact, &profile]);
+    let built = build.output().unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    a_child_goes_on(|| std::process::Command::new(artifact.join("ken-starter")));
 }

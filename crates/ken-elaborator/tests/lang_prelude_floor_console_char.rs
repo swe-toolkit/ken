@@ -12,7 +12,7 @@ use ken_elaborator::{ElabEnv, ElabError};
 use ken_kernel::{GlobalId, Term};
 
 const MODES: [&str; 3] = ["strict-roots", "legacy-roots", "legacy-file"];
-const PACKAGED: [(&str, &str); 126] = [
+const PACKAGED: [(&str, &str); 127] = [
     ("Capability.Console.Text", "IO"),
     ("Capability.Console.Text", "write"),
     ("Capability.Console.Text", "read"),
@@ -143,6 +143,7 @@ const PACKAGED: [(&str, &str); 126] = [
     ("Capability.Process.Child", "SignalUser1"),
     ("Capability.Process.Child", "SignalUser2"),
     ("Capability.Process.Child", "SignalTerminate"),
+    ("Capability.Process.Child", "SignalContinue"),
     ("Capability.Process.Child", "signal_child"),
     ("Capability.Process.Child", "change_niceness"),
 ];

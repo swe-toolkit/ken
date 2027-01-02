@@ -19,7 +19,7 @@ const MAPPING: [&str; 8] = [
     "mapBytes",
     "mapWrite",
 ];
-const CHILD: [&str; 22] = [
+const CHILD: [&str; 23] = [
     "ChildStdio",
     "ChildPipe",
     "ChildNull",
@@ -40,6 +40,7 @@ const CHILD: [&str; 22] = [
     "SignalUser1",
     "SignalUser2",
     "SignalTerminate",
+    "SignalContinue",
     "signal_child",
     "change_niceness",
 ];
