@@ -245,10 +245,104 @@ proc go (args : List Bytes) : HostIO FullAccess ExitCode visits [FS, Console] =
         .ends(&[(Some(7), "b."), (Some(7), "b."), (Some(7), "."), (Some(7), "c."), (Some(7), "c.")]);
 }
 
+/// The split stands in a type that calls itself, and the arm computes with the result for the
+/// rest: behind the split, in front of it, and for the split field itself, which is of that type.
+#[test]
+fn an_arm_uses_a_recursive_result() {
+    const FIELD: &str = "data U = Ua Bool Int | Ub\n";
+    const ENDS: &str = "
+fn answer (n : Int) : Int = add_int 20 (mod_int (add_int 200 (mod_int (total (mk n)) 200)) 200)";
+    for (functions, codes) in [
+        (
+            "data L = E | C U Int L
+fn mk (n : Int) : L = C (Ua (leq_int n 2) n) 3 (C (Ua (leq_int n 1) 9) n (C Ub 4 E))
+fn total (t : L) : Int = match t { E ↦ 1; C (Ua True a) i r ↦ add_int a (total r); C (Ua False a) _ r ↦ sub_int (total r) a; C Ub _ r ↦ total r }",
+            [30, 31, 214, 209, 208],
+        ),
+        (
+            "data L = E | C L U Int
+fn mk (n : Int) : L = C (C (C E Ub 4) (Ua (leq_int n 1) 9) n) (Ua (leq_int n 2) n) 3
+fn total (t : L) : Int = match t { E ↦ 1; C r (Ua True a) i ↦ add_int a (total r); C r (Ua False a) _ ↦ sub_int (total r) a; C r Ub _ ↦ total r }",
+            [30, 31, 214, 209, 208],
+        ),
+        (
+            "fn flag (b : Bool) (i : Int) : Int = match b { True ↦ i; False ↦ 1 }
+data T = Lf Bool Int | Nd T Bool Int T
+fn total (t : T) : Int = match t { Lf True i ↦ i; Lf False i ↦ mul_int i 2; Nd (Lf True a) b i r ↦ flag b (add_int a (add_int i (total r)));
+  Nd (Lf False a) True _ r ↦ sub_int (total r) a; Nd (Lf False _) False i _ ↦ i; Nd (Nd x _ _ _) _ i r ↦ add_int i (add_int (total x) (total r)) }
+fn mk (n : Int) : T = Nd (Nd (Lf (leq_int n 2) n) (eq_int n 1) 3 (Lf True 5)) (leq_int n 1) n (Nd (Lf (eq_int n 2) 7) (leq_int n 2) 9 (Lf (leq_int n 0) 11))",
+            [24, 37, 62, 38, 41],
+        ),
+    ] {
+        answers(&format!("{FIELD}{functions}{ENDS}"), codes.map(Some));
+    }
+}
+
+/// A list is split as deep as its elements go, and beside that a field of its first element.
+#[test]
+fn a_list_is_split_several_deep() {
+    const LIST: &str = "data U = Ua Bool Int
+data L = Le | La U L | Lc Bool
+fn nat (n : Int) : Nat = match leq_int n 0 { True ↦ Zero; False ↦ Suc (match leq_int n 1 { True ↦ Zero; False ↦ Suc (match leq_int n 2 { True ↦ Zero; False ↦ Suc Zero }) }) }
+fn grow (k : Nat) (i : Int) (t : L) : L = match k { Zero ↦ t; Suc m ↦ grow m (add_int i 1) (La (Ua (leq_int i 1) i) t) }
+fn mk (n : Int) : L = grow (nat n) 1 (match eq_int (mod_int n 2) 0 { True ↦ Le; False ↦ Lc (eq_int n 1) })
+fn flag (b : Bool) (i : Int) : Int = match b { True ↦ i; False ↦ 1 }
+fn answer (n : Int) : Int = add_int 50 (f (mk n))
+";
+    for (function, codes) in [
+        (
+            "fn f (s : L) : Int = match s { Le ↦ 1; La _ Le ↦ 3; La (Ua x y) (La _ Le) ↦ flag x y; La _ (La _ (La _ _)) ↦ 14; La _ (La _ (Lc x)) ↦ flag x 12; La _ (Lc _) ↦ 18; Lc x ↦ flag x 21 }",
+            [51, 68, 51, 64, 64],
+        ),
+        (
+            "fn f (s : L) : Int = match s { Le ↦ 1; La (Ua _ i) Le ↦ i; La (Ua _ i) (La (Ua _ j) Le) ↦ add_int i j; La _ (La (Ua _ j) (La (Ua _ k) r)) ↦ add_int (mul_int 9 k) (sub_int j (f r)); La _ (La (Ua _ j) (Lc x)) ↦ flag x j; La (Ua _ i) (Lc _) ↦ mul_int i 5; Lc x ↦ flag x 21 }",
+            [51, 55, 53, 60, 60],
+        ),
+    ] {
+        answers(&format!("{LIST}{function}"), codes.map(Some));
+    }
+}
+
+/// The same type, and nothing calls itself. The list is as long as there are arguments.
+#[test]
+fn an_arm_leaves_the_rest_alone() {
+    answers(
+        "data U = Ua Bool Int | Ub
+data L = E | C U Int L
+fn grow (k : Nat) (i : Int) (t : L) : L = match k { Zero ↦ t; Suc m ↦ grow m (add_int i 1) (C (match eq_int i 2 { True ↦ Ub; False ↦ Ua (leq_int i 0) (add_int i 20) }) i t) }
+fn total (t : L) : Int = match t { E ↦ 1; C (Ua True a) i r ↦ add_int a i; C (Ua False a) _ r ↦ a; C Ub _ r ↦ 7 }
+fn nat (n : Int) : Nat = match leq_int n 0 { True ↦ Zero; False ↦ Suc (match leq_int n 1 { True ↦ Zero; False ↦ Suc (match leq_int n 2 { True ↦ Zero; False ↦ Suc Zero }) }) }
+fn answer (n : Int) : Int = total (grow (nat n) 0 E)",
+        [Some(1), Some(20), Some(21), Some(7), Some(7)],
+    );
+}
+
+/// A split inside another one, where the inner arm has one later field. Erasure would give it
+/// that field, if the match stood alone.
+#[test]
+fn an_inner_split_with_one_later_field() {
+    answers(
+        "data U = Ua Bool
+data V = Va Bool U Bool | Vb U U | Vc
+data W = Wa Bool | Wb Bool V Bool
+fn flag (b : Bool) (i : Int) : Int = match b { True ↦ i; False ↦ 1 }
+fn mku (n : Int) : U = Ua (leq_int n 2)
+fn mkv (n : Int) : V = match eq_int n 1 { True ↦ Vb (mku n) (mku n); False ↦ match eq_int n 2 { True ↦ Va True (mku n) False; False ↦ Vc } }
+fn mkw (n : Int) : W = match eq_int n 4 { True ↦ Wa True; False ↦ Wb (leq_int n 3) (mkv n) (leq_int n 1) }
+fn f (w : W) : Int = match w { Wa x ↦ flag x 50; Wb x (Va y (Ua z) _) u ↦ add_int (flag x 10) (add_int (flag y 20) (add_int (flag z 30) (flag u 40)));
+  Wb x (Vb (Ua y) (Ua z)) u ↦ add_int (flag x 11) (add_int (flag y 21) (add_int (flag z 31) (flag u 41))); Wb x Vc u ↦ add_int (flag x 12) (flag u 42) }
+fn answer (n : Int) : Int = f (mkw n)",
+        [Some(54), Some(104), Some(61), Some(13), Some(50)],
+    );
+}
+
 /// `steps` decisions one after another, each on a flag in a record inside a record. `pattern`
 /// is the match on the outer one, where FLAGS stands for the inner pattern and STEP for what
 /// follows.
-fn decided(steps: usize, pattern: &str) -> String {
+///
+/// With `in_a_list` the outer record has one of its own type behind the field, so its
+/// constructor has a recursive result.
+fn decided(steps: usize, pattern: &str, in_a_list: bool) -> String {
     let fields = "Bool ".repeat(steps);
     let made = (0..steps).map(|i| format!(" (leq_int (add_int n {i}) 2)"));
     let made = made.collect::<String>();
@@ -258,13 +352,23 @@ fn decided(steps: usize, pattern: &str) -> String {
         let flags = format!("Mk0{}", flags.collect::<String>());
         let decides = format!("match f {{ True ↦ quiet; False ↦ say b\"{step}\" }}");
         let matched = pattern.replace("FLAGS", &flags).replace("STEP", &decides);
+        let matched = match in_a_list {
+            true => matched
+                .replace(" _ ↦", " _ _ ↦")
+                .replace("{ Mk1", "{ End ↦ quiet; Mk1"),
+            false => matched,
+        };
         format!("host_bind FullAccess Wrote ExitCode ({matched}) (λ_. {rest})")
     });
+    let (data, rest) = match in_a_list {
+        true => ("End | Mk1 Flags Int Options", "n End"),
+        false => ("Mk1 Flags Int", "n"),
+    };
     format!(
         "data Flags = Mk0 {fields}
-data Options = Mk1 Flags Int
+data Options = {data}
 fn nat (xs : List Bytes) : Nat = match xs {{ Nil ↦ Zero; Cons _ r ↦ Suc (nat r) }}
-fn made (k : Nat) (n : Int) : Options = match k {{ Zero ↦ Mk1 (Mk0{made}) n; Suc m ↦ made m (add_int n 1) }}
+fn made (k : Nat) (n : Int) : Options = match k {{ Zero ↦ Mk1 (Mk0{made}) {rest}; Suc m ↦ made m (add_int n 1) }}
 proc after (o : Options) : HostIO FullAccess ExitCode visits [FS, Console] = {go}
 proc go (args : List Bytes) : HostIO FullAccess ExitCode visits [FS, Console] = after (made (nat args) 0)
 "
@@ -276,22 +380,26 @@ proc go (args : List Bytes) : HostIO FullAccess ExitCode visits [FS, Console] = 
 /// the same matches one inside the other 130,344. The bound is a tenth more than these.
 #[test]
 fn what_follows_the_match_is_compiled_once() {
-    for (steps, wrote) in [
+    let steps = [
         (2, ["end", "end", "1end", "01end"]),
         (4, ["3end", "23end", "123end", "0123end"]),
-    ] {
-        let nested = Built::new(&decided(steps, "match o { Mk1 (FLAGS) _ ↦ STEP }"));
-        let one_by_one = Built::new(&decided(
-            steps,
+    ];
+    for (steps, wrote, in_a_list) in steps
+        .into_iter()
+        .flat_map(|(steps, wrote)| [false, true].map(|list| (steps, wrote, list)))
+    {
+        let [nested, one_by_one] = [
+            "match o { Mk1 (FLAGS) _ ↦ STEP }",
             "match o { Mk1 flags _ ↦ match flags { FLAGS ↦ STEP } }",
-        ));
-        for built in [&nested, &one_by_one] {
+        ]
+        .map(|pattern| {
+            let built = Built::new(&decided(steps, pattern, in_a_list));
             built.ends(&wrote.map(|wrote| (Some(5), wrote)));
-        }
-        let (nested, one_by_one) = (nested.size(), one_by_one.size());
+            built.size()
+        });
         assert!(
             nested * 10 <= one_by_one * 11,
-            "{steps} steps: {nested}, {one_by_one}"
+            "{steps} steps, {in_a_list}: {nested}, {one_by_one}"
         );
     }
 }

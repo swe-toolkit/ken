@@ -3134,7 +3134,10 @@ impl StrictHead<'_> {
         let Term::Elim { fam, methods, .. } = &head else {
             return call;
         };
-        if !self.once || apply_in_arms(self.env, self.checked, ctx, self.work, &call).is_none() {
+        if !self.once {
+            return call;
+        }
+        if apply_in_arms(self.env, self.checked, ctx, self.work, &call, false).is_none() {
             return call;
         }
         let Some(binders) = known_method_binders(self.env, *fam, methods) else {
@@ -4447,13 +4450,15 @@ fn normalize_in(
 /// stands for a match with an arm that reads a recursive result, for one with an
 /// arm that [`with_all_fields_bound`] leaves without all its fields, for an
 /// argument whose type depends on the value matched on, and for what erasure
-/// repairs itself.
+/// repairs itself. Erasure does not do that `inside_split`, where `t` stands in an
+/// arm that waits for more arguments (see [`with_all_fields_bound`]).
 fn apply_in_arms(
     env: &GlobalEnv,
     checked: &GlobalEnv,
     ctx: &mut Scope,
     work: &KeptWork,
     t: &Term,
+    inside_split: bool,
 ) -> Option<Term> {
     if !matches!((t, application_head(t)), (Term::App(..), Term::Elim { .. })) {
         return None;
@@ -4485,7 +4490,8 @@ fn apply_in_arms(
     });
     ctx.truncate(depth);
     let (motive, _) = applied?;
-    if !performed && erasure_applies(env, checked, ctx, &methods, &binders, &args) {
+    let repaired = !performed && !inside_split;
+    if repaired && erasure_applies(env, checked, ctx, &methods, &binders, &args) {
         return None;
     }
     let methods = methods
@@ -4510,8 +4516,14 @@ fn apply_in_arms(
                 (body, expected) = (*inner, *rest);
             }
             ctx.truncate(depth);
+            // A variable takes the place of the parameter. As an argument it would count as
+            // read, also where the arm drops it.
             let given = args.iter().map(|a| weaken(a, binders as i64));
-            Some(under_lambdas(domains, given.fold(body, Term::app)))
+            let body = given.fold(body, |f, a| match (f, a) {
+                (Term::Lam(_, body), a @ Term::Var(_)) => subst0(&body, &a),
+                (f, a) => Term::app(f, a),
+            });
+            Some(under_lambdas(domains, body))
         })
         .collect::<Option<Vec<_>>>();
     ctx.truncate(depth);
@@ -4541,12 +4553,17 @@ fn apply_in_arms(
 ///
 /// An arm keeps its form as a whole where [`apply_in_arms`] gives the later fields to no arm
 /// behind the split, or where one of those reads a recursive result of `t`.
+///
+/// `inside_split`, `t` is such a split itself, in an arm that waits for more fields. All
+/// matches down to the arms that take these are done first then, also behind an arm that
+/// has its own fields: another field of the outer arm may be split there.
 fn with_all_fields_bound(
     env: &GlobalEnv,
     checked: &GlobalEnv,
     ctx: &mut Scope,
     work: &KeptWork,
     t: &Term,
+    inside_split: bool,
 ) -> Option<Term> {
     let Term::Elim {
         fam,
@@ -4569,7 +4586,7 @@ fn with_all_fields_bound(
         bound < *binders && matches!(body, Term::Elim { .. })
     };
     let binders = known_method_binders(checked, *fam, methods)?;
-    if !methods.iter().zip(&binders).any(stops) {
+    if !inside_split && !methods.iter().zip(&binders).any(stops) {
         return None;
     }
     let ind = checked.inductive(*fam)?;
@@ -4580,26 +4597,26 @@ fn with_all_fields_bound(
         .zip(&binders)
         .enumerate()
         .map(|(k, (method, binders))| {
-            let bound = stops((method, binders)).then(|| {
-                let ty = method_type_node(checked, ctx, ind, k, motive, params, level_args).ok()?;
-                let depth = ctx.len();
-                let bound = arm_with_all_fields(env, checked, ctx, work, method, ty, *binders);
-                ctx.truncate(depth);
-                let Term::Lam(..) = bound.as_ref()? else {
-                    return None;
-                };
-                let mut body = bound.as_ref()?;
-                for _ in 0..*binders {
-                    let Term::Lam(_, inner) = body else {
-                        return None;
-                    };
+            let depth = ctx.len();
+            let bound = if stops((method, binders)) {
+                let ty = method_type_node(checked, ctx, ind, k, motive, params, level_args);
+                ty.ok().and_then(|ty| {
+                    let (results, inside) = (results[k], inside_split);
+                    arm_with_all_fields(env, checked, ctx, work, method, ty, results, inside)
+                })
+            } else if inside_split {
+                let (mut domains, mut body) = (Vec::new(), method);
+                while let Term::Lam(domain, inner) = body {
+                    ctx.push((**domain).clone());
+                    domains.push((**domain).clone());
                     body = inner;
                 }
-                // The recursive results stand behind the fields.
-                let reads = (0..results[k].1).any(|i| runtime_uses(body, i) > 0);
-                bound.filter(|_| !reads)
-            });
-            let bound = bound.flatten();
+                with_all_fields_bound(env, checked, ctx, work, body, true)
+                    .map(|body| under_lambdas(domains, body))
+            } else {
+                None
+            };
+            ctx.truncate(depth);
             changed |= bound.is_some();
             bound.unwrap_or_else(|| method.clone())
         })
@@ -4624,7 +4641,8 @@ fn arm_with_all_fields(
     work: &KeptWork,
     method: &Term,
     mut ty: Term,
-    binders: usize,
+    (fields, results): (usize, usize),
+    inside_split: bool,
 ) -> Option<Term> {
     let mut domains = Vec::new();
     let mut body = method;
@@ -4637,9 +4655,9 @@ fn arm_with_all_fields(
         (body, ty) = (inner, *rest);
     }
     // The arms of the split bind their own fields first.
-    let split = with_all_fields_bound(env, checked, ctx, work, body);
+    let split = with_all_fields_bound(env, checked, ctx, work, body, true);
     let split = split.as_ref().unwrap_or(body);
-    let later = binders - domains.len();
+    let later = fields + results - domains.len();
     for _ in 0..later {
         let Term::Pi(domain, rest) = whnf(checked, ctx, &ty) else {
             return None;
@@ -4650,8 +4668,43 @@ fn arm_with_all_fields(
     }
     let fields = (0..later).rev().map(Term::var);
     let given = fields.fold(weaken(split, later as i64), Term::app);
-    let body = apply_in_arms(env, checked, ctx, work, &given)?;
-    Some(under_lambdas(domains, body))
+    let body = apply_in_every_arm(env, checked, ctx, work, &given, inside_split)?;
+    // The recursive results stand behind the fields.
+    let reads = (0..results).any(|i| runtime_uses(&body, i) > 0);
+    (!reads).then(|| under_lambdas(domains, body))
+}
+
+/// [`apply_in_arms`], and the same in each arm that is a match again. So an argument reaches
+/// the arms that take it, and one that they all drop is gone.
+fn apply_in_every_arm(
+    env: &GlobalEnv,
+    checked: &GlobalEnv,
+    ctx: &mut Scope,
+    work: &KeptWork,
+    t: &Term,
+    inside_split: bool,
+) -> Option<Term> {
+    let mut applied = apply_in_arms(env, checked, ctx, work, t, inside_split)?;
+    let Term::Elim { fam, methods, .. } = &mut applied else {
+        unreachable!("a match stays one")
+    };
+    let binders = known_method_binders(checked, *fam, methods)?;
+    for (method, binders) in methods.iter_mut().zip(binders) {
+        let depth = ctx.len();
+        let mut domains = Vec::new();
+        let mut body = &*method;
+        while let (Term::Lam(domain, inner), true) = (body, domains.len() < binders) {
+            ctx.push((**domain).clone());
+            domains.push((**domain).clone());
+            body = inner;
+        }
+        let inner = apply_in_every_arm(env, checked, ctx, work, body, true);
+        ctx.truncate(depth);
+        if let Some(inner) = inner {
+            *method = under_lambdas(domains, inner);
+        }
+    }
+    Some(applied)
 }
 
 /// The motive with `binders` binders whose answer is what `motive` answers once
@@ -4680,9 +4733,11 @@ fn apply_motive_body(
         let Term::Pi(domain, codomain) = whnf(env, ctx, &answer) else {
             return None;
         };
-        // The two shifts differ only at a variable that the motive binds.
-        (shift(&domain, 1, 0) == shift(&domain, 1, binders))
-            .then(|| subst0(&codomain, &weaken(a, binders as i64)))
+        // The two shifts differ only at a variable that the motive binds. The type of a
+        // recursive result is the outer motive applied to the field, and that may drop it.
+        let names_one = |ty: &Term| shift(ty, 1, 0) != shift(ty, 1, binders);
+        let depends = names_one(&domain) && names_one(&ken_kernel::normalize(env, ctx, &domain));
+        (!depends).then(|| subst0(&codomain, &weaken(a, binders as i64)))
     })?;
     let reduced = whnf(env, ctx, &answer);
     Some((under_lambdas(domains, answer), reduced))
@@ -5636,12 +5691,12 @@ fn normalize_components(
         // Also the head of an application: its arms get their own fields before the arguments.
         if matches!(application_head(&h), Term::Elim { .. }) {
             let (head, args) = peel_app(&h);
-            if let Some(bound) = with_all_fields_bound(env, checked, ctx, work, &head) {
+            if let Some(bound) = with_all_fields_bound(env, checked, ctx, work, &head, false) {
                 let bound = args.into_iter().fold(bound, Term::app);
                 return normalize_components(env, checked, ctx, bound, folds, work, memo);
             }
         }
-        if let Some(applied) = apply_in_arms(env, checked, ctx, work, &h) {
+        if let Some(applied) = apply_in_arms(env, checked, ctx, work, &h, false) {
             return normalize_components(env, checked, ctx, applied, folds, work, memo);
         }
         if let Some(normal) = written_out(env, checked, ctx, folds, work, memo, &h) {
@@ -7248,14 +7303,17 @@ mod tests {
         }
     }
 
-    /// The normal form of the body of `name`.
+    /// The normal form of the body of `name`, in which a function that calls itself stays a
+    /// call.
     fn normal_form(elaborated: &ElabEnv, name: &str) -> Term {
         let env = &elaborated.env;
         let id = elaborated.globals[name];
         let (_, body) = env.transparent_body(id).expect("it has a body");
-        let folds = recursive_transparent_ids(env);
+        let recursive: Vec<_> = recursive_transparent_ids(env).into_iter().collect();
+        let view = env.with_recursion_barriers(&recursive).expect("a view");
+        let folds = BTreeSet::new();
         let mut work = KeptWork::of(
-            env,
+            &view,
             env,
             id,
             &[(id, &body)],
@@ -7266,7 +7324,40 @@ mod tests {
         );
         work.enter_definition(id);
         let (ctx, memo) = (&mut Context::new(), &mut ClassifyMemo::new());
-        normalize_runtime_body(env, env, ctx, &body, &folds, &work, memo)
+        normalize_runtime_body(&view, env, ctx, &body, &folds, &work, memo)
+    }
+
+    /// `t` with the name `to` in place of `from`, where it runs.
+    fn renamed(t: &Term, from: GlobalId, to: GlobalId) -> Term {
+        let all = |ts: &[Term]| ts.iter().map(|t| renamed(t, from, to)).collect::<Vec<_>>();
+        match t {
+            Term::Const { id, level_args } if *id == from => Term::const_(to, level_args.clone()),
+            Term::App(f, a) => Term::app(renamed(f, from, to), renamed(a, from, to)),
+            Term::Lam(ty, body) => Term::lam((**ty).clone(), renamed(body, from, to)),
+            Term::Let { ty, val, body } => Term::Let {
+                ty: ty.clone(),
+                val: Box::new(renamed(val, from, to)),
+                body: Box::new(renamed(body, from, to)),
+            },
+            Term::Elim {
+                fam,
+                level_args,
+                params,
+                motive,
+                methods,
+                indices,
+                scrut,
+            } => Term::Elim {
+                fam: *fam,
+                level_args: level_args.clone(),
+                params: params.clone(),
+                motive: motive.clone(),
+                methods: all(methods),
+                indices: indices.clone(),
+                scrut: Box::new(renamed(scrut, from, to)),
+            },
+            _ => t.clone(),
+        }
     }
 
     /// Whether an arm in `t` has a match before it has bound all its fields.
@@ -7308,6 +7399,11 @@ data E = A Int | B I Int
 data S = MkS E Int Int
 data D : Type where { MkD : (b : Bool) → Equal Bool b b → Int → D }
 data One = MkOne Bool Int
+data U = Ua Bool
+data V = Va Bool U Bool | Vb U U
+data W = MkW V Int
+data L = End | More E I L
+data T = Lf Bool Int | Nd T Int T
 fn f (a : Int) (b : Int) (c : Int) : Int = add_int a (add_int b c)
 ";
         for (name, nested, apart) in [
@@ -7322,6 +7418,29 @@ fn f (a : Int) (b : Int) (c : Int) : Int = add_int a (add_int b c)
   MkS (B (P True k) x) y z ↦ f k x z; MkS (B (P False k) x) y z ↦ f y x k }",
                 Some("(s : S) : Int = match s { MkS e y z ↦ match e { A x ↦ f x y z; B i x ↦ match i {
   Q ↦ f z x y; P b k ↦ match b { True ↦ f k x z; False ↦ f y x k } } } }"),
+            ),
+            (
+                "an inner arm with one later field",
+                "(w : W) : Int = match w { MkW (Va True (Ua _) _) k ↦ f k 1 2; MkW (Va False (Ua _) _) k ↦ f 2 k 1;
+  MkW (Vb (Ua True) (Ua _)) k ↦ f k 3 4; MkW (Vb (Ua False) (Ua _)) k ↦ f k k 5 }",
+                Some("(w : W) : Int = match w { MkW v k ↦ match v {
+  Va b u _ ↦ match b { True ↦ match u { Ua _ ↦ f k 1 2 }; False ↦ match u { Ua _ ↦ f 2 k 1 } };
+  Vb u v ↦ match u { Ua b ↦ match b { True ↦ match v { Ua _ ↦ f k 3 4 }; False ↦ match v { Ua _ ↦ f k k 5 } } } } }"),
+            ),
+            (
+                "two splits beside a recursive result",
+                "(l : L) : Int = match l { End ↦ 0; More (A x) (P b y) r ↦ f x y (nested r); More (A x) Q r ↦ f x 1 (nested r);
+  More (B i x) (P b y) r ↦ f y x (nested r); More (B i x) Q _ ↦ x }",
+                Some("(l : L) : Int = match l { End ↦ 0; More e j r ↦ match e {
+  A x ↦ match j { P b y ↦ f x y (apart r); Q ↦ f x 1 (apart r) };
+  B i x ↦ match j { P b y ↦ f y x (apart r); Q ↦ x } } }"),
+            ),
+            (
+                "the split field is the recursive one",
+                "(t : T) : Int = match t { Lf _ i ↦ i; Nd (Lf True a) i r ↦ f a i (nested r); Nd (Lf False a) i r ↦ f i a (nested r);
+  Nd (Nd x _ _) i r ↦ f i (nested x) (nested r) }",
+                Some("(t : T) : Int = match t { Lf _ i ↦ i; Nd l i r ↦ match l {
+  Lf b a ↦ match b { True ↦ f a i (apart r); False ↦ f i a (apart r) }; Nd x _ _ ↦ f i (apart x) (apart r) } }"),
             ),
             (
                 "a type that depends",
@@ -7341,7 +7460,9 @@ fn f (a : Int) (b : Int) (c : Int) : Int = add_int a (add_int b c)
                 .unwrap_or_else(|error| panic!("{name}: {error:?}"));
             let [nested, twin] = ["nested", "apart"].map(|name| normal_form(&elaborated, name));
             assert_eq!(has_short_arm(&elaborated.env, &nested), apart.is_none(), "{name}");
-            assert_eq!(nested, twin, "{name}");
+            // A function that calls itself names itself.
+            let [own, other] = ["nested", "apart"].map(|name| elaborated.globals[name]);
+            assert_eq!(renamed(&nested, own, other), twin, "{name}");
         }
     }
 
