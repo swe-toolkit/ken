@@ -729,7 +729,8 @@ fn bound_in_front(
                 })
                 .collect();
             if has_results {
-                share_results(head, ctx, *fam, &mut bound, &marks);
+                let families: Vec<_> = marks.iter().map(families_of).collect();
+                share_results(head, ctx, *fam, &mut bound, &marks, &families);
             }
             Term::Elim {
                 fam: *fam,

@@ -15,6 +15,7 @@ use ken_kernel::{
 };
 
 mod answers_functions;
+mod children_results;
 mod defined_functions;
 mod folds_as_functions;
 mod harmless_parameters;
@@ -23,6 +24,7 @@ mod kept_functions;
 mod names_written_out;
 mod taken_apart;
 pub(crate) use answers_functions::{all_arguments, with_all_arguments};
+use children_results::{families_of, with_container_opened, Families, FamiliesInScope};
 use defined_functions::Defined;
 pub(crate) use defined_functions::NoDefinitions;
 pub(crate) use folds_as_functions::{with_definitions, Finished};
@@ -1051,6 +1053,11 @@ pub(crate) struct KeptWork {
     /// Whether a body is reduced only to learn what it runs first. No stored action is written
     /// out then ([`StrictHead::is_run_first_and_once`]).
     only_asks: std::cell::Cell<bool>,
+    /// The family of each recursive result in scope.
+    families: FamiliesInScope,
+    /// The nodes that opening containers may still add to the arm at hand, or `None` if none
+    /// was opened there.
+    may_add: std::cell::Cell<Option<usize>>,
 }
 
 impl KeptWork {
@@ -4549,12 +4556,13 @@ fn normalize_arm(
     ctx: &mut Scope,
     arm: &Term,
     at: usize,
-    results: &Results,
+    (results, families): (&Results, &Families),
     folds: &BTreeSet<GlobalId>,
     work: &KeptWork,
     memo: &mut ClassifyMemo,
 ) -> Term {
-    let (Term::Lam(domain, body), Some(_)) = (arm, results.range(at..).next()) else {
+    let is_left = results.range(at..).next().is_some() || families.range(at..).next().is_some();
+    let (Term::Lam(domain, body), true) = (arm, is_left) else {
         return normalize_in(env, checked, ctx, arm, folds, work, memo);
     };
     let normal = normalize_in(env, checked, ctx, domain, folds, work, memo);
@@ -4564,6 +4572,8 @@ fn normalize_arm(
         |ctx, memo| {
             let own = results.get(&at).map(|needed| (0, *needed)).into_iter().collect();
             let _marked = work.faults.mark(ctx.len() - 1, &own);
+            let _noted = work.families.mark(ctx.len() - 1, families.get(&at).copied());
+            let results = (results, families);
             normalize_arm(env, checked, ctx, body, at + 1, results, folds, work, memo)
         },
     );
@@ -4576,14 +4586,17 @@ fn normalize_arm(
 ///
 /// A result that cannot fault is bound at the start of the arm. One that can is evaluated
 /// only by a run that reads it (`42 §3.3`), so it is bound where every run does. `marks`
-/// says for each arm which results those are.
+/// says for each arm which results those are, and `families` what each result's fold recurs
+/// over. Answers whether a result was bound.
 fn share_results(
     head: &StrictHead<'_>,
     ctx: &mut Scope,
     fam: GlobalId,
     methods: &mut [Term],
     marks: &[Results],
-) {
+    families: &[Families],
+) -> bool {
+    let mut any = false;
     let depth = ctx.len();
     let constructors = head
         .checked
@@ -4592,8 +4605,8 @@ fn share_results(
     let arms = constructors
         .iter()
         .zip(results_of_arms(head.env, fam))
-        .zip(marks);
-    for (method, ((c, results), marks)) in methods.iter_mut().zip(arms) {
+        .zip(marks.iter().zip(families));
+    for (method, ((c, results), known)) in methods.iter_mut().zip(arms) {
         let mut body = &*method;
         for _ in 0..results.binders {
             let Term::Lam(domain, inner) = body else {
@@ -4603,7 +4616,8 @@ fn share_results(
             body = inner;
         }
         if ctx.len() == depth + results.binders {
-            if let Some(shared) = share_in_arm(head, ctx, body, c, &results, marks) {
+            if let Some(shared) = share_in_arm(head, ctx, body, c, &results, known) {
+                any = true;
                 *method = (0..results.binders).fold(shared, |body, i| {
                     let domain = ctx.lookup(i).expect("a binder of the arm");
                     Term::lam(domain.clone(), body)
@@ -4612,6 +4626,7 @@ fn share_results(
         }
         ctx.truncate(depth);
     }
+    any
 }
 
 /// The recursive results among the binders of an arm.
@@ -4685,9 +4700,10 @@ fn share_in_arm(
     body: &Term,
     c: &ConstructorDecl,
     results: &ArmResults,
-    marks: &Results,
+    (marks, families): (&Results, &Families),
 ) -> Option<Term> {
     let index = |binder: usize| results.binders - 1 - binder;
+    let may_add = head.work.may_add.get();
     let mut bound = None;
     // The first result is the outermost.
     for &(result, field) in results.results.iter().rev() {
@@ -4697,40 +4713,54 @@ fn share_in_arm(
             continue;
         };
         let (ty, field) = (weaken(ty, i as i64 + 1), field.clone());
-        let with = match marks.get(&result).and_then(|mark| mark.fold) {
-            Some(fold) => shape_of_result(head.checked, c, result, &field, fold)
-                .and_then(|shape| bind_parts_where_read(head, ctx, body, i, &ty, &shape)),
+        let mark = marks.get(&result).copied();
+        let can_fault = mark.is_some_and(|mark| mark.fold.is_some());
+        let family = families.get(&result).copied();
+        let shape = family.and_then(|fold| shape_of_result(head.checked, c, result, &field, fold));
+        let with = match shape {
+            Some(shape) => bind_parts(head, ctx, body, i, &ty, &shape, can_fault),
+            None if can_fault => None,
             None => {
                 let is_one = is_one_result(head.checked, ctx, &ty, &field);
                 let shared = reads_again(head, body, i) && is_one && head.bindable(ctx, &ty);
-                shared.then(|| bind_result(body, i, ty))
+                shared.then(|| bind_result(body, i, ty.clone()))
             }
         };
+        let with = with.or_else(|| with_container_opened(head, ctx, body, i, &ty, mark, family));
         bound = with.or(bound);
+    }
+    if may_add.is_none() {
+        head.work.may_add.set(None);
     }
     // Native lowering accepts no binding in front of a function.
     bound.filter(|_| !is_function(head.checked, ctx, body))
 }
 
-/// [`bind_where_read`] for a result of this shape. The results in a pair of them are bound
-/// each for itself: native code has no value for them together.
-fn bind_parts_where_read(
+/// `t` with variable `i`, a result of this shape, bound: where every run reads it if it
+/// `can_fault`, in front of `t` otherwise. The results in a pair of them are bound each for
+/// itself: native code has no value for them together.
+fn bind_parts(
     head: &StrictHead<'_>,
     ctx: &mut Scope,
     t: &Term,
     i: usize,
     ty: &Term,
     shape: &RecursiveShape,
+    can_fault: bool,
 ) -> Option<Term> {
     if !holds_results_only(shape) || runtime_uses(t, i) == 0 {
         return None;
     }
     let Ok((first, second)) = pair_of_results(shape) else {
-        let is_data = head.bindable(ctx, ty);
-        return is_data
-            .then(|| bind_where_read(head, ctx, t, i, ty, &Levels::new(), &Known::new()))
-            .flatten();
+        return match can_fault {
+            _ if !head.bindable(ctx, ty) => None,
+            true => bind_where_read(head, ctx, t, i, ty, &Levels::new(), &Known::new()),
+            false => reads_again(head, t, i).then(|| bind_result(t, i, ty.clone())),
+        };
     };
+    // A use of the whole pair reads both parts. One that can fault was written so before.
+    let written = (!can_fault).then(|| with_pairs_written(t, i, shape));
+    let t = written.as_ref().unwrap_or(t);
     let Term::Sigma(first_ty, second_ty) = whnf(head.checked, ctx, ty) else {
         return None;
     };
@@ -4745,9 +4775,9 @@ fn bind_parts_where_read(
     let depth = ctx.len();
     ctx.push((*first_ty).clone());
     ctx.push((*second_ty).clone());
-    let of_second = bind_parts_where_read(head, ctx, &split, 0, &weaken(&second_ty, 1), second);
+    let of_second = bind_parts(head, ctx, &split, 0, &weaken(&second_ty, 1), second, can_fault);
     let split = of_second.as_ref().unwrap_or(&split);
-    let of_first = bind_parts_where_read(head, ctx, split, 1, &weaken(&first_ty, 2), first);
+    let of_first = bind_parts(head, ctx, split, 1, &weaken(&first_ty, 2), first, can_fault);
     ctx.truncate(depth);
     let split = of_first.or(of_second)?;
     let pair = Term::var(i);
@@ -5179,6 +5209,7 @@ fn written_out(
         let call = key.1.iter().cloned().fold(body.clone(), Term::app);
         // The marks name levels of the context around the call.
         let marks = (work.faults.results.take(), work.calls.results.take());
+        let families = work.families.take();
         // An attempt says nothing about the size of what is measured, in copies either.
         let copies = work.copies.get();
         work.copies.set(copies.map(|_| function.copies));
@@ -5203,6 +5234,7 @@ fn written_out(
         });
         work.faults.results.replace(marks.0);
         work.calls.results.replace(marks.1);
+        work.families.put_back(families);
         work.defined.replace(defined);
         work.copies.set(copies);
         if lasting {
@@ -5347,12 +5379,13 @@ fn normalize_components(
         } => {
             let faults = &work.faults;
             let results = faults.arm_results_at(env, ctx.len(), *fam, motive, methods, scrut);
-            let mut arm = |ctx: &mut Scope, (method, results): (&Term, &Results)| {
-                normalize_arm(env, checked, ctx, method, 0, results, folds, work, memo)
+            let families = work.families.of_arms(env, ctx.len(), *fam, methods, scrut);
+            let mut arm = |ctx: &mut Scope, (method, known): (&Term, (&Results, &Families))| {
+                normalize_arm(env, checked, ctx, method, 0, known, folds, work, memo)
             };
             let mut methods: Vec<_> = methods
                 .iter()
-                .zip(&results)
+                .zip(results.iter().zip(&families))
                 .map(|m| arm(ctx, m))
                 .collect();
             if work.once && !memo.in_type {
@@ -5365,7 +5398,7 @@ fn normalize_components(
                     in_front: work.binds_in_front,
                 };
                 let moved = work.moved_fault.get();
-                share_results(&head, ctx, *fam, &mut methods, &results);
+                share_results(&head, ctx, *fam, &mut methods, &results, &families);
                 // What is only asked about goes into no program.
                 if memo.asking {
                     work.moved_fault.set(moved);
@@ -7026,7 +7059,7 @@ mod tests {
     }
 
     /// The `let`s of `t` outside types, motives and proofs.
-    fn runtime_lets(t: &Term) -> usize {
+    pub(super) fn runtime_lets(t: &Term) -> usize {
         match t {
             Term::Lam(_, x) | Term::Ascript(x, _) => runtime_lets(x),
             Term::App(a, b) => runtime_lets(a) + runtime_lets(b),
@@ -7066,11 +7099,17 @@ mod tests {
 
     /// The normalized body of the function `fold` that `source` declares over `Rose`.
     fn normalized_fold(source: &str) -> Term {
+        let types = "data Box a = MkBox a\n\
+                     data Rose = Tip Int | Join Int (Box Rose) | Fork (Box ((_ : Rose) × Rose))";
+        normalized_fold_of(types, source)
+    }
+
+    /// The same over the last of these `types`.
+    pub(super) fn normalized_fold_of(types: &str, source: &str) -> Term {
         let mut elaborated = ElabEnv::new().expect("checked prelude");
         elaborated
             .elaborate_file(&format!(
-                "data Box a = MkBox a\n\
-                 data Rose = Tip Int | Join Int (Box Rose) | Fork (Box ((_ : Rose) × Rose))\n\
+                "{types}\n\
                  {source}\n\
                  fn other (n : Int) : Int = div_int 1 n"
             ))
@@ -7103,6 +7142,8 @@ mod tests {
             &mut ClassifyMemo::new(),
         );
         assert!(work.faults.results.borrow().is_empty(), "marks outlive their arm");
+        assert!(work.families.take().is_empty(), "families outlive their arm");
+        assert_eq!(work.may_add.get(), None, "a limit outlives its arm");
         normalized
     }
 
