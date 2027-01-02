@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-MATCH-IN-AN-ARM-THAT-ANSWERS-A-FUNCTION
 title: "A native build refuses a match in the arm of a match if both answer a function whose type names the number that is matched. factor stops there"
-status: active
+status: merged
 owner: language
 size: S
 tier: T1

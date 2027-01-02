@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-PROOF-NAMES-A-RESULT-GROWS-THE-BUILD
 title: "A native build gets slower with every level of a tree if the proof in a fold's answer names a child's result more than once, although no proof is compiled"
-status: ready
+status: active
 owner: runtime
 size: S
 tier: T1
