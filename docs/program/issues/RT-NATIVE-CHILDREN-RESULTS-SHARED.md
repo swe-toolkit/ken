@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-RECURSIVE-RESULT-SHARED, LANG-NATIVE-UNREAD-CHILD-RESULT-HIDES-A-FAULT, LANG-NATIVE-RESULT-WRITTEN-AT-EACH-READ-GROWS-THE-BUILD]
-blocks: [RT-NATIVE-A-CHILD-NOBODY-READS-IS-COMPUTED]
+blocks: [RT-NATIVE-A-CHILD-NOBODY-READS-IS-COMPUTED, RT-NATIVE-TWO-CONTAINERS-MATCHED-TWICE-ARE-REFUSED]
 github: null
 origin: "Architect evt_5mpvtbc1ft7qp and evt_22bcsv9ywr3vf section 4; runtime-implementer evt_64n6ydsbpahbe section 5. Steward-framed 2026-12-31. L1."
 ---

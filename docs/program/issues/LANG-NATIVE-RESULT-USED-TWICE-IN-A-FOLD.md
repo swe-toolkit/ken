@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-RESULT-USED-TWICE-IN-A-FOLD
 title: "The maximum over a written-out node with two children made at run time is refused natively: a fold uses one recursive result twice, and the compiler calls the slot stale (E0079)"
-status: ready
+status: closed
 owner: language
 size: S
 tier: T1
@@ -90,3 +90,8 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 Checks: 7 fired: `max-two` was built and refused here with these words. 9 fired:
 the number of children, when they are known, how the list is built and how often
 the result is used each have a program that differs in it alone.
+
+## Closed 2027-01-02
+
+The programs of this issue build with the compiler of UNION-97 and equal `ken run`
+for zero to three operands. Only `one-answer-twice` was not found again.
