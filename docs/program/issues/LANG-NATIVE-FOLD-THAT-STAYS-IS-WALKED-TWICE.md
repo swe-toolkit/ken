@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-FOLD-THAT-STAYS-IS-WALKED-TWICE
 title: "A native build doubles its work with each fold that stays where it is inside another one"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T2

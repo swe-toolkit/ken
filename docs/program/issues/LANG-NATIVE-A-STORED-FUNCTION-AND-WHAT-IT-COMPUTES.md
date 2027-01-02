@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-A-STORED-FUNCTION-AND-WHAT-IT-COMPUTES
 title: "A native build runs the computation inside a stored function, refuses one that gets a computed second argument, and triples with each call inside such an argument"
-status: active
+status: merged
 owner: language
 size: S
 tier: T1

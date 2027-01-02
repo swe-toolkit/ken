@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-CHILDREN-RESULTS-SHARED, RT-NATIVE-A-LET-COPIES-WHAT-FOLLOWS-IT]
-blocks: []
+blocks: [RT-NATIVE-A-TEST-RUNS-AGAIN-FOR-EACH-CHILD]
 github: null
 origin: "Adversary evt_1pwehh8jrw6gg, 2027-01-02, on UNION-97; built again and Steward-framed the same day. L1b."
 ---

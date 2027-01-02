@@ -2,7 +2,7 @@
 id: RT-NATIVE-A-CALLEE-WITH-TWO-ROOTS
 title: "A recursive function whose body holds two folds or two steps one after the other builds natively, and the check that refuses it goes"
 status: ready
-owner: verify
+owner: runtime
 size: S
 tier: T1
 gate: architect
