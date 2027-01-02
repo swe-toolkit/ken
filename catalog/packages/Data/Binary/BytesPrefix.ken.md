@@ -120,7 +120,9 @@ The module declares no axiom and no primitive. The laws use those of
 `bytes_deceq_eq` from
 [`Core.Classes.LawfulClasses`](../../Core/Classes/LawfulClasses.ken.md).
 
-**Consumers.** [`Capability.Process.Options`](../../Capability/Process/Options.ken.md),
+**Consumers.**
+[`Capability.Process.Options`](../../Capability/Process/Options.ken.md),
 [`Capability.Process.Word`](../../Capability/Process/Word.ken.md),
 [`Data.Text.ShellPattern`](../Text/ShellPattern.ken.md), `examples/date`,
-`examples/ls`, `examples/seq`, `examples/tail`, `examples/touch` and `examples/wc`.
+`examples/ls`, `examples/seq`, `examples/sort`, `examples/tail`,
+`examples/touch` and `examples/wc`.

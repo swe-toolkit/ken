@@ -924,29 +924,31 @@ usage: uniq [OPTION]... [INPUT [OUTPUT]]
 Print the first line of each group of adjacent equal lines.
 INPUT is standard input and OUTPUT standard output, unless named.
 
-  -c, --count                  print the size of the group before the line
-  -d, --repeated               print only groups of two or more lines
-  -u, --unique                 print only groups of one line
-  -D, --all-repeated[=METHOD]  print every line of groups of two or more;
-                               METHOD: none, prepend or separate
-      --group[=METHOD]         print every line, with empty lines around groups;
-                               METHOD: separate, prepend, append or both
-  -f, --skip-fields=N          do not compare the first N fields
-  -s, --skip-chars=N           do not compare the first N bytes after them
-  -w, --check-chars=N          compare at most N bytes
-  -i, --ignore-case            compare A to Z as a to z
-  -z, --zero-terminated        end lines with NUL instead of LF
-      --help                   print this text
-      --version                print the tool's name
+  -c, --count            print the size of the group before the line
+  -d, --repeated         print only groups of two or more lines
+  -D                     print every line of groups of two or more
+      --all-repeated[=METHOD]
+                         the same; METHOD: none, prepend or separate
+      --group[=METHOD]   print every line, with empty lines around groups;
+                         METHOD: separate, prepend, append or both
+  -i, --ignore-case      compare A to Z as a to z
+  -u, --unique           print only groups of one line
+  -f, --skip-fields=N    do not compare the first N fields
+  -s, --skip-chars=N     do not compare the first N bytes after them
+  -w, --check-chars=N    compare at most N bytes
+  -z, --zero-terminated  end lines with NUL instead of LF
+      --help             print this text
+      --version          print the tool's name
 ";
     let mut rows = vec![
         // GNU prints texts of its own.
         row(&["--help", "-Q"], help.as_bytes()),
         row(&["--version"], b"uniq (Ken examples)\n"),
         // GNU is ended by SIGPIPE, and prints nothing.
-        row(&["f"], b"")
-            .into(Output::Gone)
-            .reports("write error: Broken pipe"),
+        Row {
+            code: 1,
+            ..row(&["f"], b"").into(Output::Gone)
+        },
     ];
     // GNU prints `Is a directory`, and creates nothing either.
     let folder = row(&["f", "new/"], b"").reports("new/: No such file or directory");

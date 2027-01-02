@@ -1484,6 +1484,8 @@ fn options_match_gnu() {
         row(&["-n"]).misused("option requires an argument -- 'n'"),
         row(&["-f"]).misused("option requires an argument -- 'f'"),
         row(&["--digits"]).misused("option '--digits' requires an argument"),
+        row(&["-b"]).misused("option requires an argument -- 'b'"),
+        row(&["--suf"]).misused("option '--suffix-format' requires an argument"),
         row(&["--digits=1", "in", "3"]).leaves(&[("xx0", b"a\nb\n"), ("xx1", b"SEC 1\nc\nd\nSEC 2\ne\n")]).prints("4\n18\n"),
         row(&["--digits", "1", "in", "3"]).leaves(&[("xx0", b"a\nb\n"), ("xx1", b"SEC 1\nc\nd\nSEC 2\ne\n")]).prints("4\n18\n"),
         row(&["--prefix=p", "in", "3"]).leaves(&[("p00", b"a\nb\n"), ("p01", b"SEC 1\nc\nd\nSEC 2\ne\n")]).prints("4\n18\n"),
@@ -1512,6 +1514,8 @@ fn options_match_gnu() {
         row(&["-n", "x", "-Z"]).fails(&["invalid number: 'x'"]),
         row(&["-Z", "-n", "x"]).misused("invalid option -- 'Z'"),
         row(&["in", "x", "-Z"]).misused("invalid option -- 'Z'"),
+        row(&["in", "3", "-s"]).posix().fails(&["'-s': invalid pattern"]),
+        row(&["-s", "in", "3"]).posix().makes(&[b"a\nb\n", b"SEC 1\nc\nd\nSEC 2\ne\n"]),
         row(&["-ff", "-n", "1", "-n", "3", "-fg", "in", "3"]).leaves(&[("g000", b"a\nb\n"), ("g001", b"SEC 1\nc\nd\nSEC 2\ne\n")]).prints("4\n18\n"),
     ];
     check_rows("options", rows);
@@ -1522,15 +1526,14 @@ usage: csplit [OPTION]... FILE PATTERN...
 Cut FILE before the lines that each PATTERN names, into xx00, xx01, ...
 FILE - is standard input.
 
-  -f, --prefix=PREFIX      start names with PREFIX instead of xx
-  -n, --digits=N           at least N digits in a name instead of 2
-  -k, --keep-files         keep the pieces after an error
-  -s, -q, --silent, --quiet
-                           print no sizes
-  -z, --elide-empty-files  make no empty pieces
-      --suppress-matched   leave out the line at each cut
-      --help               print this text
-      --version            print the tool's name
+  -n, --digits=N             at least N digits in a name instead of 2
+  -s, -q, --quiet, --silent  print no sizes
+  -k, --keep-files           keep the pieces after an error
+  -z, --elide-empty-files    make no empty pieces
+  -f, --prefix=PREFIX        start names with PREFIX instead of xx
+      --suppress-matched     leave out the line at each cut
+      --help                 print this text
+      --version              print the tool's name
 
 A PATTERN is a line number, /REGEXP/ or, to drop what comes before,
 %REGEXP%. A number of lines after the expression, with + or -, moves
@@ -1552,8 +1555,6 @@ fn each_divergence_is_as_stated() {
         row(&["-sb%03d", "in", "3"]).fails(&[&no_option("-b")]),
         row(&["--suffix-format=%03d", "in", "3"]).fails(&[&no_option("--suffix-format")]),
         row(&["--suf", "%03d", "in", "3"]).fails(&[&no_option("--suffix-format")]),
-        // GNU says that the option requires an argument.
-        row(&["-b"]).fails(&[&no_option("-b")]),
         // GNU searches for both, and finds neither in this input.
         row(&["in", "/\\(a\\)\\1/"]).fails(&[
             "'/\\\\(a\\\\)\\\\1/': invalid regular expression: Back-references are not supported",
@@ -1582,9 +1583,7 @@ fn each_divergence_is_as_stated() {
         row(&["in", "3"])
             .into_a_pipe_without_a_reader()
             .makes(&HALVES)
-            .fails(&["write error: Broken pipe"]),
-        // GNU ends the options at the first operand: `'-s': invalid pattern`.
-        row(&["in", "3", "-s"]).posix().makes(&HALVES),
+            .fails(&[]),
         row(&["--version"]).prints("csplit (Ken examples)\n"),
         row(&["in", "--help", "x"]).prints(OWN_HELP),
     ];

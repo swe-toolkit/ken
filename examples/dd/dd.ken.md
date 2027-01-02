@@ -78,9 +78,11 @@ import Capability.Filesystem.Authority (append_file, file_metadata)
 
 import Capability.Parsing.Numeric (render_decimal)
 
-import Capability.Process.Environment (environment_value)
-
 import Capability.Process.Exit (host_bind, host_clock, host_console, host_fs, host_pure)
+
+import Capability.Process.Options (first_operand_ends, read_operands)
+
+import Capability.Process.Report (finish_early, stop)
 
 import Capability.System.Buffer (BufferHandle, MkBufferWindow, thaw, transfer_count_int)
 
@@ -125,7 +127,7 @@ import Core.Classes.LawfulClasses
 
 import Core.Logic.Transport (cong, sym, trans)
 
-import Data.Binary.BytesJoin (bytes_join)
+import Data.Binary.BytesJoin (around, bytes_join, one_octet)
 
 import Data.Collections.Derived (contains, list_append, list_concat, map)
 
@@ -148,21 +150,18 @@ proc main
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput argv env _ ↦
-          match sort_arguments
-            (is_some Bytes (environment_value b"POSIXLY_CORRECT" env))
-            (Nil Bytes)
+          match read_operands b"dd" help_text b"dd (Ken examples)\n" (first_operand_ends env)
             argv {
-            Refused problem ↦ complain problem;
-            OwnText text ↦ print_text text;
-            Operands operands ↦
-              match read_operands (MkRead (Nil Bytes) (Nil Setting)) operands {
+            Err ending ↦ finish_early FullAccess b"dd" ending;
+            Ok operands ↦
+              match read_each_operand (MkRead (Nil Bytes) (Nil Setting)) operands {
                 BadOperand warnings problem ↦
                   host_bind
                     FullAccess
                     (Result IOError Unit)
                     ExitCode
                     (report_each warnings)
-                    (λ_. complain problem);
+                    (λ_. stop FullAccess b"dd" problem);
                 GoodOperands warnings settings ↦
                   host_bind
                     FullAccess
@@ -171,7 +170,7 @@ proc main
                     (report_each warnings)
                     (λ_.
                       match refusal settings {
-                        Some problem ↦ complain problem;
+                        Some problem ↦ stop FullAccess b"dd" problem;
                         None ↦ open_files cap settings
                       })
               }
@@ -182,100 +181,9 @@ proc main
 
 ## Operands
 
-Options may stand between the operands, until `--`. If `POSIXLY_CORRECT` is in
-the environment, the first operand ends them.
-
-```ken
-data Sorted = Refused Bytes | OwnText Bytes | Operands (List Bytes)
-
--- `found` has the operands so far, newest first.
-fn sort_arguments (posix : Bool) (found : List Bytes) (argv : List Bytes) : Sorted =
-  match argv {
-    Nil ↦ Operands (turned Bytes found argv);
-    Cons first rest ↦
-      match option_of first {
-        NoOption ↦
-          match posix {
-            True ↦ Operands argv;
-            False ↦ sort_arguments posix (Cons Bytes first found) rest
-          };
-        OptionsEnd ↦ Operands (turned Bytes found rest);
-        BadOption problem ↦ Refused (with_hint problem);
-        PrintText text ↦ OwnText text
-      }
-  }
-
-data OptionRead = NoOption | OptionsEnd | BadOption Bytes | PrintText Bytes
-
-fn option_of (argument : Bytes) : OptionRead =
-  match bytes_to_list argument {
-    Nil ↦ NoOption;
-    Cons first rest ↦
-      match first {
-        45 ↦
-          match rest {
-            Nil ↦ NoOption;
-            Cons second name ↦
-              match second {
-                45 ↦ long_option argument name;
-                _ ↦ BadOption (around b"invalid option -- '" (one_octet second) b"'")
-              }
-          };
-        _ ↦ NoOption
-      }
-  }
-
-fn long_option (argument : Bytes) (name : List UInt8) : OptionRead =
-  match name {
-    Nil ↦ OptionsEnd;
-    Cons _ _ ↦
-      match split_at 61 name {
-        MkSplit before after_it ↦
-          match is_start_of before b"help" {
-            True ↦ text_option b"--help" help_text after_it;
-            False ↦
-              match is_start_of before b"version" {
-                True ↦ text_option b"--version" b"dd (Ken examples)\n" after_it;
-                False ↦ BadOption (around b"unrecognized option '" argument b"'")
-              }
-          }
-      }
-  }
-
-fn text_option (name : Bytes) (text : Bytes) (value : Option Bytes) : OptionRead =
-  match value {
-    None ↦ PrintText text;
-    Some _ ↦ BadOption (around b"option '" name b"' doesn't allow an argument")
-  }
-
-fn is_start_of (start : Bytes) (text : Bytes) : Bool =
-  match bytes_slice text 0 (bytes_length start) {
-    None ↦ False;
-    Some found ↦ bytes_deceq_eq found start
-  }
-
--- The text before the first such octet, and the text after it, if there is one.
-data Split = MkSplit Bytes (Option Bytes)
-
-fn split_at (mark : UInt8) (text : List UInt8) : Split = split_run mark (Nil UInt8) text
-
-fn split_run (mark : UInt8) (run : List UInt8) (text : List UInt8) : Split =
-  match text {
-    Nil ↦ MkSplit (list_to_bytes (turned UInt8 run text)) (None Bytes);
-    Cons octet rest ↦
-      match is_same octet mark {
-        True ↦
-          MkSplit
-            (list_to_bytes (turned UInt8 run (Nil UInt8)))
-            (Some Bytes (list_to_bytes rest));
-        False ↦ split_run mark (Cons UInt8 octet run) rest
-      }
-  }
-
-fn is_same (a : UInt8) (b : UInt8) : Bool = eq_int (uint8_to_int a) (uint8_to_int b)
-
-fn one_octet (octet : UInt8) : Bytes = list_to_bytes (Cons UInt8 octet (Nil UInt8))
-```
+`--help` and `--version` are the only options. `Capability.Process.Options` reads
+them, wherever they stand before `--`. If `POSIXLY_CORRECT` is in the environment,
+the first operand ends the options.
 
 An operand is a name, `=` and a value. Each one becomes settings in a list, the
 newest first, so the last operand of a name counts. `conv` and the flags add up.
@@ -320,7 +228,7 @@ data Read = MkRead (List Bytes) (List Setting)
 
 data OperandsRead = BadOperand (List Bytes) Bytes | GoodOperands (List Bytes) (List Setting)
 
-fn read_operands (read : Read) (operands : List Bytes) : OperandsRead =
+fn read_each_operand (read : Read) (operands : List Bytes) : OperandsRead =
   match read {
     MkRead warnings settings ↦
       match operands {
@@ -334,7 +242,7 @@ fn read_operands (read : Read) (operands : List Bytes) : OperandsRead =
                 match problem {
                   Some why ↦ BadOperand all_warnings why;
                   None ↦
-                    read_operands
+                    read_each_operand
                       (MkRead all_warnings (list_append Setting found settings))
                       rest
                 }
@@ -377,6 +285,26 @@ fn read_operand (operand : Bytes) : Outcome =
           }
       }
   }
+
+-- The text before the first such octet, and the text after it, if there is one.
+data Split = MkSplit Bytes (Option Bytes)
+
+fn split_at (mark : UInt8) (text : List UInt8) : Split = split_run mark (Nil UInt8) text
+
+fn split_run (mark : UInt8) (run : List UInt8) (text : List UInt8) : Split =
+  match text {
+    Nil ↦ MkSplit (list_to_bytes (turned UInt8 run text)) (None Bytes);
+    Cons octet rest ↦
+      match is_same octet mark {
+        True ↦
+          MkSplit
+            (list_to_bytes (turned UInt8 run (Nil UInt8)))
+            (Some Bytes (list_to_bytes rest));
+        False ↦ split_run mark (Cons UInt8 octet run) rest
+      }
+  }
+
+fn is_same (a : UInt8) (b : UInt8) : Bool = eq_int (uint8_to_int a) (uint8_to_int b)
 
 fn unknown_operand (operand : Bytes) : Outcome =
   found_none
@@ -2172,7 +2100,7 @@ proc with_file
     : HostIO FullAccess ExitCode
     visits [FS, Console, Clock] =
   match name {
-    b"" ↦ complain (cannot_open name IOError.NotFound);
+    b"" ↦ stop FullAccess b"dd" (cannot_open name IOError.NotFound);
     _ ↦
       host_bind
         FullAccess
@@ -2188,7 +2116,7 @@ proc with_file
           (λfile. resource_as_error FullAccess ExitCode (body file)))
         (λdone.
           match done {
-            Err (MkFileError _ _ cause) ↦ complain (cannot_open name cause);
+            Err (MkFileError _ _ cause) ↦ stop FullAccess b"dd" (cannot_open name cause);
             Ok bracket ↦ closed name (resource_bracket_end ExitCode bracket)
           })
   }
@@ -2199,8 +2127,8 @@ proc closed
     visits [Console] =
   match ending {
     ResourceReleased code ↦ host_pure FullAccess ExitCode code;
-    ResourceUnreleased _ e ↦ complain (not_closed name e);
-    ResourceNoValue e ↦ complain (not_closed name e)
+    ResourceUnreleased _ e ↦ stop FullAccess b"dd" (not_closed name e);
+    ResourceNoValue e ↦ stop FullAccess b"dd" (not_closed name e)
   }
 
 fn not_closed (name : Bytes) (e : ResourceError) : Bytes =
@@ -2222,7 +2150,7 @@ proc open_output
     None ↦ with_two_buffers (copy_all settings input (None Output));
     Some name ↦
       match cut_too_far settings {
-        Some problem ↦ complain problem;
+        Some problem ↦ stop FullAccess b"dd" problem;
         None ↦
           match bool_and (ends_in_slash name) (bool_not (has MustExist settings)) {
             True ↦ refuse_folder cap name;
@@ -2251,7 +2179,9 @@ proc refuse_folder
       (Result FileError FileMetadata)
       (file_metadata FullAccess cap (inside_of name)))
     (λfound.
-      complain
+      stop
+        FullAccess
+        b"dd"
         (cannot_open
           name
           (match found {
@@ -2423,12 +2353,12 @@ proc with_buffer
       (λbuffer. resource_as_error FullAccess ExitCode (body buffer)))
     (λdone.
       match done {
-        Err e ↦ complain (resource_reason e);
+        Err e ↦ stop FullAccess b"dd" (resource_reason e);
         Ok bracket ↦
           match resource_bracket_end ExitCode bracket {
             ResourceReleased code ↦ host_pure FullAccess ExitCode code;
-            ResourceUnreleased _ e ↦ complain (resource_reason e);
-            ResourceNoValue e ↦ complain (resource_reason e)
+            ResourceUnreleased _ e ↦ stop FullAccess b"dd" (resource_reason e);
+            ResourceNoValue e ↦ stop FullAccess b"dd" (resource_reason e)
           }
       })
 
@@ -4292,22 +4222,6 @@ fn decimal (number : Int) : Bytes = bytes_encode (list_char_to_string (render_de
 ## Messages
 
 ```ken
-proc print_text (text : Bytes) : HostIO FullAccess ExitCode visits [Console] =
-  host_bind
-    FullAccess
-    (Result IOError Unit)
-    ExitCode
-    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
-    (λsent.
-      match sent {
-        Ok _ ↦ host_pure FullAccess ExitCode ExitCode.Success;
-        Err cause ↦
-          match is_errno 32 cause {
-            True ↦ host_pure FullAccess ExitCode (ExitCode.Failure 1);
-            False ↦ complain (bytes_concat b"write error: " (io_error_text cause))
-          }
-      })
-
 proc report (message : Bytes) : HostIO FullAccess (Result IOError Unit) visits [Console] =
   host_console
     FullAccess
@@ -4341,14 +4255,6 @@ proc say_if (wanted : Bool) (message : Bytes) : HostIO FullAccess Unit visits [C
     True ↦ ignored (report message)
   }
 
-proc complain (message : Bytes) : HostIO FullAccess ExitCode visits [Console] =
-  host_bind
-    FullAccess
-    (Result IOError Unit)
-    ExitCode
-    (report message)
-    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure 1))
-
 fn with_hint (problem : Bytes) : Bytes =
   bytes_concat problem b"\nTry 'dd --help' for more information."
 
@@ -4363,9 +4269,6 @@ fn resource_reason (failure : ResourceError) : Bytes =
     Some cause ↦ io_error_text cause;
     None ↦ b"Unrecognized error"
   }
-
-fn around (before : Bytes) (text : Bytes) (after_it : Bytes) : Bytes =
-  bytes_concat before (bytes_concat text after_it)
 ```
 
 ## Exit codes

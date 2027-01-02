@@ -1229,50 +1229,60 @@ fn each_divergence_is_as_stated() {
 }
 
 const HELP: &str = "\
-usage: sort [OPTION]... [FILE]...\n\
-Write the lines of every FILE, sorted together, to standard output.\n\
-With no FILE, or where FILE is -, read standard input.\n\
-\n\
-What is compared:\n\
-\x20 -k, --key=F[.C][LETTERS][,F[.C][LETTERS]]  from field F, octet C, to\n\
-\x20                                field F, octet C; LETTERS are bdfghiMnRrV\n\
-\x20 -t, --field-separator=C        fields end at C\n\
-\x20 -b, --ignore-leading-blanks    leave out blanks at the start\n\
-\x20 -d, --dictionary-order         only blanks, letters and digits\n\
-\x20 -i, --ignore-nonprinting       only printable characters\n\
-\x20 -f, --ignore-case              small letters as large ones\n\
-\n\
-The order:\n\
-\x20 -n, --numeric-sort             by numbers\n\
-\x20 -h, --human-numeric-sort       by numbers with a size letter, as 2K\n\
-\x20 -g, --general-numeric-sort     by numbers as 1e3, 0x1F, inf and nan\n\
-\x20 -M, --month-sort               by months, as JAN\n\
-\x20 -V, --version-sort             with runs of digits as numbers\n\
-\x20 -R, --random-sort              at random, with equal keys together\n\
-\x20     --random-source=FILE       take 16 random octets from FILE\n\
-\x20     --sort=WORD                general-numeric, human-numeric, month,\n\
-\x20                                numeric, random, version\n\
-\x20 -r, --reverse                  the largest first\n\
-\x20 -s, --stable                   lines with equal keys keep their order\n\
-\n\
-What is done:\n\
-\x20 -c, --check                    say where the input is not in order\n\
-\x20 -C, --check=quiet              the same by the exit code only\n\
-\x20 -m, --merge                    merge sorted files\n\
-\x20 -u, --unique                   keep the first of equal lines\n\
-\x20 -o, --output=FILE              write to FILE\n\
-\x20 -z, --zero-terminated          lines end with NUL\n\
-\x20     --files0-from=FILE         sort the files that FILE names, each name\n\
-\x20                                ended by NUL; for -, read standard input\n\
-\x20     --debug                    mark the part of each line that is compared,\n\
-\x20                                and warn of doubtful options\n\
-\n\
-Checked and otherwise without effect: -S, --buffer-size=SIZE,\n\
--T, --temporary-directory=DIR, --parallel=N, --batch-size=N,\n\
---compress-program=PROGRAM.\n\
-\n\
-\x20     --help                     print this text and exit\n\
-\x20     --version                  print the version and exit\n\
+usage: sort [OPTION]... [FILE]...
+Write the lines of every FILE, sorted together, to standard output.
+With no FILE, or where FILE is -, read standard input.
+
+What is compared:
+  -b, --ignore-leading-blanks
+                              leave out blanks at the start
+  -d, --dictionary-order      only blanks, letters and digits
+  -f, --ignore-case           small letters as large ones
+  -i, --ignore-nonprinting    only printable characters
+  -k, --key=F[.C][LETTERS][,F[.C][LETTERS]]
+                              from field F, octet C, to field F,
+                              octet C; LETTERS are bdfghiMnRrV
+  -t, --field-separator=C     fields end at C
+
+The order:
+  -g, --general-numeric-sort  by numbers as 1e3, 0x1F, inf and nan
+  -M, --month-sort            by months, as JAN
+  -n, --numeric-sort          by numbers
+  -h, --human-numeric-sort    by numbers with a size letter, as 2K
+  -V, --version-sort          with runs of digits as numbers
+  -R, --random-sort           at random, with equal keys together
+      --random-source=FILE    take 16 random octets from FILE
+      --sort=WORD             by WORD: general-numeric, human-numeric,
+                              month, numeric, random or version
+  -r, --reverse               the largest first
+  -s, --stable                lines with equal keys keep their order
+
+What is done:
+  -c                          say where the input is not in order
+      --check[=WORD]          the same, or by the exit code only;
+                              WORD: diagnose-first, quiet or silent
+  -C                          the same as --check=quiet
+      --debug                 mark the part of each line that is compared,
+                              and warn of doubtful options
+      --files0-from=FILE      sort the files that FILE names, each name
+                              ended by NUL; for -, read standard input
+  -m, --merge                 merge sorted files
+  -o, --output=FILE           write to FILE
+  -u, --unique                keep the first of equal lines
+  -z, --zero-terminated       lines end with NUL
+
+Checked and otherwise without effect:
+      --compress-program=PROGRAM
+                              compress temporary files with PROGRAM
+      --batch-size=N          merge at most N inputs at once
+  -S SIZE                     hold at most SIZE in memory
+      --buffer-size=SIZE      the same as -S SIZE
+  -T, --temporary-directory=DIR
+                              put temporary files into DIR
+      --parallel=N            run N sorts at once
+
+      --help                  print this text and exit
+      --version               print the version and exit
 ";
 
 /// Runs the tool through `ken run`, with the standard streams where the shell's

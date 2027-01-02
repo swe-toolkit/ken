@@ -31,18 +31,17 @@ ken run examples/uniq/uniq.ken.md -- [OPTION]... [INPUT [OUTPUT]]
 1. [The entry point](#the-entry-point)
 2. [Options and operands](#options-and-operands)
 3. [Numbers](#numbers)
-4. [Long options](#long-options)
-5. [What is compared](#what-is-compared)
-6. [Groups](#groups)
-7. [Lines from chunks](#lines-from-chunks)
-8. [Copying](#copying)
-9. [Files](#files)
-10. [Messages](#messages)
-11. [Exit codes](#exit-codes)
-12. [Divergences from GNU](#divergences-from-gnu)
-13. [What is proved elsewhere](#what-is-proved-elsewhere)
-14. [Memory and time](#memory-and-time)
-15. [Authoring findings](#authoring-findings)
+4. [What is compared](#what-is-compared)
+5. [Groups](#groups)
+6. [Lines from chunks](#lines-from-chunks)
+7. [Copying](#copying)
+8. [Files](#files)
+9. [Messages](#messages)
+10. [Exit codes](#exit-codes)
+11. [Divergences from GNU](#divergences-from-gnu)
+12. [What is proved elsewhere](#what-is-proved-elsewhere)
+13. [Memory and time](#memory-and-time)
+14. [Authoring findings](#authoring-findings)
 
 ## The entry point
 
@@ -64,9 +63,35 @@ import Capability.Process.Environment (environment_value)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    MkDescribed,
+    OwnText,
+    Refusal,
+    ValueMayFollow,
+    ValueMustFollow,
+    Valueless,
+    first_operand_ends,
+    letter,
+    letter_and_name,
+    misuse,
+    only_letter,
+    only_name,
+    options_help,
+    read_described_with_own)
+
+import Capability.Process.Report (failure, finish_early, stop)
+
+import Capability.Process.Word (MkWord, Word, by_word)
+
 import Capability.System.Buffer (BufferHandle)
 
-import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
+import Capability.System.ErrorText
+  (errno_text, io_error_text, is_broken_pipe, resource_io_error)
 
 import Capability.System.IO
   (Again,
@@ -95,9 +120,7 @@ import Capability.System.Resource
 
 import Core.Classes.LawfulClasses (bytes_deceq_eq)
 
-import Data.Binary.BytesJoin (bytes_join)
-
-import Data.Collections.Derived (filter)
+import Data.Binary.BytesJoin (around, bytes_join)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
@@ -111,8 +134,8 @@ proc main
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput argv env _ ↦
-          match settled (read_options (rules_of env) no_settings argv) {
-            Err ending ↦ finish_early ending;
+          match settled (read_options (rules_of env) argv) {
+            Err ending ↦ finish_early FullAccess b"uniq" ending;
             Ok job ↦ with_buffer (uniq_job cap job)
           }
       }
@@ -123,10 +146,7 @@ data Rules = MkRules Bool Bool
 
 fn rules_of (env : List (Prod Bytes Bytes)) : Rules =
   MkRules
-    (match environment_value b"POSIXLY_CORRECT" env {
-      None ↦ False;
-      Some _ ↦ True
-    })
+    (first_operand_ends env)
     (match environment_value b"_POSIX2_VERSION" env {
       None ↦ True;
       Some text ↦
@@ -144,10 +164,17 @@ fn rules_of (env : List (Prod Bytes Bytes)) : Rules =
 ## Options and operands
 
 Options may come before, between or after the operands, until `--`. A lone `-`
-and an empty argument are operands. Letters may share a cluster, as in `-ci`,
-and the value of `-f`, `-s` or `-w` may follow its letter, as in `-cf1`. The
-arguments are read in order. The first `--help`, `--version`, refused option or
-third operand ends the reading, before any file is opened.
+and an empty argument are operands. The arguments are read in order. The first
+`--help`, `--version`, refused option or third operand ends the reading, before any
+file is opened.
+
+`Capability.Process.Options` does this, and makes the text of `--help` from
+`options`. They stand in the order in which GNU lists the names if a start fits
+several. `+N` is no option by its rules, so the tool claims it with `plus_number`.
+After `--`, or after the operand that ended the options, `+1` is a file name.
+
+A METHOD may be cut short, as the name of an option may, and only `=` gives it: in
+`--group both`, `both` is an operand.
 
 ```ken
 -- The empty lines around groups: none, one before each group, one after each,
@@ -171,81 +198,263 @@ const no_settings : Settings =
     False
     (Nil Bytes)
 
--- Why the options ended the run: a refusal for stderr or a text for stdout.
-data Ending = Refusal Bytes | OwnText Bytes
-
 data Numbered = FieldsOption | CharsOption | WidthOption
 
--- What one argument leaves: settings to go on with, an option that still needs
--- its value with the message for a missing one, or the end of the run.
-data Step = Continue Settings | WantsValue Numbered Settings Bytes | Stop Ending
+data Flag =
+  CountFlag
+  | RepeatedFlag
+  | UniqueFlag
+  | AllFlag Method
+  | GroupFlag Method
+  | FoldFlag
+  | NulFlag
 
-fn read_options (rules : Rules) (seen : Settings) (argv : List Bytes) : Result Ending Settings =
-  match argv {
-    Nil ↦ Ok Ending Settings seen;
-    Cons first rest ↦
-      match argument_kind rules first {
-        Operand ends ↦
-          match ends {
-            True ↦ with_operands seen argv;
-            False ↦
-              match with_operand seen first {
-                Err ending ↦ Err Ending Settings ending;
-                Ok settings ↦ read_options rules settings rest
-              }
-          };
-        EndOfOptions ↦ with_operands seen rest;
-        Options step ↦
-          match step seen {
-            Stop ending ↦ Err Ending Settings ending;
-            Continue settings ↦ read_options rules settings rest;
-            WantsValue option settings missing ↦
-              match rest {
-                Nil ↦ Err Ending Settings (Refusal missing);
-                Cons value more ↦
-                  match with_number option settings value {
-                    Err ending ↦ Err Ending Settings ending;
-                    Ok changed ↦ read_options rules changed more
-                  }
-              }
+-- The tool's own name for each option.
+data Meaning =
+  Sets Flag
+  | NumberOf Numbered
+  | RepeatsBy
+  | GroupsBy
+  | DigitOf Int
+  | PrintsHelp
+  | PrintsVersion
+
+const options : List (Described Meaning) =
+  Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'c'
+      Proved
+      b"--count"
+      Valueless
+      b"print the size of the group before the line"
+      (Sets CountFlag))
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        'd'
+        Proved
+        b"--repeated"
+        Valueless
+        b"print only groups of two or more lines"
+        (Sets RepeatedFlag))
+    (Cons
+      (Described Meaning)
+      (only_letter
+        Meaning
+        'D'
+        Proved
+        Valueless
+        b"print every line of groups of two or more"
+        (Sets (AllFlag Unspaced)))
+    (Cons
+      (Described Meaning)
+      (MkDescribed
+        Meaning
+        (Nil UInt8)
+        (Cons Bytes b"--all-repeated" (Nil Bytes))
+        (ValueMayFollow b"METHOD")
+        (Cons Bytes b"the same; METHOD: none, prepend or separate" (Nil Bytes))
+        RepeatsBy)
+    (Cons
+      (Described Meaning)
+      (MkDescribed
+        Meaning
+        (Nil UInt8)
+        (Cons Bytes b"--group" (Nil Bytes))
+        (ValueMayFollow b"METHOD")
+        (Cons Bytes b"print every line, with empty lines around groups;"
+        (Cons Bytes b"METHOD: separate, prepend, append or both"
+        (Nil Bytes)))
+        GroupsBy)
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        'i'
+        Proved
+        b"--ignore-case"
+        Valueless
+        b"compare A to Z as a to z"
+        (Sets FoldFlag))
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        'u'
+        Proved
+        b"--unique"
+        Valueless
+        b"print only groups of one line"
+        (Sets UniqueFlag))
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        'f'
+        Proved
+        b"--skip-fields"
+        (ValueMustFollow b"N")
+        b"do not compare the first N fields"
+        (NumberOf FieldsOption))
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        's'
+        Proved
+        b"--skip-chars"
+        (ValueMustFollow b"N")
+        b"do not compare the first N bytes after them"
+        (NumberOf CharsOption))
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        'w'
+        Proved
+        b"--check-chars"
+        (ValueMustFollow b"N")
+        b"compare at most N bytes"
+        (NumberOf WidthOption))
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        'z'
+        Proved
+        b"--zero-terminated"
+        Valueless
+        b"end lines with NUL instead of LF"
+        (Sets NulFlag))
+    (Cons (Described Meaning) (digit (letter '0' Proved) 0)
+    (Cons (Described Meaning) (digit (letter '1' Proved) 1)
+    (Cons (Described Meaning) (digit (letter '2' Proved) 2)
+    (Cons (Described Meaning) (digit (letter '3' Proved) 3)
+    (Cons (Described Meaning) (digit (letter '4' Proved) 4)
+    (Cons (Described Meaning) (digit (letter '5' Proved) 5)
+    (Cons (Described Meaning) (digit (letter '6' Proved) 6)
+    (Cons (Described Meaning) (digit (letter '7' Proved) 7)
+    (Cons (Described Meaning) (digit (letter '8' Proved) 8)
+    (Cons (Described Meaning) (digit (letter '9' Proved) 9)
+    (Cons
+      (Described Meaning)
+      (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+    (Cons
+      (Described Meaning)
+      (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+    (Nil (Described Meaning))))))))))))))))))))))))
+
+-- A digit of the old form of -f. It has no line in the help.
+fn digit (octet : UInt8) (value : Int) : Described Meaning =
+  MkDescribed
+    Meaning
+    (Cons UInt8 octet (Nil UInt8))
+    (Nil Bytes)
+    Valueless
+    (Nil Bytes)
+    (DigitOf value)
+
+const help_text : Bytes =
+  bytes_join
+    (Cons Bytes b"usage: uniq [OPTION]... [INPUT [OUTPUT]]\n"
+    (Cons Bytes b"Print the first line of each group of adjacent equal lines.\n"
+    (Cons Bytes b"INPUT is standard input and OUTPUT standard output, unless named.\n"
+    (Cons Bytes b"\n"
+    (Cons Bytes (options_help Meaning options)
+    (Nil Bytes))))))
+
+fn read_options (rules : Rules) (argv : List Bytes) : Result Ending Settings =
+  match rules {
+    MkRules posix plus ↦
+      read_described_with_own
+        Meaning
+        Settings
+        b"uniq"
+        options
+        posix
+        (plus_number plus)
+        after_argument
+        no_settings
+        argv
+  }
+
+-- `+N`, if it is a number here.
+fn plus_number
+      (plus : Bool) (seen : Settings) (argument : Bytes)
+    : Option (Result Ending Settings) =
+  match plus {
+    False ↦ None (Result Ending Settings);
+    True ↦
+      match bytes_to_list argument {
+        Nil ↦ None (Result Ending Settings);
+        Cons first rest ↦
+          match first {
+            43 ↦
+              match digits_value rest {
+                None ↦ None (Result Ending Settings);
+                Some count ↦
+                  Some
+                    (Result Ending Settings)
+                    (Ok Ending Settings (set_number CharsOption count seen))
+              };
+            _ ↦ None (Result Ending Settings)
           }
       }
   }
 
--- An operand, with whether it ends the options, or what options do.
-data Argument = Operand Bool | EndOfOptions | Options (Settings → Step)
+fn after_argument (seen : Settings) (chosen : Chosen Meaning) : Result Ending Settings =
+  match chosen {
+    ChosenOperand operand ↦ with_operand seen operand;
+    ChosenOption meaning value ↦
+      match meaning {
+        Sets flag ↦ Ok Ending Settings (with_flag flag seen);
+        NumberOf option ↦ with_number option seen (or_empty value);
+        RepeatsBy ↦ with_method b"--all-repeated" repeat_methods (AllFlag Unspaced) seen value;
+        GroupsBy ↦ with_method b"--group" group_methods (GroupFlag Separated) seen value;
+        DigitOf number ↦ Ok Ending Settings (with_digit number seen);
+        PrintsHelp ↦ Err Ending Settings (OwnText help_text);
+        PrintsVersion ↦ Err Ending Settings (OwnText b"uniq (Ken examples)\n")
+      }
+  }
 
-fn argument_kind (rules : Rules) (argument : Bytes) : Argument =
-  match rules {
-    MkRules posix plus ↦
-      match bytes_to_list argument {
-        Nil ↦ Operand posix;
-        Cons first rest ↦
-          match first {
-            43 ↦
-              match plus {
-                False ↦ Operand posix;
-                True ↦
-                  match digits_value rest {
-                    None ↦ Operand posix;
-                    Some count ↦ Options (λseen. Continue (set_number CharsOption count seen))
-                  }
-              };
-            45 ↦
-              match rest {
-                Nil ↦ Operand posix;
-                Cons second name ↦
-                  match second {
-                    45 ↦
-                      match name {
-                        Nil ↦ EndOfOptions;
-                        Cons _ _ ↦ Options (λseen. read_long seen argument (split_value name))
-                      };
-                    _ ↦ Options (λseen. read_letters seen rest)
-                  }
-              };
-            _ ↦ Operand posix
-          }
+-- -f, -s and -w come with a value, by their rule.
+fn or_empty (value : Option Bytes) : Bytes =
+  match value {
+    None ↦ b"";
+    Some given ↦ given
+  }
+
+const repeat_methods : List (Word Flag) =
+  Cons (Word Flag) (method b"none" (AllFlag Unspaced))
+  (Cons (Word Flag) (method b"prepend" (AllFlag Prepended))
+  (Cons (Word Flag) (method b"separate" (AllFlag Separated))
+  (Nil (Word Flag))))
+
+const group_methods : List (Word Flag) =
+  Cons (Word Flag) (method b"prepend" (GroupFlag Prepended))
+  (Cons (Word Flag) (method b"append" (GroupFlag Appended))
+  (Cons (Word Flag) (method b"separate" (GroupFlag Separated))
+  (Cons (Word Flag) (method b"both" (GroupFlag Surrounded))
+  (Nil (Word Flag)))))
+
+fn method (name : Bytes) (flag : Flag) : Word Flag = MkWord Flag name (None Bytes) flag
+
+fn with_method
+      (option : Bytes)
+      (methods : List (Word Flag))
+      (usual : Flag)
+      (seen : Settings)
+      (value : Option Bytes)
+    : Result Ending Settings =
+  match value {
+    None ↦ Ok Ending Settings (with_flag usual seen);
+    Some given ↦
+      match by_word Flag b"uniq" methods option given {
+        Err problem ↦ Err Ending Settings (Refusal problem);
+        Ok flag ↦ Ok Ending Settings (with_flag flag seen)
       }
   }
 
@@ -257,7 +466,7 @@ fn with_operand (seen : Settings) (operand : Bytes) : Result Ending Settings =
           Err
             Ending
             Settings
-            (misuse (bytes_concat b"extra operand " (quote_operand_bytes operand)));
+            (misuse b"uniq" (bytes_concat b"extra operand " (quote_operand_bytes operand)));
         False ↦ Ok Ending Settings (MkSettings picks compared nul (Cons Bytes operand operands))
       }
   }
@@ -271,67 +480,6 @@ fn is_pair (operands : List Bytes) : Bool =
         Cons _ _ ↦ True
       }
   }
-
-fn with_operands (seen : Settings) (more : List Bytes) : Result Ending Settings =
-  match more {
-    Nil ↦ Ok Ending Settings seen;
-    Cons operand rest ↦
-      match with_operand seen operand {
-        Err ending ↦ Err Ending Settings ending;
-        Ok settings ↦ with_operands settings rest
-      }
-  }
-
-data Flag =
-  CountFlag
-  | RepeatedFlag
-  | UniqueFlag
-  | AllFlag Method
-  | GroupFlag Method
-  | FoldFlag
-  | NulFlag
-
-fn read_letters (seen : Settings) (letters : List UInt8) : Step =
-  match letters {
-    Nil ↦ Continue seen;
-    Cons letter more ↦
-      match digit_of letter {
-        Some digit ↦ read_letters (with_digit digit seen) more;
-        None ↦
-          match letter {
-            68 ↦ read_letters (with_flag (AllFlag Unspaced) seen) more;
-            99 ↦ read_letters (with_flag CountFlag seen) more;
-            100 ↦ read_letters (with_flag RepeatedFlag seen) more;
-            102 ↦ letter_value FieldsOption letter seen more;
-            105 ↦ read_letters (with_flag FoldFlag seen) more;
-            115 ↦ letter_value CharsOption letter seen more;
-            117 ↦ read_letters (with_flag UniqueFlag seen) more;
-            119 ↦ letter_value WidthOption letter seen more;
-            122 ↦ read_letters (with_flag NulFlag seen) more;
-            _ ↦ Stop (misuse (around b"invalid option -- '" (one_octet letter) b"'"))
-          }
-      }
-  }
-
-fn letter_value
-      (option : Numbered) (letter : UInt8) (seen : Settings) (more : List UInt8)
-    : Step =
-  match more {
-    Nil ↦
-      WantsValue
-        option
-        seen
-        (misuse_text (around b"option requires an argument -- '" (one_octet letter) b"'"));
-    Cons _ _ ↦ stepped (with_number option seen (list_to_bytes more))
-  }
-
-fn stepped (changed : Result Ending Settings) : Step =
-  match changed {
-    Err ending ↦ Stop ending;
-    Ok settings ↦ Continue settings
-  }
-
-fn one_octet (octet : UInt8) : Bytes = list_to_bytes (Cons UInt8 octet (Nil UInt8))
 
 fn with_flag (flag : Flag) (seen : Settings) : Settings =
   match seen {
@@ -366,11 +514,6 @@ fn with_flag (flag : Flag) (seen : Settings) : Settings =
           }
       }
   }
-
-fn misuse (problem : Bytes) : Ending = Refusal (misuse_text problem)
-
-fn misuse_text (problem : Bytes) : Bytes =
-  bytes_concat problem b"\nTry 'uniq --help' for more information."
 ```
 
 When all the arguments are read, the choice of lines is settled. `-c` cannot be
@@ -382,7 +525,7 @@ group.
 -- Every group's first line. That line of chosen groups: whether those of one
 -- line, whether larger ones, and whether with the count. The lines of the
 -- larger groups, with or without the last. Every line.
-data Report = Firsts | Chosen Bool Bool Bool | Repeats Method Bool | Groups Method
+data Report = Firsts | OfSize Bool Bool Bool | Repeats Method Bool | Groups Method
 
 -- What to print, what to compare, and whether NUL ends lines.
 data Plan = MkPlan Report Match Bool
@@ -420,7 +563,11 @@ fn report_of (picks : Picks) : Result Ending Report =
       match group {
         Some method ↦
           match either (either count repeated) (either unique (is_some all)) {
-            True ↦ Err Ending Report (misuse b"--group is mutually exclusive with -c/-d/-D/-u");
+            True ↦
+              Err
+                Ending
+                Report
+                (misuse b"uniq" b"--group is mutually exclusive with -c/-d/-D/-u");
             False ↦ Ok Ending Report (Groups method)
           };
         None ↦
@@ -431,13 +578,15 @@ fn report_of (picks : Picks) : Result Ending Report =
                   Err
                     Ending
                     Report
-                    (misuse b"printing all duplicated lines and repeat counts is meaningless");
+                    (misuse
+                      b"uniq"
+                      b"printing all duplicated lines and repeat counts is meaningless");
                 False ↦ Ok Ending Report (Repeats method (negated unique))
               };
             None ↦
               match either (either count repeated) unique {
                 False ↦ Ok Ending Report Firsts;
-                True ↦ Ok Ending Report (Chosen (negated repeated) (negated unique) count)
+                True ↦ Ok Ending Report (OfSize (negated repeated) (negated unique) count)
               }
           }
       }
@@ -584,210 +733,6 @@ fn set_number (option : Numbered) (count : Int) (seen : Settings) : Settings =
   }
 ```
 
-## Long options
-
-A long option may be shortened to any prefix that fits one name only, so `--co`
-is `--count`. The table is in the order in which GNU lists the names when a
-prefix is ambiguous. A METHOD may be cut short in the same way, and only `=`
-gives it: in `--group both`, `both` is an operand.
-
-```ken
-data Choice = AllChoice | GroupChoice
-
-data LongKind = LongFlag Flag | LongNumber Numbered | LongMethod Choice | LongText Bytes
-
-data LongName = MkLongName Bytes LongKind
-
-const long_names : List LongName =
-  Cons
-    LongName
-    (MkLongName b"--count" (LongFlag CountFlag))
-    (Cons LongName (MkLongName b"--repeated" (LongFlag RepeatedFlag))
-    (Cons LongName (MkLongName b"--all-repeated" (LongMethod AllChoice))
-    (Cons LongName (MkLongName b"--group" (LongMethod GroupChoice))
-    (Cons LongName (MkLongName b"--ignore-case" (LongFlag FoldFlag))
-    (Cons LongName (MkLongName b"--unique" (LongFlag UniqueFlag))
-    (Cons LongName (MkLongName b"--skip-fields" (LongNumber FieldsOption))
-    (Cons LongName (MkLongName b"--skip-chars" (LongNumber CharsOption))
-    (Cons LongName (MkLongName b"--check-chars" (LongNumber WidthOption))
-    (Cons LongName (MkLongName b"--zero-terminated" (LongFlag NulFlag))
-    (Cons LongName (MkLongName b"--help" (LongText help_text))
-    (Cons LongName (MkLongName b"--version" (LongText b"uniq (Ken examples)\n"))
-    (Nil LongName))))))))))))
-
--- A long option's name without its dashes, and what follows the first `=`.
-data Long = MkLong (List UInt8) (Option Bytes)
-
-fn split_value (octets : List UInt8) : Long =
-  match octets {
-    Nil ↦ MkLong (Nil UInt8) (None Bytes);
-    Cons first rest ↦
-      match first {
-        61 ↦ MkLong (Nil UInt8) (Some Bytes (list_to_bytes rest));
-        _ ↦
-          match split_value rest {
-            MkLong name value ↦ MkLong (Cons UInt8 first name) value
-          }
-      }
-  }
-
--- No name starts with another, so a full name is a prefix of itself only.
-fn read_long (seen : Settings) (argument : Bytes) (long : Long) : Step =
-  match long {
-    MkLong octets value ↦
-      match filter LongName
-        (long_starts_with (bytes_concat b"--" (list_to_bytes octets)))
-        long_names {
-        Nil ↦ Stop (misuse (around b"unrecognized option '" argument b"'"));
-        Cons only more ↦
-          match more {
-            Nil ↦ chosen_long seen only value;
-            Cons _ _ ↦
-              Stop
-                (misuse
-                  (bytes_concat
-                    (around b"option '" argument b"' is ambiguous; possibilities:")
-                    (possibilities (Cons LongName only more))))
-          }
-      }
-  }
-
-fn long_starts_with (start : Bytes) (entry : LongName) : Bool =
-  match entry {
-    MkLongName name _ ↦ is_start_of start name
-  }
-
-fn is_start_of (start : Bytes) (text : Bytes) : Bool =
-  match bytes_slice text 0 (bytes_length start) {
-    None ↦ False;
-    Some found ↦ bytes_deceq_eq found start
-  }
-
-fn possibilities (names : List LongName) : Bytes =
-  match names {
-    Nil ↦ b"";
-    Cons entry more ↦
-      match entry {
-        MkLongName name _ ↦ bytes_concat (around b" '" name b"'") (possibilities more)
-      }
-  }
-
-fn chosen_long (seen : Settings) (found : LongName) (value : Option Bytes) : Step =
-  match found {
-    MkLongName name kind ↦
-      match kind {
-        LongNumber option ↦
-          match value {
-            None ↦
-              WantsValue
-                option
-                seen
-                (misuse_text (around b"option '" name b"' requires an argument"));
-            Some given ↦ stepped (with_number option seen given)
-          };
-        LongMethod choice ↦
-          match value {
-            None ↦ Continue (with_flag (default_flag choice) seen);
-            Some given ↦ read_method seen name choice given
-          };
-        LongFlag flag ↦ without_value name value (Continue (with_flag flag seen));
-        LongText text ↦ without_value name value (Stop (OwnText text))
-      }
-  }
-
-fn without_value (name : Bytes) (value : Option Bytes) (step : Step) : Step =
-  match value {
-    None ↦ step;
-    Some _ ↦ Stop (misuse (around b"option '" name b"' doesn't allow an argument"))
-  }
-
-data MethodName = MkMethodName Bytes Flag
-
-fn default_flag (choice : Choice) : Flag =
-  match choice {
-    AllChoice ↦ AllFlag Unspaced;
-    GroupChoice ↦ GroupFlag Separated
-  }
-
-fn method_names (choice : Choice) : List MethodName =
-  match choice {
-    AllChoice ↦
-      Cons MethodName (MkMethodName b"none" (AllFlag Unspaced))
-      (Cons MethodName (MkMethodName b"prepend" (AllFlag Prepended))
-      (Cons MethodName (MkMethodName b"separate" (AllFlag Separated))
-      (Nil MethodName)));
-    GroupChoice ↦
-      Cons MethodName (MkMethodName b"prepend" (GroupFlag Prepended))
-      (Cons MethodName (MkMethodName b"append" (GroupFlag Appended))
-      (Cons MethodName (MkMethodName b"separate" (GroupFlag Separated))
-      (Cons MethodName (MkMethodName b"both" (GroupFlag Surrounded))
-      (Nil MethodName))))
-  }
-
-fn read_method (seen : Settings) (name : Bytes) (choice : Choice) (value : Bytes) : Step =
-  match filter MethodName (method_starts_with value) (method_names choice) {
-    Nil ↦ Stop (bad_method b"invalid" name choice value);
-    Cons only more ↦
-      match more {
-        Nil ↦
-          match only {
-            MkMethodName _ flag ↦ Continue (with_flag flag seen)
-          };
-        Cons _ _ ↦ Stop (bad_method b"ambiguous" name choice value)
-      }
-  }
-
-fn method_starts_with (start : Bytes) (entry : MethodName) : Bool =
-  match entry {
-    MkMethodName word _ ↦ is_start_of start word
-  }
-
-fn bad_method (what : Bytes) (name : Bytes) (choice : Choice) (value : Bytes) : Ending =
-  misuse
-    (bytes_join
-      (Cons Bytes what
-      (Cons Bytes b" argument "
-      (Cons Bytes (quote_operand_bytes value)
-      (Cons Bytes b" for '"
-      (Cons Bytes name
-      (Cons Bytes b"'\nValid arguments are:"
-      (Cons Bytes (method_list (method_names choice))
-      (Nil Bytes)))))))))
-
-fn method_list (names : List MethodName) : Bytes =
-  match names {
-    Nil ↦ b"";
-    Cons entry more ↦
-      match entry {
-        MkMethodName word _ ↦ bytes_concat (around b"\n  - '" word b"'") (method_list more)
-      }
-  }
-
-const help_text : Bytes =
-  bytes_join
-    (Cons Bytes b"usage: uniq [OPTION]... [INPUT [OUTPUT]]\n"
-    (Cons Bytes b"Print the first line of each group of adjacent equal lines.\n"
-    (Cons Bytes b"INPUT is standard input and OUTPUT standard output, unless named.\n"
-    (Cons Bytes b"\n"
-    (Cons Bytes b"  -c, --count                  print the size of the group before the line\n"
-    (Cons Bytes b"  -d, --repeated               print only groups of two or more lines\n"
-    (Cons Bytes b"  -u, --unique                 print only groups of one line\n"
-    (Cons Bytes b"  -D, --all-repeated[=METHOD]  print every line of groups of two or more;\n"
-    (Cons Bytes b"                               METHOD: none, prepend or separate\n"
-    (Cons
-      Bytes
-      b"      --group[=METHOD]         print every line, with empty lines around groups;\n"
-    (Cons Bytes b"                               METHOD: separate, prepend, append or both\n"
-    (Cons Bytes b"  -f, --skip-fields=N          do not compare the first N fields\n"
-    (Cons Bytes b"  -s, --skip-chars=N           do not compare the first N bytes after them\n"
-    (Cons Bytes b"  -w, --check-chars=N          compare at most N bytes\n"
-    (Cons Bytes b"  -i, --ignore-case            compare A to Z as a to z\n"
-    (Cons Bytes b"  -z, --zero-terminated        end lines with NUL instead of LF\n"
-    (Cons Bytes b"      --help                   print this text\n"
-    (Cons Bytes b"      --version                print the tool's name\n"
-    (Nil Bytes)))))))))))))))))))
-```
-
 ## What is compared
 
 Two lines are equal if their keys are the same bytes. A key is what is left of a
@@ -892,7 +837,7 @@ of the group is held: the first one, or for `-D` the latest, because `-u` may
 leave out the last. What a line causes to be printed depends on the report:
 
 - `Firsts` prints a group's first line at once.
-- `Chosen` prints it when the next group starts or the input ends.
+- `OfSize` prints it when the next group starts or the input ends.
 - `Repeats` prints the line before the current one, if both are in one group,
   and a group's last line when the group ends.
 - `Groups` prints every line at once.
@@ -938,7 +883,7 @@ fn first_line
   match report {
     Firsts ↦
       MkPrinted (MkSeen spaced (MkGroup line key 1)) (Cons Bytes (with_end nul line) out);
-    Chosen _ _ _ ↦ MkPrinted (MkSeen spaced (MkGroup line key 1)) out;
+    OfSize _ _ _ ↦ MkPrinted (MkSeen spaced (MkGroup line key 1)) out;
     Repeats _ _ ↦ MkPrinted (MkSeen spaced (MkGroup line key 1)) out;
     Groups method ↦
       MkPrinted
@@ -962,7 +907,7 @@ fn next_line
       in
         match report {
           Firsts ↦ MkPrinted (MkSeen spaced group) out;
-          Chosen _ _ _ ↦ MkPrinted (MkSeen spaced (MkGroup held key more)) out;
+          OfSize _ _ _ ↦ MkPrinted (MkSeen spaced (MkGroup held key more)) out;
           Repeats method _ ↦
             MkPrinted
               (MkSeen True (MkGroup line key more))
@@ -993,7 +938,7 @@ fn group_ended (report : Report) (nul : Bool) (group : Group) (out : List Bytes)
                 _ ↦ Cons Bytes (with_end nul held) out
               }
           };
-        Chosen single larger counted ↦
+        OfSize single larger counted ↦
           match by_size single larger count {
             False ↦ out;
             True ↦
@@ -1169,7 +1114,7 @@ fn both (a : Bool) (b : Bool) : Bool =
 fn last_gap (report : Report) (nul : Bool) (spaced : Bool) : Bytes =
   match report {
     Firsts ↦ b"";
-    Chosen _ _ _ ↦ b"";
+    OfSize _ _ _ ↦ b"";
     Repeats _ _ ↦ b"";
     Groups method ↦
       match both (closes method) spaced {
@@ -1189,10 +1134,11 @@ share one loop, `repeat_turns` from `Capability.System.IO`.
 -- Reads the next chunk.
 const Source : Type = HostIO FullAccess InputChunk
 
--- None if all was written, or else the reason.
-const Writer : Type = Bytes → HostIO FullAccess (Option Bytes)
+-- None if all was written, or else how the run ends.
+const Writer : Type = Bytes → HostIO FullAccess (Option Outcome)
 
-data Outcome = Copied | Unreadable Bytes | Unwritable Bytes
+-- `Unread`: nobody reads the pipe that the output goes to.
+data Outcome = Copied | Unreadable Bytes | Unwritable Bytes | Unread
 
 proc copy_all
       (plan : Plan) (source : Source) (writer : Writer)
@@ -1251,7 +1197,7 @@ proc send
     False ↦
       host_bind
         FullAccess
-        (Option Bytes)
+        (Option Outcome)
         (Turn Carry Outcome)
         (writer text)
         (λfailed.
@@ -1260,7 +1206,7 @@ proc send
             (Turn Carry Outcome)
             (match failed {
               None ↦ turn;
-              Some why ↦ Done Carry Outcome (Unwritable why)
+              Some outcome ↦ Done Carry Outcome outcome
             }))
   }
 
@@ -1300,7 +1246,7 @@ proc with_buffer
       (λbuffer. resource_as_error FullAccess ExitCode (body buffer)))
     (λdone.
       match done {
-        Err e ↦ complain (resource_reason e);
+        Err e ↦ stop FullAccess b"uniq" (resource_reason e);
         Ok bracket ↦
           host_pure
             FullAccess
@@ -1320,7 +1266,7 @@ proc uniq_job
     MkJob plan input output ↦
       match input {
         b"-" ↦ to_output cap plan input output buffer (readStdinChunk FullAccess);
-        b"" ↦ complain (about input (io_error_text IOError.NotFound));
+        b"" ↦ stop FullAccess b"uniq" (about input (io_error_text IOError.NotFound));
         _ ↦
           host_bind
             FullAccess
@@ -1346,12 +1292,15 @@ proc uniq_job
                     (readNextChunk FullAccess file buffer))))
             (λdone.
               match done {
-                Err (MkFileError _ _ cause) ↦ complain (about input (io_error_text cause));
+                Err (MkFileError _ _ cause) ↦
+                  stop FullAccess b"uniq" (about input (io_error_text cause));
                 Ok bracket ↦
                   match resource_bracket_end ExitCode bracket {
                     ResourceReleased code ↦ host_pure FullAccess ExitCode code;
-                    ResourceUnreleased _ e ↦ complain (read_error input (resource_reason e));
-                    ResourceNoValue e ↦ complain (read_error input (resource_reason e))
+                    ResourceUnreleased _ e ↦
+                      stop FullAccess b"uniq" (read_error input (resource_reason e));
+                    ResourceNoValue e ↦
+                      stop FullAccess b"uniq" (read_error input (resource_reason e))
                   }
               })
       }
@@ -1373,8 +1322,8 @@ proc to_output
         Outcome
         ExitCode
         (copy_all plan source put)
-        (λoutcome. finish input outcome);
-    b"" ↦ complain (about output (io_error_text IOError.NotFound));
+        (λoutcome. end_with input outcome);
+    b"" ↦ stop FullAccess b"uniq" (about output (io_error_text IOError.NotFound));
     _ ↦
       host_bind
         FullAccess
@@ -1394,8 +1343,9 @@ proc to_output
               (copy_all plan source (write_file file buffer))))
         (λdone.
           match done {
-            Err (MkFileError _ _ cause) ↦ complain (about output (io_error_text cause));
-            Ok bracket ↦ finish input (closed_output (resource_bracket_end Outcome bracket))
+            Err (MkFileError _ _ cause) ↦
+              stop FullAccess b"uniq" (about output (io_error_text cause));
+            Ok bracket ↦ end_with input (closed_output (resource_bracket_end Outcome bracket))
           })
   }
 
@@ -1408,15 +1358,20 @@ fn closed_output (ended : ResourceEnd Outcome) : Outcome =
       match outcome {
         Copied ↦ Unwritable (resource_reason e);
         Unreadable why ↦ Unreadable why;
-        Unwritable why ↦ Unwritable why
+        Unwritable why ↦ Unwritable why;
+        Unread ↦ Unread
       }
   }
 
-proc finish (input : Bytes) (outcome : Outcome) : HostIO FullAccess ExitCode visits [Console] =
+proc end_with
+      (input : Bytes) (outcome : Outcome)
+    : HostIO FullAccess ExitCode
+    visits [Console] =
   match outcome {
     Copied ↦ host_pure FullAccess ExitCode ExitCode.Success;
-    Unreadable why ↦ complain (read_error input why);
-    Unwritable why ↦ complain (bytes_concat b"write error: " why)
+    Unreadable why ↦ stop FullAccess b"uniq" (read_error input why);
+    Unwritable why ↦ stop FullAccess b"uniq" (bytes_concat b"write error: " why);
+    Unread ↦ host_pure FullAccess ExitCode failure
   }
 ```
 
@@ -1426,25 +1381,31 @@ text, so `write_file` cuts it into pieces and repeats `write_piece`.
 ```ken
 proc write_file
       (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle) (text : Bytes)
-    : HostIO FullAccess (Option Bytes)
+    : HostIO FullAccess (Option Outcome)
     visits [FS] =
   host_bind
     FullAccess
-    (Turn Bytes (Option Bytes))
-    (Option Bytes)
-    (repeat_turns FullAccess Bytes (Option Bytes) (write_piece file buffer) loop_doublings text)
+    (Turn Bytes (Option Outcome))
+    (Option Outcome)
+    (repeat_turns
+      FullAccess
+      Bytes
+      (Option Outcome)
+      (write_piece file buffer)
+      loop_doublings
+      text)
     (λturn.
       host_pure
         FullAccess
-        (Option Bytes)
+        (Option Outcome)
         (match turn {
           Done failed ↦ failed;
-          Again _ ↦ Some Bytes file_too_large
+          Again _ ↦ Some Outcome (Unwritable file_too_large)
         }))
 
 proc write_piece
       (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle) (text : Bytes)
-    : HostIO FullAccess (Turn Bytes (Option Bytes))
+    : HostIO FullAccess (Turn Bytes (Option Outcome))
     visits [FS] =
   let
     left : Int = sub_int (bytes_length text) chunk_capacity;
@@ -1453,7 +1414,7 @@ proc write_piece
     host_bind
       FullAccess
       (Result ResourceError Unit)
-      (Turn Bytes (Option Bytes))
+      (Turn Bytes (Option Outcome))
       (writeNextBytes
         FullAccess
         file
@@ -1465,29 +1426,33 @@ proc write_piece
       (λwritten.
         host_pure
           FullAccess
-          (Turn Bytes (Option Bytes))
+          (Turn Bytes (Option Outcome))
           (match written {
-            Err e ↦ Done Bytes (Option Bytes) (Some Bytes (resource_reason e));
+            Err e ↦ Done Bytes (Option Outcome) (Some Outcome (Unwritable (resource_reason e)));
             Ok _ ↦
               match last {
-                True ↦ Done Bytes (Option Bytes) (None Bytes);
-                False ↦ Again Bytes (Option Bytes) (part text chunk_capacity left)
+                True ↦ Done Bytes (Option Outcome) (None Outcome);
+                False ↦ Again Bytes (Option Outcome) (part text chunk_capacity left)
               }
           }))
 
-proc put (text : Bytes) : HostIO FullAccess (Option Bytes) visits [Console] =
+proc put (text : Bytes) : HostIO FullAccess (Option Outcome) visits [Console] =
   host_bind
     FullAccess
     (Result IOError Unit)
-    (Option Bytes)
+    (Option Outcome)
     (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
     (λwritten.
       host_pure
         FullAccess
-        (Option Bytes)
+        (Option Outcome)
         (match written {
-          Ok _ ↦ None Bytes;
-          Err cause ↦ Some Bytes (io_error_text cause)
+          Ok _ ↦ None Outcome;
+          Err cause ↦
+            match is_broken_pipe cause {
+              True ↦ Some Outcome Unread;
+              False ↦ Some Outcome (Unwritable (io_error_text cause))
+            }
         }))
 ```
 
@@ -1497,44 +1462,10 @@ A name is printed bare in a message unless it needs quotes, but always in quotes
 after `error reading`. The reason is the C library's text for the host's error.
 
 ```ken
-proc finish_early (ending : Ending) : HostIO FullAccess ExitCode visits [Console] =
-  match ending {
-    Refusal problem ↦ complain problem;
-    OwnText text ↦
-      host_bind
-        FullAccess
-        (Option Bytes)
-        ExitCode
-        (put text)
-        (λfailed.
-          finish
-            b"-"
-            (match failed {
-              None ↦ Copied;
-              Some why ↦ Unwritable why
-            }))
-  }
-
--- Writes `uniq: ` and the message to stderr and exits with 1, whether or not it
--- could be written.
-proc complain (message : Bytes) : HostIO FullAccess ExitCode visits [Console] =
-  host_bind
-    FullAccess
-    (Result IOError Unit)
-    ExitCode
-    (host_console
-      FullAccess
-      (Result IOError Unit)
-      (write ConsoleStream.Stderr (around b"uniq: " message b"\n")))
-    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure 1))
-
 fn about (name : Bytes) (why : Bytes) : Bytes = around (shell_escape_bytes name) b": " why
 
 fn read_error (name : Bytes) (why : Bytes) : Bytes =
   bytes_concat (around b"error reading " (shell_escape_always_bytes name) b": ") why
-
-fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
-  bytes_concat before (bytes_concat text after)
 
 -- A host error has the C library's text. Every other resource failure is the
 -- tool's own and has no errno.
@@ -1550,7 +1481,8 @@ fn resource_reason (failure : ResourceError) : Bytes =
 - **0:** The input was read to its end and everything was written, or `--help`
   or `--version` was printed.
 - **1:** An option or operand was refused, a file could not be opened or read,
-  or a write failed. Stderr says which.
+  or a write failed. Stderr says which, unless nobody reads the pipe that the
+  output goes to.
 
 These are GNU's codes.
 
@@ -1562,7 +1494,7 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 - **A new OUTPUT whose name ends in `/`** gives `No such file or directory`.
   GNU gives `Is a directory`.
 - **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
-  signal, so the tool prints `write error: Broken pipe` and exits 1.
+  signal, so the tool exits with 1. Neither prints anything about it.
 - **Closed standard streams.** A closed standard input is empty and a closed
   standard output takes everything, with exit 0. GNU prints
   `Bad file descriptor` and exits 1.
@@ -1614,10 +1546,10 @@ that this file replaces took 954 MiB and 78 s for 64 KiB.
 
 ## Authoring findings
 
-- **The tool builds natively.** `ken native-build` took 30 s of processor time. For 41
-  command lines the program gives what GNU `uniq` gives: output, messages, exit status
-  and the file OUTPUT. They cover each option, a file, standard input, and operands
-  that are refused. The rows of this tool's test run it in the interpreter only.
-- **Copied code.** The option loop follows `examples/wc`, and `with_buffer` follows
-  `examples/split`. No catalog package holds an option parser, or a write of more
-  octets than a buffer holds.
+- **The tool builds natively.** `ken native-build` took 63 s of processor time.
+  The program answered as GNU does for 2,000 made-up command lines: output,
+  messages, exit status and the files. They cover each option, files, standard
+  input, and what is refused. The rows of this tool's test run it in the
+  interpreter only.
+- **Copied code.** `with_buffer` follows `examples/split`. No catalog package holds a
+  write of more octets than a buffer holds.

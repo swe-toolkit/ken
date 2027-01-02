@@ -37,6 +37,26 @@ const ROW: Duration = Duration::from_secs(120);
 // rows run on what the command runs on, not on the harness's default.
 const STACK: usize = 256 * 1024 * 1024;
 
+const POSSIBILITIES: &str = "option '--=x' is ambiguous; possibilities: '--echo' \
+    '--input-range' '--head-count' '--output' '--random-source' '--repeat' \
+    '--zero-terminated' '--help' '--version'";
+
+const HELP: &str = "\
+usage: shuf [OPTION]... [FILE]
+       shuf -e [OPTION]... [LINE]...
+       shuf -i LO-HI [OPTION]...
+Write the lines of FILE, or of standard input, in a random order.
+
+  -e, --echo               take each operand as a line
+  -i, --input-range=LO-HI  take each number from LO to HI as a line
+  -n, --head-count=COUNT   write at most COUNT lines
+  -o, --output=FILE        write to FILE, not to standard output
+  -r, --repeat             let a line come more than once
+  -z, --zero-terminated    end lines with NUL instead of LF
+      --help               print this text
+      --version            print the tool's name
+";
+
 const TRY: &str = "Try 'shuf --help' for more information.\n";
 
 /// The files in the folder of every row, besides `w`, which nobody may read, the
@@ -564,6 +584,18 @@ fn refusals_match_gnu() {
         ("-h", "invalid option -- 'h'"),
         ("-q -n x", "invalid option -- 'q'"),
         ("--foo=1", "unrecognized option '--foo=1'"),
+        ("--echo=1", "option '--echo' doesn't allow an argument"),
+        ("--head-count", "option '--head-count' requires an argument"),
+        ("--input 1-3 --ech", "cannot combine -e and -i options"),
+        (
+            "--h=1",
+            "option '--h=1' is ambiguous; possibilities: '--head-count' '--help'",
+        ),
+        (
+            "--random-source",
+            "option '--random-source' requires an argument",
+        ),
+        ("--=x", POSSIBILITIES),
     ];
     let reports = [
         ("-n x f", "invalid line count: 'x'"),
@@ -698,10 +730,12 @@ fn output_files_and_failed_writes_match_gnu() {
 fn each_divergence_is_as_stated() {
     let of = |args: &str| row(&words(args), b"");
     let rows = vec![
-        // GNU takes both.
-        of("--echo a").misuses("unrecognized option '--echo'"),
-        of("--random-source=f f").misuses("unrecognized option '--random-source=f'"),
-        of("--help").misuses("unrecognized option '--help'"),
+        // GNU takes its random numbers from the file.
+        of("--random-source=f f").reports("unsupported option '--random-source'"),
+        of("--ra f f").reports("unsupported option '--random-source'"),
+        // GNU has texts of its own.
+        of("-e --help -Q").prints(lines(HELP.as_bytes())),
+        of("--vers a b").prints(lines(b"shuf (Ken examples)\n")),
         // GNU prints `Is a directory`, and makes nothing either.
         of("-o new/ f")
             .reports("new/: No such file or directory")
@@ -759,7 +793,8 @@ fn closed_streams_end_as_stated() {
         assert_eq!(input.join().unwrap(), quiet, "closed standard input");
         assert_eq!(output, quiet, "closed standard output");
     });
-    let mut gone = row(&words("-r f"), b"").reports("write error: Broken pipe");
+    let mut gone = row(&words("-r f"), b"");
+    gone.code = 1;
     gone.stdout_is = Stdout::Gone;
     check_rows("closed_streams_end_as_stated", vec![gone]);
 }

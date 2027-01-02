@@ -228,6 +228,47 @@ fn a_letter_that_cannot_be_given_is_refused_by_the_checker() {
     }
 }
 
+/// Promise class: durable invariant. MEASURED: `ken check` on the fixture with theorems that use
+/// three laws of the reader for the fixture's own table, and on three variants with one false
+/// statement each. CLAIMED: a tool can use the laws, and only for what its table says: `-q` is
+/// refused and `-n` is not, `--` takes itself away, and a first operand stays. THE GAP: the laws
+/// about long names, as the kernel does not compute with names.
+#[test]
+fn the_laws_of_the_reader_speak_about_a_tool() {
+    let source = ["tool.ken", "laws.ken"].map(|f| std::fs::read_to_string(fixture(f)).unwrap());
+    let source = source.concat();
+    let dir = with_catalog();
+    let program = dir.path().join("tool.ken");
+    let accepted = |source: &str| {
+        std::fs::write(&program, source).unwrap();
+        let mut ken = Command::new(env!("CARGO_BIN_EXE_ken"));
+        let checked = ken.arg("check").arg(&program).output().unwrap();
+        let said = String::from_utf8_lossy(&checked.stderr).into_owned();
+        (checked.status.success(), said)
+    };
+    let (holds, said) = accepted(&source);
+    assert!(holds, "{said}");
+    let false_statements = [
+        ("mark : UInt8 = letter 'q'", "mark : UInt8 = letter 'n'"),
+        (
+            "(told_end seen (EndedByDashes rest)) =",
+            "(told_end seen (EndedByOperand rest)) =",
+        ),
+        (
+            "(told_end seen (EndedByOperand (Cons Bytes first rest))) =",
+            "(told_end seen (EndedByDashes (Cons Bytes first rest))) =",
+        ),
+    ];
+    for (truth, falsehood) in false_statements {
+        assert_eq!(source.matches(truth).count(), 1, "{truth}");
+        let (holds, said) = accepted(&source.replace(truth, falsehood));
+        assert!(
+            !holds && said.contains("TypeMismatch"),
+            "{falsehood}: {said}"
+        );
+    }
+}
+
 fn check(program: &Path, accepted: bool, letter: &str) {
     let mut ken = Command::new(env!("CARGO_BIN_EXE_ken"));
     let checked = ken.arg("check").arg(program).output().unwrap();

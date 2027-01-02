@@ -1,0 +1,120 @@
+-- Appended to `tool.ken`: what the laws of the reader say about that tool.
+import Capability.Process.Options
+  (EndedByDashes,
+    EndedByOperand,
+    Letters,
+    OptionsEnd,
+    Plain,
+    Shape,
+    TwoDashes,
+    letter_refusal,
+    read_described_with_own_operands,
+    shape_of)
+
+const named_tool : Bytes = b"tool"
+
+const mark : UInt8 = letter 'q' Proved
+
+-- `-q`, with any letters behind it, ends the run with that refusal.
+theorem a_refused_letter_ends_the_run
+      (seen : Bytes)
+      (rest : List Bytes)
+      (more : List UInt8)
+      (first : Bytes)
+      (shape : Equal Shape (shape_of first) (Letters (Cons UInt8 mark more)))
+    : Equal
+        (Result Ending Bytes)
+        (read_described Name Bytes named_tool options False step seen (Cons Bytes first rest))
+        (Err Ending Bytes (letter_refusal named_tool mark Valueless more rest)) =
+  (proof refused_by_letter for read_described)
+    Name
+    Bytes
+    named_tool
+    options
+    False
+    step
+    seen
+    first
+    rest
+    mark
+    more
+    (Cons UInt8 mark (Nil UInt8))
+    (Nil Bytes)
+    Valueless
+    shape
+    Refl
+
+fn no_claim (_ : Bytes) (_ : Bytes) : Option (Result Ending Bytes) = None (Result Ending Bytes)
+
+fn told_end (seen : Bytes) (end : OptionsEnd) : Result Ending Bytes =
+  match end {
+    EndedByDashes _ ↦ Ok Ending Bytes (told seen b"dashes" (None Bytes));
+    EndedByOperand _ ↦ Ok Ending Bytes (told seen b"operand" (None Bytes))
+  }
+
+theorem dashes_end_its_options
+      (seen : Bytes)
+      (rest : List Bytes)
+      (first : Bytes)
+      (shape : Equal Shape (shape_of first) TwoDashes)
+    : Equal
+        (Result Ending Bytes)
+        (read_described_with_own_operands
+          Name
+          Bytes
+          named_tool
+          options
+          False
+          no_claim
+          step
+          told_end
+          seen
+          (Cons Bytes first rest))
+        (told_end seen (EndedByDashes rest)) =
+  (proof dashes_end_the_options for read_described_with_own_operands)
+    Name
+    Bytes
+    named_tool
+    options
+    False
+    no_claim
+    step
+    told_end
+    seen
+    first
+    rest
+    Proved
+    shape
+
+theorem an_operand_ends_its_options
+      (seen : Bytes)
+      (rest : List Bytes)
+      (first : Bytes)
+      (shape : Equal Shape (shape_of first) Plain)
+    : Equal
+        (Result Ending Bytes)
+        (read_described_with_own_operands
+          Name
+          Bytes
+          named_tool
+          options
+          True
+          no_claim
+          step
+          told_end
+          seen
+          (Cons Bytes first rest))
+        (told_end seen (EndedByOperand (Cons Bytes first rest))) =
+  (proof an_operand_ends_the_options for read_described_with_own_operands)
+    Name
+    Bytes
+    named_tool
+    options
+    no_claim
+    step
+    told_end
+    seen
+    first
+    rest
+    Proved
+    shape

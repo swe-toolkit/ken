@@ -12,12 +12,13 @@ ken run examples/shuf/shuf.ken.md -- [OPTION]... [FILE | ARG...]
 
 | Option | Effect |
 |---|---|
-| `-e` | the operands are the lines |
-| `-i LO-HI` | the numbers from LO to HI are the lines |
-| `-n COUNT` | write at most COUNT lines |
-| `-o FILE` | write to FILE instead of standard output |
-| `-r` | draw each line anew, so that lines can repeat |
-| `-z` | end lines with NUL instead of LF |
+| `-e`, `--echo` | the operands are the lines |
+| `-i LO-HI`, `--input-range=LO-HI` | the numbers from LO to HI are the lines |
+| `-n COUNT`, `--head-count=COUNT` | write at most COUNT lines |
+| `-o FILE`, `--output=FILE` | write to FILE instead of standard output |
+| `-r`, `--repeat` | draw each line anew, so that lines can repeat |
+| `-z`, `--zero-terminated` | end lines with NUL instead of LF |
+| `--help`, `--version` | print this tool's text and exit |
 
 The random numbers are drawn first. A pure step then takes them as an argument
 and reorders the lines. [That step only reorders](#nothing-is-lost-or-added), and
@@ -63,15 +64,33 @@ import Capability.Console.Text (write)
 
 import Capability.Parsing.Numeric (render_decimal)
 
-import Capability.Process.Environment (environment_value)
-
 import Capability.Process.Exit (host_bind, host_console, host_entropy, host_pure)
+
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    OwnText,
+    Refusal,
+    ValueMustFollow,
+    Valueless,
+    first_operand_ends,
+    letter_and_name,
+    misuse,
+    only_name,
+    options_help,
+    read_described,
+    refused_name)
+
+import Capability.Process.Report (failure, finish_early, stop)
 
 import Capability.System.Buffer (BufferHandle)
 
 import Capability.System.Entropy (random_bytes)
 
-import Capability.System.ErrorText (io_error_text, resource_io_error)
+import Capability.System.ErrorText (io_error_text, is_broken_pipe, resource_io_error)
 
 import Capability.System.IO
   (FileExceeded,
@@ -99,13 +118,13 @@ import Core.Classes.LawfulClasses (bytes_deceq_eq, bytes_ord_leq)
 
 import Core.Logic.Transport (cong, sym, trans)
 
+import Data.Binary.BytesJoin (around, bytes_join, one_octet)
+
 import Data.Collections.Derived (count, count_cons, map, Perm, reverse, sort)
 
 import Data.Collections.List (reverse_onto)
 
 import Data.Numeric.Nat.Arithmetic (add, mul)
-
-import Data.Sums.Combinators (is_some)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
@@ -119,12 +138,8 @@ proc main
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput argv env _ ↦
-          match settled
-            (read_options
-              (is_some Bytes (environment_value b"POSIXLY_CORRECT" env))
-              no_settings
-              argv) {
-            Err problem ↦ complain problem;
+          match settled (read_options (first_operand_ends env) argv) {
+            Err ending ↦ finish_early FullAccess b"shuf" ending;
             Ok job ↦ run_job cap job
           }
       }
@@ -146,7 +161,7 @@ proc run_job
         })
         (λgathered.
           match gathered {
-            NotRead problem ↦ complain problem;
+            NotRead problem ↦ stop FullAccess b"shuf" problem;
             Found items ↦
               to_output
                 cap
@@ -172,10 +187,12 @@ fn none_wanted (wanted : Option Int) : Bool =
 
 ## Options and operands
 
-Options may come before, between or after the operands, until `--`. A lone `-`
-and an empty argument are operands. Letters may share a cluster, as in `-rz`,
-and the value of `-i`, `-n` or `-o` may follow its letter, as in `-n3`. The
-arguments are read in order, and the first one that is refused ends the run.
+Options may come before, between or after the operands, until `--`. The arguments
+are read in order, and the first one that is refused ends the run.
+
+`Capability.Process.Options` does this, and makes the text of `--help` from
+`options`. They stand in the order in which GNU lists the names if a start fits
+several. `--random-source` is in the list only to be refused.
 
 Of several counts the smallest holds. `-o` may be repeated only with the same
 name, and `-i` not at all.
@@ -196,105 +213,119 @@ data Valued = RangeOption | CountOption | OutputOption
 
 data Flag = EchoFlag | RepeatFlag | NulFlag
 
--- What one argument leaves: settings to go on with, an option that still needs
--- its value with the message for a missing one, or the message that ends the
--- run.
-data Step = Continue Settings | WantsValue Valued Settings Bytes | Stop Bytes
+-- The tool's own name for each option.
+data Meaning = Sets Flag | Takes Valued | PrintsHelp | PrintsVersion
 
-fn read_options (posix : Bool) (seen : Settings) (argv : List Bytes) : Result Bytes Settings =
-  match argv {
-    Nil ↦ Ok Bytes Settings seen;
-    Cons first rest ↦
-      match argument_kind first {
-        Operand ↦
-          match posix {
-            True ↦ Ok Bytes Settings (with_operands seen argv);
-            False ↦ read_options posix (with_operand seen first) rest
+const options : List (Described Meaning) =
+  Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'e'
+      Proved
+      b"--echo"
+      Valueless
+      b"take each operand as a line"
+      (Sets EchoFlag))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'i'
+      Proved
+      b"--input-range"
+      (ValueMustFollow b"LO-HI")
+      b"take each number from LO to HI as a line"
+      (Takes RangeOption))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'n'
+      Proved
+      b"--head-count"
+      (ValueMustFollow b"COUNT")
+      b"write at most COUNT lines"
+      (Takes CountOption))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'o'
+      Proved
+      b"--output"
+      (ValueMustFollow b"FILE")
+      b"write to FILE, not to standard output"
+      (Takes OutputOption))
+  (Cons (Described Meaning) (refused_name Meaning b"--random-source" (ValueMustFollow b""))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'r'
+      Proved
+      b"--repeat"
+      Valueless
+      b"let a line come more than once"
+      (Sets RepeatFlag))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'z'
+      Proved
+      b"--zero-terminated"
+      Valueless
+      b"end lines with NUL instead of LF"
+      (Sets NulFlag))
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning))))))))))
+
+const help_text : Bytes =
+  bytes_join
+    (Cons Bytes b"usage: shuf [OPTION]... [FILE]\n"
+    (Cons Bytes b"       shuf -e [OPTION]... [LINE]...\n"
+    (Cons Bytes b"       shuf -i LO-HI [OPTION]...\n"
+    (Cons Bytes b"Write the lines of FILE, or of standard input, in a random order.\n"
+    (Cons Bytes b"\n"
+    (Cons Bytes (options_help Meaning options)
+    (Nil Bytes)))))))
+
+fn read_options (first_ends : Bool) (argv : List Bytes) : Result Ending Settings =
+  read_described Meaning Settings b"shuf" options first_ends after_argument no_settings argv
+
+fn after_argument (seen : Settings) (chosen : Chosen Meaning) : Result Ending Settings =
+  match chosen {
+    ChosenOperand operand ↦ Ok Ending Settings (with_operand seen operand);
+    ChosenOption meaning value ↦
+      match meaning {
+        Sets flag ↦ Ok Ending Settings (with_flag flag seen);
+        Takes option ↦
+          match with_value option seen (or_empty value) {
+            Err problem ↦ Err Ending Settings (Refusal problem);
+            Ok changed ↦ Ok Ending Settings changed
           };
-        EndOfOptions ↦ Ok Bytes Settings (with_operands seen rest);
-        LongOption ↦ Err Bytes Settings (misuse (around b"unrecognized option '" first b"'"));
-        Letters letters ↦
-          match read_letters seen letters {
-            Stop problem ↦ Err Bytes Settings problem;
-            Continue settings ↦ read_options posix settings rest;
-            WantsValue option settings missing ↦
-              match rest {
-                Nil ↦ Err Bytes Settings missing;
-                Cons value more ↦
-                  match with_value option settings value {
-                    Err problem ↦ Err Bytes Settings problem;
-                    Ok changed ↦ read_options posix changed more
-                  }
-              }
-          }
+        PrintsHelp ↦ Err Ending Settings (OwnText help_text);
+        PrintsVersion ↦ Err Ending Settings (OwnText b"shuf (Ken examples)\n")
       }
   }
 
-data Argument = Operand | EndOfOptions | LongOption | Letters (List UInt8)
-
-fn argument_kind (argument : Bytes) : Argument =
-  match bytes_to_list argument {
-    Nil ↦ Operand;
-    Cons first rest ↦
-      match first {
-        45 ↦
-          match rest {
-            Nil ↦ Operand;
-            Cons second name ↦
-              match second {
-                45 ↦
-                  match name {
-                    Nil ↦ EndOfOptions;
-                    Cons _ _ ↦ LongOption
-                  };
-                _ ↦ Letters rest
-              }
-          };
-        _ ↦ Operand
-      }
+-- -i, -n and -o come with a value, by their rule.
+fn or_empty (value : Option Bytes) : Bytes =
+  match value {
+    None ↦ b"";
+    Some given ↦ given
   }
 
 fn with_operand (seen : Settings) (operand : Bytes) : Settings =
   match seen {
     MkSettings echo range wanted repeated nul output operands ↦
       MkSettings echo range wanted repeated nul output (Cons Bytes operand operands)
-  }
-
-fn with_operands (seen : Settings) (more : List Bytes) : Settings =
-  match more {
-    Nil ↦ seen;
-    Cons operand rest ↦ with_operands (with_operand seen operand) rest
-  }
-
-fn read_letters (seen : Settings) (letters : List UInt8) : Step =
-  match letters {
-    Nil ↦ Continue seen;
-    Cons letter more ↦
-      match letter {
-        101 ↦ read_letters (with_flag EchoFlag seen) more;
-        105 ↦ letter_value RangeOption letter seen more;
-        110 ↦ letter_value CountOption letter seen more;
-        111 ↦ letter_value OutputOption letter seen more;
-        114 ↦ read_letters (with_flag RepeatFlag seen) more;
-        122 ↦ read_letters (with_flag NulFlag seen) more;
-        _ ↦ Stop (misuse (around b"invalid option -- '" (one_octet letter) b"'"))
-      }
-  }
-
-fn letter_value
-      (option : Valued) (letter : UInt8) (seen : Settings) (more : List UInt8)
-    : Step =
-  match more {
-    Nil ↦
-      WantsValue
-        option
-        seen
-        (misuse (around b"option requires an argument -- '" (one_octet letter) b"'"));
-    Cons _ _ ↦
-      match with_value option seen (list_to_bytes more) {
-        Err problem ↦ Stop problem;
-        Ok settings ↦ Continue settings
-      }
   }
 
 fn with_flag (flag : Flag) (seen : Settings) : Settings =
@@ -380,25 +411,25 @@ none, and otherwise there is one FILE at most.
 ```ken
 data Source = Given (List Bytes) | Contents Bytes | Between Range
 
-data Ending = Newline | Nul
+data LineEnd = Newline | Nul
 
 -- The lines, the most to write, whether they repeat, their end, and the output.
-data Job = MkJob Source (Option Int) Bool Ending (Option Bytes)
+data Job = MkJob Source (Option Int) Bool LineEnd (Option Bytes)
 
-fn settled (chosen : Result Bytes Settings) : Result Bytes Job =
+fn settled (chosen : Result Ending Settings) : Result Ending Job =
   match chosen {
-    Err problem ↦ Err Bytes Job problem;
+    Err ending ↦ Err Ending Job ending;
     Ok settings ↦
       match settings {
         MkSettings echo range wanted repeated nul output newest_first ↦
           match source_of echo range (reverse Bytes newest_first) {
-            Err problem ↦ Err Bytes Job problem;
-            Ok source ↦ Ok Bytes Job (MkJob source wanted repeated (ending_of nul) output)
+            Err ending ↦ Err Ending Job ending;
+            Ok source ↦ Ok Ending Job (MkJob source wanted repeated (ending_of nul) output)
           }
       }
   }
 
-fn ending_of (nul : Bool) : Ending =
+fn ending_of (nul : Bool) : LineEnd =
   match nul {
     True ↦ Nul;
     False ↦ Newline
@@ -406,34 +437,34 @@ fn ending_of (nul : Bool) : Ending =
 
 fn source_of
       (echo : Bool) (range : Option Range) (operands : List Bytes)
-    : Result Bytes Source =
+    : Result Ending Source =
   match range {
     Some given ↦
       match echo {
-        True ↦ Err Bytes Source (misuse b"cannot combine -e and -i options");
+        True ↦ Err Ending Source (misuse b"shuf" b"cannot combine -e and -i options");
         False ↦
           match operands {
-            Nil ↦ Ok Bytes Source (Between given);
-            Cons first _ ↦ Err Bytes Source (extra_operand first)
+            Nil ↦ Ok Ending Source (Between given);
+            Cons first _ ↦ Err Ending Source (extra_operand first)
           }
       };
     None ↦
       match echo {
-        True ↦ Ok Bytes Source (Given operands);
+        True ↦ Ok Ending Source (Given operands);
         False ↦
           match operands {
-            Nil ↦ Ok Bytes Source (Contents b"-");
+            Nil ↦ Ok Ending Source (Contents b"-");
             Cons name rest ↦
               match rest {
-                Nil ↦ Ok Bytes Source (Contents name);
-                Cons second _ ↦ Err Bytes Source (extra_operand second)
+                Nil ↦ Ok Ending Source (Contents name);
+                Cons second _ ↦ Err Ending Source (extra_operand second)
               }
           }
       }
   }
 
-fn extra_operand (operand : Bytes) : Bytes =
-  misuse (bytes_concat b"extra operand " (quote_operand_bytes operand))
+fn extra_operand (operand : Bytes) : Ending =
+  misuse b"shuf" (bytes_concat b"extra operand " (quote_operand_bytes operand))
 ```
 
 ## Numbers
@@ -914,7 +945,7 @@ proc write_once
                   True ↦
                     host_bind
                       FullAccess
-                      Chosen
+                      Choice
                       Outcome
                       (choose size most)
                       (λchosen.
@@ -999,16 +1030,16 @@ goes on. It treats all places alike, so every set of the wanted size is equally
 likely.
 
 ```ken
-data Chosen = Chose (List Int) | NotChosen Bytes
+data Choice = Chose (List Int) | NotChosen Bytes
 
-proc choose (size : Int) (wanted : Int) : HostIO FullAccess Chosen visits [Entropy] =
+proc choose (size : Int) (wanted : Int) : HostIO FullAccess Choice visits [Entropy] =
   choose_more
     size
     (div_int two_to_64 size)
     wanted
     rounds
     (Nil Int)
-    (λ_. host_pure FullAccess Chosen (NotChosen b"the random numbers keep repeating"))
+    (λ_. host_pure FullAccess Choice (NotChosen b"the random numbers keep repeating"))
 
 -- `seen` holds the different places so far, in increasing order.
 proc choose_more
@@ -1017,8 +1048,8 @@ proc choose_more
       (wanted : Int)
       (depth : Nat)
       (seen : List Int)
-      (next : List Int → HostIO FullAccess Chosen)
-    : HostIO FullAccess Chosen
+      (next : List Int → HostIO FullAccess Choice)
+    : HostIO FullAccess Choice
     visits [Entropy] =
   match depth {
     Suc half ↦
@@ -1034,16 +1065,16 @@ proc choose_more
         sub_int wanted (how_many Int 0 seen)
       in
         match leq_int missing 0 {
-          True ↦ host_pure FullAccess Chosen (Chose seen);
+          True ↦ host_pure FullAccess Choice (Chose seen);
           False ↦
             host_bind
               FullAccess
               Drawn
-              Chosen
+              Choice
               (draw 8 missing)
               (λanswer.
                 match answer {
-                  NotDrawn problem ↦ host_pure FullAccess Chosen (NotChosen problem);
+                  NotDrawn problem ↦ host_pure FullAccess Choice (NotChosen problem);
                   Drew draws ↦
                     next
                       (dedup
@@ -1181,12 +1212,12 @@ proc repeat_more
                   in
                     host_bind
                       FullAccess
-                      (Option Bytes)
+                      (Option Outcome)
                       Outcome
                       (writer text)
                       (λfailed.
                         match failed {
-                          Some why ↦ host_pure FullAccess Outcome (Trouble (write_error why));
+                          Some outcome ↦ host_pure FullAccess Outcome outcome;
                           None ↦
                             next
                               (match left {
@@ -1293,7 +1324,7 @@ fn gathered (name : Bytes) (ended : FileFold Text) : Gathered =
 
 const too_long : Gathered = NotRead (read_error b"File too large")
 
-fn line_end (ending : Ending) : UInt8 =
+fn line_end (ending : LineEnd) : UInt8 =
   match ending {
     Newline ↦ 10;
     Nul ↦ 0
@@ -1358,11 +1389,11 @@ so a file and standard output share the code above. A `withResource` or
 every body here returns its result as an error.
 
 ```ken
--- None if all was written, or else the reason.
-const Writer : Type = Bytes → HostIO FullAccess (Option Bytes)
+-- None if all was written, or else how the run ends.
+const Writer : Type = Bytes → HostIO FullAccess (Option Outcome)
 
--- Trouble holds the message.
-data Outcome = Written | Trouble Bytes
+-- Trouble holds the message. `Unread`: nobody reads the pipe that the output goes to.
+data Outcome = Written | Trouble Bytes | Unread
 
 proc write_lines
       (a : Type)
@@ -1395,13 +1426,13 @@ proc write_then
     visits [FS, Console] =
   host_bind
     FullAccess
-    (Option Bytes)
+    (Option Outcome)
     Outcome
     (writer text)
     (λfailed.
       match failed {
         None ↦ later;
-        Some why ↦ host_pure FullAccess Outcome (Trouble (write_error why))
+        Some outcome ↦ host_pure FullAccess Outcome outcome
       })
 
 proc to_output
@@ -1409,10 +1440,10 @@ proc to_output
     : HostIO FullAccess ExitCode
     visits [FS, Console, Entropy] =
   match output {
-    None ↦ host_bind FullAccess Outcome ExitCode (body put) (λoutcome. finish outcome);
+    None ↦ host_bind FullAccess Outcome ExitCode (body put) end_with;
     Some name ↦
       match name {
-        b"" ↦ complain (about name (io_error_text IOError.NotFound));
+        b"" ↦ stop FullAccess b"shuf" (about name (io_error_text IOError.NotFound));
         _ ↦
           host_bind
             FullAccess
@@ -1432,8 +1463,9 @@ proc to_output
                   (with_buffer (λbuffer. body (write_file file buffer)))))
             (λdone.
               match done {
-                Err (MkFileError _ _ cause) ↦ complain (about name (io_error_text cause));
-                Ok bracket ↦ finish (closed (resource_bracket_end Outcome bracket))
+                Err (MkFileError _ _ cause) ↦
+                  stop FullAccess b"shuf" (about name (io_error_text cause));
+                Ok bracket ↦ end_with (closed (resource_bracket_end Outcome bracket))
               })
       }
   }
@@ -1469,23 +1501,28 @@ fn closed (ended : ResourceEnd Outcome) : Outcome =
     ResourceUnreleased outcome e ↦
       match outcome {
         Written ↦ Trouble (write_error (resource_reason e));
-        Trouble problem ↦ Trouble problem
+        Trouble problem ↦ Trouble problem;
+        Unread ↦ Unread
       }
   }
 
-proc put (text : Bytes) : HostIO FullAccess (Option Bytes) visits [Console] =
+proc put (text : Bytes) : HostIO FullAccess (Option Outcome) visits [Console] =
   host_bind
     FullAccess
     (Result IOError Unit)
-    (Option Bytes)
+    (Option Outcome)
     (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
     (λwritten.
       host_pure
         FullAccess
-        (Option Bytes)
+        (Option Outcome)
         (match written {
-          Ok _ ↦ None Bytes;
-          Err cause ↦ Some Bytes (io_error_text cause)
+          Ok _ ↦ None Outcome;
+          Err cause ↦
+            match is_broken_pipe cause {
+              True ↦ Some Outcome Unread;
+              False ↦ Some Outcome (Trouble (write_error (io_error_text cause)))
+            }
         }))
 ```
 
@@ -1495,22 +1532,26 @@ text, so `write_file` cuts it into pieces, with a loop like the one in `draw`.
 ```ken
 proc write_file
       (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle) (text : Bytes)
-    : HostIO FullAccess (Option Bytes)
+    : HostIO FullAccess (Option Outcome)
     visits [FS] =
   write_pieces
     file
     buffer
     loop_doublings
     text
-    (λ_. host_pure FullAccess (Option Bytes) (Some Bytes b"File too large"))
+    (λ_.
+      host_pure
+        FullAccess
+        (Option Outcome)
+        (Some Outcome (Trouble (write_error b"File too large"))))
 
 proc write_pieces
       (file : Resource ResourceKind.FsHandle)
       (buffer : BufferHandle)
       (depth : Nat)
       (text : Bytes)
-      (next : Bytes → HostIO FullAccess (Option Bytes))
-    : HostIO FullAccess (Option Bytes)
+      (next : Bytes → HostIO FullAccess (Option Outcome))
+    : HostIO FullAccess (Option Outcome)
     visits [FS] =
   match depth {
     Suc half ↦
@@ -1521,7 +1562,7 @@ proc write_pieces
       in
         match leq_int left 0 {
           True ↦
-            write_piece file buffer text (host_pure FullAccess (Option Bytes) (None Bytes));
+            write_piece file buffer text (host_pure FullAccess (Option Outcome) (None Outcome));
           False ↦
             write_piece
               file
@@ -1535,17 +1576,21 @@ proc write_piece
       (file : Resource ResourceKind.FsHandle)
       (buffer : BufferHandle)
       (piece : Bytes)
-      (later : HostIO FullAccess (Option Bytes))
-    : HostIO FullAccess (Option Bytes)
+      (later : HostIO FullAccess (Option Outcome))
+    : HostIO FullAccess (Option Outcome)
     visits [FS] =
   host_bind
     FullAccess
     (Result ResourceError Unit)
-    (Option Bytes)
+    (Option Outcome)
     (writeNextBytes FullAccess file buffer piece)
     (λwritten.
       match written {
-        Err e ↦ host_pure FullAccess (Option Bytes) (Some Bytes (resource_reason e));
+        Err e ↦
+          host_pure
+            FullAccess
+            (Option Outcome)
+            (Some Outcome (Trouble (write_error (resource_reason e))));
         Ok _ ↦ later
       })
 ```
@@ -1556,27 +1601,12 @@ A name is printed bare in a message unless it needs quotes. The reason is the C
 library's text for the host's error.
 
 ```ken
-proc finish (outcome : Outcome) : HostIO FullAccess ExitCode visits [Console] =
+proc end_with (outcome : Outcome) : HostIO FullAccess ExitCode visits [Console] =
   match outcome {
     Written ↦ host_pure FullAccess ExitCode ExitCode.Success;
-    Trouble problem ↦ complain problem
+    Trouble problem ↦ stop FullAccess b"shuf" problem;
+    Unread ↦ host_pure FullAccess ExitCode failure
   }
-
--- Writes `shuf: ` and the message to stderr and exits with 1, whether or not it
--- could be written.
-proc complain (problem : Bytes) : HostIO FullAccess ExitCode visits [Console] =
-  host_bind
-    FullAccess
-    (Result IOError Unit)
-    ExitCode
-    (host_console
-      FullAccess
-      (Result IOError Unit)
-      (write ConsoleStream.Stderr (around b"shuf: " problem b"\n")))
-    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure 1))
-
-fn misuse (problem : Bytes) : Bytes =
-  bytes_concat problem b"\nTry 'shuf --help' for more information."
 
 fn about (name : Bytes) (why : Bytes) : Bytes = around (shell_escape_bytes name) b": " why
 
@@ -1584,17 +1614,12 @@ fn read_error (why : Bytes) : Bytes = bytes_concat b"read error: " why
 
 fn write_error (why : Bytes) : Bytes = bytes_concat b"write error: " why
 
-fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
-  bytes_concat before (bytes_concat text after)
-
 -- A part of the text. The callers ask only for what is there.
 fn part (text : Bytes) (start : Int) (length : Int) : Bytes =
   match bytes_slice text start length {
     None ↦ b"";
     Some found ↦ found
   }
-
-fn one_octet (octet : UInt8) : Bytes = list_to_bytes (Cons UInt8 octet (Nil UInt8))
 
 -- A host error has the C library's text. Every other resource failure is the
 -- tool's own and has no errno.
@@ -1616,8 +1641,9 @@ fn resource_reason (failure : ResourceError) : Bytes =
 
 Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 
-- **Long options** are refused as unknown ones are, `--random-source`, `--help`
-  and `--version` included.
+- **`--random-source`** ends the run with `shuf: unsupported option
+  '--random-source'` and exit 1.
+- **`--help` and `--version`** print this tool's own text.
 - **Without random numbers** the tool prints
   `cannot get random numbers: Operation not supported`. If the host's random
   octets never change, a short choice from a range ends after 1024 rounds with
@@ -1625,7 +1651,7 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 - **`-o new/`**, where `new` is not there, gives `No such file or directory`. GNU
   gives `Is a directory`.
 - **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
-  signal, so the tool prints `write error: Broken pipe` and exits 1.
+  signal, so the tool exits with 1. Neither prints anything about it.
 - **Closed standard streams.** A closed standard input is empty and a closed
   standard output takes everything, with exit 0. GNU prints
   `Bad file descriptor` and exits 1.
@@ -1674,7 +1700,7 @@ took 1.8 s and 604 MiB at the peak.
 - **A zero divisor is a fault in Ken.** `ken run` then stops with
   `div_int has zero divisor` and exit code 101. An empty range led there in an
   early version, so `is_short_choice` asks for an empty one first.
-- **Copied code.** The option loop, the bounded loops of `draw` and `write_pieces`
-  follow `examples/uniq`. No catalog package holds an option parser or a write of
-  more octets than a buffer holds.
+- **Copied code.** The bounded loops of `draw` and `write_pieces` follow
+  `examples/uniq`. No catalog package holds a write of more octets than a buffer
+  holds.
 - **`result` cannot name a parameter.** It gives `UnboundName`.

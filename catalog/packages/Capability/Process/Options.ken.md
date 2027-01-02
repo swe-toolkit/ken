@@ -957,6 +957,10 @@ and that is then read as always. Or it answers with the next state, or ends the 
 option, and nothing that comes after `--`, or from the first operand on if that ends
 the options.
 
+`read_described_with_own_operands` hands the operands to the tool in one piece, with
+what ended the options. For `sort` that makes a difference: with `POSIXLY_CORRECT`,
+`-o` still counts behind the first operand, and behind `--` it does not.
+
 An option that needs the next argument shows that by failing without it. So an
 option is read by itself first, and a second time with the next argument if that
 failed.
@@ -978,7 +982,56 @@ pub fn read_described_with_own
     first_ends
     own
     (read_described a s tool options first_ends step)
-    (take_operands a s (on_described a s tool options step))
+    (operands_to_step a s tool options step)
+    seen
+    (None Held)
+    argv
+
+fn operands_to_step
+      (a : Type)
+      (s : Type)
+      (tool : Bytes)
+      (options : List (Described a))
+      (step : s → Chosen a → Result Ending s)
+      (seen : s)
+      (end : OptionsEnd)
+    : Result Ending s =
+  take_operands a s (on_described a s tool options step) seen (behind end)
+
+-- What ended the options, with the operands behind it: `--`, which is not among them, or an
+-- operand, which is the first of them.
+
+pub data OptionsEnd = EndedByDashes (List Bytes) | EndedByOperand (List Bytes)
+
+export EndedByDashes, EndedByOperand
+
+pub fn behind (end : OptionsEnd) : List Bytes =
+  match end {
+    EndedByDashes operands ↦ operands;
+    EndedByOperand operands ↦ operands
+  }
+
+-- The same for a tool that reads the operands itself. `operands` is asked once at most, and
+-- not if nothing ended the options.
+
+pub fn read_described_with_own_operands
+      (a : Type)
+      (s : Type)
+      (tool : Bytes)
+      (options : List (Described a))
+      (first_ends : Bool)
+      (own : s → Bytes → Option (Result Ending s))
+      (step : s → Chosen a → Result Ending s)
+      (operands : s → OptionsEnd → Result Ending s)
+      (seen : s)
+      (argv : List Bytes)
+    : Result Ending s =
+  own_first
+    s
+    first_ends
+    own
+    (read_described a s tool options first_ends step)
+    operands
     seen
     (None Held)
     argv
@@ -991,7 +1044,7 @@ fn own_first
       (first_ends : Bool)
       (own : s → Bytes → Option (Result Ending s))
       (read : s → List Bytes → Result Ending s)
-      (read_operands_only : s → List Bytes → Result Ending s)
+      (read_operands_only : s → OptionsEnd → Result Ending s)
       (seen : s)
       (held : Option Held)
       (argv : List Bytes)
@@ -1053,20 +1106,24 @@ fn claimed
 -- The operands, if all that follows is some.
 fn only_operands
       (held : Option Held) (first_ends : Bool) (first : Bytes) (rest : List Bytes)
-    : Option (List Bytes) =
+    : Option OptionsEnd =
   match held {
-    Some _ ↦ None (List Bytes);
-    None ↦
-      match shape_of first {
-        TwoDashes ↦ Some (List Bytes) rest;
-        Plain ↦
-          match first_ends {
-            True ↦ Some (List Bytes) (Cons Bytes first rest);
-            False ↦ None (List Bytes)
-          };
-        LongText _ ↦ None (List Bytes);
-        Letters _ ↦ None (List Bytes)
-      }
+    Some _ ↦ None OptionsEnd;
+    None ↦ end_by_shape first_ends first rest (shape_of first)
+  }
+
+fn end_by_shape
+      (first_ends : Bool) (first : Bytes) (rest : List Bytes) (shape : Shape)
+    : Option OptionsEnd =
+  match shape {
+    TwoDashes ↦ Some OptionsEnd (EndedByDashes rest);
+    Plain ↦
+      match first_ends {
+        True ↦ Some OptionsEnd (EndedByOperand (Cons Bytes first rest));
+        False ↦ None OptionsEnd
+      };
+    LongText _ ↦ None OptionsEnd;
+    Letters _ ↦ None OptionsEnd
   }
 
 fn with_waiting (held : Option Held) (next : Bytes) : List Bytes =
@@ -2598,7 +2655,7 @@ pub proof claimed_first for read_described_with_own
       first_ends
       own
       (read_described a s tool options first_ends step)
-      (take_operands a s (on_described a s tool options step))
+      (operands_to_step a s tool options step)
       seen
       first
       rest)
@@ -2608,7 +2665,7 @@ fn after_claim
       (first_ends : Bool)
       (own : s → Bytes → Option (Result Ending s))
       (read : s → List Bytes → Result Ending s)
-      (read_operands_only : s → List Bytes → Result Ending s)
+      (read_operands_only : s → OptionsEnd → Result Ending s)
       (seen : s)
       (first : Bytes)
       (rest : List Bytes)
@@ -2620,26 +2677,203 @@ fn after_claim
         Err ending ↦ Err Ending s ending;
         Ok later ↦ own_first s first_ends own read read_operands_only later (None Held) rest
       };
+    None ↦ after_shape s first_ends own read read_operands_only seen first rest (shape_of first)
+  }
+
+-- What the first argument comes to if the tool does not claim it.
+fn after_shape
+      (s : Type)
+      (first_ends : Bool)
+      (own : s → Bytes → Option (Result Ending s))
+      (read : s → List Bytes → Result Ending s)
+      (read_operands_only : s → OptionsEnd → Result Ending s)
+      (seen : s)
+      (first : Bytes)
+      (rest : List Bytes)
+      (shape : Shape)
+    : Result Ending s =
+  match end_by_shape first_ends first rest shape {
+    Some end ↦ read_operands_only seen end;
     None ↦
-      match only_operands (None Held) first_ends first rest {
-        Some operands ↦ read_operands_only seen operands;
-        None ↦
-          match read seen (Cons Bytes first (Nil Bytes)) {
-            Ok later ↦
-              own_first s first_ends own read read_operands_only later (None Held) rest;
-            Err ending ↦
-              own_first
-                s
-                first_ends
-                own
-                read
-                read_operands_only
-                seen
-                (Some Held (MkHeld first ending))
-                rest
-          }
+      match read seen (Cons Bytes first (Nil Bytes)) {
+        Ok later ↦ own_first s first_ends own read read_operands_only later (None Held) rest;
+        Err ending ↦
+          own_first
+            s
+            first_ends
+            own
+            read
+            read_operands_only
+            seen
+            (Some Held (MkHeld first ending))
+            rest
       }
   }
+
+pub proof dashes_end_the_options for read_described_with_own_operands
+      (a : Type)
+      (s : Type)
+      (tool : Bytes)
+      (options : List (Described a))
+      (first_ends : Bool)
+      (own : s → Bytes → Option (Result Ending s))
+      (step : s → Chosen a → Result Ending s)
+      (operands : s → OptionsEnd → Result Ending s)
+      (seen : s)
+      (first : Bytes)
+      (rest : List Bytes)
+      (unclaimed : Equal (Option (Result Ending s)) (own seen first) (None (Result Ending s)))
+      (shape : Equal Shape (shape_of first) TwoDashes)
+    : Equal
+        (Result Ending s)
+        (read_described_with_own_operands
+          a
+          s
+          tool
+          options
+          first_ends
+          own
+          step
+          operands
+          seen
+          (Cons Bytes first rest))
+        (operands seen (EndedByDashes rest)) =
+  trans
+    (Result Ending s)
+    (read_described_with_own_operands
+      a
+      s
+      tool
+      options
+      first_ends
+      own
+      step
+      operands
+      seen
+      (Cons Bytes first rest))
+    (after_claim
+      s
+      first_ends
+      own
+      (read_described a s tool options first_ends step)
+      operands
+      seen
+      first
+      rest
+      (None (Result Ending s)))
+    (operands seen (EndedByDashes rest))
+    (cong
+      (Option (Result Ending s))
+      (Result Ending s)
+      (own seen first)
+      (None (Result Ending s))
+      (after_claim
+        s
+        first_ends
+        own
+        (read_described a s tool options first_ends step)
+        operands
+        seen
+        first
+        rest)
+      unclaimed)
+    (cong
+      Shape
+      (Result Ending s)
+      (shape_of first)
+      TwoDashes
+      (after_shape
+        s
+        first_ends
+        own
+        (read_described a s tool options first_ends step)
+        operands
+        seen
+        first
+        rest)
+      shape)
+
+pub proof an_operand_ends_the_options for read_described_with_own_operands
+      (a : Type)
+      (s : Type)
+      (tool : Bytes)
+      (options : List (Described a))
+      (own : s → Bytes → Option (Result Ending s))
+      (step : s → Chosen a → Result Ending s)
+      (operands : s → OptionsEnd → Result Ending s)
+      (seen : s)
+      (first : Bytes)
+      (rest : List Bytes)
+      (unclaimed : Equal (Option (Result Ending s)) (own seen first) (None (Result Ending s)))
+      (shape : Equal Shape (shape_of first) Plain)
+    : Equal
+        (Result Ending s)
+        (read_described_with_own_operands
+          a
+          s
+          tool
+          options
+          True
+          own
+          step
+          operands
+          seen
+          (Cons Bytes first rest))
+        (operands seen (EndedByOperand (Cons Bytes first rest))) =
+  trans
+    (Result Ending s)
+    (read_described_with_own_operands
+      a
+      s
+      tool
+      options
+      True
+      own
+      step
+      operands
+      seen
+      (Cons Bytes first rest))
+    (after_claim
+      s
+      True
+      own
+      (read_described a s tool options True step)
+      operands
+      seen
+      first
+      rest
+      (None (Result Ending s)))
+    (operands seen (EndedByOperand (Cons Bytes first rest)))
+    (cong
+      (Option (Result Ending s))
+      (Result Ending s)
+      (own seen first)
+      (None (Result Ending s))
+      (after_claim
+        s
+        True
+        own
+        (read_described a s tool options True step)
+        operands
+        seen
+        first
+        rest)
+      unclaimed)
+    (cong
+      Shape
+      (Result Ending s)
+      (shape_of first)
+      Plain
+      (after_shape
+        s
+        True
+        own
+        (read_described a s tool options True step)
+        operands
+        seen
+        first
+        rest)
+      shape)
 ```
 
 ## Design notes
@@ -2702,18 +2936,19 @@ All declarations are transparent checked terms over `List`, `Bytes` and
 `Result`. The package adds no postulate and no primitive, so its
 `trusted_base()` delta is empty. The types `Split`, `Found` and `LettersRead`,
 `find_long` and what it calls are private.
-These describe their options:
-`examples/base32`, `examples/base64`, `examples/basename`, `examples/basenc`,
-`examples/cat`, `examples/chmod`, `examples/cp`, `examples/cut`,
-`examples/date`, `examples/dirname`, `examples/du`, `examples/env`,
-`examples/expand`, `examples/head`, `examples/ln`, `examples/mkdir`,
-`examples/mktemp`, `examples/mv`, `examples/nproc`, `examples/numfmt`,
-`examples/pr`, `examples/printenv`, `examples/pwd`, `examples/readlink`,
-`examples/realpath`, `examples/rm`, `examples/rmdir`, `examples/seq`,
-`examples/sha256sum`, `examples/split`, `examples/stat`, `examples/tail`,
-`examples/timeout`, `examples/touch`, `examples/tr`, `examples/truncate`,
-`examples/uname`, `examples/unexpand` and `examples/wc`. The other consumers are
-`examples/yes`, `examples/sleep`, `examples/id`, `examples/whoami`,
+These describe their options: `examples/base32`, `examples/base64`,
+`examples/basename`, `examples/basenc`, `examples/cat`, `examples/chmod`,
+`examples/cp`, `examples/csplit`, `examples/cut`, `examples/date`,
+`examples/dirname`, `examples/du`, `examples/env`, `examples/expand`,
+`examples/head`, `examples/ln`, `examples/mkdir`, `examples/mktemp`,
+`examples/mv`, `examples/nproc`, `examples/numfmt`, `examples/pr`,
+`examples/printenv`, `examples/pwd`, `examples/readlink`, `examples/realpath`,
+`examples/rm`, `examples/rmdir`, `examples/seq`, `examples/sha256sum`,
+`examples/shuf`, `examples/sort`, `examples/split`, `examples/stat`,
+`examples/tail`, `examples/tee`, `examples/timeout`, `examples/touch`,
+`examples/tr`, `examples/truncate`, `examples/uname`, `examples/unexpand`,
+`examples/uniq` and `examples/wc`. The other consumers are `examples/yes`,
+`examples/dd`, `examples/sleep`, `examples/id`, `examples/whoami`,
 `examples/groups`, `examples/ls`, `examples/install`, `examples/dircolors`,
 `examples/nice` and
 [`Capability.Filesystem.OwnerChange`](../Filesystem/OwnerChange.ken.md).
