@@ -384,56 +384,65 @@ fn a_copy_is_written_while_the_pipe_is_read() {
     }
 }
 
-/// Compares the most memory that `ken run` has in use for 64 KiB and for 4 MiB out of a pipe.
-///
-/// What a run needs depends on the saved modules that it finds: for `cp` 98 MiB with all of them,
-/// 102 MiB without, and 125 MiB if it is the one that saves them. Other tests fill their folder
-/// meanwhile. So these runs use none, and then the same copy needs the same to about 0.5 MiB.
-///
-/// Measured so, 4 MiB took no more than 64 KiB did. A `cp` that kept what it had read took 3 to
-/// 4 MiB more. The limit is between the two. The least of a few runs counts, in case one of them
-/// needs more for another reason: three of the short copy, since a high value there would hide a
-/// tool that keeps the text, and a second one of the long copy only if the first is too high.
-fn check_memory(tool: &str) {
-    let most = |size: usize| {
-        let place = Place::new(b"");
-        let mut command = place.command(tool, &["p", "n"], Stdio::null());
-        command.env("KEN_MODULE_CACHE", "off");
-        let mut run = Run::of(format!("{tool} {size}"), command, None);
-        let text = vec![b'x'; size];
-        let mut writer = place.writer(&mut run);
-        writer.write_all(&text).unwrap();
-        drop(writer);
-        let mut status = 0;
-        let id = libc::pid_t::try_from(run.child.id()).unwrap();
-        // SAFETY: a `rusage` of zeros is valid. The child is this process's own and has not been
-        // waited for, and both pointers are valid for the call.
-        let (waited, usage) = unsafe {
-            let mut usage: libc::rusage = std::mem::zeroed();
-            (libc::wait4(id, &mut status, 0, &mut usage), usage)
-        };
-        assert_eq!((waited, status), (id, 0), "{tool} {size}");
-        assert_eq!(place.text("n").len(), size, "{tool} {size}");
-        // It has been waited for here, and its number may go to another process.
-        run.child = Command::new("true").spawn().unwrap();
-        usage.ru_maxrss
+/// What the process `id` holds of its own, in memory or swapped out, and the pages of files that
+/// are in its memory, both in KiB.
+fn memory(id: &str) -> (i64, i64) {
+    let status = std::fs::read_to_string(format!("/proc/{id}/status")).unwrap();
+    let kib = |name: &str| -> i64 {
+        let line = status.lines().find_map(|line| line.strip_prefix(name));
+        let number = line.and_then(|line| line.split_whitespace().next());
+        number.unwrap_or_else(|| panic!("{name}")).parse().unwrap()
     };
-    let short = (0..3).map(|_| most(1 << 16)).min().unwrap();
-    let mut long = i64::MAX;
-    for _ in 0..2 {
-        long = long.min(most(1 << 22));
-        eprintln!("{tool}: {short} KiB, {long} KiB");
-        if long < short + 1536 {
-            return;
-        }
-    }
-    panic!("{tool}: {short} KiB, {long} KiB");
+    (kib("RssAnon:") + kib("VmSwap:"), kib("RssFile:"))
+}
+
+/// Compares what one run of the tool holds after 1 MiB out of a pipe and after 4 MiB more.
+///
+/// The pipe stays open until both numbers are read, so they come from the same process, which has
+/// copied all it was given and waits for more. Its own memory counts, and not the most memory that
+/// `wait4` gives. That one has the pages of the `ken` file in it, and how many of those a run has
+/// depends on what else the machine does: they fell by 4 MiB in the middle of a copy.
+///
+/// `ken run` passes the work to a child, which is the process to look at. What it needs depends on
+/// the saved modules that it finds, and other tests fill their folder meanwhile, so the run uses
+/// none.
+///
+/// Measured so, the 4 MiB took at most 0.2 MiB. A tool that kept what it had read took 4.2 MiB.
+/// The limit is between the two.
+fn check_memory(tool: &str) {
+    let place = Place::new(b"");
+    let mut command = place.command(tool, &["p", "n"], Stdio::null());
+    command.env("KEN_MODULE_CACHE", "off");
+    let mut run = Run::of(format!("{tool} p n"), command, None);
+    let mut writer = place.writer(&mut run);
+    let length = || std::fs::metadata(place.at("n")).map_or(0, |seen| seen.len());
+    let mut held = |size: usize, all: u64| {
+        writer.write_all(&vec![b'x'; size]).unwrap();
+        run.until("all is copied", || length() == all);
+        let id = run.child.id();
+        let children = std::fs::read_to_string(format!("/proc/{id}/task/{id}/children")).unwrap();
+        let children: Vec<&str> = children.split_whitespace().collect();
+        assert_eq!(children.len(), 1, "{tool}: the child of `ken run`");
+        memory(children[0])
+    };
+    let (early, early_files) = held(1 << 20, 1 << 20);
+    let (late, late_files) = held(1 << 22, 5 << 20);
+    drop(writer);
+    assert_eq!(run.end(&place), (Some(0), String::new()), "{tool}");
+    assert_eq!(length(), 5 << 20, "{tool}");
+    let seen = format!(
+        "{tool}: its own {early} KiB, then {late} KiB; of files {early_files} KiB, then \
+         {late_files} KiB"
+    );
+    eprintln!("{seen}");
+    assert!(late < early + 1536, "{seen}");
 }
 
 /// AC-3. Promise class: durable invariant.
 ///
-/// MEASURED: the most memory that a short and a long copy had in use, the least of a few runs
-/// each. CLAIMED: the tool does not keep what it has copied. THE GAP: 1.5 MiB of 4.
+/// MEASURED: what one run holds of its own after 1 MiB and after 4 MiB more. CLAIMED: the tool
+/// does not keep what it has copied. THE GAP: 1.5 MiB of 4, and memory that it needs only between
+/// the two looks.
 #[test]
 fn a_long_copy_from_a_pipe_needs_no_more_memory() {
     check_memory("cp");
