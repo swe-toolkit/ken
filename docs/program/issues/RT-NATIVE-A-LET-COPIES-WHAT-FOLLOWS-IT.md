@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-A-LET-COPIES-WHAT-FOLLOWS-IT
 title: "In a fold over a container, each let whose value is a match writes the rest of the arm once for each end of that match, so four of them make a program ten times larger"
-status: active
+status: merged
 owner: verify
 size: S
 tier: T1
