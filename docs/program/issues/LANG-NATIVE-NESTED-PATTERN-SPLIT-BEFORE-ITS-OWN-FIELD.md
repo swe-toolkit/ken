@@ -1,8 +1,8 @@
 ---
 id: LANG-NATIVE-NESTED-PATTERN-SPLIT-BEFORE-ITS-OWN-FIELD
 title: "A nested pattern before a field is still refused natively when the inner constructor has a field after the one that is split"
-status: ready
-owner: language
+status: active
+owner: foundation
 size: S
 tier: T1
 gate: architect

@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-ONE-FUNCTION-OF-SORT-IS-TOO-LARGE
 title: "The native build of sort ends in Cranelift: one of its functions is larger than the register allocator takes"
-status: ready
+status: active
 owner: foundation
 size: S
 tier: T1
@@ -63,3 +63,14 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 Checks: 6 fired: one build of `sort` was run to this refusal, with one profile, and
 only its first try. 4 fired: the log, the profile and the row script are on disk.
+
+## Ruled 2027-01-02
+
+- **The first cause** (`evt_1krrdnh1kg139`): a nested pattern with a field behind it
+  makes the rest of a bind go into each arm. Every arm binds all its fields first.
+  The same repair carries `LANG-NATIVE-NESTED-PATTERN-ARM-UNDER-A-BIND` and
+  `LANG-NATIVE-NESTED-PATTERN-SPLIT-BEFORE-ITS-OWN-FIELD`. It lands when the small
+  programs are right, whether or not `sort` builds by then.
+- **A second form that multiplies** (`evt_7qadm7nkb8xhw`): a step that is decided at
+  run time and only answers in both arms. Six such steps grow the largest function
+  from 32,584 to 417,064 octets. It is looked at only if `sort` is still too large.

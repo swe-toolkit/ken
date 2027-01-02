@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-A-TABLE-IS-COMPILED-WHERE-IT-IS-USED
 title: "A constant table is compiled again at each place that uses it, so each use of a table of options adds its whole size"
-status: ready
+status: active
 owner: runtime
 size: S
 tier: T1

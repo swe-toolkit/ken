@@ -1,8 +1,8 @@
 ---
 id: LANG-NATIVE-NESTED-PATTERN-ARM-UNDER-A-BIND
 title: "native-build refuses host_bind (match args { Cons a (Cons b (Cons c rest)) ↦ a recursive I/O function; ... }) next with E0079, though the same choice written as nested matches builds"
-status: ready
-owner: language
+status: active
+owner: foundation
 size: S
 tier: T1
 gate: architect

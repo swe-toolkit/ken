@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-DATA-THAT-HOLDS-A-FUNCTION]
-blocks: [LANG-NATIVE-RECURSION-ANSWERS-DATA-WITH-A-FUNCTION, LANG-NATIVE-LINES-TAKEN-WITH-THE-PLAN-OF-SORT]
+blocks: [LANG-NATIVE-RECURSION-ANSWERS-DATA-WITH-A-FUNCTION, LANG-NATIVE-LINES-TAKEN-WITH-THE-PLAN-OF-SORT, LANG-NATIVE-A-STORED-FUNCTION-AND-WHAT-IT-COMPUTES]
 github: null
 origin: "One of the native refusals of examples/tee; reduced by the Steward 2026-12-31 for the operator's ruling of that day: clear the common native refusals before linux ABI 2. L1b."
 ---
