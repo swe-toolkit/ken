@@ -30,6 +30,10 @@
 //! given to that. So each argument stands once, and is computed where the program has it. A
 //! program that cannot be written so gets the form without the split. There a later argument
 //! stands in the arm of each function, and calls inside such arguments multiply.
+//!
+//! **Ways back.** A split type and a `let` that binds data are choices that can turn out wrong,
+//! for a program that needs neither. So after a try that does not work the next one goes
+//! without them ([`Before::go_back`]).
 
 use ken_kernel::{
     admit_pending, check, convert, convert_type, declare_inductive, declare_postulate,
@@ -127,16 +131,44 @@ struct Found {
     split: BTreeMap<usize, (usize, usize)>,
     /// The program could not be written with split types.
     never_splits: bool,
+    /// The program could not be written with a `let` that binds data in place of a function.
+    never_binds: bool,
+}
+
+/// What was found before the first choice that can turn out wrong.
+#[derive(Default)]
+struct Before {
+    split: Option<Found>,
+    binding: Option<Found>,
+}
+
+impl Before {
+    /// What to go on with after a try that did not work: first without split types, then
+    /// without bound names. So a choice never costs a program that has a form without it.
+    fn go_back(&mut self) -> Option<Found> {
+        if let Some(mut found) = self.split.take() {
+            found.never_splits = true;
+            // What was found with a split type does not hold without it.
+            self.binding.take_if(|found| !found.split.is_empty());
+            return Some(found);
+        }
+        let mut found = self.binding.take()?;
+        found.never_binds = true;
+        Some(found)
+    }
 }
 
 impl Found {
     /// What `stop` asks for, for the next round. An error if nothing is left to try, or if only
-    /// a type less is. `whole` gets what was found before the first split.
-    fn take_in(&mut self, env: &GlobalEnv, stop: Stop, whole: &mut Option<Self>) -> Step<()> {
+    /// a type less is. `before` gets what was found before the first split or bound name.
+    fn take_in(&mut self, env: &GlobalEnv, stop: Stop, before: &mut Before) -> Step<()> {
         let is_new = match stop {
             Stop::LeaveOut(_) | Stop::GiveUp => return Err(stop),
             Stop::Parameter(id, at) => self.parameters.insert((id, at)),
-            Stop::Binding(value) => self.bindings.insert(value),
+            Stop::Binding(value) => {
+                before.binding.get_or_insert_with(|| self.clone());
+                self.bindings.insert(value)
+            }
             Stop::Uses(by, ty) => {
                 let one = as_function_type(env, &ty);
                 match one.filter(|_| self.number_of(env, &ty).is_none()) {
@@ -147,7 +179,7 @@ impl Found {
                 true
             }
             Stop::Split(i, given) => {
-                whole.get_or_insert_with(|| self.clone());
+                before.split.get_or_insert_with(|| self.clone());
                 let one = &self.types[i];
                 let rest = arrows(&one.domains[given..], &one.result);
                 let number = match self.number_of(env, &rest) {
@@ -382,8 +414,7 @@ pub(crate) fn with_stored_functions(program: Storing<'_>) -> Option<WithStoredFu
         types: stored_types(&program),
         ..Found::default()
     };
-    // What was found before the first type was split.
-    let mut whole = None;
+    let mut before = Before::default();
     loop {
         if found.left_out.len() == found.types.len() {
             return None;
@@ -392,13 +423,11 @@ pub(crate) fn with_stored_functions(program: Storing<'_>) -> Option<WithStoredFu
             Ok(written) => return Some(written),
             Err(stop) => stop,
         };
-        let Err(stop) = found.take_in(program.env, stop, &mut whole) else {
+        let Err(stop) = found.take_in(program.env, stop, &mut before) else {
             continue;
         };
-        // Without the split types there may still be a form.
-        if let Some(before) = whole.take() {
-            found = before;
-            found.never_splits = true;
+        if let Some(back) = before.go_back() {
+            found = back;
             continue;
         }
         let Stop::LeaveOut(i) = stop else {
@@ -577,7 +606,12 @@ impl<'a> Rewriting<'a> {
     fn program(program: Storing<'a>, found: &'a Found) -> Step<WithStoredFunctions> {
         let (mut round, main) = Self::declared(program, found)?;
         let agree = round.agree()?;
-        debug_assert!(agree, "a stored function is not the one that stood there");
+        // With a split type the texts can differ in a right program: a stored function that
+        // holds one of such a type calls it in two steps, and the program in one.
+        debug_assert!(
+            agree || !found.split.is_empty(),
+            "a stored function is not the one that stood there"
+        );
         if !agree {
             return Err(Stop::GiveUp);
         }
@@ -1454,7 +1488,7 @@ impl<'a> Rewriting<'a> {
 
     /// The value `val` of a `let` is used as a stored function of type `i`.
     fn stored_binding(&self, val: Term, i: usize) -> Stop {
-        match self.found.bindings.contains(&val) {
+        match self.found.never_binds || self.found.bindings.contains(&val) {
             true => Stop::LeaveOut(i),
             false => Stop::Binding(val),
         }
