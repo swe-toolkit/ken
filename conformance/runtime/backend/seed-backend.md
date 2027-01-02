@@ -108,6 +108,71 @@ cases pin the **discipline**; the runs are the build ring's.
 - why: higher-order differential equivalence observes behavior without
   asserting extensional equality or requiring an exhaustive input procedure.
 
+### runtime/backend/unread-function-field-erasure-preserves-observations (oracle)
+- promise class: durable invariant.
+- spec: `47 §1`, `46 §4`, `42 §2`, `45 §4`; exact Spec tip
+  `b4bd0511841c79874cb77dd5957080bda167e144`.
+- given: treat `unread`, `read_once`, and `unread_filling` as separate
+  native build roots, each with only its reached closure. Build and compare
+  these closed applications in the reference interpreter and native backend:
+
+  ```ken
+  data FnBox : Type where {
+    MkFnBox : (_ : Int → Int) -> FnBox
+  }
+
+  fn add_four (n : Int) : Int = add_int n 4
+  fn add_five (n : Int) : Int = add_int n 5
+
+  fn make_box (choose_five : Bool) : FnBox =
+    match choose_five {
+      True ↦ MkFnBox add_five;
+      False ↦ MkFnBox add_four
+    }
+
+  fn unread (choose_five : Bool) : Int =
+    match (make_box choose_five) {
+      MkFnBox _ ↦ 7
+    }
+
+  fn read_once (choose_five : Bool) : Int =
+    match (make_box choose_five) {
+      MkFnBox op ↦ op 3
+    }
+
+  fn make_divided (divisor : Int) : Int → Int =
+    let quotient = div_int 6 divisor in
+    λ n. add_int n quotient
+
+  fn make_faulting_box (divisor : Int) : FnBox =
+    MkFnBox (make_divided divisor)
+
+  fn unread_filling (divisor : Int) : Int =
+    match (make_faulting_box divisor) {
+      MkFnBox _ ↦ 7
+    }
+  ```
+
+  All roots return `Int`; the `FnBox`-returning helpers have bodies, and no
+  bodyless call exposes `FnBox` in a type. Evaluate `unread` with both Boolean
+  inputs, `read_once` with both inputs, and `unread_filling` with divisors 0
+  and 2.
+- expect: `unread` returns `7` for both inputs in both lanes. `read_once`
+  returns `7` for `False` and `8` for `True` in both lanes. With divisor 0,
+  `unread_filling` raises the same division-by-zero runtime fault in both
+  lanes; with divisor 2, both return `7`. Do not pin diagnostics or process
+  status, or compare closure identity or private layout.
+- controls: the `FnBox` field is unread in `unread` and `unread_filling`,
+  and is read once in `read_once`. Divisor 2 is the non-faulting control for
+  divisor 0.
+- why: `47 §1` requires the field to be unread, its filling not to fault,
+  and its family absent from the root and bodyless-call types before this
+  native-plan addition is eligible. These fixtures hold the type boundary
+  fixed while varying unread/read and non-faulting/faulting fills. Strict
+  constructor-argument evaluation (`42 §2`) requires the faulting fill to
+  fault even though its field is unread. Omission of a safe field is
+  permitted, not required, so this case pins observations, not a plan choice.
+
 ## BD2 — the observable / unobservable boundary (AC2 ★)
 
 > The non-degenerate pair is **{BD2-obs, BD2-int}** on the `42 §2`
@@ -208,6 +273,7 @@ cases pin the **discipline**; the runs are the build ring's.
 - **AC2** (differential-equivalence discipline):
   `backend-agrees-with-interpreter-on-observable-value` (oracle),
   `higher-order-agrees-by-ground-observation` (oracle),
+  `unread-function-field-erasure-preserves-observations` (oracle),
   `observable-value-divergence-rejected` (oracle),
   `unobservable-internal-difference-admitted` (oracle),
   `backend-preserves-determinism` (oracle).
