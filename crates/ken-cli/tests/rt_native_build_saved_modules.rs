@@ -4,7 +4,9 @@
 //! `spec/40-runtime/49-library-artifact-contract.md` §6, and the ruling
 //! `evt_55rtzva9cz43q`.
 //!
-//! **Promise class.** Durable invariants.
+//! **Promise class.** Durable invariants, with one transition sentinel: that the emission
+//! refuses the last program of `a_program_is_refused_as_from_source`. What the row says of
+//! a refusal is durable, and the program is only one that is refused today.
 //!
 //! **MEASURED:** the three files of a build from source and of one that loads its
 //! modules, octet for octet, or the text of the refusal; which modules were loaded, and
@@ -251,7 +253,11 @@ fn output (words : List Bytes) : Bytes =
         &["normalized native closure"],
     );
 
-    // Each function of the second list uses one of the first, which has its own type.
+    // Transition sentinel. Boundary: each function of the second list uses one of the first,
+    // which has its own type, and native code has no form for that. Retired by the package that
+    // retires `still_refused::a_function_that_uses_one_of_its_own_type` in
+    // `rt_native_functions_in_a_list`, and owed by it: the row then needs another program that
+    // the emission refuses.
     let list = list_of_steps(
         "
 fn twice (steps : List (Int → Int)) : List (Int → Int) = match steps {
