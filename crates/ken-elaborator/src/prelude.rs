@@ -328,6 +328,9 @@ pub fn empty_prelude_env() -> PreludeEnv {
         // VAL1-surface Console/IO declarations (`36 §2.1`, VAL1-surface).
         unit_id: z,
         mkunit_id: z,
+        bool_id: z,
+        true_id: z,
+        false_id: z,
         stream_id: z,
         stdin_id: z,
         stdout_id: z,
@@ -504,6 +507,9 @@ pub struct PreludeEnv {
     /// `Unit` — the one-element type (`data Unit = MkUnit`).
     pub unit_id: GlobalId,
     pub mkunit_id: GlobalId,
+    pub bool_id: GlobalId,
+    pub true_id: GlobalId,
+    pub false_id: GlobalId,
     /// `Stream` — the process's three ambient console streams.
     pub stream_id: GlobalId,
     pub stdin_id: GlobalId,
@@ -4183,6 +4189,9 @@ struct PreludeCoreIds {
     list_char_to_string_id: GlobalId,
     unit_id: GlobalId,
     mkunit_id: GlobalId,
+    bool_id: GlobalId,
+    true_id: GlobalId,
+    false_id: GlobalId,
     stream_id: GlobalId,
     stdin_id: GlobalId,
     stdout_id: GlobalId,
@@ -4247,6 +4256,9 @@ fn register_prelude_core(elab: &mut ElabEnv) -> Result<PreludeCoreIds, ElabError
     // VAL1-surface inductives (declared before lookup closure above).
     let unit_id = lookup("Unit")?;
     let mkunit_id = lookup("MkUnit")?;
+    let bool_id = lookup("Bool")?;
+    let true_id = lookup("True")?;
+    let false_id = lookup("False")?;
     let stream_id = lookup("Stream")?;
     let stdin_id = lookup("Stdin")?;
     let stdout_id = lookup("Stdout")?;
@@ -4301,6 +4313,9 @@ fn register_prelude_core(elab: &mut ElabEnv) -> Result<PreludeCoreIds, ElabError
         list_char_to_string_id,
         unit_id,
         mkunit_id,
+        bool_id,
+        true_id,
+        false_id,
         stream_id,
         stdin_id,
         stdout_id,
@@ -4372,6 +4387,9 @@ fn assemble_prelude_env(runtime_roles: Box<CanonicalRuntimeRoles>, core: Prelude
         list_char_to_string_id: core.list_char_to_string_id,
         unit_id: core.unit_id,
         mkunit_id: core.mkunit_id,
+        bool_id: core.bool_id,
+        true_id: core.true_id,
+        false_id: core.false_id,
         stream_id: core.stream_id,
         stdin_id: core.stdin_id,
         stdout_id: core.stdout_id,

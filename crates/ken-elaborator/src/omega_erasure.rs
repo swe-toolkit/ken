@@ -18,6 +18,7 @@ mod answers_functions;
 mod children_results;
 mod defined_functions;
 mod folds_as_functions;
+mod guarded_results;
 mod harmless_parameters;
 mod kept_choice;
 mod kept_functions;
@@ -33,6 +34,7 @@ use children_results::{
 use defined_functions::Defined;
 pub(crate) use defined_functions::NoDefinitions;
 pub(crate) use folds_as_functions::{with_definitions, Finished};
+use guarded_results::bind_if_read;
 use harmless_parameters::{function_parameters, with_those_they_name, Parameters};
 pub(crate) use kept_choice::ChoiceFamilies;
 use kept_choice::{mentions_any, InArms, KeptChoice, Outer};
@@ -1068,9 +1070,38 @@ pub(crate) struct KeptWork {
     /// The nodes that opening containers may still add to the arm at hand, or `None` if none
     /// was opened there.
     may_add: std::cell::Cell<Option<usize>>,
+    /// The recursive results of the arms that [`share_in_arm`] is at, by level. The notes of
+    /// `families` and `faults` are gone by then.
+    sharing: RefCell<Levels>,
 }
 
 impl KeptWork {
+    /// The levels of all recursive results in scope, and of the evidence of containers.
+    fn results_in_scope(&self) -> Levels {
+        let mut levels = self.families.levels();
+        levels.extend(self.faults.results.borrow().keys());
+        levels.extend(self.sharing.borrow().iter());
+        levels
+    }
+
+    /// Notes more of them for as long as the guard lives.
+    fn share(&self, levels: impl IntoIterator<Item = usize>) -> impl Drop + '_ {
+        struct Sharing<'a>(&'a RefCell<Levels>, Vec<usize>);
+        impl Drop for Sharing<'_> {
+            fn drop(&mut self) {
+                let mut levels = self.0.borrow_mut();
+                self.1.iter().for_each(|level| {
+                    levels.remove(level);
+                });
+            }
+        }
+        let mut noted = self.sharing.borrow_mut();
+        let new = levels.into_iter().filter(|level| noted.insert(*level));
+        let new = new.collect();
+        drop(noted);
+        Sharing(&self.sharing, new)
+    }
+
     pub(crate) fn of(
         env: &GlobalEnv,
         barrier: &GlobalEnv,
@@ -4603,8 +4634,9 @@ fn normalize_arm(
 /// erasure makes a call of each read, and two calls at every level double the work with
 /// each. A result that one run reads once at most stays where it is read.
 ///
-/// A result that cannot fault is bound at the start of the arm. One that can is evaluated
-/// only by a run that reads it (`42 §3.3`), so it is bound where every run does. `marks`
+/// A result is evaluated only by a run that reads it (`42 §3.3`). One that cannot fault is
+/// bound at the start of the arm, with the question whether this run does
+/// ([`bind_if_read`]). One that can is bound where every run does. `marks`
 /// says for each arm which results those are, and `families` what each result's fold recurs
 /// over. `answer` is the type of the match if it does not name what is matched. Answers
 /// whether a result was bound.
@@ -4714,6 +4746,17 @@ fn shape_of_result(
     Some(shape.shape)
 }
 
+/// Where the `let` of a recursive result goes.
+#[derive(Clone, Copy)]
+enum Binding<'a> {
+    /// In each place where every run reads it, for one that can fault.
+    WhereRead,
+    InFront,
+    /// In front, with the question whether this run reads it. Nothing is bound if every run
+    /// does, or if that cannot be told. The results at these levels are bound further out.
+    IfRead(&'a Levels),
+}
+
 /// `body`, which stands under the binders of its arm for constructor `c`, with a `let` for
 /// each result that one run of it can read more than once, or `None` if there is none.
 fn share_in_arm(
@@ -4726,30 +4769,80 @@ fn share_in_arm(
     answer: Option<Term>,
 ) -> Option<Term> {
     let index = |binder: usize| results.binders - 1 - binder;
+    let level = |ctx: &Scope, binder: usize| ctx.len() - 1 - index(binder);
     let may_add = head.work.may_add.get();
-    let mut bound = None;
+    let can_fault = |result: usize| marks.get(&result).is_some_and(|mark| mark.fold.is_some());
+    let family = |result: usize| families.get(&result).copied();
+    let typed = |ctx: &Scope, result: usize, field: usize| {
+        let i = index(result);
+        let ty = weaken(ctx.lookup(i)?, i as i64 + 1);
+        Some((i, ty, ctx.lookup(index(field))?.clone()))
+    };
+    let shape = |result: usize, field: &Term| {
+        let fold = family(result)?;
+        shape_of_result(head.checked, c, result, field, fold)
+    };
+    let bind = |ctx: &mut Scope, body: &Term, (result, field): (usize, usize), binding| {
+        let (i, ty, field) = typed(ctx, result, field)?;
+        match shape(result, &field) {
+            Some(shape) => bind_parts(head, ctx, body, i, &ty, &shape, binding),
+            None if can_fault(result) => None,
+            None if !is_one_result(head.checked, ctx, &ty, &field) => None,
+            None => bind_one(head, ctx, body, i, &ty, binding),
+        }
+    };
+    let mut bound: Option<Term> = None;
+    // Whether a run reads a result can depend on another one that every run reads. So those
+    // that ask are bound first, which is further in.
+    let mut asking = BTreeSet::new();
+    let mut finished = Levels::new();
+    if results
+        .results
+        .iter()
+        .any(|(result, _)| !can_fault(*result))
+    {
+        let _sharing = head.work.share(
+            results
+                .results
+                .iter()
+                .map(|(result, _)| level(ctx, *result)),
+        );
+        let read = results.results.iter().filter(|(result, field)| {
+            let Some((i, ty, field)) = typed(ctx, *result, *field) else {
+                return false;
+            };
+            let is_one = match shape(*result, &field) {
+                Some(shape) => holds_results_only(&shape) && pair_of_results(&shape).is_err(),
+                None => !can_fault(*result) && is_one_result(head.checked, ctx, &ty, &field),
+            };
+            is_one && head.bindable(ctx, &ty) && always_reads(head, ctx, body, i, 0)
+        });
+        let read: Vec<_> = read.map(|(result, _)| *result).collect();
+        finished.extend(read.into_iter().map(|result| level(ctx, result)));
+        for &(result, field) in results.results.iter().rev() {
+            let body = bound.as_ref().unwrap_or(body);
+            if !can_fault(result) {
+                let with = bind(ctx, body, (result, field), Binding::IfRead(&finished));
+                asking.extend(with.is_some().then_some(result));
+                bound = with.or(bound);
+            }
+        }
+    }
     // The first result is the outermost.
     for &(result, field) in results.results.iter().rev() {
-        let i = index(result);
+        if asking.contains(&result) {
+            continue;
+        }
         let body = bound.as_ref().unwrap_or(body);
-        let (Some(ty), Some(field)) = (ctx.lookup(i), ctx.lookup(index(field))) else {
+        let Some((i, ty, _)) = typed(ctx, result, field) else {
             continue;
         };
-        let (ty, field) = (weaken(ty, i as i64 + 1), field.clone());
-        let mark = marks.get(&result).copied();
-        let can_fault = mark.is_some_and(|mark| mark.fold.is_some());
-        let family = families.get(&result).copied();
-        let shape = family.and_then(|fold| shape_of_result(head.checked, c, result, &field, fold));
-        let with = match shape {
-            Some(shape) => bind_parts(head, ctx, body, i, &ty, &shape, can_fault),
-            None if can_fault => None,
-            None => {
-                let is_one = is_one_result(head.checked, ctx, &ty, &field);
-                let shared = reads_again(head, body, i) && is_one && head.bindable(ctx, &ty);
-                shared.then(|| bind_result(body, i, ty.clone()))
-            }
+        let binding = match can_fault(result) {
+            true => Binding::WhereRead,
+            false => Binding::InFront,
         };
-        let known = (mark, family);
+        let with = bind(ctx, body, (result, field), binding);
+        let known = (marks.get(&result).copied(), family(result));
         let with = with
             .or_else(|| with_container_opened(head, ctx, body, i, &ty, known, answer.as_ref()));
         bound = with.or(bound);
@@ -4761,9 +4854,28 @@ fn share_in_arm(
     bound.filter(|_| !is_function(head.checked, ctx, body))
 }
 
-/// `t` with variable `i`, a result of this shape, bound: where every run reads it if it
-/// `can_fault`, in front of `t` otherwise. The results in a pair of them are bound each for
-/// itself: native code has no value for them together.
+/// `t` with a `let` for variable `i`, one result of type `ty`, if one run reads it again.
+fn bind_one(
+    head: &StrictHead<'_>,
+    ctx: &mut Scope,
+    t: &Term,
+    i: usize,
+    ty: &Term,
+    binding: Binding<'_>,
+) -> Option<Term> {
+    if !head.bindable(ctx, ty) {
+        return None;
+    }
+    match binding {
+        Binding::WhereRead => bind_where_read(head, ctx, t, i, ty, &Levels::new(), &Known::new()),
+        _ if !reads_again(head, t, i) => None,
+        Binding::InFront => Some(bind_result(t, i, ty.clone())),
+        Binding::IfRead(finished) => bind_if_read(head, ctx, t, i, ty, finished),
+    }
+}
+
+/// `t` with variable `i`, a result of this shape, bound. The results in a pair of them are
+/// bound each for itself: native code has no value for them together.
 fn bind_parts(
     head: &StrictHead<'_>,
     ctx: &mut Scope,
@@ -4771,19 +4883,16 @@ fn bind_parts(
     i: usize,
     ty: &Term,
     shape: &RecursiveShape,
-    can_fault: bool,
+    binding: Binding<'_>,
 ) -> Option<Term> {
     if !holds_results_only(shape) || runtime_uses(t, i) == 0 {
         return None;
     }
     let Ok((first, second)) = pair_of_results(shape) else {
-        return match can_fault {
-            _ if !head.bindable(ctx, ty) => None,
-            true => bind_where_read(head, ctx, t, i, ty, &Levels::new(), &Known::new()),
-            false => reads_again(head, t, i).then(|| bind_result(t, i, ty.clone())),
-        };
+        return bind_one(head, ctx, t, i, ty, binding);
     };
     // A use of the whole pair reads both parts. One that can fault was written so before.
+    let can_fault = matches!(binding, Binding::WhereRead);
     let written = (!can_fault).then(|| with_pairs_written(t, i, shape));
     let t = written.as_ref().unwrap_or(t);
     let Term::Sigma(first_ty, second_ty) = whnf(head.checked, ctx, ty) else {
@@ -4800,14 +4909,58 @@ fn bind_parts(
     let depth = ctx.len();
     ctx.push((*first_ty).clone());
     ctx.push((*second_ty).clone());
-    let of_second = bind_parts(head, ctx, &split, 0, &weaken(&second_ty, 1), second, can_fault);
-    let split = of_second.as_ref().unwrap_or(&split);
-    let of_first = bind_parts(head, ctx, split, 1, &weaken(&first_ty, 2), first, can_fault);
+    let parts = [
+        (1, weaken(&first_ty, 2), first),
+        (0, weaken(&second_ty, 1), second),
+    ];
+    let bound = match binding {
+        Binding::IfRead(finished) => bind_parts_if_read(head, ctx, &split, &parts, finished),
+        binding => parts.iter().rev().fold(None, |bound, (part, ty, shape)| {
+            let t = bound.as_ref().unwrap_or(&split);
+            bind_parts(head, ctx, t, *part, ty, shape, binding).or(bound)
+        }),
+    };
     ctx.truncate(depth);
-    let split = of_first.or(of_second)?;
     let pair = Term::var(i);
-    let split = subst0(&split, &weaken(&Term::proj2(pair.clone()), 1));
+    let split = subst0(&bound?, &weaken(&Term::proj2(pair.clone()), 1));
     Some(subst0(&split, &Term::proj1(pair)))
+}
+
+/// [`bind_parts`] with [`Binding::IfRead`] for the two `parts` of a pair, which are the newest
+/// variables of `ctx`. If one of them asks, the other is bound around it.
+fn bind_parts_if_read(
+    head: &StrictHead<'_>,
+    ctx: &mut Scope,
+    t: &Term,
+    parts: &[(usize, Term, &RecursiveShape); 2],
+    finished: &Levels,
+) -> Option<Term> {
+    let depth = ctx.len();
+    let _sharing = head.work.share([depth - 2, depth - 1]);
+    let mut bound: Option<Term> = None;
+    let mut left = Vec::new();
+    for (at, (part, ty, shape)) in parts.iter().enumerate().rev() {
+        let (other, other_ty, other_shape) = &parts[1 - at];
+        let mut finished = finished.clone();
+        // The other part is bound further out if it does not ask.
+        if pair_of_results(other_shape).is_err()
+            && head.bindable(ctx, other_ty)
+            && always_reads(head, ctx, t, *other, 0)
+        {
+            finished.insert(depth - 1 - other);
+        }
+        let t = bound.as_ref().unwrap_or(t);
+        match bind_parts(head, ctx, t, *part, ty, shape, Binding::IfRead(&finished)) {
+            Some(with) => bound = Some(with),
+            None => left.push((part, ty, shape)),
+        }
+    }
+    bound.as_ref()?;
+    for (part, ty, shape) in left {
+        let t = bound.as_ref().unwrap_or(t);
+        bound = bind_parts(head, ctx, t, *part, ty, shape, Binding::InFront).or(bound);
+    }
+    bound
 }
 
 /// Whether one run of `t` can read variable `i` more than once.
@@ -4817,11 +4970,16 @@ fn reads_again(head: &StrictHead<'_>, t: &Term, i: usize) -> bool {
 
 /// `t` with a `let` in front that all its reads of variable `i`, of type `ty`, go to.
 fn bind_result(t: &Term, i: usize, ty: Term) -> Term {
+    bind_result_to(t, i, ty, Term::var(i))
+}
+
+/// [`bind_result`] with `value` in the `let`.
+fn bind_result_to(t: &Term, i: usize, ty: Term, value: Term) -> Term {
     // Variable 0 takes the place of variable `i`, which is `i + 1` under the `let`.
     let under = shift(&shift(t, 1, 0), 1, i + 2);
     Term::Let {
         ty: Box::new(ty),
-        val: Box::new(Term::var(i)),
+        val: Box::new(value),
         body: Box::new(subst_var(&under, i + 1, &Term::var(0))),
     }
 }

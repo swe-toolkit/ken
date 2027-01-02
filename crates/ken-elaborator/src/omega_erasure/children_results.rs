@@ -63,6 +63,11 @@ impl FamiliesInScope {
         Marked(self, family.map(|_| level))
     }
 
+    /// The levels that are noted.
+    pub(super) fn levels(&self) -> BTreeSet<usize> {
+        self.0.borrow().keys().copied().collect()
+    }
+
     /// Takes all notes away: they name levels of the context around a term that gets one of
     /// its own.
     pub(super) fn take(&self) -> Families {
@@ -446,7 +451,7 @@ pub(super) fn constant_answer(env: &GlobalEnv, fam: GlobalId, motive: &Term) -> 
     (!mentions_any(ty, 0, named)).then(|| shift(ty, -(named as i64), 0))
 }
 
-fn without_ascription(mut t: &Term) -> &Term {
+pub(super) fn without_ascription(mut t: &Term) -> &Term {
     while let Term::Ascript(x, _) = t {
         t = x;
     }

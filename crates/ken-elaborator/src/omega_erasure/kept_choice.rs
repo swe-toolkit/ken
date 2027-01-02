@@ -33,9 +33,9 @@ const MOST_ENDS: usize = 64;
 /// An arm with fewer nodes than this may be written for more than one end of a choice. That is
 /// little more than a procedure that is written out at every call has: in `tsort` the arm is a
 /// call of one with 135 nodes, and counts 151.
-const COPIED_ARM_NODES: usize = 200;
+pub(super) const COPIED_ARM_NODES: usize = 200;
 
-/// The families of the prelude that hold a choice as data.
+/// The families of the prelude that hold a choice as data, and `Bool`.
 #[derive(Clone, Copy)]
 pub(crate) struct ChoiceFamilies {
     pub(crate) result: GlobalId,
@@ -45,6 +45,9 @@ pub(crate) struct ChoiceFamilies {
     pub(crate) mkprod: GlobalId,
     pub(crate) unit: GlobalId,
     pub(crate) mkunit: GlobalId,
+    pub(crate) boolean: GlobalId,
+    pub(crate) yes: GlobalId,
+    pub(crate) no: GlobalId,
 }
 
 /// A choice kept as data, and the value built from it.
@@ -222,6 +225,9 @@ impl ChoiceFamilies {
             mkprod: prelude.mkprod_id,
             unit: prelude.unit_id,
             mkunit: prelude.mkunit_id,
+            boolean: prelude.bool_id,
+            yes: prelude.true_id,
+            no: prelude.false_id,
         }
     }
 
