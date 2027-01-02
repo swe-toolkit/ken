@@ -33,6 +33,8 @@ const FIRST_LINE: Duration = Duration::from_secs(60);
 // rows still pass but no longer catch that regression.
 const SLOW: &str = "1009";
 
+const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
+
 const USAGE: &[u8] = b"usage: factor NUMBER...\n";
 
 fn tool() -> PathBuf {
@@ -190,6 +192,42 @@ fn invalid_operands_are_named_and_the_rest_factored() {
         String::from_utf8_lossy(&ran.stderr),
         refused.iter().map(|text| invalid(text)).collect::<String>()
     );
+}
+
+/// LANG-NATIVE-RECURSION-ANSWERS-DATA-WITH-A-FUNCTION, AC-2. Promise class: durable
+/// invariant. MEASURED: both streams and the exit code of the native program, and of
+/// `ken run` where that is quick enough. CLAIMED: the program that `ken native-build` makes
+/// is the same tool. THE GAP: small operands. Numbers are unary, so a large one ends at the
+/// limit of the profile.
+#[test]
+fn the_native_program_equals_the_interpreter() {
+    let folder = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let artifact = folder.path().join("artifact");
+    let built = Command::new(env!("CARGO_BIN_EXE_ken"))
+        .arg("native-build")
+        .args([&tool(), &artifact])
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(PROFILE))
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "native build: {built:?}");
+    let native = |args: &[&str]| {
+        let mut command = Command::new(artifact.join("ken-starter"));
+        let ran = command.args(args).stdin(Stdio::null()).output().unwrap();
+        (ran.status.code(), ran.stdout, ran.stderr)
+    };
+    // The interpreter does not end with the last of these for minutes.
+    for n in [0, 1, 2, 12, 97, 360, 1001, 2048, 1009] {
+        let expected = (Some(0), line(n).into_bytes(), Vec::new());
+        assert_eq!(native(&[&n.to_string()]), expected, "{n}");
+    }
+    for args in [&["12", "x", "007"][..], &[]] {
+        let ran = run(args, false);
+        assert_eq!(
+            native(args),
+            (Some(ran.code), ran.stdout, ran.stderr),
+            "{args:?}"
+        );
+    }
 }
 
 /// AC-2. Promise class: durable invariant. No operands, and any argument of

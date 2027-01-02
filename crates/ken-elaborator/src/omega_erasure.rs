@@ -25,6 +25,7 @@ mod names_written_out;
 mod short_proofs;
 mod stored_functions;
 mod taken_apart;
+mod unread_fields;
 pub(crate) use answers_functions::{all_arguments, with_all_arguments};
 use children_results::{
     constant_answer, families_of, with_container_opened, Families, FamiliesInScope,
@@ -45,6 +46,7 @@ pub(crate) use stored_functions::{
     stores_functions, with_stored_functions, Storing, WithStoredFunctions,
 };
 pub(crate) use taken_apart::{pass_parts, take_apart};
+pub(crate) use unread_fields::without_unread_fields;
 
 /// Kernel inference over a normalized body. `ken_kernel::normalize` drops the
 /// ascriptions the elaborator places on motives, while the kernel infers

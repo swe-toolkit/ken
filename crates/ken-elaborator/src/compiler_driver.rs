@@ -4259,6 +4259,36 @@ fn normalize_native_closure(
         )
         .map_err(NativeProgramBuildError::Driver)?;
     }
+    // Every body and its plan stand now, so it is known which fields no run reads.
+    work.enter_parameters(None);
+    let plans = &mut normalized.artifact.semantic.omega_erasure_plans;
+    let bodies: BTreeMap<_, _> = symbols
+        .iter()
+        .filter_map(|(id, symbol)| {
+            Some((*id, (normalized_bodies.get(symbol)?, plans.get(symbol)?)))
+        })
+        .collect();
+    let without = crate::omega_erasure::without_unread_fields(&checked, &work, root.id, &bodies);
+    let leaves_out = !without.plans.is_empty();
+    // What is left out is not lowered, so a bracket in it has no region.
+    bracket_regions.retain(|region| {
+        let mut of_owner = without
+            .plans
+            .iter()
+            .filter(|(id, _)| symbols[id] == region.owner);
+        !of_owner.any(|(_, left_out)| left_out.holds(region.acquire_constructor_node_id))
+    });
+    plans.extend(
+        without
+            .plans
+            .into_iter()
+            .map(|(id, left_out)| (symbols[&id].clone(), left_out.plan)),
+    );
+    let asked: BTreeSet<_> = without
+        .asked
+        .iter()
+        .filter_map(|id| symbols.get(id))
+        .collect();
     let normalized_host_package =
         emit_checked_core_package(normalized.header.clone(), normalized.artifact.clone())
             .map_err(CompilerDriverError::from)
@@ -4272,6 +4302,16 @@ fn normalize_native_closure(
         &root.symbol,
     )
     .map_err(NativeProgramBuildError::Driver)?;
+    if let Some(symbol) = called
+        .iter()
+        .find(|symbol| leaves_out && !asked.contains(symbol))
+    {
+        return Err(NativeProgramBuildError::Driver(
+            CompilerDriverError::Elaboration(ElabError::Internal(format!(
+                "{symbol} is compiled, but was not asked which fields it reads"
+            ))),
+        ));
+    }
     normalized_bodies.retain(|symbol, _| called.contains(symbol));
     bracket_regions.retain(|region| called.contains(&region.owner));
     closure.report.reachable_declarations = called.clone();
