@@ -3530,7 +3530,8 @@ pub(super) fn walk_continuation_value_environment(
             converts,
             |_, _| Ok(()),
         )?;
-    walk_continuation_value_environment_impl(plan, origin, target, &lexical_entry)
+    let walked = walk_continuation_values(plan, origin, target, &lexical_entry)?;
+    Ok((walked.value, walked.reached))
 }
 
 /// Keep direct and joined admission on the same producer-leaf vocabulary.
@@ -3682,87 +3683,33 @@ fn computational_match_case_environment(
     Ok(nested)
 }
 
-/// None: inadmissible result; Some(false): only data; Some(true): at least
-/// one producer and every result path admitted. The producer of a field read
-/// may stand in a field beside the one that is read. Match binders and Let
-/// bindings use the same environments as the source-coordinate walk.
-fn joined_result_paths(
-    plan: &StaticTransitionPlan<'_>,
-    origin: StaticOriginId,
-    env: &[ContinuationValueSourceAuthority],
-) -> Result<Option<bool>, CraneliftBackendError> {
-    let child = |position| plan.semantic.child_origin(origin, position);
-    let each_field = |count| -> Result<Option<bool>, CraneliftBackendError> {
-        let mut has_producer = false;
-        for position in 0..count {
-            let Some(producer) = joined_result_paths(plan, child(position)?, env)? else {
-                return Ok(None);
-            };
-            has_producer |= producer;
-        }
-        Ok(Some(has_producer))
-    };
-    let paths = match plan.planned_occurrence_expr(origin)? {
-        RuntimeExpr::Let { .. } => {
-            let bound = child(0)?;
-            let body = child(1)?;
-            let (value, _) = walk_continuation_value_environment_impl(plan, bound, origin, env)?;
-            let nested = let_body_environment(plan, bound, body, env, value)?;
-            return joined_result_paths(plan, body, &nested);
-        }
-        RuntimeExpr::If { .. } => {
-            let Some(then_producer) = joined_result_paths(plan, child(1)?, env)? else {
-                return Ok(None);
-            };
-            joined_result_paths(plan, child(2)?, env)?.map(|other| then_producer || other)
-        }
-        RuntimeExpr::Match { cases, .. } => {
-            if cases.is_empty() {
-                return Ok(None);
-            }
-            let mut has_producer = false;
-            for (index, case) in cases.iter().enumerate() {
-                let body = child(index + 1)?;
-                let nested = match_case_environment(plan, origin, body, case.binders, env)?;
-                let Some(producer) = joined_result_paths(plan, body, &nested)? else {
-                    return Ok(None);
-                };
-                has_producer |= producer;
-            }
-            Some(has_producer)
-        }
-        RuntimeExpr::CheckedSubcontinuationFrame { .. }
-        | RuntimeExpr::CheckedComputationalIHSlots { .. } => {
-            return joined_result_paths(plan, child(0)?, env);
-        }
-        RuntimeExpr::ComputationalMatch { cases, .. } => {
-            if cases.is_empty() {
-                return Ok(None);
-            }
-            let mut has_producer = false;
-            for (index, case) in cases.iter().enumerate() {
-                let body = child(index + 1)?;
-                let nested = computational_match_case_environment(plan, origin, body, case, env)?;
-                let Some(producer) = joined_result_paths(plan, body, &nested)? else {
-                    return Ok(None);
-                };
-                has_producer |= producer;
-            }
-            Some(has_producer)
-        }
-        // A constructor and a record are judged field by field, by this same rule,
-        // so one inadmissible field leaves the whole join open.
-        RuntimeExpr::Construct { args, .. } => each_field(args.len())?,
-        RuntimeExpr::Record { fields } => each_field(fields.len())?,
-        // A read is judged by the whole record under it: if every field of it is
-        // admissible, so is the one that is read.
-        RuntimeExpr::Project { .. } => return joined_result_paths(plan, child(0)?, env),
-        // The returned value, not the IH callable (whose binder stays Open).
-        RuntimeExpr::CheckedComputationalIHInvocation { .. } => Some(true),
-        leaf if producer_result_leaf(plan, origin)?.is_some() => Some(true),
-        leaf => pure_data_leaf(leaf, env).then_some(false),
-    };
-    Ok(paths)
+/// What one walk of an occurrence learns.
+struct WalkedValue {
+    value: ContinuationValueSourceAuthority,
+    /// Whether the value may be bound as a joined result. None: an inadmissible path;
+    /// Some(false): only data; Some(true): at least one producer and every result path
+    /// admitted. The producer of a field read may stand in a field beside the one that is
+    /// read. It is judged in the same walk as the value, under the same environments: a
+    /// second walk for it would double the work at each `Let` in a bound value.
+    joins: Option<bool>,
+    /// The environment at the target, if the target stands in this occurrence. The value
+    /// is not known then, and nothing is judged.
+    reached: Option<Vec<ContinuationValueSourceAuthority>>,
+}
+
+impl WalkedValue {
+    fn open(joins: Option<bool>) -> Self {
+        Self { value: ContinuationValueSourceAuthority::Open, joins, reached: None }
+    }
+
+    fn at_target(reached: Option<Vec<ContinuationValueSourceAuthority>>) -> Self {
+        Self { value: ContinuationValueSourceAuthority::Open, joins: None, reached }
+    }
+}
+
+/// The judgement of several result paths: each has to be admitted.
+fn every_path(paths: &[Option<bool>]) -> Option<bool> {
+    paths.iter().try_fold(false, |producer, path| path.map(|other| producer || other))
 }
 
 fn let_body_environment(
@@ -3770,8 +3717,9 @@ fn let_body_environment(
     bound: StaticOriginId,
     body: StaticOriginId,
     env: &[ContinuationValueSourceAuthority],
-    value: ContinuationValueSourceAuthority,
+    walked: WalkedValue,
 ) -> Result<Vec<ContinuationValueSourceAuthority>, CraneliftBackendError> {
+    let value = walked.value;
     let value = if let Some((kind, result_origin)) = producer_result_leaf(plan, bound)? {
         producer_local_value(plan, kind, result_origin, 0, body, 0)?
     } else if matches!(plan.planned_occurrence_expr(bound)?,
@@ -3779,7 +3727,7 @@ fn let_body_environment(
         | RuntimeExpr::PrimitiveCall { .. } | RuntimeExpr::Project { .. }
         | RuntimeExpr::Construct { .. } | RuntimeExpr::Record { .. }
         | RuntimeExpr::Value(_) | RuntimeExpr::CheckedSubcontinuationFrame { .. })
-        && match joined_result_paths(plan, bound, env)? {
+        && match walked.joins {
             Some(true) => true,
             // An admissible all-data join is the same Let-bound runtime value at
             // the same locator as a mixed join. It keeps its source if it has
@@ -3805,47 +3753,77 @@ fn let_body_environment(
     Ok(nested)
 }
 
-fn walk_continuation_value_environment_impl(
+/// The value of `origin` and the judgement of it, or the environment at `target` if that
+/// stands in `origin`. Match binders and Let bindings get one environment for both.
+fn walk_continuation_values(
     plan: &StaticTransitionPlan<'_>,
     origin: StaticOriginId,
     target: StaticOriginId,
     environment: &[ContinuationValueSourceAuthority],
-) -> Result<
-    (
-        ContinuationValueSourceAuthority,
-        Option<Vec<ContinuationValueSourceAuthority>>,
-    ),
-    CraneliftBackendError,
-> {
+) -> Result<WalkedValue, CraneliftBackendError> {
+    #[cfg(any(test, feature = "px8-ds-test-support"))]
+    super::count_planning_work(|work| work.value_walks += 1);
     if origin == target {
-        return Ok((
-            ContinuationValueSourceAuthority::Open,
-            Some(environment.to_vec()),
-        ));
+        return Ok(WalkedValue::at_target(Some(environment.to_vec())));
     }
     let expr = plan.planned_occurrence_expr(origin)?;
     let child = |position| plan.semantic.child_origin(origin, position);
     let walk = |position, environment: &[ContinuationValueSourceAuthority]| {
-        walk_continuation_value_environment_impl(plan, child(position)?, target, environment)
+        walk_continuation_values(plan, child(position)?, target, environment)
     };
-    let result = match expr {
+    let leaf = || -> Result<Option<bool>, CraneliftBackendError> {
+        Ok(match producer_result_leaf(plan, origin)? {
+            Some(_) => Some(true),
+            None => pure_data_leaf(expr, environment).then_some(false),
+        })
+    };
+    // The children at `positions` in order: the judgement of each, or the target.
+    let walk_all = |positions: std::ops::Range<usize>| -> Result<
+        Result<Vec<Option<bool>>, WalkedValue>,
+        CraneliftBackendError,
+    > {
+        let mut paths = Vec::with_capacity(positions.len());
+        for position in positions {
+            let walked = walk(position, environment)?;
+            if walked.reached.is_some() {
+                return Ok(Err(WalkedValue::at_target(walked.reached)));
+            }
+            paths.push(walked.joins);
+        }
+        Ok(Ok(paths))
+    };
+    Ok(match expr {
+        RuntimeExpr::CheckedSubcontinuationFrame { .. }
+        | RuntimeExpr::CheckedComputationalIHSlots { .. } => walk(0, environment)?,
+        // The returned value, not the IH callable (whose binder stays Open).
+        RuntimeExpr::CheckedComputationalIHInvocation { .. } => {
+            let walked = walk(0, environment)?;
+            if walked.reached.is_some() {
+                return Ok(WalkedValue::at_target(walked.reached));
+            }
+            WalkedValue { joins: Some(true), ..walked }
+        }
         RuntimeExpr::CheckedBracketFinalizer { .. }
         | RuntimeExpr::CheckedJoinSite { .. }
-        | RuntimeExpr::CheckedSubcontinuationFrame { .. }
-        | RuntimeExpr::CheckedRecursiveInvocation { .. }
-        | RuntimeExpr::CheckedComputationalIHSlots { .. }
-        | RuntimeExpr::CheckedComputationalIHInvocation { .. } => walk(0, environment)?,
-        RuntimeExpr::Var(index) => (
-            environment
+        | RuntimeExpr::CheckedRecursiveInvocation { .. } => {
+            let walked = walk(0, environment)?;
+            if walked.reached.is_some() {
+                return Ok(WalkedValue::at_target(walked.reached));
+            }
+            WalkedValue { joins: leaf()?, ..walked }
+        }
+        RuntimeExpr::Var(index) => WalkedValue {
+            value: environment
                 .get(*index as usize)
                 .cloned()
                 .unwrap_or(ContinuationValueSourceAuthority::Open),
-            None,
-        ),
+            joins: leaf()?,
+            reached: None,
+        },
         RuntimeExpr::Let { .. } => {
-            let (value, found) = walk(0, environment)?;
-            if found.is_some() {
-                return Ok((ContinuationValueSourceAuthority::Open, found));
+            let bound = walk(0, environment)?;
+            if bound.reached.is_some() {
+                return Ok(WalkedValue::at_target(bound.reached));
             }
             // `RT-CONTSRC-PRODUCER-LOCAL` `D2` — a `Let`-bound **host-effect
             // result** is a producer-local binding, not an opaque value.
@@ -3863,30 +3841,35 @@ fn walk_continuation_value_environment_impl(
             // (B1a direct-style bind), whatever the callee, including under one
             // `CheckedRecursiveInvocation`. The call owns the binding even
             // when marked; the marker does not change the locator.
-            let nested = let_body_environment(plan, child(0)?, child(1)?, environment, value)?;
+            let nested = let_body_environment(plan, child(0)?, child(1)?, environment, bound)?;
             walk(1, &nested)?
         }
         RuntimeExpr::If { .. } => {
-            let (_, found) = walk(0, environment)?;
-            if found.is_some() {
-                return Ok((ContinuationValueSourceAuthority::Open, found));
+            let condition = walk(0, environment)?;
+            if condition.reached.is_some() {
+                return Ok(WalkedValue::at_target(condition.reached));
             }
-            let (then_value, found) = walk(1, environment)?;
-            if found.is_some() {
-                return Ok((ContinuationValueSourceAuthority::Open, found));
+            let then_value = walk(1, environment)?;
+            if then_value.reached.is_some() {
+                return Ok(WalkedValue::at_target(then_value.reached));
             }
-            let (else_value, found) = walk(2, environment)?;
-            if found.is_some() {
-                return Ok((ContinuationValueSourceAuthority::Open, found));
+            let else_value = walk(2, environment)?;
+            if else_value.reached.is_some() {
+                return Ok(WalkedValue::at_target(else_value.reached));
             }
-            (then_value.join(else_value), None)
+            WalkedValue {
+                joins: every_path(&[then_value.joins, else_value.joins]),
+                value: then_value.value.join(else_value.value),
+                reached: None,
+            }
         }
         RuntimeExpr::Match { cases, .. } => {
-            let (_, found) = walk(0, environment)?;
-            if found.is_some() {
-                return Ok((ContinuationValueSourceAuthority::Open, found));
+            let scrutinee = walk(0, environment)?;
+            if scrutinee.reached.is_some() {
+                return Ok(WalkedValue::at_target(scrutinee.reached));
             }
             let mut value = ContinuationValueSourceAuthority::Closed(Vec::new());
+            let mut paths = Vec::with_capacity(cases.len());
             for (index, case) in cases.iter().enumerate() {
                 // `RT-CONTSRC-PRODUCER-LOCAL` `D2` — each case binder is a
                 // producer-local binding. ⛔ Its identity is the case BODY's
@@ -3897,94 +3880,76 @@ fn walk_continuation_value_environment_impl(
                 // binder's scope.
                 let case_body = child(1 + index)?;
                 let nested = match_case_environment(plan, origin, case_body, case.binders, environment)?;
-                let (case_value, found) = walk(1 + index, &nested)?;
-                if found.is_some() {
-                    return Ok((ContinuationValueSourceAuthority::Open, found));
+                let walked = walk(1 + index, &nested)?;
+                if walked.reached.is_some() {
+                    return Ok(WalkedValue::at_target(walked.reached));
                 }
-                value = value.join(case_value);
+                value = value.join(walked.value);
+                paths.push(walked.joins);
             }
-            (value, None)
+            let joins = if cases.is_empty() { None } else { every_path(&paths) };
+            WalkedValue { value, joins, reached: None }
         }
         RuntimeExpr::ComputationalMatch { cases, .. } => {
-            let (_, found) = walk(0, environment)?;
-            if found.is_some() {
-                return Ok((ContinuationValueSourceAuthority::Open, found));
+            let scrutinee = walk(0, environment)?;
+            if scrutinee.reached.is_some() {
+                return Ok(WalkedValue::at_target(scrutinee.reached));
             }
             let mut value = ContinuationValueSourceAuthority::Closed(Vec::new());
+            let mut paths = Vec::with_capacity(cases.len());
             for (index, case) in cases.iter().enumerate() {
                 let case_body = child(1 + index)?;
                 let nested = computational_match_case_environment(plan, origin, case_body, case, environment)?;
-                let (case_value, found) = walk(1 + index, &nested)?;
-                if found.is_some() {
-                    return Ok((ContinuationValueSourceAuthority::Open, found));
+                let walked = walk(1 + index, &nested)?;
+                if walked.reached.is_some() {
+                    return Ok(WalkedValue::at_target(walked.reached));
                 }
-                value = value.join(case_value);
+                value = value.join(walked.value);
+                paths.push(walked.joins);
             }
-            (value, None)
+            let joins = if cases.is_empty() { None } else { every_path(&paths) };
+            WalkedValue { value, joins, reached: None }
         }
-        RuntimeExpr::PrimitiveCall { args, .. } | RuntimeExpr::Construct { args, .. } => {
-            for position in 0..args.len() {
-                let (_, found) = walk(position, environment)?;
-                if found.is_some() {
-                    return Ok((ContinuationValueSourceAuthority::Open, found));
-                }
-            }
-            (ContinuationValueSourceAuthority::Open, None)
-        }
-        RuntimeExpr::Record { fields } => {
-            for position in 0..fields.len() {
-                let (_, found) = walk(position, environment)?;
-                if found.is_some() {
-                    return Ok((ContinuationValueSourceAuthority::Open, found));
-                }
-            }
-            (ContinuationValueSourceAuthority::Open, None)
-        }
-        RuntimeExpr::Project { .. } => {
-            let (_, found) = walk(0, environment)?;
-            (ContinuationValueSourceAuthority::Open, found)
-        }
-        RuntimeExpr::LexicalClosure { captures, .. } => {
-            for position in 0..captures.len() {
-                let (_, found) = walk(1 + position, environment)?;
-                if found.is_some() {
-                    return Ok((ContinuationValueSourceAuthority::Open, found));
-                }
-            }
-            (ContinuationValueSourceAuthority::Open, None)
-        }
-        RuntimeExpr::Call { args, .. } => {
-            let (_, found) = walk(0, environment)?;
-            if found.is_some() {
-                return Ok((ContinuationValueSourceAuthority::Open, found));
-            }
-            for position in 0..args.len() {
-                let (_, found) = walk(1 + position, environment)?;
-                if found.is_some() {
-                    return Ok((ContinuationValueSourceAuthority::Open, found));
-                }
-            }
-            (ContinuationValueSourceAuthority::Open, None)
-        }
+        // A constructor and a record are judged field by field, by this same rule,
+        // so one inadmissible field leaves the whole join open.
+        RuntimeExpr::Construct { args, .. } => match walk_all(0..args.len())? {
+            Ok(fields) => WalkedValue::open(every_path(&fields)),
+            Err(target) => target,
+        },
+        RuntimeExpr::Record { fields } => match walk_all(0..fields.len())? {
+            Ok(fields) => WalkedValue::open(every_path(&fields)),
+            Err(target) => target,
+        },
+        // A read is judged by the whole record under it: if every field of it is
+        // admissible, so is the one that is read.
+        RuntimeExpr::Project { .. } => match walk_all(0..1)? {
+            Ok(record) => WalkedValue::open(every_path(&record)),
+            Err(target) => target,
+        },
+        RuntimeExpr::PrimitiveCall { args, .. } => match walk_all(0..args.len())? {
+            Ok(_) => WalkedValue::open(leaf()?),
+            Err(target) => target,
+        },
+        RuntimeExpr::LexicalClosure { captures, .. } => match walk_all(1..1 + captures.len())? {
+            Ok(_) => WalkedValue::open(leaf()?),
+            Err(target) => target,
+        },
+        RuntimeExpr::Call { args, .. } => match walk_all(0..1 + args.len())? {
+            Ok(_) => WalkedValue::open(leaf()?),
+            Err(target) => target,
+        },
         RuntimeExpr::Effect {
             capability, args, ..
-        } => {
-            let child_count = args.len() + usize::from(capability.is_some());
-            for position in 0..child_count {
-                let (_, found) = walk(position, environment)?;
-                if found.is_some() {
-                    return Ok((ContinuationValueSourceAuthority::Open, found));
-                }
-            }
-            (ContinuationValueSourceAuthority::Open, None)
-        }
+        } => match walk_all(0..args.len() + usize::from(capability.is_some()))? {
+            Ok(_) => WalkedValue::open(leaf()?),
+            Err(target) => target,
+        },
         RuntimeExpr::Value(_)
         | RuntimeExpr::Closure { .. }
         | RuntimeExpr::DeclarationRef { .. }
         | RuntimeExpr::ImportedDeclarationRef { .. }
-        | RuntimeExpr::Trap(_) => (ContinuationValueSourceAuthority::Open, None),
-    };
-    Ok(result)
+        | RuntimeExpr::Trap(_) => WalkedValue::open(leaf()?),
+    })
 }
 
 pub(super) fn validate_continuation_source_slot(
@@ -10169,6 +10134,42 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
         }
     }
 
+    /// Promise class: durable invariant (Architect evt_194zv3rcj8qpz). In `let _ = (let _ =
+    /// (.. 7 ..) in 7) in 7` the bound value of each `let` is the next one. MEASURED: how many
+    /// occurrences the walk to the innermost scope's end enters, for 4 to 12 of them.
+    /// CLAIMED: each `let` adds the same number. A second walk to judge a bound value would
+    /// double it for each. THE GAP: this shape alone.
+    #[test]
+    fn each_let_inside_a_bound_value_is_walked_once() {
+        let entered = |lets: usize| {
+            let number = || RuntimeExpr::Value(RuntimeValue::Int(7.into()));
+            let expr = (0..lets).fold(number(), |bound, _| RuntimeExpr::Let {
+                value: Box::new(bound),
+                body: Box::new(number()),
+            });
+            let plan = plan_static_transition_graph(&expr, &BTreeMap::new()).expect("it plans");
+            let end = plan.semantic.child_origin(plan.root_occurrence.unwrap(), 1).unwrap();
+            let (reached, work) =
+                super::super::with_planning_work(|| contsrc_d2_reached_environment(&plan, end));
+            assert_eq!(reached.len(), 1, "the value of the outer let");
+            work.value_walks
+        };
+        let counts: Vec<_> = (4..=12).map(entered).collect();
+        let steps: Vec<_> = counts.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        assert!(steps.iter().all(|step| *step == steps[0] && *step > 0), "{counts:?}");
+    }
+
+    /// The judgement of `bound`, which stands below the root, so that the walk does not meet
+    /// its target.
+    fn joins_of(
+        plan: &StaticTransitionPlan<'_>,
+        bound: StaticOriginId,
+        env: &[ContinuationValueSourceAuthority],
+    ) -> Option<bool> {
+        let root = plan.root_occurrence.unwrap();
+        walk_continuation_values(plan, bound, root, env).unwrap().joins
+    }
+
     /// An all-data join that did not carry a source still has a Let-body slot.
     /// The test observes that coordinate, not native execution.
     #[test]
@@ -10178,9 +10179,9 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
         let root = plan.root_occurrence.unwrap();
         let bound = plan.semantic.child_origin(root, 0).unwrap();
         let body = plan.semantic.child_origin(root, 1).unwrap();
-        assert_eq!(joined_result_paths(&plan, bound, &[]).unwrap(), Some(false));
-        let (before, _) = walk_continuation_value_environment_impl(&plan, bound, root, &[]).unwrap();
-        assert_eq!(before, ContinuationValueSourceAuthority::Open);
+        assert_eq!(joins_of(&plan, bound, &[]), Some(false));
+        let before = walk_continuation_values(&plan, bound, root, &[]).unwrap();
+        assert_eq!(before.value, ContinuationValueSourceAuthority::Open);
         let reached = contsrc_d2_reached_environment(&plan, body);
         let (source, binding, locator) = contsrc_d2_local(&reached[0]);
         assert_eq!(binding.binding_origin, bound);
@@ -10269,7 +10270,7 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
         let root = plan.root_occurrence.unwrap();
         let bound = plan.semantic.child_origin(root, 0).unwrap();
         let body = plan.semantic.child_origin(root, 1).unwrap();
-        assert_eq!(joined_result_paths(&plan, bound, &[]).unwrap(), None);
+        assert_eq!(joins_of(&plan, bound, &[]), None);
         let reached = contsrc_d2_reached_environment(&plan, body);
         assert_eq!(reached[0], ContinuationValueSourceAuthority::Open);
     }
@@ -10516,7 +10517,7 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
                 });
                 let env = contsrc_d2_reached_environment(&plan, bound);
                 assert_eq!(
-                    joined_result_paths(&plan, bound, &env).unwrap(),
+                    joins_of(&plan, bound, &env),
                     Some(producer),
                     "{shape}, {name}"
                 );

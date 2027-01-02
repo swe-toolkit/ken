@@ -495,13 +495,11 @@ fn assert_refused(name: &str, source: &str, causes: [&str; 2], with_one: (&str, 
     );
 }
 
-/// SOURCE: evt_74fh9260n50qd, the programs `k_res`, `k_act` and `k_inner`. Promise class:
-/// transition sentinels. The first two retire when a match can take an argument that
-/// computes, the third with LANG-NATIVE-RECURSIVE-FUNCTION-ANSWERS-A-FUNCTION. MEASURED: the
+/// SOURCE: evt_74fh9260n50qd, the programs `k_res` and `k_act`. Promise class: transition
+/// sentinels. They retire when a match can take an argument that computes. MEASURED: the
 /// native build refuses each, with this code and cause, and `ken run` runs it with one
 /// operand. CLAIMED: no recursive result and no action is handed into an arm, where it would
-/// run once for each use or not at all, and no fold inside an arm takes the arm's argument.
-/// THE GAP: one program each.
+/// run once for each use or not at all. THE GAP: one program each.
 #[test]
 fn an_argument_that_recurs_or_acts_is_refused() {
     let premises = "Equal Nat n n → Holds (small n)";
@@ -514,12 +512,6 @@ fn an_argument_that_recurs_or_acts_is_refused() {
         "proc act (n : Nat) : {premises} → HostIO ReadOnly Unit → \
            HostIO ReadOnly Unit visits [Console] = match n {{ \
            Zero ↦ λp q x. x; Suc m ↦ λp q x. say \"more\" }}"
-    );
-    let inner = format!(
-        "fn g (k : Nat) : Int → Int = match k {{ \
-           Zero ↦ λd. d; Suc j ↦ λd. add_int 1 (g j (add_int d d)) }}\n\
-         fn f (n : Nat) (k : Nat) : {premises} → (d : Int) → Int = match n {{ \
-           Zero ↦ λp q d. d; Suc m ↦ λp q. g k }}"
     );
     let motive = ["error[E0075]:", "in lane unsupported_dependent_motive:"];
     let count = "(count a)";
@@ -536,18 +528,27 @@ fn an_argument_that_recurs_or_acts_is_refused() {
             motive,
             ("more\n", 11),
         ),
-        (
-            "fold in an arm",
-            ending_with(&inner, "f n n (rfl n) (all n) 3"),
-            [
-                "error[N0003]:",
-                "closure expects 1 args but call provides 2",
-            ],
-            ("", 17),
-        ),
     ] {
         assert_refused(name, &source, causes, with_one);
     }
+}
+
+/// SOURCE: evt_74fh9260n50qd, the program `k_inner`; `spec/40-runtime/42-evaluation.md` §2.
+/// Promise class: durable invariant. MEASURED: an arm answers what a recursive function
+/// answers, a function that takes the arm's argument; both lanes end alike for zero to three
+/// operands. CLAIMED: the arm's argument becomes an argument of the recursive function. THE
+/// GAP: one program.
+#[test]
+fn an_arm_answers_a_function_that_a_recursion_answers() {
+    let inner = "fn g (k : Nat) : Int → Int = match k { \
+           Zero ↦ λd. d; Suc j ↦ λd. add_int 1 (g j (add_int d d)) }\n\
+         fn f (n : Nat) (k : Nat) : Equal Nat n n → Holds (small n) → (d : Int) → Int = \
+           match n { Zero ↦ λp q d. d; Suc m ↦ λp q. g k }";
+    assert_ends(
+        "fold in an arm",
+        &ending_with(inner, "f n n (rfl n) (all n) 3"),
+        silent([13, 17, 24, 37]),
+    );
 }
 
 /// SOURCE: evt_kmas5e1vzqhc and evt_74fh9260n50qd. Promise class: durable invariant for the

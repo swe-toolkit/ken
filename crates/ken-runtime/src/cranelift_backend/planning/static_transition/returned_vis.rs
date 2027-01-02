@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::aggregates::computational_match_can_reenter;
+use super::call_view::CallView;
 use super::continuations::ContinuationContextId;
 use super::occurrences::StaticOriginId;
 use super::continuations::{ContinuationSpecializationId, StaticContinuationFusionId};
@@ -379,8 +380,9 @@ impl StaticTransitionPlan<'_> {
         let mut relays = BTreeMap::new();
         let mut relay_arms = BTreeMap::new();
         let mut frames: BTreeMap<PendingVisFrameOwner, PendingVisFrameWidth> = BTreeMap::new();
+        let view = CallView::of(self);
         for owner in &self.static_response_continuations {
-            let protocol = match self.returned_vis_protocol_with(owner, candidate_rows) {
+            let protocol = match view.returned_vis_protocol(owner, candidate_rows) {
                 Ok(protocol) => protocol,
                 Err(ReturnedVisRefusal::Unavailable(error)) => return Err(error),
                 Err(ReturnedVisRefusal::Underived(error)) => {
@@ -482,7 +484,7 @@ impl StaticTransitionPlan<'_> {
             for relay in protocol.contexts.iter().flat_map(|context| &context.members)
                 .filter(|member| member.relay)
             {
-                for owner in super::emission_owners_containing(self, &origins, relay.origin)? {
+                for owner in super::emission_owners_containing(&origins, relay.origin)? {
                     graft_frames.insert(match owner {
                         super::ContinuationEmissionOwner::Predeclared(unit) =>
                             PendingVisFrameOwner::Unit(unit),
@@ -673,7 +675,9 @@ impl StaticTransitionPlan<'_> {
             .filter_map(|(index, reachable)| (reachable || reentry).then_some(index))
             .collect())
     }
+}
 
+impl CallView<'_, '_> {
     /// A monotone walk of terminal source occurrences and forwarded generated
     /// results. Vis origins are minted at their actual Construct occurrence,
     /// never recovered from a merged ResultWord or its constructor tag.
@@ -685,12 +689,11 @@ impl StaticTransitionPlan<'_> {
     fn returned_vis_in_context(
         &self,
         body: StaticOriginId,
-        units: &[EmittableUnit<'_>],
-        edges: &[EmittableCallEdge],
-        binders: &BTreeMap<StaticOriginId, CheckedBinderResolution>,
     ) -> Result<(BTreeSet<StaticOriginId>, BTreeSet<PredeclaredFunctionId>), CraneliftBackendError>
     {
-        let wrapped = self.k_context_own_unit_calls(body, edges, binders)?;
+        let plan = self.plan();
+        let (units, edges, binders) = (self.units()?, self.edges()?, self.binders()?);
+        let wrapped = self.k_context_own_unit_calls(body)?;
         let mut pending = vec![(body, false)];
         let mut seen = BTreeSet::new();
         let mut returned = BTreeSet::new();
@@ -700,8 +703,8 @@ impl StaticTransitionPlan<'_> {
             if !seen.insert((origin, unit_answer)) {
                 continue;
             }
-            let child = |position| self.child_static_origin(origin, position);
-            let expr = self.source_occurrence(origin)?;
+            let child = |position| plan.child_static_origin(origin, position);
+            let expr = plan.source_occurrence(origin)?;
             match expr {
                 RuntimeExpr::CheckedBracketFinalizer { .. }
                 | RuntimeExpr::CheckedJoinSite { .. }
@@ -720,9 +723,9 @@ impl StaticTransitionPlan<'_> {
                     // provenance takes the ordinary Call path, which refuses
                     // without an edge.
                     let call = child(0)?;
-                    let binding = match self.source_occurrence(call)? {
+                    let binding = match plan.source_occurrence(call)? {
                         RuntimeExpr::Call { .. } => binders
-                            .get(&self.child_static_origin(call, 0)?)
+                            .get(&plan.child_static_origin(call, 0)?)
                             .and_then(|resolution| match resolution.provenance {
                                 CheckedBinderProvenance::InductionHypothesis(binding) => {
                                     Some(binding)
@@ -737,14 +740,14 @@ impl StaticTransitionPlan<'_> {
                     };
                     let frame = binding.frame_origin();
                     let RuntimeExpr::ComputationalMatch { cases, .. } =
-                        self.source_occurrence(frame)?
+                        plan.source_occurrence(frame)?
                     else {
                         return Err(planner_error(format!(
                             "returned-Vis IH invocation at {origin:?} names a non-computational eliminator",
                         )));
                     };
                     for index in 0..cases.len() {
-                        pending.push((self.child_static_origin(frame, 1 + index)?, unit_answer));
+                        pending.push((plan.child_static_origin(frame, 1 + index)?, unit_answer));
                     }
                 }
                 RuntimeExpr::Let { .. } => pending.push((child(1)?, unit_answer)),
@@ -758,14 +761,14 @@ impl StaticTransitionPlan<'_> {
                     }
                 }
                 RuntimeExpr::ComputationalMatch { cases, .. } => {
-                    for index in self.returned_vis_reachable_cases(
+                    for index in plan.returned_vis_reachable_cases(
                         origin, cases, &mut continuation_origins,
                     )? {
                         pending.push((child(1 + index)?, unit_answer));
                     }
                 }
                 RuntimeExpr::Construct { constructor, .. }
-                    if constructor == &self.process_symbols.itree_vis =>
+                    if constructor == &plan.process_symbols.itree_vis =>
                 {
                     returned.insert(origin);
                 }
@@ -775,9 +778,9 @@ impl StaticTransitionPlan<'_> {
                     // occurrence by the emitted StaticBody edge, not on the
                     // enclosing closure-expression occurrence. A declaration
                     // call is keyed on its DeclarationRef occurrence instead.
-                    let call_site = match self.source_occurrence(callee)? {
+                    let call_site = match plan.source_occurrence(callee)? {
                         RuntimeExpr::Closure { .. } | RuntimeExpr::LexicalClosure { .. } => {
-                            self.child_static_origin(callee, 0)?
+                            plan.child_static_origin(callee, 0)?
                         }
                         _ => callee,
                     };
@@ -841,7 +844,9 @@ impl StaticTransitionPlan<'_> {
         }
         Ok((returned, returning_units))
     }
+}
 
+impl StaticTransitionPlan<'_> {
     /// Entry 17 (Architect evt_2m88vn1w3d9na): the unit/K protocol boundary,
     /// stated as a plan fact. A predeclared unit publishes its direct-style
     /// answer, while a K context's result seat publishes an ITree carrier. For
@@ -858,9 +863,10 @@ impl StaticTransitionPlan<'_> {
     pub(in crate::cranelift_backend) fn k_context_unit_answer_calls(
         &self,
     ) -> Result<Vec<KContextUnitAnswerCalls>, CraneliftBackendError> {
-        let contexts = self.continuation_contexts()?;
-        let edges = self.emittable_call_edges()?;
-        let binders = build_checked_binder_provenance(self)?;
+        let view = CallView::of(self);
+        let contexts = view.contexts()?;
+        view.edges()?;
+        view.binders()?;
         let mut resumed = Vec::new();
         if let Some(protocol) = &self.pending_vis_settlements.protocol {
             resumed.extend(protocol.members.values());
@@ -872,7 +878,7 @@ impl StaticTransitionPlan<'_> {
             }
         }
         let mut answers = Vec::new();
-        for context in &contexts {
+        for context in contexts {
             let identities = self
                 .static_response_continuations
                 .iter()
@@ -889,11 +895,7 @@ impl StaticTransitionPlan<'_> {
                     context.id(),
                 )));
             }
-            let calls = self.k_context_own_unit_calls(
-                context.worker_body_origin(),
-                &edges,
-                &binders,
-            )?;
+            let calls = view.k_context_own_unit_calls(context.worker_body_origin())?;
             if calls.is_empty() {
                 continue;
             }
@@ -906,7 +908,9 @@ impl StaticTransitionPlan<'_> {
         }
         Ok(answers)
     }
+}
 
+impl CallView<'_, '_> {
     /// The context's own result walk: the same result positions
     /// `returned_vis_in_context` follows, stopping at every Call. A Call whose
     /// checked edge is a `Declaration` into a unit is recorded; any other
@@ -914,9 +918,9 @@ impl StaticTransitionPlan<'_> {
     fn k_context_own_unit_calls(
         &self,
         body: StaticOriginId,
-        edges: &[EmittableCallEdge],
-        binders: &BTreeMap<StaticOriginId, CheckedBinderResolution>,
     ) -> Result<BTreeSet<StaticOriginId>, CraneliftBackendError> {
+        let plan = self.plan();
+        let (edges, binders) = (self.edges()?, self.binders()?);
         let mut pending = vec![body];
         let mut seen = BTreeSet::new();
         let mut calls = BTreeSet::new();
@@ -925,8 +929,8 @@ impl StaticTransitionPlan<'_> {
             if !seen.insert(origin) {
                 continue;
             }
-            let child = |position| self.child_static_origin(origin, position);
-            match self.source_occurrence(origin)? {
+            let child = |position| plan.child_static_origin(origin, position);
+            match plan.source_occurrence(origin)? {
                 RuntimeExpr::CheckedBracketFinalizer { .. }
                 | RuntimeExpr::CheckedJoinSite { .. }
                 | RuntimeExpr::CheckedSubcontinuationFrame { .. }
@@ -934,9 +938,9 @@ impl StaticTransitionPlan<'_> {
                 | RuntimeExpr::CheckedComputationalIHSlots { .. } => pending.push(child(0)?),
                 RuntimeExpr::CheckedComputationalIHInvocation { .. } => {
                     let call = child(0)?;
-                    let binding = match self.source_occurrence(call)? {
+                    let binding = match plan.source_occurrence(call)? {
                         RuntimeExpr::Call { .. } => binders
-                            .get(&self.child_static_origin(call, 0)?)
+                            .get(&plan.child_static_origin(call, 0)?)
                             .and_then(|resolution| match resolution.provenance {
                                 CheckedBinderProvenance::InductionHypothesis(binding) => {
                                     Some(binding)
@@ -951,10 +955,10 @@ impl StaticTransitionPlan<'_> {
                     };
                     let frame = binding.frame_origin();
                     if let RuntimeExpr::ComputationalMatch { cases, .. } =
-                        self.source_occurrence(frame)?
+                        plan.source_occurrence(frame)?
                     {
                         for index in 0..cases.len() {
-                            pending.push(self.child_static_origin(frame, 1 + index)?);
+                            pending.push(plan.child_static_origin(frame, 1 + index)?);
                         }
                     }
                 }
@@ -969,7 +973,7 @@ impl StaticTransitionPlan<'_> {
                     }
                 }
                 RuntimeExpr::ComputationalMatch { cases, .. } => {
-                    for index in self.returned_vis_reachable_cases(
+                    for index in plan.returned_vis_reachable_cases(
                         origin, cases, &mut continuation_origins,
                     )? {
                         pending.push(child(1 + index)?);
@@ -1001,7 +1005,9 @@ impl StaticTransitionPlan<'_> {
         }
         Ok(calls)
     }
+}
 
+impl StaticTransitionPlan<'_> {
     /// A returned Vis with no ordinary successor row is the plane's T1 edge
     /// (BodyExit -> Settlement) iff exactly one bracket instance settles at
     /// it and the returning owner is that instance's acquire or lies in its
@@ -1073,19 +1079,22 @@ impl StaticTransitionPlan<'_> {
         &self,
         owner: &StaticResponseContinuation,
     ) -> Result<ReturnedVisProtocol, ReturnedVisRefusal> {
-        self.returned_vis_protocol_with(owner, &CandidateRows::new())
+        CallView::for_one_question(self).returned_vis_protocol(owner, &CandidateRows::new())
     }
+}
 
+impl CallView<'_, '_> {
     /// The protocol is resolved for one installed owner row, named by its
     /// identity: every per-S copy shares the owner's Vis origin, so the
     /// origin alone would resolve each copy's protocol from another copy.
-    pub(super) fn returned_vis_protocol_with(
+    pub(super) fn returned_vis_protocol(
         &self,
         owner: &StaticResponseContinuation,
         candidate_rows: &CandidateRows,
     ) -> Result<ReturnedVisProtocol, ReturnedVisRefusal> {
+        let plan = self.plan();
         let owner_vis = owner.vis_origin();
-        let owner = self
+        let owner = plan
             .static_response_continuations
             .iter()
             .find(|row| row.id() == owner.id() && row.vis_origin() == owner_vis)
@@ -1096,11 +1105,11 @@ impl StaticTransitionPlan<'_> {
                 "test-forced underivable returned-Vis protocol",
             ).into());
         }
-        let candidate_rows = self.candidate_rows(candidate_rows)?;
-        let contexts = self.continuation_contexts()?;
-        let units = self.emittable_units()?;
-        let edges = self.emittable_call_edges()?;
-        let binders = build_checked_binder_provenance(self)?;
+        let candidate_rows = plan.candidate_rows(candidate_rows)?;
+        let contexts = self.contexts()?;
+        self.units()?;
+        self.edges()?;
+        self.binders()?;
         // Each pending context carries the Vis whose response continuation
         // it is: that Vis, not the protocol's root owner, returns a member.
         let mut pending = vec![(owner.k_context(), owner.vis_origin())];
@@ -1117,15 +1126,10 @@ impl StaticTransitionPlan<'_> {
                 .ok_or_else(|| {
                     planner_error("returned-Vis successor has no generated K context")
                 })?;
-            let (origins, returning_units) = self.returned_vis_in_context(
-                context.worker_body_origin(),
-                &units,
-                &edges,
-                &binders,
-            )?;
+            let (origins, returning_units) = self.returned_vis_in_context(context.worker_body_origin())?;
             let mut members = Vec::new();
             for origin in origins {
-                let RuntimeExpr::Construct { args, .. } = self.source_occurrence(origin)? else {
+                let RuntimeExpr::Construct { args, .. } = plan.source_occurrence(origin)? else {
                     return Err(planner_error("returned-Vis origin is not a constructor").into());
                 };
                 if args.len() != 2 {
@@ -1133,17 +1137,17 @@ impl StaticTransitionPlan<'_> {
                         "returned-Vis construct does not have two fields",
                     ).into());
                 }
-                let operation = self.child_static_origin(origin, 0)?;
-                let relay = matches!(self.source_occurrence(operation)?, RuntimeExpr::Var(_));
+                let operation = plan.child_static_origin(origin, 0)?;
+                let relay = matches!(plan.source_occurrence(operation)?, RuntimeExpr::Var(_));
                 if relay {
                     excluded_by_relay = true;
                 }
                 // Response rows are issued once per emission root: the
                 // member's row is the copy of the owner's own record identity.
                 let mut installed = false;
-                for row in &self.static_response_continuations {
+                for row in &plan.static_response_continuations {
                     if row.vis_origin() == origin
-                        && self.shares_emission_root(owner.base_owner(), row.base_owner())?
+                        && plan.shares_emission_root(owner.base_owner(), row.base_owner())?
                     {
                         installed = true;
                         break;
@@ -1152,7 +1156,7 @@ impl StaticTransitionPlan<'_> {
                 let mut matches = Vec::new();
                 for row in candidate_rows.iter() {
                     if row.vis_origin() == origin
-                        && self.shares_emission_root(owner.base_owner(), row.base_owner())?
+                        && plan.shares_emission_root(owner.base_owner(), row.base_owner())?
                     {
                         matches.push(row);
                     }
@@ -1164,11 +1168,11 @@ impl StaticTransitionPlan<'_> {
                 }
                 let successor = matches.first().map(|row| (*row).clone());
                 let bracket = if relay || successor.is_some() { None } else {
-                    self.returned_bracket_settlement(owner, returning, origin)?
+                    plan.returned_bracket_settlement(owner, returning, origin)?
                 };
                 if !relay && bracket.is_none() {
                     if !matches!(
-                        self.source_occurrence(operation)?,
+                        plan.source_occurrence(operation)?,
                         RuntimeExpr::Construct { .. }
                     ) {
                         return Err(planner_error(format!(
@@ -1181,7 +1185,7 @@ impl StaticTransitionPlan<'_> {
                         ))
                     })?;
                     let RuntimeExpr::Effect { family, operation, .. } =
-                        self.source_occurrence(row.effect_origin())?
+                        plan.source_occurrence(row.effect_origin())?
                     else {
                         return Err(planner_error(format!(
                             "returned Vis {origin:?} successor row names no host effect",
@@ -1198,7 +1202,7 @@ impl StaticTransitionPlan<'_> {
                     if !CRANELIFT_HOST_EFFECT_CONSUMERS_V1.contains(operation) {
                         return Err(ReturnedVisRefusal::Unavailable(represented_unavailable_lane(family, *operation)));
                     }
-                    if !self.has_complete_host_effect_seat_plan(row) {
+                    if !plan.has_complete_host_effect_seat_plan(row) {
                         return Err(planner_error(format!(
                             "returned Vis {origin:?} has no planned host effect seat",
                         )).into());
@@ -1431,11 +1435,8 @@ mod tests {
         with_returned_vis_ih_fixture(1, |plan| {
             let root = plan.root_static_origin().expect("match origin");
             let vis = plan.child_static_origin(root, 1).expect("base case origin");
-            let units = plan.emittable_units().expect("units");
-            let edges = plan.emittable_call_edges().expect("edges");
-            let binders = build_checked_binder_provenance(plan).expect("binder provenance");
-            let (returned, returning_units) = plan
-                .returned_vis_in_context(root, &units, &edges, &binders)
+            let (returned, returning_units) = CallView::of(plan)
+                .returned_vis_in_context(root)
                 .expect("the checked IH returns the base case's Vis");
             assert_eq!(returned, BTreeSet::from([vis]));
             assert!(
@@ -1465,8 +1466,6 @@ mod tests {
                 .child_static_origin(invocation, 0)
                 .expect("wrapped call");
             let callee = plan.child_static_origin(call, 0).expect("callee");
-            let units = plan.emittable_units().expect("units");
-            let edges = plan.emittable_call_edges().expect("edges");
             let binders = build_checked_binder_provenance(plan).expect("binder provenance");
             assert!(matches!(
                 binders[&callee].provenance,
@@ -1478,8 +1477,8 @@ mod tests {
                 CheckedBinderProvenance::InductionHypothesis(binding)
                     if binding.frame_origin() == root && binding.recursive_position() == 0
             ));
-            let error = plan
-                .returned_vis_in_context(root, &units, &edges, &binders)
+            let error = CallView::of(plan)
+                .returned_vis_in_context(root)
                 .expect_err("the ordinary binder must not acquire an IH endpoint");
             assert!(
                 error.to_string().contains(&format!(
@@ -1525,22 +1524,14 @@ mod tests {
         )
         .expect("closed generated-call fixture plans");
         let units = plan.emittable_units().expect("generated unit population");
-        let edges = plan
-            .emittable_call_edges()
-            .expect("generated call-edge population");
         let root = plan.root_static_origin().expect("call occurrence");
         let callee_body = units
             .iter()
             .find(|unit| unit.body_occurrence() != root)
             .expect("the callee has a distinct source body")
             .body_occurrence();
-        let observed = plan
-            .returned_vis_in_context(
-                root,
-                &units,
-                &edges,
-                &build_checked_binder_provenance(&plan).expect("binder provenance"),
-            )
+        let observed = CallView::of(&plan)
+            .returned_vis_in_context(root)
             .expect("the generated result is forwarded");
         assert_eq!(observed.0, BTreeSet::from([callee_body]));
         assert_eq!(
@@ -1548,13 +1539,8 @@ mod tests {
             1,
             "the returned unit call is on the chain"
         );
-        assert!(plan
-            .returned_vis_in_context(
-                root,
-                &units,
-                &[],
-                &build_checked_binder_provenance(&plan).expect("binder provenance")
-            )
+        assert!(CallView::without_edges(&plan)
+            .returned_vis_in_context(root)
             .expect_err("a missing generated edge must refuse")
             .to_string()
             .contains("unknown endpoint"));

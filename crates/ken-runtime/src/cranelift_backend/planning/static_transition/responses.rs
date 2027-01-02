@@ -34,7 +34,7 @@ use super::semantic_ir::ConstructorIdentity;
 use super::owner_roles::DefiningUnit;
 use super::{
     occurrence_subtree_contains, peel_checked_bracket_operation, planner_capacity_error, planner_error,
-    CheckedIhEnvironmentTransport, CraneliftBackendError, StaticTransitionPlan,
+    CallView, CheckedIhEnvironmentTransport, CraneliftBackendError, StaticTransitionPlan,
 };
 use crate::cranelift_backend::grafted_spine_control_graph::GraftedSpineFunctionScope;
 use crate::cranelift_backend::backend_module;
@@ -4374,11 +4374,12 @@ impl StaticTransitionPlan<'_> {
             let candidate_rows = CandidateRows::new();
             let pairs = candidate.build_relay_drive_pairs_with(&candidate_rows)?;
             let mut next = promoted.clone();
+            let view = CallView::of(&candidate);
             for (&(source, owner), pair) in &pairs {
                 let minting = candidate.static_response_continuations.iter()
                     .find(|row| row.id() == pair.minting_row)
                     .ok_or_else(|| planner_error("relay pair has no hypothetical minting owner"))?;
-                let protocol = candidate.returned_vis_protocol_with(minting, &candidate_rows)
+                let protocol = view.returned_vis_protocol(minting, &candidate_rows)
                     .map_err(super::returned_vis::ReturnedVisRefusal::into_error)?;
                 let already_performed = !relay_members_at_source(
                     std::iter::once(minting).chain(

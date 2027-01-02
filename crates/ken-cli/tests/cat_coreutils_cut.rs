@@ -748,17 +748,17 @@ usage: cut OPTION... [FILE]...\n\
 Write the parts of each line that LIST names, from each FILE or from\n\
 standard input for - or no FILE. Give one of -b, -c and -f.\n\
 \n\
-\x20 -b, --bytes=LIST             write only these bytes\n\
-\x20 -c, --characters=LIST        the same; a character is a byte\n\
-\x20 -f, --fields=LIST            write only these fields\n\
-\x20 -d, --delimiter=C            fields end at C, not at a tab\n\
-\x20 -s, --only-delimited         write no line that has no delimiter\n\
-\x20     --output-delimiter=TEXT  write TEXT between the parts\n\
-\x20     --complement             write what LIST does not name\n\
-\x20 -z, --zero-terminated        lines end in NUL, not in a newline\n\
-\x20 -n                           ignored\n\
-\x20     --help                   print this text\n\
-\x20     --version                print the tool's name\n\
+\x20 -b, --bytes=LIST            write only these bytes\n\
+\x20 -c, --characters=LIST       the same; a character is a byte\n\
+\x20 -f, --fields=LIST           write only these fields\n\
+\x20 -d, --delimiter=C           fields end at C, not at a tab\n\
+\x20 -s, --only-delimited        write no line that has no delimiter\n\
+\x20     --output-delimiter=STR  write STR between the parts\n\
+\x20     --complement            write what LIST does not name\n\
+\x20 -z, --zero-terminated       lines end in NUL, not in a newline\n\
+\x20 -n                          ignored\n\
+\x20     --help                  print this text\n\
+\x20     --version               print the tool's name\n\
 \n\
 LIST is numbers from 1 and ranges N-M, N- and -M, with commas between them.\n\
 ";

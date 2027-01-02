@@ -76,3 +76,29 @@ fn each_planning_table_is_derived_once_however_many_read_it() {
         .join()
         .expect("the row passes");
 }
+
+// SOURCE: docs/program/issues/RT-NATIVE-PLANNER-LISTS-ALL-CALLS-AGAIN.md; Architect
+// evt_194zv3rcj8qpz. No spec section states a compiler's cost.
+// Promise class: durable invariant. MEASURED: over one build with one function argument and
+// one with two, how often the list of all calls and that of the executable units are made.
+// CLAIMED: more specialized functions do not make more lists. THE GAP: one program family.
+// What a pass costs that asks for each response owner shows only in a program with more of
+// them. Lowering asks one question at a time and gets a list for it; those are not counted.
+#[test]
+fn the_calls_are_listed_as_often_for_two_functions_as_for_one() {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024 * 1024)
+        .spawn(|| {
+            let few = work(ONE_FUNCTION);
+            let many = work(TWO_FUNCTIONS);
+            assert!(few.call_edge_lists > 0 && few.executable_unit_lists > 0, "{few:?}");
+            assert_eq!(few.executable_unit_lists, many.executable_unit_lists, "{few:?} {many:?}");
+            let of_passes = |work: ken_runtime::PlanningWork| {
+                work.call_edge_lists - work.call_edge_lists_for_one_question
+            };
+            assert_eq!(of_passes(few), of_passes(many), "{few:?} {many:?}");
+        })
+        .expect("compiler thread")
+        .join()
+        .expect("the row passes");
+}

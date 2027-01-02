@@ -9,7 +9,7 @@
 //! impls here read ancestor-private root state under the standing child-module
 //! pattern.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::abi::{self, AbiCaptureProvenance, AbiFrameHeader, AbiSlot, AbiUnitDefinition};
 use super::occurrences::{origin_of, StaticOriginId};
@@ -207,6 +207,74 @@ impl<'plan> EmittableUnit<'plan> {
     }
 }
 
+/// The units of one list by their function, for a reader that looks up many of them.
+pub(super) struct UnitsByFunction<'u, 'plan> {
+    units: &'u [EmittableUnit<'plan>],
+    /// The place of the first unit with a function, and whether another one has it too.
+    places: BTreeMap<PredeclaredFunctionId, (usize, bool)>,
+}
+
+impl<'u, 'plan> UnitsByFunction<'u, 'plan> {
+    pub(super) fn of(units: &'u [EmittableUnit<'plan>]) -> Self {
+        let mut places = BTreeMap::new();
+        for (place, unit) in units.iter().enumerate() {
+            places
+                .entry(unit.function())
+                .and_modify(|(_, again)| *again = true)
+                .or_insert((place, false));
+        }
+        Self { units, places }
+    }
+
+    fn first(&self, function: PredeclaredFunctionId) -> Option<&'u EmittableUnit<'plan>> {
+        self.places.get(&function).map(|(place, _)| &self.units[*place])
+    }
+
+    /// The unit with this function, which has to be the only one.
+    pub(super) fn only(
+        &self,
+        function: PredeclaredFunctionId,
+    ) -> Result<&'u EmittableUnit<'plan>, CraneliftBackendError> {
+        match self.places.get(&function) {
+            Some((place, false)) => Ok(&self.units[*place]),
+            _ => Err(planner_error(
+                "source-emission identity does not name exactly one emittable unit",
+            )),
+        }
+    }
+}
+
+/// The places of `calls` in the list, by the source occurrence that holds each call: the
+/// closure of a static body, or the reference to a declaration.
+fn source_call_sites(
+    calls: &[EmittableCallEdge],
+    units: &UnitsByFunction<'_, '_>,
+) -> Result<BTreeMap<StaticOriginId, Vec<usize>>, CraneliftBackendError> {
+    let mut places = BTreeMap::<_, Vec<_>>::new();
+    for (place, call) in calls.iter().enumerate() {
+        let site = match call.kind {
+            EmittableCallKind::StaticBody => units
+                .first(call.callee)
+                .and_then(|unit| match unit.definition() {
+                    AbiUnitDefinition::ClosureBody {
+                        defining_origin, ..
+                    } => Some(defining_origin),
+                    AbiUnitDefinition::SchedulingEntry { .. }
+                    | AbiUnitDefinition::CallableDeclaration { .. }
+                    | AbiUnitDefinition::ClosureArgumentSpecialization { .. }
+                    | AbiUnitDefinition::ContinuationSpecialization { .. }
+                    | AbiUnitDefinition::StaticContinuationFusion { .. } => None,
+                })
+                .ok_or_else(|| {
+                    planner_error("a static-body call callee has no closure definition origin")
+                })?,
+            EmittableCallKind::Declaration => call.call_site_origin,
+        };
+        places.entry(site).or_default().push(place);
+    }
+    Ok(places)
+}
+
 impl StaticTransitionPlan<'_> {
     /// **`RT-FNSPLIT-B2F` `D1` — every function unit this artifact must emit, in
     /// unit order.**
@@ -251,6 +319,8 @@ impl StaticTransitionPlan<'_> {
     pub(in crate::cranelift_backend) fn emittable_call_edges(
         &self,
     ) -> Result<Vec<EmittableCallEdge>, CraneliftBackendError> {
+        #[cfg(any(test, feature = "px8-ds-test-support"))]
+        super::count_planning_work(|work| work.call_edge_lists += 1);
         let mut source_calls = self
             .semantic
             .static_body_call_edges(&self.edges)?
@@ -279,55 +349,62 @@ impl StaticTransitionPlan<'_> {
         );
 
         let units = self.emittable_units()?;
+        let by_function = UnitsByFunction::of(&units);
+        let semantic_functions = self
+            .semantic
+            .functions
+            .iter()
+            .map(|function| function.id)
+            .collect::<BTreeSet<_>>();
         let workers = units
             .iter()
-            .filter(|unit| {
-                !self
-                    .semantic
-                    .functions
-                    .iter()
-                    .any(|function| function.id == unit.function())
-            })
+            .filter(|unit| !semantic_functions.contains(&unit.function()))
             .copied()
             .collect::<Vec<_>>();
+        let source_workers = self.source_emission_workers(&units);
+        let source_origins = |unit: &EmittableUnit<'_>| {
+            self.source_origins_of_unit(by_function.only(unit.function())?, &source_workers)
+        };
         let mut calls = source_calls.clone();
 
         // A retained worker emits the source calls in its own projected source
         // population. Duplicate those call identities under the worker's
         // planner-issued function id; the original source-owner calls remain
         // available to the in-place realization.
+        //
+        // Each worker's population is read once, here. `enclosing` keeps what the
+        // second loop asks of it: the workers that emit another one's closure.
+        let worker_closures = workers
+            .iter()
+            .filter_map(|worker| match worker.definition() {
+                AbiUnitDefinition::ClosureBody { defining_origin, .. } => Some(defining_origin),
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>();
+        let mut enclosing = BTreeMap::<StaticOriginId, Vec<PredeclaredFunctionId>>::new();
+        let mut calls_at = None;
+        let mut read = BTreeMap::new();
         for worker in &workers {
-            let owned = self
-                .emission_source_origins(worker.function(), worker.body_occurrence())?;
-            for call in &source_calls {
-                let source_site = match call.kind {
-                    EmittableCallKind::StaticBody => units
-                        .iter()
-                        .find(|unit| unit.function() == call.callee)
-                        .and_then(|unit| match unit.definition() {
-                            AbiUnitDefinition::ClosureBody {
-                                defining_origin, ..
-                            } => Some(defining_origin),
-                            AbiUnitDefinition::SchedulingEntry { .. }
-                            | AbiUnitDefinition::CallableDeclaration { .. }
-                            | AbiUnitDefinition::ClosureArgumentSpecialization { .. }
-                            | AbiUnitDefinition::ContinuationSpecialization { .. }
-                            | AbiUnitDefinition::StaticContinuationFusion { .. } => None,
-                        })
-                        .ok_or_else(|| {
-                            planner_error(
-                                "a static-body call callee has no closure definition origin",
-                            )
-                        })?,
-                    EmittableCallKind::Declaration => call.call_site_origin,
-                };
-                if owned.contains(&source_site) {
-                    calls.push(EmittableCallEdge {
-                        caller: worker.function(),
-                        ..*call
-                    });
+            let owned = source_origins(worker)?;
+            // A call is looked up only here, so a plan without a worker asks for no
+            // closure definition.
+            let calls_at = match &mut calls_at {
+                Some(calls_at) => calls_at,
+                None => calls_at.insert(source_call_sites(&source_calls, &by_function)?),
+            };
+            let mut emitted = Vec::new();
+            for origin in &owned {
+                emitted.extend(calls_at.get(origin).into_iter().flatten().copied());
+                if worker_closures.contains(origin) {
+                    enclosing.entry(*origin).or_default().push(worker.function());
                 }
             }
+            emitted.sort_unstable();
+            calls.extend(emitted.into_iter().map(|call| EmittableCallEdge {
+                caller: worker.function(),
+                ..source_calls[call]
+            }));
+            read.insert(worker.function(), owned);
         }
 
         // Checked-IH dual realization leaves the recursor edge non-boundary in
@@ -335,6 +412,12 @@ impl StaticTransitionPlan<'_> {
         // carries a distinct callable identity. Project that second identity as
         // a StaticBody call under every emission containing the defining
         // closure. No raw graph consumer is widened.
+        let mut recursor_edges = BTreeMap::<(StaticNodeId, StaticNodeId), usize>::new();
+        for edge in &self.edges {
+            if edge.kind == EdgeKind::RealizedRecursorTransfer {
+                *recursor_edges.entry((edge.from, edge.to)).or_default() += 1;
+            }
+        }
         for worker in &workers {
             let AbiUnitDefinition::ClosureBody {
                 defining_origin, ..
@@ -344,33 +427,21 @@ impl StaticTransitionPlan<'_> {
                 // retained realizations of a checked-IH recursor.
                 continue;
             };
-            let matching = self
-                .edges
-                .iter()
-                .filter(|edge| {
-                    edge.kind == EdgeKind::RealizedRecursorTransfer
-                        && edge.from == StaticNodeId(defining_origin.0)
-                        && edge.to == StaticNodeId(worker.entry_origin().0)
-                })
-                .collect::<Vec<_>>();
-            let [edge] = matching.as_slice() else {
+            let from = StaticNodeId(defining_origin.0);
+            let to = StaticNodeId(worker.entry_origin().0);
+            if recursor_edges.get(&(from, to)) != Some(&1) {
                 return Err(planner_error(
                     "retained checked-IH worker descriptor does not have exactly one realized recursor edge",
                 ));
-            };
-            let mut callers = vec![self.semantic.function_for_node(edge.from)?];
-            for enclosing in &workers {
-                if enclosing.function() == worker.function() {
-                    continue;
-                }
-                let owned = self.emission_source_origins(
-                    enclosing.function(),
-                    enclosing.body_occurrence(),
-                )?;
-                if owned.contains(&defining_origin) {
-                    callers.push(enclosing.function());
-                }
             }
+            let mut callers = vec![self.semantic.function_for_node(from)?];
+            callers.extend(
+                enclosing
+                    .get(&defining_origin)
+                    .into_iter()
+                    .flatten()
+                    .filter(|enclosing| **enclosing != worker.function()),
+            );
             callers.sort_unstable();
             callers.dedup();
             for caller in callers {
@@ -383,17 +454,43 @@ impl StaticTransitionPlan<'_> {
                 });
             }
         }
+        let scopes = self.closure_argument_scopes();
         // Closure-argument flow selects (Architect `evt_33f3z0fvm7xtb`). Every
         // emission holding an application of a flow formal calls each lexical
         // member's body unit from the labelled select. The edge copies the
         // member's existing static-body call identity; only the caller moves.
         if !self.closure_arguments.flow_applications.is_empty() {
+            let mut lexical_bodies = BTreeMap::<StaticOriginId, Vec<&EmittableUnit<'_>>>::new();
+            for unit in &units {
+                if let AbiUnitDefinition::ClosureBody {
+                    defining_origin,
+                    provenance: AbiCaptureProvenance::Lexical,
+                } = unit.definition()
+                {
+                    lexical_bodies.entry(defining_origin).or_default().push(unit);
+                }
+            }
+            let mut templates = BTreeMap::new();
+            let mut present = BTreeSet::new();
+            for call in &calls {
+                if call.kind == EmittableCallKind::StaticBody {
+                    templates.entry(call.callee).or_insert(*call);
+                    present.insert((call.caller, call.call_site_origin));
+                }
+            }
             let mut flow_edges = Vec::new();
             for unit in &units {
                 if self.closure_arguments.static_declarations.contains(&unit.function()) {
                     continue;
                 }
-                let owned = self.emission_source_origins(unit.function(), unit.body_occurrence())?;
+                let fresh;
+                let owned = match read.get(&unit.function()) {
+                    Some(owned) => owned,
+                    None => {
+                        fresh = source_origins(unit)?;
+                        &fresh
+                    }
+                };
                 for (callee, application) in &self.closure_arguments.flow_applications {
                     if !owned.contains(callee) {
                         continue;
@@ -417,14 +514,7 @@ impl StaticTransitionPlan<'_> {
                             ))?);
                     }
                     for member in layers {
-                        let bodies = units.iter().filter(|candidate| matches!(
-                            candidate.definition(),
-                            AbiUnitDefinition::ClosureBody {
-                                defining_origin,
-                                provenance: AbiCaptureProvenance::Lexical,
-                            } if defining_origin == member
-                        )).collect::<Vec<_>>();
-                        let [body] = bodies.as_slice() else {
+                        let Some([body]) = lexical_bodies.get(&member).map(Vec::as_slice) else {
                             return Err(planner_error(
                                 "a closure-argument flow member has no exactly paired environment record",
                             ));
@@ -438,15 +528,13 @@ impl StaticTransitionPlan<'_> {
                         // replaced body.
                         let replaced = self.closure_arguments.static_declarations
                             .contains(&body.function());
-                        let own_worker = self.closure_argument_scope_of(unit.function())?
+                        let own_worker = self.closure_argument_scope_among(&scopes, unit.function())?
                             .is_some_and(|context| self.closure_arguments.workers
                                 .contains_key(&(context, member)));
                         if replaced && !own_worker {
                             continue;
                         }
-                        let template = calls.iter().find(|call| {
-                            call.kind == EmittableCallKind::StaticBody && call.callee == body.function()
-                        }).copied().ok_or_else(|| planner_error(
+                        let template = *templates.get(&body.function()).ok_or_else(|| planner_error(
                             "a closure-argument flow member body has no static-body call identity",
                         ))?;
                         flow_edges.push(EmittableCallEdge { caller: unit.function(), ..template });
@@ -454,24 +542,20 @@ impl StaticTransitionPlan<'_> {
                 }
             }
             for edge in flow_edges {
-                if !calls.iter().any(|call| {
-                    call.caller == edge.caller
-                        && call.kind == EmittableCallKind::StaticBody
-                        && call.call_site_origin == edge.call_site_origin
-                }) {
+                if present.insert((edge.caller, edge.call_site_origin)) {
                     calls.push(edge);
                 }
             }
         }
         calls.retain(|call| !self.closure_arguments.static_declarations.contains(&call.caller));
         for edge in &mut calls {
-            let context = self.closure_argument_scope_of(edge.caller)?;
+            let context = self.closure_argument_scope_among(&scopes, edge.caller)?;
             if edge.kind == EmittableCallKind::StaticBody {
                 // A capturing closure constructed inside a specialization is
                 // that specialization's worker, never the shared raw body.
                 let Some(context) = context else { continue };
-                let Some(AbiUnitDefinition::ClosureBody { defining_origin, .. }) = units.iter()
-                    .find(|unit| unit.function() == edge.callee).map(|unit| unit.definition())
+                let Some(AbiUnitDefinition::ClosureBody { defining_origin, .. }) =
+                    by_function.first(edge.callee).map(|unit| unit.definition())
                 else { continue };
                 if let Some(&worker) = self.closure_arguments.workers.get(&(context, defining_origin)) {
                     edge.callee = self.closure_argument_function(worker)?;
@@ -485,7 +569,7 @@ impl StaticTransitionPlan<'_> {
             let id = match target {
                 super::closure_arguments::ClosureArgumentTarget::Interned(id) => *id,
                 super::closure_arguments::ClosureArgumentTarget::SelfForward => {
-                    if !units.iter().any(|unit| unit.function() == edge.caller) {
+                    if by_function.first(edge.caller).is_none() {
                         return Err(planner_error("closure argument self-call has no emitted caller"));
                     }
                     let Some(specialization) = context else {
@@ -516,6 +600,8 @@ impl StaticTransitionPlan<'_> {
     pub(in crate::cranelift_backend) fn executable_units(
         &self,
     ) -> Result<Vec<EmittableUnit<'_>>, CraneliftBackendError> {
+        #[cfg(any(test, feature = "px8-ds-test-support"))]
+        super::count_planning_work(|work| work.executable_unit_lists += 1);
         let dispositions = self.body_dispositions()?;
         let executable = self
             .emittable_units()?

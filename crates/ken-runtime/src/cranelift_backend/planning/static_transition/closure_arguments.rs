@@ -1,6 +1,7 @@
 //! Occurrence-scoped classification of static closure formals. The declaration
 //! seed names the binder run; nested closure bodies start a different scope.
 
+use super::call_view::CallView;
 use super::{
     AbiUnitDefinition, ContinuationEmissionOwner, PredeclaredFunctionId, StaticOriginId,
     StaticTransitionPlan,
@@ -2848,7 +2849,9 @@ impl StaticTransitionPlan<'_> {
             (*candidate == origin).then_some(symbol.as_str())
         }).ok_or_else(|| planner_error("closure argument declaration has no diagnostic symbol"))
     }
+}
 
+impl CallView<'_, '_> {
     /// Outgoing raw-worker edges of this particular declaration emission.
     /// Match the defining lexical occurrence as well as the body; the generic
     /// callable and any generated continuation are not worker destinations.
@@ -2857,6 +2860,7 @@ impl StaticTransitionPlan<'_> {
         caller: PredeclaredFunctionId,
         id: ClosureArgumentSpecializationId,
     ) -> Result<Vec<(StaticOriginId, PredeclaredFunctionId)>, CraneliftBackendError> {
+        let plan = self.plan();
         let units = self.executable_units()?;
         if !units.iter().any(|unit| {
             unit.function() == caller && unit.definition() ==
@@ -2864,9 +2868,9 @@ impl StaticTransitionPlan<'_> {
         }) {
             return Err(planner_error("closure argument worker edge has no specialized caller"));
         }
-        self.closure_argument_specialization(id)?.arguments.iter().map(|argument| {
+        plan.closure_argument_specialization(id)?.arguments.iter().map(|argument| {
             if let Some(worker) = argument.worker {
-                return Ok((argument.body_origin, self.closure_argument_function(worker)?));
+                return Ok((argument.body_origin, plan.closure_argument_function(worker)?));
             }
             let mut workers = units.iter().filter(|unit| {
                 unit.body_occurrence() == argument.body_origin
@@ -2883,7 +2887,9 @@ impl StaticTransitionPlan<'_> {
             Ok((argument.body_origin, target.function()))
         }).collect()
     }
+}
 
+impl StaticTransitionPlan<'_> {
     /// The source capture position of capture `ordinal` in a static
     /// argument's run. A specialized worker's run is its retained dynamic
     /// captures followed by static runs, which have no source capture.
@@ -2956,6 +2962,9 @@ impl StaticTransitionPlan<'_> {
         }
     }
 
+}
+
+impl CallView<'_, '_> {
     /// The workers a call of a static formal can reach: that formal's argument
     /// worker in every specialization of its declaration. `None` when the
     /// callee is not a static formal.
@@ -2963,15 +2972,16 @@ impl StaticTransitionPlan<'_> {
         &self,
         callee: StaticOriginId,
     ) -> Result<Option<BTreeSet<PredeclaredFunctionId>>, CraneliftBackendError> {
-        let Some(&(declaration, formal)) = self.closure_arguments.static_callees.get(&callee) else {
+        let plan = self.plan();
+        let Some(&(declaration, formal)) = plan.closure_arguments.static_callees.get(&callee) else {
             return Ok(None);
         };
         let mut targets = BTreeSet::new();
-        for record in &self.closure_arguments.specializations {
+        for record in &plan.closure_arguments.specializations {
             if record.scope != ClosureArgumentScope::Declaration || record.declaration_origin != declaration {
                 continue;
             }
-            let caller = self.closure_argument_function(record.id)?;
+            let caller = plan.closure_argument_function(record.id)?;
             for (body, target) in self.closure_argument_worker_edges(caller, record.id)? {
                 if record.arguments.iter().any(|argument| argument.position == formal && argument.body_origin == body) {
                     targets.insert(target);
@@ -2988,20 +2998,21 @@ impl StaticTransitionPlan<'_> {
         &self,
         callee: StaticOriginId,
     ) -> Result<Option<BTreeSet<PredeclaredFunctionId>>, CraneliftBackendError> {
-        let RuntimeExpr::Call { .. } = self.planned_occurrence_expr(callee)? else { return Ok(None) };
-        let head = self.semantic.child_origin(callee, 0)?;
-        let Some(&(declaration, formal)) = self.closure_arguments.static_callees.get(&head) else {
+        let plan = self.plan();
+        let RuntimeExpr::Call { .. } = plan.planned_occurrence_expr(callee)? else { return Ok(None) };
+        let head = plan.semantic.child_origin(callee, 0)?;
+        let Some(&(declaration, formal)) = plan.closure_arguments.static_callees.get(&head) else {
             return Ok(None);
         };
         let units = self.executable_units()?;
         let mut targets = BTreeSet::new();
-        for record in &self.closure_arguments.specializations {
+        for record in &plan.closure_arguments.specializations {
             if record.scope != ClosureArgumentScope::Declaration || record.declaration_origin != declaration {
                 continue;
             }
             for argument in record.arguments.iter().filter(|argument| argument.position == formal) {
                 if argument.worker.is_some()
-                    || !matches!(self.planned_occurrence_expr(argument.body_origin)?, RuntimeExpr::LexicalClosure { .. })
+                    || !matches!(plan.planned_occurrence_expr(argument.body_origin)?, RuntimeExpr::LexicalClosure { .. })
                 {
                     return Ok(None);
                 }
@@ -3014,7 +3025,9 @@ impl StaticTransitionPlan<'_> {
         }
         Ok(Some(targets))
     }
+}
 
+impl StaticTransitionPlan<'_> {
     /// The emitted function of one specialization.
     /// Verify that closure-argument specialization `id`'s entry frame declares
     /// a member for `coordinate` at exactly `declared_slot`: the predeclared
@@ -3233,8 +3246,35 @@ impl StaticTransitionPlan<'_> {
         &self,
         function: PredeclaredFunctionId,
     ) -> Result<Option<ClosureArgumentSpecializationId>, CraneliftBackendError> {
-        let Some(descriptor) = self.abi.closure_argument_descriptors.iter()
-            .find(|descriptor| descriptor.function == function) else { return Ok(None) };
+        let descriptor = self.abi.closure_argument_descriptors.iter()
+            .find(|descriptor| descriptor.function == function);
+        self.closure_argument_scope_in(descriptor)
+    }
+
+    /// The first descriptor of each closure-argument function, for a reader that asks
+    /// for the scope of many functions.
+    pub(super) fn closure_argument_scopes(&self) -> BTreeMap<PredeclaredFunctionId, &super::abi::AbiDescriptor> {
+        let mut scopes = BTreeMap::new();
+        for descriptor in &self.abi.closure_argument_descriptors {
+            scopes.entry(descriptor.function).or_insert(descriptor);
+        }
+        scopes
+    }
+
+    /// [`Self::closure_argument_scope_of`], from [`Self::closure_argument_scopes`].
+    pub(super) fn closure_argument_scope_among(
+        &self,
+        scopes: &BTreeMap<PredeclaredFunctionId, &super::abi::AbiDescriptor>,
+        function: PredeclaredFunctionId,
+    ) -> Result<Option<ClosureArgumentSpecializationId>, CraneliftBackendError> {
+        self.closure_argument_scope_in(scopes.get(&function).copied())
+    }
+
+    fn closure_argument_scope_in(
+        &self,
+        descriptor: Option<&super::abi::AbiDescriptor>,
+    ) -> Result<Option<ClosureArgumentSpecializationId>, CraneliftBackendError> {
+        let Some(descriptor) = descriptor else { return Ok(None) };
         let AbiUnitDefinition::ClosureArgumentSpecialization { specialization } = descriptor.definition else {
             return Err(planner_error("closure argument descriptor has another definition"));
         };

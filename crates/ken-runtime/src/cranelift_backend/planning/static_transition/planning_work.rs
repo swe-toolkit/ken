@@ -27,6 +27,14 @@ pub struct PlanningWork {
     pub template_override_tables: usize,
     /// Overrides that were looked up in them.
     pub template_override_reads: usize,
+    /// Lists of all call edges, each made from every unit and edge of the plan.
+    pub call_edge_lists: usize,
+    /// Those of them that one question alone asked for.
+    pub call_edge_lists_for_one_question: usize,
+    /// Lists of the executable units, each of which asks for the call edges.
+    pub executable_unit_lists: usize,
+    /// Occurrences that the walks for the sources of a continuation's values entered.
+    pub value_walks: usize,
 }
 
 thread_local! {

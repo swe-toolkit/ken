@@ -20,7 +20,8 @@
 //! literals, primitive results, call results, variables with a source, or
 //! constructors of these, also when the arms return different variables. A
 //! field read counts as the value it reads. A record expression is not among
-//! them. No callable reaches the boundary through that slot.
+//! them. Nor is a call that answers a function: it has its `λ` by then, and is a
+//! closure. No callable reaches the boundary through that slot.
 //! THE GAP: the rows do not observe which slot was read. The planner unit test
 //! `bracket_let_join_judges_each_constructor_field` pins the coordinate.
 
@@ -175,25 +176,29 @@ fn a_closure_field_refuses() {
     );
 }
 
-/// The functions here are recursive, so the call survives to the planner; a
-/// non-recursive one is unfolded into its body first. A declaration call is
-/// admitted as a field whatever it returns, and lowering refuses.
+/// The field is a call that answers data with a function in it. `holder` is
+/// recursive, so the call survives to the planner; a non-recursive one is unfolded
+/// into its body first. A declaration call with all its arguments is admitted as a
+/// field whatever data it answers, and lowering refuses.
 #[test]
 fn a_field_that_holds_the_function_that_a_call_answers_refuses() {
-    for fixture in ["m2_call_returns_function.ken", "m3_call_returns_holder.ken"] {
-        refuses(fixture, "Call: callee is not a closure");
-    }
+    refuses(
+        "m3_call_returns_holder.ken",
+        "Call: callee is not a closure",
+    );
 }
 
-/// A function by its name, and one with too few arguments, get their `λ` before
-/// the planner sees them. So they refuse as a closure does that is written in the
-/// field, and every call that the planner sees has its arguments.
+/// A function by its name, one with too few arguments, and a call of a recursive
+/// function that answers a function (`m2`) get their `λ` before the planner sees
+/// them. So they refuse as a closure does that is written in the field, and every
+/// call that the planner sees has its arguments.
 #[test]
 fn a_field_that_holds_a_function_by_its_name_refuses() {
     for fixture in [
         "f4_function_name.ken",
         "f5_partial_call.ken",
         "f6_partial_primitive.ken",
+        "m2_call_returns_function.ken",
     ] {
         refuses(
             fixture,

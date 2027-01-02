@@ -30,6 +30,7 @@ use crate::cranelift_backend::surface::LoweringCause;
 #[cfg(test)]
 use super::effects::{EffectSeatVisitMutation, effect_seat_visit_mutation};
 use crate::cranelift_backend::planning::{
+    CallView,
     ClosureArgumentTemplateOverrides, FusionComposedEdge, FusionCompositionLayer, FusionOwnedOuterRealization,
 };
 
@@ -12663,11 +12664,11 @@ pub(super) fn define_unit_bodies<M: Module>(
     // Both passes read `executable_units` so declared and defined cannot
     // disagree -- reading different methods here is exactly how a phantom
     // appears.
-    let emissions = compiler
-        .static_transition_plan
+    let view = CallView::of(&compiler.static_transition_plan);
+    let emissions = view
         .executable_units()?
-        .into_iter()
-        .map(|unit| {
+        .iter()
+        .map(|&unit| {
             let (offsets, frame_bytes) = unit.slot_offsets()?;
             Ok(OwnedUnitEmission {
                 function: unit.function(),
@@ -12678,6 +12679,12 @@ pub(super) fn define_unit_bodies<M: Module>(
                 slots: unit.slots().to_vec(),
                 offsets,
                 frame_bytes,
+                closure_argument_workers: match unit.definition() {
+                    AbiUnitDefinition::ClosureArgumentSpecialization { specialization } => {
+                        view.closure_argument_worker_edges(unit.function(), specialization)
+                    }
+                    _ => Ok(Vec::new()),
+                },
             })
         })
         .collect::<Result<Vec<_>, CraneliftBackendError>>()?;
@@ -12767,6 +12774,9 @@ struct OwnedUnitEmission {
     slots: Vec<AbiSlot>,
     offsets: Vec<u32>,
     frame_bytes: u32,
+    /// The planned worker of each static closure argument, read for all units at once. A
+    /// refusal is raised where this unit is lowered.
+    closure_argument_workers: Result<Vec<(StaticOriginId, PredeclaredFunctionId)>, CraneliftBackendError>,
 }
 
 /// **`RT-SRCBODY-BIND-ORDER` `D1` — does this unit's body bind a SOURCE
@@ -13239,17 +13249,13 @@ fn define_unit_body<M: Module>(
     worker_targets.override_specialized_in_func(
         &compiler.static_transition_plan, closure_argument_root, module, &mut func, &mut function_local,
     )?;
-    if let AbiUnitDefinition::ClosureArgumentSpecialization { specialization } = unit.definition {
-        for (body, target) in compiler.static_transition_plan
-            .closure_argument_worker_edges(unit.function, specialization)?
-        {
-            if function_local.raw_worker_calls.get(&body).and_then(|call| match call.frame_owner {
-                Some(PendingVisFrameOwner::Unit(callee)) => Some(callee),
-                _ => None,
-            }) != Some(target) {
-                return Err(backend_module(LoweringCause::PlannerInvariant,
-                    "a closure argument's declared worker disagrees with its planned edge".to_string()));
-            }
+    for (body, target) in unit.closure_argument_workers? {
+        if function_local.raw_worker_calls.get(&body).and_then(|call| match call.frame_owner {
+            Some(PendingVisFrameOwner::Unit(callee)) => Some(callee),
+            _ => None,
+        }) != Some(target) {
+            return Err(backend_module(LoweringCause::PlannerInvariant,
+                "a closure argument's declared worker disagrees with its planned edge".to_string()));
         }
     }
     // `D5a` checkpoint 4 step 1: this function's own context call targets.

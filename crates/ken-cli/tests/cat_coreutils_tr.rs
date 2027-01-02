@@ -764,16 +764,21 @@ fn each_read_is_answered_while_the_input_is_open() {
 }
 
 /// Promise class: normative compatibility vector. A read that fails after some octets: they
-/// are written, and GNU has the same message.
+/// are written, and GNU has the same message. If they are lost, a second message says so.
 #[test]
 fn a_read_that_fails_is_reported_after_what_was_read() {
     let failing = row("a b")
         .reports("read error: Connection reset by peer")
         .prints("bc")
         .reads(Reset(b"ac".to_vec()));
+    let mut full = row("a b")
+        .reports("read error: Connection reset by peer")
+        .reads(Reset(b"ac".to_vec()));
+    full.stdout_is = Stdout::Full;
+    full.errors.extend_from_slice(b"tr: write error\n");
     check_rows(
         "a_read_that_fails_is_reported_after_what_was_read",
-        vec![failing],
+        vec![failing, full],
     );
 }
 

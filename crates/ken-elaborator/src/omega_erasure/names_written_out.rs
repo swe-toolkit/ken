@@ -84,6 +84,9 @@ type Position = (GlobalId, usize);
 pub(crate) struct PassedFunctions {
     /// Another object calls this definition too, with functions that nobody knows.
     root: GlobalId,
+    /// The functions that got more parameters than their source has ([`all_arguments`]), with
+    /// the number of them.
+    all_arguments: BTreeMap<GlobalId, usize>,
     /// Those that take fewer arguments than the type of the parameter.
     fewer: BTreeMap<Position, usize>,
     /// What [`write_out_names`] went by since the last look at the finished bodies.
@@ -108,9 +111,10 @@ struct Names<'a> {
 }
 
 impl PassedFunctions {
-    pub(crate) fn of(root: GlobalId) -> Self {
+    pub(crate) fn of(root: GlobalId, all_arguments: BTreeMap<GlobalId, usize>) -> Self {
         PassedFunctions {
             root,
+            all_arguments,
             fewer: BTreeMap::new(),
             used: std::cell::RefCell::default(),
         }
@@ -205,7 +209,7 @@ pub(crate) fn write_out_names(
 }
 
 /// The first `count` domains of `ty`, each in the scope of those before it.
-fn domains_of(env: &GlobalEnv, ty: &Term, count: usize) -> Vec<Term> {
+pub(super) fn domains_of(env: &GlobalEnv, ty: &Term, count: usize) -> Vec<Term> {
     let (mut ctx, mut ty) = (Context::new(), ty.clone());
     let mut domains = Vec::new();
     while domains.len() < count {
@@ -315,7 +319,10 @@ impl<'a> Names<'a> {
         let takes = match head {
             Term::Const { id, .. } => match self.env.lookup(*id) {
                 // One whose body answers another function needs fewer than its type takes.
-                Some(Decl::Transparent { body, .. }) => Some(leading_lambdas(body)),
+                Some(Decl::Transparent { body, .. }) => {
+                    let all = self.passed.all_arguments.get(id).copied();
+                    Some(all.unwrap_or_else(|| leading_lambdas(body)))
+                }
                 Some(Decl::Primitive { .. }) => Some(parameters.len()),
                 Some(Decl::Opaque { .. }) => (self.export)(*id),
                 Some(Decl::Inductive(_)) | None => None,
@@ -647,7 +654,10 @@ fn laws (f : (n : Nat) → Equal Nat n n) (n : Nat) : Nat = match n { Zero ↦ n
                 .position(|export| *export == id)
                 .map(|at| at + 1)
         };
-        let (tree, passed) = (env.prelude_env.itree_id, PassedFunctions::of(root(&env)));
+        let (tree, passed) = (
+            env.prelude_env.itree_id,
+            PassedFunctions::of(root(&env), BTreeMap::new()),
+        );
         let written = write_out_names(&view, tree, &takes, &passed, env.globals["it"], body);
         if let Some(written) = &written {
             check(&env.env, &Context::new(), written, ty)
@@ -866,7 +876,7 @@ fn laws (f : (n : Nat) → Equal Nat n n) (n : Nat) : Nat = match n { Zero ↦ n
                 })
                 .collect();
             let (tree, it) = (env.prelude_env.itree_id, env.globals["it"]);
-            let mut passed = PassedFunctions::of(env.globals["main"]);
+            let mut passed = PassedFunctions::of(env.globals["main"], BTreeMap::new());
             let body = bodies[0].1;
             let write = |passed: &PassedFunctions| {
                 write_out_names(&env.env, tree, &|_| None, passed, it, body).is_some()

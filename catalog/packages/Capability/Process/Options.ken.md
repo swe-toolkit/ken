@@ -1900,12 +1900,12 @@ All declarations are transparent checked terms over `List`, `Bytes` and
 `trusted_base()` delta is empty. The types `Split`, `Found` and `LettersRead`,
 `find_long` and what it calls are private, and so is the constructor of `Fit`.
 These describe their options:
-`examples/cat`, `examples/base32`, `examples/base64`, `examples/basename`,
-`examples/basenc`, `examples/dirname`, `examples/expand`, `examples/mkdir`,
-`examples/nproc`, `examples/printenv`, `examples/pwd`, `examples/readlink`,
-`examples/realpath`, `examples/rmdir`, `examples/sha256sum`, `examples/uname`
-and `examples/unexpand`. The other consumers
-are `examples/yes`, `examples/sleep`, `examples/id`, `examples/whoami`,
-`examples/groups`, `examples/ls`, `examples/install`, `examples/dircolors`,
-`examples/nice` and
+`examples/base32`, `examples/base64`, `examples/basename`, `examples/basenc`,
+`examples/cat`, `examples/cut`, `examples/dirname`, `examples/expand`,
+`examples/head`, `examples/mkdir`, `examples/nproc`, `examples/printenv`,
+`examples/pwd`, `examples/readlink`, `examples/realpath`, `examples/rmdir`,
+`examples/sha256sum`, `examples/tail`, `examples/tr`, `examples/uname` and
+`examples/unexpand`. The other consumers are `examples/yes`, `examples/sleep`,
+`examples/id`, `examples/whoami`, `examples/groups`, `examples/ls`,
+`examples/install`, `examples/dircolors`, `examples/nice` and
 [`Capability.Filesystem.OwnerChange`](../Filesystem/OwnerChange.ken.md).

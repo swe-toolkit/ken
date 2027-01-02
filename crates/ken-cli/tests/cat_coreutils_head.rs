@@ -1154,8 +1154,8 @@ usage: head [OPTION]... [FILE]...\n\
 Write the first 10 lines of each FILE, or of standard input for - or no FILE.\n\
 With more than one FILE, a header with its name comes before each.\n\
 \n\
-\x20 -n, --lines=[-]N       write the first N lines; with -, all but the last N\n\
 \x20 -c, --bytes=[-]N       write the first N bytes; with -, all but the last N\n\
+\x20 -n, --lines=[-]N       write the first N lines; with -, all but the last N\n\
 \x20 -q, --quiet, --silent  write no headers\n\
 \x20 -v, --verbose          always write headers\n\
 \x20 -z, --zero-terminated  lines end in NUL, not in a newline\n\

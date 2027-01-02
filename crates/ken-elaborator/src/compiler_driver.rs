@@ -3921,6 +3921,12 @@ fn normalize_native_closure(
     let mut forms = Vec::new();
     let mut taken_apart = BTreeMap::new();
     let mut with_parts = Vec::new();
+    // Another object calls the root under its own signature.
+    let recursive = bodies
+        .iter()
+        .map(|(id, _)| *id)
+        .filter(|id| *id != root.id && env.env.is_recursive_transparent(*id));
+    let all_arguments = crate::omega_erasure::all_arguments(&env.env, &work, recursive);
     for symbol in &executable_declarations {
         let id = symbols
             .iter()
@@ -3949,12 +3955,17 @@ fn normalize_native_closure(
         };
         let body = root.body_of(*id, body);
         let checked_as = (*id, level_params.clone(), ty.clone());
-        forms.push((symbol.clone(), *id, checked_as, std::borrow::Cow::Borrowed(body)));
-        // Another object calls the root under its own signature.
+        let body = match all_arguments.get(id) {
+            Some(count) => std::borrow::Cow::Owned(crate::omega_erasure::with_all_arguments(
+                &env.env, ty, body, *count,
+            )),
+            None => std::borrow::Cow::Borrowed(body),
+        };
+        forms.push((symbol.clone(), *id, checked_as, body.clone()));
         if *id == root.id || !level_params.is_empty() || !env.env.is_recursive_transparent(*id) {
             continue;
         }
-        let second = crate::omega_erasure::take_apart(&mut checked, *id, ty, body);
+        let second = crate::omega_erasure::take_apart(&mut checked, *id, ty, &body);
         debug_assert!(
             second.is_ok(),
             "{symbol} has no second form: {:?}",
@@ -3974,7 +3985,7 @@ fn normalize_native_closure(
     }
     work.set_opens_what_computes(one.forms != Forms::First);
     work.set_most_steps(one.most_steps);
-    let mut passed_functions = crate::omega_erasure::PassedFunctions::of(root.id);
+    let mut passed_functions = crate::omega_erasure::PassedFunctions::of(root.id, all_arguments);
     // The first round takes the functions that are passed for a parameter to wait for all of
     // their arguments, and most programs need no other. In `work` only the steps are counted
     // over all rounds. In `checked` stay the definitions of a round before, which nothing

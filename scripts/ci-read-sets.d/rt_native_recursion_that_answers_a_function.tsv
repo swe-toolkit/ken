@@ -1,0 +1,2 @@
+crates/ken-cli/tests/rt_native_recursion_that_answers_a_function.rs	catalog/packages/	ken-cli::rt_native_recursion_that_answers_a_function
+crates/ken-cli/tests/support/native_library.rs	catalog/packages/	ken-cli::rt_native_recursion_that_answers_a_function

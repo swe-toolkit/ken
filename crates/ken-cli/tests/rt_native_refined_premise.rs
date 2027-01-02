@@ -238,6 +238,22 @@ fn s (n : Nat) (k : Nat) (p : Holds (small (Suc k))) (w : Tag (small k) p) : Nat
     );
 }
 
+/// Promise class: durable invariant (`spec/10-kernel/16-observational.md` section 8.2: a
+/// proof is nothing at run time). MEASURED: a match whose arms take a proof, called with one
+/// behind it, builds and prints what the interpreter prints. CLAIMED: the proof goes into
+/// the arms, so none of them answers a function. THE GAP: one program, whose proof has a
+/// type that does not depend on what is matched on.
+#[test]
+fn a_proof_behind_a_match_goes_into_its_arms() {
+    assert_two_ticks(
+        "proof behind a match",
+        "theorem yes (b : Bool) : Equal Bool b b = Refl
+fn s (n : Nat) (p : Holds True) : Nat =
+  (match n { Zero ↦ λq. Suc Zero; Suc m ↦ λq. Suc (s m q) } : Holds True → Nat) p\n",
+        "s (Suc Zero) (yes True)",
+    );
+}
+
 /// `s` over two `Fin n`, with its four arms.
 fn nested(head: &str, arms: [&str; 4]) -> String {
     let [zero_zero, zero_suc, suc_zero, suc_suc] = arms;
@@ -248,17 +264,15 @@ fn nested(head: &str, arms: [&str; 4]) -> String {
     )
 }
 
-/// Promise class: transition sentinel. It retires with
-/// `LANG-NATIVE-RECURSIVE-FUNCTION-ANSWERS-A-FUNCTION`. MEASURED: a recursive function over
-/// two indexed arguments that passes its premise on runs in the interpreter and is refused
-/// by the native build if it answers a function: of a number, or of the premise itself.
-/// CLAIMED: what is refused is the function that a recursive call answers. With a `Nat`
-/// for an answer the same match builds (the next test). THE GAP: lowering past it is
-/// unmeasured.
+/// Promise class: durable invariant (`spec/40-runtime/42-evaluation.md` section 2).
+/// MEASURED: a recursive function over two indexed arguments that passes its premise on
+/// builds and prints what the interpreter prints if it answers a function: of a number, or
+/// of the premise itself. CLAIMED: what it answers gets its argument as a parameter of the
+/// function itself. THE GAP: two programs.
 #[test]
-fn a_recursive_function_that_passes_its_premise_on_and_answers_a_function_is_refused() {
+fn a_recursive_function_that_passes_its_premise_on_answers_a_function() {
     let call = "s (Suc (Suc Zero)) f1 f1 (same (Suc (Suc Zero)) f1 f1)";
-    for (name, declarations, answer, lane) in [
+    for (name, declarations, answer) in [
         (
             "function result",
             nested(
@@ -266,7 +280,6 @@ fn a_recursive_function_that_passes_its_premise_on_and_answers_a_function_is_ref
                 ["λk. Suc k", "λk. k", "λk. k", "λk. s m i j p (Suc k)"],
             ),
             format!("{call} Zero"),
-            ("N0001", "callee is not a closure"),
         ),
         (
             "lambda-bound premise",
@@ -280,15 +293,9 @@ fn a_recursive_function_that_passes_its_premise_on_and_answers_a_function_is_ref
                 ],
             ),
             call.to_string(),
-            ("E0075", "unsupported_dependent_motive"),
         ),
     ] {
-        let source = format!("{HEADER}{declarations}const answer : Nat = {answer}\n{MAIN}");
-        let expected = (0, "tick\ntick\nend\n".to_string());
-        assert_eq!(run_reference(name, &source), expected, "{name}");
-        let (code, text) = native(&source).expect_err(name);
-        assert_eq!(code, lane.0, "{name}: {text}");
-        assert!(text.contains(lane.1), "{name}: {text}");
+        assert_two_ticks(name, &declarations, &answer);
     }
 }
 

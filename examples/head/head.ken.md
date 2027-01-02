@@ -27,17 +27,16 @@ pieces](#where-the-reads-split-does-not-show), and that is proved here.
 1. [The entry point](#the-entry-point)
 2. [Options and operands](#options-and-operands)
 3. [The old form](#the-old-form)
-4. [Long options](#long-options)
-5. [Numbers](#numbers)
-6. [What to write](#what-to-write)
-7. [Where the reads split does not show](#where-the-reads-split-does-not-show)
-8. [The operands in turn](#the-operands-in-turn)
-9. [Reading](#reading)
-10. [Output and messages](#output-and-messages)
-11. [Exit codes](#exit-codes)
-12. [Divergences from GNU](#divergences-from-gnu)
-13. [Time and memory](#time-and-memory)
-14. [Authoring findings](#authoring-findings)
+4. [Numbers](#numbers)
+5. [What to write](#what-to-write)
+6. [Where the reads split does not show](#where-the-reads-split-does-not-show)
+7. [The operands in turn](#the-operands-in-turn)
+8. [Reading](#reading)
+9. [Output and messages](#output-and-messages)
+10. [Exit codes](#exit-codes)
+11. [Divergences from GNU](#divergences-from-gnu)
+12. [Time and memory](#time-and-memory)
+13. [Authoring findings](#authoring-findings)
 
 ## The entry point
 
@@ -50,21 +49,41 @@ options.
 ```ken
 program capabilities FS ReadOnly "/" FollowWithinScope, RootExecution Allow
 
-import Capability.Console.Text (write)
+import Capability.Process.Exit (host_bind, host_pure)
 
-import Capability.Process.Environment (environment_value)
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    MkDescribed,
+    OwnText,
+    Refusal,
+    ValueMustFollow,
+    Valueless,
+    first_operand_ends,
+    letter,
+    letter_and_name,
+    misuse,
+    only_name,
+    options_help,
+    read_described)
 
-import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.Process.Report
+  (MkPieceRule,
+    PieceRule,
+    Report,
+    RunEnds,
+    Sent,
+    StillOpen,
+    complain,
+    finish,
+    finish_early,
+    no_report,
+    put_piece)
 
-import Capability.System.ErrorText
-  (LostOutput,
-    NoneLost,
-    after_message,
-    after_write,
-    io_error_errno,
-    io_error_text,
-    resource_io_error,
-    write_error_text)
+import Capability.System.ErrorText (resource_error_text)
 
 import Capability.System.IO (Again, Done, InputChunk, InputEnd, InputOctets, Turn)
 
@@ -85,24 +104,20 @@ import Capability.System.Operand
     piece_length,
     withOperand)
 
-import Core.Classes.LawfulClasses (bytes_deceq_eq)
+import Core.Classes.LawfulClasses (bool_or)
 
 import Core.Logic.Transport (cong)
 
-import Data.Binary.BytesJoin (bytes_join)
+import Data.Binary.BytesJoin (around, bytes_join, one_octet)
 
-import Data.Collections.Derived (filter, list_append, reverse)
+import Data.Collections.Derived (list_append, map, reverse)
 
 import Data.Collections.List (list_concat, reverse_onto)
 
 import Data.Collections.StepThrough
   (MkStepped, Stepped, pass_pieces, pieces_do_not_show, stepped_written)
 
-import Data.Sums.Combinators (is_some)
-
 import Data.Text.CountText (MkCounted, leading_digits, size_units, whole_size)
-
-import Data.Text.Digits (is_digit)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
@@ -116,8 +131,8 @@ proc main
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput argv env _ ↦
-          match read_arguments (is_some Bytes (environment_value b"POSIXLY_CORRECT" env)) argv {
-            Err ending ↦ finish_early ending;
+          match read_arguments (first_operand_ends env) argv {
+            Err ending ↦ finish_early ReadOnly b"head" ending;
             Ok settings ↦ head_settled cap settings
           }
       }
@@ -129,10 +144,20 @@ proc main
 Options may come before, between or after the operands, until `--`. A lone `-`
 and an empty argument are operands. Letters may share a cluster, and `-n` and
 `-c` take the rest of theirs as the value, or else the next argument, so `-qn2`
-is `-q -n 2`. The arguments are read in order. The first `--help`, `--version`
-or refused option ends the reading, before any file is opened.
+is `-q -n 2`. A long name may be shortened, so `--li` is `--lines`. The arguments
+are read in order. The first `--help`, `--version` or refused option ends the
+reading, before any file is opened.
 
 The last of `-n` and `-c` counts, and so does the last of `-q` and `-v`.
+
+`Capability.Process.Options` does this, and makes the text of `--help` from the
+options that are described here. They stand in the order in which GNU lists the
+names if a start fits several. Two kinds are not in the help:
+
+- GNU takes `---presume-input-pipe`, which its own help does not name. It changes
+  nothing that can be seen, so it is taken and ignored here.
+- A digit among the letters is refused with a message of its own, since it is only
+  good in [the old form](#the-old-form).
 
 ```ken
 -- What N counts.
@@ -149,113 +174,136 @@ data Settings = MkSettings Counted Amount Headers UInt8 (List Bytes)
 
 const no_settings : Settings = MkSettings Lines (Leading 10) IfSeveral 10 (Nil Bytes)
 
--- Why the options ended the run: a refusal for stderr or a text for stdout.
-data Ending = Refusal Bytes | OwnText Bytes
+-- The tool's own name for each option.
+data Meaning =
+  Counts Counted
+  | Heads Headers
+  | EndsWithNul
+  | Ignored
+  | Misplaced UInt8
+  | PrintsHelp
+  | PrintsVersion
 
--- What one argument leaves: settings to go on with, an option that still needs
--- its value with the message for a missing one, or the end of the run.
-data Step = Continue Settings | WantsValue Counted Settings Bytes | Stop Ending
+const options : List (Described Meaning) =
+  list_append
+    (Described Meaning)
+    amount_options
+    (Cons
+      (Described Meaning)
+      (only_name Meaning b"---presume-input-pipe" Valueless b"ignored" Ignored)
+      (list_append (Described Meaning) other_options digit_options))
+
+const amount_options : List (Described Meaning) =
+  Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'c'
+      Proved
+      b"--bytes"
+      (ValueMustFollow b"[-]N")
+      b"write the first N bytes; with -, all but the last N"
+      (Counts Octets))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'n'
+      Proved
+      b"--lines"
+      (ValueMustFollow b"[-]N")
+      b"write the first N lines; with -, all but the last N"
+      (Counts Lines))
+  (Nil (Described Meaning)))
+
+const other_options : List (Described Meaning) =
+  Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Cons UInt8 (letter 'q' Proved) (Nil UInt8))
+      (Cons Bytes b"--quiet" (Cons Bytes b"--silent" (Nil Bytes)))
+      Valueless
+      (Cons Bytes b"write no headers" (Nil Bytes))
+      (Heads Never))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'v'
+      Proved
+      b"--verbose"
+      Valueless
+      b"always write headers"
+      (Heads Always))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'z'
+      Proved
+      b"--zero-terminated"
+      Valueless
+      b"lines end in NUL, not in a newline"
+      EndsWithNul)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning))))))
+
+const digit_options : List (Described Meaning) =
+  map UInt8 (Described Meaning) digit_option (bytes_to_list b"0123456789")
+
+fn digit_option (digit : UInt8) : Described Meaning =
+  MkDescribed
+    Meaning
+    (Cons UInt8 digit (Nil UInt8))
+    (Nil Bytes)
+    Valueless
+    (Nil Bytes)
+    (Misplaced digit)
+
+const help_text : Bytes =
+  bytes_join
+    (Cons Bytes b"usage: head [OPTION]... [FILE]...\n"
+    (Cons
+      Bytes
+      b"Write the first 10 lines of each FILE, or of standard input for - or no FILE.\n"
+    (Cons Bytes b"With more than one FILE, a header with its name comes before each.\n"
+    (Cons Bytes b"\n"
+    (Cons
+      Bytes
+      (options_help Meaning (list_append (Described Meaning) amount_options other_options))
+    (Cons Bytes b"\n"
+    (Cons
+      Bytes
+      b"N may end in b (512), K (1024), KB (1000), M, MB, and so on for G T P E Z Y R Q.\n"
+    (Nil Bytes))))))))
 
 fn read_options (posix : Bool) (seen : Settings) (argv : List Bytes) : Result Ending Settings =
-  match argv {
-    Nil ↦ Ok Ending Settings seen;
-    Cons first rest ↦
-      match argument_kind first {
-        Operand ↦
-          match posix {
-            True ↦ Ok Ending Settings (with_operands seen argv);
-            False ↦ read_options posix (with_operand seen first) rest
+  read_described Meaning Settings b"head" options posix after_argument seen argv
+
+fn after_argument (seen : Settings) (chosen : Chosen Meaning) : Result Ending Settings =
+  match chosen {
+    ChosenOperand operand ↦ Ok Ending Settings (with_operand seen operand);
+    ChosenOption meaning value ↦
+      match meaning {
+        Counts counted ↦
+          match value {
+            Some text ↦ with_amount counted seen text;
+            -- Not reached: `-n` and `-c` come with a value, by their rule.
+            None ↦ Ok Ending Settings seen
           };
-        EndOfOptions ↦ Ok Ending Settings (with_operands seen rest);
-        ShortOptions letters ↦
-          match read_letters seen letters {
-            Stop ending ↦ Err Ending Settings ending;
-            Continue settings ↦ read_options posix settings rest;
-            WantsValue counted settings missing ↦
-              match rest {
-                Nil ↦ Err Ending Settings (Refusal missing);
-                Cons value more ↦
-                  match with_amount counted settings value {
-                    Err ending ↦ Err Ending Settings ending;
-                    Ok changed ↦ read_options posix changed more
-                  }
-              }
-          };
-        LongOption name ↦
-          match read_long seen first (split_value name) {
-            Stop ending ↦ Err Ending Settings ending;
-            Continue settings ↦ read_options posix settings rest;
-            WantsValue counted settings missing ↦
-              match rest {
-                Nil ↦ Err Ending Settings (Refusal missing);
-                Cons value more ↦
-                  match with_amount counted settings value {
-                    Err ending ↦ Err Ending Settings ending;
-                    Ok changed ↦ read_options posix changed more
-                  }
-              }
-          }
+        Heads headers ↦ Ok Ending Settings (with_headers headers seen);
+        EndsWithNul ↦ Ok Ending Settings (with_nul seen);
+        Ignored ↦ Ok Ending Settings seen;
+        Misplaced digit ↦ Err Ending Settings (bad_trailing digit);
+        PrintsHelp ↦ Err Ending Settings (OwnText help_text);
+        PrintsVersion ↦ Err Ending Settings (OwnText b"head (Ken examples)\n")
       }
-  }
-
-data Argument = Operand | EndOfOptions | LongOption (List UInt8) | ShortOptions (List UInt8)
-
-fn argument_kind (argument : Bytes) : Argument =
-  match bytes_to_list argument {
-    Nil ↦ Operand;
-    Cons first rest ↦
-      match first {
-        45 ↦
-          match rest {
-            Nil ↦ Operand;
-            Cons second name ↦
-              match second {
-                45 ↦
-                  match name {
-                    Nil ↦ EndOfOptions;
-                    Cons _ _ ↦ LongOption name
-                  };
-                _ ↦ ShortOptions rest
-              }
-          };
-        _ ↦ Operand
-      }
-  }
-
-fn read_letters (seen : Settings) (letters : List UInt8) : Step =
-  match letters {
-    Nil ↦ Continue seen;
-    Cons letter more ↦
-      match letter {
-        99 ↦ letter_value Octets seen letter more;
-        110 ↦ letter_value Lines seen letter more;
-        113 ↦ read_letters (with_headers Never seen) more;
-        118 ↦ read_letters (with_headers Always seen) more;
-        122 ↦ read_letters (with_nul seen) more;
-        _ ↦
-          match is_digit letter {
-            True ↦ Stop (bad_trailing letter);
-            False ↦ Stop (misuse (around b"invalid option -- '" (one_octet letter) b"'"))
-          }
-      }
-  }
-
-fn letter_value
-      (counted : Counted) (seen : Settings) (letter : UInt8) (value : List UInt8)
-    : Step =
-  match value {
-    Nil ↦
-      WantsValue
-        counted
-        seen
-        (with_hint (around b"option requires an argument -- '" (one_octet letter) b"'"));
-    Cons _ _ ↦ after_value (with_amount counted seen (list_to_bytes value))
-  }
-
-fn after_value (read : Result Ending Settings) : Step =
-  match read {
-    Err ending ↦ Stop ending;
-    Ok settings ↦ Continue settings
   }
 
 fn with_amount (counted : Counted) (seen : Settings) (value : Bytes) : Result Ending Settings =
@@ -293,21 +341,8 @@ fn with_operand (seen : Settings) (operand : Bytes) : Settings =
       MkSettings counted amount headers end (Cons Bytes operand operands)
   }
 
-fn with_operands (seen : Settings) (more : List Bytes) : Settings =
-  match more {
-    Nil ↦ seen;
-    Cons operand rest ↦ with_operands (with_operand seen operand) rest
-  }
-
-fn one_octet (octet : UInt8) : Bytes = list_to_bytes (Cons UInt8 octet (Nil UInt8))
-
-fn misuse (problem : Bytes) : Ending = Refusal (with_hint problem)
-
-fn with_hint (problem : Bytes) : Bytes =
-  bytes_concat problem b"\nTry 'head --help' for more information."
-
 fn bad_trailing (letter : UInt8) : Ending =
-  misuse (bytes_concat b"invalid trailing option -- " (one_octet letter))
+  misuse b"head" (bytes_concat b"invalid trailing option -- " (one_octet letter))
 ```
 
 ## The old form
@@ -376,146 +411,6 @@ fn with_leading (number : Int) (seen : Settings) : Settings =
     MkSettings counted _ headers end operands ↦
       MkSettings counted (Leading number) headers end operands
   }
-```
-
-## Long options
-
-A long option may be shortened to any prefix that fits one name only, so `--li`
-is `--lines`. The table is in the order in which GNU lists the names when a
-prefix is ambiguous. GNU also takes `---presume-input-pipe`, which its help does
-not name. It changes nothing that can be seen, so it is taken and ignored here.
-
-```ken
-data LongKind =
-  LongAmount Counted
-  | LongHeaders Headers
-  | LongNul
-  | LongIgnored
-  | LongText Bytes
-
-data LongName = MkLongName Bytes LongKind
-
-const long_names : List LongName =
-  Cons
-    LongName
-    (MkLongName b"--bytes" (LongAmount Octets))
-    (Cons LongName (MkLongName b"--lines" (LongAmount Lines))
-    (Cons LongName (MkLongName b"---presume-input-pipe" LongIgnored)
-    (Cons LongName (MkLongName b"--quiet" (LongHeaders Never))
-    (Cons LongName (MkLongName b"--silent" (LongHeaders Never))
-    (Cons LongName (MkLongName b"--verbose" (LongHeaders Always))
-    (Cons LongName (MkLongName b"--zero-terminated" LongNul)
-    (Cons LongName (MkLongName b"--help" (LongText help_text))
-    (Cons LongName (MkLongName b"--version" (LongText b"head (Ken examples)\n"))
-    (Nil LongName)))))))))
-
--- A long option's name without its dashes, and what follows the first `=`.
-data Long = MkLong (List UInt8) (Option Bytes)
-
-fn split_value (octets : List UInt8) : Long =
-  match octets {
-    Nil ↦ MkLong (Nil UInt8) (None Bytes);
-    Cons first rest ↦
-      match first {
-        61 ↦ MkLong (Nil UInt8) (Some Bytes (list_to_bytes rest));
-        _ ↦
-          match split_value rest {
-            MkLong name value ↦ MkLong (Cons UInt8 first name) value
-          }
-      }
-  }
-
--- No name starts with another, so a full name is a prefix of itself only.
-fn read_long (seen : Settings) (argument : Bytes) (long : Long) : Step =
-  match long {
-    MkLong octets value ↦
-      match filter LongName
-        (long_starts_with (bytes_concat b"--" (list_to_bytes octets)))
-        long_names {
-        Nil ↦ Stop (misuse (around b"unrecognized option '" argument b"'"));
-        Cons only more ↦
-          match more {
-            Nil ↦ chosen seen only value;
-            Cons _ _ ↦
-              Stop
-                (misuse
-                  (bytes_concat
-                    (around b"option '" argument b"' is ambiguous; possibilities:")
-                    (possibilities (Cons LongName only more))))
-          }
-      }
-  }
-
-fn long_starts_with (start : Bytes) (entry : LongName) : Bool =
-  match entry {
-    MkLongName name _ ↦ is_start_of start name
-  }
-
-fn is_start_of (start : Bytes) (text : Bytes) : Bool =
-  match bytes_slice text 0 (bytes_length start) {
-    None ↦ False;
-    Some found ↦ bytes_deceq_eq found start
-  }
-
-fn possibilities (names : List LongName) : Bytes =
-  match names {
-    Nil ↦ b"";
-    Cons entry more ↦
-      match entry {
-        MkLongName name _ ↦ bytes_concat (around b" '" name b"'") (possibilities more)
-      }
-  }
-
-fn chosen (seen : Settings) (found : LongName) (value : Option Bytes) : Step =
-  match found {
-    MkLongName name kind ↦
-      match kind {
-        LongAmount counted ↦
-          match value {
-            None ↦
-              WantsValue
-                counted
-                seen
-                (with_hint (around b"option '" name b"' requires an argument"));
-            Some given ↦ after_value (with_amount counted seen given)
-          };
-        LongHeaders headers ↦ without_value name value (Continue (with_headers headers seen));
-        LongNul ↦ without_value name value (Continue (with_nul seen));
-        LongIgnored ↦ without_value name value (Continue seen);
-        LongText text ↦ without_value name value (Stop (OwnText text))
-      }
-  }
-
-fn without_value (name : Bytes) (value : Option Bytes) (step : Step) : Step =
-  match value {
-    None ↦ step;
-    Some _ ↦ Stop (misuse (around b"option '" name b"' doesn't allow an argument"))
-  }
-
-const help_text : Bytes =
-  bytes_join
-    (Cons Bytes b"usage: head [OPTION]... [FILE]...\n"
-    (Cons
-      Bytes
-      b"Write the first 10 lines of each FILE, or of standard input for - or no FILE.\n"
-    (Cons Bytes b"With more than one FILE, a header with its name comes before each.\n"
-    (Cons Bytes b"\n"
-    (Cons
-      Bytes
-      b"  -n, --lines=[-]N       write the first N lines; with -, all but the last N\n"
-    (Cons
-      Bytes
-      b"  -c, --bytes=[-]N       write the first N bytes; with -, all but the last N\n"
-    (Cons Bytes b"  -q, --quiet, --silent  write no headers\n"
-    (Cons Bytes b"  -v, --verbose          always write headers\n"
-    (Cons Bytes b"  -z, --zero-terminated  lines end in NUL, not in a newline\n"
-    (Cons Bytes b"      --help             print this text\n"
-    (Cons Bytes b"      --version          print the tool's name\n"
-    (Cons Bytes b"\n"
-    (Cons
-      Bytes
-      b"N may end in b (512), K (1024), KB (1000), M, MB, and so on for G T P E Z Y R Q.\n"
-    (Nil Bytes))))))))))))))
 ```
 
 ## Numbers
@@ -776,9 +671,9 @@ and not read.
 -- headers.
 data Plan = MkPlan Item Owed Bool
 
--- Whether a header has been written, whether every operand was fine, the record
--- of standard output, and octets of standard input that were read and not used.
-data Progress = MkProgress Bool Bool Output Bytes
+-- Whether a header has been written, what has failed so far, and octets of standard input
+-- that were read and not used.
+data Progress = MkProgress Bool Report Bytes
 
 proc head_settled
       (cap : Cap ReadOnly) (settings : Settings)
@@ -808,7 +703,7 @@ proc head_settled
               Always ↦ True;
               IfSeveral ↦ is_several names
             }))
-          (MkProgress False True nothing_written b"")
+          (MkProgress False no_report b"")
           names
   }
 
@@ -829,7 +724,7 @@ proc head_each
   match names {
     Nil ↦
       match progress {
-        MkProgress _ fine output _ ↦ finish fine output
+        MkProgress _ report _ ↦ finish ReadOnly b"head" report
       };
     Cons name rest ↦
       host_bind
@@ -839,12 +734,12 @@ proc head_each
         (head_operand cap plan progress name)
         (λwent.
           match went {
-            Halted halt ↦ give_up halt;
+            Halted report ↦ finish ReadOnly b"head" report;
             GoneOn next ↦ head_each cap plan next rest
           })
   }
 
-data Went = GoneOn Progress | Halted Halt
+data Went = GoneOn Progress | Halted Report
 
 proc head_operand
       (cap : Cap ReadOnly) (plan : Plan) (progress : Progress) (name : Bytes)
@@ -852,9 +747,9 @@ proc head_operand
     visits [FS, Console] =
   host_bind
     ReadOnly
-    (OperandAnswer (Fed Copying Halt))
+    (OperandAnswer (Fed Copying Report))
     Went
-    (withOperand ReadOnly (Fed Copying Halt) cap name (head_source plan name progress))
+    (withOperand ReadOnly (Fed Copying Report) cap name (head_source plan name progress))
     (λanswer.
       match answer {
         OperandUnopened why ↦ failed (cannot_open name why) progress;
@@ -867,7 +762,7 @@ proc head_operand
             (head_ended plan name progress fed)
             (λwent.
               match went {
-                Halted halt ↦ host_pure ReadOnly Went (Halted halt);
+                Halted report ↦ host_pure ReadOnly Went (Halted report);
                 GoneOn next ↦ failed (cannot_read name why) next
               })
       })
@@ -875,28 +770,29 @@ proc head_operand
 -- Writes the header and then what is owed of one source.
 proc head_source
       (plan : Plan) (name : Bytes) (progress : Progress) (source : Source)
-    : HostIO ReadOnly (Fed Copying Halt)
+    : HostIO ReadOnly (Fed Copying Report)
     visits [FS, Console] =
   match plan {
     MkPlan item owed headers ↦
       match progress {
-        MkProgress headed _ output unused ↦
+        MkProgress headed report unused ↦
           host_bind
             ReadOnly
-            (Result Halt Output)
-            (Fed Copying Halt)
+            Sent
+            (Fed Copying Report)
             (match headers {
-              False ↦ host_pure ReadOnly (Result Halt Output) (Ok Halt Output output);
-              True ↦ put (header headed (shown_name name)) output
+              False ↦ host_pure ReadOnly Sent (StillOpen report);
+              True ↦ put (header headed (shown_name name)) report
             })
-            (λput_header.
-              match put_header {
-                Err halt ↦ host_pure ReadOnly (Fed Copying Halt) (FedUntil Copying Halt halt);
-                Ok ready ↦
+            (λsent.
+              match sent {
+                RunEnds last ↦
+                  host_pure ReadOnly (Fed Copying Report) (FedUntil Copying Report last);
+                StillOpen ready ↦
                   feed
                     ReadOnly
                     Copying
-                    Halt
+                    Report
                     (next_piece item source)
                     (head_piece item)
                     (MkCopying
@@ -911,11 +807,11 @@ proc head_source
   }
 
 proc head_ended
-      (plan : Plan) (name : Bytes) (progress : Progress) (fed : Fed Copying Halt)
+      (plan : Plan) (name : Bytes) (progress : Progress) (fed : Fed Copying Report)
     : HostIO ReadOnly Went
     visits [Console] =
   match fed {
-    FedUntil halt ↦ host_pure ReadOnly Went (Halted halt);
+    FedUntil report ↦ host_pure ReadOnly Went (Halted report);
     FedToEnd reached ↦
       host_pure ReadOnly Went (GoneOn (after_source plan name progress reached));
     FedToFailure reached why ↦
@@ -929,13 +825,12 @@ fn after_source
   match plan {
     MkPlan _ _ headers ↦
       match progress {
-        MkProgress headed fine _ unused ↦
+        MkProgress headed _ unused ↦
           match reached {
-            MkCopying _ rest output ↦
+            MkCopying _ rest report ↦
               MkProgress
-                (either headed headers)
-                fine
-                output
+                (bool_or headed headers)
+                report
                 (match is_standard_input name {
                   True ↦ rest;
                   False ↦ unused
@@ -967,28 +862,24 @@ fn header (headed : Bool) (name : Bytes) : Bytes =
 
 proc failed (problem : Bytes) (progress : Progress) : HostIO ReadOnly Went visits [Console] =
   match progress {
-    MkProgress headed _ output unused ↦
+    MkProgress headed report unused ↦
       host_bind
         ReadOnly
-        (Result IOError Unit)
+        Report
         Went
-        (report problem)
-        (λ_.
-          host_pure
-            ReadOnly
-            Went
-            (GoneOn (MkProgress headed False (with_message output) unused)))
+        (complain ReadOnly b"head" problem report)
+        (λlater. host_pure ReadOnly Went (GoneOn (MkProgress headed later unused)))
   }
 
 fn cannot_open (name : Bytes) (why : ResourceError) : Bytes =
   bytes_concat
     (around b"cannot open " (shell_escape_always_bytes name) b" for reading: ")
-    (resource_reason why)
+    (resource_error_text why)
 
 fn cannot_read (name : Bytes) (why : ResourceError) : Bytes =
   bytes_concat
     (around b"error reading " (shell_escape_always_bytes name) b": ")
-    (resource_reason why)
+    (resource_error_text why)
 ```
 
 ## Reading
@@ -1010,9 +901,8 @@ is owed, then the octets that were kept, and else no more than is wanted.
 -- Reads the next chunk, of so many octets at most.
 const Source : Type = Int → HostIO ReadOnly InputChunk
 
--- What is owed, octets that were read and not used yet, and the record of standard
--- output.
-data Copying = MkCopying Owed Bytes Output
+-- What is owed, octets that were read and not used yet, and what has failed so far.
+data Copying = MkCopying Owed Bytes Report
 
 -- Nothing is read if nothing is owed.
 proc next_piece
@@ -1041,27 +931,27 @@ fn is_owed (owed : Owed) : Bool =
 
 proc head_piece
       (item : Item) (copying : Copying) (piece : Bytes)
-    : HostIO ReadOnly (Turn Copying Halt)
+    : HostIO ReadOnly (Turn Copying Report)
     visits [Console] =
   match copying {
-    MkCopying owed _ output ↦
+    MkCopying owed _ report ↦
       match select item owed piece {
         MkSelected text still ↦
           host_bind
             ReadOnly
-            (Result Halt Output)
-            (Turn Copying Halt)
-            (put text output)
+            Sent
+            (Turn Copying Report)
+            (put text report)
             (λsent.
               host_pure
                 ReadOnly
-                (Turn Copying Halt)
+                (Turn Copying Report)
                 (match sent {
-                  Err halt ↦ Done Copying Halt halt;
-                  Ok last ↦
+                  RunEnds last ↦ Done Copying Report last;
+                  StillOpen last ↦
                     Again
                       Copying
-                      Halt
+                      Report
                       (MkCopying still (unused_part still piece (bytes_length text)) last)
                 }))
       }
@@ -1100,145 +990,21 @@ fn unused_part (still : Owed) (chunk : Bytes) (used : Int) : Bytes =
 
 ## Output and messages
 
-Text that standard output refuses is recorded as in
-`Capability.System.ErrorText`, and the run goes on. The end of the run reports
-the loss as `head: write error`, with the reason unless a message came after the
-last lost text.
+`Capability.Process.Report` has the record of what has failed, the messages and
+the exit code. Text that standard output refuses is recorded, and the run goes on.
+The end of the run reports the loss as `head: write error`, with the reason unless a
+message came after the last lost text.
 
 GNU collects its output in 4096 octets. When more than that is lost at once, it
-says `head: error writing 'standard output'` and ends the run there. So the
-record also counts the octets since the last message. If the reader of a pipe has
-gone, the run ends at once and nothing is printed.
+says `head: error writing 'standard output'` and ends the run there. So the record
+also counts the octets since the last message. If the reader of a pipe has gone, the
+run ends at once and nothing is printed.
 
 ```ken
--- The octets written since the last message, and what was lost.
-data Output = MkOutput Int LostOutput
+const lost_pieces : PieceRule = MkPieceRule 4096 b"error writing 'standard output'"
 
-const nothing_written : Output = MkOutput 0 NoneLost
-
--- Why standard output ends the run.
-data Halt = ReaderGone | Refused IOError
-
-proc put
-      (text : Bytes) (output : Output)
-    : HostIO ReadOnly (Result Halt Output)
-    visits [Console] =
-  match text {
-    b"" ↦ host_pure ReadOnly (Result Halt Output) (Ok Halt Output output);
-    _ ↦
-      host_bind
-        ReadOnly
-        (Result IOError Unit)
-        (Result Halt Output)
-        (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stdout text))
-        (λsent.
-          host_pure
-            ReadOnly
-            (Result Halt Output)
-            (match output {
-              MkOutput before lost ↦
-                recorded (add_int before (bytes_length text)) sent (after_write sent lost)
-            }))
-  }
-
-fn recorded
-      (total : Int) (sent : Result IOError Unit) (lost : LostOutput)
-    : Result Halt Output =
-  match sent {
-    Ok _ ↦ Ok Halt Output (MkOutput total lost);
-    Err cause ↦
-      match is_broken_pipe cause {
-        True ↦ Err Halt Output ReaderGone;
-        False ↦
-          match leq_int 4096 total {
-            True ↦ Err Halt Output (Refused cause);
-            False ↦ Ok Halt Output (MkOutput total lost)
-          }
-      }
-  }
-
-fn is_broken_pipe (cause : IOError) : Bool =
-  match io_error_errno cause {
-    None ↦ False;
-    Some errno ↦ eq_int errno 32
-  }
-
-fn with_message (output : Output) : Output =
-  match output {
-    MkOutput _ lost ↦ MkOutput 0 (after_message lost)
-  }
-
-proc finish (fine : Bool) (output : Output) : HostIO ReadOnly ExitCode visits [Console] =
-  match output {
-    MkOutput _ lost ↦
-      match write_error_text lost {
-        Some problem ↦ complain problem;
-        None ↦
-          host_pure
-            ReadOnly
-            ExitCode
-            (match fine {
-              True ↦ ExitCode.Success;
-              False ↦ ExitCode.Failure 1
-            })
-      }
-  }
-
-proc give_up (halt : Halt) : HostIO ReadOnly ExitCode visits [Console] =
-  match halt {
-    ReaderGone ↦ host_pure ReadOnly ExitCode (ExitCode.Failure 1);
-    Refused cause ↦
-      complain (bytes_concat b"error writing 'standard output': " (io_error_text cause))
-  }
-
-proc finish_early (ending : Ending) : HostIO ReadOnly ExitCode visits [Console] =
-  match ending {
-    Refusal problem ↦ complain problem;
-    OwnText text ↦
-      host_bind
-        ReadOnly
-        (Result Halt Output)
-        ExitCode
-        (put text nothing_written)
-        (λsent.
-          match sent {
-            Err halt ↦ give_up halt;
-            Ok output ↦ finish True output
-          })
-  }
-
--- Writes `head: ` and the message to stderr.
-proc report (message : Bytes) : HostIO ReadOnly (Result IOError Unit) visits [Console] =
-  host_console
-    ReadOnly
-    (Result IOError Unit)
-    (write ConsoleStream.Stderr (around b"head: " message b"\n"))
-
--- Reports the message and exits with 1, whether or not it could be written.
-proc complain (message : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
-  host_bind
-    ReadOnly
-    (Result IOError Unit)
-    ExitCode
-    (report message)
-    (λ_. host_pure ReadOnly ExitCode (ExitCode.Failure 1))
-
--- A host error has the C library's text. Every other resource failure is the
--- tool's own and has no errno.
-fn resource_reason (failure : ResourceError) : Bytes =
-  match resource_io_error failure {
-    Some cause ↦ io_error_text cause;
-    None ↦ b"Unrecognized error"
-  }
-
-fn around (before : Bytes) (text : Bytes) (after_it : Bytes) : Bytes =
-  bytes_concat before (bytes_concat text after_it)
-
-fn either (a : Bool) (b : Bool) : Bool =
-  match a {
-    True ↦ True;
-    False ↦ b
-  }
+proc put (text : Bytes) (report : Report) : HostIO ReadOnly Sent visits [Console] =
+  put_piece ReadOnly b"head" lost_pieces text report
 ```
 
 ## Exit codes
@@ -1320,5 +1086,3 @@ cost for a list cell and a few calls.
 - **A name of the host's.** A pure function of this file that was called `release`
   was refused with `false purity or effect escape`: the effect check took it for
   the host's operation of that name. Nothing said that the name was in use.
-- **Copied code.** The option loop follows `examples/wc`. No catalog package holds
-  an option parser.

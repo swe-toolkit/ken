@@ -94,6 +94,8 @@ enum Stdout {
     Kept,
     /// `/dev/full`, which refuses every write.
     Full,
+    /// A file that takes so many octets and refuses the rest.
+    Room(u64),
     /// `/dev/null`, open for reading only.
     ReadOnly,
     /// A pipe that nobody reads.
@@ -718,6 +720,20 @@ fn run_row(
     Ok((exit, with_record - HELD.load(Relaxed)))
 }
 
+/// From here on, no file of this process and of what it starts can grow past so many octets: a
+/// write beyond that fails with EFBIG.
+fn limit_files_to(octets: u64) {
+    let limit = libc::rlimit {
+        rlim_cur: octets,
+        rlim_max: octets,
+    };
+    // SAFETY: `limit` is valid for the call, and both calls bind only this forked child.
+    unsafe {
+        assert_ne!(libc::signal(libc::SIGXFSZ, libc::SIG_IGN), libc::SIG_ERR);
+        assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &limit), 0);
+    }
+}
+
 /// The memory of one run, as octets asked of the allocator.
 #[derive(Debug)]
 struct Memory {
@@ -887,7 +903,7 @@ fn run_in_child(program: &mut Option<Program>, row: &Row, dir: &Path) -> Seen {
         }
     };
     let stdout = match row.stdout {
-        Stdout::Kept => File::create(at("stdout")).unwrap(),
+        Stdout::Kept | Stdout::Room(_) => File::create(at("stdout")).unwrap(),
         Stdout::Full => File::options().write(true).open("/dev/full").unwrap(),
         Stdout::ReadOnly => File::open("/dev/null").unwrap(),
         // The reader is dropped here.
@@ -905,6 +921,9 @@ fn run_in_child(program: &mut Option<Program>, row: &Row, dir: &Path) -> Seen {
         let held = HELD.load(Relaxed);
         MOST.store(held, Relaxed);
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if let Stdout::Room(octets) = row.stdout {
+                limit_files_to(octets);
+            }
             run_row(program, row, dir, streams, kept.path())
         }));
         let most = MOST.load(Relaxed);
@@ -1365,21 +1384,23 @@ usage: tail [OPTION]... [FILE]...\n\
 Write the last 10 lines of each FILE, or of standard input for - or no FILE.\n\
 With more than one FILE, a header with its name comes before each.\n\
 \n\
-\x20 -n, --lines=[+]N       write the last N lines; with +, from line N on\n\
-\x20 -c, --bytes=[+]N       write the last N bytes; with +, from byte N on\n\
-\x20 -q, --quiet, --silent  write no headers\n\
-\x20 -v, --verbose          always write headers\n\
-\x20 -z, --zero-terminated  lines end in NUL, not in a newline\n\
-\x20     --help             print this text\n\
-\x20     --version          print the tool's name\n\
-\n\
-\x20 -f, --follow[=HOW]     go on writing what is added to each FILE; HOW is\n\
-\x20                        descriptor, the default, or name\n\
-\x20 -F                     --follow=name --retry\n\
-\x20     --retry            look for a FILE again that cannot be opened\n\
-\x20 -s, --sleep-interval=N wait N seconds between two looks, 1 if not given\n\
-\x20     --max-unchanged-stats=N, --pid=PID\n\
-\x20                        are read; following with a PID is refused\n\
+\x20 -c, --bytes=[+]N        write the last N bytes; with +, from byte N on\n\
+\x20 -f                      go on writing what is added to each FILE\n\
+\x20     --follow[=HOW]      the same; HOW is descriptor, the default, or\n\
+\x20                         name, for the file that FILE names at the time\n\
+\x20 -F                      --follow=name --retry\n\
+\x20 -n, --lines=[+]N        write the last N lines; with +, from line N on\n\
+\x20     --max-unchanged-stats=N\n\
+\x20                         read and ignored\n\
+\x20     --pid=PID           read; following with a PID is refused\n\
+\x20 -q, --quiet             write no headers\n\
+\x20     --retry             look for a FILE again that cannot be opened\n\
+\x20     --silent            the same as --quiet\n\
+\x20 -s, --sleep-interval=N  wait N seconds between two looks, 1 if not given\n\
+\x20 -v, --verbose           always write headers\n\
+\x20 -z, --zero-terminated   lines end in NUL, not in a newline\n\
+\x20     --help              print this text\n\
+\x20     --version           print the tool's name\n\
 \n\
 N may end in b (512), K (1024), KB (1000), M, MB, and so on for G T P E Z Y R Q.\n\
 ";
@@ -1423,6 +1444,27 @@ fn ways_to_follow_match_gnu() {
     check_following(
         "ways_to_follow_match_gnu",
         &["follow more", "follow both scripts", "follow lost"],
+    );
+}
+
+/// AC-1. Promise class: normative compatibility vector; GNU's output, message and exit code.
+/// MEASURED: a first look that writes 6,021 octets, and two octets after it that are lost.
+/// CLAIMED: what earlier looks wrote does not count for a later loss, which would end the run
+/// with the message for a large one. THE GAP: one size.
+#[test]
+fn a_small_loss_after_a_large_look_matches_gnu() {
+    let part = format!("{}\n", "x".repeat(2999));
+    let output = format!("==> f <==\n{part}\n==> g <==\n{part}");
+    let setup = format!("printf '{}\\n' >f; cp f g", "x".repeat(2999));
+    let row = Row::new("", "-n +1 -f f g")
+        .into(Stdout::Room(output.len() as u64))
+        .gives(output.as_bytes())
+        .fails(&["write error: File too large"])
+        .with(&setup, &["echo c >>g"]);
+    check_rows(
+        "a_small_loss_after_a_large_look_matches_gnu",
+        folder().path(),
+        &[row],
     );
 }
 

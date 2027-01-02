@@ -49,31 +49,34 @@ fn native_refusal(source: &str) -> (String, String) {
     (err.code().as_str().to_string(), err.to_string())
 }
 
-/// Promise class: transition sentinel. It retires with
-/// `LANG-NATIVE-RECURSIVE-FUNCTION-ANSWERS-A-FUNCTION`.
-/// MEASURED: each native build refuses with the listed code and cause, and writes
-/// nothing; every interpreter run except zipAdd exits 0. CLAIMED: a recursive
-/// function that takes an argument after its match is never called with more
-/// arguments than its native form has. The motives are no reason to refuse it.
-/// THE GAP: the interpreter's open-hole result on zipAdd (F1 in the AC-0
-/// ruling) is outside this gate and is not asserted here.
+/// Promise class: transition sentinel. It retires when an argument behind a match on a
+/// second vector goes into the arms of that match. MEASURED: the interpreter exits 0, and
+/// the native build refuses with this code and cause and writes nothing. CLAIMED: no
+/// function is made an answer of the inner match. The same function with its last argument
+/// in front of both matches builds. THE GAP: one program.
 #[test]
-fn recursive_functions_that_answer_a_function_are_refused() {
-    let fewer = ("N0003", "closure expects 2 args");
-    for (name, source, (code, cause)) in [
-        ("addAll", ADD_ALL, fewer),
-        ("addTwo", ADD_TWO, fewer),
-        ("addSwap", ADD_SWAP, fewer),
-        ("addAllV", ADD_ALL_VALUE, fewer),
-        ("zipAdd", ZIP_ADD, ("N0001", "callee is not a closure")),
-    ] {
-        if name != "zipAdd" {
-            assert_eq!(run_reference(source), (0, Vec::new()), "{name}");
-        }
-        let refusal = native_refusal(source);
-        assert_eq!(refusal.0, code, "{name}: {}", refusal.1);
-        assert!(refusal.1.contains(cause), "{name}: {}", refusal.1);
-    }
+fn a_recursion_that_answers_a_function_behind_a_second_vector_is_refused() {
+    assert_eq!(run_reference(ZIP_ADD), (0, Vec::new()));
+    let (code, text) = native_refusal(ZIP_ADD);
+    assert_eq!(code, "N0001", "{text}");
+    assert!(
+        text.contains("a closure cannot cross the boundary"),
+        "{text}"
+    );
+}
+
+/// Promise class: durable invariant (`spec/40-runtime/42-evaluation.md` section 2). A
+/// recursive function that takes one or two arguments behind its match keeps
+/// native/interpreter parity: as it stands, with the two exchanged in the recursive call,
+/// and with what the recursive call answers bound in front of the last argument.
+#[test]
+fn a_recursive_function_with_arguments_behind_its_match_matches_the_interpreter() {
+    matches_the_interpreter(&[
+        ("addAll", ADD_ALL),
+        ("addTwo", ADD_TWO),
+        ("addSwap", ADD_SWAP),
+        ("addAllV", ADD_ALL_VALUE),
+    ]);
 }
 
 /// Promise class: durable invariant. A function that takes all its arguments in front of
@@ -81,7 +84,11 @@ fn recursive_functions_that_answer_a_function_are_refused() {
 /// and matches on three vectors in turn.
 #[test]
 fn a_function_with_its_arguments_in_front_of_its_match_matches_the_interpreter() {
-    for (name, source) in [("bumpHead", BUMP_HEAD), ("zip3", ZIP_THREE)] {
+    matches_the_interpreter(&[("bumpHead", BUMP_HEAD), ("zip3", ZIP_THREE)]);
+}
+
+fn matches_the_interpreter(programs: &[(&str, &str)]) {
+    for (name, source) in programs {
         let reference = run_reference(source);
         assert_eq!(reference, (0, Vec::new()));
         let dir = tempfile::tempdir().expect("isolated artifact directory");
