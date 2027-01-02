@@ -1677,10 +1677,11 @@ const m31 : BinPos = (PosBit True (PosBit True (PosBit True (PosBit True PosOne)
 
 const months_in_year : BinPos = (PosBit False (PosBit False (PosBit True PosOne)))
 
-const three : Nat = nat_of_bin (BinOf (PosBit True PosOne))
+const three : Nat = Suc (Suc (Suc Zero))
 
-const twenty_four : Nat =
-  nat_of_bin (BinOf (PosBit False (PosBit False (PosBit False (PosBit True PosOne)))))
+const twenty_four : Nat = six_more (six_more (six_more (six_more Zero)))
+
+fn six_more (n : Nat) : Nat = Suc (Suc (Suc (Suc (Suc (Suc n)))))
 
 fn after_january (leap : Bool) : CalendarLayout =
   let feb : BinPos =
