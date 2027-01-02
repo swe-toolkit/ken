@@ -21,9 +21,15 @@
 //! they are stored. A type that this does not work for is left as it is ([`Stop::LeaveOut`]),
 //! with each type whose functions use one of that type.
 //!
-//! **What is checked.** The kernel checks every new family and definition, and that the call
-//! of each stored value is the function that stood in its place ([`Rewriting::agree`]). That
-//! the same was done in every place follows from the types only.
+//! **What is checked.** The kernel checks every new family and definition. That the call of each
+//! stored value is the function that stood in its place is a comparison of the two texts
+//! ([`Rewriting::agree`]). That the same was done in every place follows from the types only.
+//!
+//! **Arguments.** A function can compute between two of its arguments. Its type is split there:
+//! what the function answers after the first arguments is data in turn, and the later ones are
+//! given to that. So each argument stands once, and is computed where the program has it. A
+//! program that cannot be written so gets the form without the split. There a later argument
+//! stands in the arm of each function, and calls inside such arguments multiply.
 
 use ken_kernel::{
     admit_pending, check, convert, convert_type, declare_inductive, declare_postulate,
@@ -94,6 +100,9 @@ enum Stop {
     Parameter(GlobalId, usize),
     /// A stored function of the type with this number uses one of this type.
     Uses(usize, Term),
+    /// A function of the type with this number computes when it has got so many arguments, and
+    /// takes more.
+    Split(usize, usize),
     /// It does not work at all.
     GiveUp,
 }
@@ -101,11 +110,58 @@ enum Stop {
 type Step<T> = Result<T, Stop>;
 
 /// What the rounds have found.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Found {
     types: Vec<FunctionType>,
     left_out: BTreeSet<usize>,
     parameters: BTreeSet<(GlobalId, usize)>,
+    /// The types whose functions are data again after so many arguments, with the number of
+    /// the type of what is left.
+    split: BTreeMap<usize, (usize, usize)>,
+    /// The program could not be written with split types.
+    never_splits: bool,
+}
+
+impl Found {
+    /// What `stop` asks for, for the next round. An error if nothing is left to try, or if only
+    /// a type less is. `whole` gets what was found before the first split.
+    fn take_in(&mut self, env: &GlobalEnv, stop: Stop, whole: &mut Option<Self>) -> Step<()> {
+        let is_new = match stop {
+            Stop::LeaveOut(_) | Stop::GiveUp => return Err(stop),
+            Stop::Parameter(id, at) => self.parameters.insert((id, at)),
+            Stop::Uses(by, ty) => {
+                let one = as_function_type(env, &ty);
+                match one.filter(|_| self.number_of(env, &ty).is_none()) {
+                    Some(one) => self.types.push(one),
+                    // One that is left out, or cannot be stored.
+                    None => return Err(Stop::LeaveOut(by)),
+                }
+                true
+            }
+            Stop::Split(i, given) => {
+                whole.get_or_insert_with(|| self.clone());
+                let one = &self.types[i];
+                let rest = arrows(&one.domains[given..], &one.result);
+                let number = match self.number_of(env, &rest) {
+                    Some(number) => number,
+                    None => {
+                        let rest = as_function_type(env, &rest).ok_or(Stop::GiveUp)?;
+                        self.types.push(rest);
+                        self.types.len() - 1
+                    }
+                };
+                self.split.insert(i, (given, number)).is_none()
+            }
+        };
+        is_new.then_some(()).ok_or(Stop::GiveUp)
+    }
+
+    /// The number of the closed function type `ty`, also if it is left out.
+    fn number_of(&self, env: &GlobalEnv, ty: &Term) -> Option<usize> {
+        let ctx = Context::new();
+        let same = |one: &FunctionType| one.ty == *ty || convert_type(env, &ctx, &one.ty, ty);
+        self.types.iter().position(same)
+    }
 }
 
 /// Where a variable comes from.
@@ -190,6 +246,65 @@ fn answers_type(mut ty: &Term) -> bool {
     is_sort(ty)
 }
 
+/// The type of functions from `domains` to `result`, which are all closed.
+fn arrows(domains: &[Term], result: &Term) -> Term {
+    let domains = domains.iter().rev();
+    domains.fold(result.clone(), |rest, domain| {
+        Term::pi(domain.clone(), rest)
+    })
+}
+
+/// The function `f` with the argument `arg`, which is computed where `f` takes it.
+fn with_argument(f: Term, arg: &Term) -> Term {
+    match f {
+        Term::Lam(_, body) if is_atom(arg) => subst0(&body, arg),
+        Term::Lam(domain, body) => let_(*domain, arg.clone(), *body),
+        Term::Let { ty, val, body } => let_(*ty, *val, with_argument(*body, &weaken(arg, 1))),
+        Term::Ascript(f, _) => with_argument(*f, arg),
+        f => Term::app(f, arg.clone()),
+    }
+}
+
+/// Whether `a` and `b` are the same text, apart from what is only a type: the domain of a `λ`,
+/// the type of a `let`, the motive and the parameters of a match, and ascriptions.
+fn is_same_text(a: &Term, b: &Term) -> bool {
+    let all = |a: &[Term], b: &[Term]| {
+        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| is_same_text(a, b))
+    };
+    match (bare(a), bare(b)) {
+        (Term::Lam(_, a), Term::Lam(_, b)) => is_same_text(a, b),
+        (Term::App(f, a), Term::App(g, b)) => is_same_text(f, g) && is_same_text(a, b),
+        (Term::Pair(a, b), Term::Pair(c, d)) => is_same_text(a, c) && is_same_text(b, d),
+        (Term::Proj1(a), Term::Proj1(b)) | (Term::Proj2(a), Term::Proj2(b)) => is_same_text(a, b),
+        (
+            Term::Let { val, body, .. },
+            Term::Let {
+                val: other,
+                body: rest,
+                ..
+            },
+        ) => is_same_text(val, other) && is_same_text(body, rest),
+        (
+            Term::Elim {
+                fam,
+                methods,
+                indices,
+                scrut,
+                ..
+            },
+            Term::Elim {
+                fam: other,
+                methods: arms,
+                indices: at,
+                scrut: of,
+                ..
+            },
+        ) => fam == other && all(methods, arms) && all(indices, at) && is_same_text(scrut, of),
+        // Everything else is compared whole, with the types in it.
+        (a, b) => a == b,
+    }
+}
+
 /// A term that stands for a value at once: naming it twice computes nothing twice.
 fn is_atom(t: &Term) -> bool {
     match bare(t) {
@@ -259,33 +374,30 @@ pub(crate) fn with_stored_functions(program: Storing<'_>) -> Option<WithStoredFu
         types: stored_types(&program),
         ..Found::default()
     };
+    // What was found before the first type was split.
+    let mut whole = None;
     loop {
         if found.left_out.len() == found.types.len() {
             return None;
         }
-        match Rewriting::program(program, &found) {
+        let stop = match Rewriting::program(program, &found) {
             Ok(written) => return Some(written),
-            Err(Stop::LeaveOut(i)) => {
-                found.left_out.insert(i);
-                found.parameters.clear();
-            }
-            Err(Stop::Parameter(id, at)) => {
-                if !found.parameters.insert((id, at)) {
-                    return None;
-                }
-            }
-            Err(Stop::Uses(by, ty)) => {
-                let ctx = Context::new();
-                let same = |one: &FunctionType| convert_type(program.env, &ctx, &one.ty, &ty);
-                let known = found.types.iter().any(same);
-                match as_function_type(program.env, &ty).filter(|_| !known) {
-                    Some(ty) => found.types.push(ty),
-                    // One that is left out, or cannot be stored.
-                    None => drop(found.left_out.insert(by)),
-                }
-            }
-            Err(Stop::GiveUp) => return None,
+            Err(stop) => stop,
+        };
+        let Err(stop) = found.take_in(program.env, stop, &mut whole) else {
+            continue;
+        };
+        // Without the split types there may still be a form.
+        if let Some(before) = whole.take() {
+            found = before;
+            found.never_splits = true;
+            continue;
         }
+        let Stop::LeaveOut(i) = stop else {
+            return None;
+        };
+        found.left_out.insert(i);
+        found.parameters.clear();
     }
 }
 
@@ -843,10 +955,16 @@ impl<'a> Rewriting<'a> {
     fn signature(&mut self, i: usize) -> Step<(Vec<Term>, Term)> {
         let one = self.found.types[i].clone();
         let mut scopes = Scopes::default();
+        let split = self.found.split.get(&i);
         let domains = one.domains.iter();
+        let domains = domains.take(split.map_or(one.domains.len(), |(given, _)| *given));
         let domains = domains.map(|domain| self.ty(&mut scopes, domain, false));
         let domains = domains.collect::<Step<Vec<_>>>()?;
-        Ok((domains, self.ty(&mut scopes, &one.result, false)?))
+        let answer = match split {
+            Some((_, rest)) => self.kept_family(*rest)?,
+            None => self.ty(&mut scopes, &one.result, false)?,
+        };
+        Ok((domains, answer))
     }
 
     /// The type of the functions of type `i` that have got `given` arguments.
@@ -993,9 +1111,14 @@ impl<'a> Rewriting<'a> {
             let function = self.coerce(&inner, Term::var(0), &ty, &expected)?;
             return Ok(let_(found, t, function));
         }
-        if let (Some(i), Term::Pi(domain, _)) = (kept, &asked) {
+        if let (Some(i), Term::Pi(domain, codomain)) = (kept, &asked) {
             let call = self.call(i, weaken(&t, 1), vec![Term::var(0)])?;
-            return Ok(Term::lam((**domain).clone(), call));
+            let answer = self.rest_of(i, 1)?;
+            let mut inner = scopes.clone();
+            inner.push((**domain).clone(), (**domain).clone(), Origin::Other);
+            // The answer can be a stored function in turn.
+            let body = self.coerce(&inner, call, &answer, codomain)?;
+            return Ok(Term::lam((**domain).clone(), body));
         }
         // A function that takes or answers a function, where a stored one is given or taken.
         if let (Term::Pi(takes, answers), Term::Pi(given, asked)) = (&found, &asked) {
@@ -1369,6 +1492,22 @@ impl<'a> Rewriting<'a> {
         Ok(())
     }
 
+    /// `e` with a function under a name written where it is used, if it has one.
+    fn without_a_name(&self, scopes: &Scopes, e: &Term) -> Option<Term> {
+        (0..scopes.old.len()).rev().find_map(|at| {
+            let Origin::Let(val) = scopes.at(&scopes.from, at) else {
+                return None;
+            };
+            if !mentions_any(e, at, 1) || !self.is_free(val) {
+                return None;
+            }
+            let ty = Scopes::type_of(&scopes.old, at)?;
+            // The variable stays in the scope.
+            is_function_type(self.program.env, &scopes.old, &ty)
+                .then(|| subst_var(&shift(e, 1, at + 1), at, &weaken(val, at as i64 + 1)))
+        })
+    }
+
     /// The `λ` `e` of type `i` as the values that it uses.
     fn keep(&mut self, scopes: &mut Scopes, e: &Term, i: usize) -> Step<Term> {
         let depth = scopes.old.len();
@@ -1376,17 +1515,8 @@ impl<'a> Rewriting<'a> {
             .rev()
             .filter(|at| mentions_any(e, *at, 1))
             .collect();
-        // A function under a name is written where it is used.
-        for at in &read {
-            let Origin::Let(val) = scopes.at(&scopes.from, *at) else {
-                continue;
-            };
-            let ty = Scopes::type_of(&scopes.old, *at).ok_or(Stop::GiveUp)?;
-            if is_function_type(self.program.env, &scopes.old, &ty) && self.is_free(val) {
-                // The variable stays in the scope.
-                let e = subst_var(&shift(e, 1, at + 1), *at, &weaken(val, *at as i64 + 1));
-                return self.keep(scopes, &e, i);
-            }
+        if let Some(e) = self.without_a_name(scopes, e) {
+            return self.keep(scopes, &e, i);
         }
         let mut fields = Vec::new();
         for at in &read {
@@ -1453,7 +1583,11 @@ impl<'a> Rewriting<'a> {
             let arg = arg.unwrap_or_else(|| Term::var(next.next().expect("one for each field")));
             Term::app(t, arg)
         });
-        self.kept_value(scopes, e, i, Function { fields, body }, values)
+        let mut e = e.clone();
+        while let Some(written) = self.without_a_name(scopes, &e) {
+            e = written;
+        }
+        self.kept_value(scopes, &e, i, Function { fields, body }, values)
     }
 
     /// `function` with these values of its fields.
@@ -1521,7 +1655,7 @@ impl<'a> Rewriting<'a> {
             scopes.push(field, new, Origin::Other);
         }
         let ty = self.rest_of(i, 0)?;
-        let written = self.check(&mut scopes, &body, &ty)?;
+        let written = self.check(&mut scopes, &self.opened(i, &body), &ty)?;
         self.open_calls.pop();
         if self.hole.is_none() {
             self.written.insert((i, j), written.clone());
@@ -1540,6 +1674,17 @@ impl<'a> Rewriting<'a> {
             }
         }
         Ok(written)
+    }
+
+    /// The function `e` of type `i` with a `λ` for each argument that it gets at once, if it is
+    /// data behind them: what stands there has to be seen.
+    fn opened(&self, i: usize, e: &Term) -> Term {
+        let Some((given, _)) = self.found.split.get(&i) else {
+            return e.clone();
+        };
+        let arguments = (0..*given).rev().map(Term::var);
+        let body = arguments.fold(weaken(e, *given as i64), |f, arg| with_argument(f, &arg));
+        under_lambdas(self.found.types[i].domains[..*given].to_vec(), body)
     }
 
     /// How many arguments function `j` of type `i` takes before it computes anything.
@@ -1564,7 +1709,10 @@ impl<'a> Rewriting<'a> {
     /// The first argument is bound in front of the match, so that calls inside each other are
     /// written once. That moves no fault: what the function computed before its first `λ` was
     /// computed when it was stored. A later one is bound there if no function of the type
-    /// computes anything before it takes it, and stays in the arms if one does.
+    /// computes anything before it takes it. If one does, its type is split ([`Found::split`]):
+    /// the match answers data, and the later arguments are those of another call, so each stands
+    /// once and where it is computed. Only if the program cannot be written so, they stay in the
+    /// arms, and calls inside each other grow with each of them.
     fn call(&mut self, i: usize, kept: Term, args: Vec<Term>) -> Step<Term> {
         self.calls.insert(i);
         let (domains, _) = self.signature(i)?;
@@ -1573,7 +1721,7 @@ impl<'a> Rewriting<'a> {
             return Ok(Term::app(Term::const_(hole, Vec::new()), answer));
         }
         let count = self.functions[i].len();
-        let all_wait = (0..count).map(|j| self.waits(i, j)).min().unwrap_or(0);
+        let all_wait = self.all_wait(i);
         let family = self.kept_family(i)?;
         let mut all = vec![(family.clone(), kept)];
         all.extend(domains.into_iter().zip(args));
@@ -1603,11 +1751,7 @@ impl<'a> Rewriting<'a> {
                 .constructors[j];
             let fields = declared.args.clone();
             let body = given.iter().fold(function, |function, arg| {
-                let arg = weaken(arg, fields.len() as i64);
-                match function {
-                    Term::Lam(_, body) if is_atom(&arg) => subst0(&body, &arg),
-                    function => Term::app(function, arg),
-                }
+                with_argument(function, &weaken(arg, fields.len() as i64))
             });
             methods.push(under_lambdas(fields, body));
         }
@@ -1629,20 +1773,80 @@ impl<'a> Rewriting<'a> {
         Ok(bound.fold(call, |body, (ty, value)| let_(ty, value, body)))
     }
 
+    /// How many arguments each function of type `i` takes before one computes anything.
+    fn all_wait(&self, i: usize) -> usize {
+        let waits = (0..self.functions[i].len()).map(|j| self.waits(i, j));
+        waits.min().unwrap_or(0)
+    }
+
     /// Whether calling each stored value is the function that stood in its place.
+    ///
+    /// The call is taken one step further, as a run does it, and then the two are compared as
+    /// texts. Equal texts compute the same in the same order, with the same faults. Nothing is
+    /// reduced, so no computation of the program runs here.
+    ///
+    /// The texts differ if the function uses another one that is stored too: the call has a
+    /// call of that in it, where the program has the function. Then the kernel is asked, in a
+    /// view in which no definition of the program is opened ([`Self::are_equal_closed`]).
     fn agree(&mut self) -> Step<bool> {
         self.checks_places = true;
         for (mut scopes, i, value, function) in self.places.clone() {
             let ty = self.rest_of(i, 0)?;
+            let function = self.opened(i, &function);
             let function = self.check(&mut scopes, &function, &ty)?;
-            let (domains, _) = self.signature(i)?;
+            let function = with_argument(weaken(&function, 1), &Term::var(0));
             let call = self.call(i, weaken(&value, 1), vec![Term::var(0)])?;
-            let call = Term::lam(domains[0].clone(), call);
-            if !convert(&self.env, &scopes.new, &ty, &call, &function) {
+            let Some(call) = self.one_step(call) else {
+                return Ok(false);
+            };
+            if is_same_text(&call, &function) {
+                continue;
+            }
+            let (domains, _) = self.signature(i)?;
+            let mut ctx = scopes.new.clone();
+            ctx.push(domains[0].clone());
+            let answer = self.rest_of(i, 1)?;
+            if !self.are_equal_closed(&ctx, &answer, &call, &function) {
                 return Ok(false);
             }
         }
         Ok(true)
+    }
+
+    /// Whether the kernel finds `a` and `b` of type `ty` equal without opening a definition of
+    /// the program, so without running any of them. What is equal so is equal in the program.
+    fn are_equal_closed(&self, ctx: &Context, ty: &Term, a: &Term, b: &Term) -> bool {
+        let mut names = BTreeSet::new();
+        named_constants(a, &mut names);
+        named_constants(b, &mut names);
+        names.retain(|id| {
+            let found = self.env.lookup(*id);
+            matches!(found, Some(Decl::Transparent { ty, .. }) if !answers_type(ty))
+        });
+        let names: Vec<_> = names.into_iter().collect();
+        let closed = self.env.with_recursion_barriers(&names);
+        closed.is_ok_and(|closed| convert(&closed, ctx, ty, a, b))
+    }
+
+    /// The arm that `call` takes, where it calls a stored function that is written there.
+    fn one_step(&self, call: Term) -> Option<Term> {
+        let call = match call {
+            Term::Let { val, body, .. } => subst0(&body, &val),
+            call => call,
+        };
+        let Term::Elim { methods, scrut, .. } = call else {
+            return None;
+        };
+        let (Term::Constructor { id, .. }, fields) = peel_app(bare(&scrut)) else {
+            return None;
+        };
+        let (_, k) = self.env.constructor(id)?;
+        fields
+            .iter()
+            .try_fold(methods[k].clone(), |arm, field| match arm {
+                Term::Lam(_, body) => Some(subst0(&body, field)),
+                _ => None,
+            })
     }
 
     // ----- definitions -----
@@ -1733,7 +1937,25 @@ impl<'a> Rewriting<'a> {
             self.body_of_definition(id, &ty)?;
             calls.insert(id, std::mem::take(&mut self.calls));
         }
+        let split = (0..self.functions.len()).find_map(|i| Some((i, self.splits_after(i)?)));
+        if let Some((i, given)) = split {
+            return Err(Stop::Split(i, given));
+        }
         Ok(calls)
+    }
+
+    /// After how many arguments type `i` is to be split.
+    fn splits_after(&self, i: usize) -> Option<usize> {
+        let one = &self.found.types[i];
+        let whole = self.functions[i].is_empty() || self.found.split.contains_key(&i);
+        let given = self.all_wait(i);
+        if self.found.never_splits || whole || given == 0 || given >= one.domains.len() {
+            return None;
+        }
+        // One that is left out is not stored as the rest of another type either.
+        let rest = arrows(&one.domains[given..], &one.result);
+        let number = self.found.number_of(self.program.env, &rest);
+        number.is_none_or(|i| self.is_open(i)).then_some(given)
     }
 
     fn main_type(&self) -> Step<Term> {
@@ -2012,11 +2234,11 @@ fn mk (k : Nat) (n : Int) : P = match k {{ Zero ↦ Leaf n; Suc m ↦ Node (λt.
         }
     }
 
-    /// The kernel's check of each stored value (`evt_6b9f3ydheh82g`). Promise class: durable
-    /// invariant. MEASURED: the check of a program with two stored functions of the same
-    /// shape, and the same after the two are exchanged in the match that calls them. CLAIMED:
-    /// calling a stored value is the function that stood there, or the program is not built.
-    /// GAP: that the same match stands at every call follows from `call` being the only
+    /// The check of each stored value (`evt_6b9f3ydheh82g`, `evt_1z14cktcba2tc`). Promise
+    /// class: durable invariant. MEASURED: the check of a program with two stored functions of
+    /// the same shape, and the same after the two are exchanged in the match that calls them.
+    /// CLAIMED: calling a stored value is the function that stood there, or the program is not
+    /// built. GAP: that the same match stands at every call follows from `call` being the only
     /// place that writes one.
     #[test]
     fn two_exchanged_functions_are_noticed() {
