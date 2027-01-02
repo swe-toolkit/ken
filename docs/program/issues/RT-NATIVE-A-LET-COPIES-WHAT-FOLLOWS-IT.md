@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: []
-blocks: [RT-NATIVE-A-CHILD-NOBODY-READS-IS-COMPUTED]
+blocks: [RT-NATIVE-A-CHILD-NOBODY-READS-IS-COMPUTED, RT-NATIVE-A-LET-WITH-VARIABLE-ENDS-COPIES-WHAT-FOLLOWS]
 github: null
 origin: "verify-implementer evt_5hpar4pkz3vmk, 2027-01-02, found beside RT-NATIVE-A-CHILD-NOBODY-READS-IS-COMPUTED; older than it. Ruled evt_5fnc5k2c29jzx, Steward-framed the same day."
 ---

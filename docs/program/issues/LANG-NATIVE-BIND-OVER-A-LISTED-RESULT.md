@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-BIND-OVER-A-LISTED-RESULT
 title: "A procedure that walks a tree made at run time and performs at its nodes does not build natively: E0079 when it binds the result of a child, N0003 when it does not"
-status: ready
+status: active
 owner: language
 size: M
 tier: T1

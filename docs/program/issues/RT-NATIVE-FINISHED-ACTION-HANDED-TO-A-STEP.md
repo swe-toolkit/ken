@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-FINISHED-ACTION-HANDED-TO-A-STEP
 title: "A loop hands its step function an action that only answers a value (host_pure), the step performs it, and the native program ends with a trap"
-status: ready
+status: active
 owner: verify
 size: S
 tier: T1
