@@ -18,7 +18,8 @@ COMMAND's own status even when the limit passed. The long names are `--signal`,
 `--kill-after` and `--preserve-status`. A COMMAND ended by KILL after the limit
 exits 137.
 
-TERM, INT and HUP to `timeout` go on to COMMAND, and the limit stays.
+TERM, INT and HUP to `timeout` go on to COMMAND, and the limit stays. A COMMAND
+that is stopped goes on when it gets a signal, so it ends at its limit too.
 
 ## Contents
 
@@ -370,8 +371,8 @@ const nine_places : Nat = Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero))))))
 SIGNAL goes to `parse_signal` from `Capability.Process.Signal`, which reads
 a name with or without `SIG`, in any case, or a number, and returns the
 signal's number. An operand it refuses is an invalid signal. The tool can
-send only the seven signals of `ChildSignal`: HUP, INT, QUIT, KILL, USR1,
-USR2 and TERM, numbers 1, 2, 3, 9, 10, 12 and 15. Any other number that
+send only the eight signals of `ChildSignal`: HUP, INT, QUIT, KILL, USR1, USR2,
+TERM and CONT, numbers 1, 2, 3, 9, 10, 12, 15 and 18. Any other number that
 `parse_signal` returns, such as 34 for `RTMIN`, is refused after the
 operands are read, with `timeout: 'OPERAND': unsupported signal` and exit
 125 (deviation D1).
@@ -386,8 +387,52 @@ fn child_signal (number : Int) : Option ChildSignal =
     10 ↦ Some ChildSignal SignalUser1;
     12 ↦ Some ChildSignal SignalUser2;
     15 ↦ Some ChildSignal SignalTerminate;
+    18 ↦ Some ChildSignal SignalContinue;
     _ ↦ None ChildSignal
   }
+```
+
+A signal waits in a COMMAND that is stopped, as by Ctrl-Z, until COMMAND goes on.
+Without more, a stopped COMMAND would never end at its limit. So CONT follows each
+signal, as with GNU. KILL needs no CONT, and CONT needs no second one: these two
+go alone, which the checker proves. A COMMAND that runs notices CONT only if it
+catches it.
+
+```ken
+fn with_waking (signal : ChildSignal) : List ChildSignal =
+  Cons
+    ChildSignal
+    signal
+    (match is_enough signal {
+      True ↦ Nil ChildSignal;
+      False ↦ Cons ChildSignal SignalContinue (Nil ChildSignal)
+    })
+
+fn is_enough (signal : ChildSignal) : Bool =
+  match signal {
+    SignalKill ↦ True;
+    SignalContinue ↦ True;
+    SignalHangup ↦ False;
+    SignalInterrupt ↦ False;
+    SignalQuit ↦ False;
+    SignalUser1 ↦ False;
+    SignalUser2 ↦ False;
+    SignalTerminate ↦ False
+  }
+
+theorem kill_goes_alone
+    : Equal
+        (List ChildSignal)
+        (with_waking SignalKill)
+        (Cons ChildSignal SignalKill (Nil ChildSignal)) =
+  Refl
+
+theorem continue_goes_alone
+    : Equal
+        (List ChildSignal)
+        (with_waking SignalContinue)
+        (Cons ChildSignal SignalContinue (Nil ChildSignal)) =
+  Refl
 ```
 
 ## Running COMMAND
@@ -463,8 +508,8 @@ fn settled (answer : Prod Stage ChildExit) : Settled =
 ## The deadline
 
 The time is up after DURATION, and a DURATION of 0 sets no limit. Then the tool
-sends SIGNAL. Under `-k K` it sends KILL when K more has passed. Then it waits
-for the end of COMMAND, however long that takes.
+sends SIGNAL, and CONT after it. Under `-k K` it sends KILL when K more has
+passed. Then it waits for the end of COMMAND, however long that takes.
 
 A signal to `timeout` does not change the limit. TERM, INT and HUP go on to
 COMMAND, and so does SIGNAL if it is USR1 or USR2. COMMAND may end at it or go
@@ -502,18 +547,8 @@ fn sends
       (signal : ChildSignal) (timed_out : Bool) (kills : Bool) (grace : Int)
     : CommandReply Stage =
   match bool_or kills (eq_int grace (0 : Int)) {
-    True ↦
-      MkCommandReply
-        Stage
-        (MkStage timed_out kills)
-        (Cons ChildSignal signal (Nil ChildSignal))
-        (None Int);
-    False ↦
-      MkCommandReply
-        Stage
-        (MkStage timed_out True)
-        (Cons ChildSignal signal (Nil ChildSignal))
-        (Some Int grace)
+    True ↦ MkCommandReply Stage (MkStage timed_out kills) (with_waking signal) (None Int);
+    False ↦ MkCommandReply Stage (MkStage timed_out True) (with_waking signal) (Some Int grace)
   }
 
 fn limit_of (limits : Limits) : Option Int =
@@ -614,18 +649,19 @@ The codes are GNU's:
 Each was measured against GNU `timeout` 9.7 with `LC_ALL=C`.
 
 - **D1, signals outside `ChildSignal`.** `signal_child` sends only HUP,
-  INT, QUIT, KILL, USR1, USR2 and TERM. Any other signal that
+  INT, QUIT, KILL, USR1, USR2, TERM and CONT. Any other signal that
   `parse_signal` reads, such as `-s 34` or `-s 0`, exits 125 with
   `timeout: 'OPERAND': unsupported signal` before COMMAND starts. GNU
   sends it and, for `-s 34 0.2 sleep 2`, exits 124. Parity beyond the
-  seven needs a wider `ChildSignal`.
+  eight needs a wider `ChildSignal`.
 - **D2, the child only.** GNU puts itself and COMMAND in a process group
   of their own and signals the whole group. This tool signals the child
   alone, as GNU does with `--foreground`, and its descendants are not
   signalled. So `timeout 0.2 sh -c '(sleep 1; touch survived) & sleep 3'`
   exits 124 under both, but only here does `survived` appear a second
   later. A descendant that keeps a pipe from COMMAND open keeps that pipe
-  open after `timeout` exits.
+  open after `timeout` exits. GNU also signals COMMAND by itself, so a COMMAND
+  that catches INT or CONT can see it twice. Here it sees each once.
 - **A child killed by a signal.** GNU re-raises a signal that killed
   COMMAND, so its own parent may see a signal. This tool exits 128 + N,
   which a shell reports as the same `$?`.
