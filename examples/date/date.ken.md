@@ -8,14 +8,15 @@ of the standard forms or in a `+FORMAT`, as GNU `date` 9.7 does with
 ken run examples/date/date.ken.md -- [-u] [-d @SECONDS] [-I[FMT]] [-R] [+FORMAT]
 ```
 
-- `-u`, `--utc`, `--universal`: print UTC whatever `TZ` says.
+- `-u`, `--uct`, `--utc`, `--universal`: print UTC whatever `TZ` says.
 - `-d @SECONDS`, `--date=@SECONDS`: print this time instead of the current
   one. SECONDS is a count since 1970-01-01 00:00:00 UTC, with an optional sign
   and an optional fraction.
 - `-I[FMT]`, `--iso-8601[=FMT]`: ISO 8601. FMT is `date` (the default),
   `hours`, `minutes`, `seconds` or `ns`, or the start of one of them.
-- `-R`, `--rfc-email`: the form used in email.
+- `-R`, `--rfc-email`, `--rfc-822`, `--rfc-2822`: the form used in email.
 - `+FORMAT`: the text of FORMAT, with each directive replaced.
+- `--help`, `--version`: a text about the tool.
 
 The calendar is the catalog's `Data.Time.CivilDate`, and `Data.Time.TimeFormat`
 writes FORMAT, with the value and the padding of each directive. This file reads
@@ -37,7 +38,8 @@ the arguments, the zone and the clock.
 
 The program declares `program capabilities FS ReadOnly`, as the other
 coreutils examples do, and never uses the filesystem. `RootExecution Allow`
-lets root run it. It uses the interpreter and makes no native parity claim.
+lets root run it. The rows of its test run it in the interpreter; the
+[findings](#authoring-findings) say what was seen of the native program.
 
 `main` checks the options first, then the zone, the time and the format, and
 the first one it cannot accept ends the run. The clock is read only when
@@ -47,17 +49,45 @@ read into the same unit, so both take one path from there.
 ```ken
 program capabilities FS ReadOnly, RootExecution Allow
 
-import Capability.Console.Text (write)
-
 import Capability.Process.Environment (environment_value)
 
-import Capability.Process.Exit (host_bind, host_clock, host_console, host_pure)
+import Capability.Process.Exit (host_bind, host_clock)
 
-import Capability.Process.Report (Report, failure, finish, no_report, put_text)
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    MkDescribed,
+    OwnText,
+    Refusal,
+    ValueMayFollow,
+    ValueMustFollow,
+    ValueRule,
+    Valueless,
+    first_operand_ends,
+    letter,
+    misuse,
+    only_name,
+    options_help,
+    read_described)
+
+import Capability.Process.Report (Report, finish, finish_early, no_report, put_text, stop)
+
+import Capability.Process.Word (MkWord, Word, by_word)
 
 import Capability.Time.WallClock (wall_now)
 
-import Data.Collections.Derived (list_append)
+import Data.Binary.BytesJoin (around, bytes_join)
+
+import Data.Binary.BytesPrefix (starts_with)
+
+import Data.Collections.Derived (reverse)
+
+import Data.Text.CountText (MkCounted, leading_digits)
+
+import Data.Text.Digits (is_digit)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
@@ -69,30 +99,43 @@ proc main
     visits [Console, Clock] =
   match input {
     MkProcessInput argv environment _ ↦
-      match invocation argv {
-        Refused message ↦ complain message;
-        Run utc chosen form ↦
-          match zone_refusal utc environment {
-            Some message ↦ complain message;
-            None ↦
-              match chosen {
-                None ↦
-                  host_bind
-                    ReadOnly
-                    Instant
-                    ExitCode
-                    (host_clock ReadOnly Instant wall_now)
-                    (λnow.
-                      match now {
-                        Instant.MkInstant nanos ↦ show form b"now" nanos
-                      });
-                Some operand ↦
-                  match operand_nanos (bytes_to_list operand) {
-                    None ↦ complain (about b"date: invalid date " operand b"\n");
-                    Some nanos ↦ show form operand nanos
+      match read_options (first_operand_ends environment) argv {
+        Err ending ↦ finish_early ReadOnly b"date" ending;
+        Ok options ↦
+          match wanted options {
+            Err ending ↦ finish_early ReadOnly b"date" ending;
+            Ok want ↦
+              match want {
+                MkWanted utc date form ↦
+                  match zone_refusal utc environment {
+                    Some problem ↦ stop ReadOnly b"date" problem;
+                    None ↦ print_time date form
                   }
               }
           }
+      }
+  }
+
+proc print_time
+      (date : Option Bytes) (form : Form)
+    : HostIO ReadOnly ExitCode
+    visits [Console, Clock] =
+  match date {
+    None ↦
+      host_bind
+        ReadOnly
+        Instant
+        ExitCode
+        (host_clock ReadOnly Instant wall_now)
+        (λnow.
+          match now {
+            Instant.MkInstant nanos ↦ show form b"now" nanos
+          });
+    Some operand ↦
+      match operand_nanos operand {
+        None ↦
+          stop ReadOnly b"date" (bytes_concat b"invalid date " (quote_operand_bytes operand));
+        Some nanos ↦ show form operand nanos
       }
   }
 
@@ -102,27 +145,28 @@ proc show
     : HostIO ReadOnly ExitCode
     visits [Console] =
   match moment nanos {
-    None ↦ complain (about b"date: time " named b" is out of range\n");
-    Some at ↦ show_moment form at (form_refusals form)
-  }
-
-proc show_moment
-      (form : Form) (at : Moment) (messages : Bytes)
-    : HostIO ReadOnly ExitCode
-    visits [Console] =
-  match messages {
-    b"" ↦ emit (bytes_concat (rendered form at) b"\n");
-    _ ↦ complain messages
+    None ↦
+      stop ReadOnly b"date" (around b"time " (quote_operand_bytes named) b" is out of range");
+    Some at ↦
+      match form_problems form {
+        Nil ↦ emit (bytes_concat (rendered form at) b"\n");
+        Cons first more ↦ stop ReadOnly b"date" (one_line_each first more)
+      }
   }
 ```
 
 ## Options and operands
 
-As in GNU, options may come before or after the operand, `--` ends them, the
-last `-d` wins, and one cluster such as `-uR` holds several. `-d` takes the
-rest of its cluster or the next argument, and `-I` takes only the rest of its
-cluster. The arguments are read in order, so the first one that is refused is
-the one reported.
+As in GNU, options may come before or after the operand, and `--` ends them. If
+`POSIXLY_CORRECT` is set, even to nothing, the first operand ends them too. The
+last `-d` wins. `-d` takes the rest of its argument or the next one, and `-I` only
+the rest of its own. The arguments are read in order, so the first one that is
+refused is the one reported.
+
+`Capability.Process.Options` does this, and makes the text of `--help` from
+`options`. They stand in the order in which GNU lists the names if a start fits
+several. Options of GNU that the tool does not have are in the list too, without a
+line in the help. So a start such as `--r` is ambiguous here as it is there.
 
 ```ken
 data Form =
@@ -135,158 +179,187 @@ data Form =
   | IsoNanos
   | Template Bytes
 
--- Whether -u was given, the operand of -d, the form, and the operands.
+-- Whether -u was given, the operand of -d, the form, and the operands, the last one first.
 data Options = MkOptions Bool (Option Bytes) (Option Form) (List Bytes)
 
-data Invocation = Refused Bytes | Run Bool (Option Bytes) Form
+const no_options : Options = MkOptions False (None Bytes) (None Form) (Nil Bytes)
 
--- What one argument leaves: options to go on with, options that still need
--- the operand of -d, or a message.
-data Step = Continue Options | WantsDate Options | Stop Bytes
+-- The tool's own name for each option.
+data Meaning =
+  TakesDate
+  | TakesUtc
+  | WritesEmail
+  | WritesIso
+  | Unsupported Bytes
+  | PrintsHelp
+  | PrintsVersion
 
-fn invocation (argv : List Bytes) : Invocation =
-  match read_options (MkOptions False (None Bytes) (None Form) (Nil Bytes)) argv {
-    Err message ↦ Refused message;
-    Ok options ↦ settled options
-  }
+const options : List (Described Meaning) =
+  Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Cons UInt8 (letter 'd' Proved) (Nil UInt8))
+      (Cons Bytes b"--date" (Nil Bytes))
+      (ValueMustFollow b"@SECONDS")
+      (Cons Bytes b"print this time: seconds since 1970, with"
+      (Cons Bytes b"an optional sign and fraction"
+      (Nil Bytes)))
+      TakesDate)
+    (Cons
+      (Described Meaning)
+      (refused (Nil UInt8) (Cons Bytes b"--debug" (Nil Bytes)) Valueless b"--debug")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Cons UInt8 (letter 'f' Proved) (Nil UInt8))
+        (Nil Bytes)
+        (ValueMustFollow b"")
+        b"-f")
+    (Cons
+      (Described Meaning)
+      (refused (Nil UInt8) (Cons Bytes b"--file" (Nil Bytes)) (ValueMustFollow b"") b"--file")
+    (Cons
+      (Described Meaning)
+      (MkDescribed
+        Meaning
+        (Cons UInt8 (letter 'I' Proved) (Nil UInt8))
+        (Cons Bytes b"--iso-8601" (Nil Bytes))
+        (ValueMayFollow b"FMT")
+        (Cons Bytes b"print the form of ISO 8601, up to FMT:"
+        (Cons Bytes b"date (the default), hours, minutes, seconds"
+        (Cons Bytes b"or ns"
+        (Nil Bytes))))
+        WritesIso)
+    (Cons
+      (Described Meaning)
+      (refused
+        (Cons UInt8 (letter 'r' Proved) (Nil UInt8))
+        (Nil Bytes)
+        (ValueMustFollow b"")
+        b"-r")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--reference" (Nil Bytes))
+        (ValueMustFollow b"")
+        b"--reference")
+    (Cons
+      (Described Meaning)
+      (refused (Nil UInt8) (Cons Bytes b"--resolution" (Nil Bytes)) Valueless b"--resolution")
+    (Cons
+      (Described Meaning)
+      (MkDescribed
+        Meaning
+        (Cons UInt8 (letter 'R' Proved) (Nil UInt8))
+        (Cons Bytes b"--rfc-email"
+        (Cons Bytes b"--rfc-822"
+        (Cons Bytes b"--rfc-2822"
+        (Nil Bytes))))
+        Valueless
+        (Cons Bytes b"print the form used in email" (Nil Bytes))
+        WritesEmail)
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--rfc-3339" (Nil Bytes))
+        (ValueMustFollow b"")
+        b"--rfc-3339")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Cons UInt8 (letter 's' Proved) (Nil UInt8))
+        (Nil Bytes)
+        (ValueMustFollow b"")
+        b"-s")
+    (Cons
+      (Described Meaning)
+      (refused (Nil UInt8) (Cons Bytes b"--set" (Nil Bytes)) (ValueMustFollow b"") b"--set")
+    (Cons
+      (Described Meaning)
+      (MkDescribed
+        Meaning
+        (Cons UInt8 (letter 'u' Proved) (Nil UInt8))
+        (Cons Bytes b"--uct" (Cons Bytes b"--utc" (Cons Bytes b"--universal" (Nil Bytes))))
+        Valueless
+        (Cons Bytes b"print UTC whatever TZ says" (Nil Bytes))
+        TakesUtc)
+    (Cons
+      (Described Meaning)
+      (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+    (Cons
+      (Described Meaning)
+      (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+    (Nil (Described Meaning))))))))))))))))
 
-fn read_options (seen : Options) (argv : List Bytes) : Result Bytes Options =
-  match argv {
-    Nil ↦ Ok Bytes Options seen;
-    Cons first rest ↦
-      match first {
-        b"--" ↦ Ok Bytes Options (with_operands seen rest);
-        _ ↦
-          match read_argument seen first {
-            Stop message ↦ Err Bytes Options message;
-            Continue options ↦ read_options options rest;
-            WantsDate options ↦
-              match rest {
-                Nil ↦ Err Bytes Options usage;
-                Cons operand more ↦ read_options (with_date options operand) more
-              }
+-- An option that the tool knows only to refuse. It has no line in the help.
+fn refused
+      (letters : List UInt8) (longs : List Bytes) (rule : ValueRule) (shown : Bytes)
+    : Described Meaning =
+  MkDescribed Meaning letters longs rule (Nil Bytes) (Unsupported shown)
+
+const help_text : Bytes =
+  bytes_join
+    (Cons Bytes b"usage: date [OPTION]... [+FORMAT]\n"
+    (Cons Bytes b"Print the current time in UTC, in the form of FORMAT.\n"
+    (Cons Bytes b"\n"
+    (Cons Bytes (options_help Meaning options)
+    (Nil Bytes)))))
+
+fn read_options (posix : Bool) (argv : List Bytes) : Result Ending Options =
+  read_described Meaning Options b"date" options posix after_argument no_options argv
+
+fn after_argument (seen : Options) (chosen : Chosen Meaning) : Result Ending Options =
+  match seen {
+    MkOptions utc date form operands ↦
+      match chosen {
+        ChosenOperand operand ↦
+          Ok Ending Options (MkOptions utc date form (Cons Bytes operand operands));
+        ChosenOption meaning value ↦
+          match meaning {
+            TakesDate ↦ Ok Ending Options (MkOptions utc value form operands);
+            TakesUtc ↦ Ok Ending Options (MkOptions True date form operands);
+            WritesEmail ↦ with_form seen Email;
+            WritesIso ↦
+              match iso_form value {
+                Err problem ↦ Err Ending Options (Refusal problem);
+                Ok chosen_form ↦ with_form seen chosen_form
+              };
+            Unsupported shown ↦
+              Err Ending Options (Refusal (around b"unsupported option '" shown b"'"));
+            PrintsHelp ↦ Err Ending Options (OwnText help_text);
+            PrintsVersion ↦ Err Ending Options (OwnText b"date (Ken examples)\n")
           }
       }
   }
 
-fn read_argument (seen : Options) (argument : Bytes) : Step =
-  match argument {
-    b"--utc" ↦ Continue (with_utc seen);
-    b"--universal" ↦ Continue (with_utc seen);
-    b"--rfc-email" ↦ with_form seen Email;
-    b"--iso-8601" ↦ with_form seen IsoDate;
-    b"--date" ↦ WantsDate seen;
-    _ ↦
-      match after (bytes_to_list b"--date=") (bytes_to_list argument) {
-        Some operand ↦ Continue (with_date seen (list_to_bytes operand));
-        None ↦
-          match after (bytes_to_list b"--iso-8601=") (bytes_to_list argument) {
-            Some name ↦ with_iso seen name;
-            None ↦
-              match after (bytes_to_list b"-") (bytes_to_list argument) {
-                None ↦ Continue (with_operands seen (Cons Bytes argument (Nil Bytes)));
-                Some letters ↦
-                  match letters {
-                    Nil ↦ Continue (with_operands seen (Cons Bytes argument (Nil Bytes)));
-                    Cons _ _ ↦ read_letters seen letters
-                  }
-              }
-          }
-      }
-  }
-
--- An unknown long option stops here too, at its second dash.
-fn read_letters (seen : Options) (letters : List UInt8) : Step =
-  match letters {
-    Nil ↦ Continue seen;
-    Cons letter more ↦
-      match letter {
-        117 ↦ read_letters (with_utc seen) more;
-        82 ↦
-          match with_form seen Email {
-            Continue options ↦ read_letters options more;
-            WantsDate options ↦ WantsDate options;
-            Stop message ↦ Stop message
-          };
-        73 ↦
-          match more {
-            Nil ↦ with_form seen IsoDate;
-            Cons _ _ ↦ with_iso seen more
-          };
-        100 ↦
-          match more {
-            Nil ↦ WantsDate seen;
-            Cons _ _ ↦ Continue (with_date seen (list_to_bytes more))
-          };
-        _ ↦ Stop usage
-      }
-  }
-
-fn with_utc (seen : Options) : Options =
-  match seen {
-    MkOptions _ date form operands ↦ MkOptions True date form operands
-  }
-
-fn with_date (seen : Options) (operand : Bytes) : Options =
-  match seen {
-    MkOptions utc _ form operands ↦ MkOptions utc (Some Bytes operand) form operands
-  }
-
-fn with_operands (seen : Options) (more : List Bytes) : Options =
-  match seen {
-    MkOptions utc date form operands ↦ MkOptions utc date form (list_append Bytes operands more)
-  }
-
-fn with_form (seen : Options) (chosen : Form) : Step =
+fn with_form (seen : Options) (chosen : Form) : Result Ending Options =
   match seen {
     MkOptions utc date form operands ↦
       match form {
-        None ↦ Continue (MkOptions utc date (Some Form chosen) operands);
-        Some _ ↦ Stop multiple_forms
+        None ↦ Ok Ending Options (MkOptions utc date (Some Form chosen) operands);
+        Some _ ↦ Err Ending Options two_forms
       }
   }
 
-fn with_iso (seen : Options) (name : List UInt8) : Step =
-  match iso_form name {
-    None ↦ Stop usage;
-    Some form ↦ with_form seen form
+const two_forms : Ending = Refusal b"multiple output formats specified"
+
+fn iso_form (word : Option Bytes) : Result Bytes Form =
+  match word {
+    None ↦ Ok Bytes Form IsoDate;
+    Some given ↦ by_word Form b"date" iso_words b"--iso-8601" given
   }
 
--- The five names begin with different letters, so the start of one names it.
-fn iso_form (name : List UInt8) : Option Form =
-  match name {
-    Nil ↦ None Form;
-    Cons first _ ↦
-      match first {
-        100 ↦ if_begins b"date" name IsoDate;
-        104 ↦ if_begins b"hours" name IsoHours;
-        109 ↦ if_begins b"minutes" name IsoMinutes;
-        115 ↦ if_begins b"seconds" name IsoSeconds;
-        110 ↦ if_begins b"ns" name IsoNanos;
-        _ ↦ None Form
-      }
-  }
-
-fn if_begins (whole : Bytes) (name : List UInt8) (form : Form) : Option Form =
-  match after name (bytes_to_list whole) {
-    None ↦ None Form;
-    Some _ ↦ Some Form form
-  }
-
--- What follows `prefix` in `text`, or None if `text` does not start with it.
-fn after (prefix : List UInt8) (text : List UInt8) : Option (List UInt8) =
-  match prefix {
-    Nil ↦ Some (List UInt8) text;
-    Cons p more ↦
-      match text {
-        Nil ↦ None (List UInt8);
-        Cons c rest ↦
-          match eq_int (uint8_to_int p) (uint8_to_int c) {
-            False ↦ None (List UInt8);
-            True ↦ after more rest
-          }
-      }
-  }
+-- In the order in which GNU lists them.
+const iso_words : List (Word Form) =
+  Cons (Word Form) (MkWord Form b"hours" (None Bytes) IsoHours)
+  (Cons (Word Form) (MkWord Form b"minutes" (None Bytes) IsoMinutes)
+  (Cons (Word Form) (MkWord Form b"date" (None Bytes) IsoDate)
+  (Cons (Word Form) (MkWord Form b"seconds" (None Bytes) IsoSeconds)
+  (Cons (Word Form) (MkWord Form b"ns" (None Bytes) IsoNanos)
+  (Nil (Word Form))))))
 ```
 
 The one operand is `+FORMAT`. The checks below are in GNU's order: an operand
@@ -294,50 +367,57 @@ too many, one without `+`, and then a form beside a format. Without `-d`, an
 operand that lacks `+` asks GNU to set the clock, which this tool refuses.
 
 ```ken
-fn settled (options : Options) : Invocation =
+-- Whether -u was given, the operand of -d, and what to print.
+data Wanted = MkWanted Bool (Option Bytes) Form
+
+fn wanted (options : Options) : Result Ending Wanted =
   match options {
-    MkOptions utc date form operands ↦
-      match operands {
-        Nil ↦
-          match form {
-            None ↦ Run utc date Standard;
-            Some chosen ↦ Run utc date chosen
-          };
+    MkOptions utc date form newest_first ↦
+      match reverse Bytes newest_first {
+        Nil ↦ Ok Ending Wanted (MkWanted utc date (form_or_standard form));
         Cons first more ↦
           match more {
-            Cons extra _ ↦ Refused (about b"date: extra operand " extra (after_line try_help));
+            Cons extra _ ↦
+              Err
+                Ending
+                Wanted
+                (misuse b"date" (bytes_concat b"extra operand " (quote_operand_bytes extra)));
             Nil ↦
-              match after (bytes_to_list b"+") (bytes_to_list first) {
-                None ↦ Refused (not_a_format date first);
-                Some template ↦
+              match starts_with b"+" first {
+                False ↦ Err Ending Wanted (not_a_format date first);
+                True ↦
                   match form {
-                    Some _ ↦ Refused multiple_forms;
-                    None ↦ Run utc date (Template (list_to_bytes template))
+                    Some _ ↦ Err Ending Wanted two_forms;
+                    None ↦ Ok Ending Wanted (MkWanted utc date (Template (without_first first)))
                   }
               }
           }
       }
   }
 
-fn not_a_format (date : Option Bytes) (operand : Bytes) : Bytes =
-  match date {
-    None ↦ usage;
-    Some _ ↦
-      about
-        b"date: the argument "
-        operand
-        (bytes_concat
-          b" lacks a leading '+';\nwhen using an option to specify date(s), any non-option\nargument must be a format string beginning with '+'"
-          (after_line try_help))
+fn form_or_standard (form : Option Form) : Form =
+  match form {
+    None ↦ Standard;
+    Some chosen ↦ chosen
   }
 
-const usage : Bytes = b"usage: date [-u] [-d @SECONDS] [-I[FMT]] [-R] [+FORMAT]\n"
+fn not_a_format (date : Option Bytes) (operand : Bytes) : Ending =
+  match date {
+    None ↦ Refusal b"setting the clock is not supported";
+    Some _ ↦
+      misuse
+        b"date"
+        (around
+          b"the argument "
+          (quote_operand_bytes operand)
+          b" lacks a leading '+';\nwhen using an option to specify date(s), any non-option\nargument must be a format string beginning with '+'")
+  }
 
-const multiple_forms : Bytes = b"date: multiple output formats specified\n"
-
-const try_help : Bytes = b"Try 'date --help' for more information.\n"
-
-fn after_line (line : Bytes) : Bytes = bytes_concat b"\n" line
+fn without_first (text : Bytes) : Bytes =
+  match bytes_slice text 1 (sub_int (bytes_length text) 1) {
+    None ↦ b"";
+    Some rest ↦ rest
+  }
 ```
 
 ## The zone
@@ -358,7 +438,13 @@ fn named_zone_refusal (name : Bytes) : Option Bytes =
     b"" ↦ None Bytes;
     b"UTC" ↦ None Bytes;
     b"UTC0" ↦ None Bytes;
-    _ ↦ Some Bytes (about b"date: unsupported time zone TZ=" name b"; use -u to print UTC\n")
+    _ ↦
+      Some
+        Bytes
+        (around
+          b"unsupported time zone TZ="
+          (quote_operand_bytes name)
+          b"; use -u to print UTC")
   }
 
 -- The value of TZ, or no octets when it is unset.
@@ -382,22 +468,29 @@ only for a negative time. So `@-1.0000000001` is one nanosecond before second
 -- zero was dropped after it.
 data Magnitude = MkMagnitude Int Bool
 
-fn operand_nanos (operand : List UInt8) : Option Int =
-  match after (bytes_to_list b"@") operand {
-    None ↦ None Int;
-    Some number ↦
-      match after (bytes_to_list b"-") number {
-        Some digits ↦ signed_nanos True (whole_part (0 : Int) False digits);
-        None ↦
-          match after (bytes_to_list b"+") number {
-            Some digits ↦ signed_nanos False (whole_part (0 : Int) False digits);
-            None ↦ signed_nanos False (whole_part (0 : Int) False number)
-          }
+fn operand_nanos (operand : Bytes) : Option Int =
+  match bytes_to_list operand {
+    Nil ↦ None Int;
+    Cons at number ↦
+      match at {
+        64 ↦ signed number;
+        _ ↦ None Int
       }
   }
 
-fn signed_nanos (negative : Bool) (magnitude : Option Magnitude) : Option Int =
-  match magnitude {
+fn signed (number : List UInt8) : Option Int =
+  match number {
+    Nil ↦ None Int;
+    Cons first digits ↦
+      match first {
+        45 ↦ signed_nanos True (magnitude digits);
+        43 ↦ signed_nanos False (magnitude digits);
+        _ ↦ signed_nanos False (magnitude number)
+      }
+  }
+
+fn signed_nanos (negative : Bool) (read : Option Magnitude) : Option Int =
+  match read {
     None ↦ None Int;
     Some (MkMagnitude nanos dropped) ↦
       match negative {
@@ -410,25 +503,20 @@ fn signed_nanos (negative : Bool) (magnitude : Option Magnitude) : Option Int =
       }
   }
 
-fn whole_part (seconds : Int) (started : Bool) (text : List UInt8) : Option Magnitude =
-  match text {
-    Nil ↦
-      match started {
-        False ↦ None Magnitude;
-        True ↦ Some Magnitude (MkMagnitude (mul_int seconds billion) False)
-      };
-    Cons c rest ↦
-      match digit c {
-        Some d ↦ whole_part (add_int (mul_int seconds 10) d) True rest;
-        None ↦
-          match started {
-            False ↦ None Magnitude;
-            True ↦
-              match c {
+fn magnitude (text : List UInt8) : Option Magnitude =
+  match leading_digits text {
+    None ↦ None Magnitude;
+    Some counted ↦
+      match counted {
+        MkCounted seconds rest ↦
+          match rest {
+            Nil ↦ Some Magnitude (MkMagnitude (mul_int seconds billion) False);
+            Cons point figures ↦
+              match point {
                 46 ↦
-                  match rest {
+                  match figures {
                     Nil ↦ None Magnitude;
-                    Cons _ _ ↦ fraction (mul_int seconds billion) (100000000 : Int) False rest
+                    Cons _ _ ↦ fraction (mul_int seconds billion) 100000000 False figures
                   };
                 _ ↦ None Magnitude
               }
@@ -442,36 +530,29 @@ fn fraction
     : Option Magnitude =
   match text {
     Nil ↦ Some Magnitude (MkMagnitude nanos dropped);
-    Cons c rest ↦
-      match digit c {
-        None ↦ None Magnitude;
-        Some d ↦
-          fraction
-            (add_int nanos (mul_int d place))
-            (div_int place 10)
-            (lost place d dropped)
-            rest
+    Cons figure rest ↦
+      match is_digit figure {
+        False ↦ None Magnitude;
+        True ↦
+          let worth : Int =
+            sub_int (uint8_to_int figure) 48
+          in
+            fraction
+              (add_int nanos (mul_int worth place))
+              (div_int place 10)
+              (lost place worth dropped)
+              rest
       }
   }
 
-fn lost (place : Int) (d : Int) (dropped : Bool) : Bool =
+fn lost (place : Int) (worth : Int) (dropped : Bool) : Bool =
   match place {
     0 ↦
-      match d {
+      match worth {
         0 ↦ dropped;
         _ ↦ True
       };
     _ ↦ dropped
-  }
-
-fn digit (c : UInt8) : Option Int =
-  match leq_int 48 (uint8_to_int c) {
-    False ↦ None Int;
-    True ↦
-      match leq_int (uint8_to_int c) 57 {
-        False ↦ None Int;
-        True ↦ Some Int (sub_int (uint8_to_int c) 48)
-      }
   }
 
 const billion : Int = 1000000000
@@ -503,36 +584,36 @@ fn formatted (template : Bytes) (at : Moment) : Bytes =
 ```
 
 A FORMAT with a directive that the package refuses prints nothing. There is one
-message for each.
+line for each.
 
 ```ken
-fn form_refusals (form : Form) : Bytes =
+fn form_problems (form : Form) : List Bytes =
   match form {
-    Template template ↦ refusals (format_problems (read_date_format template));
-    Standard ↦ b"";
-    Email ↦ b"";
-    IsoDate ↦ b"";
-    IsoHours ↦ b"";
-    IsoMinutes ↦ b"";
-    IsoSeconds ↦ b"";
-    IsoNanos ↦ b""
+    Template template ↦ format_problems (read_date_format template);
+    Standard ↦ Nil Bytes;
+    Email ↦ Nil Bytes;
+    IsoDate ↦ Nil Bytes;
+    IsoHours ↦ Nil Bytes;
+    IsoMinutes ↦ Nil Bytes;
+    IsoSeconds ↦ Nil Bytes;
+    IsoNanos ↦ Nil Bytes
   }
 
-fn refusals (problems : List Bytes) : Bytes =
-  match problems {
-    Nil ↦ b"";
-    Cons first rest ↦
-      bytes_concat b"date: " (bytes_concat first (bytes_concat b"\n" (refusals rest)))
+-- The first line gets the name of the tool from `stop`.
+fn one_line_each (first : Bytes) (more : List Bytes) : Bytes =
+  match more {
+    Nil ↦ first;
+    Cons next rest ↦ around first b"\ndate: " (one_line_each next rest)
   }
 ```
 
 ## Output
 
-The result is one write. If it fails, `finish` from `Capability.Process.Report`
-prints `date: write error: REASON`. A message names an argument, a zone or a
-directive through `quote_operand_bytes`, which quotes as GNU does in the C
-locale, with `\'` for an apostrophe and three octal digits for an octet outside
-ASCII.
+`Capability.Process.Report` writes the messages and ends the run. The result is
+one write. If it fails, the message is `date: write error: REASON`. A message names
+an argument, a zone or a directive through `quote_operand_bytes`, which quotes as
+GNU does in the C locale, with `\'` for an apostrophe and three octal digits for
+an octet outside ASCII.
 
 ```ken
 proc emit (text : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
@@ -542,23 +623,11 @@ proc emit (text : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
     ExitCode
     (put_text ReadOnly text no_report)
     (finish ReadOnly b"date")
-
--- Writes `message`, which can have several lines, to stderr and exits with 1.
-proc complain (message : Bytes) : HostIO ReadOnly ExitCode visits [Console] =
-  host_bind
-    ReadOnly
-    (Result IOError Unit)
-    ExitCode
-    (host_console ReadOnly (Result IOError Unit) (write ConsoleStream.Stderr message))
-    (λ_. host_pure ReadOnly ExitCode failure)
-
-fn about (before : Bytes) (named : Bytes) (later : Bytes) : Bytes =
-  bytes_concat before (bytes_concat (quote_operand_bytes named) later)
 ```
 
 ## Exit codes
 
-- **0:** The time was printed.
+- **0:** The time was printed, or the text of `--help` or `--version`.
 - **1:** An argument, the zone, the time or a directive was refused. Stderr
   says which, and nothing is printed on stdout. Or the time could not be
   written, and stderr is `date: write error: REASON`.
@@ -589,13 +658,10 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
 - **Wide fields.** A width over 1048576 prints
   `date: field too wide in directive '%1048577d'`. GNU prints a field of any
   width.
-- **Other options** print the usage line and exit 1: `-r`, `-f`, `-s`,
-  `--resolution`, `--rfc-3339`, `--debug`, `--help`, `--version`, shortened
-  long names such as `--ut`, and an operand that sets the clock. For an
-  unknown option, a missing operand of `-d` or an unknown FMT, GNU also exits
-  1 but names the mistake.
-- **`POSIXLY_CORRECT`** is ignored. With it GNU ends the options at the first
-  operand, so `date +%Y -u` is refused.
+- **Other options** are refused: `-r`, `-f`, `-s`, `--resolution`, `--rfc-3339` and
+  `--debug` print `date: unsupported option '-r'`. An operand that sets the clock
+  prints `date: setting the clock is not supported`. Both exit 1.
+- **`--help` and `--version`** print this tool's own text.
 - **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
   signal, so the tool exits with 1. Neither prints anything.
 
@@ -610,3 +676,8 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   constructors takes neither. So a value that a `_` arm uses is passed to a
   function first, as in `named_zone_refusal`, and the arms of `Form`
   are all written out.
+- **The tool builds natively.** `ken native-build` took 25 s of processor time.
+  The program answered as GNU does for 2,100 made-up command lines, but for what
+  this page lists. Most of them are refused.
+- **Seconds with a fraction are read in two tools.** `touch` has the same reading of
+  a fraction in nanoseconds. It belongs in the catalog.

@@ -3,7 +3,7 @@
 Run from any directory:
 
 ```sh
-ken run examples/numfmt/numfmt.ken.md -- --to=SCALE [NUMBER...]
+ken run examples/numfmt/numfmt.ken.md -- --to=SCALE [NUMBER]...
 ```
 
 `numfmt` prints each `NUMBER` scaled, one per line, as `LC_ALL=C numfmt` from
@@ -28,21 +28,23 @@ The scaling is `human_size` from `Data.Text.HumanSize` (spec §89). Its laws
 say that the result is the exact ceiling at the printed precision. The
 options, the check of each number and the read loop are the tool's own.
 
-- **0:** Every number was printed.
-- **1:** An option was refused, `--to` was missing, or standard input could
-  not be read. Stderr shows GNU's text for an unknown `SCALE` and for a
-  failed read, and otherwise `usage: numfmt --to=SCALE [NUMBER...]`.
+- **0:** Every number was printed, or the text of `--help` or `--version`.
+- **1:** An option was refused, there was no scale, or standard input could not
+  be read. Stderr shows GNU's text for an option or `SCALE` that GNU does not
+  know either, and for a failed read.
   Or a result could not be written, and stderr ends with
   `numfmt: write error: REASON`, without the reason after a refused number.
 - **2:** A number was refused, and no result before it was lost.
 
-Options may come before or after the operands, and the last `--to` wins.
-After `--` every argument is an operand, so `-- -5` names `-5` as an invalid
-number, while a bare `-5` is an option.
+Options may come before or after the operands, and the last `--to` wins. If
+`POSIXLY_CORRECT` is set, the first operand ends them. `SCALE` may be shortened:
+`--to=s` is `--to=si`, and `--to=ie` is ambiguous, as in GNU. After `--` every
+argument is an operand, so `-- -5` names `-5` as an invalid number, while a bare
+`-5` is an option that does not exist.
 
 The entrypoint declares `program capabilities FS ReadOnly`, as the other
 example tools do, but reads no file. `RootExecution Allow` lets root run
-it. It uses the interpreter and makes no native parity claim.
+it. The rows of its test run it in the interpreter.
 
 **Divergences from GNU numfmt.** Measured against coreutils 9.7 under
 `LC_ALL=C`:
@@ -95,15 +97,12 @@ it. It uses the interpreter and makes no native parity claim.
   | `10722169992843676877` | `9.3E` | `9.4E` |
   | `11068046444225730970` | `9.6E` | `9.7E` |
   | `11298630745147100365` | `9.8E` | `9.9E` |
-- **Options.** The only options are `--to=SCALE` and `--`. A missing `--to`,
-  `--to=none`, a separate argument as in `--to iec`, and every other option
-  exit 1 with the usage line. Without `--to`, or with `--to=none`, GNU prints
-  the numbers unscaled. GNU's list of valid arguments for an unknown `SCALE`
-  is printed whole, so it names `none`.
-- **`POSIXLY_CORRECT`** is ignored. With it GNU ends the options at the first
-  operand, so `numfmt 1000 --to=si` takes `--to=si` for a number.
-- **Abbreviated scales.** GNU accepts `--to=s` and `--to=iec-`, and calls
-  `--to=ie` ambiguous. The tool refuses each as an invalid argument.
+- **Options.** Only `--to`, `--help` and `--version` are supported. GNU's other
+  options print `numfmt: unsupported option '--from'` and exit 1, each by its
+  own name. Without a scale, or with `--to=none` as the last one, GNU prints the
+  numbers unscaled; the tool prints `numfmt: only scaling is supported, with
+  --to=si, --to=iec or --to=iec-i` and exits 1. `--help` and `--version` print
+  the tool's own text.
 - **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
   signal, so the tool exits with 1. Neither prints anything.
 

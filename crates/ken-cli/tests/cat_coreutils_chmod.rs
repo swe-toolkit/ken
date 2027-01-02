@@ -68,6 +68,25 @@ enum Setup {
 
 /// What a row has if it does not say otherwise. The links in `d` lead out of
 /// `d`, and two of them out of `root`.
+const HELP_TEXT: [&str; 16] = [
+    "usage: chmod [OPTION]... MODE[,MODE]... FILE...",
+    "       chmod [OPTION]... OCTAL-MODE FILE...",
+    "Set the permissions of each FILE to MODE.",
+    "",
+    "  -c, --changes           say what became of each mode that changed",
+    "  -R, --recursive         change directories with all that is in them",
+    "      --no-preserve-root  let -R change all of / (the default)",
+    "      --preserve-root     keep -R from changing all of /",
+    "  -f, --quiet             no message about a file that stays as it was",
+    "      --silent            the same as --quiet",
+    "  -v, --verbose           say what became of each mode",
+    "      --help              print this text",
+    "      --version           print the tool's name",
+    "",
+    "A MODE is a number such as 644, or [ugoa]...[-+=][rwxXst]... such as u+x,go-w,",
+    "or an = with one of ugo behind it.",
+];
+
 const FIXTURE: [Setup; 24] = [
     Setup::File("f", 0o644),
     Setup::File("g", 0o600),
@@ -1084,6 +1103,51 @@ fn options_match_gnu() {
     );
 }
 
+/// Promise class: normative compatibility vector. MEASURED: long and shortened names, what is
+/// wrong with one, and modes among the options. CLAIMED: options are read as GNU reads them. THE
+/// GAP: the options that the tool refuses, which are in `each_divergence_is_as_stated`.
+#[test]
+fn long_names_and_modes_among_the_options_match_gnu() {
+    let changed = "mode of 'f' changed from 0644 (rw-r--r--) to 0600 (rw-------)";
+    let told = |line: &str| row(line).sets(&[("f", 0o600)]).prints(&[changed]);
+    let silent = |line: &str| row(line).sets(&[("f", 0o600)]);
+    check_rows(
+        "long names",
+        vec![
+            told("--verbose 600 f"),
+            told("--verb 600 f"),
+            told("--c 600 f"),
+            told("600 --changes f"),
+            silent("--pres 600 f"),
+            silent("--no-pres 600 f"),
+            silent("--rec 600 f"),
+            row("--quiet 600 nope").fails(&[]),
+            row("--s 600 nope").fails(&[]),
+            row("--r 600 f")
+                .misused("option '--r' is ambiguous; possibilities: '--recursive' '--reference'"),
+            row("--ver 600 f")
+                .misused("option '--ver' is ambiguous; possibilities: '--verbose' '--version'"),
+            row("--=x").misused(
+                "option '--=x' is ambiguous; possibilities: '--changes' '--dereference' \
+                 '--recursive' '--no-dereference' '--no-preserve-root' '--preserve-root' \
+                 '--quiet' '--reference' '--silent' '--verbose' '--help' '--version'",
+            ),
+            row("--preserve-root=x 600 f")
+                .misused("option '--preserve-root' doesn't allow an argument"),
+            row("--ref").misused("option '--reference' requires an argument"),
+            // The whole argument is the mode, and a wrong letter counts only before its own.
+            row("-va-w f").misused("invalid mode: '-va-w'"),
+            row("-Ha-w f").misused("invalid mode: '-Ha-w'"),
+            row("-7q f").misused("invalid mode: '-7q'"),
+            row("-q7 f").misused("invalid option -- 'q'"),
+            // A wrong option further on comes before a wrong mode.
+            row("-7q f --foo").misused("unrecognized option '--foo'"),
+            row("-v -- -v f").misused("invalid mode: '-v'"),
+            row("f -7 -- -v").sets(&[("f", 0o640)]).fails(&[NO_V]),
+        ],
+    );
+}
+
 const NO_V: &str = "cannot access '-v': No such file or directory";
 
 /// AC-1. Promise class: normative compatibility vector (operands that are links,
@@ -1710,11 +1774,14 @@ fn paths_that_lead_anywhere_match_gnu() {
 #[test]
 fn each_divergence_is_as_stated() {
     let mut rows = vec![
-        // GNU is ended by SIGPIPE, or says this where the signal is ignored.
+        // GNU is ended by SIGPIPE, and prints nothing either.
         row("-v 7 f g")
             .into(Gone)
             .sets(&[("f", 0o7), ("g", 0o7)])
-            .fails(&["write error: Broken pipe"]),
+            .fails(&[]),
+        // GNU has texts of its own.
+        row("--vers -q").prints(&["chmod (Ken examples)"]),
+        row("-v --help").prints(&HELP_TEXT),
     ];
     // Without `u`, `g`, `o` or `a`, GNU leaves the bits of the umask alone. The
     // tool names the first action that depends on them, and changes nothing.
@@ -1741,26 +1808,18 @@ fn each_divergence_is_as_stated() {
     }
     // GNU obeys all of these.
     for letter in ['h', 'H', 'L', 'P'] {
-        let message = format!("invalid option -- '{letter}'");
-        rows.push(row(&format!("-{letter} 700 f")).misused(&message));
+        let message = format!("unsupported option '-{letter}'");
+        rows.push(row(&format!("-v{letter} 700 f")).fails(&[&message]));
     }
-    for option in [
-        "--recursive",
-        "--verbose",
-        "--changes",
-        "--silent",
-        "--quiet",
-        "--reference=g",
-        "--dereference",
-        "--no-dereference",
-        "--pres",
-        "--no-pres",
-        "--preserve-root=x",
-        "--help",
-        "--version",
+    for (given, option) in [
+        ("--reference=g", "--reference"),
+        // The value is no mode.
+        ("--ref -w", "--reference"),
+        ("--de", "--dereference"),
+        ("--no-d", "--no-dereference"),
     ] {
-        let message = format!("unrecognized option '{option}'");
-        rows.push(row(&format!("{option} 700 f")).misused(&message));
+        let message = format!("unsupported option '{option}'");
+        rows.push(row(&format!("{given} 700 f")).fails(&[&message]));
     }
     check_rows("divergences", rows);
 }

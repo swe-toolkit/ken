@@ -122,5 +122,5 @@ The module declares no axiom and no primitive. The laws use those of
 
 **Consumers.** [`Capability.Process.Options`](../../Capability/Process/Options.ken.md),
 [`Capability.Process.Word`](../../Capability/Process/Word.ken.md),
-[`Data.Text.ShellPattern`](../Text/ShellPattern.ken.md), `examples/ls`, `examples/seq`,
-`examples/tail`, `examples/touch` and `examples/wc`.
+[`Data.Text.ShellPattern`](../Text/ShellPattern.ken.md), `examples/date`,
+`examples/ls`, `examples/seq`, `examples/tail`, `examples/touch` and `examples/wc`.

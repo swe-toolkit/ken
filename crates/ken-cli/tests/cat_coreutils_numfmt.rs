@@ -63,7 +63,16 @@ const GNU_ROUNDS_DOWN: [(&str, &str, &str); 21] = [
     ("11298630745147100365", "9.8E", "9.9E"),
 ];
 
-const USAGE: &str = "usage: numfmt --to=SCALE [NUMBER...]\n";
+const NO_SCALE: &str = "numfmt: only scaling is supported, with --to=si, --to=iec or --to=iec-i\n";
+const HELP: &str = "\
+usage: numfmt --to=SCALE [NUMBER]...
+Print each NUMBER scaled, or each line of standard input if there is none.
+
+      --to=SCALE  scale to si (1000 is 1.0k), iec (1024 is 1.0K)
+                  or iec-i (1024 is 1.0Ki)
+      --help      print this text
+      --version   print the tool's name
+";
 
 fn tool() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/numfmt/numfmt.ken.md")
@@ -78,10 +87,20 @@ struct Ran {
 /// Runs numfmt with `args`, standard input opened on `stdin` and stdout sent
 /// to `stdout`.
 fn run_on(args: &[&str], stdin: &Path, stdout: &Path) -> Ran {
+    run_in(args, stdin, stdout, false)
+}
+
+/// The same, with `POSIXLY_CORRECT` set to nothing if `posix`, or else not set.
+fn run_in(args: &[&str], stdin: &Path, stdout: &Path, posix: bool) -> Ran {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let stderr = dir.path().join("stderr");
     let started = Instant::now();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ken"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
+    command.env_remove("POSIXLY_CORRECT");
+    if posix {
+        command.env("POSIXLY_CORRECT", "");
+    }
+    let mut child = command
         .arg("run")
         .arg(tool())
         .arg("--")
@@ -117,12 +136,16 @@ fn run_on(args: &[&str], stdin: &Path, stdout: &Path) -> Ran {
 
 /// Runs numfmt with `args` and a file holding `input` as standard input.
 fn run(args: &[&str], input: &str) -> Ran {
+    run_with(args, input, false)
+}
+
+fn run_with(args: &[&str], input: &str, posix: bool) -> Ran {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let stdin = dir.path().join("stdin");
     let stdout = dir.path().join("stdout");
     std::fs::write(&stdin, input).unwrap();
     File::create(&stdout).unwrap();
-    let mut ran = run_on(args, &stdin, &stdout);
+    let mut ran = run_in(args, &stdin, &stdout, posix);
     ran.stdout = std::fs::read_to_string(&stdout).unwrap();
     ran
 }
@@ -269,21 +292,65 @@ fn iec_i_rounds_up_where_gnu_rounds_down() {
     assert_exact_ceiling("--to=iec-i", "i");
 }
 
-/// AC-2, the options. Promise class: normative compatibility vector. The
-/// message for `bogus`, and the last run, are GNU's. GNU accepts the other
-/// invocations, except `--foo`; the tool exits 1 with its usage line.
+/// AC-2, the options. Promise class: normative compatibility vector; the output, the messages
+/// and the exit codes are GNU's. MEASURED: shortened, separate and repeated options, and what
+/// is wrong with one. CLAIMED: options are read as GNU reads them. THE GAP: the options that
+/// the tool refuses, which are in the next test.
 #[test]
-fn options_other_than_a_scale_exit_1() {
-    let bogus = "numfmt: invalid argument 'bogus' for '--to'\n\
-                 Valid arguments are:\n  - 'none'\n  - 'si'\n  - 'iec'\n  - 'iec-i'\n\
-                 Try 'numfmt --help' for more information.\n";
-    assert_ran(&["--to=bogus", "1000"], "", 1, "", bogus);
-    assert_ran(&["1000"], "", 1, "", USAGE);
-    assert_ran(&["--to=none", "1000"], "", 1, "", USAGE);
-    assert_ran(&["--to=si", "1000", "--foo"], "", 1, "", USAGE);
+fn options_match_gnu() {
+    let words = "Valid arguments are:\n  - 'none'\n  - 'si'\n  - 'iec'\n  - 'iec-i'";
+    let wrong = |args: &[&str], problem: &str| {
+        let message = format!("numfmt: {problem}\nTry 'numfmt --help' for more information.\n");
+        assert_ran(args, "", 1, "", &message);
+    };
+    for (word, fault) in [("bogus", "invalid"), ("ie", "ambiguous"), ("", "ambiguous")] {
+        let problem = format!("{fault} argument '{word}' for '--to'\n{words}");
+        wrong(&[&format!("--to={word}"), "1000", "--nope"], &problem);
+    }
+    wrong(
+        &["--t=si", "1"],
+        "option '--t=si' is ambiguous; possibilities: '--to' '--to-unit'",
+    );
+    wrong(
+        &["--=x"],
+        "option '--=x' is ambiguous; possibilities: '--from' '--from-unit' '--to' '--to-unit' \
+         '--round' '--padding' '--suffix' '--grouping' '--delimiter' '--field' '--debug' \
+         '---debug' '--header' '--format' '--invalid' '--zero-terminated' '--help' '--version'",
+    );
+    wrong(&["--to"], "option '--to' requires an argument");
+    wrong(&["--help=1"], "option '--help' doesn't allow an argument");
+    wrong(&["--to=si", "1000", "--foo"], "unrecognized option '--foo'");
+    wrong(&["--to=si", "-5"], "invalid option -- '5'");
+    assert_ran(&["--to", "si", "1000"], "", 0, "1.0k\n", "");
+    assert_ran(&["1024", "--to=none", "--to=iec"], "", 0, "1.0K\n", "");
     // The last `--to` wins, wherever it stands, and `-` is an operand.
-    let spread = ["2048", "--to=iec", "1000", "--to=si", "--", "-"];
+    let spread = ["2048", "--to=iec", "1000", "--to=s", "--", "-"];
     assert_refused(&spread, "", "2.1k\n1.0k\n", "'-'");
+    // With `POSIXLY_CORRECT` the first operand ends the options.
+    let ran = run_with(&["--to=si", "1000", "--nope"], "", true);
+    assert_eq!(ran.stderr, "numfmt: invalid number: '--nope'\n");
+    assert_eq!((ran.code, ran.stdout.as_str()), (2, "1.0k\n"));
+}
+
+/// AC-2, the options. Promise class: normative compatibility vector for the tool's own
+/// answers. GNU prints the number in the first two runs, does what each option asks for, and
+/// has texts of its own.
+#[test]
+fn other_options_are_refused() {
+    assert_ran(&["1000"], "", 1, "", NO_SCALE);
+    assert_ran(&["--to=si", "--to=none", "1000"], "", 1, "", NO_SCALE);
+    for (given, option) in [
+        ("--from=si", "--from"),
+        ("--gr", "--grouping"),
+        ("--header", "--header"),
+        ("-d,", "-d"),
+        ("-z", "-z"),
+    ] {
+        let refused = format!("numfmt: unsupported option '{option}'\n");
+        assert_ran(&["--to=si", given, "1000"], "", 1, "", &refused);
+    }
+    assert_ran(&["--hel", "--nope"], "", 0, HELP, "");
+    assert_ran(&["--version"], "", 0, "numfmt (Ken examples)\n", "");
 }
 
 /// AC-2, host failures. Promise class: normative compatibility vector. The

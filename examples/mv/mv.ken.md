@@ -1252,6 +1252,12 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   `write error: Bad file descriptor` and exits 1.
 - **A path that ends in `.`, moved to a missing directory,** is reported as
   `Device or resource busy`. GNU says `No such file or directory`.
+- **A directory named twice that cannot be moved.** `mv d/ d ld`, where `ld` leads to
+  `d`, says twice `cannot move 'd' to a subdirectory of itself, 'ld/d'`. GNU has a
+  warning the second time, `source directory 'd' specified more than once`.
+- **A link that has just been moved into the directory it leads to.** After that
+  move, `mv -t ld ld d` says `cannot move 'd' to 'ld/d': No such file or
+  directory`. GNU says `cannot move 'd' to a subdirectory of itself, 'ld/d'`.
 - **`--help` and `--version`** print this tool's own text.
 
 ## Authoring findings
