@@ -24,10 +24,10 @@ ken run examples/tee/tee.ken.md -- [-a] [-p] [FILE]...
 
 ## The entry point
 
-The program declares `program capabilities FS FullAccess "/" FollowWithinScope`: it
-creates and writes files wherever its user may, and follows symbolic links.
-`RootExecution Allow` lets root run it. It uses the interpreter and makes no
-native parity claim.
+The program declares `program capabilities FS FullAccess "/" FollowWithinScope`:
+it creates and writes files wherever its user may, and follows symbolic links.
+`RootExecution Allow` lets root run it. The tool builds natively, and its test
+compares that program with `ken run`.
 
 `main` reads all the options before it opens a file. Then every FILE is
 opened, in order, before the first read.
@@ -40,6 +40,27 @@ import Capability.Console.Text (write)
 import Capability.Filesystem.Authority (append_file)
 
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
+
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    OwnText,
+    ValueMayFollow,
+    Valueless,
+    first_operand_ends,
+    letter_and_name,
+    only_letter,
+    only_name,
+    options_help,
+    read_described,
+    refused,
+    refused_name)
+
+import Capability.Process.Report
+  (Report, complain, finish, finish_early, no_report, report_failure)
 
 import Capability.System.Buffer (BufferHandle)
 
@@ -68,7 +89,7 @@ import Capability.System.Resource
     withBuffer,
     withResource)
 
-import Core.Classes.LawfulClasses (DecEq, DecEq_instance_Bytes)
+import Data.Binary.BytesJoin (around, bytes_join)
 
 import Data.Collections.Derived (reverse)
 
@@ -81,33 +102,30 @@ proc main
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
-        MkProcessInput argv _ _ ↦
-          match invocation (MkSettings False False) argv {
-            Usage ↦
-              complain
-                ExitCode
-                (t "usage: tee [-a] [-p] [FILE]...")
-                (host_pure FullAccess ExitCode (ExitCode.Failure 1));
-            Run settings names ↦
+        MkProcessInput argv environment _ ↦
+          match read_options (first_operand_ends environment) argv {
+            Err ending ↦ finish_early FullAccess b"tee" ending;
+            Ok settings ↦
               host_bind
                 FullAccess
                 Progress
                 ExitCode
-                (run cap settings names)
-                (λended. host_pure FullAccess ExitCode (exit_code ended))
+                (run cap settings)
+                (λended. finish FullAccess b"tee" (report_of ended))
           }
       }
   }
 
 proc run
-      (cap : Cap FullAccess) (settings : Settings) (names : List Bytes)
+      (cap : Cap FullAccess) (settings : Settings)
     : HostIO FullAccess Progress
     visits [FS, Console] =
   match settings {
-    MkSettings append pipe ↦
+    MkSettings append pipe newest_first ↦
       match append {
-        True ↦ open_appended cap pipe names (Nil Output) ExitCode.Success;
-        False ↦ with_write_buffer (open_replaced cap pipe (1 : Int) names (Nil Output))
+        True ↦ open_appended cap pipe (reverse Bytes newest_first) (Nil Output) no_report;
+        False ↦
+          with_write_buffer (open_replaced cap pipe 1 (reverse Bytes newest_first) (Nil Output))
       }
   }
 ```
@@ -115,77 +133,88 @@ proc run
 ## Options and operands
 
 `-a` or `--append` adds to the end of each FILE instead of replacing it.
-`-p` goes on when standard output is a pipe that nobody reads any more. The
-letters may share one cluster, and options may come before or after the
-operands. After `--` every argument is an operand. A lone `-` is one
-anywhere, and it names a file, not standard output. Any other option ends
-the run before a file is opened.
+`-p` goes on when standard output is a pipe that nobody reads any more. Options
+may come before or after the operands. After `--` every argument is an operand, and
+if `POSIXLY_CORRECT` is set, the first operand ends the options too. A lone `-` is an
+operand, and it names a file, not standard output. A wrong option ends the run before
+a file is opened.
+
+`Capability.Process.Options` does this, and makes the text of `--help` from
+`options`. They stand in the order in which GNU lists the names if a start fits
+several. GNU's other options are in the list too, without a line in the help, so a
+start such as `--=` is ambiguous here as it is there.
 
 ```ken
--- Whether -a was given, and whether -p was.
-data Settings = MkSettings Bool Bool
+-- Whether -a was given, whether -p was, and the operands, the last one first.
+data Settings = MkSettings Bool Bool (List Bytes)
 
-data Invocation = Usage | Run Settings (List Bytes)
+-- The tool's own name for each option.
+data Meaning = Appends | AllowsGoneReader | PrintsHelp | PrintsVersion
 
-fn invocation (settings : Settings) (argv : List Bytes) : Invocation =
-  match argv {
-    Nil ↦ Run settings (Nil Bytes);
-    Cons first rest ↦
-      match bytes_to_list first {
-        Nil ↦ with_operand first (invocation settings rest);
-        Cons dash letters ↦
-          match is_byte (45 : Int) dash {
-            False ↦ with_operand first (invocation settings rest);
-            True ↦
-              match letters {
-                Nil ↦ with_operand first (invocation settings rest);
-                Cons _ _ ↦
-                  match equals (t "--") first {
-                    True ↦ Run settings rest;
-                    False ↦
-                      match equals (t "--append") first {
-                        True ↦ invocation (with_append settings) rest;
-                        False ↦ with_letters settings letters rest
-                      }
-                  }
-              }
+const options : List (Described Meaning) =
+  Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'a'
+      Proved
+      b"--append"
+      Valueless
+      b"add to the end of each FILE"
+      Appends)
+  (Cons (Described Meaning) (refused Meaning 'i' Proved b"--ignore-interrupts" Valueless)
+  (Cons
+    (Described Meaning)
+    (only_letter
+      Meaning
+      'p'
+      Proved
+      Valueless
+      b"go on when nobody reads standard output"
+      AllowsGoneReader)
+  (Cons (Described Meaning) (refused_name Meaning b"--output-error" (ValueMayFollow b""))
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning)))))))
+
+const help_text : Bytes =
+  bytes_join
+    (Cons Bytes b"usage: tee [OPTION]... [FILE]...\n"
+    (Cons Bytes b"Copy standard input to standard output and to each FILE.\n"
+    (Cons Bytes b"\n"
+    (Cons Bytes (options_help Meaning options)
+    (Nil Bytes)))))
+
+fn read_options (first_ends : Bool) (argv : List Bytes) : Result Ending Settings =
+  read_described
+    Meaning
+    Settings
+    b"tee"
+    options
+    first_ends
+    after_argument
+    (MkSettings False False (Nil Bytes))
+    argv
+
+fn after_argument (seen : Settings) (chosen : Chosen Meaning) : Result Ending Settings =
+  match seen {
+    MkSettings append pipe names ↦
+      match chosen {
+        ChosenOperand name ↦
+          Ok Ending Settings (MkSettings append pipe (Cons Bytes name names));
+        ChosenOption meaning _ ↦
+          match meaning {
+            Appends ↦ Ok Ending Settings (MkSettings True pipe names);
+            AllowsGoneReader ↦ Ok Ending Settings (MkSettings append True names);
+            PrintsHelp ↦ Err Ending Settings (OwnText help_text);
+            PrintsVersion ↦ Err Ending Settings (OwnText b"tee (Ken examples)\n")
           }
       }
   }
-
-fn with_operand (operand : Bytes) (later : Invocation) : Invocation =
-  match later {
-    Usage ↦ Usage;
-    Run settings operands ↦ Run settings (Cons Bytes operand operands)
-  }
-
-fn with_letters (settings : Settings) (letters : List UInt8) (rest : List Bytes) : Invocation =
-  match letters {
-    Nil ↦ invocation settings rest;
-    Cons letter more ↦
-      match is_byte (97 : Int) letter {
-        True ↦ with_letters (with_append settings) more rest;
-        False ↦
-          match is_byte (112 : Int) letter {
-            True ↦ with_letters (with_pipe settings) more rest;
-            False ↦ Usage
-          }
-      }
-  }
-
-fn with_append (settings : Settings) : Settings =
-  match settings {
-    MkSettings _ pipe ↦ MkSettings True pipe
-  }
-
-fn with_pipe (settings : Settings) : Settings =
-  match settings {
-    MkSettings append _ ↦ MkSettings append True
-  }
-
-fn equals (left : Bytes) (right : Bytes) : Bool = (DecEq_instance_Bytes).eq left right
-
-fn is_byte (code : Int) (octet : UInt8) : Bool = eq_int (uint8_to_int octet) code
 ```
 
 ## Outputs
@@ -279,19 +308,19 @@ proc write_appended
 
 ## Opening the files
 
-`Progress` holds the outputs that still work, in the order they are written,
-and the exit code so far. A FILE that does not open is reported and is never
-in the list.
+`Progress` holds the outputs that still work, in the order they are written, and
+the record of what failed so far. A FILE that does not open is reported and is
+never in the list.
 
 With `-a`, a file is opened by appending nothing to it, which creates it or
 says why it cannot be written.
 
 ```ken
-data Progress = MkProgress (List Output) ExitCode
+data Progress = MkProgress (List Output) Report
 
-fn exit_code (progress : Progress) : ExitCode =
+fn report_of (progress : Progress) : Report =
   match progress {
-    MkProgress _ code ↦ code
+    MkProgress _ report ↦ report
   }
 
 -- `opened` holds the outputs opened so far, the last one first.
@@ -300,11 +329,11 @@ proc open_appended
       (pipe : Bool)
       (names : List Bytes)
       (opened : List Output)
-      (code : ExitCode)
+      (report : Report)
     : HostIO FullAccess Progress
     visits [FS, Console] =
   match names {
-    Nil ↦ copy_input pipe opened code;
+    Nil ↦ copy_input pipe opened report;
     Cons name rest ↦
       host_bind
         FullAccess
@@ -318,14 +347,16 @@ proc open_appended
                 cap
                 pipe
                 rest
-                (Cons
-                  Output
-                  (MkOutput (1 : Int) name (λchunk. write_appended cap name chunk))
-                  opened)
-                code;
-            ReaderGone ↦ open_appended cap pipe rest opened failed;
+                (Cons Output (MkOutput 1 name (λchunk. write_appended cap name chunk)) opened)
+                report;
+            ReaderGone ↦ open_appended cap pipe rest opened (report_failure report);
             Lost why ↦
-              complain Progress (about name why) (open_appended cap pipe rest opened failed)
+              host_bind
+                FullAccess
+                Report
+                Progress
+                (complain FullAccess b"tee" (about name why) report)
+                (open_appended cap pipe rest opened)
           })
   }
 
@@ -335,12 +366,10 @@ proc append_nothing
     visits [FS] =
   match is_empty name {
     True ↦ host_pure FullAccess Written (Lost (io_error_text IOError.NotFound));
-    False ↦ write_appended cap name (t "")
+    False ↦ write_appended cap name b""
   }
 
-fn is_empty (name : Bytes) : Bool = eq_int (bytes_length name) (0 : Int)
-
-const failed : ExitCode = ExitCode.Failure 1
+fn is_empty (name : Bytes) : Bool = eq_int (bytes_length name) 0
 ```
 
 Without `-a`, each file is held open by `withResource`, and the rest of the
@@ -363,19 +392,21 @@ proc open_replaced
       (number : Int)
       (names : List Bytes)
       (opened : List Output)
-      (code : ExitCode)
+      (report : Report)
       (buffer : BufferHandle)
     : HostIO FullAccess Progress
     visits [FS, Console] =
   match names {
-    Nil ↦ copy_input pipe opened code;
+    Nil ↦ copy_input pipe opened report;
     Cons name rest ↦
       match is_empty name {
         True ↦
-          complain
+          host_bind
+            FullAccess
+            Report
             Progress
-            (about name (io_error_text IOError.NotFound))
-            (open_replaced cap pipe number rest opened failed buffer);
+            (complain FullAccess b"tee" (about name (io_error_text IOError.NotFound)) report)
+            (λlater. open_replaced cap pipe number rest opened later buffer);
         False ↦
           host_bind
             FullAccess
@@ -395,48 +426,61 @@ proc open_replaced
                   (open_replaced
                     cap
                     pipe
-                    (add_int number (1 : Int))
+                    (add_int number 1)
                     rest
                     (Cons Output (MkOutput number name (write_replaced buffer file)) opened)
-                    code
+                    report
                     buffer)))
             (λdone.
               match done {
                 Err (MkFileError _ _ cause) ↦
-                  complain
+                  host_bind
+                    FullAccess
+                    Report
                     Progress
-                    (about name (io_error_text cause))
-                    (open_replaced cap pipe number rest opened failed buffer);
-                Ok bracket ↦ closed number name bracket
+                    (complain FullAccess b"tee" (about name (io_error_text cause)) report)
+                    (λlater. open_replaced cap pipe number rest opened later buffer);
+                Ok bracket ↦ closed number name report bracket
               })
       }
   }
 
 proc closed
-      (number : Int) (name : Bytes) (bracket : ResourceBracketResult Progress Progress)
+      (number : Int)
+      (name : Bytes)
+      (before : Report)
+      (bracket : ResourceBracketResult Progress Progress)
     : HostIO FullAccess Progress
     visits [Console] =
   match resource_bracket_end Progress bracket {
     ResourceReleased progress ↦ host_pure FullAccess Progress progress;
-    ResourceNoValue e ↦ not_closed name e (Nil Output);
+    ResourceNoValue e ↦ not_closed name e (Nil Output) before;
     ResourceUnreleased progress e ↦
       match progress {
-        MkProgress working _ ↦
+        MkProgress working report ↦
           match has_number number working {
             False ↦ host_pure FullAccess Progress progress;
-            True ↦ not_closed name e working
+            True ↦ not_closed name e working report
           }
       }
   }
 
 proc not_closed
-      (name : Bytes) (e : ResourceError) (working : List Output)
+      (name : Bytes) (e : ResourceError) (working : List Output) (report : Report)
     : HostIO FullAccess Progress
     visits [Console] =
-  complain
+  say_last (about name (resource_reason e)) working report
+
+proc say_last
+      (message : Bytes) (working : List Output) (report : Report)
+    : HostIO FullAccess Progress
+    visits [Console] =
+  host_bind
+    FullAccess
+    Report
     Progress
-    (about name (resource_reason e))
-    (host_pure FullAccess Progress (MkProgress working failed))
+    (complain FullAccess b"tee" message report)
+    (λlater. host_pure FullAccess Progress (MkProgress working later))
 
 fn has_number (number : Int) (outputs : List Output) : Bool =
   match outputs {
@@ -455,7 +499,7 @@ release of the buffer loses no output and is ignored.
 
 ```ken
 proc with_write_buffer
-      (body : ExitCode → BufferHandle → HostIO FullAccess Progress)
+      (body : Report → BufferHandle → HostIO FullAccess Progress)
     : HostIO FullAccess Progress
     visits [FS, Console] =
   host_bind
@@ -467,7 +511,7 @@ proc with_write_buffer
       Progress
       Progress
       chunk_capacity
-      (λbuffer. resource_as_error FullAccess Progress (body ExitCode.Success buffer)))
+      (λbuffer. resource_as_error FullAccess Progress (body no_report buffer)))
     (λdone.
       match done {
         Err e ↦ no_buffer e;
@@ -480,10 +524,7 @@ proc with_write_buffer
       })
 
 proc no_buffer (e : ResourceError) : HostIO FullAccess Progress visits [Console] =
-  complain
-    Progress
-    (bytes_concat (t "tee: ") (resource_reason e))
-    (host_pure FullAccess Progress (MkProgress (Nil Output) failed))
+  say_last (resource_reason e) (Nil Output) no_report
 
 -- The size of the buffer, and the most octets that a read gives.
 const chunk_capacity : Int = 4096
@@ -504,7 +545,7 @@ processor time, so the bound is over 50 million years away.
 
 ```ken
 proc copy_input
-      (pipe : Bool) (opened : List Output) (code : ExitCode)
+      (pipe : Bool) (opened : List Output) (report : Report)
     : HostIO FullAccess Progress
     visits [FS, Console] =
   host_bind
@@ -520,13 +561,13 @@ proc copy_input
       (MkProgress
         (Cons
           Output
-          (MkOutput (0 : Int) (t "standard output") (λchunk. write_stdout chunk))
+          (MkOutput 0 b"standard output" (λchunk. write_stdout chunk))
           (reverse Output opened))
-        code))
+        report))
     (λturn.
       match turn {
         Done progress ↦ host_pure FullAccess Progress progress;
-        Again (MkProgress outputs _) ↦ read_failed outputs file_too_large
+        Again (MkProgress outputs later) ↦ read_failed outputs file_too_large later
       })
 
 proc copy_chunk
@@ -534,9 +575,9 @@ proc copy_chunk
     : HostIO FullAccess (Turn Progress Progress)
     visits [FS, Console] =
   match progress {
-    MkProgress outputs code ↦
+    MkProgress outputs report ↦
       match outputs {
-        Nil ↦ stop (host_pure FullAccess Progress progress);
+        Nil ↦ end_copy (host_pure FullAccess Progress progress);
         Cons _ _ ↦
           host_bind
             FullAccess
@@ -545,14 +586,14 @@ proc copy_chunk
             (readStdinChunk FullAccess)
             (λchunk.
               match chunk {
-                InputFailed e ↦ stop (read_failed outputs (resource_reason e));
-                InputEnd ↦ stop (host_pure FullAccess Progress progress);
+                InputFailed e ↦ end_copy (read_failed outputs (resource_reason e) report);
+                InputEnd ↦ end_copy (host_pure FullAccess Progress progress);
                 InputOctets octets ↦
                   host_bind
                     FullAccess
                     Progress
                     (Turn Progress Progress)
-                    (write_each pipe octets outputs code)
+                    (write_each pipe octets outputs report)
                     (λwritten.
                       host_pure
                         FullAccess
@@ -562,7 +603,7 @@ proc copy_chunk
       }
   }
 
-proc stop
+proc end_copy
       (ending : HostIO FullAccess Progress)
     : HostIO FullAccess (Turn Progress Progress)
     visits [FS, Console] =
@@ -574,13 +615,10 @@ proc stop
     (λprogress. host_pure FullAccess (Turn Progress Progress) (Done Progress Progress progress))
 
 proc read_failed
-      (outputs : List Output) (why : Bytes)
+      (outputs : List Output) (why : Bytes) (report : Report)
     : HostIO FullAccess Progress
     visits [Console] =
-  complain
-    Progress
-    (bytes_concat (t "tee: read error: ") why)
-    (host_pure FullAccess Progress (MkProgress outputs failed))
+  say_last (bytes_concat b"read error: " why) outputs report
 ```
 
 `write_each` writes one chunk to the outputs in turn. An output that fails
@@ -593,11 +631,11 @@ list of outputs ends the copy.
 
 ```ken
 proc write_each
-      (pipe : Bool) (chunk : Bytes) (outputs : List Output) (code : ExitCode)
+      (pipe : Bool) (chunk : Bytes) (outputs : List Output) (report : Report)
     : HostIO FullAccess Progress
     visits [FS, Console] =
   match outputs {
-    Nil ↦ host_pure FullAccess Progress (MkProgress (Nil Output) code);
+    Nil ↦ host_pure FullAccess Progress (MkProgress (Nil Output) report);
     Cons output rest ↦
       match output {
         MkOutput _ name write_chunk ↦
@@ -613,14 +651,23 @@ proc write_each
                     FullAccess
                     Progress
                     Progress
-                    (write_each pipe chunk rest code)
+                    (write_each pipe chunk rest report)
                     (λothers. host_pure FullAccess Progress (with_output output others));
                 Lost why ↦
-                  complain Progress (about name why) (write_each pipe chunk rest failed);
+                  host_bind
+                    FullAccess
+                    Report
+                    Progress
+                    (complain FullAccess b"tee" (about name why) report)
+                    (write_each pipe chunk rest);
                 ReaderGone ↦
                   match pipe {
-                    True ↦ write_each pipe chunk rest code;
-                    False ↦ host_pure FullAccess Progress (MkProgress (Nil Output) reader_gone)
+                    True ↦ write_each pipe chunk rest report;
+                    False ↦
+                      host_pure
+                        FullAccess
+                        Progress
+                        (MkProgress (Nil Output) (report_failure report))
                   }
               })
       }
@@ -628,10 +675,8 @@ proc write_each
 
 fn with_output (output : Output) (others : Progress) : Progress =
   match others {
-    MkProgress outputs code ↦ MkProgress (Cons Output output outputs) code
+    MkProgress outputs report ↦ MkProgress (Cons Output output outputs) report
   }
-
-const reader_gone : ExitCode = ExitCode.Failure 3
 ```
 
 ## Messages
@@ -643,35 +688,17 @@ is the C library's text for the error the host gave. A message that cannot
 be written is dropped and the copy goes on, as in GNU.
 
 ```ken
--- Writes one line to stderr, then goes on with `next`.
-proc complain
-      (a : Type) (line : Bytes) (next : HostIO FullAccess a)
-    : HostIO FullAccess a
-    visits [Console] =
-  host_bind
-    FullAccess
-    (Result IOError Unit)
-    a
-    (host_console
-      FullAccess
-      (Result IOError Unit)
-      (write ConsoleStream.Stderr (bytes_concat line (t "\n"))))
-    (λ_. next)
-
-fn about (name : Bytes) (why : Bytes) : Bytes =
-  bytes_concat (t "tee: ") (bytes_concat (shell_escape_bytes name) (bytes_concat (t ": ") why))
+fn about (name : Bytes) (why : Bytes) : Bytes = around (shell_escape_bytes name) b": " why
 
 -- A host error and a failed release carry the host's IOError; every other
 -- resource failure is the tool's own and has no errno.
 fn resource_reason (failure : ResourceError) : Bytes =
   match resource_io_error failure {
     Some cause ↦ io_error_text cause;
-    None ↦ t "Unrecognized error"
+    None ↦ b"Unrecognized error"
   }
 
 const file_too_large : Bytes = errno_text 27
-
-fn t (text : String) : Bytes = bytes_encode text
 ```
 
 ## Exit codes
@@ -680,24 +707,20 @@ fn t (text : String) : Bytes = bytes_encode text
   have lost its reader.
 - **1:** An option was refused and nothing was read; or an output or the
   input failed, and the outputs that still worked got all that was read.
-  Stderr says which.
-- **3:** Nobody reads standard output any more, and `-p` was not given. The
-  run stopped there without a message.
+  Stderr says which. Or nobody reads standard output any more, and `-p` was not
+  given: then the run stopped there without a message.
 
 ## Divergences from GNU
 
 Measured against coreutils 9.7 with `LC_ALL=C`:
 
 - **A reader that goes away.** Without `-p`, GNU dies of SIGPIPE. Ken
-  ignores that signal, so the tool sees the failed write, stops and exits 3.
+  ignores that signal, so the tool sees the failed write, stops and exits 1.
   With `-p`, GNU also notices a gone reader while it waits for input; the
   tool notices at the next chunk.
-- **Other options** print the usage line and exit 1, where GNU names an
-  unknown option and exits 1. GNU accepts `-i`, `--output-error`, shortened
-  long names such as `--app`, `--help` and `--version`; the tool does not.
-- **`POSIXLY_CORRECT`** is ignored. With it GNU ends the options at the first
-  operand, so `tee f -a` replaces `f` and writes a file `-a`, where the tool adds
-  to `f`.
+- **Options.** `-i`, `--ignore-interrupts` and `--output-error` end the run with
+  `tee: unsupported option '-i'` and exit 1.
+- **`--help` and `--version`** print this tool's own text.
 - **`-a` with a FILE that is a pipe or a terminal.** The host appends only to a
   file with offsets, so the tool prints `Illegal seek` for it and exits 1. GNU
   writes to it. Without `-a` the tool does too.
@@ -727,5 +750,3 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   body's error beside the release error, but not the body's value. A client
   that needs the value has to return it as an error, with `resource_as_error` from
   `Capability.System.Resource`.
-- **Copied code.** The options loop is the one in `examples/unexpand`. No catalog
-  package holds an option parser.

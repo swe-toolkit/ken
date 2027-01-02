@@ -51,7 +51,7 @@ sort, and lines that compare equal keep their order.
 1. [The program](#the-program)
 2. [Options and operands](#options-and-operands)
 3. [Options with a value](#options-with-a-value)
-4. [Long options](#long-options)
+4. [The help](#the-help)
 5. [Numbers in options](#numbers-in-options)
 6. [How a key is written](#how-a-key-is-written)
 7. [What the options ask for](#what-the-options-ask-for)
@@ -101,18 +101,44 @@ import Capability.Process.Environment (environment_value)
 
 import Capability.Process.Exit (host_bind, host_console, host_entropy, host_fs, host_pure)
 
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    EndedByDashes,
+    EndedByOperand,
+    Ending,
+    HelpLine,
+    MkDescribed,
+    MkRefused,
+    OptionsEnd,
+    OwnText,
+    Refusal,
+    RefusalWith,
+    ValueMayFollow,
+    ValueMustFollow,
+    Valueless,
+    help_column,
+    help_text,
+    letter,
+    letter_and_name,
+    misuse,
+    only_letter,
+    only_name,
+    option_lines,
+    read_described_with_own_operands)
+
+import Capability.Process.Report (finish_early_with, stop_with)
+
+import Capability.Process.Word (MkWord, Word, by_word)
+
 import Capability.System.Buffer (BufferHandle)
 
 import Capability.System.Entropy (random_bytes)
 
 import Capability.System.ErrorText
-  (NoneLost,
-    after_write,
-    errno_text,
-    io_error_errno,
-    io_error_text,
-    resource_io_error,
-    write_error_text)
+  (errno_text, io_error_errno, io_error_text, resource_io_error)
 
 import Capability.System.IO
   (Again,
@@ -154,7 +180,9 @@ import Core.Classes.LawfulClasses
 
 import Core.Logic.Transport (cong)
 
-import Data.Binary.BytesJoin (bytes_join)
+import Data.Binary.BytesJoin (around, bytes_join, one_octet)
+
+import Data.Binary.BytesPrefix (starts_with)
 
 import Data.Collections.Derived (contains, eq_from_ord, filter, list_append, map, reverse, sort)
 
@@ -176,8 +204,8 @@ proc main
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput argv env _ ↦
-          match read_arguments (rules_of env) no_settings argv {
-            Err ending ↦ finish_early ending;
+          match read_arguments (rules_of env) argv {
+            Err ending ↦ finish_early_with FullAccess b"sort" 2 ending;
             Ok settings ↦ with_buffer (run cap settings)
           }
       }
@@ -196,10 +224,10 @@ proc run
     (with_named_inputs cap buffer settings)
     (λnamed.
       match named {
-        Err ending ↦ finish_early ending;
+        Err ending ↦ finish_early_with FullAccess b"sort" 2 ending;
         Ok whole ↦
           match keys_of whole {
-            Err ending ↦ finish_early ending;
+            Err ending ↦ finish_early_with FullAccess b"sort" 2 ending;
             Ok keys ↦
               host_bind
                 FullAccess
@@ -224,10 +252,10 @@ proc run_with
     (random_number cap buffer settings keys)
     (λread.
       match read {
-        Err problem ↦ complain problem;
+        Err problem ↦ stop_with FullAccess b"sort" 2 problem;
         Ok random ↦
           match job_of settings keys random {
-            Err ending ↦ finish_early ending;
+            Err ending ↦ finish_early_with FullAccess b"sort" 2 ending;
             Ok job ↦ run_job cap job buffer
           }
       })
@@ -289,6 +317,11 @@ fn is_empty (octets : List UInt8) : Bool =
   }
 ```
 
+`Capability.Process.Options` reads the arguments and makes the lines of `--help`
+from `options`. They stand in the order in which GNU lists the names if a start
+fits several. `+N` is no option by its rules, so the tool claims it, and what
+belongs to it.
+
 Every option without a value is kept as its letter. The letters, the keys and
 the operands are held with the last one first.
 
@@ -308,90 +341,578 @@ const no_settings : Settings =
     (MkChoices (None Bytes) (None Bytes) (None Bytes) (None Bytes) False)
     (Nil Bytes)
 
--- Why the options ended the run: an exit code and a refusal, or a text for stdout.
-data Ending = Refusal ExitCode Bytes | OwnText Bytes
+-- Why an argument ends the run. The exit code is 2.
+fn trouble (problem : Bytes) : Ending = Refusal problem
 
--- What an option leaves: settings, or a wish for the next argument as its value, with
--- the message if there is none. PassesDigits drops that argument if it is a number.
-data Step =
-  Continue Settings
-  | WantsValue Valued Settings Ending
-  | PassesDigits Settings Ending
-  | Stop Ending
+fn with_operand (seen : Settings) (operand : Bytes) : Settings =
+  match seen {
+    MkSettings letters keys separator choices operands ↦
+      MkSettings letters keys separator choices (Cons Bytes operand operands)
+  }
 
-fn read_arguments
-      (rules : Rules) (seen : Settings) (argv : List Bytes)
+fn with_operands (seen : Settings) (operands : List Bytes) : Settings =
+  match operands {
+    Nil ↦ seen;
+    Cons first rest ↦ with_operands (with_operand seen first) rest
+  }
+
+fn with_key (seen : Settings) (key : Key) : Settings =
+  match seen {
+    MkSettings letters keys separator choices operands ↦
+      MkSettings letters (Cons Key key keys) separator choices operands
+  }
+```
+
+The options by name. Letters may share an argument. `-c` and `-C` exclude each
+other at once.
+
+```ken
+-- The tables of the help, and one that has no line there.
+data Topic = Compared | Ordered | DoneWith | WithoutEffect | Own | Unlisted
+
+-- The tool's own name for each option. OldSize is `-y`.
+data Meaning =
+  Sets UInt8
+  | Takes Valued
+  | ChecksBy
+  | WarnsOfDoubt
+  | OldSize
+  | PrintsHelp
+  | PrintsVersion
+
+const options : List (Described Meaning) =
+  Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'b'
+      Proved
+      b"--ignore-leading-blanks"
+      Valueless
+      b"leave out blanks at the start"
+      (Sets 98))
+  (Cons
+    (Described Meaning)
+    (only_letter Meaning 'c' Proved Valueless b"say where the input is not in order" (Sets 99))
+  (Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Nil UInt8)
+      (Cons Bytes b"--check" (Nil Bytes))
+      (ValueMayFollow b"WORD")
+      (Cons Bytes b"the same, or by the exit code only;"
+      (Cons Bytes b"WORD: diagnose-first, quiet or silent"
+      (Nil Bytes)))
+      ChecksBy)
+  (Cons
+    (Described Meaning)
+    (only_letter Meaning 'C' Proved Valueless b"the same as --check=quiet" (Sets 67))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--compress-program"
+      (ValueMustFollow b"PROGRAM")
+      b"compress temporary files with PROGRAM"
+      (Takes CompressProgram))
+  (Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Nil UInt8)
+      (Cons Bytes b"--debug" (Nil Bytes))
+      Valueless
+      (Cons Bytes b"mark the part of each line that is compared,"
+      (Cons Bytes b"and warn of doubtful options"
+      (Nil Bytes)))
+      WarnsOfDoubt)
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'd'
+      Proved
+      b"--dictionary-order"
+      Valueless
+      b"only blanks, letters and digits"
+      (Sets 100))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'f'
+      Proved
+      b"--ignore-case"
+      Valueless
+      b"small letters as large ones"
+      (Sets 102))
+  (Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Nil UInt8)
+      (Cons Bytes b"--files0-from" (Nil Bytes))
+      (ValueMustFollow b"FILE")
+      (Cons Bytes b"sort the files that FILE names, each name"
+      (Cons Bytes b"ended by NUL; for -, read standard input"
+      (Nil Bytes)))
+      (Takes NamesFile))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'g'
+      Proved
+      b"--general-numeric-sort"
+      Valueless
+      b"by numbers as 1e3, 0x1F, inf and nan"
+      (Sets 103))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'i'
+      Proved
+      b"--ignore-nonprinting"
+      Valueless
+      b"only printable characters"
+      (Sets 105))
+  (Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Cons UInt8 (letter 'k' Proved) (Nil UInt8))
+      (Cons Bytes b"--key" (Nil Bytes))
+      (ValueMustFollow b"F[.C][LETTERS][,F[.C][LETTERS]]")
+      (Cons Bytes b"from field F, octet C, to field F,"
+      (Cons Bytes b"octet C; LETTERS are bdfghiMnRrV"
+      (Nil Bytes)))
+      (Takes KeyText))
+  (Cons
+    (Described Meaning)
+    (letter_and_name Meaning 'm' Proved b"--merge" Valueless b"merge sorted files" (Sets 109))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'M'
+      Proved
+      b"--month-sort"
+      Valueless
+      b"by months, as JAN"
+      (Sets 77))
+  (Cons
+    (Described Meaning)
+    (letter_and_name Meaning 'n' Proved b"--numeric-sort" Valueless b"by numbers" (Sets 110))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'h'
+      Proved
+      b"--human-numeric-sort"
+      Valueless
+      b"by numbers with a size letter, as 2K"
+      (Sets 104))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'V'
+      Proved
+      b"--version-sort"
+      Valueless
+      b"with runs of digits as numbers"
+      (Sets 86))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'R'
+      Proved
+      b"--random-sort"
+      Valueless
+      b"at random, with equal keys together"
+      (Sets 82))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--random-source"
+      (ValueMustFollow b"FILE")
+      b"take 16 random octets from FILE"
+      (Takes RandomSource))
+  (Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Nil UInt8)
+      (Cons Bytes b"--sort" (Nil Bytes))
+      (ValueMustFollow b"WORD")
+      (Cons Bytes b"by WORD: general-numeric, human-numeric,"
+      (Cons Bytes b"month, numeric, random or version"
+      (Nil Bytes)))
+      (Takes SortWord))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'o'
+      Proved
+      b"--output"
+      (ValueMustFollow b"FILE")
+      b"write to FILE"
+      (Takes Output))
+  (Cons
+    (Described Meaning)
+    (letter_and_name Meaning 'r' Proved b"--reverse" Valueless b"the largest first" (Sets 114))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      's'
+      Proved
+      b"--stable"
+      Valueless
+      b"lines with equal keys keep their order"
+      (Sets 115))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--batch-size"
+      (ValueMustFollow b"N")
+      b"merge at most N inputs at once"
+      (Takes BatchSize))
+  (Cons
+    (Described Meaning)
+    (only_letter
+      Meaning
+      'S'
+      Proved
+      (ValueMustFollow b"SIZE")
+      b"hold at most SIZE in memory"
+      (Takes (MemorySize b"-S")))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--buffer-size"
+      (ValueMustFollow b"SIZE")
+      b"the same as -S SIZE"
+      (Takes (MemorySize b"--buffer-size")))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      't'
+      Proved
+      b"--field-separator"
+      (ValueMustFollow b"C")
+      b"fields end at C"
+      (Takes Separator))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'T'
+      Proved
+      b"--temporary-directory"
+      (ValueMustFollow b"DIR")
+      b"put temporary files into DIR"
+      (Takes Unused))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'u'
+      Proved
+      b"--unique"
+      Valueless
+      b"keep the first of equal lines"
+      (Sets 117))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'z'
+      Proved
+      b"--zero-terminated"
+      Valueless
+      b"lines end with NUL"
+      (Sets 122))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--parallel"
+      (ValueMustFollow b"N")
+      b"run N sorts at once"
+      (Takes Parallel))
+  (Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Cons UInt8 (letter 'y' Proved) (Nil UInt8))
+      (Nil Bytes)
+      (ValueMayFollow b"SIZE")
+      (Nil Bytes)
+      OldSize)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text and exit" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the version and exit" PrintsVersion)
+  (Nil (Described Meaning)))))))))))))))))))))))))))))))))))
+
+fn with_letter (seen : Settings) (letter_code : UInt8) : Result Ending Settings =
+  match seen {
+    MkSettings letters keys separator choices operands ↦
+      let all : List UInt8 =
+        Cons UInt8 letter_code letters
+      in
+        match bool_and (has_octet 99 all) (has_octet 67 all) {
+          True ↦ Err Ending Settings (incompatible b"cC");
+          False ↦ Ok Ending Settings (MkSettings all keys separator choices operands)
+        }
+  }
+
+fn incompatible (letters : Bytes) : Ending =
+  trouble (around b"options '-" letters b"' are incompatible")
+
+fn has (octet : UInt8) (letters : Bytes) : Bool = has_octet octet (bytes_to_list letters)
+
+fn has_octet (octet : UInt8) (octets : List UInt8) : Bool =
+  contains UInt8 DecEq_instance_UInt8 octet octets
+
+fn with_option
+      (meaning : Meaning) (value : Option Bytes) (seen : Settings)
     : Result Ending Settings =
-  match argv {
-    Nil ↦ Ok Ending Settings seen;
-    Cons first rest ↦
-      match argument_kind rules seen first {
-        Operand ends ↦
-          match ends {
+  match meaning {
+    Sets letter_code ↦ with_letter seen letter_code;
+    Takes option ↦ with_value option seen (or_empty value);
+    ChecksBy ↦
+      match value {
+        None ↦ with_letter seen 99;
+        Some word ↦ with_word seen b"--check" check_words word
+      };
+    WarnsOfDoubt ↦ with_choice seen with_debug;
+    OldSize ↦ Ok Ending Settings seen;
+    PrintsHelp ↦ Err Ending Settings (OwnText help);
+    PrintsVersion ↦ Err Ending Settings (OwnText b"sort (Ken examples)\n")
+  }
+
+-- The options with `Takes` come with a value, by their rule.
+fn or_empty (value : Option Bytes) : Bytes =
+  match value {
+    None ↦ b"";
+    Some given ↦ given
+  }
+```
+
+An argument `+N` may be the start of an old key, and the next one its end. `-y` takes
+the next argument only if that holds nothing but digits; any other is read as if `-y`
+were not there. So the state says what the next argument may belong to.
+
+```ken
+-- Nothing, or the key that `+N` in this argument starts, or the `-y` before it.
+data Awaited = NothingAwaited | KeyEnd Bytes Edge | OldNumber
+
+-- When `+N` is a key from here on, what is awaited, and the settings without it.
+data Progress = MkProgress OldKeys Awaited Settings
+
+fn read_arguments (rules : Rules) (argv : List Bytes) : Result Ending Settings =
+  match rules {
+    MkRules posix old_keys ↦
+      match read_described_with_own_operands
+      Meaning
+      Progress b"sort" options
+      posix
+      own_argument
+      after_argument
+      behind_the_options
+        (MkProgress old_keys NothingAwaited no_settings)
+        argv {
+        Err ending ↦ Err Ending Settings ending;
+        Ok last ↦ at_the_end last
+      }
+  }
+
+-- What belongs to the argument before it, or starts an old key.
+fn own_argument (seen : Progress) (argument : Bytes) : Option (Result Ending Progress) =
+  match seen {
+    MkProgress old_keys awaited settings ↦
+      match awaited {
+        NothingAwaited ↦ started_key old_keys settings argument;
+        OldNumber ↦
+          match only_digits (bytes_to_list argument) {
             True ↦
-              match takes_late_output rules seen {
-                True ↦ read_late_outputs seen argv;
-                False ↦ Ok Ending Settings (with_operands seen argv)
-              };
-            False ↦ read_arguments rules (with_operand seen first) rest
+              Some
+                (Result Ending Progress)
+                (Ok Ending Progress (MkProgress old_keys NothingAwaited settings));
+            False ↦ started_key old_keys settings argument
           };
-        EndOfOptions ↦ Ok Ending Settings (with_operands seen rest);
-        OldKey start ↦
-          match rest {
-            Nil ↦ Ok Ending Settings (with_lone_key rules seen first start);
-            Cons second more ↦
-              match old_end second {
-                NoOldEnd ↦ read_arguments rules (with_lone_key rules seen first start) rest;
-                BadOldEnd problem ↦ Err Ending Settings (trouble problem);
-                OldEnd end ↦
-                  read_arguments
-                    (after_a_pair rules)
-                    (with_key seen (MkKey True start (Some Edge end)))
-                    more
-              }
-          };
-        Options step ↦
-          match step {
-            Stop ending ↦ Err Ending Settings ending;
-            Continue next ↦ read_arguments rules next rest;
-            WantsValue option next lacking ↦
-              match rest {
-                Nil ↦ Err Ending Settings lacking;
-                Cons value more ↦
-                  match with_value option next value {
-                    Err ending ↦ Err Ending Settings ending;
-                    Ok later ↦ read_arguments rules later more
-                  }
-              };
-            PassesDigits next lacking ↦
-              match rest {
-                Nil ↦ Err Ending Settings lacking;
-                Cons value more ↦
-                  match only_digits (bytes_to_list value) {
-                    True ↦ read_arguments rules next more;
-                    False ↦ read_arguments rules next rest
-                  }
+        KeyEnd first start ↦
+          match old_end argument {
+            NoOldEnd ↦
+              started_key old_keys (with_lone_key old_keys settings first start) argument;
+            BadOldEnd problem ↦
+              Some (Result Ending Progress) (Err Ending Progress (trouble problem));
+            -- After one pair every `+N` is a key.
+            OldEnd end ↦
+              Some
+                (Result Ending Progress)
+                (Ok
+                  Ending
+                  Progress
+                  (MkProgress
+                    AlwaysKey
+                    NothingAwaited
+                    (with_key settings (MkKey True start (Some Edge end)))))
+          }
+      }
+  }
+
+fn started_key
+      (old_keys : OldKeys) (settings : Settings) (argument : Bytes)
+    : Option (Result Ending Progress) =
+  match old_keys {
+    NeverKey ↦ None (Result Ending Progress);
+    AlwaysKey ↦ if_started argument old_keys settings (start_of argument);
+    KeyWithEnd ↦ if_started argument old_keys settings (start_of argument)
+  }
+
+fn if_started
+      (argument : Bytes) (old_keys : OldKeys) (settings : Settings) (read : Option Edge)
+    : Option (Result Ending Progress) =
+  match read {
+    None ↦ None (Result Ending Progress);
+    Some start ↦
+      Some
+        (Result Ending Progress)
+        (Ok Ending Progress (MkProgress old_keys (KeyEnd argument start) settings))
+  }
+
+fn start_of (argument : Bytes) : Option Edge =
+  match bytes_to_list argument {
+    Nil ↦ None Edge;
+    Cons first rest ↦
+      match first {
+        43 ↦ old_start rest;
+        _ ↦ None Edge
+      }
+  }
+
+fn only_digits (octets : List UInt8) : Bool =
+  match octets {
+    Nil ↦ True;
+    Cons first rest ↦ bool_and (is_digit first) (only_digits rest)
+  }
+
+-- The settings once nothing more can belong to what was awaited.
+fn settled (seen : Progress) : Settings =
+  match seen {
+    MkProgress old_keys awaited settings ↦
+      match awaited {
+        NothingAwaited ↦ settings;
+        OldNumber ↦ settings;
+        KeyEnd first start ↦ with_lone_key old_keys settings first start
+      }
+  }
+
+-- `+N` without an end, as a key or as an operand.
+fn with_lone_key
+      (old_keys : OldKeys) (seen : Settings) (argument : Bytes) (start : Edge)
+    : Settings =
+  match old_keys {
+    AlwaysKey ↦ with_key seen (MkKey True start (None Edge));
+    KeyWithEnd ↦ with_operand seen argument;
+    NeverKey ↦ with_operand seen argument
+  }
+
+fn after_argument (seen : Progress) (chosen : Chosen Meaning) : Result Ending Progress =
+  match seen {
+    MkProgress old_keys _ _ ↦
+      match chosen {
+        ChosenOperand operand ↦
+          Ok
+            Ending
+            Progress
+            (MkProgress old_keys NothingAwaited (with_operand (settled seen) operand));
+        ChosenOption meaning value ↦
+          match with_option meaning value (settled seen) {
+            Err ending ↦ Err Ending Progress ending;
+            Ok next ↦
+              Ok Ending Progress (MkProgress old_keys (awaited_after meaning value) next)
+          }
+      }
+  }
+
+fn awaited_after (meaning : Meaning) (value : Option Bytes) : Awaited =
+  match meaning {
+    OldSize ↦
+      match value {
+        None ↦ OldNumber;
+        Some _ ↦ NothingAwaited
+      };
+    Sets _ ↦ NothingAwaited;
+    Takes _ ↦ NothingAwaited;
+    ChecksBy ↦ NothingAwaited;
+    WarnsOfDoubt ↦ NothingAwaited;
+    PrintsHelp ↦ NothingAwaited;
+    PrintsVersion ↦ NothingAwaited
+  }
+
+-- `-y` as the last argument lacks its value.
+fn at_the_end (last : Progress) : Result Ending Settings =
+  match last {
+    MkProgress _ awaited _ ↦
+      match awaited {
+        OldNumber ↦ Err Ending Settings (misuse b"sort" b"option requires an argument -- 'y'");
+        NothingAwaited ↦ Ok Ending Settings (settled last);
+        KeyEnd _ _ ↦ Ok Ending Settings (settled last)
+      }
+  }
+```
+
+With `POSIXLY_CORRECT` the first operand ends the options, but for `-o`.
+
+```ken
+fn behind_the_options (seen : Progress) (end : OptionsEnd) : Result Ending Progress =
+  match seen {
+    MkProgress old_keys _ _ ↦
+      match end {
+        EndedByDashes operands ↦ with_all_read old_keys (with_operands (settled seen) operands);
+        EndedByOperand operands ↦
+          match takes_late_output old_keys (settled seen) {
+            False ↦ with_all_read old_keys (with_operands (settled seen) operands);
+            True ↦
+              match read_late_outputs (settled seen) operands {
+                Err ending ↦ Err Ending Progress ending;
+                Ok next ↦ with_all_read old_keys next
               }
           }
       }
   }
 
+fn with_all_read (old_keys : OldKeys) (settings : Settings) : Result Ending Progress =
+  Ok Ending Progress (MkProgress old_keys NothingAwaited settings)
+
 -- Whether `-o` still counts after the first operand, where that ends the options.
-fn takes_late_output (rules : Rules) (seen : Settings) : Bool =
-  match rules {
-    MkRules _ old_keys ↦
-      match old_keys {
-        AlwaysKey ↦
-          match seen {
-            MkSettings letters _ _ _ _ ↦
-              match checking_letter letters {
-                None ↦ True;
-                Some _ ↦ False
-              }
-          };
-        KeyWithEnd ↦ False;
-        NeverKey ↦ False
-      }
+fn takes_late_output (old_keys : OldKeys) (seen : Settings) : Bool =
+  match old_keys {
+    AlwaysKey ↦
+      match seen {
+        MkSettings letters _ _ _ _ ↦
+          match checking_letter letters {
+            None ↦ True;
+            Some _ ↦ False
+          }
+      };
+    KeyWithEnd ↦ False;
+    NeverKey ↦ False
   }
 
 fn read_late_outputs (seen : Settings) (argv : List Bytes) : Result Ending Settings =
@@ -426,178 +947,6 @@ fn late_output (argument : Bytes) : Option Bytes =
     False ↦ None Bytes;
     True ↦ Some Bytes (part argument 2 (sub_int (bytes_length argument) 2))
   }
-
--- `+N` without an end, as a key or as an operand.
-fn with_lone_key
-      (rules : Rules) (seen : Settings) (argument : Bytes) (start : Edge)
-    : Settings =
-  match rules {
-    MkRules _ old_keys ↦
-      match old_keys {
-        AlwaysKey ↦ with_key seen (MkKey True start (None Edge));
-        KeyWithEnd ↦ with_operand seen argument;
-        NeverKey ↦ with_operand seen argument
-      }
-  }
-
-fn after_a_pair (rules : Rules) : Rules =
-  match rules {
-    MkRules posix _ ↦ MkRules posix AlwaysKey
-  }
-
--- `Operand True` ends the options.
-data Argument = Operand Bool | EndOfOptions | OldKey Edge | Options Step
-
-fn argument_kind (rules : Rules) (seen : Settings) (argument : Bytes) : Argument =
-  match rules {
-    MkRules posix old_keys ↦
-      match bytes_to_list argument {
-        Nil ↦ Operand posix;
-        Cons first rest ↦
-          match first {
-            45 ↦
-              match rest {
-                Nil ↦ Operand posix;
-                Cons second name ↦
-                  match second {
-                    45 ↦
-                      match name {
-                        Nil ↦ EndOfOptions;
-                        Cons _ _ ↦ Options (read_long seen argument (split_value name))
-                      };
-                    _ ↦ Options (read_letters seen rest)
-                  }
-              };
-            43 ↦
-              match old_keys {
-                NeverKey ↦ Operand posix;
-                AlwaysKey ↦ old_key_or_operand posix rest;
-                KeyWithEnd ↦ old_key_or_operand posix rest
-              };
-            _ ↦ Operand posix
-          }
-      }
-  }
-
-fn old_key_or_operand (posix : Bool) (text : List UInt8) : Argument =
-  match old_start text {
-    None ↦ Operand posix;
-    Some start ↦ OldKey start
-  }
-
-fn with_operand (seen : Settings) (operand : Bytes) : Settings =
-  match seen {
-    MkSettings letters keys separator choices operands ↦
-      MkSettings letters keys separator choices (Cons Bytes operand operands)
-  }
-
-fn with_operands (seen : Settings) (operands : List Bytes) : Settings =
-  match operands {
-    Nil ↦ seen;
-    Cons first rest ↦ with_operands (with_operand seen first) rest
-  }
-
-fn with_key (seen : Settings) (key : Key) : Settings =
-  match seen {
-    MkSettings letters keys separator choices operands ↦
-      MkSettings letters (Cons Key key keys) separator choices operands
-  }
-```
-
-Letters may share an argument. A letter with a value takes the rest of the
-argument, or else the next one. But `-y` takes the next one only if that holds
-nothing but digits; any other is read as if `-y` were not there. `-c` and `-C`
-exclude each other at once.
-
-```ken
--- OldSize is `-y`.
-data Letter = Flag | Takes Valued | OldSize | Unknown
-
-fn letter_kind (letter : UInt8) : Letter =
-  match letter {
-    107 ↦ Takes KeyText;
-    116 ↦ Takes Separator;
-    111 ↦ Takes Output;
-    83 ↦ Takes (MemorySize b"-S");
-    84 ↦ Takes Unused;
-    121 ↦ OldSize;
-    _ ↦
-      match has letter b"bcCdfghimMnrRsuVz" {
-        True ↦ Flag;
-        False ↦ Unknown
-      }
-  }
-
-fn only_digits (octets : List UInt8) : Bool =
-  match octets {
-    Nil ↦ True;
-    Cons first rest ↦ bool_and (is_digit first) (only_digits rest)
-  }
-
-fn has (octet : UInt8) (letters : Bytes) : Bool = has_octet octet (bytes_to_list letters)
-
-fn has_octet (octet : UInt8) (octets : List UInt8) : Bool =
-  contains UInt8 DecEq_instance_UInt8 octet octets
-
-fn read_letters (seen : Settings) (letters : List UInt8) : Step =
-  match letters {
-    Nil ↦ Continue seen;
-    Cons letter more ↦
-      match letter_kind letter {
-        Unknown ↦ Stop (misuse (around b"invalid option -- '" (one_octet letter) b"'"));
-        Flag ↦
-          match with_letter seen letter {
-            Err ending ↦ Stop ending;
-            Ok next ↦ read_letters next more
-          };
-        Takes option ↦
-          match more {
-            Nil ↦ WantsValue option seen (lacks_value letter);
-            Cons _ _ ↦ stepped (with_value option seen (list_to_bytes more))
-          };
-        OldSize ↦
-          match more {
-            Nil ↦ PassesDigits seen (lacks_value letter);
-            Cons _ _ ↦ Continue seen
-          }
-      }
-  }
-
-fn lacks_value (letter : UInt8) : Ending =
-  misuse (around b"option requires an argument -- '" (one_octet letter) b"'")
-
-fn stepped (changed : Result Ending Settings) : Step =
-  match changed {
-    Err ending ↦ Stop ending;
-    Ok next ↦ Continue next
-  }
-
-fn one_octet (octet : UInt8) : Bytes = list_to_bytes (Cons UInt8 octet (Nil UInt8))
-
-fn with_letter (seen : Settings) (letter : UInt8) : Result Ending Settings =
-  match seen {
-    MkSettings letters keys separator choices operands ↦
-      let all : List UInt8 =
-        Cons UInt8 letter letters
-      in
-        match bool_and (has_octet 99 all) (has_octet 67 all) {
-          True ↦ Err Ending Settings (incompatible b"cC");
-          False ↦ Ok Ending Settings (MkSettings all keys separator choices operands)
-        }
-  }
-
-fn incompatible (letters : Bytes) : Ending =
-  trouble (around b"options '-" letters b"' are incompatible")
-
-fn trouble (problem : Bytes) : Ending = Refusal (ExitCode.Failure 2) problem
-
-fn misuse (problem : Bytes) : Ending = trouble (with_hint problem)
-
-fn with_hint (problem : Bytes) : Bytes =
-  bytes_concat problem b"\nTry 'sort --help' for more information."
-
-fn around (before : Bytes) (text : Bytes) (after_it : Bytes) : Bytes =
-  bytes_concat before (bytes_concat text after_it)
 ```
 
 ## Options with a value
@@ -621,7 +970,6 @@ data Valued =
   | RandomSource
   | NamesFile
   | SortWord
-  | CheckWord
   | Unused
 
 fn with_value (option : Valued) (seen : Settings) (value : Bytes) : Result Ending Settings =
@@ -640,7 +988,6 @@ fn with_value (option : Valued) (seen : Settings) (value : Bytes) : Result Endin
     RandomSource ↦ with_choice seen (with_source value);
     NamesFile ↦ with_choice seen (with_names_file value);
     SortWord ↦ with_word seen b"--sort" sort_words value;
-    CheckWord ↦ with_word seen b"--check" check_words value;
     Unused ↦ Ok Ending Settings seen
   }
 
@@ -741,79 +1088,31 @@ fn agrees (earlier : Option Bytes) (name : Bytes) : Bool =
     Some held ↦ bytes_deceq_eq held name
   }
 
--- A word, and the letter that it stands for.
-data Word = MkWord Bytes UInt8
+-- The letters that the words stand for.
+const sort_words : List (Word UInt8) =
+  Cons (Word UInt8) (word b"general-numeric" 103)
+  (Cons (Word UInt8) (word b"human-numeric" 104)
+  (Cons (Word UInt8) (word b"month" 77)
+  (Cons (Word UInt8) (word b"numeric" 110)
+  (Cons (Word UInt8) (word b"random" 82)
+  (Cons (Word UInt8) (word b"version" 86)
+  (Nil (Word UInt8)))))))
 
-const sort_words : List Word =
-  Cons Word (MkWord b"general-numeric" 103)
-  (Cons Word (MkWord b"human-numeric" 104)
-  (Cons Word (MkWord b"month" 77)
-  (Cons Word (MkWord b"numeric" 110)
-  (Cons Word (MkWord b"random" 82)
-  (Cons Word (MkWord b"version" 86)
-  (Nil Word))))))
+const check_words : List (Word UInt8) =
+  Cons (Word UInt8) (MkWord UInt8 b"quiet" (Some Bytes b"silent") 67)
+  (Cons (Word UInt8) (word b"diagnose-first" 99)
+  (Nil (Word UInt8)))
 
-const check_words : List Word =
-  Cons Word (MkWord b"quiet" 67)
-  (Cons Word (MkWord b"silent" 67)
-  (Cons Word (MkWord b"diagnose-first" 99)
-  (Nil Word)))
+fn word (name : Bytes) (letter_code : UInt8) : Word UInt8 =
+  MkWord UInt8 name (None Bytes) letter_code
 
+-- A wrong word has an exit code of its own.
 fn with_word
-      (seen : Settings) (option : Bytes) (words : List Word) (value : Bytes)
+      (seen : Settings) (option : Bytes) (words : List (Word UInt8)) (value : Bytes)
     : Result Ending Settings =
-  match filter Word (word_starts_with value) words {
-    Nil ↦ Err Ending Settings (bad_word b"invalid" option words value);
-    Cons first more ↦
-      match first {
-        MkWord _ letter ↦
-          match more {
-            Cons _ _ ↦ Err Ending Settings (bad_word b"ambiguous" option words value);
-            Nil ↦ with_letter seen letter
-          }
-      }
-  }
-
-fn word_starts_with (start : Bytes) (word : Word) : Bool =
-  match word {
-    MkWord name _ ↦ starts_with start name
-  }
-
-fn starts_with (start : Bytes) (text : Bytes) : Bool =
-  match bytes_slice text 0 (bytes_length start) {
-    None ↦ False;
-    Some found ↦ bytes_deceq_eq found start
-  }
-
-fn bad_word (what : Bytes) (option : Bytes) (words : List Word) (value : Bytes) : Ending =
-  Refusal
-    (ExitCode.Failure 1)
-    (with_hint
-      (bytes_join
-        (Cons Bytes what
-        (Cons Bytes b" argument "
-        (Cons Bytes (quote_operand_bytes value)
-        (Cons Bytes (around b" for '" option b"'\nValid arguments are:")
-        (Cons Bytes (word_list (None UInt8) words)
-        (Nil Bytes))))))))
-
--- Words with one meaning share a line.
-fn word_list (above : Option UInt8) (words : List Word) : Bytes =
-  match words {
-    Nil ↦ b"";
-    Cons word more ↦
-      match word {
-        MkWord name letter ↦
-          bytes_concat
-            (around
-              (match is_same above letter {
-                True ↦ b", '";
-                False ↦ b"\n  - '"
-              })
-              name
-              b"'")
-            (word_list (Some UInt8 letter) more)
-      }
+  match by_word UInt8 b"sort" words option value {
+    Err problem ↦ Err Ending Settings (RefusalWith (ExitCode.Failure 1) problem);
+    Ok letter_code ↦ with_letter seen letter_code
   }
 
 fn is_same (held : Option UInt8) (octet : UInt8) : Bool =
@@ -823,190 +1122,84 @@ fn is_same (held : Option UInt8) (octet : UInt8) : Bool =
   }
 ```
 
-## Long options
+## The help
 
-A long option may be shortened to any start that fits one name only. The table
-is in the order in which GNU lists the names if a start fits several. A full
-name fits itself, also where a longer one starts with it, as `--version-sort`
-does with `--version`.
+The options of each table come from `options`, by their topic.
 
 ```ken
--- LongMaybe takes a value only after `=`.
-data LongKind = LongFlag UInt8 | LongValue Valued | LongMaybe | LongText Bytes | LongDebug
-
-data LongName = MkLongName Bytes LongKind
-
-const long_names : List LongName =
-  Cons
-    LongName
-    (MkLongName b"--ignore-leading-blanks" (LongFlag 98))
-    (Cons LongName (MkLongName b"--check" LongMaybe)
-    (Cons LongName (MkLongName b"--compress-program" (LongValue CompressProgram))
-    (Cons LongName (MkLongName b"--debug" LongDebug)
-    (Cons LongName (MkLongName b"--dictionary-order" (LongFlag 100))
-    (Cons LongName (MkLongName b"--ignore-case" (LongFlag 102))
-    (Cons LongName (MkLongName b"--files0-from" (LongValue NamesFile))
-    (Cons LongName (MkLongName b"--general-numeric-sort" (LongFlag 103))
-    (Cons LongName (MkLongName b"--ignore-nonprinting" (LongFlag 105))
-    (Cons LongName (MkLongName b"--key" (LongValue KeyText))
-    (Cons LongName (MkLongName b"--merge" (LongFlag 109))
-    (Cons LongName (MkLongName b"--month-sort" (LongFlag 77))
-    (Cons LongName (MkLongName b"--numeric-sort" (LongFlag 110))
-    (Cons LongName (MkLongName b"--human-numeric-sort" (LongFlag 104))
-    (Cons LongName (MkLongName b"--version-sort" (LongFlag 86))
-    (Cons LongName (MkLongName b"--random-sort" (LongFlag 82))
-    (Cons LongName (MkLongName b"--random-source" (LongValue RandomSource))
-    (Cons LongName (MkLongName b"--sort" (LongValue SortWord))
-    (Cons LongName (MkLongName b"--output" (LongValue Output))
-    (Cons LongName (MkLongName b"--reverse" (LongFlag 114))
-    (Cons LongName (MkLongName b"--stable" (LongFlag 115))
-    (Cons LongName (MkLongName b"--batch-size" (LongValue BatchSize))
-    (Cons LongName (MkLongName b"--buffer-size" (LongValue (MemorySize b"--buffer-size")))
-    (Cons LongName (MkLongName b"--field-separator" (LongValue Separator))
-    (Cons LongName (MkLongName b"--temporary-directory" (LongValue Unused))
-    (Cons LongName (MkLongName b"--unique" (LongFlag 117))
-    (Cons LongName (MkLongName b"--zero-terminated" (LongFlag 122))
-    (Cons LongName (MkLongName b"--parallel" (LongValue Parallel))
-    (Cons LongName (MkLongName b"--help" (LongText help_text))
-    (Cons LongName (MkLongName b"--version" (LongText b"sort (Ken examples)\n"))
-    (Nil LongName))))))))))))))))))))))))))))))
-
--- A long option's name without its dashes, and the text after `=`.
-data Long = MkLong (List UInt8) (Option Bytes)
-
-fn split_value (octets : List UInt8) : Long =
-  match octets {
-    Nil ↦ MkLong (Nil UInt8) (None Bytes);
-    Cons first rest ↦
-      match first {
-        61 ↦ MkLong (Nil UInt8) (Some Bytes (list_to_bytes rest));
-        _ ↦
-          match split_value rest {
-            MkLong name value ↦ MkLong (Cons UInt8 first name) value
+fn topic_of (meaning : Meaning) : Topic =
+  match meaning {
+    Sets letter_code ↦
+      match has letter_code b"bdif" {
+        True ↦ Compared;
+        False ↦
+          match has letter_code b"nhgMVRrs" {
+            True ↦ Ordered;
+            False ↦ DoneWith
           }
-      }
+      };
+    Takes option ↦
+      match option {
+        KeyText ↦ Compared;
+        Separator ↦ Compared;
+        Output ↦ DoneWith;
+        MemorySize _ ↦ WithoutEffect;
+        Parallel ↦ WithoutEffect;
+        BatchSize ↦ WithoutEffect;
+        CompressProgram ↦ WithoutEffect;
+        RandomSource ↦ Ordered;
+        NamesFile ↦ DoneWith;
+        SortWord ↦ Ordered;
+        Unused ↦ WithoutEffect
+      };
+    ChecksBy ↦ DoneWith;
+    WarnsOfDoubt ↦ DoneWith;
+    OldSize ↦ Unlisted;
+    PrintsHelp ↦ Own;
+    PrintsVersion ↦ Own
   }
 
-fn read_long (seen : Settings) (argument : Bytes) (long : Long) : Step =
-  match long {
-    MkLong octets value ↦
-      let start : Bytes =
-        bytes_concat b"--" (list_to_bytes octets)
-      in
-        match candidates start {
-          Nil ↦ Stop (misuse (around b"unrecognized option '" argument b"'"));
-          Cons only more ↦
-            match more {
-              Nil ↦ chosen seen only value;
-              Cons _ _ ↦
-                Stop
-                  (misuse
-                    (bytes_concat
-                      (around b"option '" argument b"' is ambiguous; possibilities:")
-                      (possibilities (Cons LongName only more))))
-            }
-        }
+fn is_topic (left : Topic) (right : Topic) : Bool =
+  eq_int (topic_number left) (topic_number right)
+
+fn topic_number (topic : Topic) : Int =
+  match topic {
+    Compared ↦ 0;
+    Ordered ↦ 1;
+    DoneWith ↦ 2;
+    WithoutEffect ↦ 3;
+    Own ↦ 4;
+    Unlisted ↦ 5
   }
 
-fn candidates (start : Bytes) : List LongName =
-  match filter LongName (long_is start) long_names {
-    Nil ↦ filter LongName (long_starts_with start) long_names;
-    Cons full _ ↦ Cons LongName full (Nil LongName)
+fn is_about (topic : Topic) (option : Described Meaning) : Bool =
+  match option {
+    MkDescribed _ _ _ _ meaning ↦ is_topic topic (topic_of meaning);
+    MkRefused _ _ _ ↦ False
   }
 
-fn long_is (text : Bytes) (entry : LongName) : Bool =
-  match entry {
-    MkLongName name _ ↦ bytes_deceq_eq name text
-  }
+fn table (topic : Topic) : List HelpLine =
+  option_lines Meaning (filter (Described Meaning) (is_about topic) options)
 
-fn long_starts_with (start : Bytes) (entry : LongName) : Bool =
-  match entry {
-    MkLongName name _ ↦ starts_with start name
-  }
+-- All tables have the column of the widest label in this one.
+fn topic_text (topic : Topic) : Bytes = help_text (help_column (table Ordered)) (table topic)
 
-fn possibilities (names : List LongName) : Bytes =
-  match names {
-    Nil ↦ b"";
-    Cons entry more ↦
-      match entry {
-        MkLongName name _ ↦ bytes_concat (around b" '" name b"'") (possibilities more)
-      }
-  }
-
-fn chosen (seen : Settings) (found : LongName) (value : Option Bytes) : Step =
-  match found {
-    MkLongName name kind ↦
-      match kind {
-        LongFlag letter ↦ without_value name value (stepped (with_letter seen letter));
-        LongText text ↦ without_value name value (Stop (OwnText text));
-        LongDebug ↦ without_value name value (stepped (with_choice seen with_debug));
-        LongMaybe ↦
-          match value {
-            None ↦ stepped (with_letter seen 99);
-            Some text ↦ stepped (with_value CheckWord seen text)
-          };
-        LongValue option ↦
-          match value {
-            None ↦
-              WantsValue
-                option
-                seen
-                (misuse (around b"option '" name b"' requires an argument"));
-            Some text ↦ stepped (with_value option seen text)
-          }
-      }
-  }
-
-fn without_value (name : Bytes) (value : Option Bytes) (step : Step) : Step =
-  match value {
-    None ↦ step;
-    Some _ ↦ Stop (misuse (around b"option '" name b"' doesn't allow an argument"))
-  }
-
-const help_text : Bytes =
+const help : Bytes =
   bytes_join
     (Cons Bytes b"usage: sort [OPTION]... [FILE]...\n"
     (Cons Bytes b"Write the lines of every FILE, sorted together, to standard output.\n"
-    (Cons Bytes b"With no FILE, or where FILE is -, read standard input.\n\n"
-    (Cons Bytes b"What is compared:\n"
-    (Cons Bytes b"  -k, --key=F[.C][LETTERS][,F[.C][LETTERS]]  from field F, octet C, to\n"
-    (Cons Bytes b"                                 field F, octet C; LETTERS are bdfghiMnRrV\n"
-    (Cons Bytes b"  -t, --field-separator=C        fields end at C\n"
-    (Cons Bytes b"  -b, --ignore-leading-blanks    leave out blanks at the start\n"
-    (Cons Bytes b"  -d, --dictionary-order         only blanks, letters and digits\n"
-    (Cons Bytes b"  -i, --ignore-nonprinting       only printable characters\n"
-    (Cons Bytes b"  -f, --ignore-case              small letters as large ones\n\n"
-    (Cons Bytes b"The order:\n"
-    (Cons Bytes b"  -n, --numeric-sort             by numbers\n"
-    (Cons Bytes b"  -h, --human-numeric-sort       by numbers with a size letter, as 2K\n"
-    (Cons Bytes b"  -g, --general-numeric-sort     by numbers as 1e3, 0x1F, inf and nan\n"
-    (Cons Bytes b"  -M, --month-sort               by months, as JAN\n"
-    (Cons Bytes b"  -V, --version-sort             with runs of digits as numbers\n"
-    (Cons Bytes b"  -R, --random-sort              at random, with equal keys together\n"
-    (Cons Bytes b"      --random-source=FILE       take 16 random octets from FILE\n"
-    (Cons Bytes b"      --sort=WORD                general-numeric, human-numeric, month,\n"
-    (Cons Bytes b"                                 numeric, random, version\n"
-    (Cons Bytes b"  -r, --reverse                  the largest first\n"
-    (Cons Bytes b"  -s, --stable                   lines with equal keys keep their order\n\n"
-    (Cons Bytes b"What is done:\n"
-    (Cons Bytes b"  -c, --check                    say where the input is not in order\n"
-    (Cons Bytes b"  -C, --check=quiet              the same by the exit code only\n"
-    (Cons Bytes b"  -m, --merge                    merge sorted files\n"
-    (Cons Bytes b"  -u, --unique                   keep the first of equal lines\n"
-    (Cons Bytes b"  -o, --output=FILE              write to FILE\n"
-    (Cons Bytes b"  -z, --zero-terminated          lines end with NUL\n"
-    (Cons Bytes b"      --files0-from=FILE         sort the files that FILE names, each name\n"
-    (Cons Bytes b"                                 ended by NUL; for -, read standard input\n"
-    (Cons
-      Bytes
-      b"      --debug                    mark the part of each line that is compared,\n"
-    (Cons Bytes b"                                 and warn of doubtful options\n\n"
-    (Cons Bytes b"Checked and otherwise without effect: -S, --buffer-size=SIZE,\n"
-    (Cons Bytes b"-T, --temporary-directory=DIR, --parallel=N, --batch-size=N,\n"
-    (Cons Bytes b"--compress-program=PROGRAM.\n\n"
-    (Cons Bytes b"      --help                     print this text and exit\n"
-    (Cons Bytes b"      --version                  print the version and exit\n"
-    (Nil Bytes))))))))))))))))))))))))))))))))))))))))
+    (Cons Bytes b"With no FILE, or where FILE is -, read standard input.\n"
+    (Cons Bytes b"\nWhat is compared:\n"
+    (Cons Bytes (topic_text Compared)
+    (Cons Bytes b"\nThe order:\n"
+    (Cons Bytes (topic_text Ordered)
+    (Cons Bytes b"\nWhat is done:\n"
+    (Cons Bytes (topic_text DoneWith)
+    (Cons Bytes b"\nChecked and otherwise without effect:\n"
+    (Cons Bytes (topic_text WithoutEffect)
+    (Cons Bytes b"\n"
+    (Cons Bytes (topic_text Own)
+    (Nil Bytes))))))))))))))
 ```
 
 ## Numbers in options
@@ -3594,6 +3787,7 @@ proc with_named_inputs
                       Ending
                       Settings
                       (misuse
+                        b"sort"
                         (around
                           b"extra operand "
                           (shell_escape_always_bytes extra)
@@ -3703,7 +3897,7 @@ proc with_buffer
       (λbuffer. resource_as_error FullAccess ExitCode (body buffer)))
     (λdone.
       match done {
-        Err e ↦ complain (resource_reason e);
+        Err e ↦ stop_with FullAccess b"sort" 2 (resource_reason e);
         Ok bracket ↦
           host_pure
             FullAccess
@@ -3750,7 +3944,7 @@ proc arrange
     (first_unreadable cap inputs)
     (λmissing_input.
       match missing_input {
-        Some problem ↦ complain problem;
+        Some problem ↦ stop_with FullAccess b"sort" 2 problem;
         None ↦
           match output {
             None ↦
@@ -3791,7 +3985,12 @@ proc with_file
     : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match name {
-    b"" ↦ complain (about b"open failed: " name (io_error_text IOError.NotFound));
+    b"" ↦
+      stop_with
+        FullAccess
+        b"sort"
+        2
+        (about b"open failed: " name (io_error_text IOError.NotFound));
     _ ↦
       host_bind
         FullAccess
@@ -3811,10 +4010,10 @@ proc with_file
             Ok bracket ↦
               match resource_bracket_end ExitCode bracket {
                 ResourceReleased code ↦ host_pure FullAccess ExitCode code;
-                ResourceNoValue e ↦ complain (write_error e);
+                ResourceNoValue e ↦ stop_with FullAccess b"sort" 2 (write_error e);
                 ResourceUnreleased code e ↦
                   match code {
-                    ExitCode.Success ↦ complain (write_error e);
+                    ExitCode.Success ↦ stop_with FullAccess b"sort" 2 (write_error e);
                     ExitCode.Failure _ ↦ host_pure FullAccess ExitCode code
                   }
               }
@@ -3846,7 +4045,11 @@ proc refused_output
                 Ok found ↦
                   match metadata_kind found {
                     FileKind.KDirectory ↦
-                      complain (about b"open failed: " name (errno_text 21));
+                      stop_with
+                        FullAccess
+                        b"sort"
+                        2
+                        (about b"open failed: " name (errno_text 21));
                     FileKind.KFile ↦ cannot_open name cause;
                     FileKind.KFifo ↦ cannot_open name cause;
                     FileKind.KSocket ↦ cannot_open name cause;
@@ -3864,7 +4067,7 @@ proc cannot_open
       (name : Bytes) (cause : IOError)
     : HostIO FullAccess ExitCode
     visits [Console] =
-  complain (about b"open failed: " name (io_error_text cause))
+  stop_with FullAccess b"sort" 2 (about b"open failed: " name (io_error_text cause))
 
 -- A name from its end, without its last part. `named` says that a part of that was seen.
 fn without_last_name (named : Bool) (octets : List UInt8) : List UInt8 =
@@ -4105,7 +4308,7 @@ proc check_input
           name)
         (λread.
           match read {
-            Err problem ↦ complain problem;
+            Err problem ↦ stop_with FullAccess b"sort" 2 problem;
             Ok seen ↦
               match seen {
                 Collected _ ↦ host_pure FullAccess ExitCode ExitCode.Success;
@@ -4291,7 +4494,7 @@ proc read_and_write
     (read_inputs cap plan buffer merges (Nil (List Entry)) inputs)
     (λread.
       match read {
-        Err problem ↦ complain problem;
+        Err problem ↦ stop_with FullAccess b"sort" 2 problem;
         Ok lists ↦
           host_bind
             FullAccess
@@ -4300,7 +4503,7 @@ proc read_and_write
             prepare
             (λrefused.
               match refused {
-                Some problem ↦ complain problem;
+                Some problem ↦ stop_with FullAccess b"sort" 2 problem;
                 None ↦ write_entries plan output writer (arranged plan merges lists)
               })
       })
@@ -4381,10 +4584,11 @@ proc write_entries
             Done written ↦
               match written {
                 AllWritten ↦ host_pure FullAccess ExitCode ExitCode.Success;
-                NotWritten problem ↦ complain problem;
+                NotWritten problem ↦ stop_with FullAccess b"sort" 2 problem;
                 ReaderGone ↦ host_pure FullAccess ExitCode (ExitCode.Failure 2)
               };
-            Again _ ↦ complain (write_problem b"write" output (errno_text 27))
+            Again _ ↦
+              stop_with FullAccess b"sort" 2 (write_problem b"write" output (errno_text 27))
           })
   }
 
@@ -4532,25 +4736,6 @@ A name is printed bare in a message unless it needs quotes, and always bare by
 `-c`. The reason is the C library's text for the host's error.
 
 ```ken
-proc finish_early (ending : Ending) : HostIO FullAccess ExitCode visits [Console] =
-  match ending {
-    Refusal code problem ↦ tell (bytes_concat problem b"\n") code;
-    OwnText text ↦
-      host_bind
-        FullAccess
-        (Result IOError Unit)
-        ExitCode
-        (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
-        (λwritten.
-          match write_error_text (after_write written NoneLost) {
-            None ↦ host_pure FullAccess ExitCode ExitCode.Success;
-            Some problem ↦ complain problem
-          })
-  }
-
-proc complain (problem : Bytes) : HostIO FullAccess ExitCode visits [Console] =
-  tell (bytes_concat problem b"\n") (ExitCode.Failure 2)
-
 -- Writes `sort: ` and the message to stderr and ends with this code, whether or not it
 -- could be written.
 proc tell (message : Bytes) (code : ExitCode) : HostIO FullAccess ExitCode visits [Console] =

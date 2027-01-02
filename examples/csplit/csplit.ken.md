@@ -31,19 +31,18 @@ ken run examples/csplit/csplit.ken.md -- [OPTION]... FILE PATTERN...
 
 1. [The entry point](#the-entry-point)
 2. [Options and operands](#options-and-operands)
-3. [Long options](#long-options)
-4. [Patterns](#patterns)
-5. [Numbers](#numbers)
-6. [Reading lines](#reading-lines)
-7. [Writing a piece](#writing-a-piece)
-8. [Cutting](#cutting)
-9. [One piece after another](#one-piece-after-another)
-10. [Files](#files)
-11. [Loops](#loops)
-12. [Messages](#messages)
-13. [Exit codes](#exit-codes)
-14. [Divergences from GNU](#divergences-from-gnu)
-15. [Authoring findings](#authoring-findings)
+3. [Patterns](#patterns)
+4. [Numbers](#numbers)
+5. [Reading lines](#reading-lines)
+6. [Writing a piece](#writing-a-piece)
+7. [Cutting](#cutting)
+8. [One piece after another](#one-piece-after-another)
+9. [Files](#files)
+10. [Loops](#loops)
+11. [Messages](#messages)
+12. [Exit codes](#exit-codes)
+13. [Divergences from GNU](#divergences-from-gnu)
+14. [Authoring findings](#authoring-findings)
 
 ## The entry point
 
@@ -68,17 +67,32 @@ import Capability.Parsing.Numeric (render_decimal)
 
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    MkDescribed,
+    OwnText,
+    Refusal,
+    ValueMustFollow,
+    Valueless,
+    first_operand_ends,
+    letter,
+    letter_and_name,
+    misuse,
+    only_name,
+    options_help,
+    read_described,
+    refused)
+
+import Capability.Process.Report
+  (Report, finish, finish_early, no_report, report_failure, report_warning, report_write, stop)
+
 import Capability.System.Buffer (BufferHandle)
 
-import Capability.System.ErrorText
-  (LostOutput,
-    NoneLost,
-    after_message,
-    after_write,
-    errno_text,
-    io_error_text,
-    resource_io_error,
-    write_error_text)
+import Capability.System.ErrorText (errno_text, io_error_text, resource_io_error)
 
 import Capability.System.IO
   (Again,
@@ -105,11 +119,9 @@ import Capability.System.Resource
     withBuffer,
     withResource)
 
-import Core.Classes.LawfulClasses (bytes_deceq_eq)
+import Data.Binary.BytesJoin (around, bytes_join, one_octet)
 
-import Data.Binary.BytesJoin (bytes_join)
-
-import Data.Collections.Derived (filter, reverse)
+import Data.Collections.Derived (reverse)
 
 import Data.Text.BasicRegex
   (ByteClass, Item, basic_regex, basic_regex_error_text, basic_regex_search)
@@ -131,9 +143,9 @@ proc main
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
-        MkProcessInput argv _ _ ↦
-          match read_options no_settings argv {
-            Err ending ↦ finish_early ending;
+        MkProcessInput argv environment _ ↦
+          match read_options (first_operand_ends environment) argv {
+            Err ending ↦ finish_early FullAccess b"csplit" ending;
             Ok settings ↦ csplit_settled cap settings
           }
       }
@@ -142,10 +154,13 @@ proc main
 
 ## Options and operands
 
-Options may come before, between or after the operands, until `--`. A lone `-` is
-an operand. Letters may share a cluster, and `-f` and `-n` take the rest of
-their cluster or the next argument. The arguments are read in order, so the
-first one that is refused is the one reported.
+Options may come before, between or after the operands, until `--`. If
+`POSIXLY_CORRECT` is set, the first operand ends them too. The arguments are read in
+order, so the first one that is refused is the one reported.
+
+`Capability.Process.Options` does this, and makes the text of `--help` from
+`options`. They stand in the order in which GNU lists the names if a start fits
+several. `-b` and `--suffix-format` are in the list only to be refused.
 
 ```ken
 -- The prefix, the digits, whether to keep the pieces after an error, to print
@@ -155,93 +170,117 @@ data Settings = MkSettings Bytes Int Bool Bool Bool Bool (List Bytes)
 
 const no_settings : Settings = MkSettings b"xx" 2 False False False False (Nil Bytes)
 
--- Why the options ended the run: a refusal for stderr or a text for stdout.
-data Ending = Refusal Bytes | OwnText Bytes
-
 data Switch = KeepSwitch | QuietSwitch | ElideSwitch | SuppressSwitch
 
 data Valued = PrefixOption | DigitsOption
 
--- What one argument leaves: settings to go on with, an option that still needs
--- its value with the message for a missing one, or the end of the run.
-data Step = Continue Settings | WantsValue Valued Settings Ending | Stop Ending
+-- The tool's own name for each option.
+data Meaning = Sets Switch | Takes Valued | PrintsHelp | PrintsVersion
 
-fn read_options (seen : Settings) (argv : List Bytes) : Result Ending Settings =
-  match argv {
-    Nil ↦ Ok Ending Settings seen;
-    Cons first rest ↦
-      match first {
-        b"--" ↦ Ok Ending Settings (with_operands seen rest);
-        _ ↦
-          match read_argument seen first {
-            Stop ending ↦ Err Ending Settings ending;
-            Continue settings ↦ read_options settings rest;
-            WantsValue option settings missing ↦
-              match rest {
-                Nil ↦ Err Ending Settings missing;
-                Cons value more ↦
-                  match with_value option settings value {
-                    Err ending ↦ Err Ending Settings ending;
-                    Ok changed ↦ read_options changed more
-                  }
-              }
-          }
+const options : List (Described Meaning) =
+  Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'n'
+      Proved
+      b"--digits"
+      (ValueMustFollow b"N")
+      b"at least N digits in a name instead of 2"
+      (Takes DigitsOption))
+  (Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Cons UInt8 (letter 's' Proved) (Cons UInt8 (letter 'q' Proved) (Nil UInt8)))
+      (Cons Bytes b"--quiet" (Cons Bytes b"--silent" (Nil Bytes)))
+      Valueless
+      (Cons Bytes b"print no sizes" (Nil Bytes))
+      (Sets QuietSwitch))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'k'
+      Proved
+      b"--keep-files"
+      Valueless
+      b"keep the pieces after an error"
+      (Sets KeepSwitch))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'z'
+      Proved
+      b"--elide-empty-files"
+      Valueless
+      b"make no empty pieces"
+      (Sets ElideSwitch))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'f'
+      Proved
+      b"--prefix"
+      (ValueMustFollow b"PREFIX")
+      b"start names with PREFIX instead of xx"
+      (Takes PrefixOption))
+  (Cons
+    (Described Meaning)
+    (refused Meaning 'b' Proved b"--suffix-format" (ValueMustFollow b""))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--suppress-matched"
+      Valueless
+      b"leave out the line at each cut"
+      (Sets SuppressSwitch))
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning))))))))))
+
+const help_text : Bytes =
+  bytes_join
+    (Cons Bytes b"usage: csplit [OPTION]... FILE PATTERN...\n"
+    (Cons Bytes b"Cut FILE before the lines that each PATTERN names, into xx00, xx01, ...\n"
+    (Cons Bytes b"FILE - is standard input.\n"
+    (Cons Bytes b"\n"
+    (Cons Bytes (options_help Meaning options)
+    (Cons Bytes b"\n"
+    (Cons Bytes b"A PATTERN is a line number, /REGEXP/ or, to drop what comes before,\n"
+    (Cons Bytes b"%REGEXP%. A number of lines after the expression, with + or -, moves\n"
+    (Cons Bytes b"the cut. {N} repeats the pattern before it N times, and {*} for as long\n"
+    (Cons Bytes b"as it matches.\n"
+    (Nil Bytes)))))))))))
+
+fn read_options (first_ends : Bool) (argv : List Bytes) : Result Ending Settings =
+  read_described Meaning Settings b"csplit" options first_ends after_argument no_settings argv
+
+fn after_argument (seen : Settings) (chosen : Chosen Meaning) : Result Ending Settings =
+  match chosen {
+    ChosenOperand operand ↦ Ok Ending Settings (with_operand seen operand);
+    ChosenOption meaning value ↦
+      match meaning {
+        Sets switch ↦ Ok Ending Settings (with_switch switch seen);
+        Takes option ↦ with_value option seen (or_empty value);
+        PrintsHelp ↦ Err Ending Settings (OwnText help_text);
+        PrintsVersion ↦ Err Ending Settings (OwnText b"csplit (Ken examples)\n")
       }
   }
 
-fn read_argument (seen : Settings) (argument : Bytes) : Step =
-  match bytes_to_list argument {
-    Nil ↦ Continue (with_operand seen argument);
-    Cons first rest ↦
-      match first {
-        45 ↦
-          match rest {
-            Nil ↦ Continue (with_operand seen argument);
-            Cons second name ↦
-              match second {
-                45 ↦ read_long seen argument (split_value name);
-                _ ↦ read_letters seen rest
-              }
-          };
-        _ ↦ Continue (with_operand seen argument)
-      }
+-- -f and -n come with a value, by their rule.
+fn or_empty (value : Option Bytes) : Bytes =
+  match value {
+    None ↦ b"";
+    Some given ↦ given
   }
-
-fn read_letters (seen : Settings) (letters : List UInt8) : Step =
-  match letters {
-    Nil ↦ Continue seen;
-    Cons letter more ↦
-      match letter {
-        102 ↦ read_valued PrefixOption seen letter more;
-        107 ↦ read_letters (with_switch KeepSwitch seen) more;
-        110 ↦ read_valued DigitsOption seen letter more;
-        113 ↦ read_letters (with_switch QuietSwitch seen) more;
-        115 ↦ read_letters (with_switch QuietSwitch seen) more;
-        122 ↦ read_letters (with_switch ElideSwitch seen) more;
-        98 ↦ Stop (unsupported b"-b");
-        _ ↦ Stop (misuse (around b"invalid option -- '" (single letter) b"'"))
-      }
-  }
-
-fn read_valued
-      (option : Valued) (seen : Settings) (letter : UInt8) (attached : List UInt8)
-    : Step =
-  match attached {
-    Nil ↦
-      WantsValue
-        option
-        seen
-        (misuse (around b"option requires an argument -- '" (single letter) b"'"));
-    Cons _ _ ↦ continued (with_value option seen (list_to_bytes attached))
-  }
-
-fn continued (changed : Result Ending Settings) : Step =
-  match changed {
-    Err ending ↦ Stop ending;
-    Ok settings ↦ Continue settings
-  }
-
-fn single (octet : UInt8) : Bytes = list_to_bytes (Cons UInt8 octet (Nil UInt8))
 
 fn with_switch (switch : Switch) (seen : Settings) : Settings =
   match seen {
@@ -258,12 +297,6 @@ fn with_operand (seen : Settings) (operand : Bytes) : Settings =
   match seen {
     MkSettings prefix digits keep quiet elide suppress operands ↦
       MkSettings prefix digits keep quiet elide suppress (Cons Bytes operand operands)
-  }
-
-fn with_operands (seen : Settings) (more : List Bytes) : Settings =
-  match more {
-    Nil ↦ seen;
-    Cons operand rest ↦ with_operands (with_operand seen operand) rest
   }
 
 fn with_value (option : Valued) (seen : Settings) (value : Bytes) : Result Ending Settings =
@@ -318,131 +351,6 @@ fn in_range (least : Int) (most : Int) (number : Int) : Bool =
   }
 ```
 
-## Long options
-
-A long option may be shortened to any prefix that fits one name only, so `--d=3`
-is `--digits=3`. The table has every name that GNU knows, in the order in which
-GNU lists them when a prefix is ambiguous.
-
-```ken
-data LongKind = LongSwitch Switch | LongValued Valued | LongUnsupported | LongText Bytes
-
-data LongName = MkLongName Bytes LongKind
-
-const long_names : List LongName =
-  Cons
-    LongName
-    (MkLongName b"--digits" (LongValued DigitsOption))
-    (Cons LongName (MkLongName b"--quiet" (LongSwitch QuietSwitch))
-    (Cons LongName (MkLongName b"--silent" (LongSwitch QuietSwitch))
-    (Cons LongName (MkLongName b"--keep-files" (LongSwitch KeepSwitch))
-    (Cons LongName (MkLongName b"--elide-empty-files" (LongSwitch ElideSwitch))
-    (Cons LongName (MkLongName b"--prefix" (LongValued PrefixOption))
-    (Cons LongName (MkLongName b"--suffix-format" LongUnsupported)
-    (Cons LongName (MkLongName b"--suppress-matched" (LongSwitch SuppressSwitch))
-    (Cons LongName (MkLongName b"--help" (LongText help_text))
-    (Cons LongName (MkLongName b"--version" (LongText b"csplit (Ken examples)\n"))
-    (Nil LongName))))))))))
-
--- A long option's name without its dashes, and what follows the first `=`.
-data Long = MkLong (List UInt8) (Option Bytes)
-
-fn split_value (octets : List UInt8) : Long =
-  match octets {
-    Nil ↦ MkLong (Nil UInt8) (None Bytes);
-    Cons first rest ↦
-      match first {
-        61 ↦ MkLong (Nil UInt8) (Some Bytes (list_to_bytes rest));
-        _ ↦
-          match split_value rest {
-            MkLong name value ↦ MkLong (Cons UInt8 first name) value
-          }
-      }
-  }
-
--- No name starts with another, so a full name is a prefix of itself only.
-fn read_long (seen : Settings) (argument : Bytes) (long : Long) : Step =
-  match long {
-    MkLong octets value ↦
-      match filter LongName
-        (long_starts_with (bytes_concat b"--" (list_to_bytes octets)))
-        long_names {
-        Nil ↦ Stop (misuse (around b"unrecognized option '" argument b"'"));
-        Cons only more ↦
-          match more {
-            Nil ↦ chosen seen only value;
-            Cons _ _ ↦
-              Stop
-                (misuse
-                  (bytes_concat
-                    (around b"option '" argument b"' is ambiguous; possibilities:")
-                    (possibilities (Cons LongName only more))))
-          }
-      }
-  }
-
-fn long_starts_with (start : Bytes) (entry : LongName) : Bool =
-  match entry {
-    MkLongName name _ ↦ bytes_deceq_eq (part name 0 (bytes_length start)) start
-  }
-
-fn possibilities (names : List LongName) : Bytes =
-  match names {
-    Nil ↦ b"";
-    Cons entry more ↦
-      match entry {
-        MkLongName name _ ↦ bytes_concat (around b" '" name b"'") (possibilities more)
-      }
-  }
-
-fn chosen (seen : Settings) (found : LongName) (value : Option Bytes) : Step =
-  match found {
-    MkLongName name kind ↦
-      match kind {
-        LongUnsupported ↦ Stop (unsupported name);
-        LongSwitch switch ↦ without_value name value (Continue (with_switch switch seen));
-        LongText text ↦ without_value name value (Stop (OwnText text));
-        LongValued option ↦
-          match value {
-            Some given ↦ continued (with_value option seen given);
-            None ↦
-              WantsValue
-                option
-                seen
-                (misuse (around b"option '" name b"' requires an argument"))
-          }
-      }
-  }
-
-fn without_value (name : Bytes) (value : Option Bytes) (step : Step) : Step =
-  match value {
-    None ↦ step;
-    Some _ ↦ Stop (misuse (around b"option '" name b"' doesn't allow an argument"))
-  }
-
-const help_text : Bytes =
-  bytes_join
-    (Cons Bytes b"usage: csplit [OPTION]... FILE PATTERN...\n"
-    (Cons Bytes b"Cut FILE before the lines that each PATTERN names, into xx00, xx01, ...\n"
-    (Cons Bytes b"FILE - is standard input.\n"
-    (Cons Bytes b"\n"
-    (Cons Bytes b"  -f, --prefix=PREFIX      start names with PREFIX instead of xx\n"
-    (Cons Bytes b"  -n, --digits=N           at least N digits in a name instead of 2\n"
-    (Cons Bytes b"  -k, --keep-files         keep the pieces after an error\n"
-    (Cons Bytes b"  -s, -q, --silent, --quiet\n"
-    (Cons Bytes b"                           print no sizes\n"
-    (Cons Bytes b"  -z, --elide-empty-files  make no empty pieces\n"
-    (Cons Bytes b"      --suppress-matched   leave out the line at each cut\n"
-    (Cons Bytes b"      --help               print this text\n"
-    (Cons Bytes b"      --version            print the tool's name\n"
-    (Cons Bytes b"\n"
-    (Cons Bytes b"A PATTERN is a line number, /REGEXP/ or, to drop what comes before,\n"
-    (Cons Bytes b"%REGEXP%. A number of lines after the expression, with + or -, moves\n"
-    (Cons Bytes b"the cut. {N} repeats the pattern before it N times, and {*} for as long\n"
-    (Cons Bytes b"as it matches.\n"
-    (Nil Bytes)))))))))))))))))))
-```
-
 ## Patterns
 
 The patterns are read from left to right, and the first bad one ends the run
@@ -472,7 +380,7 @@ fn read_patterns (preceding : Int) (arguments : List Bytes) : Reading =
     Nil ↦ no_more_patterns;
     Cons first rest ↦
       match read_place preceding first {
-        Err refusal ↦ refused refusal;
+        Err refusal ↦ bad_pattern refusal;
         Ok place ↦
           warned
             preceding
@@ -490,7 +398,7 @@ fn read_patterns (preceding : Int) (arguments : List Bytes) : Reading =
                       (read_patterns (line_reached preceding place) rest);
                   True ↦
                     match read_times next {
-                      Err refusal ↦ refused refusal;
+                      Err refusal ↦ bad_pattern refusal;
                       Ok times ↦
                         with_pattern
                           first
@@ -505,7 +413,7 @@ fn read_patterns (preceding : Int) (arguments : List Bytes) : Reading =
 
 const no_more_patterns : Reading = MkReading (Nil Bytes) (Ok Bytes (List Pattern) (Nil Pattern))
 
-fn refused (refusal : Bytes) : Reading =
+fn bad_pattern (refusal : Bytes) : Reading =
   MkReading (Nil Bytes) (Err Bytes (List Pattern) refusal)
 
 fn with_pattern (text : Bytes) (place : Place) (times : Times) (reading : Reading) : Reading =
@@ -599,7 +507,9 @@ fn read_expression
       Err
         Bytes
         Place
-        (bytes_concat text (around b": closing delimiter '" (single delimiter) b"' missing"));
+        (bytes_concat
+          text
+          (around b": closing delimiter '" (one_octet delimiter) b"' missing"));
     Some halves ↦
       match halves {
         MkHalves expression offset ↦
@@ -1689,9 +1599,9 @@ does not bring back a file that a piece has replaced.
 data Manner = MkManner Bytes Int Bool Bool Bool Bool
 
 -- The patterns that are left, how often the first of them was used, the pieces,
--- newest first, how many they are, what became of the lines for standard output,
+-- newest first, how many they are, what went wrong with the lines for standard output,
 -- and the text.
-data Run = MkRun (List Pattern) Int (List Bytes) Int LostOutput Text
+data Run = MkRun (List Pattern) Int (List Bytes) Int Report Text
 
 proc csplit_settled
       (cap : Cap FullAccess) (settings : Settings)
@@ -1700,12 +1610,16 @@ proc csplit_settled
   match settings {
     MkSettings prefix digits keep quiet elide suppress operands ↦
       match reverse Bytes operands {
-        Nil ↦ finish_early (misuse b"missing operand");
+        Nil ↦ finish_early FullAccess b"csplit" (misuse b"csplit" b"missing operand");
         Cons file patterns ↦
           match patterns {
             Nil ↦
               finish_early
-                (misuse (bytes_concat b"missing operand after " (quote_operand_bytes file)));
+                FullAccess
+                b"csplit"
+                (misuse
+                  b"csplit"
+                  (bytes_concat b"missing operand after " (quote_operand_bytes file)));
             Cons _ _ ↦
               with_input
                 cap
@@ -1738,15 +1652,15 @@ proc read_and_cut
         (report_all warnings)
         (λ_.
           match outcome {
-            Err refusal ↦ complain refusal;
+            Err refusal ↦ stop FullAccess b"csplit" refusal;
             Ok patterns ↦
               repeat
                 Run
                 ExitCode
                 (next_piece cap buffer manner source)
                 loop_doublings
-                (MkRun patterns 0 (Nil Bytes) 0 NoneLost at_the_start)
-                (λ_. complain (errno_text 27))
+                (MkRun patterns 0 (Nil Bytes) 0 no_report at_the_start)
+                (λ_. stop FullAccess b"csplit" (errno_text 27))
           })
   }
 
@@ -1914,13 +1828,13 @@ fn with_piece (name : Bytes) (run : Run) : Run =
 fn with_write (written : Result IOError Unit) (run : Run) : Run =
   match run {
     MkRun patterns repetition made count output text ↦
-      MkRun patterns repetition made count (after_write written output) text
+      MkRun patterns repetition made count (report_write written output) text
   }
 
 fn with_message (run : Run) : Run =
   match run {
     MkRun patterns repetition made count output text ↦
-      MkRun patterns repetition made count (after_message output) text
+      MkRun patterns repetition made count (report_warning output) text
   }
 
 -- GNU reports a read error at once, and then prints the size of the piece.
@@ -2027,7 +1941,13 @@ proc ended
         FullAccess
         ExitCode
         (Turn Run ExitCode)
-        (finish failed output)
+        (finish
+          FullAccess
+          b"csplit"
+          (match failed {
+            True ↦ report_failure output;
+            False ↦ output
+          }))
         (λcode. done Run ExitCode code)
   }
 
@@ -2138,7 +2058,7 @@ proc with_input
         resource_as_error FullAccess ExitCode (open_input cap file buffer (body buffer))))
     (λreleased.
       match released {
-        Err e ↦ complain (resource_reason e);
+        Err e ↦ stop FullAccess b"csplit" (resource_reason e);
         Ok bracket ↦ input_closed (resource_bracket_end ExitCode bracket)
       })
 
@@ -2151,7 +2071,7 @@ proc open_input
     visits [FS, Console] =
   match file {
     b"-" ↦ body (readStdinChunk FullAccess);
-    b"" ↦ complain (cannot_open file IOError.NotFound);
+    b"" ↦ stop FullAccess b"csplit" (cannot_open file IOError.NotFound);
     _ ↦
       host_bind
         FullAccess
@@ -2174,7 +2094,7 @@ proc open_input
             Ok bracket ↦ input_closed (resource_bracket_end ExitCode bracket);
             Err (MkFileError _ _ cause) ↦
               match is_directory cause {
-                False ↦ complain (cannot_open file cause);
+                False ↦ stop FullAccess b"csplit" (cannot_open file cause);
                 True ↦ body (unreadable cause)
               }
           })
@@ -2206,8 +2126,8 @@ proc input_closed
     visits [Console] =
   match closed {
     ResourceReleased code ↦ host_pure FullAccess ExitCode code;
-    ResourceUnreleased _ e ↦ complain (read_error (resource_reason e));
-    ResourceNoValue e ↦ complain (read_error (resource_reason e))
+    ResourceUnreleased _ e ↦ stop FullAccess b"csplit" (read_error (resource_reason e));
+    ResourceNoValue e ↦ stop FullAccess b"csplit" (read_error (resource_reason e))
   }
 
 data Opened = NotOpened Bytes | WasOpened Passage
@@ -2364,43 +2284,6 @@ sizes after its message for a pattern that finds no place, so that message leave
 the reason in.
 
 ```ken
-proc finish
-      (failed : Bool) (output : LostOutput)
-    : HostIO FullAccess ExitCode
-    visits [Console] =
-  match write_error_text output {
-    Some problem ↦ complain problem;
-    None ↦
-      host_pure
-        FullAccess
-        ExitCode
-        (match failed {
-          True ↦ ExitCode.Failure 1;
-          False ↦ ExitCode.Success
-        })
-  }
-
-proc finish_early (ending : Ending) : HostIO FullAccess ExitCode visits [Console] =
-  match ending {
-    Refusal problem ↦ complain problem;
-    OwnText text ↦
-      host_bind
-        FullAccess
-        (Result IOError Unit)
-        ExitCode
-        (put text)
-        (λwritten. finish False (after_write written NoneLost))
-  }
-
--- Reports the message and exits with 1, whether or not it could be written.
-proc complain (text : Bytes) : HostIO FullAccess ExitCode visits [Console] =
-  host_bind
-    FullAccess
-    (Result IOError Unit)
-    ExitCode
-    (report text)
-    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure 1))
-
 proc report_all (messages : List Bytes) : HostIO FullAccess Unit visits [Console] =
   match messages {
     Nil ↦ host_pure FullAccess Unit MkUnit;
@@ -2417,20 +2300,12 @@ proc report (text : Bytes) : HostIO FullAccess (Result IOError Unit) visits [Con
 proc put (text : Bytes) : HostIO FullAccess (Result IOError Unit) visits [Console] =
   host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text)
 
-fn misuse (problem : Bytes) : Ending =
-  Refusal (bytes_concat problem b"\nTry 'csplit --help' for more information.")
-
-fn unsupported (name : Bytes) : Ending = Refusal (around b"unsupported option '" name b"'")
-
 fn about (name : Bytes) (why : Bytes) : Bytes = around (shell_escape_bytes name) b": " why
 
 fn cannot_open (file : Bytes) (cause : IOError) : Bytes =
   bytes_concat
     (around b"cannot open " (shell_escape_always_bytes file) b" for reading: ")
     (io_error_text cause)
-
-fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
-  bytes_concat before (bytes_concat text after)
 
 -- A resource failure that carries no host error is the tool's own.
 fn resource_reason (failure : ResourceError) : Bytes =
@@ -2466,10 +2341,8 @@ last:
   later, when it makes the first name.
 - **A closed standard input** reads as empty. GNU fails with `read error: Bad
   file descriptor`.
-- **A pipe whose reader has gone.** The tool keeps the pieces, reports `write
-  error: Broken pipe` and exits 1. GNU is ended by SIGPIPE and removes them.
-- **`POSIXLY_CORRECT`** is ignored. With it GNU ends the options at the first
-  operand.
+- **A pipe whose reader has gone.** The tool keeps the pieces and exits 1. GNU is
+  ended by SIGPIPE and removes them. Neither prints anything about it.
 - **An offset that takes the cut beyond 64 bits**, such as
   `/a/+9223372036854775807`. The tool counts on to the end of the input before
   it reports `line number out of range`. In GNU the sum overflows, so it reports
@@ -2503,7 +2376,5 @@ last:
 - **The native build gave no answer.** `ken native-build` was stopped after 30
   minutes, with no program and no diagnostic. `examples/mv` behaves the same.
   The cause is not known. The tool makes no native claim.
-- **Repeated helpers.** The long options are read as in `mv`, `split` and `stat`.
-  The catalog has no option parser.
 - **Names are simpler than in `split`.** They are decimal numbers with zeros
   before them, so nothing of `split`'s suffixes is needed.

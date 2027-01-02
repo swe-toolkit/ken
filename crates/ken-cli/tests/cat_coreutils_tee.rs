@@ -25,7 +25,15 @@ const RUN: Duration = Duration::from_secs(240);
 
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":64},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
-const USAGE: &str = "usage: tee [-a] [-p] [FILE]...\n";
+const HELP: &str = "\
+usage: tee [OPTION]... [FILE]...
+Copy standard input to standard output and to each FILE.
+
+  -a, --append   add to the end of each FILE
+  -p             go on when nobody reads standard output
+      --help     print this text
+      --version  print the tool's name
+";
 
 /// Three reads of the tool's 4096-octet buffer, with no two octets 4096
 /// apart equal, so a chunk written at another chunk's offset shows.
@@ -49,18 +57,23 @@ fn tool() -> PathBuf {
 
 /// The tool in `dir`. Its stderr goes to a file beside `dir`'s contents.
 fn tee(dir: &TempDir, args: &[&str], stdin: Stdio, stdout: Stdio) -> Child {
-    Command::new(env!("CARGO_BIN_EXE_ken"))
+    let mut command = command(dir, args);
+    command.stdin(stdin).stdout(stdout);
+    command.spawn().expect("spawn ken run")
+}
+
+fn command(dir: &TempDir, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
+    command
         .arg("run")
         .arg(tool())
         .arg("--")
         .args(args)
         .current_dir(dir.path())
         .env_remove("RUST_MIN_STACK")
-        .stdin(stdin)
-        .stdout(stdout)
-        .stderr(File::create(messages(dir)).unwrap())
-        .spawn()
-        .expect("spawn ken run")
+        .env_remove("POSIXLY_CORRECT")
+        .stderr(File::create(messages(dir)).unwrap());
+    command
 }
 
 fn messages(dir: &TempDir) -> PathBuf {
@@ -100,8 +113,26 @@ fn assert_tee(dir: &TempDir, args: &[&str], input: &[u8], code: i32, stderr: &st
         File::create(&stdout).unwrap().into(),
     );
     assert_ended(dir, child, code, stderr);
-    let expected = if stderr == USAGE { b"" } else { input };
-    assert!(std::fs::read(&stdout).unwrap() == expected, "stdout");
+    assert!(std::fs::read(&stdout).unwrap() == input, "stdout");
+}
+
+/// The same for a run that an option ends: it prints `printed`, and the old file `x` stays.
+fn assert_ended_early(args: &[&str], code: i32, printed: &str, stderr: &str) {
+    let dir = directory(&[("x", b"old"), ("in", b"hey")]);
+    let input = File::open(dir.path().join("in")).unwrap();
+    let output = dir.path().join(".stdout");
+    let child = command(&dir, args)
+        .stdin(input)
+        .stdout(File::create(&output).unwrap())
+        .spawn()
+        .expect("spawn ken run");
+    assert_ended(&dir, child, code, stderr);
+    assert_eq!(
+        std::fs::read_to_string(&output).unwrap(),
+        printed,
+        "{args:?}"
+    );
+    assert_file(&dir, "x", b"old");
 }
 
 #[track_caller]
@@ -298,11 +329,11 @@ fn with_p_a_gone_reader_is_ignored() {
 /// Promise class: normative compatibility vector for `-p`, as in
 /// `yes | tee -p | true`. The input never ends, so the tool has to stop by
 /// itself once no output is left. Without `-p` it stops although `f` still
-/// works, and exits 3, a stated divergence: GNU dies of SIGPIPE there. In
+/// works, and exits 1, a stated divergence: GNU dies of SIGPIPE there. In
 /// both `f` has got nothing.
 #[test]
 fn a_gone_reader_ends_the_copy() {
-    for (args, code) in [(&["-p"][..], 0), (&["f"], 3)] {
+    for (args, code) in [(&["-p"][..], 0), (&["f"], 1)] {
         let dir = directory(&[("f", b"")]);
         let mut child = tee_without_a_reader(&dir, args);
         let mut stdin = child.stdin.take().unwrap();
@@ -324,15 +355,63 @@ fn options_and_operands_mix() {
     assert_file(&dir, "-", b"hey");
 }
 
-/// Promise class: normative compatibility vector; the tool's own usage line
-/// for what it does not support, a stated divergence. No file is opened.
+/// Promise class: normative compatibility vector; the messages are GNU's. MEASURED: shortened and
+/// joined options, what is wrong with one, and POSIXLY_CORRECT. CLAIMED: options are read as GNU
+/// reads them, and a refused one ends the run before a file is opened. THE GAP: the options that
+/// the tool does not have, which are in the next test.
 #[test]
-fn other_options_print_the_usage_line() {
-    for option in ["-i", "--output-error", "-ax"] {
-        let dir = directory(&[("x", b"old")]);
-        assert_tee(&dir, &["x", option], b"hey", 1, USAGE);
-        assert_file(&dir, "x", b"old");
+fn options_match_gnu() {
+    let dir = directory(&[("x", b"old"), ("y", b"old")]);
+    assert_tee(&dir, &["x", "--app"], b"hey", 0, "");
+    assert_file(&dir, "x", b"oldhey");
+    assert_tee(&dir, &["--a", "-p", "y"], b"hey", 0, "");
+    assert_file(&dir, "y", b"oldhey");
+    for (args, problem) in [
+        (&["x", "-Q"][..], "invalid option -- 'Q'"),
+        (&["-ax", "x"], "invalid option -- 'x'"),
+        (&["-Q", "--help", "x"], "invalid option -- 'Q'"),
+        (&["x", "--nope"], "unrecognized option '--nope'"),
+        (
+            &["--append=3", "x"],
+            "option '--append' doesn't allow an argument",
+        ),
+        (
+            &["--=x", "x"],
+            "option '--=x' is ambiguous; possibilities: '--append' '--ignore-interrupts' \
+             '--output-error' '--help' '--version'",
+        ),
+    ] {
+        let help = "Try 'tee --help' for more information.\n";
+        assert_ended_early(args, 1, "", &format!("tee: {problem}\n{help}"));
     }
+    // The first operand ends the options, so `-a` names a file and `f` is replaced.
+    let dir = directory(&[("f", b"old")]);
+    let mut posix = command(&dir, &["f", "-a"]);
+    posix
+        .env("POSIXLY_CORRECT", "")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null());
+    assert_ended(&dir, posix.spawn().unwrap(), 0, "");
+    assert_file(&dir, "f", b"");
+    assert_file(&dir, "-a", b"");
+}
+
+/// Promise class: transition sentinel for the tool's own answers, each a stated divergence. GNU
+/// has the options, and texts of its own. A row retires when the tool has the option.
+#[test]
+fn other_options_are_refused() {
+    for (given, option) in [
+        ("-i", "-i"),
+        ("-ai", "-i"),
+        ("--ignore", "--ignore-interrupts"),
+        ("--output-error", "--output-error"),
+        ("--out=warn", "--output-error"),
+    ] {
+        let message = format!("tee: unsupported option '{option}'\n");
+        assert_ended_early(&["x", given], 1, "", &message);
+    }
+    assert_ended_early(&["x", "--help", "-Q"], 0, HELP, "");
+    assert_ended_early(&["--vers", "x"], 0, "tee (Ken examples)\n", "");
 }
 
 /// Promise class: normative compatibility vector. A named pipe as FILE gets the text, and is
