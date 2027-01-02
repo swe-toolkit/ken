@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-FOLD-THAT-ANSWERS-DATA-GROWS-THE-BUILD]
-blocks: []
+blocks: [RT-NATIVE-A-TABLE-IS-COMPILED-WHERE-IT-IS-USED]
 github: null
 origin: "Architect 2027-01-01, evt_5dg8smkg4gwta, found in the review of LANG-NATIVE-FOLD-THAT-ANSWERS-DATA-GROWS-THE-BUILD; the same on UNION-83. Steward-framed the same day. L1."
 ---
