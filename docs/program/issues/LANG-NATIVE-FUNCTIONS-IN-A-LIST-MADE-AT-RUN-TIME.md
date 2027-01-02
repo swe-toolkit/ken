@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-FUNCTIONS-IN-A-LIST-MADE-AT-RUN-TIME
 title: "A list whose elements hold functions is refused natively when the list is made while the program runs, such as one writer for each file that is open. tee stops there"
-status: active
+status: merged
 owner: foundation
 size: M
 tier: T1
