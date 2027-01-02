@@ -26,6 +26,7 @@
 use super::defined_functions::{binds_functions, define_functions, free_variables};
 use super::defined_functions::{Definition, NoDefinitions};
 use super::*;
+use std::collections::HashSet;
 
 /// A body, ready to be compiled, and the functions made from it.
 pub(crate) struct Finished {
@@ -271,6 +272,9 @@ struct Folds<'a> {
     /// What is finished, each after what it calls, and whether it calls itself. In a group
     /// the function of the outermost fold stands last.
     made: Vec<(Vec<Open>, bool)>,
+    /// The folds that were tried and stay, each as [`alone`] gives it. A try walks the whole
+    /// fold, and a fold is met again inside each one around it.
+    stay: HashSet<Term>,
 }
 
 /// What stands for function number `at` until the kernel gives it a name.
@@ -299,11 +303,14 @@ impl<'a> Folds<'a> {
             is_inside: false,
             around: Around::default(),
             made: Vec::new(),
+            stay: HashSet::new(),
         }
     }
 
     /// `t` with a call for each fold in it that becomes a function.
     fn walk(&mut self, scope: &mut Scope, t: &Term) -> Result<Term, NoDefinitions> {
+        #[cfg(test)]
+        WALKS.with(|walks| walks.set(walks.get() + 1));
         let needs = needs_function(self.head.checked, self.host, t, scope.len());
         if !needs && !self.is_inner(t) {
             return self.parts(scope, t);
@@ -315,7 +322,7 @@ impl<'a> Folds<'a> {
         // one is over.
         let scrut = self.walk(scope, scrut)?;
         let before = (self.open.len(), self.started, self.made.len());
-        match self.define(scope, t) {
+        match self.try_to_define(scope, t) {
             Err(NoDefinitions::FoldStays) => {}
             call => return Ok(Term::app(call?, scrut)),
         }
@@ -492,14 +499,35 @@ impl<'a> Folds<'a> {
         }
     }
 
-    /// Makes a function that calls itself of the fold `t` of `scope` and answers its call,
-    /// which still takes what `t` is a fold of.
-    fn define(&mut self, scope: &mut Scope, t: &Term) -> Result<Term, NoDefinitions> {
+    /// [`Self::define`], unless the same fold was tried before and stays.
+    fn try_to_define(&mut self, scope: &mut Scope, t: &Term) -> Result<Term, NoDefinitions> {
+        let read = self.captures(scope, t)?;
+        let alone = alone(scope, t, &read);
+        // A call of a function that is being made can decide the try, and there is no such
+        // function elsewhere.
+        let is_closed = !self.calls_open(&alone);
+        if is_closed && self.stay.contains(&alone) {
+            return Err(NoDefinitions::FoldStays);
+        }
+        let defined = self.define(scope, t, &read);
+        if is_closed && matches!(defined, Err(NoDefinitions::FoldStays)) {
+            self.stay.insert(alone);
+        }
+        defined
+    }
+
+    /// Makes a function that calls itself of the fold `t` of `scope`, which `read`s these
+    /// levels, and answers its call, which still takes what `t` is a fold of.
+    fn define(
+        &mut self,
+        scope: &mut Scope,
+        t: &Term,
+        read: &[usize],
+    ) -> Result<Term, NoDefinitions> {
         let Term::Elim { fam, .. } = t else {
             unreachable!("only a fold becomes a function");
         };
         let depth = scope.len();
-        let read = self.captures(scope, t)?;
         let itself = placeholder(self.started);
         self.started += 1;
         let mut making = Making {
@@ -534,7 +562,7 @@ impl<'a> Folds<'a> {
         if !was_inside {
             self.made.push((std::mem::take(&mut self.open), true));
         }
-        Ok(called(itself, &read, depth))
+        Ok(called(itself, read, depth))
     }
 
     /// Makes a function that does not call itself around the fold `t` of `scope`, which
@@ -629,6 +657,21 @@ impl<'a> Folds<'a> {
         matches!(t, Term::Const { id, .. } if (0..self.started).any(|at| placeholder(at) == *id))
             || t.children().into_iter().any(|x| self.calls_open(x))
     }
+}
+
+/// The fold `t` of `scope`, which `read`s these levels, as a term that is the same wherever the
+/// fold stands: a function of what it reads, without what it is a fold of. Whether it becomes
+/// a function depends on nothing else but the functions that are being made.
+fn alone(scope: &Scope, t: &Term, read: &[usize]) -> Term {
+    let mut t = t.clone();
+    if let Term::Elim { scrut, .. } = &mut t {
+        **scrut = Term::IntLit(0.into());
+    }
+    let domains: Vec<_> = read
+        .iter()
+        .map(|level| in_scope_of(read, *level, type_at(scope, *level)))
+        .collect();
+    under_lambdas(domains, in_scope_of(read, scope.len(), &t))
 }
 
 /// The type of the variable of this level, in the scope of those before it.
@@ -1076,6 +1119,12 @@ fn applied(motive: &Term, value: Term) -> Term {
 }
 
 #[cfg(test)]
+thread_local! {
+    /// How many terms [`Folds::walk`] went through.
+    static WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::ElabEnv;
@@ -1144,6 +1193,52 @@ const tree : T = Node (Cons T (Leaf 5) (Cons T (Leaf 1) (Nil T)))
         });
         assert!(has_folds);
         (env.into_owned(), finished)
+    }
+
+    /// The terms that are walked to finish a chain of so many folds. Each reads the next one in
+    /// its leaf arm, and stays, since it gives `total` a function that reads its own result.
+    fn walks_of_a_chain(folds: usize) -> usize {
+        let fold = |at: usize, held: &str, leaf: &str| {
+            format!(
+                "data T{at} = Leaf{at} {held}Int | Node{at} P (List T{at}) (List T{at})
+fn sum{at} (t : T{at}) : Int = match t {{ Leaf{at} {leaf}; Node{at} x c d ↦ match c {{ Nil ↦ 1;
+  Cons p _ ↦ match d {{ Nil ↦ recursive result for p;
+    Cons q _ ↦ total (λk. add_int (div_int 60 k) (recursive result for q)) x }} }} }}\n"
+            )
+        };
+        let mut source = "\
+data P = Dot Int | Pairs (Option ((x : P) × P)) (List P)
+fn total (g : Int → Int) (t : P) : Int = match t { Dot k ↦ g k; Pairs c d ↦ match c { None ↦ 1;
+  Some p ↦ match d { Nil ↦ (recursive result for p).1; Cons q rest ↦ add_int
+    (add_int (recursive result for p).2 (recursive result for q)) (recursive result for rest) } } }
+"
+        .to_string();
+        source += &fold(0, "", "k ↦ div_int 60 k");
+        for at in 1..folds {
+            let below = at - 1;
+            let leaf = format!("u k ↦ add_int (div_int 60 k) (sum{below} u)");
+            source += &fold(at, &format!("T{below} "), &leaf);
+        }
+        let name = format!("sum{}", folds - 1);
+        let (elaborated, body) = normal_form(&source, &name);
+        WALKS.with(|walks| walks.set(0));
+        let (_, finished) = finished(&elaborated, &name, body);
+        assert!(matches!(finished, Err(NoDefinitions::FoldStays)));
+        WALKS.with(|walks| walks.get())
+    }
+
+    /// Promise class: durable invariant (Architect evt_3dy389hg4bc8g). MEASURED: the terms
+    /// that are walked for chains of 6 and 12 folds that stay. CLAIMED: a fold that stays is
+    /// tried once, and not again inside each fold around it. That doubled the work with each of
+    /// them, so the longer chain took 64 times as much. THE GAP: the walk after a try that
+    /// failed is left, so the work grows with the square of the length. And one shape: in a
+    /// chain in which the next fold stands inside the function that is handed to the outer one,
+    /// the normal form itself doubles (713, 1,883, 4,201, 8,815, 18,021 and 36,411 nodes for 1
+    /// to 6 folds). The walk takes about half a step for each of them.
+    #[test]
+    fn a_fold_that_stays_is_tried_once_in_a_chain() {
+        let [six, twelve] = [6, 12].map(walks_of_a_chain);
+        assert!(twelve <= 4 * six, "{six} and {twelve} walks");
     }
 
     /// Promise class: durable invariant (Architect evt_77kgx0137k5ek). MEASURED: the marks

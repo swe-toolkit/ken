@@ -1250,6 +1250,24 @@ fn type_valued(env: &GlobalEnv) -> BTreeSet<GlobalId> {
 }
 
 impl Reach {
+    /// The work of primitives that end a run, alone. A fixed-width overflow does not: the
+    /// interpreter goes on with an unknown value, and the backend has no such primitive. A
+    /// primitive that joins the backend and can end a run has to be named here.
+    fn of_primitives(env: &GlobalEnv) -> Self {
+        let partial = env.decls().filter_map(|decl| match decl {
+            Decl::Primitive {
+                id,
+                reduction: PrimReduction::Op { symbol },
+                ..
+            } if matches!(*symbol, "div_int" | "mod_int") => Some(*id),
+            _ => None,
+        });
+        Self {
+            partial: partial.collect(),
+            ..Self::default()
+        }
+    }
+
     /// The set for a program whose executable declarations are `bodies`. Of
     /// these, only `root` is called from outside. `env` is the checked
     /// environment; its barrier view hides recursive bodies.
@@ -1269,17 +1287,7 @@ impl Reach {
         kept: &KeptFunctions,
         families: ChoiceFamilies,
     ) -> Self {
-        let partial: BTreeSet<GlobalId> = env
-            .decls()
-            .filter_map(|decl| match decl {
-                Decl::Primitive {
-                    id,
-                    reduction: PrimReduction::Op { symbol },
-                    ..
-                } if matches!(*symbol, "div_int" | "mod_int") => Some(*id),
-                _ => None,
-            })
-            .collect();
+        let Reach { partial, .. } = Reach::of_primitives(env);
         let types = type_valued(env);
         let start = |unknown_calls| Reach {
             partial: partial.clone(),
@@ -2125,6 +2133,8 @@ impl StrictHead<'_> {
                     }
                     return (kept, whnf_admitted(env, self.checked, ctx, &cur));
                 }
+                // A finished value stays a reference. What looks at it asks `looked_at`.
+                Term::Const { id, .. } if self.work.kept.is_constant(id) => return (kept, cur),
                 Term::Const { id, ref level_args } => match env.transparent_body(id) {
                     Some((params, body)) => cur = subst_levels(&body, &params, level_args),
                     None => return (kept, cur),
@@ -2160,6 +2170,7 @@ impl StrictHead<'_> {
                 } => {
                     let depth = ctx.len();
                     let s = self.reduce(ctx, &mut kept, &scrut);
+                    let s = self.looked_at(ctx, &mut kept, s);
                     let (con, _) = peel_app(&s);
                     let method = match con {
                         Term::Constructor { id, .. } => {
@@ -2553,6 +2564,21 @@ impl StrictHead<'_> {
             .zip(&marks)
             .map(|((method, (c, arm)), marks)| write(method, c, arm, marks))
             .collect()
+    }
+
+    /// `t`, which a match looks at, written out if it is a constant that is compiled once. So
+    /// the match is decided while the program is built.
+    fn looked_at(&self, ctx: &mut Scope, kept: &mut Vec<Kept>, t: Term) -> Term {
+        match t {
+            Term::Const { id, .. } if self.work.kept.is_constant(id) => {
+                let body = self.checked.transparent_body(id);
+                let (_, body) = body.expect("a kept constant has a body");
+                let value = self.reduce(ctx, kept, &body);
+                // It can be another such constant.
+                self.looked_at(ctx, kept, value)
+            }
+            t => t,
+        }
     }
 
     fn reduce(&self, ctx: &mut Scope, kept: &mut Vec<Kept>, t: &Term) -> Term {
