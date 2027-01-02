@@ -1037,6 +1037,7 @@ fn lower_thunk_argument(
         .map(|remap| remap.runtime_depth(context_depth))
         .unwrap_or(context_depth);
     let enclosing = native_plans.lift_declaration.replace(lifted.clone());
+    let left_out_ret = native_plans.left_out_ret;
     let lowered = lower_checked_host_computation(
         argument,
         declarations,
@@ -1052,6 +1053,7 @@ fn lower_thunk_argument(
         None,
     );
     native_plans.lift_declaration = enclosing;
+    native_plans.left_out_ret = left_out_ret;
     let body = match lowered {
         Ok(body) => body,
         Err(ErasureError::ExpressionLowering { lane, reason, .. })
@@ -3856,6 +3858,11 @@ struct NativeLoweringPlanCollector {
     /// While the continuation of a host operation stored as data is lowered. A
     /// region performed there runs outside the step that its own steps answer to.
     in_stored_continuation: bool,
+    /// Whether the computation lowered so far answers somewhere with the value of
+    /// a `Ret` whose constructor was left out. That is right for a body that
+    /// performs. An argument is a value and has to keep the constructor, so
+    /// [`lower_host_member_argument`] asks this for each argument on its own.
+    left_out_ret: bool,
     /// The binds that rule two performed. The value of such a bind lies below its
     /// path in one direction and its Ret arm in another.
     performed_splits: BTreeSet<PlannedPlace>,
@@ -4086,6 +4093,7 @@ impl NativeLoweringPlanCollector {
             ends_host_continuation: false,
             performed_here: false,
             in_stored_continuation: false,
+            left_out_ret: false,
             performed_splits: BTreeSet::new(),
             splits_left_as_data: BTreeSet::new(),
             host_scrutinee_spine: None,
@@ -6373,6 +6381,7 @@ fn lower_host_member_argument(
                                 body: Box::new(body),
                             };
                         }
+                        trial.left_out_ret = native_plans.left_out_ret;
                         *native_plans = trial;
                         return Ok((body, true));
                     }
@@ -6383,6 +6392,7 @@ fn lower_host_member_argument(
             }
         }
         let mut trial_plans = native_plans.clone();
+        trial_plans.left_out_ret = false;
         let (candidate, candidate_depth, entered_remap, is_lambda) =
             if let CheckedCoreBodyTerm::Lambda {
                 body,
@@ -6418,6 +6428,22 @@ fn lower_host_member_argument(
             parent_oriented_frame,
         ) {
             Ok(body) => {
+                if !is_lambda && answers_finished_action(&body, &trial_plans) {
+                    return lower_body_term_with_plans(
+                        term,
+                        declarations,
+                        semantic,
+                        stack,
+                        root,
+                        context_depth,
+                        branch_remap,
+                        path,
+                        native_plans,
+                        parent_oriented_frame,
+                    )
+                    .map(|value| (value, false));
+                }
+                trial_plans.left_out_ret = native_plans.left_out_ret;
                 *native_plans = trial_plans;
                 if is_lambda {
                     let runtime_depth = branch_remap
@@ -6474,6 +6500,22 @@ fn lower_host_member_argument(
             branch_remap,
         ).map(|value| (value, false))
     }
+}
+
+/// Whether an argument, lowered as a computation that is performed here, lost the
+/// `Ret` of an action that is only finished. Its callee gets a value and looks for
+/// that constructor, so such an argument is lowered as data instead. One that
+/// performs stays as it is: the caller refuses it by name.
+fn answers_finished_action(body: &RuntimeExpr, plans: &NativeLoweringPlanCollector) -> bool {
+    plans.left_out_ret
+        && plans.performed_members.as_ref().is_some_and(|authority| {
+            let performing = authority
+                .members
+                .iter()
+                .map(ToString::to_string)
+                .collect::<BTreeSet<_>>();
+            !runtime_expression_performs(body, &performing)
+        })
 }
 
 /// Ordinary checked-value erasure with the native answer plan threaded through
@@ -7941,7 +7983,7 @@ fn lower_checked_host_computation(
                     ));
                 }
             }
-            return lower_checked_host_value(
+            let value = lower_checked_host_value(
                 value,
                 declarations,
                 semantic,
@@ -7951,9 +7993,13 @@ fn lower_checked_host_computation(
                 spine,
                 branch_remap,
                 &value_path,
-                native_plans,
+                native_plans.as_deref_mut(),
                 parent_oriented_frame,
-            );
+            )?;
+            if let Some(plans) = native_plans {
+                plans.left_out_ret = true;
+            }
+            return Ok(value);
         }
         if constructor.symbol == spine.vis {
             if args.len() < 2 {
