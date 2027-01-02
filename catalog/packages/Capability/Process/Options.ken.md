@@ -879,12 +879,146 @@ fn begins_operands (first_ends : Bool) (shape : Shape) : Bool =
   }
 ```
 
+### An argument of the tool's own form
+
+Some tools take arguments that are no options by these rules, and mean something
+all the same: `chmod -w f`, `nice -5 ls`, `sort +1`. `read_described_with_own` shows
+each argument to the tool first. `own` answers `None` for one that it does not claim,
+and that is then read as always. Or it answers with the next state, or ends the run.
+
+`own` is asked only where an option may stand. It does not see the value of an
+option, and nothing that comes after `--`, or from the first operand on if that ends
+the options.
+
+An option that needs the next argument shows that by failing without it. So an
+option is read by itself first, and a second time with the next argument if that
+failed.
+
+```ken
+pub fn read_described_with_own
+      (a : Type)
+      (s : Type)
+      (tool : Bytes)
+      (options : List (Described a))
+      (first_ends : Bool)
+      (own : s → Bytes → Option (Result Ending s))
+      (step : s → Chosen a → Result Ending s)
+      (seen : s)
+      (argv : List Bytes)
+    : Result Ending s =
+  own_first
+    s
+    first_ends
+    own
+    (read_described a s tool options first_ends step)
+    (take_operands a s (on_described a s tool options step))
+    seen
+    (None Held)
+    argv
+
+-- An argument that could not be read by itself, and why.
+data Held = MkHeld Bytes Ending
+
+fn own_first
+      (s : Type)
+      (first_ends : Bool)
+      (own : s → Bytes → Option (Result Ending s))
+      (read : s → List Bytes → Result Ending s)
+      (read_operands_only : s → List Bytes → Result Ending s)
+      (seen : s)
+      (held : Option Held)
+      (argv : List Bytes)
+    : Result Ending s =
+  match argv {
+    Nil ↦
+      match held {
+        None ↦ Ok Ending s seen;
+        Some waiting ↦
+          match waiting {
+            MkHeld _ ending ↦ Err Ending s ending
+          }
+      };
+    Cons first rest ↦
+      match claimed s own seen held first {
+        Some answer ↦
+          match answer {
+            Err ending ↦ Err Ending s ending;
+            Ok later ↦ own_first s first_ends own read read_operands_only later (None Held) rest
+          };
+        None ↦
+          match only_operands held first_ends first rest {
+            Some operands ↦ read_operands_only seen operands;
+            None ↦
+              match read seen (with_waiting held first) {
+                Ok later ↦
+                  own_first s first_ends own read read_operands_only later (None Held) rest;
+                Err ending ↦
+                  match held {
+                    Some _ ↦ Err Ending s ending;
+                    None ↦
+                      own_first
+                        s
+                        first_ends
+                        own
+                        read
+                        read_operands_only
+                        seen
+                        (Some Held (MkHeld first ending))
+                        rest
+                  }
+              }
+          }
+      }
+  }
+
+fn claimed
+      (s : Type)
+      (own : s → Bytes → Option (Result Ending s))
+      (seen : s)
+      (held : Option Held)
+      (argument : Bytes)
+    : Option (Result Ending s) =
+  match held {
+    None ↦ own seen argument;
+    Some _ ↦ None (Result Ending s)
+  }
+
+-- The operands, if all that follows is some.
+fn only_operands
+      (held : Option Held) (first_ends : Bool) (first : Bytes) (rest : List Bytes)
+    : Option (List Bytes) =
+  match held {
+    Some _ ↦ None (List Bytes);
+    None ↦
+      match shape_of first {
+        TwoDashes ↦ Some (List Bytes) rest;
+        Plain ↦
+          match first_ends {
+            True ↦ Some (List Bytes) (Cons Bytes first rest);
+            False ↦ None (List Bytes)
+          };
+        LongText _ ↦ None (List Bytes);
+        Letters _ ↦ None (List Bytes)
+      }
+  }
+
+fn with_waiting (held : Option Held) (next : Bytes) : List Bytes =
+  match held {
+    None ↦ Cons Bytes next (Nil Bytes);
+    Some waiting ↦
+      match waiting {
+        MkHeld option _ ↦ Cons Bytes option (Cons Bytes next (Nil Bytes))
+      }
+  }
+```
+
 ### Long names
 
 A long option may be shortened to any start that fits one option only. It may fit
 several names of that option, and then it stands for the first of them. If it fits
-several options, the text lists all names that fit, in the order of the tool's own
-list.
+several options, the text lists the names that fit, in the order of the tool's own
+list. Of the first option that fits it has only the first name, as GNU does:
+`date --rfc` names `--rfc-email` and `--rfc-3339`, and not `--rfc-822`.
 
 ```ken
 -- A long option's name without its dashes, and what follows a `=`.
@@ -927,7 +1061,7 @@ fn found_among
             a
             (bytes_concat
               (around b"option '" argument b"' is ambiguous; possibilities:")
-              (possibilities a (Cons (Fit a) only more)))
+              (possibilities a only more))
       }
   }
 
@@ -956,10 +1090,20 @@ fn fit_by (a : Type) (fits : Bytes → Bool) (option : ValuedName a) : List (Fit
       }
   }
 
-fn possibilities (a : Type) (fits : List (Fit a)) : Bytes =
-  bytes_join (map Bytes Bytes around_name (concat_map (Fit a) Bytes (fit_names a) fits))
+fn possibilities (a : Type) (first : Fit a) (others : List (Fit a)) : Bytes =
+  bytes_join
+    (map
+      Bytes
+      Bytes
+      around_name
+      (Cons Bytes (first_name a first) (concat_map (Fit a) Bytes (fit_names a) others)))
 
 fn around_name (name : Bytes) : Bytes = around b" '" name b"'"
+
+fn first_name (a : Type) (fit : Fit a) : Bytes =
+  match fit {
+    MkFit first _ _ _ ↦ first
+  }
 
 fn fit_names (a : Type) (fit : Fit a) : List Bytes =
   match fit {
@@ -1905,6 +2049,94 @@ pub proof reads_the_same for read_described_up_to_ending
     (reading_of s first_ends (read_described a s tool options first_ends step) seen argv)
 ```
 
+If the tool claims an argument, `read_described_with_own` goes on after it with the
+state of the tool's answer. The rows of `chmod` show the rest: that the value of an
+option is not shown to the tool, and what comes after `--` neither.
+
+```ken
+pub proof claimed_first for read_described_with_own
+      (a : Type)
+      (s : Type)
+      (tool : Bytes)
+      (options : List (Described a))
+      (first_ends : Bool)
+      (own : s → Bytes → Option (Result Ending s))
+      (step : s → Chosen a → Result Ending s)
+      (seen : s)
+      (first : Bytes)
+      (rest : List Bytes)
+      (later : s)
+    : Equal
+        (Option (Result Ending s))
+        (own seen first)
+        (Some (Result Ending s) (Ok Ending s later))
+      → Equal
+        (Result Ending s)
+        (read_described_with_own
+          a
+          s
+          tool
+          options
+          first_ends
+          own
+          step
+          seen
+          (Cons Bytes first rest))
+        (read_described_with_own a s tool options first_ends own step later rest) =
+  cong
+    (Option (Result Ending s))
+    (Result Ending s)
+    (own seen first)
+    (Some (Result Ending s) (Ok Ending s later))
+    (after_claim
+      s
+      first_ends
+      own
+      (read_described a s tool options first_ends step)
+      (take_operands a s (on_described a s tool options step))
+      seen
+      first
+      rest)
+
+fn after_claim
+      (s : Type)
+      (first_ends : Bool)
+      (own : s → Bytes → Option (Result Ending s))
+      (read : s → List Bytes → Result Ending s)
+      (read_operands_only : s → List Bytes → Result Ending s)
+      (seen : s)
+      (first : Bytes)
+      (rest : List Bytes)
+      (claim : Option (Result Ending s))
+    : Result Ending s =
+  match claim {
+    Some answer ↦
+      match answer {
+        Err ending ↦ Err Ending s ending;
+        Ok later ↦ own_first s first_ends own read read_operands_only later (None Held) rest
+      };
+    None ↦
+      match only_operands (None Held) first_ends first rest {
+        Some operands ↦ read_operands_only seen operands;
+        None ↦
+          match read seen (Cons Bytes first (Nil Bytes)) {
+            Ok later ↦
+              own_first s first_ends own read read_operands_only later (None Held) rest;
+            Err ending ↦
+              own_first
+                s
+                first_ends
+                own
+                read
+                read_operands_only
+                seen
+                (Some Held (MkHeld first ending))
+                rest
+          }
+      }
+  }
+```
+
 ## Design notes
 
 **Described once, read by the same loop.** `read_described` is
@@ -1962,12 +2194,14 @@ All declarations are transparent checked terms over `List`, `Bytes` and
 `find_long` and what it calls are private, and so is the constructor of `Fit`.
 These describe their options:
 `examples/base32`, `examples/base64`, `examples/basename`, `examples/basenc`,
-`examples/cat`, `examples/cut`, `examples/dirname`, `examples/du`, `examples/expand`,
-`examples/head`, `examples/ln`, `examples/mkdir`, `examples/mktemp`, `examples/mv`,
-`examples/nproc`, `examples/pr`, `examples/printenv`, `examples/pwd`,
-`examples/readlink`, `examples/realpath`, `examples/rm`, `examples/rmdir`,
-`examples/seq`, `examples/sha256sum`, `examples/split`, `examples/stat`,
-`examples/tail`, `examples/touch`, `examples/tr`, `examples/truncate`,
+`examples/cat`, `examples/chmod`, `examples/cp`, `examples/cut`,
+`examples/date`, `examples/dirname`, `examples/du`, `examples/env`,
+`examples/expand`, `examples/head`, `examples/ln`, `examples/mkdir`,
+`examples/mktemp`, `examples/mv`, `examples/nproc`, `examples/numfmt`,
+`examples/pr`, `examples/printenv`, `examples/pwd`, `examples/readlink`,
+`examples/realpath`, `examples/rm`, `examples/rmdir`, `examples/seq`,
+`examples/sha256sum`, `examples/split`, `examples/stat`, `examples/tail`,
+`examples/timeout`, `examples/touch`, `examples/tr`, `examples/truncate`,
 `examples/uname`, `examples/unexpand` and `examples/wc`. The other consumers are
 `examples/yes`, `examples/sleep`, `examples/id`, `examples/whoami`,
 `examples/groups`, `examples/ls`, `examples/install`, `examples/dircolors`,

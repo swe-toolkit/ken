@@ -201,4 +201,5 @@ words nothing faster is needed.
 All declarations are transparent checked terms over `Bytes`, `List` and `Result`.
 The package adds no postulate and no primitive, so its `trusted_base()` delta is
 empty. `found_word` and the functions for the message are private. The consumers
-are `examples/cp` and `Capability.Filesystem.Backup`.
+are `examples/cp`, `examples/date`, `examples/numfmt` and
+`Capability.Filesystem.Backup`.

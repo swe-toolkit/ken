@@ -9,9 +9,9 @@
 //! not computed from the tool, with three exceptions, each the tool's own
 //! and a divergence `env.ken.md` states: a child killed by a signal makes
 //! the tool exit 128 + N where GNU, which execs in place, dies of the
-//! signal; unsupported options exit 125 with the usage line; and a failed
-//! write prints `env: write error` without GNU's reason. The PATH rows put
-//! the fixture's absolute `bin` directory in PATH, so their argv is built
+//! signal; the options that it lacks are refused by name; and `--help` and
+//! `--version` have a text of their own. The PATH rows put the fixture's
+//! absolute `bin` directory in PATH, so their argv is built
 //! at run time.
 #![cfg(target_os = "linux")]
 
@@ -30,7 +30,16 @@ use std::time::{Duration, Instant};
 // absorbs a shared CI runner.
 const RUN: Duration = Duration::from_secs(120);
 
-const USAGE: &[u8] = b"usage: env [-i] [-u NAME]... [NAME=VALUE]... [COMMAND [ARG]...]\n";
+const HELP: &[u8] = b"\
+usage: env [OPTION]... [-] [NAME=VALUE]... [COMMAND [ARG]...]
+Set each NAME to VALUE and run COMMAND, or print the environment if there is
+none. A lone - is the same as -i.
+
+  -i, --ignore-environment  start with an empty environment
+  -u, --unset=NAME          remove NAME from the environment
+      --help                print this text
+      --version             print the tool's name
+";
 
 fn source() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/env/env.ken.md")
@@ -480,7 +489,9 @@ fn a_script_without_a_first_line_runs_in_the_shell() {
         |root| {
             std::fs::create_dir(root.join("own")).unwrap();
             script(&root.join("own/plain"), "echo plain \"$0\" \"$@\"\n", true);
-            ["-i", "PATH=/nonexist:own", "plain", "x", "y z"].map(str::to_owned).to_vec()
+            ["-i", "PATH=/nonexist:own", "plain", "x", "y z"]
+                .map(str::to_owned)
+                .to_vec()
         },
         None,
         false,
@@ -496,7 +507,12 @@ fn a_directory_that_is_gone_is_passed_over() {
     fixture(dir.path());
     let args = ["-i", "PATH=gone:bin", "hello", "x"];
     let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
-    command.arg("run").arg(source()).arg("--").args(args).current_dir(dir.path());
+    command
+        .arg("run")
+        .arg(source())
+        .arg("--")
+        .args(args)
+        .current_dir(dir.path());
     refused_start::refuse_start(&mut command, dir.path(), "gone/hello", libc::ESTALE);
     let output = command.output().unwrap();
     let ran = Ran {
@@ -587,18 +603,91 @@ fn a_lone_dash_ends_the_options_and_empties_the_environment() {
     );
 }
 
-/// The tool's own rows: GNU prints its own error lines for these, and
-/// accepts `--ignore-environment`, but also exits 125 for the first two.
+/// Promise class: normative compatibility vector; the messages and exit codes are GNU's.
+/// MEASURED: long, shortened and joined options, and what is wrong with one. CLAIMED: options
+/// are read as GNU reads them. THE GAP: the options that the tool refuses, which are in the next
+/// test.
 #[test]
-fn unsupported_options_exit_125_with_usage() {
-    for args in [&["-i", "-x"][..], &["-i", "-u"], &["--ignore-environment"]] {
-        runs(args, 125, b"", USAGE);
+fn long_and_wrong_options_match_gnu() {
+    for args in [
+        &["--ignore-environment", "A=1"][..],
+        &["--ignore-e", "--uns", "B", "A=1"],
+        &["--u=B", "-iu", "C", "A=1"],
+        &["-i", "--unset=x=y", "A=1"],
+    ] {
+        runs(args, 0, b"A=1\n", b"");
     }
+    let wrong = |args: &[&str], problem: &str| {
+        let message = format!("env: {problem}\nTry 'env --help' for more information.\n");
+        runs(args, 125, b"", message.as_bytes());
+    };
+    wrong(
+        &["--i", "A=1"],
+        "option '--i' is ambiguous; possibilities: '--ignore-environment' '--ignore-signal'",
+    );
+    wrong(
+        &["--=x"],
+        "option '--=x' is ambiguous; possibilities: '--argv0' '--ignore-environment' '--null' \
+         '--unset' '--chdir' '--default-signal' '--ignore-signal' '--block-signal' \
+         '--list-signal-handling' '--debug' '--split-string' '--help' '--version'",
+    );
+    wrong(&["-i", "-x"], "invalid option -- 'x'");
+    wrong(&["-i=x"], "invalid option -- '='");
+    wrong(&["-i", "-u"], "option requires an argument -- 'u'");
+    wrong(&["--unset"], "option '--unset' requires an argument");
+    wrong(&["-i", "--nope"], "unrecognized option '--nope'");
+    // A wrong option comes before a name that cannot be removed.
+    wrong(
+        &["-u", "X=Y", "--help=1"],
+        "option '--help' doesn't allow an argument",
+    );
 }
 
+/// Promise class: normative compatibility vector for the tool's own answers. GNU does what each
+/// option asks for, and has texts of its own.
+#[test]
+fn other_options_are_refused() {
+    for (given, option) in [
+        ("-0", "-0"),
+        ("-C/", "-C"),
+        ("-Strue", "-S"),
+        ("--ignore-s", "--ignore-signal"),
+    ] {
+        let refused = format!("env: unsupported option '{option}'\n");
+        runs(&["-i", given, "A=1"], 125, b"", refused.as_bytes());
+    }
+    runs(&["-i", "--vers", "-x"], 0, b"env (Ken examples)\n", b"");
+    runs(&["--hel"], 0, HELP, b"");
+}
+
+/// Promise class: normative compatibility vector for the tool's own exit code. GNU is ended by
+/// SIGPIPE if the reader has gone, and prints nothing either.
+#[test]
+fn an_output_without_a_reader_exits_125() {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
+    command.arg("run").arg(source()).args(["--", "-i", "A=1"]);
+    let output = command
+        .stdin(Stdio::null())
+        .stdout(writer)
+        .stderr(Stdio::piped())
+        .output();
+    let output = output.unwrap();
+    assert_eq!(
+        (output.status.code(), output.stderr),
+        (Some(125), Vec::new())
+    );
+}
+
+/// Promise class: normative compatibility vector; the message and the exit code are GNU's.
 #[test]
 fn a_failed_write_exits_125() {
     let (args, ran) = run_with(fixed(&["-i", "A=1"]), None, true);
     assert_eq!(ran.code, 125, "env {args:?}");
-    assert_eq!(ran.stderr, b"env: write error\n", "env {args:?}");
+    let message = "env: write error: No space left on device\n";
+    assert_eq!(ran.stderr, message.as_bytes(), "env {args:?}");
+    // Nothing is written, so nothing is lost.
+    let (args, ran) = run_with(fixed(&["-i"]), None, true);
+    check(&args, &ran, 0, b"", b"");
 }

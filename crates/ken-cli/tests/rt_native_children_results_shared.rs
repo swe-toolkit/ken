@@ -240,6 +240,97 @@ fn total (z : Int) (t : R) : Int = match t {{ N x {} ↦ mod_int {sum} 1000 }}
     ]);
 }
 
+/// Two and three containers in a node, each matched twice, and a child's result that is read
+/// once inside the match on another container. Native code has no such fold, so it becomes a
+/// function (Architect evt_7xf05d0tke40p). That was refused when the match in front of one container
+/// had a type that named the results in another.
+#[test]
+fn containers_that_are_matched_inside_each_other_are_opened_too() {
+    let result = |child: &str| format!("(recursive result for {child})");
+    let (k, p, q) = (result("k"), result("p"), result("q"));
+    let total = |names: &str, arm: &str| {
+        format!(
+            "fn total (z : Int) (t : R) : Int = match t {{ E v ↦ v; N x {names} ↦ mod_int ({arm}) 97 }}\n"
+        )
+    };
+    let tree = |fields: &str, node: &str| {
+        format!(
+            "
+data Bx a = One a | Two a a
+data R = E Int | N Int {fields}
+fn grow (l : Nat) (n : Int) : R = match l {{ Zero ↦ E n; Suc m ↦ N n (Two R (grow m n) (E 2)) {node} }}
+"
+        )
+    };
+    let inside = format!("match a {{ One p ↦ add_int {k} {p}; Two p _ ↦ {p} }}");
+    let other = format!("(match a {{ One p ↦ {p}; Two _ q ↦ {q} }})");
+    let of_list = |some: &str| format!("(match c {{ Nil ↦ x; Cons k _ ↦ {some} }})");
+    let of_box = |some: &str| format!("(match c {{ One _ ↦ x; Two k _ ↦ {some} }})");
+    let of_third = |one: &str, two: &str| format!("(match e {{ One p ↦ {one}; Two p q ↦ {two} }})");
+
+    let two = tree("(Bx R) (List R)", "(Cons R (E 3) (Nil R))")
+        + &total(
+            "a c",
+            &format!(
+                "add_int {} (add_int {other} {})",
+                of_list(&inside),
+                of_list(&k)
+            ),
+        );
+    let through = |arm: String| format!("(square {arm})");
+    let squared = tree("(Bx R) (List R)", "(Cons R (E 3) (Nil R))")
+        + "fn square (z : Int) : Int = add_int (mul_int z z) z\n"
+        + &total(
+            "a c",
+            &format!(
+                "add_int {} (add_int {} {})",
+                through(of_list(&inside)),
+                through(other.clone()),
+                through(of_list(&k)),
+            ),
+        );
+    let alike = tree("(Bx R) (Bx R)", "(Two R (E 3) (E 4))")
+        + &total(
+            "a c",
+            &format!(
+                "add_int {} (add_int {other} {})",
+                of_box(&inside),
+                of_box(&k)
+            ),
+        );
+    let three = tree(
+        "(Bx R) (List R) (Bx R)",
+        "(Cons R (E 3) (Nil R)) (Two R (E 4) (E 5))",
+    ) + &total(
+        "a c e",
+        &format!(
+            "add_int {} (add_int {} (add_int {} {}))",
+            of_list(&inside),
+            of_third(&p, &format!("add_int {p} {other}")),
+            of_list(&k),
+            of_third(&p, &q),
+        ),
+    );
+    all_end(&[
+        ("two", &two, [(0, Some(63)), (1, Some(69)), (3, Some(81))]),
+        (
+            "two, and a function that reads its argument twice",
+            &squared,
+            [(0, Some(56)), (1, Some(56)), (3, Some(61))],
+        ),
+        (
+            "two of one type",
+            &alike,
+            [(0, Some(63)), (1, Some(69)), (3, Some(81))],
+        ),
+        (
+            "three",
+            &three,
+            [(0, Some(42)), (1, Some(57)), (3, Some(87))],
+        ),
+    ]);
+}
+
 /// A fold for two numbers at once, which matches its children in each half of the pair. Its
 /// leaf divides by its number, or does not.
 #[test]

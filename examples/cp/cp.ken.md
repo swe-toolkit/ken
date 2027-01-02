@@ -33,7 +33,7 @@ ken run examples/cp/cp.ken.md -- [OPTION]... -t DIRECTORY SOURCE...
 | `--debug` | the same, and how the contents were copied |
 | `-T`, `--no-target-directory` | take DEST as a name even if it is a directory |
 | `-t`, `--target-directory=DIR` | copy every SOURCE into DIR |
-| `--parents` | put the whole path of each SOURCE after DIRECTORY |
+| `--parents`, `--path` | put the whole path of each SOURCE after DIRECTORY |
 | `--strip-trailing-slashes` | drop the slashes at the end of each SOURCE that is copied into a directory |
 | `-x`, `--one-file-system` | do not enter a directory of another file system |
 | `--attributes-only` | copy no contents |
@@ -62,7 +62,7 @@ cost the old one.
 1. [The data](#the-data)
 2. [The entry point](#the-entry-point)
 3. [Options and operands](#options-and-operands)
-4. [Long options](#long-options)
+4. [The options](#the-options)
 5. [What to keep](#what-to-keep)
 6. [Words after an option](#words-after-an-option)
 7. [Where the sources go](#where-the-sources-go)
@@ -149,10 +149,34 @@ import Capability.Filesystem.Path.Name (base_name, dir_name)
 
 import Capability.Filesystem.Path.Resolve (path_without_links)
 
-import Capability.Process.Environment (environment_value)
-
 import Capability.Process.Exit
   (host_bind, host_clock, host_console, host_entropy, host_fs, host_pure)
+
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    MkDescribed,
+    MkReading,
+    OwnText,
+    Reading,
+    Refusal,
+    ValueMayFollow,
+    ValueMustFollow,
+    Valueless,
+    first_operand_ends,
+    letter,
+    letter_and_name,
+    misuse,
+    only_letter,
+    only_name,
+    options_help,
+    read_described_up_to_ending)
+
+import Capability.Process.Report
+  (Report, complain, finish, finish_early, no_report, put_text, report_failure, stop, warn)
 
 import Capability.Process.Word (MkWord, Word, by_word)
 
@@ -162,15 +186,7 @@ import Capability.System.Buffer (BufferHandle)
 
 import Capability.System.Entropy (random_bytes)
 
-import Capability.System.ErrorText
-  (LostOutput,
-    NoneLost,
-    after_message,
-    after_write,
-    io_error_errno,
-    io_error_text,
-    resource_io_error,
-    write_error_text)
+import Capability.System.ErrorText (io_error_errno, io_error_text, resource_io_error)
 
 import Capability.System.Host (identity_effective_user)
 
@@ -224,7 +240,7 @@ import Core.Classes.LawfulClasses (IsTrue, bool_and, bool_not, bool_or, bytes_de
 
 import Core.Logic.Transport (cong)
 
-import Data.Binary.BytesJoin (bytes_join)
+import Data.Binary.BytesJoin (around, bytes_join)
 
 import Data.Collections.Derived (filter, list_append, map, reverse)
 
@@ -394,7 +410,7 @@ data Shelf = NoCopies | Shelved Identity Copied Shelf Shelf
 -- What was done so far. `taken` has the sources, and `written` what they were
 -- copied to. `copies` has the files that another name may turn up for.
 record Progress {
-  failed : Bool, output : LostOutput, taken : List Taken, written : List Written, copies : Shelf
+  said : Report, taken : List Taken, written : List Written, copies : Shelf
 }
 ```
 
@@ -416,9 +432,7 @@ proc main
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput argv env working ↦
-          match read_options
-            (is_some Bytes (environment_value b"POSIXLY_CORRECT" env))
-            no_settings argv {
+          match read_options (first_operand_ends env) argv {
             MkReading settings ending ↦
               host_bind
                 FullAccess
@@ -427,10 +441,10 @@ proc main
                 (say_warnings (reverse Bytes settings.notes))
                 (λ_.
                   match ending {
-                    Some reason ↦ finish_early reason;
+                    Some reason ↦ finish_early FullAccess b"cp" reason;
                     None ↦
                       match settled env settings {
-                        Err reason ↦ finish_early reason;
+                        Err reason ↦ finish_early FullAccess b"cp" reason;
                         Ok manner ↦
                           host_bind
                             FullAccess
@@ -465,29 +479,18 @@ proc say_warnings (warnings : List Bytes) : HostIO FullAccess Unit visits [Conso
   match warnings {
     Nil ↦ host_pure FullAccess Unit MkUnit;
     Cons first rest ↦
-      host_bind FullAccess (Result IOError Unit) Unit (report first) (λ_. say_warnings rest)
-  }
-
-proc finish_early (ending : Ending) : HostIO FullAccess ExitCode visits [Console] =
-  match ending {
-    Refusal problem ↦ complain problem;
-    OwnText text ↦
       host_bind
         FullAccess
-        (Result IOError Unit)
-        ExitCode
-        (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
-        (λsent.
-          match write_error_text (after_write sent NoneLost) {
-            None ↦ host_pure FullAccess ExitCode ExitCode.Success;
-            Some problem ↦ complain problem
-          })
+        Report
+        Unit
+        (warn FullAccess b"cp" first no_report)
+        (λ_. say_warnings rest)
   }
 
 -- What is asked for, unless something rules it out.
 fn settled (env : List (Prod Bytes Bytes)) (settings : Settings) : Result Ending Manner =
   match exclusion settings {
-    Some problem ↦ Err Ending Manner (Refusal (misuse problem));
+    Some problem ↦ Err Ending Manner (misuse b"cp" problem);
     None ↦
       match with_backups env settings.saving settings.manner {
         Err ending ↦ Err Ending Manner ending;
@@ -543,7 +546,8 @@ Options may come before, between or after the operands, until `--`. A lone `-`
 and an empty argument are operands. Letters may share a cluster, and `-t` takes
 the rest of its cluster or the next argument.
 
-An option is a function that changes the `Manner`, so the later one of two
+`Capability.Process.Options` reads the arguments, and `after_argument` takes each
+option in turn. Nearly every option changes the `Manner`, so the later one of two
 counts, and `-a` is the sum of others. `-i` and `-n` undo each other. `--update` is
 apart from both: after `-n` it makes no difference, wherever it stands.
 
@@ -653,133 +657,81 @@ fn archiving (manner : Manner) : Manner = recursively (following NoLinks (keep_a
 
 fn unchanged (manner : Manner) : Manner = manner
 
--- Why the options ended the run: a refusal for stderr or a text for stdout.
-data Ending = Refusal Bytes | OwnText Bytes
+fn read_options (posix : Bool) (argv : List Bytes) : Reading Settings =
+  read_described_up_to_ending
+    Meaning
+    Settings
+    b"cp"
+    options
+    posix
+    after_argument
+    no_settings
+    argv
 
--- What was read, also if the options ended the run.
-data Reading = MkReading Settings (Option Ending)
-
--- What one argument leaves: settings to go on with, a wait for a value with the
--- message for a missing one, or the end of the run.
-data Step =
-  Continue Settings
-  | Wants Settings (Bytes → Result Ending Settings) Bytes
-  | Stop Settings Ending
-
-fn read_options (posix : Bool) (seen : Settings) (argv : List Bytes) : Reading =
-  match argv {
-    Nil ↦ MkReading seen (None Ending);
-    Cons first rest ↦
-      match argument_kind first {
-        Operand ↦
-          match posix {
-            True ↦ MkReading (with_operands seen argv) (None Ending);
-            False ↦ read_options posix (with_operand seen first) rest
-          };
-        EndOfOptions ↦ MkReading (with_operands seen rest) (None Ending);
-        ShortOptions letters ↦ read_step posix (read_letters seen letters) rest;
-        LongOption name ↦ read_step posix (read_long seen first (split_value name)) rest
+fn after_argument (seen : Settings) (chosen : Chosen Meaning) : Result Ending Settings =
+  match chosen {
+    ChosenOperand operand ↦
+      Ok Ending Settings {seen | operands = Cons Bytes operand seen.operands};
+    ChosenOption meaning value ↦
+      match meaning {
+        Sets switch ↦ Ok Ending Settings {seen | manner = switched switch seen.manner};
+        Takes option ↦ with_value option seen value;
+        PrintsHelp ↦ Err Ending Settings (OwnText help_text);
+        PrintsVersion ↦ Err Ending Settings (OwnText b"cp (Ken examples)\n")
       }
   }
 
-fn read_step (posix : Bool) (step : Step) (rest : List Bytes) : Reading =
-  match step {
-    Stop settings ending ↦ MkReading settings (Some Ending ending);
-    Continue settings ↦ read_options posix settings rest;
-    Wants settings take missing ↦
-      match rest {
-        Nil ↦ MkReading settings (Some Ending (Refusal missing));
-        Cons value more ↦
-          match take value {
-            Err ending ↦ MkReading settings (Some Ending ending);
-            Ok changed ↦ read_options posix changed more
-          }
-      }
+fn switched (switch : Switch) (manner : Manner) : Manner =
+  match switch {
+    Archive ↦ archiving manner;
+    WithoutContents ↦ without_contents manner;
+    CopySpecial ↦ with_special manner;
+    Debug ↦ explaining manner;
+    Follow which ↦ following which manner;
+    Force ↦ forcing manner;
+    Consenting consent ↦ consenting consent manner;
+    AsHardLinks ↦ with_hard_links manner;
+    Exactly ↦ exactly manner;
+    StayNear ↦ staying_near manner;
+    Parents ↦ with_parents manner;
+    PreserveLinks ↦ preserving_links manner;
+    PreserveUsual ↦ preserving manner;
+    Recursively ↦ recursively manner;
+    RemoveFirst ↦ removing manner;
+    WithoutSlashes ↦ barely manner;
+    AsSymbolicLinks ↦ with_symbolic_links manner;
+    UpdateOlder ↦ updating OlderFile manner;
+    Verbose ↦ verbosely manner;
+    ThroughLinks ↦ through_links manner;
+    Nothing ↦ manner
   }
 
-data Argument = Operand | EndOfOptions | LongOption (List UInt8) | ShortOptions (List UInt8)
-
-fn argument_kind (argument : Bytes) : Argument =
-  match bytes_to_list argument {
-    Nil ↦ Operand;
-    Cons first rest ↦
-      match first {
-        45 ↦
-          match rest {
-            Nil ↦ Operand;
-            Cons second name ↦
-              match second {
-                45 ↦
-                  match name {
-                    Nil ↦ EndOfOptions;
-                    Cons _ _ ↦ LongOption name
-                  };
-                _ ↦ ShortOptions rest
-              }
-          };
-        _ ↦ Operand
-      }
+-- The options that have to have a value come with one, by their rule.
+fn with_value
+      (option : Valued) (seen : Settings) (value : Option Bytes)
+    : Result Ending Settings =
+  match option {
+    BackupWord ↦ Ok Ending Settings (with_control seen value);
+    PreservedNames ↦ with_preserved seen value;
+    LostNames ↦ with_attributes False b"--no-preserve" seen (or_empty value);
+    SparseWord ↦ with_word sparse_words b"--sparse" seen (or_empty value);
+    ReflinkWord ↦ with_reflink seen value;
+    Suffix ↦
+      Ok
+        Ending
+        Settings
+        (with_saving
+          (λsaving. {saving | suffix = Some Bytes (or_empty value)})
+          (with_backup seen));
+    TargetDirectory ↦ with_directory seen (or_empty value);
+    UpdateWord ↦ with_update seen value;
+    ContextText ↦ Ok Ending Settings (with_context seen value)
   }
 
-data Letter =
-  Changes (Manner → Manner)
-  | WantsBackup
-  | Takes (Settings → Bytes → Result Ending Settings)
-  | Unknown
-
-fn letter_meaning (letter : UInt8) : Letter =
-  match letter {
-    72 ↦ Changes (following OperandLinks);
-    76 ↦ Changes (following AllLinks);
-    80 ↦ Changes (following NoLinks);
-    82 ↦ Changes recursively;
-    83 ↦ Takes with_suffix;
-    84 ↦ Changes exactly;
-    90 ↦ Changes unchanged;
-    97 ↦ Changes archiving;
-    98 ↦ WantsBackup;
-    100 ↦ Changes preserving_links;
-    102 ↦ Changes forcing;
-    105 ↦ Changes (consenting Asked);
-    108 ↦ Changes with_hard_links;
-    110 ↦ Changes (consenting Denied);
-    112 ↦ Changes preserving;
-    114 ↦ Changes recursively;
-    115 ↦ Changes with_symbolic_links;
-    116 ↦ Takes with_directory;
-    117 ↦ Changes (updating OlderFile);
-    118 ↦ Changes verbosely;
-    120 ↦ Changes staying_near;
-    _ ↦ Unknown
-  }
-
-fn read_letters (seen : Settings) (letters : List UInt8) : Step =
-  match letters {
-    Nil ↦ Continue seen;
-    Cons letter more ↦
-      let name : Bytes =
-        list_to_bytes (Cons UInt8 letter (Nil UInt8))
-      in
-        match letter_meaning letter {
-          Changes change ↦ read_letters {seen | manner = change seen.manner} more;
-          WantsBackup ↦ read_letters (with_backup seen) more;
-          Unknown ↦ Stop seen (Refusal (misuse (around b"invalid option -- '" name b"'")));
-          Takes take ↦
-            match more {
-              Nil ↦
-                Wants
-                  seen
-                  (take seen)
-                  (misuse (around b"option requires an argument -- '" name b"'"));
-              Cons _ _ ↦ continued seen (take seen (list_to_bytes more))
-            }
-        }
-  }
-
-fn continued (seen : Settings) (settings : Result Ending Settings) : Step =
-  match settings {
-    Err ending ↦ Stop seen ending;
-    Ok changed ↦ Continue changed
+fn or_empty (value : Option Bytes) : Bytes =
+  match value {
+    None ↦ b"";
+    Some given ↦ given
   }
 
 fn with_directory (seen : Settings) (directory : Bytes) : Result Ending Settings =
@@ -788,39 +740,33 @@ fn with_directory (seen : Settings) (directory : Bytes) : Result Ending Settings
     None ↦ Ok Ending Settings {seen | into = Some Bytes directory}
   }
 
+-- `-S` alone asks for backups too.
 fn with_backup (seen : Settings) : Settings =
   with_saving (λsaving. {saving | wanted = True}) seen
 
-fn with_control (seen : Settings) (control : Option Bytes) : Result Ending Settings =
-  Ok
-    Ending
-    Settings
-    (match control {
-      None ↦ with_backup seen;
-      Some _ ↦ with_saving (λsaving. {saving | control = control}) (with_backup seen)
-    })
-
--- `-S` alone asks for backups too.
-fn with_suffix (seen : Settings) (suffix : Bytes) : Result Ending Settings =
-  Ok
-    Ending
-    Settings
-    (with_saving (λsaving. {saving | suffix = Some Bytes suffix}) (with_backup seen))
+fn with_control (seen : Settings) (control : Option Bytes) : Settings =
+  match control {
+    None ↦ with_backup seen;
+    Some _ ↦ with_saving (λsaving. {saving | control = control}) (with_backup seen)
+  }
 
 fn with_saving (change : Saving → Saving) (seen : Settings) : Settings =
   {seen | saving = change seen.saving}
 
-fn with_operand (seen : Settings) (operand : Bytes) : Settings =
-  {seen | operands = Cons Bytes operand seen.operands}
-
-fn with_operands (seen : Settings) (more : List Bytes) : Settings =
-  match more {
-    Nil ↦ seen;
-    Cons operand rest ↦ with_operands (with_operand seen operand) rest
+fn with_preserved (seen : Settings) (names : Option Bytes) : Result Ending Settings =
+  match names {
+    None ↦ Ok Ending Settings {seen | manner = preserving seen.manner};
+    Some given ↦ with_attributes True b"--preserve" seen given
   }
 
-fn misuse (problem : Bytes) : Bytes =
-  bytes_concat problem b"\nTry 'cp --help' for more information."
+fn with_context (seen : Settings) (context : Option Bytes) : Settings =
+  let warning : Bytes =
+    b"warning: ignoring --context; it requires an SELinux-enabled kernel"
+  in
+    match context {
+      None ↦ seen;
+      Some _ ↦ ({seen | notes = Cons Bytes warning seen.notes} : Settings)
+    }
 ```
 
 What the options did not say follows from the others. With `-r` a link is
@@ -849,163 +795,363 @@ fn follows (manner : Manner) (tree : Tree) : Bool =
   }
 ```
 
-## Long options
+## The options
 
-A long option may be shortened to any prefix that fits one name only, so `--rec`
-is `--recursive`. The table has every name that GNU knows, in the order in which
-GNU lists them when a prefix is ambiguous. So a prefix never means something here
-that it does not mean to GNU.
+The list has every name that GNU knows, in the order in which GNU lists them when a
+start fits several. So a start never means something here that it does not mean to
+GNU. `--path` is an old name of `--parents`.
+
+An option has a plain name of the tool's own, and no function: `switched` and
+`with_value` say what each does, and the checker sees that none is missing.
 
 ```ken
--- A value must follow, or may.
-data LongKind =
-  LongSwitch (Manner → Manner)
-  | LongTakes (Settings → Bytes → Result Ending Settings)
-  | LongMayTake (Settings → Option Bytes → Result Ending Settings)
-  | LongText Bytes
+data Switch =
+  Archive
+  | WithoutContents
+  | CopySpecial
+  | Debug
+  | Follow Followed
+  | Force
+  | Consenting Consent
+  | AsHardLinks
+  | Exactly
+  | StayNear
+  | Parents
+  | PreserveLinks
+  | PreserveUsual
+  | Recursively
+  | RemoveFirst
+  | WithoutSlashes
+  | AsSymbolicLinks
+  | UpdateOlder
+  | Verbose
+  | ThroughLinks
+  | Nothing
 
-data LongName = MkLongName Bytes LongKind
+data Valued =
+  BackupWord
+  | PreservedNames
+  | LostNames
+  | SparseWord
+  | ReflinkWord
+  | Suffix
+  | TargetDirectory
+  | UpdateWord
+  | ContextText
 
-const long_names : List LongName =
+data Meaning = Sets Switch | Takes Valued | PrintsHelp | PrintsVersion
+
+const options : List (Described Meaning) =
   Cons
-    LongName
-    (MkLongName b"--archive" (LongSwitch archiving))
-    (Cons LongName (MkLongName b"--attributes-only" (LongSwitch without_contents))
-    (Cons LongName (MkLongName b"--backup" (LongMayTake with_control))
-    (Cons LongName (MkLongName b"--copy-contents" (LongSwitch with_special))
-    (Cons LongName (MkLongName b"--debug" (LongSwitch explaining))
-    (Cons LongName (MkLongName b"--dereference" (LongSwitch (following AllLinks)))
-    (Cons LongName (MkLongName b"--force" (LongSwitch forcing))
-    (Cons LongName (MkLongName b"--interactive" (LongSwitch (consenting Asked)))
-    (Cons LongName (MkLongName b"--keep-directory-symlink" (LongSwitch through_links))
-    (Cons LongName (MkLongName b"--link" (LongSwitch with_hard_links))
-    (Cons LongName (MkLongName b"--no-clobber" (LongSwitch (consenting Denied)))
-    (Cons LongName (MkLongName b"--no-dereference" (LongSwitch (following NoLinks)))
-    (Cons
-      LongName
-      (MkLongName b"--no-preserve" (LongTakes (with_attributes False b"--no-preserve")))
-    (Cons LongName (MkLongName b"--no-target-directory" (LongSwitch exactly))
-    (Cons LongName (MkLongName b"--one-file-system" (LongSwitch staying_near))
-    (Cons LongName (MkLongName b"--parents" (LongSwitch with_parents))
-    (Cons LongName (MkLongName b"--preserve" (LongMayTake with_preserved))
-    (Cons LongName (MkLongName b"--recursive" (LongSwitch recursively))
-    (Cons LongName (MkLongName b"--remove-destination" (LongSwitch removing))
-    (Cons LongName (MkLongName b"--reflink" (LongMayTake with_reflink))
-    (Cons LongName (MkLongName b"--sparse" (LongTakes with_sparse))
-    (Cons LongName (MkLongName b"--strip-trailing-slashes" (LongSwitch barely))
-    (Cons LongName (MkLongName b"--suffix" (LongTakes with_suffix))
-    (Cons LongName (MkLongName b"--symbolic-link" (LongSwitch with_symbolic_links))
-    (Cons LongName (MkLongName b"--target-directory" (LongTakes with_directory))
-    (Cons LongName (MkLongName b"--update" (LongMayTake with_update))
-    (Cons LongName (MkLongName b"--verbose" (LongSwitch verbosely))
-    (Cons LongName (MkLongName b"--context" (LongMayTake with_context))
-    (Cons LongName (MkLongName b"--help" (LongText help_text))
-    (Cons LongName (MkLongName b"--version" (LongText b"cp (Ken examples)\n"))
-    (Nil LongName))))))))))))))))))))))))))))))
-
--- A long option's name without its dashes, and what follows the first `=`.
-data Long = MkLong (List UInt8) (Option Bytes)
-
-fn split_value (octets : List UInt8) : Long =
-  match octets {
-    Nil ↦ MkLong (Nil UInt8) (None Bytes);
-    Cons first rest ↦
-      match first {
-        61 ↦ MkLong (Nil UInt8) (Some Bytes (list_to_bytes rest));
-        _ ↦
-          match split_value rest {
-            MkLong name value ↦ MkLong (Cons UInt8 first name) value
-          }
-      }
-  }
-
--- No name starts with another, so a full name is a prefix of itself only.
-fn read_long (seen : Settings) (argument : Bytes) (long : Long) : Step =
-  match long {
-    MkLong octets value ↦
-      match filter LongName
-        (long_starts_with (bytes_concat b"--" (list_to_bytes octets)))
-        long_names {
-        Nil ↦ Stop seen (Refusal (misuse (around b"unrecognized option '" argument b"'")));
-        Cons only more ↦
-          match more {
-            Nil ↦ chosen seen only value;
-            Cons _ _ ↦
-              Stop
-                seen
-                (Refusal
-                  (misuse
-                    (bytes_concat
-                      (around b"option '" argument b"' is ambiguous; possibilities:")
-                      (possibilities (Cons LongName only more)))))
-          }
-      }
-  }
-
-fn long_starts_with (start : Bytes) (entry : LongName) : Bool =
-  match entry {
-    MkLongName name _ ↦ starts_with start name
-  }
-
-fn starts_with (start : Bytes) (text : Bytes) : Bool =
-  match bytes_slice text 0 (bytes_length start) {
-    None ↦ False;
-    Some found ↦ bytes_deceq_eq found start
-  }
-
-fn possibilities (names : List LongName) : Bytes =
-  match names {
-    Nil ↦ b"";
-    Cons entry more ↦
-      match entry {
-        MkLongName name _ ↦ bytes_concat (around b" '" name b"'") (possibilities more)
-      }
-  }
-
-fn chosen (seen : Settings) (found : LongName) (value : Option Bytes) : Step =
-  match found {
-    MkLongName name kind ↦
-      match kind {
-        LongText text ↦ without_value seen name value (Stop seen (OwnText text));
-        LongSwitch change ↦
-          without_value seen name value (Continue {seen | manner = change seen.manner});
-        LongTakes take ↦ with_value seen name value (take seen);
-        LongMayTake take ↦ continued seen (take seen value)
-      }
-  }
-
-fn with_preserved (seen : Settings) (names : Option Bytes) : Result Ending Settings =
-  match names {
-    None ↦ Ok Ending Settings {seen | manner = preserving seen.manner};
-    Some given ↦ with_attributes True b"--preserve" seen given
-  }
-
-fn with_context (seen : Settings) (context : Option Bytes) : Result Ending Settings =
-  let warning : Bytes =
-    b"warning: ignoring --context; it requires an SELinux-enabled kernel"
-  in
-    match context {
-      None ↦ Ok Ending Settings seen;
-      Some _ ↦ Ok Ending Settings {seen | notes = Cons Bytes warning seen.notes}
-    }
-
-fn without_value (seen : Settings) (name : Bytes) (value : Option Bytes) (step : Step) : Step =
-  match value {
-    None ↦ step;
-    Some _ ↦
-      Stop seen (Refusal (misuse (around b"option '" name b"' doesn't allow an argument")))
-  }
-
-fn with_value
-      (seen : Settings)
-      (name : Bytes)
-      (value : Option Bytes)
-      (take : Bytes → Result Ending Settings)
-    : Step =
-  match value {
-    None ↦ Wants seen take (misuse (around b"option '" name b"' requires an argument"));
-    Some given ↦ continued seen (take given)
-  }
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'a'
+      Proved
+      b"--archive"
+      Valueless
+      b"same as -dR --preserve=all"
+      (Sets Archive))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--attributes-only"
+      Valueless
+      b"leave the contents out"
+      (Sets WithoutContents))
+  (Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Nil UInt8)
+      (Cons Bytes b"--backup" (Nil Bytes))
+      (ValueMayFollow b"HOW")
+      (Cons Bytes b"rename the file that is there, so that it"
+      (Cons Bytes b"stays"
+      (Nil Bytes)))
+      (Takes BackupWord))
+  (Cons
+    (Described Meaning)
+    (only_letter Meaning 'b' Proved Valueless b"same as --backup" (Takes BackupWord))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--copy-contents"
+      Valueless
+      b"with -r, copy what a pipe or a device gives"
+      (Sets CopySpecial))
+  (Cons
+    (Described Meaning)
+    (only_letter
+      Meaning
+      'd'
+      Proved
+      Valueless
+      b"same as -P --preserve=links"
+      (Sets PreserveLinks))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--debug"
+      Valueless
+      b"print each copy, and how the contents were copied"
+      (Sets Debug))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'L'
+      Proved
+      b"--dereference"
+      Valueless
+      b"copy what a link leads to"
+      (Sets (Follow AllLinks)))
+  (Cons
+    (Described Meaning)
+    (only_letter
+      Meaning
+      'H'
+      Proved
+      Valueless
+      b"the same, only for a link given as SOURCE"
+      (Sets (Follow OperandLinks)))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'f'
+      Proved
+      b"--force"
+      Valueless
+      b"replace a file that does not open for writing"
+      (Sets Force))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'i'
+      Proved
+      b"--interactive"
+      Valueless
+      b"ask before a file is replaced"
+      (Sets (Consenting Asked)))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'l'
+      Proved
+      b"--link"
+      Valueless
+      b"make hard links in the place of copies"
+      (Sets AsHardLinks))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'n'
+      Proved
+      b"--no-clobber"
+      Valueless
+      b"leave an existing file alone"
+      (Sets (Consenting Denied)))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'P'
+      Proved
+      b"--no-dereference"
+      Valueless
+      b"copy a link as a link (usual with -r)"
+      (Sets (Follow NoLinks)))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--no-preserve"
+      (ValueMustFollow b"LIST")
+      b"do not keep these attributes"
+      (Takes LostNames))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'T'
+      Proved
+      b"--no-target-directory"
+      Valueless
+      b"take DEST as a name, never as a directory"
+      (Sets Exactly))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'x'
+      Proved
+      b"--one-file-system"
+      Valueless
+      b"do not enter directories of other file systems"
+      (Sets StayNear))
+  (Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Nil UInt8)
+      (Cons Bytes b"--parents" (Cons Bytes b"--path" (Nil Bytes)))
+      Valueless
+      (Cons Bytes b"name each copy with the whole path of its"
+      (Cons Bytes b"SOURCE"
+      (Nil Bytes)))
+      (Sets Parents))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--preserve"
+      (ValueMayFollow b"LIST")
+      b"keep these attributes, or those of -p"
+      (Takes PreservedNames))
+  (Cons
+    (Described Meaning)
+    (only_letter
+      Meaning
+      'p'
+      Proved
+      Valueless
+      b"same as --preserve=mode,ownership,timestamps"
+      (Sets PreserveUsual))
+  (Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Cons UInt8 (letter 'r' Proved) (Cons UInt8 (letter 'R' Proved) (Nil UInt8)))
+      (Cons Bytes b"--recursive" (Nil Bytes))
+      Valueless
+      (Cons Bytes b"copy directories and what is in them" (Nil Bytes))
+      (Sets Recursively))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--remove-destination"
+      Valueless
+      b"replace every file that is there"
+      (Sets RemoveFirst))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--sparse"
+      (ValueMustFollow b"WHEN")
+      b"accepted, and does nothing"
+      (Takes SparseWord))
+  (Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Nil UInt8)
+      (Cons Bytes b"--reflink" (Nil Bytes))
+      (ValueMayFollow b"WHEN")
+      (Cons Bytes b"always (the default): fail, since Ken cannot"
+      (Cons Bytes b"share the blocks of a file; auto, never: copy"
+      (Nil Bytes)))
+      (Takes ReflinkWord))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--strip-trailing-slashes"
+      Valueless
+      b"drop the slashes at the end of each SOURCE"
+      (Sets WithoutSlashes))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'S'
+      Proved
+      b"--suffix"
+      (ValueMustFollow b"SUFFIX")
+      b"put SUFFIX after the name of a backup, not ~"
+      (Takes Suffix))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      's'
+      Proved
+      b"--symbolic-link"
+      Valueless
+      b"make symbolic links in the place of copies"
+      (Sets AsSymbolicLinks))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      't'
+      Proved
+      b"--target-directory"
+      (ValueMustFollow b"DIR")
+      b"copy every SOURCE into DIR"
+      (Takes TargetDirectory))
+  (Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Nil UInt8)
+      (Cons Bytes b"--update" (Nil Bytes))
+      (ValueMayFollow b"WHICH")
+      (Cons Bytes b"replace these files: older (the default), all,"
+      (Cons Bytes b"none, or none-fail with a message for each"
+      (Nil Bytes)))
+      (Takes UpdateWord))
+  (Cons
+    (Described Meaning)
+    (only_letter Meaning 'u' Proved Valueless b"same as --update" (Sets UpdateOlder))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'v'
+      Proved
+      b"--verbose"
+      Valueless
+      b"print each copy"
+      (Sets Verbose))
+  (Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Nil UInt8)
+      (Cons Bytes b"--keep-directory-symlink" (Nil Bytes))
+      Valueless
+      (Cons Bytes b"with --copy-contents, fill the directory that"
+      (Cons Bytes b"a link in the way leads to; not with"
+      (Cons Bytes b"--remove-destination"
+      (Nil Bytes))))
+      (Sets ThroughLinks))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--context"
+      (ValueMayFollow b"CTX")
+      b"accepted, and does nothing"
+      (Takes ContextText))
+  (Cons
+    (Described Meaning)
+    (only_letter Meaning 'Z' Proved Valueless b"same as --context" (Sets Nothing))
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning)))))))))))))))))))))))))))))))))))))
 
 const help_text : Bytes =
   bytes_join
@@ -1014,57 +1160,7 @@ const help_text : Bytes =
     (Cons Bytes b"       cp [OPTION]... -t DIRECTORY SOURCE...\n"
     (Cons Bytes b"Copy SOURCE to DEST, or each SOURCE into DIRECTORY.\n"
     (Cons Bytes b"\n"
-    (Cons Bytes b"  -a, --archive               same as -dR --preserve=all\n"
-    (Cons Bytes b"  -r, -R, --recursive         copy directories and what is in them\n"
-    (Cons Bytes b"  -P, --no-dereference        copy a link as a link (usual with -r)\n"
-    (Cons Bytes b"  -L, --dereference           copy what a link leads to\n"
-    (Cons Bytes b"  -H                          the same, only for a link given as SOURCE\n"
-    (Cons Bytes b"  -d                          same as -P --preserve=links\n"
-    (Cons Bytes b"  -p                          same as --preserve=mode,ownership,timestamps\n"
-    (Cons Bytes b"      --preserve[=LIST]       keep these attributes, or those of -p\n"
-    (Cons Bytes b"      --no-preserve=LIST      do not keep these attributes\n"
-    (Cons Bytes b"  -l, --link                  make hard links in the place of copies\n"
-    (Cons Bytes b"  -s, --symbolic-link         make symbolic links in the place of copies\n"
-    (Cons Bytes b"  -f, --force                 replace a file that does not open for writing\n"
-    (Cons Bytes b"      --remove-destination    replace every file that is there\n"
-    (Cons Bytes b"  -i, --interactive           ask before a file is replaced\n"
-    (Cons Bytes b"  -n, --no-clobber            leave an existing file alone\n"
-    (Cons Bytes b"  -u                          same as --update\n"
-    (Cons
-      Bytes
-      b"      --update[=WHICH]        replace these files: older (the default), all,\n"
-    (Cons Bytes b"                                none, or none-fail with a message for each\n"
-    (Cons Bytes b"  -b                          same as --backup\n"
-    (Cons
-      Bytes
-      b"      --backup[=HOW]          rename the file that is there, so that it stays\n"
-    (Cons Bytes b"  -S, --suffix=SUFFIX         put SUFFIX after the name of a backup, not ~\n"
-    (Cons Bytes b"  -v, --verbose               print each copy\n"
-    (Cons Bytes b"      --debug                 the same, and how the contents were copied\n"
-    (Cons Bytes b"  -T, --no-target-directory   take DEST as a name, never as a directory\n"
-    (Cons Bytes b"  -t, --target-directory=DIR  copy every SOURCE into DIR\n"
-    (Cons
-      Bytes
-      b"      --parents               name each copy with the whole path of its SOURCE\n"
-    (Cons Bytes b"      --strip-trailing-slashes  drop the slashes at the end of each SOURCE\n"
-    (Cons
-      Bytes
-      b"  -x, --one-file-system       do not enter directories of other file systems\n"
-    (Cons Bytes b"      --attributes-only       leave the contents out\n"
-    (Cons Bytes b"      --copy-contents         with -r, copy what a pipe or a device gives\n"
-    (Cons
-      Bytes
-      b"      --keep-directory-symlink  with --copy-contents, fill the directory that\n"
-    (Cons Bytes b"                                a link in the way leads to; not with\n"
-    (Cons Bytes b"                                --remove-destination\n"
-    (Cons Bytes b"      --sparse=WHEN           accepted, and does nothing\n"
-    (Cons Bytes b"      --reflink[=WHEN]        always (the default): fail, since Ken cannot\n"
-    (Cons
-      Bytes
-      b"                                share the blocks of a file; auto, never: copy\n"
-    (Cons Bytes b"  -Z, --context[=CTX]         accepted, and does nothing\n"
-    (Cons Bytes b"      --help                  print this text\n"
-    (Cons Bytes b"      --version               print the tool's name\n"
+    (Cons Bytes (options_help Meaning options)
     (Cons Bytes b"\n"
     (Cons Bytes b"LIST has names from mode, timestamps, ownership, links, context, xattr\n"
     (Cons Bytes b"and all, with commas between them.\n"
@@ -1073,7 +1169,7 @@ const help_text : Bytes =
       Bytes
       b"numbered backup already. VERSION_CONTROL and SIMPLE_BACKUP_SUFFIX can hold HOW\n"
     (Cons Bytes b"and SUFFIX.\n"
-    (Nil Bytes)))))))))))))))))))))))))))))))))))))))))))))))))))
+    (Nil Bytes)))))))))))))
 ```
 
 ## What to keep
@@ -1204,9 +1300,6 @@ fn with_reflink (seen : Settings) (word : Option Bytes) : Result Ending Settings
     Some given ↦ with_word reflink_words b"--reflink" seen given
   }
 
-fn with_sparse (seen : Settings) (word : Bytes) : Result Ending Settings =
-  with_word sparse_words b"--sparse" seen word
-
 fn with_word
       (words : List (Word Change)) (option : Bytes) (seen : Settings) (given : Bytes)
     : Result Ending Settings =
@@ -1272,13 +1365,15 @@ proc cp_settled
     cp_buffered cap working by_root settings.manner
   in
     match settings.operands {
-      Nil ↦ complain (misuse b"missing file operand");
+      Nil ↦ finish_early FullAccess b"cp" (misuse b"cp" b"missing file operand");
       Cons last earlier ↦
         match settings.into {
           Some into ↦
             match settings.manner.naming.exact {
               True ↦
-                complain
+                stop
+                  FullAccess
+                  b"cp"
                   b"cannot combine --target-directory (-t) and --no-target-directory (-T)";
               False ↦ cp_into cap go b"target directory " into (reverse Bytes settings.operands)
             };
@@ -1296,8 +1391,11 @@ proc cp_onto_last
     visits [FS, Console, Entropy] =
   match sources {
     Nil ↦
-      complain
+      finish_early
+        FullAccess
+        b"cp"
         (misuse
+          b"cp"
           (bytes_concat
             b"missing destination file operand after "
             (shell_escape_always_bytes last)));
@@ -1307,8 +1405,11 @@ proc cp_onto_last
           match more {
             Nil ↦ onto_name go naming last sources;
             Cons _ others ↦
-              complain
+              finish_early
+                FullAccess
+                b"cp"
                 (misuse
+                  b"cp"
                   (bytes_concat
                     b"extra operand "
                     (shell_escape_always_bytes
@@ -1344,7 +1445,11 @@ proc onto_name
     visits [FS, Console, Entropy] =
   match naming.parents {
     False ↦ go (OntoName name) sources;
-    True ↦ complain (misuse b"with --parents, the destination must be a directory")
+    True ↦
+      finish_early
+        FullAccess
+        b"cp"
+        (misuse b"cp" b"with --parents, the destination must be a directory")
   }
 
 proc cp_into
@@ -1364,7 +1469,9 @@ proc cp_into
       match is_found_directory found {
         True ↦ go (IntoDirectory directory) sources;
         False ↦
-          complain
+          stop
+            FullAccess
+            b"cp"
             (bytes_concat
               role
               (because
@@ -1414,7 +1521,11 @@ proc cp_buffered
     spare_name
     (λnamed.
       match named {
-        Err cause ↦ complain (bytes_concat b"cannot get a random name: " (io_error_text cause));
+        Err cause ↦
+          stop
+            FullAccess
+            b"cp"
+            (bytes_concat b"cannot get a random name: " (io_error_text cause));
         Ok spare ↦
           host_bind
             FullAccess
@@ -1509,12 +1620,12 @@ proc cp_at
                 (ResourceBodyErr ExitCode ExitCode code))))
     (λdone.
       match done {
-        Err e ↦ complain (resource_reason e);
+        Err e ↦ stop FullAccess b"cp" (resource_reason e);
         Ok bracket ↦
           match bracket_end ExitCode bracket {
             MkEnd code unreleased ↦
               match unreleased {
-                Some e ↦ complain (resource_reason e);
+                Some e ↦ stop FullAccess b"cp" (resource_reason e);
                 None ↦
                   host_pure
                     FullAccess
@@ -1552,12 +1663,12 @@ proc from_target
               (λinner. copy_all {tools | inner = Some (Cap FullAccess) inner}))
             (λdone.
               match done {
-                Err failure ↦ complain (cannot_stat directory (cause_of failure));
+                Err failure ↦ stop FullAccess b"cp" (cannot_stat directory (cause_of failure));
                 Ok bracket ↦
                   match bracket_end ExitCode bracket {
                     MkEnd code unreleased ↦
                       match unreleased {
-                        Some e ↦ complain (resource_reason e);
+                        Some e ↦ stop FullAccess b"cp" (resource_reason e);
                         None ↦
                           host_pure
                             FullAccess
@@ -1622,16 +1733,14 @@ source, again without following a link, and at the one that the copy goes into.
 
 ```ken
 const nothing_done : Progress =
-  {failed = False, output = NoneLost, taken = Nil
-  Taken, written = Nil
-  Written, copies = NoCopies}
+  {said = no_report, taken = Nil Taken, written = Nil Written, copies = NoCopies}
 
 proc cp_sources
       (tools : Tools) (target : Target) (sources : List Bytes) (progress : Progress)
     : HostIO FullAccess ExitCode
     visits [FS, Console, Clock] =
   match sources {
-    Nil ↦ finish progress;
+    Nil ↦ finish FullAccess b"cp" progress.said;
     Cons source rest ↦
       host_bind
         FullAccess
@@ -1781,7 +1890,7 @@ proc cp_inside
         (λrepeat.
           match repeat {
             Fresh ↦ cp_operand tools side source from entry name progress;
-            Repeated ↦ warn (named_again source entry.kind) progress;
+            Repeated ↦ caution (named_again source entry.kind) progress;
             Itself ↦ fail (into_itself source name) progress
           })
   }
@@ -3654,7 +3763,11 @@ proc ask
             (λread.
               match says_yes read {
                 True ↦ next;
-                False ↦ skipped tools.manner task ({progress | failed = True} : Progress)
+                False ↦
+                  skipped
+                    tools.manner
+                    task
+                    ({progress | said = report_failure progress.said} : Progress)
               })))
 
 fn question (manner : Manner) (name : Bytes) (there : Entry) (writable : Bool) : Bytes =
@@ -6253,7 +6366,7 @@ proc cp_directory
     visits [FS, Console, Clock] =
   match directory_plan tools.manner task met progress {
     RefuseDirectory problem ↦ fail problem progress;
-    WarnOnly problem ↦ warn problem progress;
+    WarnOnly problem ↦ caution problem progress;
     LeaveDirectory ↦ host_pure FullAccess Progress progress;
     ReplaceByDirectory numbering suffix ↦
       unless_inside
@@ -7419,7 +7532,8 @@ fn names_itself (path : Bytes) : Bool =
 
 Every name in a message or a `-v` line is quoted as a shell word. A failed write
 of a `-v` line does not stop the copies. It is reported at the end, with the
-reason only if no message came after the last lost line.
+reason only if no message came after the last lost line. `Capability.Process.Report`
+writes all lines and keeps account of that.
 
 ```ken
 -- The line for a copy, with the name that the old file gets.
@@ -7458,14 +7572,7 @@ proc announce
     visits [Console] =
   match is_silent manner.says {
     True ↦ host_pure FullAccess Progress progress;
-    False ↦
-      host_bind
-        FullAccess
-        (Result IOError Unit)
-        Progress
-        (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout line))
-        (λsent.
-          host_pure FullAccess Progress {progress | output = after_write sent progress.output})
+    False ↦ with_report (put_text FullAccess line progress.said) progress
   }
 
 fn is_silent (says : Says) : Bool =
@@ -7479,38 +7586,24 @@ proc fail
       (message : Bytes) (progress : Progress)
     : HostIO FullAccess Progress
     visits [Console] =
-  told True message progress
+  with_report (complain FullAccess b"cp" message progress.said) progress
 
-proc warn
+proc caution
       (message : Bytes) (progress : Progress)
     : HostIO FullAccess Progress
     visits [Console] =
-  told False message progress
+  with_report (warn FullAccess b"cp" message progress.said) progress
 
-proc told
-      (failure : Bool) (message : Bytes) (progress : Progress)
+proc with_report
+      (telling : HostIO FullAccess Report) (progress : Progress)
     : HostIO FullAccess Progress
     visits [Console] =
   host_bind
     FullAccess
-    (Result IOError Unit)
+    Report
     Progress
-    (report message)
-    (λ_.
-      host_pure
-        FullAccess
-        Progress
-        {progress | failed = bool_or
-        failure
-        progress.failed, output = after_message
-        progress.output})
-
--- Writes `cp: ` and the message to stderr.
-proc report (message : Bytes) : HostIO FullAccess (Result IOError Unit) visits [Console] =
-  host_console
-    FullAccess
-    (Result IOError Unit)
-    (write ConsoleStream.Stderr (around b"cp: " message b"\n"))
+    telling
+    (λsaid. host_pure FullAccess Progress {progress | said = said})
 
 fn because (name : Bytes) (cause : IOError) : Bytes =
   around (shell_escape_always_bytes name) b": " (io_error_text cause)
@@ -7557,9 +7650,6 @@ fn resource_reason (failure : ResourceError) : Bytes =
     Some cause ↦ io_error_text cause;
     None ↦ b"Unrecognized error"
   }
-
-fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
-  bytes_concat before (bytes_concat text after)
 ```
 
 A `withResource`, `withDirectory` or `withBuffer` whose release fails keeps the
@@ -7597,30 +7687,6 @@ proc as_error
   answer to `-i`, or standard output refused a `-v` line. The rest was copied.
 
 These are GNU's codes.
-
-```ken
-proc finish (progress : Progress) : HostIO FullAccess ExitCode visits [Console] =
-  match write_error_text progress.output {
-    Some problem ↦ complain problem;
-    None ↦
-      host_pure
-        FullAccess
-        ExitCode
-        (match progress.failed {
-          True ↦ ExitCode.Failure 1;
-          False ↦ ExitCode.Success
-        })
-  }
-
--- Reports the message and exits with 1, whether or not it could be written.
-proc complain (message : Bytes) : HostIO FullAccess ExitCode visits [Console] =
-  host_bind
-    FullAccess
-    (Result IOError Unit)
-    ExitCode
-    (report message)
-    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure 1))
-```
 
 ## What another process can change
 
@@ -7843,8 +7909,8 @@ it says otherwise:
   goes by them. Ken's directory entry has none, so the messages come in the order
   of the listing. The messages themselves, the exit code and the files are GNU's.
 - **A pipe whose reader has gone.** Both make every copy. GNU is then ended by
-  SIGPIPE, without a word. `ken` ignores that signal, so the tool reports
-  `write error: Broken pipe` and exits 1. If the reader of a pipe that is the copy
+  SIGPIPE, without a word. `ken` ignores that signal, so the tool exits with 1, and
+  prints nothing about it either. If the reader of a pipe that is the copy
   goes, the message is `error writing 'p': Broken pipe`.
 - **`cp -v f /dev/stdout`** prints its line before the text, as GNU does on a terminal.
   Elsewhere GNU prints the line at the end. So with a pipe the text comes first. With a
@@ -7912,7 +7978,6 @@ MiB of memory, and so did one with a single octet.
 - **A name cannot be given only if it is free.** `rename_file` replaces what is
   there. So a backup with a number looks at the name first, and one that another run
   makes in the moment between is lost.
-- **Copied code.** The option loop and the long options follow `examples/ln`, the
-  names and the messages `examples/mv`, and the bound on the depth and the random
-  name `examples/rm` and `examples/ln`.
+- **Copied code.** The names and the messages follow `examples/mv`, and the bound on
+  the depth and the random name `examples/rm` and `examples/ln`.
   No catalog package holds a walk over a tree.

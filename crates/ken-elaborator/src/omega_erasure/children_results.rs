@@ -299,6 +299,20 @@ impl Under<'_> {
     }
 }
 
+/// The type `ty` without the motive that stands at its head, if it is that of a match. The
+/// kernel answers such a type with what is matched as an argument. That can be the results of
+/// another container, which a function that is made of the fold has no variable for.
+fn without_redex(mut ty: Term) -> Term {
+    loop {
+        let (head, args) = peel_app(&ty);
+        let (Term::Lam(_, body), Some(first)) = (without_ascription(&head), args.first()) else {
+            return ty;
+        };
+        let rest = args[1..].iter().cloned();
+        ty = rest.fold(subst0(body, first), Term::app);
+    }
+}
+
 /// `body` with the one match in front of it.
 fn opened_here(
     head: &StrictHead<'_>,
@@ -308,7 +322,7 @@ fn opened_here(
 ) -> Result<Term, Closed> {
     let inferred = infer_node(head.checked, ctx, body).ok();
     let answer = inferred.or_else(|| evidence.answer.clone());
-    let answer = answer.ok_or(Closed::Function)?;
+    let answer = without_redex(answer.ok_or(Closed::Function)?);
     let answers_function = matches!(whnf(head.checked, ctx, &answer), Term::Pi(..));
     if answers_function || matches!(body, Term::Lam(..)) {
         return Err(Closed::Function);

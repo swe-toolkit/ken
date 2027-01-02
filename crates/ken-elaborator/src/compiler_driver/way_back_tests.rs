@@ -347,6 +347,63 @@ fn a_program_keeps_its_procedures_if_it_can() {
     });
 }
 
+/// The order exists only when the program runs, and the functions of the plan are names that
+/// wait for more arguments. A flag picks one of them.
+const PLANNED: &str = "program capabilities FS FullAccess
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.Console.Text (write)
+data Entry = MkEntry Int Int
+data Plan = MkPlan (Int → Entry) (Entry → Entry → Bool) Bool (Int → Int)
+data Order = MkOrder Int Int
+data Seen = Collected (List Entry) | Checks Bool Int
+fn entry_of (n : Int) (x : Int) : Entry = MkEntry (add_int n x) x
+fn entry_leq (n : Int) (a : Entry) (b : Entry) : Bool =
+  match a { MkEntry x _ ↦ match b { MkEntry y _ ↦ leq_int (add_int x n) y } }
+fn marked (a : Int) (b : Int) (x : Int) : Int = add_int (mul_int a 2) (add_int b x)
+fn plain (n : Int) (x : Int) : Int = add_int n x
+fn plan_of (order : Order) (picks : Bool) : Plan = match order { MkOrder a b ↦
+  MkPlan (entry_of a) (entry_leq b) picks (match picks { True ↦ marked a b; False ↦ plain 3 }) }
+fn take_line (plan : Plan) (seen : Seen) (line : Int) : Seen = match plan { MkPlan read le picks mark ↦ match seen {
+  Collected entries ↦ Collected (Cons Entry (read (mark line)) entries);
+  Checks ok n ↦ Checks (match le (read n) (read line) { True ↦ ok; False ↦ picks }) line } }
+fn take_lines (plan : Plan) (seen : Seen) (lines : List Int) : Seen =
+  match lines { Nil ↦ seen; Cons line more ↦ take_lines plan (take_line plan seen line) more }
+fn size (xs : List Entry) : Int = match xs { Nil ↦ 0; Cons e r ↦ match e { MkEntry a b ↦ add_int a (size r) } }
+fn value (s : Seen) : Int = match s { Collected es ↦ size es; Checks ok n ↦ match ok { True ↦ n; False ↦ add_int 100 n } }
+fn lens (xs : List Bytes) : List Int = match xs { Nil ↦ Nil Int; Cons x r ↦ Cons Int (bytes_length x) (lens r) }
+fn count (xs : List Bytes) : Int = match xs { Nil ↦ 0; Cons _ r ↦ add_int 1 (count r) }
+fn start (xs : List Bytes) : Seen = match leq_int (count xs) 1 { True ↦ Checks True 0; False ↦ Collected (Nil Entry) }
+fn orders (a : List Bytes) : List Order = match a {
+  Nil ↦ Cons Order (MkOrder 5 6) (Nil Order); Cons x r ↦ Cons Order (MkOrder (bytes_length x) 2) (orders r) }
+proc turns (step : Seen → HostIO FullAccess Seen) (k : Nat) (s : Seen) : HostIO FullAccess Seen visits [FS, Console] =
+  match k { Zero ↦ host_pure FullAccess Seen s; Suc m ↦ host_bind FullAccess Seen Seen (step s) (λt. turns step m t) }
+proc chunk (plan : Plan) (a : List Int) (s : Seen) : HostIO FullAccess Seen visits [FS, Console] =
+  host_bind FullAccess (Result IOError Unit) Seen
+    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout b\".\"))
+    (λ_. host_pure FullAccess Seen (take_lines plan s a))
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS, Console] =
+  match input { MkProcessInput a _ _ ↦ match orders a {
+    Nil ↦ host_pure FullAccess ExitCode ExitCode.Success;
+    Cons order _ ↦ host_bind FullAccess Seen ExitCode
+      (turns (chunk (plan_of order (leq_int (count a) 2)) (lens a)) (Suc (Suc Zero)) (start a))
+      (λs. host_pure FullAccess ExitCode (ExitCode.Failure (int_to_uint8_raw (add_int 1 (value s))))) } }
+";
+
+/// MEASURED: the tries of a program that makes a plan of functions out of a value of the run.
+/// SOURCE: Architect evt_267y1mpcbpgck. CLAIMED: the plan is built around the kept fields of
+/// that value at once, also where a match picks one of its functions. A later try builds such
+/// a program too, so no native row sees this. THE GAP: what such programs do, which
+/// `rt_native_plan_from_a_value_of_the_run` shows.
+#[test]
+fn a_plan_of_waiting_calls_is_built_at_once() {
+    on_native_stack(|| {
+        let (made, built) = tried(PLANNED.to_owned());
+        assert_eq!(made, [(Forms::First, true)]);
+        let refused = matches!(built.outcome, BuildOutcome::Refused(_));
+        assert!(!refused, "{:?}", built.outcome);
+    });
+}
+
 /// `count` actions that are built, and can fault, before the first write.
 fn stored_in_a_row(count: usize) -> String {
     let join = |part: &dyn Fn(usize) -> String| (0..count).map(part).collect::<String>();

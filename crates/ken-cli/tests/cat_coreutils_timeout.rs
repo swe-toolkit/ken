@@ -29,6 +29,20 @@ const RUN: Duration = Duration::from_secs(600);
 const TRY_PREFIX: &str = "Try '";
 const TRY_SUFFIX: &str = " --help' for more information.";
 
+const HELP: &str = "\
+usage: timeout [OPTION]... DURATION COMMAND [ARG]...
+Run COMMAND, and send it TERM if it still runs after DURATION.
+
+  -k, --kill-after=DURATION  send KILL so long after the first signal
+  -p, --preserve-status      exit with the status of COMMAND, always
+  -s, --signal=SIGNAL        send this signal instead of TERM
+      --help                 print this text
+      --version              print the tool's name
+
+A DURATION is a number of seconds such as 5 or 0.2, with s, m, h or d after it
+for another unit. 0 sets no limit.
+";
+
 fn tool() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/timeout/timeout.ken.md")
 }
@@ -273,6 +287,71 @@ fn an_invalid_signal_exits_125() {
         &["-s", "FOO", "1", "true"],
         "timeout: 'FOO': invalid signal",
     );
+}
+
+/// Promise class: normative compatibility vector; the messages and exit codes are GNU's.
+/// MEASURED: long, shortened and joined options, what is wrong with one, and missing operands.
+/// CLAIMED: options are read as GNU reads them. THE GAP: the options that the tool refuses, which
+/// are in the next test.
+#[test]
+fn options_match_gnu() {
+    runs(&["--sig=INT", "--p", "0.2", "sleep", "2"], 130, "");
+    runs(
+        &["-psINT", "--kill-after", "5", "0.2", "sleep", "2"],
+        130,
+        "",
+    );
+    runs(&["--k=5", "--", "5", "sh", "-c", "exit 7"], 7, "");
+    let help = "Try 'timeout --help' for more information.\n";
+    // The options end at DURATION, so what follows is COMMAND.
+    let found = "timeout: failed to run command '--': No such file or directory\n";
+    runs(&["5", "--", "true"], 127, found);
+    for args in [&[][..], &["5"], &["x"], &["-s", "KILL"]] {
+        runs(args, 125, help);
+    }
+    let wrong = |args: &[&str], problem: &str| {
+        runs(args, 125, &format!("timeout: {problem}\n{help}"));
+    };
+    wrong(
+        &["--=x"],
+        "option '--=x' is ambiguous; possibilities: '--foreground' '--kill-after' \
+         '--preserve-status' '--signal' '--verbose' '--help' '--version'",
+    );
+    wrong(
+        &["--v", "1", "true"],
+        "option '--v' is ambiguous; possibilities: '--verbose' '--version'",
+    );
+    wrong(&["-Q"], "invalid option -- 'Q'");
+    wrong(&["--nope"], "unrecognized option '--nope'");
+    wrong(&["-pk"], "option requires an argument -- 'k'");
+    wrong(&["--signal"], "option '--signal' requires an argument");
+    wrong(
+        &["--preserve-status=1", "1", "true"],
+        "option '--preserve-status' doesn't allow an argument",
+    );
+    // The first wrong one counts, also if it is the value of an option.
+    wrong(&["-s", "FOO", "-Q"], "'FOO': invalid signal");
+    wrong(&["--k=x", "-Q"], "invalid time interval 'x'");
+}
+
+/// Promise class: normative compatibility vector for the tool's own answers. GNU does what the
+/// two options ask for, and has texts of its own.
+#[test]
+fn other_options_are_refused() {
+    for (given, option) in [
+        ("-pf", "-f"),
+        ("--f", "--foreground"),
+        ("--verb", "--verbose"),
+    ] {
+        let refused = format!("timeout: unsupported option '{option}'\n");
+        runs(&[given, "5", "true"], 125, &refused);
+    }
+    let version = run(&["--vers", "-Q"]);
+    assert_eq!((version.code, version.stderr.as_str()), (0, ""));
+    assert_eq!(version.stdout, b"timeout (Ken examples)\n");
+    let help = run(&["--help"]);
+    assert_eq!((help.code, help.stderr.as_str()), (0, ""));
+    assert_eq!(String::from_utf8(help.stdout).unwrap(), HELP);
 }
 
 /// D1. Promise class: transition sentinel, named for the `ChildSignal`

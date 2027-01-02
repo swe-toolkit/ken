@@ -928,6 +928,16 @@ fn each_divergence_is_as_stated() {
     let mut rows = vec![
         // GNU says `No such file or directory`.
         row(&[".", "nodir/z"]).fails(&["cannot move '.' to 'nodir/z': Device or resource busy"]),
+        // GNU warns the second time: `source directory 'd' specified more than once`.
+        row(&["d/", "d", "ld"]).given(&[Link("d", "ld")]).fails(&[
+            "cannot move 'd/' to a subdirectory of itself, 'ld/d'",
+            "cannot move 'd' to a subdirectory of itself, 'ld/d'",
+        ]),
+        // GNU says `cannot move 'd' to a subdirectory of itself, 'ld/d'`.
+        row(&["-t", "ld", "ld", "d"])
+            .given(&[Link("d", "ld")])
+            .moves(&[("ld", "d/ld")])
+            .fails(&["cannot move 'd' to 'ld/d': No such file or directory"]),
         // GNU asks `mv: replace 'b', overriding mode 0444 (r--r--r--)?` first.
         row(&["a", "b"])
             .given(&[Mode("b", 0o444)])

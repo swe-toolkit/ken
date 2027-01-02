@@ -795,10 +795,9 @@ impl StrictHead<'_> {
             return Some((same, true));
         }
         let open = match whnf(self.checked, ctx, ty) {
-            Term::Pi(domain, codomain)
-                if parts.iter().any(|p| matches!(p.term, Term::Lam(..)))
-                    && parts.iter().all(|p| self.is_finished(ctx, p)) =>
-            {
+            // Left closed, a call that waits for more arguments would be the answer of a match
+            // on the decision, and native code cannot keep that.
+            Term::Pi(domain, codomain) if parts.iter().all(|p| self.is_finished(ctx, p)) => {
                 // Each part is finished, so what is not written as a `λ` can be applied
                 // under one.
                 let bodies: Vec<Part> = parts
@@ -835,13 +834,46 @@ impl StrictHead<'_> {
         if faults.evaluation_reaches(self.env, depth, &part.term) {
             return false;
         }
-        if !computed(self.env, &part.term) {
+        if !computed(self.env, &part.term) || self.only_picks(&part.term) {
             return true;
         }
         if !self.work.opens_what_computes {
             self.work.left_closed.set(true);
         }
         self.work.opens_what_computes
+    }
+
+    /// Whether `t` is a match that only picks one of its arms: what it is decided by is there
+    /// already, and no arm computes. Under a `λ` it repeats nothing but the test.
+    fn only_picks(&self, t: &Term) -> bool {
+        let Term::Elim {
+            fam,
+            methods,
+            scrut,
+            ..
+        } = t
+        else {
+            return false;
+        };
+        if Some(*fam) == self.work.host_tree
+            || uses_induction(self.checked, *fam, methods)
+            || field_computes(self.env, scrut)
+        {
+            return false;
+        }
+        let Some(binders) = known_method_binders(self.checked, *fam, methods) else {
+            return false;
+        };
+        methods.iter().zip(binders).all(|(method, binders)| {
+            let mut body = method;
+            for _ in 0..binders {
+                let Term::Lam(_, inner) = body else {
+                    return false;
+                };
+                body = inner;
+            }
+            !field_computes(self.env, body) || self.only_picks(body)
+        })
     }
 
     fn build_pair(

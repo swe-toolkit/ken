@@ -48,6 +48,63 @@ const ROW: Duration = Duration::from_secs(120);
 // rows run on what the command runs on, not on the harness's default.
 const STACK: usize = 256 * 1024 * 1024;
 
+const HELP: &str = "\
+usage: cp [OPTION]... SOURCE DEST
+       cp [OPTION]... SOURCE... DIRECTORY
+       cp [OPTION]... -t DIRECTORY SOURCE...
+Copy SOURCE to DEST, or each SOURCE into DIRECTORY.
+
+  -a, --archive               same as -dR --preserve=all
+      --attributes-only       leave the contents out
+      --backup[=HOW]          rename the file that is there, so that it
+                              stays
+  -b                          same as --backup
+      --copy-contents         with -r, copy what a pipe or a device gives
+  -d                          same as -P --preserve=links
+      --debug                 print each copy, and how the contents were copied
+  -L, --dereference           copy what a link leads to
+  -H                          the same, only for a link given as SOURCE
+  -f, --force                 replace a file that does not open for writing
+  -i, --interactive           ask before a file is replaced
+  -l, --link                  make hard links in the place of copies
+  -n, --no-clobber            leave an existing file alone
+  -P, --no-dereference        copy a link as a link (usual with -r)
+      --no-preserve=LIST      do not keep these attributes
+  -T, --no-target-directory   take DEST as a name, never as a directory
+  -x, --one-file-system       do not enter directories of other file systems
+      --parents, --path       name each copy with the whole path of its
+                              SOURCE
+      --preserve[=LIST]       keep these attributes, or those of -p
+  -p                          same as --preserve=mode,ownership,timestamps
+  -r, -R, --recursive         copy directories and what is in them
+      --remove-destination    replace every file that is there
+      --sparse=WHEN           accepted, and does nothing
+      --reflink[=WHEN]        always (the default): fail, since Ken cannot
+                              share the blocks of a file; auto, never: copy
+      --strip-trailing-slashes
+                              drop the slashes at the end of each SOURCE
+  -S, --suffix=SUFFIX         put SUFFIX after the name of a backup, not ~
+  -s, --symbolic-link         make symbolic links in the place of copies
+  -t, --target-directory=DIR  copy every SOURCE into DIR
+      --update[=WHICH]        replace these files: older (the default), all,
+                              none, or none-fail with a message for each
+  -u                          same as --update
+  -v, --verbose               print each copy
+      --keep-directory-symlink
+                              with --copy-contents, fill the directory that
+                              a link in the way leads to; not with
+                              --remove-destination
+      --context[=CTX]         accepted, and does nothing
+  -Z                          same as --context
+      --help                  print this text
+      --version               print the tool's name
+
+LIST has names from mode, timestamps, ownership, links, context, xattr
+and all, with commas between them.
+HOW is none, simple, numbered, or existing for a number if the file has a
+numbered backup already. VERSION_CONTROL and SIMPLE_BACKUP_SUFFIX can hold HOW
+and SUFFIX.
+";
 const TRY: &str = "Try 'cp --help' for more information.";
 
 // What the tool asks for in one read, `chunk_capacity` in its text.
@@ -1315,6 +1372,53 @@ fn repeated_sources_match_gnu() {
     check_rows("repeated_sources_match_gnu", rows_of(table, 0o022));
 }
 
+/// Promise class: normative compatibility vector. MEASURED: what is wrong with an option, an old
+/// name of one, and the warning that comes before a refusal. CLAIMED: options are read as GNU
+/// reads them. THE GAP: a few options; the recorded rows of `cat_coreutils_cp_links.rs` have more.
+#[test]
+fn options_match_gnu() {
+    let warning = "warning: ignoring --context; it requires an SELinux-enabled kernel";
+    let warned = |mut row: Row| {
+        row.stderr.push(format!("cp: {warning}"));
+        row.stderr.sort();
+        row
+    };
+    let rows = vec![
+        misuse(
+            "--=x a n",
+            "option '--=x' is ambiguous; possibilities: '--archive' '--attributes-only' \
+             '--backup' '--copy-contents' '--debug' '--dereference' '--force' '--interactive' \
+             '--link' '--no-clobber' '--no-dereference' '--no-preserve' '--no-target-directory' \
+             '--one-file-system' '--parents' '--path' '--preserve' '--recursive' \
+             '--remove-destination' '--sparse' '--reflink' '--strip-trailing-slashes' '--suffix' \
+             '--symbolic-link' '--target-directory' '--update' '--verbose' \
+             '--keep-directory-symlink' '--context' '--help' '--version'",
+        ),
+        // Two names of one option.
+        row(&["--pa", "a", "e"], "", &[], &["e/a 644 A\n"]),
+        row(&["--path", "a", "e"], "", &[], &["e/a 644 A\n"]),
+        misuse("--path=1 a n", "option '--path' doesn't allow an argument"),
+        misuse(
+            "--no-t=1 a n",
+            "option '--no-target-directory' doesn't allow an argument",
+        ),
+        misuse("-u=x a n", "invalid option -- '='"),
+        misuse("a n -bS", "option requires an argument -- 'S'"),
+        misuse("a n --sp", "option '--sparse' requires an argument"),
+        row(
+            &["-te", "a", "-te"],
+            "",
+            &["multiple target directories specified"],
+            &[],
+        ),
+        // The warning is out before the option that is wrong.
+        warned(misuse("--cont=q -Q a n", "invalid option -- 'Q'")),
+        misuse("-Q --cont=q a n", "invalid option -- 'Q'"),
+        warned(misuse("--context=q", "missing file operand")),
+    ];
+    check_rows("options_match_gnu", rows);
+}
+
 /// AC-1. Promise class: normative compatibility vector (GNU's messages, and that
 /// nothing changes).
 #[test]
@@ -2348,8 +2452,13 @@ fn each_divergence_is_as_stated() {
     let mut version = of("--version", &[], &[]);
     version.stdout = vec!["cp (Ken examples)".into()];
     rows.push(version);
-    // GNU ends by SIGPIPE.
-    let mut gone = of("-v a n", &["write error: Broken pipe"], &["n 644 A\n"]);
+    let mut help = of("--he -Q", &[], &[]);
+    help.stdout = HELP.lines().map(Into::into).collect();
+    help.stdout.sort();
+    rows.push(help);
+    // GNU ends by SIGPIPE, and prints nothing either.
+    let mut gone = of("-v a n", &[], &["n 644 A\n"]);
+    gone.code = 1;
     gone.stdout_is = Stdout::Gone;
     rows.push(gone);
     check_rows("each_divergence_is_as_stated", rows);

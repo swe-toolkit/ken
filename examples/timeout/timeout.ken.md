@@ -1,21 +1,22 @@
 # `timeout`: run a command with a time limit
 
-`timeout [-s SIGNAL] [-k DURATION] [--preserve-status] DURATION COMMAND
-[ARG]...` runs COMMAND with its ARGs and sends it SIGNAL, TERM by default,
-if it is still running after DURATION. It writes the stderr and exits with
-the status GNU `timeout` 9.7 does with `LC_ALL=C`. Run it with:
+`timeout [-s SIGNAL] [-k DURATION] [-p] DURATION COMMAND [ARG]...` runs COMMAND
+with its ARGs and sends it SIGNAL, TERM by default, if it is still running after
+DURATION. It writes the stderr and exits with the status GNU `timeout` 9.7 does
+with `LC_ALL=C`. Run it with:
 
 ```sh
 ken run examples/timeout/timeout.ken.md -- [OPTION]... DURATION COMMAND [ARG]...
 ```
 
-A DURATION is a decimal number with an optional `s`, `m`, `h` or `d`
-suffix, as `sleep` reads it: `0.2`, `5`, `1.5m`. A DURATION of 0 sets no
-limit. If COMMAND ends in time, `timeout` exits with its status. If the
-limit passes first, `timeout` signals COMMAND, waits for it to end, and
-exits 124. With `-k K` it waits at most K more after the signal, then sends
-KILL. With `--preserve-status` it exits with COMMAND's own status even when
-the limit passed. A COMMAND ended by KILL after the limit exits 137.
+A DURATION is a decimal number with an optional `s`, `m`, `h` or `d` suffix, as
+`sleep` reads it: `0.2`, `5`, `1.5m`. A DURATION of 0 sets no limit. If COMMAND
+ends in time, `timeout` exits with its status. If the limit passes first,
+`timeout` signals COMMAND, waits for it to end, and exits 124. With `-k K` it
+waits at most K more after the signal, then sends KILL. With `-p` it exits with
+COMMAND's own status even when the limit passed. The long names are `--signal`,
+`--kill-after` and `--preserve-status`. A COMMAND ended by KILL after the limit
+exits 137.
 
 TERM, INT and HUP to `timeout` go on to COMMAND, and the limit stays.
 
@@ -84,15 +85,40 @@ import Capability.Process.Environment (process_environment)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    MkDescribed,
+    OwnText,
+    Refusal,
+    ValueMustFollow,
+    ValueRule,
+    Valueless,
+    letter,
+    letter_and_name,
+    misuse,
+    only_name,
+    options_help,
+    read_described)
+
+import Capability.Process.Report (finish_early_with, stop_with)
+
 import Capability.Process.Signal (parse_signal)
 
 import Capability.System.Readiness (Signal)
 
 import Core.Classes.LawfulClasses (bool_or)
 
+import Data.Binary.BytesJoin (around, bytes_join)
+
+import Data.Collections.Derived (reverse)
+
 import Data.Numeric.Nat.Arithmetic (nat_to_int)
 
-import Data.Text.OperandQuote (quote_operand_list)
+import Data.Text.OperandQuote (quote_operand_bytes)
 
 import Data.Time.DurationText (DecimalSeconds, MkDecimalSeconds, parse_duration)
 
@@ -104,30 +130,21 @@ proc main
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput argv _ _ ↦
-          match options default_options argv {
-            Refused problem ↦ say problem (125 : UInt8);
-            Parsed found operands ↦
-              match operands {
-                Nil ↦ say try_line (125 : UInt8);
-                Cons duration rest ↦
-                  match rest {
-                    Nil ↦ say try_line (125 : UInt8);
-                    Cons command arguments ↦
-                      match parse_duration (bytes_to_list duration) {
-                        None ↦ say (invalid_interval duration) (125 : UInt8);
-                        Some limit ↦
-                          match found {
-                            MkOptions number operand kill preserve ↦
-                              match child_signal number {
-                                None ↦ say (unsupported operand) (125 : UInt8);
-                                Some signal ↦
-                                  run
-                                    cap
-                                    (process_environment input)
-                                    (MkLimits (nanoseconds limit) signal kill preserve)
-                                    command
-                                    arguments
-                              }
+          match read_options argv {
+            Err ending ↦ finish_early_with FullAccess b"timeout" 125 ending;
+            Ok options ↦
+              match options {
+                MkOptions _ _ _ _ newest_first ↦
+                  match reverse Bytes newest_first {
+                    Nil ↦ ask_for_help;
+                    Cons duration rest ↦
+                      match rest {
+                        Nil ↦ ask_for_help;
+                        Cons command arguments ↦
+                          match limits_of options duration {
+                            Err ending ↦ finish_early_with FullAccess b"timeout" 125 ending;
+                            Ok limits ↦
+                              run cap (process_environment input) limits command arguments
                           }
                       }
                   }
@@ -135,167 +152,200 @@ proc main
           }
       }
   }
+
+fn limits_of (options : Options) (duration : Bytes) : Result Ending Limits =
+  match parse_duration (bytes_to_list duration) {
+    None ↦ Err Ending Limits (invalid_interval duration);
+    Some limit ↦
+      match options {
+        MkOptions number operand kill preserve _ ↦
+          match child_signal number {
+            None ↦
+              Err
+                Ending
+                Limits
+                (Refusal (bytes_concat (quote_operand_bytes operand) b": unsupported signal"));
+            Some signal ↦ Ok Ending Limits (MkLimits (nanoseconds limit) signal kill preserve)
+          }
+      }
+  }
+
+-- With less than two operands GNU writes this line alone, without the name of the tool.
+proc ask_for_help : HostIO FullAccess ExitCode visits [Console] =
+  host_bind
+    FullAccess
+    (Result IOError Unit)
+    ExitCode
+    (host_console
+      FullAccess
+      (Result IOError Unit)
+      (write ConsoleStream.Stderr b"Try 'timeout --help' for more information.\n"))
+    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure 125))
 ```
 
 ## Options
 
-The options are `-s SIGNAL`, `-k DURATION` and `--preserve-status`, and
-they come before DURATION, as GNU reads them: the first argument that is
-not an option is DURATION, and every argument after it belongs to COMMAND.
-`--` ends the options. A short option takes its value from the rest of the
-argument, as in `-sKILL`, or else from the next argument. A later `-s` or
-`-k` replaces an earlier one. `--preserve-status` may be shortened to any
-prefix, such as `--pre`.
+The options come before DURATION, as GNU reads them, whatever `POSIXLY_CORRECT`
+says: the first argument that is not an option is DURATION, and every argument
+after it belongs to COMMAND. `--` ends the options. A later `-s` or `-k`
+replaces an earlier one.
 
 Each option is checked as it is read, so the first bad option is the one
-reported: a SIGNAL that names no signal, a `-k` DURATION outside the
-grammar, a short option the tool does not know, a long option other than
-`--preserve-status`, or an option with no value after it. Each refusal is
-GNU's line, then the `Try` line.
+reported: a SIGNAL that names no signal, a `-k` DURATION outside the grammar, or
+an option that is wrong in itself. Each refusal is GNU's line, then the `Try` line.
+
+`Capability.Process.Options` reads them, and makes the text of `--help` from
+`options`. They stand in the order in which GNU lists the names if a start fits
+several. GNU's `-f` and `-v` are in the list too, without a line in the help, so
+`--v` is ambiguous here as it is there.
 
 ```ken
--- The signal's number and operand as given, the `-k` grace in nanoseconds
--- (0 for none) and whether `--preserve-status` was given.
-data Options = MkOptions Int Bytes Int Bool
+-- The signal's number and operand as given, the `-k` grace in nanoseconds (0 for none),
+-- whether `--preserve-status` was given, and the operands, the last one first.
+data Options = MkOptions Int Bytes Int Bool (List Bytes)
 
-const default_options : Options = MkOptions (15 : Int) (t "TERM") (0 : Int) False
+-- The tool's own name for each option.
+data Meaning =
+  TakesSignal
+  | TakesGrace
+  | PreservesStatus
+  | Unsupported Bytes
+  | PrintsHelp
+  | PrintsVersion
 
-data Parse = Parsed Options (List Bytes) | Refused Bytes
+const options : List (Described Meaning) =
+  Cons
+    (Described Meaning)
+    (refused (Cons UInt8 (letter 'f' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-f")
+    (Cons
+      (Described Meaning)
+      (refused (Nil UInt8) (Cons Bytes b"--foreground" (Nil Bytes)) Valueless b"--foreground")
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        'k'
+        Proved
+        b"--kill-after"
+        (ValueMustFollow b"DURATION")
+        b"send KILL so long after the first signal"
+        TakesGrace)
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        'p'
+        Proved
+        b"--preserve-status"
+        Valueless
+        b"exit with the status of COMMAND, always"
+        PreservesStatus)
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        's'
+        Proved
+        b"--signal"
+        (ValueMustFollow b"SIGNAL")
+        b"send this signal instead of TERM"
+        TakesSignal)
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter 'v' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-v")
+    (Cons
+      (Described Meaning)
+      (refused (Nil UInt8) (Cons Bytes b"--verbose" (Nil Bytes)) Valueless b"--verbose")
+    (Cons
+      (Described Meaning)
+      (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+    (Cons
+      (Described Meaning)
+      (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+    (Nil (Described Meaning))))))))))
 
-data Argument =
-  NotOption
-  | EndOfOptions
-  | LongOption (List UInt8)
-  | ShortOption UInt8 (List UInt8)
+-- An option that the tool knows only to refuse. It has no line in the help.
+fn refused
+      (letters : List UInt8) (longs : List Bytes) (rule : ValueRule) (shown : Bytes)
+    : Described Meaning =
+  MkDescribed Meaning letters longs rule (Nil Bytes) (Unsupported shown)
 
-data Update = Updated Options | Bad Bytes
+const help_text : Bytes =
+  bytes_join
+    (Cons Bytes b"usage: timeout [OPTION]... DURATION COMMAND [ARG]...\n"
+    (Cons Bytes b"Run COMMAND, and send it TERM if it still runs after DURATION.\n"
+    (Cons Bytes b"\n"
+    (Cons Bytes (options_help Meaning options)
+    (Cons Bytes b"\n"
+    (Cons
+      Bytes
+      b"A DURATION is a number of seconds such as 5 or 0.2, with s, m, h or d after it\n"
+    (Cons Bytes b"for another unit. 0 sets no limit.\n"
+    (Nil Bytes))))))))
 
-fn argument_kind (argument : Bytes) : Argument =
-  match bytes_to_list argument {
-    Nil ↦ NotOption;
-    Cons dash rest ↦
-      match is_byte dash (45 : Int) {
-        False ↦ NotOption;
-        True ↦
-          match rest {
-            Nil ↦ NotOption;
-            Cons second more ↦
-              match is_byte second (45 : Int) {
-                False ↦ ShortOption second more;
-                True ↦
-                  match more {
-                    Nil ↦ EndOfOptions;
-                    Cons _ _ ↦ LongOption more
-                  }
-              }
+fn read_options (argv : List Bytes) : Result Ending Options =
+  read_described
+    Meaning
+    Options
+    b"timeout"
+    options
+    True
+    after_argument
+    (MkOptions 15 b"TERM" 0 False (Nil Bytes))
+    argv
+
+fn after_argument (seen : Options) (chosen : Chosen Meaning) : Result Ending Options =
+  match seen {
+    MkOptions number operand kill preserve operands ↦
+      match chosen {
+        ChosenOperand next ↦
+          Ok Ending Options (MkOptions number operand kill preserve (Cons Bytes next operands));
+        ChosenOption meaning value ↦
+          match meaning {
+            PreservesStatus ↦ Ok Ending Options (MkOptions number operand kill True operands);
+            TakesSignal ↦ with_signal seen (or_empty value);
+            TakesGrace ↦ with_grace seen (or_empty value);
+            Unsupported shown ↦
+              Err Ending Options (Refusal (around b"unsupported option '" shown b"'"));
+            PrintsHelp ↦ Err Ending Options (OwnText help_text);
+            PrintsVersion ↦ Err Ending Options (OwnText b"timeout (Ken examples)\n")
           }
       }
   }
 
-fn options (found : Options) (args : List Bytes) : Parse =
-  match args {
-    Nil ↦ Parsed found (Nil Bytes);
-    Cons argument rest ↦
-      match argument_kind argument {
-        NotOption ↦ Parsed found args;
-        EndOfOptions ↦ Parsed found rest;
-        LongOption name ↦
-          match is_prefix name (bytes_to_list (t "preserve-status")) {
-            True ↦ options (preserving found) rest;
-            False ↦
-              Refused
-                (with_try
-                  (bytes_concat
-                    (t "timeout: unrecognized option '")
-                    (bytes_concat argument (t "'\n"))))
-          };
-        ShortOption letter attached ↦
-          match known letter {
-            False ↦
-              Refused
-                (with_try
-                  (bytes_concat
-                    (t "timeout: invalid option -- '")
-                    (bytes_concat (one_byte letter) (t "'\n"))));
-            True ↦
-              match attached {
-                Cons _ _ ↦
-                  match valued found letter (list_to_bytes attached) {
-                    Bad problem ↦ Refused problem;
-                    Updated next ↦ options next rest
-                  };
-                Nil ↦
-                  match rest {
-                    Nil ↦ Refused (missing_value letter);
-                    Cons value more ↦
-                      match valued found letter value {
-                        Bad problem ↦ Refused problem;
-                        Updated next ↦ options next more
-                      }
-                  }
-              }
-          }
-      }
+-- `-s` and `-k` come with a value, by their rule.
+fn or_empty (value : Option Bytes) : Bytes =
+  match value {
+    None ↦ b"";
+    Some text ↦ text
   }
 
--- `s` and `k`, the two short options; each takes a value.
-fn known (letter : UInt8) : Bool =
-  match is_byte letter (115 : Int) {
-    True ↦ True;
-    False ↦ is_byte letter (107 : Int)
-  }
-
--- The options after `-s VALUE` or, for any other known letter, `-k VALUE`.
-fn valued (found : Options) (letter : UInt8) (value : Bytes) : Update =
-  match is_byte letter (115 : Int) {
-    True ↦ signal_option found value;
-    False ↦ kill_option found value
-  }
-
-fn signal_option (found : Options) (value : Bytes) : Update =
+fn with_signal (seen : Options) (value : Bytes) : Result Ending Options =
   match parse_signal (bytes_to_list value) {
     None ↦
-      Bad
-        (with_try
-          (bytes_concat
-            (t "timeout: ")
-            (bytes_concat (quoted value) (t ": invalid signal\n"))));
+      Err
+        Ending
+        Options
+        (misuse b"timeout" (bytes_concat (quote_operand_bytes value) b": invalid signal"));
     Some number ↦
-      match found {
-        MkOptions _ _ kill preserve ↦
-          Updated (MkOptions (nat_to_int number) value kill preserve)
+      match seen {
+        MkOptions _ _ kill preserve operands ↦
+          Ok Ending Options (MkOptions (nat_to_int number) value kill preserve operands)
       }
   }
 
-fn kill_option (found : Options) (value : Bytes) : Update =
+fn with_grace (seen : Options) (value : Bytes) : Result Ending Options =
   match parse_duration (bytes_to_list value) {
-    None ↦ Bad (invalid_interval value);
+    None ↦ Err Ending Options (invalid_interval value);
     Some grace ↦
-      match found {
-        MkOptions number operand _ preserve ↦
-          Updated (MkOptions number operand (nanoseconds grace) preserve)
+      match seen {
+        MkOptions number operand _ preserve operands ↦
+          Ok Ending Options (MkOptions number operand (nanoseconds grace) preserve operands)
       }
   }
 
-fn preserving (found : Options) : Options =
-  match found {
-    MkOptions number operand kill _ ↦ MkOptions number operand kill True
-  }
-
--- Whether `xs` is a prefix of `ys`.
-fn is_prefix (xs : List UInt8) (ys : List UInt8) : Bool =
-  match xs {
-    Nil ↦ True;
-    Cons x more ↦
-      match ys {
-        Nil ↦ False;
-        Cons y rest ↦
-          match eq_int (uint8_to_int x) (uint8_to_int y) {
-            True ↦ is_prefix more rest;
-            False ↦ False
-          }
-      }
-  }
+fn invalid_interval (written : Bytes) : Ending =
+  misuse b"timeout" (bytes_concat b"invalid time interval " (quote_operand_bytes written))
 ```
 
 ## Operands and durations
@@ -353,33 +403,15 @@ operands are read, with `timeout: 'OPERAND': unsupported signal` and exit
 
 ```ken
 fn child_signal (number : Int) : Option ChildSignal =
-  match eq_int number (1 : Int) {
-    True ↦ Some ChildSignal SignalHangup;
-    False ↦
-      match eq_int number (2 : Int) {
-        True ↦ Some ChildSignal SignalInterrupt;
-        False ↦
-          match eq_int number (3 : Int) {
-            True ↦ Some ChildSignal SignalQuit;
-            False ↦
-              match eq_int number (9 : Int) {
-                True ↦ Some ChildSignal SignalKill;
-                False ↦
-                  match eq_int number (10 : Int) {
-                    True ↦ Some ChildSignal SignalUser1;
-                    False ↦
-                      match eq_int number (12 : Int) {
-                        True ↦ Some ChildSignal SignalUser2;
-                        False ↦
-                          match eq_int number (15 : Int) {
-                            True ↦ Some ChildSignal SignalTerminate;
-                            False ↦ None ChildSignal
-                          }
-                      }
-                  }
-              }
-          }
-      }
+  match number {
+    1 ↦ Some ChildSignal SignalHangup;
+    2 ↦ Some ChildSignal SignalInterrupt;
+    3 ↦ Some ChildSignal SignalQuit;
+    9 ↦ Some ChildSignal SignalKill;
+    10 ↦ Some ChildSignal SignalUser1;
+    12 ↦ Some ChildSignal SignalUser2;
+    15 ↦ Some ChildSignal SignalTerminate;
+    _ ↦ None ChildSignal
   }
 ```
 
@@ -428,11 +460,21 @@ proc run
       match end {
         CommandEnded answer ↦
           host_pure FullAccess ExitCode (settled_exit limits (settled answer));
-        CommandNotStarted reason ↦ say (cannot_run name reason) (not_started_code reason);
+        CommandNotStarted reason ↦
+          stop_with
+            FullAccess
+            b"timeout"
+            (not_started_code reason)
+            (bytes_concat
+              b"failed to run command "
+              (not_started_text (quote_operand_bytes name) reason));
         CommandNotWatched reason ↦
-          say (cannot_wait (not_started_text (quoted name) reason)) (125 : UInt8);
-        CommandLost ↦ say (cannot_wait (quoted name)) (125 : UInt8)
+          cannot_wait (not_started_text (quote_operand_bytes name) reason);
+        CommandLost ↦ cannot_wait (quote_operand_bytes name)
       })
+
+proc cannot_wait (told : Bytes) : HostIO FullAccess ExitCode visits [Console] =
+  stop_with FullAccess b"timeout" 125 (bytes_concat b"cannot wait for " told)
 
 fn settled (answer : Prod Stage ChildExit) : Settled =
   match answer {
@@ -570,60 +612,12 @@ fn killed (status : ChildExit) : Bool =
 ## Messages
 
 The messages are GNU's, apart from the ones the
-[divergences](#divergences-from-gnu-timeout) list. An operand is quoted by
-`quote_operand_list` from `Data.Text.OperandQuote`, as GNU `timeout`
-quotes it in the C locale: in single quotes, with `\'` and `\\` for an
-apostrophe and a backslash and C escapes or three octal digits for the
-other bytes. So `it's` is reported as `'it\'s'`. A refused option or
-operand is followed by the `Try` line, which names the tool `timeout`
-where GNU names its `argv[0]`.
-
-```ken
-fn invalid_interval (operand : Bytes) : Bytes =
-  with_try
-    (bytes_concat
-      (t "timeout: invalid time interval ")
-      (bytes_concat (quoted operand) (t "\n")))
-
-fn unsupported (operand : Bytes) : Bytes =
-  bytes_concat (t "timeout: ") (bytes_concat (quoted operand) (t ": unsupported signal\n"))
-
-fn missing_value (letter : UInt8) : Bytes =
-  with_try
-    (bytes_concat
-      (t "timeout: option requires an argument -- '")
-      (bytes_concat (one_byte letter) (t "'\n")))
-
-fn cannot_run (name : Bytes) (reason : Option IOError) : Bytes =
-  bytes_concat
-    (t "timeout: failed to run command ")
-    (bytes_concat (not_started_text (quoted name) reason) (t "\n"))
-
-fn cannot_wait (told : Bytes) : Bytes =
-  bytes_concat (t "timeout: cannot wait for ") (bytes_concat told (t "\n"))
-
-fn with_try (problem : Bytes) : Bytes = bytes_concat problem try_line
-
-const try_line : Bytes = t "Try 'timeout --help' for more information.\n"
-
-fn quoted (operand : Bytes) : Bytes = list_to_bytes (quote_operand_list (bytes_to_list operand))
-
--- Writes `message` to stderr and exits with `code`. A failure to write it
--- is not reported.
-proc say (message : Bytes) (code : UInt8) : HostIO FullAccess ExitCode visits [Console] =
-  host_bind
-    FullAccess
-    (Result IOError Unit)
-    ExitCode
-    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stderr message))
-    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure code))
-
-fn one_byte (octet : UInt8) : Bytes = list_to_bytes (Cons UInt8 octet (Nil UInt8))
-
-fn is_byte (octet : UInt8) (code : Int) : Bool = eq_int (uint8_to_int octet) code
-
-fn t (text : String) : Bytes = bytes_encode text
-```
+[divergences](#divergences-from-gnu-timeout) list, and `Capability.Process.Report`
+writes them. An operand is quoted by `quote_operand_bytes` from
+`Data.Text.OperandQuote`, as GNU `timeout` quotes it in the C locale: in single
+quotes, with `\'` and `\\` for an apostrophe and a backslash and C escapes or three
+octal digits for the other bytes. So `it's` is reported as `'it\'s'`. The `Try`
+line names the tool `timeout` where GNU names its `argv[0]`.
 
 ## Exit codes
 
@@ -632,8 +626,9 @@ The codes are GNU's:
 - **COMMAND's status:** COMMAND ended in time, or the limit passed under
   `--preserve-status`: its exit code, or 128 + N if signal N killed it.
 - **124:** The limit passed and COMMAND was signalled.
-- **125:** A refused option or operand, an unsupported signal, or a COMMAND
-  that could not be watched or waited for.
+- **125:** A refused option or operand, an unsupported signal, a text that could not
+  be written, or a COMMAND that could not be watched or waited for.
+- **0:** The text of `--help` or `--version` was printed.
 - **126:** COMMAND was found but could not be run.
 - **127:** COMMAND was not found.
 - **137:** KILL ended COMMAND after the limit passed.
@@ -693,13 +688,11 @@ Each was measured against GNU `timeout` 9.7 with `LC_ALL=C`.
   GNU has no readiness step; its text for a failed wait is `timeout: error
   waiting for command` followed by the reason. This path needs a host
   failure and was not measured against GNU.
-- **Options.** Only `-s`, `-k`, `--preserve-status` and its prefixes, and
-  `--` are supported. GNU's `--foreground`, `-v`/`--verbose`, `--signal`,
-  `--kill-after`, `--help` and `--version` are refused here as
-  unrecognized or invalid options, with exit 125. `--preserve-status=1` is
-  refused as unrecognized, where GNU says the option takes no argument.
-  The refusals begin `timeout:`, where GNU's option messages begin with its
-  `argv[0]`, and the `Try` line names `timeout`, not `argv[0]`.
+- **Options.** GNU's `-f`/`--foreground` and `-v`/`--verbose` print `timeout:
+  unsupported option '-v'` and exit 125.
+- **`--help` and `--version`** print this tool's own text.
+- **The name in messages.** GNU's option messages begin with its `argv[0]`, and its
+  `Try` line names that. Here both are `timeout`.
 - **Numbers `strtod` reads.** GNU reads DURATION with `strtod`, so it also
   accepts an exponent, a hexadecimal number and `inf`. The grammar of
   `Data.Time.DurationText` refuses each as an invalid time interval.
@@ -714,12 +707,10 @@ Each was measured against GNU `timeout` 9.7 with `LC_ALL=C`.
 
 ## Authoring findings
 
-- **The tool builds natively.** `ken native-build` took 57 s of processor
-  time. The program equals GNU `timeout` in exit status and output for 12
-  command lines, but for the name in the `Try` line: a command that ends in
-  time, one that fails, one that is not found or not allowed, one that is
-  stopped with `TERM`, with `KILL` and with `-k`, an interval that is no
-  number, and no operand.
+- **The tool builds natively.** `ken native-build` took 29 s of processor time.
+  The program answered as GNU does for 2,100 made-up command lines, but for what
+  this page lists. Most of them are refused. The others ran a command that ends
+  in time, one that is stopped, or one that is not found.
 - **A conversion that stands twice.** The nanosecond conversion of a
   `DecimalSeconds` is `examples/sleep`'s, copied. It belongs beside
   `parse_duration`.

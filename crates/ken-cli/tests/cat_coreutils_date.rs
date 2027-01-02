@@ -33,19 +33,35 @@ const ROW: Duration = Duration::from_secs(120);
 // rows run on what the command runs on, not on the harness's default.
 const STACK: usize = 256 * 1024 * 1024;
 
-const USAGE: &str = "usage: date [-u] [-d @SECONDS] [-I[FMT]] [-R] [+FORMAT]\n";
+const TRY: &str = "Try 'date --help' for more information.\n";
+const HELP: &str = "\
+usage: date [OPTION]... [+FORMAT]
+Print the current time in UTC, in the form of FORMAT.
+
+  -d, --date=@SECONDS   print this time: seconds since 1970, with
+                        an optional sign and fraction
+  -I, --iso-8601[=FMT]  print the form of ISO 8601, up to FMT:
+                        date (the default), hours, minutes, seconds
+                        or ns
+  -R, --rfc-email, --rfc-822, --rfc-2822
+                        print the form used in email
+  -u, --uct, --utc, --universal
+                        print UTC whatever TZ says
+      --help            print this text
+      --version         print the tool's name";
 const TWO_FORMS: &str = "date: multiple output formats specified\n";
 
 fn tool() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/date/date.ken.md")
 }
 
-/// One run: its arguments, the value of `TZ`, the host clock in nanoseconds,
-/// and what it must print and return.
+/// One run: its arguments, the value of `TZ`, whether `POSIXLY_CORRECT` is set, the host
+/// clock in nanoseconds, and what it must print and return.
 struct Row {
     name: String,
     args: Vec<String>,
     tz: Option<&'static str>,
+    posix: bool,
     clock: i128,
     code: i32,
     stdout: String,
@@ -57,6 +73,7 @@ fn row(name: &str, args: &[&str]) -> Row {
         name: name.to_owned(),
         args: args.iter().map(|arg| (*arg).to_owned()).collect(),
         tz: Some("UTC0"),
+        posix: false,
         clock: 0,
         code: 0,
         stdout: String::new(),
@@ -78,6 +95,11 @@ impl Row {
 
     fn tz(mut self, tz: Option<&'static str>) -> Row {
         self.tz = tz;
+        self
+    }
+
+    fn posix(mut self) -> Row {
+        self.posix = true;
         self
     }
 
@@ -119,6 +141,9 @@ fn run_row(program: Program, row: &Row, out: &Path) -> Result<(), String> {
     let mut environment = vec![(b"LC_ALL".to_vec(), b"C".to_vec())];
     if let Some(tz) = row.tz {
         environment.push((b"TZ".to_vec(), tz.as_bytes().to_vec()));
+    }
+    if row.posix {
+        environment.push((b"POSIXLY_CORRECT".to_vec(), Vec::new()));
     }
     let mut host = ken_interp::CaptureHost::new(Vec::new());
     host.set_fixed_clock(row.clock);
@@ -537,6 +562,76 @@ fn each_directive_matches_gnu() {
     check_rows(rows);
 }
 
+/// Promise class: normative compatibility vector. MEASURED: shortened and joined options, and
+/// GNU's text for what is wrong with one. CLAIMED: options are read as GNU reads them. THE GAP:
+/// the options that the tool refuses, which are in the next test.
+#[test]
+fn options_match_gnu() {
+    let time = "@951782400";
+    let wrong = |args: &[&str], problem: &str| {
+        row(&args.join(" "), args).fails(&format!("date: {problem}\n{TRY}"))
+    };
+    let words = "Valid arguments are:\n  - 'hours'\n  - 'minutes'\n  - 'date'\n  - 'seconds'\n  \
+                 - 'ns'";
+    let (email, standard) = (
+        "Tue, 29 Feb 2000 00:00:00 +0000",
+        "Tue Feb 29 00:00:00 UTC 2000",
+    );
+    check_rows(vec![
+        // A short start that fits several names of one option.
+        row("--u", &["--u", "-d", time])
+            .tz(Some("EST5"))
+            .prints(standard),
+        row("--uct", &["--uct", "-d", time])
+            .tz(Some("EST5"))
+            .prints(standard),
+        row("--da --rfc-e", &["--da", time, "--rfc-e"]).prints(email),
+        row("--rfc-822", &["--rfc-822", "--dat=@951782400"]).prints(email),
+        row("--rfc-2822", &["--rfc-28", "-d", time]).prints(email),
+        row("--iso=s", &["--iso=s", "-d", time]).prints("2000-02-29T00:00:00+00:00"),
+        wrong(
+            &["--r"],
+            "option '--r' is ambiguous; possibilities: '--reference' '--resolution' \
+             '--rfc-email' '--rfc-822' '--rfc-2822' '--rfc-3339'",
+        ),
+        // Of the first option that fits, only the first name is listed.
+        wrong(
+            &["--rfc"],
+            "option '--rfc' is ambiguous; possibilities: '--rfc-email' '--rfc-3339'",
+        ),
+        wrong(
+            &["--=x"],
+            "option '--=x' is ambiguous; possibilities: '--date' '--debug' '--file' \
+             '--iso-8601' '--reference' '--resolution' '--rfc-email' '--rfc-822' '--rfc-2822' \
+             '--rfc-3339' '--set' '--uct' '--utc' '--universal' '--help' '--version'",
+        ),
+        wrong(&["--u=1"], "option '--uct' doesn't allow an argument"),
+        wrong(&["--nope"], "unrecognized option '--nope'"),
+        wrong(&["-ux"], "invalid option -- 'x'"),
+        wrong(&["-ud"], "option requires an argument -- 'd'"),
+        wrong(&["--dat"], "option '--date' requires an argument"),
+        wrong(
+            &["-Ifoo", "-Q"],
+            &format!("invalid argument 'foo' for '--iso-8601'\n{words}"),
+        ),
+        wrong(
+            &["--iso-8601="],
+            &format!("ambiguous argument '' for '--iso-8601'\n{words}"),
+        ),
+        // A wrong word comes before the second form, and that before a bad date.
+        wrong(
+            &["-R", "-I="],
+            &format!("invalid argument '=' for '--iso-8601'\n{words}"),
+        ),
+        row("a bad date and two forms", &["-d", "x", "-R", "-I"]).fails(TWO_FORMS),
+        // With POSIXLY_CORRECT the first operand ends the options.
+        wrong(&["-d", time, "+%Y", "-u"], "extra operand '-u'").posix(),
+        row("options first", &["-d", time, "-u", "+%Y"])
+            .posix()
+            .prints("2000"),
+    ]);
+}
+
 /// Promise class: normative compatibility vector (the tool's own text and exit
 /// code where it diverges from GNU). Each comment says what GNU does.
 #[test]
@@ -551,7 +646,9 @@ fn each_divergence_is_an_error() {
     let out_of_range = |time: &str| format!("date: time '{time}' is out of range\n");
     let zone =
         |name: &str| format!("date: unsupported time zone TZ='{name}'; use -u to print UTC\n");
-    let usage = |args: &[&str]| row(&args.join(" "), args).fails(USAGE);
+    let refused = |args: &[&str], option: &str| {
+        row(&args.join(" "), args).fails(&format!("date: unsupported option '{option}'\n"))
+    };
     let standard = "Tue Feb 29 00:00:00 UTC 2000";
     check_rows(vec![
         // GNU prints Mon Feb 28 19:00:00 EST 2000.
@@ -597,16 +694,20 @@ fn each_divergence_is_an_error() {
         row("-d @1,5", &["-d", "@1,5"]).fails("date: invalid date '@1,5'\n"),
         row("-d empty", &["-d", ""]).fails("date: invalid date ''\n"),
         // GNU does what each of these asks for.
-        usage(&["-r", "/"]),
-        usage(&["-f", "/dev/null"]),
-        usage(&["-s", "@5"]),
-        usage(&["--resolution"]),
-        usage(&["122212002026"]),
-        // GNU words these otherwise, and exits 1 too.
-        usage(&["-d"]),
-        usage(&["-ux"]),
-        usage(&["-Ifoo"]),
-        usage(&["--iso-8601="]),
+        refused(&["-r", "/"], "-r"),
+        refused(&["--ref=/"], "--reference"),
+        refused(&["-f", "/dev/null"], "-f"),
+        refused(&["--file", "/dev/null"], "--file"),
+        refused(&["-us@5"], "-s"),
+        refused(&["--set", "@5"], "--set"),
+        refused(&["--resolution"], "--resolution"),
+        refused(&["--deb"], "--debug"),
+        refused(&["--rfc-3339=date"], "--rfc-3339"),
+        row("an operand without -d", &["122212002026"])
+            .fails("date: setting the clock is not supported\n"),
+        // GNU has texts of its own.
+        row("--version", &["--vers", "-Q"]).prints("date (Ken examples)"),
+        row("--help", &["--he"]).prints(HELP),
     ]);
 }
 
