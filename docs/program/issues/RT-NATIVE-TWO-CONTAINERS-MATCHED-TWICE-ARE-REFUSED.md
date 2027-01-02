@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-TWO-CONTAINERS-MATCHED-TWICE-ARE-REFUSED
 title: "A fold that matches two containers of children twice each built natively before UNION-97 and is refused since (E0079)"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1
