@@ -769,9 +769,7 @@ fn other_rows() -> Vec<Row> {
     let mut closed = Row::new("", "-t - nonl").gives(b"no newline\n");
     closed.stdin = None;
     vec![
-        Row::new("", "-t n5 missing")
-            .into(Stdout::Gone)
-            .fails(&[]),
+        Row::new("", "-t n5 missing").into(Stdout::Gone).fails(&[]),
         Row::new("", "-t n5").into(Stdout::ReadOnly),
         closed,
     ]
