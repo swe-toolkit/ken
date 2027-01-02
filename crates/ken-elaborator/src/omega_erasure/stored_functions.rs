@@ -31,11 +31,18 @@ use ken_kernel::{
 };
 use ken_kernel::{CtorSpec, InductiveSpec};
 
+use super::kept_functions::nodes_written_out;
 use super::taken_apart::is_function_type;
 use super::*;
 
 /// The most functions that one type may have. A type with more is left as it is.
 const MOST_FUNCTIONS: usize = 64;
+
+/// The most nodes that the functions of one type may have together, as they are written for a
+/// call. Each call holds all of them, and each of them the calls of the next type, so types
+/// whose functions use each other in a row would otherwise make a program of any size. The
+/// largest sum in a program that was written to do something was 120, and 17 in `tee`.
+const MOST_NODES: usize = 500;
 
 /// The program written again.
 pub(crate) struct WithStoredFunctions {
@@ -186,17 +193,6 @@ fn is_atom(t: &Term) -> bool {
         Term::Var(_) | Term::IntLit(_) | Term::Constructor { .. } => true,
         _ => false,
     }
-}
-
-/// Whether `t` is a name, perhaps with types and names for arguments: writing it under a `λ`
-/// moves nothing that is computed.
-fn is_applicable(t: &Term) -> bool {
-    let (head, args) = peel_app(bare(t));
-    let is_name = matches!(
-        head,
-        Term::Var(_) | Term::Const { .. } | Term::Constructor { .. }
-    );
-    is_name && args.is_empty()
 }
 
 /// The function type `ty`, if its values can be stored as data.
@@ -921,9 +917,11 @@ impl<'a> Rewriting<'a> {
         }
     }
 
-    /// Binds `val : ty`, and answers both.
+    /// Binds `val : ty`, and answers both. A name with arguments that compute something is
+    /// stored where it is bound, so that they are computed once.
     fn bound(&mut self, scopes: &mut Scopes, ty: &Term, val: &Term) -> Step<(Term, Term)> {
-        let new = self.ty(scopes, ty, false)?;
+        let is_stored = self.is_value(val) && !self.is_free(val);
+        let new = self.ty(scopes, ty, is_stored)?;
         let value = self.check(scopes, val, &new)?;
         scopes.push(ty.clone(), new.clone(), Origin::Let(val.clone()));
         Ok((new, value))
@@ -936,43 +934,33 @@ impl<'a> Rewriting<'a> {
             return Ok(t);
         }
         let (found, asked) = (self.whnf(scopes, ty), self.whnf(scopes, expected));
-        if let (Some(i), Term::Pi(domain, _)) = (self.is_kept(&found), &asked) {
+        let kept = self.is_kept(&found);
+        if kept.is_none() && convert_type(&self.env, &scopes.new, &found, &asked) {
+            return Ok(t);
+        }
+        // Both forms below are a `λ` around `t`. What `t` computes is computed once, in front.
+        let is_function = matches!(asked, Term::Pi(..));
+        let takes_one = kept.is_some() || matches!(found, Term::Pi(..));
+        if is_function && takes_one && !is_atom(&t) {
+            let mut inner = scopes.clone();
+            inner.push(found.clone(), found.clone(), Origin::Other);
+            let (ty, expected) = (weaken(&found, 1), weaken(&asked, 1));
+            let function = self.coerce(&inner, Term::var(0), &ty, &expected)?;
+            return Ok(let_(found, t, function));
+        }
+        if let (Some(i), Term::Pi(domain, _)) = (kept, &asked) {
             let call = self.call(i, weaken(&t, 1), vec![Term::var(0)])?;
             return Ok(Term::lam((**domain).clone(), call));
-        }
-        if convert_type(&self.env, &scopes.new, &found, &asked) {
-            return Ok(t);
         }
         // A function that takes or answers a function, where a stored one is given or taken.
         if let (Term::Pi(takes, answers), Term::Pi(given, asked)) = (&found, &asked) {
             let mut inner = scopes.clone();
             inner.push((**takes).clone(), (**given).clone(), Origin::Other);
-            let (new, whole) = match is_applicable(&t) {
-                true => (weaken(&t, 1), None),
-                // What it computes is computed once, in front.
-                false => (Term::var(1), Some((ty.clone(), t))),
-            };
-            let by = i64::from(whole.is_some());
-            if whole.is_some() {
-                inner = scopes.clone();
-                inner.push(ty.clone(), ty.clone(), Origin::Other);
-                let (takes, given) = (weaken(takes, 1), weaken(given, 1));
-                inner.push(takes, given, Origin::Other);
-            }
-            let takes = weaken(takes, 1 + by);
-            let arg = self.coerce(&inner, Term::var(0), &weaken(given, 1 + by), &takes)?;
-            let (answers, asked) = match by {
-                0 => ((**answers).clone(), (**asked).clone()),
-                _ => (shift(answers, 1, 1), shift(asked, 1, 1)),
-            };
+            let arg = self.coerce(&inner, Term::var(0), &weaken(given, 1), &weaken(takes, 1))?;
             // The answer stands below the argument of the function, and below the given one.
-            let answers = subst0(&shift(&answers, 1, 1), &arg);
-            let body = self.coerce(&inner, Term::app(new, arg), &answers, &asked)?;
-            let function = Term::lam(weaken(given, by), body);
-            return Ok(match whole {
-                Some((ty, t)) => let_(ty, t, function),
-                None => function,
-            });
+            let answers = subst0(&shift(answers, 1, 1), &arg);
+            let body = self.coerce(&inner, Term::app(weaken(&t, 1), arg), &answers, asked)?;
+            return Ok(Term::lam((**given).clone(), body));
         }
         Err(match self.blame(&found) {
             Stop::GiveUp => self.blame(&asked),
@@ -1234,7 +1222,7 @@ impl<'a> Rewriting<'a> {
                 }
                 match scopes.at(&scopes.from, *at).clone() {
                     Origin::Parameter(id, position) => Err(Stop::Parameter(id, position)),
-                    Origin::Let(val) if self.is_value(&val) => {
+                    Origin::Let(val) if self.is_free(&val) => {
                         self.store(scopes, &weaken(&val, *at as i64 + 1), i)
                     }
                     _ => Err(Stop::LeaveOut(i)),
@@ -1254,10 +1242,9 @@ impl<'a> Rewriting<'a> {
                     let is_kept = self.is_kept(&self.whnf(scopes, &ty)) == Some(i);
                     return is_kept.then_some(t).ok_or(Stop::LeaveOut(i));
                 }
-                if let Ok((t, ty)) = self.infer(scopes, e) {
-                    if self.is_kept(&self.whnf(scopes, &ty)) == Some(i) {
-                        return Ok(t);
-                    }
+                let (t, ty) = self.infer(scopes, e)?;
+                if self.is_kept(&self.whnf(scopes, &ty)) == Some(i) {
+                    return Ok(t);
                 }
                 let env = self.program.env;
                 match &head {
@@ -1273,13 +1260,6 @@ impl<'a> Rewriting<'a> {
                             }
                             _ => Err(Stop::LeaveOut(i)),
                         }
-                    }
-                    Term::Proj1(_) | Term::Proj2(_) => {
-                        let reduced = whnf(env, &scopes.old, e);
-                        if reduced == *e {
-                            return Err(Stop::LeaveOut(i));
-                        }
-                        self.store(scopes, &reduced, i)
                     }
                     _ => Err(Stop::LeaveOut(i)),
                 }
@@ -1304,8 +1284,25 @@ impl<'a> Rewriting<'a> {
         }
     }
 
-    /// The type of a field for a value of the closed type `ty` that a function of type `i`
-    /// uses. `new` is the type that the value has now, if it is a variable.
+    /// Whether the function `e` can be written at each use: it computes nothing, and neither
+    /// do its arguments.
+    fn is_free(&self, e: &Term) -> bool {
+        self.is_value(e) && self.computes_nothing(e)
+    }
+
+    fn computes_nothing(&self, e: &Term) -> bool {
+        let (head, args) = peel_app(bare(e));
+        let is_done = match bare(&head) {
+            Term::Var(_) | Term::IntLit(_) => args.is_empty(),
+            Term::Constructor { .. } | Term::IndFormer { .. } => true,
+            Term::Pi(..) | Term::Sigma(..) | Term::Type(_) => true,
+            _ => self.is_value(e),
+        };
+        is_done && args.iter().all(|arg| self.computes_nothing(arg))
+    }
+
+    /// Whether a field of a function of type `i` can hold a value of type `ty` that the
+    /// function uses.
     fn field(&mut self, ty: &Term, i: usize) -> Step<()> {
         if has_free_var(ty, 0) {
             return Err(Stop::LeaveOut(i));
@@ -1333,7 +1330,7 @@ impl<'a> Rewriting<'a> {
                 continue;
             };
             let ty = Scopes::type_of(&scopes.old, *at).ok_or(Stop::GiveUp)?;
-            if is_function_type(self.program.env, &scopes.old, &ty) && self.is_value(val) {
+            if is_function_type(self.program.env, &scopes.old, &ty) && self.is_free(val) {
                 // The variable stays in the scope.
                 let e = subst_var(&shift(e, 1, at + 1), *at, &weaken(val, *at as i64 + 1));
                 return self.keep(scopes, &e, i);
@@ -1476,6 +1473,11 @@ impl<'a> Rewriting<'a> {
         self.open_calls.pop();
         if self.hole.is_none() {
             self.written.insert((i, j), written.clone());
+            let of_type = self.written.iter().filter(|((of, _), _)| *of == i);
+            let nodes: usize = of_type.map(|(_, t)| nodes_written_out(t)).sum();
+            if nodes > MOST_NODES {
+                return Err(Stop::LeaveOut(i));
+            }
         }
         Ok(written)
     }

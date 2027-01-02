@@ -166,6 +166,16 @@ fn each (os : List Slot) (s : Int) : Int = match os { Nil ↦ s; Cons o r ↦ ea
 fn answer (args : List Bytes) : Int = add_int (every (outs (nat args) 1) 3) (each (slots (nat args) 2) 1)",
             [4, 8, 27, 109],
         ),
+        (
+            "beside a law about the function",
+            "data Fun : Type where { MkFun : (f : Int → Int) → ((x : Int) → Equal Int (f x) (f x)) → Fun }
+theorem same (f : Int → Int) (x : Int) : Equal Int (f x) (f x) = Refl
+fn outs (k : Nat) (n : Int) : List Fun = match k { Zero ↦ Nil Fun;
+  Suc m ↦ Cons Fun (MkFun (λt. add_int t n) (same (λt. add_int t n))) (outs m (add_int n 1)) }
+fn every (os : List Fun) (s : Int) : Int = match os { Nil ↦ s; Cons o r ↦ match o { MkFun f _ ↦ every r (f s) } }
+fn answer (args : List Bytes) : Int = every (outs (nat args) 1) 3",
+            [3, 4, 6, 9],
+        ),
     ] {
         Program::new(declarations).answers(name, codes);
     }
@@ -277,16 +287,19 @@ fn answer (args : List Bytes) : Int =
     }
 }
 
-/// AC-1. Functions that write, from two places in the text, in the order of the list.
-#[test]
-fn functions_that_perform() {
-    let program = Program::of(&format!(
-        "{HEAD}
-def Writes = Bytes → HostIO FullAccess Unit
+const SAY: &str = "
 proc say (to : ConsoleStream) (a : Bytes) (b : Bytes) : HostIO FullAccess Unit visits [Console] =
   host_bind FullAccess (Result IOError Unit) Unit
     (host_console FullAccess (Result IOError Unit) (write to (bytes_concat a (bytes_concat b b\"\\n\"))))
     (λ_. host_pure FullAccess Unit MkUnit)
+";
+
+/// AC-1. Functions that write, from two places in the text, in the order of the list.
+#[test]
+fn functions_that_perform() {
+    let program = Program::of(&format!(
+        "{HEAD}{SAY}
+def Writes = Bytes → HostIO FullAccess Unit
 proc each (os : List Writes) (c : Bytes) : HostIO FullAccess Unit visits [FS, Console] = match os {{
   Nil ↦ host_pure FullAccess Unit MkUnit; Cons f r ↦ host_bind FullAccess Unit Unit (f c) (λ_. each r c) }}
 proc go (xs : List Bytes) (os : List Writes) : HostIO FullAccess Unit visits [FS, Console] = match xs {{
@@ -316,11 +329,78 @@ proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullA
     }
 }
 
+/// AC-1. Functions of an action, which drop it, perform it twice and perform it once. Giving
+/// the action to the function performs nothing.
+#[test]
+fn functions_of_an_action() {
+    let program = Program::of(&format!(
+        "{HEAD}{SAY}
+def Act = HostIO FullAccess Unit
+def Wrap = Act → Act
+const done : Act = host_pure FullAccess Unit MkUnit
+fn wraps (xs : List Bytes) : List Wrap = match xs {{
+  Nil ↦ Cons Wrap (λa. a) (Nil Wrap);
+  Cons x r ↦ Cons Wrap (λa. done) (Cons Wrap (λa. host_bind FullAccess Unit Unit a (λ_. a)) (wraps r)) }}
+proc each (os : List Wrap) (c : Bytes) : HostIO FullAccess Unit visits [FS, Console] = match os {{
+  Nil ↦ host_pure FullAccess Unit MkUnit;
+  Cons f r ↦ host_bind FullAccess Unit Unit (f (say ConsoleStream.Stdout c b\"\")) (λ_. each r (bytes_concat b\"y\" c)) }}
+proc main (input : ProcessInput) (_caps : ProgramCaps FullAccess) : HostIO FullAccess ExitCode visits [FS, Console] =
+  match input {{ MkProcessInput args _ _ ↦
+    host_bind FullAccess Unit ExitCode (each (wraps args) b\"x\") (λ_. host_pure FullAccess ExitCode ExitCode.Success) }}
+"
+    ));
+    let native = program
+        .built()
+        .unwrap_or_else(|refusal| panic!("{refusal}"));
+    for (arguments, said) in ["x\n", "yx\nyx\nyyx\n", "yx\nyx\nyyyx\nyyyx\nyyyyx\n"]
+        .into_iter()
+        .enumerate()
+    {
+        for ended in program.run(&native, arguments) {
+            assert!(ended.status.success(), "{arguments}: {ended:?}");
+            assert_eq!(String::from_utf8_lossy(&ended.stdout), said, "{arguments}");
+            assert!(ended.stderr.is_empty(), "{arguments}: {ended:?}");
+        }
+    }
+}
+
 /// AC-2. What a function computes before its next argument stays where it is: when the value
 /// is stored, also if nobody calls it, and when it gets the argument in front of it, also if
 /// its answer is dropped. An argument is computed though the function does not read it.
+///
+/// The last four: a stored function is handed to a parameter that is not stored. Finding it
+/// divides by the number of arguments, and for none or one nobody calls it. The kernel's
+/// check in the build cannot see a fault that got lost there, so these rows are what does.
 #[test]
 fn a_fault_is_not_lost_or_moved() {
+    let found = |declarations: &str, function: &str| {
+        format!(
+            "fn outs (k : Nat) (n : Int) : List (Int → Int) = match k {{ Zero ↦ no; Suc m ↦ Cons (Int → Int) (λt. add_int t n) (outs m (add_int n 1)) }}
+fn pick (a : Type) (d : a) (xs : List a) (n : Int) : a = match leq_int (div_int 100 n) 3 {{
+  True ↦ d; False ↦ match xs {{ Nil ↦ d; Cons x r ↦ x }} }}
+fn maybe (f : Int → Int) (n : Int) : Int = match leq_int n 1 {{ True ↦ 5; False ↦ f 2 }}
+{declarations}
+fn answer (args : List Bytes) : Int = let n : Int = count args in {function}"
+        )
+    };
+    let picked = "pick (Int → Int) (λt. add_int t 1) (outs (nat args) n) n";
+    let as_argument = found("", &format!("maybe ({picked}) n"));
+    let under_a_name = found("", &format!("let g : Int → Int = {picked} in maybe g n"));
+    let out_of_a_pair = found(
+        "fn mk (os : List (Int → Int)) (n : Int) : Pair (Int → Int) Int = match os {
+  Nil ↦ mk_pair (Int → Int) Int (λt. add_int t 9) (div_int 100 n); Cons f r ↦ mk_pair (Int → Int) Int f (div_int 100 n) }",
+        "maybe (mk (outs (nat args) n) n).1 n",
+    );
+    // No type of `Int → Bool` is stored, as `p` in `λb. p b` is one itself.
+    let beside_another_type = found(
+        "def Test = Int → Bool
+fn mk (a : Int) (n : Int) : Pair (Int → Int) Int = mk_pair (Int → Int) Int (λt. add_int t 1) (div_int 100 n)
+fn size (xs : List Test) : Int = match xs { Nil ↦ 0; Cons _ r ↦ add_int 1 (size r) }
+fn fill (p : Test) (k : Nat) (n : Int) : List (Int → Int) = match k { Zero ↦ no;
+  Suc m ↦ Cons (Int → Int) (mk (size (Cons Test (λb. p b) (Nil Test))) n).1 (fill p m n) }",
+        "let os : List (Int → Int) = fill (λb. leq_int b n) (Suc (nat args)) n in
+  match leq_int n 1 { True ↦ 5; False ↦ all os 1 }",
+    );
     for (name, declarations, codes) in [
         (
             "between two arguments, with the answer dropped",
@@ -353,6 +433,26 @@ fn outs (k : Nat) : List Two = match k { Zero ↦ Nil Two; Suc m ↦ Cons Two (�
 fn every (os : List Two) (n : Int) (s : Int) : Int = match os { Nil ↦ s; Cons f r ↦ every r n (f s (div_int 12 n)) }
 fn answer (args : List Bytes) : Int = every (outs (Suc Zero)) (count args) 5",
             [None, Some(5), Some(5), Some(5)],
+        ),
+        (
+            "a stored function as an argument",
+            &as_argument,
+            [None, Some(5), Some(4), Some(5)],
+        ),
+        (
+            "a stored function under a name",
+            &under_a_name,
+            [None, Some(5), Some(4), Some(5)],
+        ),
+        (
+            "a stored function out of a pair",
+            &out_of_a_pair,
+            [None, Some(5), Some(4), Some(5)],
+        ),
+        (
+            "out of a pair, beside a type that cannot be stored",
+            &beside_another_type,
+            [None, Some(5), Some(4), Some(5)],
         ),
     ] {
         Program::new(declarations).ends(name, codes);
@@ -442,5 +542,34 @@ fn answer (args : List Bytes) : Int = all (outs (nat args) 1) 3",
 fn answer (args : List Bytes) : Int = all (outs Bytes (λb. bytes_length b) args) 3",
             [3, 4],
         );
+    }
+    /// Boundary: eight function types, the functions of each of which call one of the type
+    /// before it twice. Each call holds all functions of its type, so the program would double
+    /// with each type. A type whose functions are too much together is not stored. Retired by a
+    /// package that makes such a call a definition.
+    #[test]
+    fn functions_that_call_each_other_through_many_types() {
+        let mut declarations = "fn of0 (xs : List Bytes) (n : Int) : List F0 = match xs { Nil ↦ Nil F0; Cons x r ↦
+  Cons F0 (λa. match a { Mk0 v ↦ add_int v n }) (Cons F0 (λa. match a { Mk0 v ↦ sub_int v n }) (of0 r (add_int n 1))) }"
+            .to_string();
+        let types = (0..=8).map(|k| format!("data A{k} = Mk{k} Int\ndef F{k} = A{k} → Int\n"));
+        declarations.insert_str(0, &types.collect::<String>());
+        for k in 1..=8 {
+            let of = k - 1;
+            declarations += &format!(
+                "
+fn of{k} (os : List F{of}) : List F{k} = match os {{ Nil ↦ Nil F{k}; Cons f r ↦
+  Cons F{k} (λa. match a {{ Mk{k} v ↦ add_int (f (Mk{of} v)) (f (Mk{of} 1)) }}) (Cons F{k} (λa. f (Mk{of} 2)) (Nil F{k})) }}"
+            );
+        }
+        let all = (1..=8).fold("of0 args 1".to_string(), |list, k| {
+            format!("of{k} ({list})")
+        });
+        declarations += &format!(
+            "
+fn end (os : List F8) (s : Int) : Int = match os {{ Nil ↦ s; Cons f r ↦ end r (f (Mk8 s)) }}
+fn answer (args : List Bytes) : Int = end ({all}) 3"
+        );
+        refused("eight types", &declarations, [3, 1]);
     }
 }
