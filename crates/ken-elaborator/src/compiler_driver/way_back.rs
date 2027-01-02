@@ -157,7 +157,7 @@ pub(super) fn with_way_back<T>(
 }
 
 /// Whether native code has no code for the program, so that another form of it may do.
-fn refuses_the_program(error: &NativeProgramBuildError) -> bool {
+pub(super) fn refuses_the_program(error: &NativeProgramBuildError) -> bool {
     match error {
         NativeProgramBuildError::Driver(error) => {
             matches!(error, CompilerDriverError::CheckedCoreBodyView { error, .. }

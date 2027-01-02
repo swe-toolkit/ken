@@ -4,7 +4,9 @@
 //! `spec/40-runtime/49-library-artifact-contract.md` §6, and the ruling
 //! `evt_55rtzva9cz43q`.
 //!
-//! **Promise class.** Durable invariants.
+//! **Promise class.** Durable invariants, with one transition sentinel: that the emission
+//! refuses the last program of `a_program_is_refused_as_from_source`. What the row says of
+//! a refusal is durable, and the program is only one that is refused today.
 //!
 //! **MEASURED:** the three files of a build from source and of one that loads its
 //! modules, octet for octet, or the text of the refusal; which modules were loaded, and
@@ -251,22 +253,49 @@ fn output (words : List Bytes) : Bytes =
         &["normalized native closure"],
     );
 
-    let list = format!(
-        "{import}
-fn through (steps : List (Int → Int)) (x : Int) : Int = match steps {{
-  Nil ↦ x;
-  Cons one rest ↦ through rest (one x) }}
-fn plan (words : List Bytes) : List (Int → Int) = match words {{
+    // Transition sentinel. Boundary: each function of the second list uses one of the first,
+    // which has its own type, and native code has no form for that. Retired by the package that
+    // retires `still_refused::a_function_that_uses_one_of_its_own_type` in
+    // `rt_native_functions_in_a_list`, and owed by it: the row then needs another program that
+    // the emission refuses.
+    let list = list_of_steps(
+        "
+fn twice (steps : List (Int → Int)) : List (Int → Int) = match steps {
   Nil ↦ Nil (Int → Int);
-  Cons word rest ↦ Cons (Int → Int) (λx. add_int (step x) (bytes_length word)) (plan rest) }}
-fn output (words : List Bytes) : Bytes =
-  match leq_int (through (plan words) 0) 3 {{ True ↦ b\"a\"; False ↦ b\"b\" }}
-"
+  Cons one rest ↦ Cons (Int → Int) (λx. one (one x)) (twice rest) }",
+        "twice (plan words)",
     );
     refused(
         both_ways(&folder, &list, &[], &[Way::Needed]),
         &["ObjectEmission"],
     );
+}
+
+/// A program that runs the functions in `steps`, a list, which may be made of `plan words`. Each
+/// function in that calls `step`, which the program takes from a module.
+fn list_of_steps(functions: &str, steps: &str) -> String {
+    format!(
+        "import Some.Steps (step)
+
+fn through (steps : List (Int → Int)) (x : Int) : Int = match steps {{
+  Nil ↦ x;
+  Cons one rest ↦ through rest (one x) }}
+fn plan (words : List Bytes) : List (Int → Int) = match words {{
+  Nil ↦ Nil (Int → Int);
+  Cons word rest ↦ Cons (Int → Int) (λx. add_int (step x) (bytes_length word)) (plan rest) }}{functions}
+fn output (words : List Bytes) : Bytes =
+  match leq_int (through ({steps}) 0) 3 {{ True ↦ b\"a\"; False ↦ b\"b\" }}
+"
+    )
+}
+
+/// LANG-NATIVE-FUNCTIONS-IN-A-LIST-MADE-AT-RUN-TIME. Native code is made of another form of
+/// the program, in which the functions of the list are data. That form is the same too.
+#[test]
+fn a_program_is_the_same_that_stores_functions() {
+    let folder = Folder::new(&[("Some/Steps", STEPS)]);
+    let program = list_of_steps("", "plan words");
+    files(both_ways(&folder, &program, &[], &[Way::Needed]));
 }
 
 // --- the command --------------------------------------------------------------

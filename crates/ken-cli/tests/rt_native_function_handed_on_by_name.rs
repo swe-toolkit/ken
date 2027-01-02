@@ -11,10 +11,9 @@
 //! the program computes with. **CLAIMED:** a definition, a primitive or a constructor may
 //! be handed on by its name, with some of its arguments, and as the answer of a choice, and
 //! what is given to it is computed once, before it is handed on. **GAP:** the listed forms.
-//! Refused are a list of functions, a recursive function that answers a function after it
-//! has done work or what can fault, and in a field of a record a choice between functions or
-//! a function with an argument that can fault. Functions that answer a host computation are
-//! not the subject of this file.
+//! Refused is a recursive function that answers a function after it has done work or what
+//! can fault. Lists of functions stand in `rt_native_functions_in_a_list.rs`. Functions that
+//! answer a host computation are not the subject of this file.
 
 #![cfg(target_os = "linux")]
 

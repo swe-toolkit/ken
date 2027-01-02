@@ -125,7 +125,7 @@ impl ClassInfo {
 }
 
 /// Projection metadata shared by every named-field owner.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct ProjectionInfo {
     type_id: GlobalId,
     head_param: Option<String>,
@@ -146,7 +146,7 @@ impl ProjectionInfo {
 }
 
 /// Metadata meaningful only for class owners and instance resolution.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct ClassOnlyInfo {
     param_kind: Option<Term>,
     field_purities: Vec<Option<DefKeyword>>,
@@ -169,14 +169,14 @@ impl ClassOnlyInfo {
 }
 
 /// The closed owner classification stored atomically with projection facts.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum NamedFieldKind {
     Class(ClassOnlyInfo),
     Record,
 }
 
 /// The sole private registry entry for every named-field owner.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct NamedFieldInfo {
     owner_name: String,
     projection: ProjectionInfo,
@@ -249,6 +249,7 @@ pub(crate) struct InstanceConstraintInfo {
 
 /// The typeclass environment: class registry, canonical instance registry,
 /// structural postulate IDs, and per-module tracking for the orphan check.
+#[derive(Clone)]
 pub struct ClassEnv {
     /// Every admitted class and record survives subsequent name occupancy.
     named_field_owners: HashMap<GlobalId, NamedFieldInfo>,

@@ -725,9 +725,30 @@ fn brackets_in_other_places_keep_their_outcomes() {
     }
 }
 
+/// The stack on which [`native_requests`] compiles: what `ken` gives its own compiler
+/// (`CLI_ELABORATION_STACK_BYTES`), so that the rows meet the compiler as a user does. A
+/// test's own thread has 2,048 KiB, which no user's compiler runs on.
+///
+/// Measured for `each_release_runs_before_what_follows_its_bracket` in an unoptimized build,
+/// in steps of 8 KiB: it needs 2,016 KiB at 1b1bc29ce and 2,000 KiB at e63cf0dbe. 256 MiB is
+/// 130 times as much. The stack is stated here, so `RUST_MIN_STACK` does not change it.
+const COMPILER_STACK_BYTES: usize = 256 * 1024 * 1024;
+
 /// What the native program asks of its host, in order: the text of a write, or
 /// a name for the request. The interpreter asks the same, with the same answers.
 fn native_requests(source: &str, files: &[&str]) -> Vec<String> {
+    let requests = std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("brackets-in-sequence".to_owned())
+            .stack_size(COMPILER_STACK_BYTES)
+            .spawn_scoped(scope, || requests_of_both_lanes(source, files))
+            .expect("a thread with a stated stack starts")
+            .join()
+    });
+    requests.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+fn requests_of_both_lanes(source: &str, files: &[&str]) -> Vec<String> {
     use ken_runtime::CanonicalRequestV1 as Request;
     use std::os::unix::ffi::OsStrExt;
 

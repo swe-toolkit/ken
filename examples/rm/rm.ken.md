@@ -1,19 +1,20 @@
 # `rm`: remove files and directory trees
 
-`rm [-r] [-R] [-f] [-d] [-v] [--] FILE...` removes each FILE, as GNU `rm` 9.7
-does with `LC_ALL=C`. It writes the same stdout and stderr, exits with the
-same status, and leaves the same files behind. Run it with filesystem write
-access, from the directory the operands are relative to:
+`rm [OPTION]... FILE...` removes each FILE, as GNU `rm` 9.7 does with
+`LC_ALL=C`. It writes the same stdout and stderr, exits with the same status,
+and leaves the same files behind. Run it with filesystem write access, from the
+directory the operands are relative to:
 
 ```sh
-ken run examples/rm/rm.ken.md -- [-r] [-R] [-f] [-d] [-v] [--] FILE...
+ken run examples/rm/rm.ken.md -- [OPTION]... FILE...
 ```
 
-- **`-r`, `-R`** remove a directory with everything in it.
-- **`-d`** removes an empty directory.
-- **`-f`** says nothing about a FILE that is not there, and accepts a command
-  line without a FILE.
-- **`-v`** names each thing it removed.
+- **`-r`, `-R`, `--recursive`** remove a directory with everything in it.
+- **`-d`, `--dir`** removes an empty directory.
+- **`-f`, `--force`** says nothing about a FILE that is not there, and accepts a
+  command line without a FILE.
+- **`-v`, `--verbose`** names each thing it removed.
+- **`--help`, `--version`** print this tool's text and exit.
 
 **A symbolic link is never followed.** `rm` removes the link and leaves alone
 what it leads to, both for a FILE and for an entry inside a tree.
@@ -44,8 +45,6 @@ first.
 ```ken
 program capabilities FS FullAccess "/", RootExecution Allow
 
-import Capability.Console.Text (write)
-
 import Capability.Filesystem.Authority
   (FS, file_metadata, remove_directory, remove_file, withDirectory)
 
@@ -56,19 +55,38 @@ import Capability.Filesystem.Path.Resolve
 
 import Capability.Filesystem.TreeWalk (entry_metadata, is_same_file, one_last_slash)
 
-import Capability.Process.Environment (environment_value)
+import Capability.Process.Exit (host_bind, host_fs, host_pure)
 
-import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    Letters,
+    LongText,
+    MkDescribed,
+    OwnText,
+    Plain,
+    Refusal,
+    RefusalWith,
+    TwoDashes,
+    ValueMayFollow,
+    ValueRule,
+    Valueless,
+    first_operand_ends,
+    letter,
+    letter_and_name,
+    misuse,
+    only_name,
+    options_help,
+    read_described,
+    shape_of)
 
-import Capability.System.ErrorText
-  (LostOutput,
-    NoneLost,
-    after_message,
-    after_write,
-    errno_text,
-    io_error_text,
-    resource_io_error,
-    write_error_text)
+import Capability.Process.Report
+  (Report, complain, finish, finish_early, no_report, put_text, stop)
+
+import Capability.System.ErrorText (errno_text, io_error_text, resource_error_text)
 
 import Capability.System.IO
   (DirectoryExceeded,
@@ -86,15 +104,15 @@ import Capability.System.Resource
     ResourceBracketReleaseError,
     ResourceBracketBodyAndReleaseError)
 
-import Core.Classes.LawfulClasses (bool_and, bool_or)
+import Core.Classes.LawfulClasses (bool_and, bool_or, bytes_deceq_eq)
+
+import Data.Binary.BytesJoin (around, bytes_join)
 
 import Data.Collections.Derived (map, reverse)
 
 import Data.Filesystem.Metadata (metadata_kind)
 
 import Data.Numeric.Nat.Arithmetic (mul)
-
-import Data.Sums.Combinators (is_some)
 
 import Data.Text.ShellEscape (shell_escape_always_bytes, shell_escape_bytes)
 
@@ -106,44 +124,42 @@ proc main
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput argv env working ↦
-          match parse
-            (is_some Bytes (environment_value b"POSIXLY_CORRECT" env))
-            (MkOptions False False False False)
-            argv {
-            Refused problem ↦
-              host_bind
-                FullAccess
-                Bytes
-                ExitCode
-                (hint cap argv)
-                (λadvice. refuse problem advice);
-            Parsed options operands ↦
-              match operands {
-                Nil ↦
-                  match forced options {
-                    True ↦ host_pure FullAccess ExitCode ExitCode.Success;
-                    False ↦ refuse (t "missing operand") b""
-                  };
-                Cons _ _ ↦
-                  host_bind
-                    FullAccess
-                    Status
-                    ExitCode
-                    (remove_operands
-                      cap
-                      working
-                      options
-                      bound
-                      operands
-                      (MkStatus False NoneLost))
-                    (λstatus. finish status)
+          match read_options (first_operand_ends env) argv {
+            Err ending ↦ end_early cap argv ending;
+            Ok settings ↦
+              match settings {
+                MkSettings options operands ↦
+                  match reverse Bytes operands {
+                    Nil ↦
+                      match forced options {
+                        True ↦ host_pure FullAccess ExitCode ExitCode.Success;
+                        False ↦ finish_early FullAccess b"rm" (misuse b"rm" b"missing operand")
+                      };
+                    Cons first rest ↦
+                      host_bind
+                        FullAccess
+                        Status
+                        ExitCode
+                        (remove_operands
+                          cap
+                          working
+                          options
+                          bound
+                          (Cons Bytes first rest)
+                          (MkStatus False no_report))
+                        (λstatus.
+                          match status {
+                            MkStatus _ report ↦ finish FullAccess b"rm" report
+                          })
+                  }
               }
           }
       }
   }
 
--- Whether something could not be removed, and what became of the `-v` lines.
-data Status = MkStatus Bool LostOutput
+-- Whether something in the directory that is being removed stays, and the messages and `-v`
+-- lines of the run.
+data Status = MkStatus Bool Report
 
 proc remove_operands
       (cap : Cap FullAccess)
@@ -172,14 +188,18 @@ GNU reads options anywhere among the operands, until `--`; every argument after
 `--` is an operand. With `POSIXLY_CORRECT` in the environment, even empty, the
 first operand ends the options too: `rm d -r` then keeps the directory `d`, and
 looks for a file `-r`. A `--` after that operand is an operand itself. Letters
-may share a cluster (`-rf`). A lone dash and an empty argument are operands. Any
-other option letter, and any long option, ends the run with GNU's message and
-its `Try` line. The first refused option in argument order is the one named.
+may share a cluster (`-rf`). A lone dash and an empty argument are operands. The
+first refused option in argument order is the one named.
 
-A refused option is often a file whose name starts with a dash. GNU then says
-how to remove it. It looks at every argument that starts with a dash and has
-something after it, `--` and the arguments after it included, and names the
-first one that is there:
+`Capability.Process.Options` does this, and makes the text of `--help` from
+`options`. They stand in the order in which GNU lists the names if a start fits
+several, and every name that GNU knows is there. So a start never means
+something here that it does not mean to GNU.
+
+An option that GNU does not know either is often a file whose name starts with a
+dash. GNU then says how to remove it. It looks at every argument that starts
+with a dash and has something after it, `--` and the arguments after it
+included, and names the first one that is there:
 
     rm: invalid option -- 'x'
     Try 'rm ./-x' to remove the file '-x'.
@@ -209,92 +229,210 @@ fn verbose (options : Options) : Bool =
     MkOptions _ _ _ yes ↦ yes
   }
 
-data Argument = Operand | EndOfOptions | LongOption | ShortOptions (List UInt8)
+-- The tool's own name for each option. `Unsupported` holds what the message shows.
+data Meaning =
+  Recurses
+  | Forces
+  | TakesEmpty
+  | Tells
+  | Unsupported Bytes
+  | PrintsHelp
+  | PrintsVersion
 
-fn argument_kind (argument : Bytes) : Argument =
-  match bytes_to_list argument {
-    Nil ↦ Operand;
-    Cons dash rest ↦
-      match is_byte dash (45 : Int) {
-        False ↦ Operand;
-        True ↦
-          match rest {
-            Nil ↦ Operand;
-            Cons second more ↦
-              match is_byte second (45 : Int) {
-                False ↦ ShortOptions rest;
-                True ↦
-                  match more {
-                    Nil ↦ EndOfOptions;
-                    Cons _ _ ↦ LongOption
-                  }
-              }
+const options : List (Described Meaning) =
+  Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'f'
+      Proved
+      b"--force"
+      Valueless
+      b"say nothing of a FILE that is not there"
+      Forces)
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter 'i' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-i")
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter 'I' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-I")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--interactive" (Nil Bytes))
+        (ValueMayFollow b"")
+        b"--interactive")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--one-file-system" (Nil Bytes))
+        Valueless
+        b"--one-file-system")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--no-preserve-root" (Nil Bytes))
+        Valueless
+        b"--no-preserve-root")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--preserve-root" (Nil Bytes))
+        (ValueMayFollow b"")
+        b"--preserve-root")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"---presume-input-tty" (Nil Bytes))
+        Valueless
+        b"---presume-input-tty")
+    (Cons
+      (Described Meaning)
+      (MkDescribed
+        Meaning
+        (Cons UInt8 (letter 'r' Proved) (Cons UInt8 (letter 'R' Proved) (Nil UInt8)))
+        (Cons Bytes b"--recursive" (Nil Bytes))
+        Valueless
+        (Cons Bytes b"remove directories with everything in them" (Nil Bytes))
+        Recurses)
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        'd'
+        Proved
+        b"--dir"
+        Valueless
+        b"remove empty directories"
+        TakesEmpty)
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        'v'
+        Proved
+        b"--verbose"
+        Valueless
+        b"print each thing that is removed"
+        Tells)
+    (Cons
+      (Described Meaning)
+      (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+    (Cons
+      (Described Meaning)
+      (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+    (Nil (Described Meaning))))))))))))))
+
+-- An option that the tool knows only to refuse. It has no line in the help.
+fn refused
+      (letters : List UInt8) (longs : List Bytes) (rule : ValueRule) (shown : Bytes)
+    : Described Meaning =
+  MkDescribed Meaning letters longs rule (Nil Bytes) (Unsupported shown)
+
+const help_text : Bytes =
+  bytes_join
+    (Cons Bytes b"usage: rm [OPTION]... FILE...\n"
+    (Cons Bytes b"Remove each FILE. A link is removed itself, and never followed.\n"
+    (Cons Bytes b"\n"
+    (Cons Bytes (options_help Meaning options)
+    (Nil Bytes)))))
+
+-- The operands come newest first.
+data Settings = MkSettings Options (List Bytes)
+
+fn read_options (posix : Bool) (argv : List Bytes) : Result Ending Settings =
+  read_described
+    Meaning
+    Settings
+    b"rm"
+    options
+    posix
+    after_argument
+    (MkSettings (MkOptions False False False False) (Nil Bytes))
+    argv
+
+fn after_argument (seen : Settings) (chosen : Chosen Meaning) : Result Ending Settings =
+  match seen {
+    MkSettings (MkOptions r f d v) operands ↦
+      match chosen {
+        ChosenOperand operand ↦
+          Ok Ending Settings (MkSettings (MkOptions r f d v) (Cons Bytes operand operands));
+        ChosenOption meaning _ ↦
+          match meaning {
+            Recurses ↦ Ok Ending Settings (MkSettings (MkOptions True f d v) operands);
+            Forces ↦ Ok Ending Settings (MkSettings (MkOptions r True d v) operands);
+            TakesEmpty ↦ Ok Ending Settings (MkSettings (MkOptions r f True v) operands);
+            Tells ↦ Ok Ending Settings (MkSettings (MkOptions r f d True) operands);
+            Unsupported shown ↦
+              Err Ending Settings (Refusal (around b"unsupported option '" shown b"'"));
+            PrintsHelp ↦ Err Ending Settings (OwnText help_text);
+            PrintsVersion ↦ Err Ending Settings (OwnText b"rm (Ken examples)\n")
           }
       }
   }
+```
 
--- The options so far, or the first letter that is none.
-data Letters = Flags Options | BadLetter UInt8
+The advice stands between the problem and the `Try` line, which the reader has put
+behind it. A refusal without that line is about an option that GNU knows, and gets no
+advice.
 
-fn letters (options : Options) (cluster : List UInt8) : Letters =
-  match cluster {
-    Nil ↦ Flags options;
-    Cons letter more ↦
-      match options {
-        MkOptions r f d v ↦
-          match uint8_to_int letter {
-            114 ↦ letters (MkOptions True f d v) more;
-            82 ↦ letters (MkOptions True f d v) more;
-            102 ↦ letters (MkOptions r True d v) more;
-            100 ↦ letters (MkOptions r f True v) more;
-            118 ↦ letters (MkOptions r f d True) more;
-            _ ↦ BadLetter letter
-          }
+```ken
+proc end_early
+      (cap : Cap FullAccess) (argv : List Bytes) (ending : Ending)
+    : HostIO FullAccess ExitCode
+    visits [FS, Console] =
+  match ending {
+    OwnText _ ↦ finish_early FullAccess b"rm" ending;
+    RefusalWith _ _ ↦ finish_early FullAccess b"rm" ending;
+    Refusal text ↦
+      match before_try_line text {
+        None ↦ finish_early FullAccess b"rm" ending;
+        Some problem ↦
+          host_bind
+            FullAccess
+            Bytes
+            ExitCode
+            (hint cap argv)
+            (λadvice.
+              stop FullAccess b"rm" (bytes_concat problem (bytes_concat advice try_line)))
       }
   }
 
-data Parse = Parsed Options (List Bytes) | Refused Bytes
-
--- `posix` says whether the first operand ends the options.
-fn parse (posix : Bool) (options : Options) (args : List Bytes) : Parse =
-  match args {
-    Nil ↦ Parsed options (Nil Bytes);
-    Cons argument rest ↦
-      match argument_kind argument {
-        Operand ↦
-          match posix {
-            True ↦ Parsed options args;
-            False ↦
-              match parse posix options rest {
-                Refused problem ↦ Refused problem;
-                Parsed later operands ↦ Parsed later (Cons Bytes argument operands)
-              }
-          };
-        EndOfOptions ↦ Parsed options rest;
-        LongOption ↦ Refused (around b"unrecognized option '" argument b"'");
-        ShortOptions cluster ↦
-          match letters options cluster {
-            BadLetter letter ↦
-              Refused
-                (around
-                  b"invalid option -- '"
-                  (list_to_bytes (Cons UInt8 letter (Nil UInt8)))
-                  b"'");
-            Flags now ↦ parse posix now rest
-          }
-      }
+const try_line : Bytes =
+  match misuse b"rm" b"" {
+    Refusal text ↦ text;
+    RefusalWith _ text ↦ text;
+    OwnText text ↦ text
   }
 
--- The advice for a refused option, or nothing.
+fn before_try_line (text : Bytes) : Option Bytes =
+  let problem_length : Int =
+    sub_int (bytes_length text) (bytes_length try_line)
+  in
+    match bytes_slice text problem_length (bytes_length try_line) {
+      None ↦ None Bytes;
+      Some last ↦
+        match bytes_deceq_eq last try_line {
+          True ↦ bytes_slice text 0 problem_length;
+          False ↦ None Bytes
+        }
+    }
+
+-- The advice with the newline before it, or nothing.
 proc hint (cap : Cap FullAccess) (args : List Bytes) : HostIO FullAccess Bytes visits [FS] =
   match args {
     Nil ↦ host_pure FullAccess Bytes b"";
     Cons argument rest ↦
-      match argument_kind argument {
-        Operand ↦ hint cap rest;
-        EndOfOptions ↦ hint_file cap argument rest;
-        LongOption ↦ hint_file cap argument rest;
-        ShortOptions _ ↦ hint_file cap argument rest
+      match shape_of argument {
+        Plain ↦ hint cap rest;
+        TwoDashes ↦ hint_file cap argument rest;
+        LongText _ ↦ hint_file cap argument rest;
+        Letters _ ↦ hint_file cap argument rest
       }
   }
 
@@ -315,8 +453,8 @@ proc hint_file
             FullAccess
             Bytes
             (bytes_concat
-              (around b"Try 'rm ./" (shell_escape_bytes argument) b"' to remove the file ")
-              (bytes_concat (shell_escape_always_bytes argument) b".\n"))
+              (around b"\nTry 'rm ./" (shell_escape_bytes argument) b"' to remove the file ")
+              (bytes_concat (shell_escape_always_bytes argument) b"."))
       })
 ```
 
@@ -376,7 +514,7 @@ proc remove_operand
             };
           Cons _ _ ↦
             match ending segments {
-              Plain ↦
+              Ordinary ↦
                 host_bind
                   FullAccess
                   Found
@@ -525,11 +663,11 @@ fn last_name (segments : List (List UInt8)) : Bytes =
       }
   }
 
-data Ending = Plain | Dot | DotDot
+data LastName = Ordinary | Dot | DotDot
 
-fn ending (segments : List (List UInt8)) : Ending =
+fn ending (segments : List (List UInt8)) : LastName =
   match segments {
-    Nil ↦ Plain;
+    Nil ↦ Ordinary;
     Cons segment rest ↦
       match rest {
         Nil ↦ segment_ending segment;
@@ -537,11 +675,11 @@ fn ending (segments : List (List UInt8)) : Ending =
       }
   }
 
-fn segment_ending (segment : List UInt8) : Ending =
+fn segment_ending (segment : List UInt8) : LastName =
   match list_to_bytes segment {
     b"." ↦ Dot;
     b".." ↦ DotDot;
-    _ ↦ Plain
+    _ ↦ Ordinary
   }
 
 fn all_but_last (segments : List (List UInt8)) : List (List UInt8) =
@@ -559,7 +697,7 @@ fn ends_in_slash (octets : List UInt8) : Bool =
     Nil ↦ False;
     Cons octet rest ↦
       match rest {
-        Nil ↦ is_byte octet (47 : Int);
+        Nil ↦ eq_int (uint8_to_int octet) 47;
         Cons _ _ ↦ ends_in_slash rest
       }
   }
@@ -891,7 +1029,7 @@ proc remove_full
     : HostIO FullAccess Status
     visits [FS, Console] =
   match status {
-    MkStatus before output ↦
+    MkStatus before earlier ↦
       host_bind
         FullAccess
         Status
@@ -905,7 +1043,7 @@ proc remove_full
           (bytes_concat path b"/")
           prefix
           names
-          (MkStatus False output))
+          (MkStatus False earlier))
         (λinside.
           match inside {
             MkStatus stayed now ↦
@@ -1005,7 +1143,7 @@ proc list_directory
             match bracket {
               ResourceBracketOk listing ↦ listing;
               ResourceBracketBodyError listing ↦ listing;
-              ResourceBracketReleaseError problem ↦ Unread (resource_reason problem);
+              ResourceBracketReleaseError problem ↦ Unread (resource_error_text problem);
               ResourceBracketBodyAndReleaseError listing _ ↦ listing
             }
         }))
@@ -1033,7 +1171,7 @@ proc read_names
       listed
         (match read {
           DirectoryListed entries ↦ Names (map DirEntry Bytes entry_name entries);
-          DirectoryUnreadable _ problem ↦ Unread (resource_reason problem);
+          DirectoryUnreadable _ problem ↦ Unread (resource_error_text problem);
           DirectoryExceeded _ ↦ Unread file_too_large
         }))
 
@@ -1088,18 +1226,15 @@ proc removal
       })
 
 proc announce (line : Bytes) (status : Status) : HostIO FullAccess Status visits [Console] =
-  host_bind
-    FullAccess
-    (Result IOError Unit)
-    Status
-    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout line))
-    (λwritten.
-      host_pure
+  match status {
+    MkStatus stayed report ↦
+      host_bind
         FullAccess
+        Report
         Status
-        (match status {
-          MkStatus stayed output ↦ MkStatus stayed (after_write written output)
-        }))
+        (put_text FullAccess line report)
+        (λlater. host_pure FullAccess Status (MkStatus stayed later))
+  }
 
 proc fail
       (options : Options) (label : Bytes) (reason : IOError) (status : Status)
@@ -1151,12 +1286,12 @@ proc report
       (label : Bytes) (reason : Bytes) (status : Status)
     : HostIO FullAccess Status
     visits [Console] =
-  complain
+  stays
     (bytes_concat (around b"cannot remove " (shell_escape_always_bytes label) b": ") reason)
     status
 
 proc refuse_root (label : Bytes) (status : Status) : HostIO FullAccess Status visits [Console] =
-  complain
+  stays
     (bytes_concat
       (around
         b"it is dangerous to operate recursively on "
@@ -1169,25 +1304,23 @@ proc refuse_root (label : Bytes) (status : Status) : HostIO FullAccess Status vi
     status
 
 proc refuse_dots (label : Bytes) (status : Status) : HostIO FullAccess Status visits [Console] =
-  complain
+  stays
     (bytes_concat
       b"refusing to remove '.' or '..' directory: skipping "
       (shell_escape_always_bytes label))
     status
 
-proc complain (message : Bytes) (status : Status) : HostIO FullAccess Status visits [Console] =
-  host_bind
-    FullAccess
-    (Result IOError Unit)
-    Status
-    (host_console
-      FullAccess
-      (Result IOError Unit)
-      (write ConsoleStream.Stderr (around b"rm: " message b"\n")))
-    (λ_.
-      match status {
-        MkStatus _ output ↦ host_pure FullAccess Status (MkStatus True (after_message output))
-      })
+-- Something stays, and the message says what.
+proc stays (message : Bytes) (status : Status) : HostIO FullAccess Status visits [Console] =
+  match status {
+    MkStatus _ report ↦
+      host_bind
+        FullAccess
+        Report
+        Status
+        (complain FullAccess b"rm" message report)
+        (λlater. host_pure FullAccess Status (MkStatus True later))
+  }
 
 fn cause (problem : FileError) : IOError =
   match problem {
@@ -1195,15 +1328,7 @@ fn cause (problem : FileError) : IOError =
   }
 ```
 
-A `ResourceError` that is no host error prints `Unrecognized error`.
-
 ```ken
-fn resource_reason (problem : ResourceError) : Bytes =
-  match resource_io_error problem {
-    Some reason ↦ io_error_text reason;
-    None ↦ b"Unrecognized error"
-  }
-
 const name_too_long : Bytes = errno_text 36
 
 const file_too_large : Bytes = errno_text 27
@@ -1221,46 +1346,7 @@ GNU gives the reason for a failed write only if it is still known at the end.
 A message on stderr after the last lost line makes GNU forget it, and the line
 is then `rm: write error`.
 
-```ken
-proc finish (status : Status) : HostIO FullAccess ExitCode visits [Console] =
-  match status {
-    MkStatus stayed output ↦
-      match write_error_text output {
-        Some problem ↦ say (around b"rm: " problem b"\n");
-        None ↦
-          host_pure
-            FullAccess
-            ExitCode
-            (match stayed {
-              True ↦ ExitCode.Failure 1;
-              False ↦ ExitCode.Success
-            })
-      }
-  }
-
-proc refuse (problem : Bytes) (advice : Bytes) : HostIO FullAccess ExitCode visits [Console] =
-  say
-    (bytes_concat
-      (around b"rm: " problem b"\n")
-      (bytes_concat advice b"Try 'rm --help' for more information.\n"))
-
--- Writes `message` to stderr and exits with 1. A failure to write it is not
--- reported.
-proc say (message : Bytes) : HostIO FullAccess ExitCode visits [Console] =
-  host_bind
-    FullAccess
-    (Result IOError Unit)
-    ExitCode
-    (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stderr message))
-    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure 1))
-
-fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
-  bytes_concat before (bytes_concat text after)
-
-fn is_byte (octet : UInt8) (code : Int) : Bool = eq_int (uint8_to_int octet) code
-
-fn t (text : String) : Bytes = bytes_encode text
-```
+`Capability.Process.Report` gives the code.
 
 ## Divergences from GNU
 
@@ -1275,12 +1361,13 @@ refusal is reported under `-f` too.
 - **No question.** At a terminal GNU asks before it removes a write-protected
   file. The tool never asks. It removes the file, as GNU does when standard
   input is not a terminal, and for root.
-- **Other options.** `-i`, `-I` and every long option, `--help` included, are
-  refused in the words GNU has for an option that it does not know.
+- **Other options.** `-i`, `-I`, `--interactive`, `--one-file-system`,
+  `--preserve-root` and `--no-preserve-root` are refused by name.
+- **`--help` and `--version`** print this tool's own text.
 - **A pipe whose reader has gone.** `ken` ignores SIGPIPE. So the tool removes
-  every FILE, reports `write error: Broken pipe` and exits 1, as GNU does where
-  that signal is ignored. Where it is not, it ends GNU at its next message or when
-  enough `-v` lines have been written, and the later files stay.
+  every FILE and exits with 1, and says nothing about the pipe. That signal ends
+  GNU at its next message or when enough `-v` lines have been written, and the
+  later files stay.
 - **A closed standard output** takes every `-v` line, with exit 0. GNU prints
   `write error: Bad file descriptor` and exits 1.
 

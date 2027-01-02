@@ -158,6 +158,32 @@ fn answer (n : Int) : Int =
     );
 }
 
+/// LANG-NATIVE-FUNCTIONS-IN-A-LIST-MADE-AT-RUN-TIME. The program stores functions in a list
+/// that it makes while it runs, and two exports get the list: one for lists of any type, and
+/// one whose type names functions. Neither has a native name, so the program compiles them
+/// from their checked bodies, like its own code. The order of the list decides the answer.
+#[test]
+fn exports_get_a_list_of_functions_that_the_run_makes() {
+    let library = "pub fn turned (a : Type) (xs : List a) (to : List a) : List a = match xs {
+  Nil ↦ to; Cons x r ↦ turned a r (Cons a x to) }
+pub fn total (fs : List (Int → Int)) (s : Int) : Int = match fs { Nil ↦ s; Cons f r ↦ total r (f s) }
+";
+    let program = "import L (turned, total)
+
+fn outs (k : Nat) (n : Int) : List (Int → Int) = match k { Zero ↦ Nil (Int → Int);
+  Suc m ↦ Cons (Int → Int) (λt. add_int (mul_int t (2 : Int)) n) (outs m (add_int n (1 : Int))) }
+fn answer (n : Int) : Int =
+  let k : Nat = match leq_int n (4 : Int) { True ↦ Suc Zero; False ↦ Suc (Suc Zero) } in
+  total (turned (Int → Int) (outs k n) (Nil (Int → Int))) n
+";
+    both_answer(
+        &[("L", library, &["turned", "total"])],
+        &[],
+        program,
+        &[(&["3", "8"], "9\n58\n")],
+    );
+}
+
 /// One call in the source is one call at run time. The control writes an octet for
 /// each.
 #[test]

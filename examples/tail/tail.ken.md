@@ -157,13 +157,7 @@ import Capability.System.Resource
 import Capability.Time.Monotonic (monotonic_now, sleep_until)
 
 import Core.Classes.LawfulClasses
-  (DecEq_instance_Bytes,
-    DecEq_instance_UInt8,
-    bool_and,
-    bool_not,
-    bool_or,
-    bytes_deceq_eq,
-    leq_nat)
+  (DecEq_instance_Bytes, DecEq_instance_UInt8, bool_and, bool_not, bool_or, leq_nat)
 
 import Core.Logic.Transport (cong, sym, trans)
 
@@ -176,6 +170,8 @@ import Data.Numeric.Nat.Order (leq_nat_add_mono)
 import Core.Logic.Conjunction (And)
 
 import Data.Binary.BytesJoin (around, bytes_join, one_octet)
+
+import Data.Binary.BytesPrefix (starts_with)
 
 import Data.Collections.Derived (contains, list_append, map)
 
@@ -516,20 +512,14 @@ fn follow_word (seen : Settings) (word : Bytes) : Result Ending Settings =
   match word {
     b"" ↦ bad_follow b"ambiguous argument " word;
     _ ↦
-      match is_start_of word b"descriptor" {
+      match starts_with word b"descriptor" {
         True ↦ Ok Ending Settings (with_follow ByDescriptor seen);
         False ↦
-          match is_start_of word b"name" {
+          match starts_with word b"name" {
             True ↦ Ok Ending Settings (with_follow ByName seen);
             False ↦ bad_follow b"invalid argument " word
           }
       }
-  }
-
-fn is_start_of (start : Bytes) (text : Bytes) : Bool =
-  match bytes_slice text 0 (bytes_length start) {
-    None ↦ False;
-    Some found ↦ bytes_deceq_eq found start
   }
 
 fn bad_follow (problem : Bytes) (word : Bytes) : Result Ending Settings =

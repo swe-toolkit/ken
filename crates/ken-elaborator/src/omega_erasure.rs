@@ -22,6 +22,7 @@ mod harmless_parameters;
 mod kept_choice;
 mod kept_functions;
 mod names_written_out;
+mod stored_functions;
 mod taken_apart;
 pub(crate) use answers_functions::{all_arguments, with_all_arguments};
 use children_results::{
@@ -39,6 +40,9 @@ use kept_functions::{
 };
 use names_written_out::domains_of;
 pub(crate) use names_written_out::{write_out_names, PassedFunctions};
+pub(crate) use stored_functions::{
+    stores_functions, with_stored_functions, Storing, WithStoredFunctions,
+};
 pub(crate) use taken_apart::{pass_parts, take_apart};
 
 /// Kernel inference over a normalized body. `ken_kernel::normalize` drops the
@@ -6947,7 +6951,7 @@ mod tests {
             env,
             Vec::new(),
             &BTreeSet::from([probe]),
-            probe,
+            (probe, None),
             &[numbers.int_id],
             &[numbers.float_id],
             &folds,

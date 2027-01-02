@@ -143,12 +143,13 @@ pub use trace::{
 ///
 /// The container is visible so structural tests can classify every `ElabEnv`
 /// namespace, but its maps are private and cannot act as source namespaces.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct SpaceElaborationMetadata {
     initial_states: HashMap<String, GlobalId>,
 }
 
 /// The surface-level elaboration environment.
+#[derive(Clone)]
 pub struct ElabEnv {
     pub env: GlobalEnv,
     pub globals: HashMap<String, GlobalId>,

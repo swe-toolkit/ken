@@ -73,9 +73,11 @@ import Capability.Process.Options
 import Capability.Process.Report
   (Report, finish, finish_early, no_report, put_text, report_write, stop)
 
-import Core.Classes.LawfulClasses (bool_and, bool_or)
+import Core.Classes.LawfulClasses (bool_or)
 
 import Data.Binary.BytesJoin (bytes_join)
+
+import Data.Binary.BytesPrefix (starts_with)
 
 import Data.Collections.Derived (reverse)
 
@@ -275,18 +277,7 @@ fn ends_in_s (letters : List UInt8) : Bool =
   }
 
 -- A start of `separator` without a `=`.
-fn wants_value (name : List UInt8) : Bool = is_start name (bytes_to_list b"separator")
-
-fn is_start (start : List UInt8) (text : List UInt8) : Bool =
-  match start {
-    Nil ↦ True;
-    Cons first more ↦
-      match text {
-        Nil ↦ False;
-        Cons other rest ↦
-          bool_and (eq_int (uint8_to_int first) (uint8_to_int other)) (is_start more rest)
-      }
-  }
+fn wants_value (name : List UInt8) : Bool = starts_with (list_to_bytes name) b"separator"
 ```
 
 ## Operands

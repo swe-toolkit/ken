@@ -37,7 +37,7 @@ pub(crate) struct TakenApart {
 }
 
 /// The type of a function whose answer is no type.
-fn is_function_type(env: &GlobalEnv, ctx: &Context, ty: &Term) -> bool {
+pub(super) fn is_function_type(env: &GlobalEnv, ctx: &Context, ty: &Term) -> bool {
     let mut ctx = ctx.clone();
     let mut ty = whnf(env, &ctx, ty);
     let mut arrows = 0;

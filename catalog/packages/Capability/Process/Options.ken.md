@@ -49,6 +49,8 @@ import Core.Logic.Transport (cong, trans)
 
 import Data.Binary.BytesJoin (around, bytes_join, one_octet)
 
+import Data.Binary.BytesPrefix (starts_with)
+
 import Data.Collections.Derived
   (concat_map, contains, filter, list_append, list_concat, map, reverse, reverse_onto)
 
@@ -775,6 +777,7 @@ Some options do something at once, such as printing a warning, also if a later
 argument ends the run. `read_up_to_ending` gives the ending and the state before
 the argument that brings it. It reads the arguments as `read_valued_arguments`
 does, and once more, one at a time, if they end the run.
+`read_described_up_to_ending` does the same for described options.
 
 ```ken
 pub data Reading s = MkReading s (Option Ending)
@@ -800,6 +803,24 @@ pub fn read_up_to_ending
     argv
     (read_valued_arguments a s tool names takes first_ends step seen argv)
 
+pub fn read_described_up_to_ending
+      (a : Type)
+      (s : Type)
+      (tool : Bytes)
+      (options : List (Described a))
+      (first_ends : Bool)
+      (step : s → Chosen a → Result Ending s)
+      (seen : s)
+      (argv : List Bytes)
+    : Reading s =
+  reading_of
+    s
+    first_ends
+    (read_described a s tool options first_ends step)
+    seen
+    argv
+    (read_described a s tool options first_ends step seen argv)
+
 fn reading_of
       (s : Type)
       (first_ends : Bool)
@@ -810,38 +831,44 @@ fn reading_of
     : Reading s =
   match whole {
     Ok state ↦ MkReading s state (None Ending);
-    Err ending ↦ up_to_ending s first_ends read ending seen argv
+    Err ending ↦ up_to_ending s first_ends read ending seen (None Bytes) argv
   }
 
--- An option is one argument, or two if the second is its value. `read` tells which.
+-- An option is one argument, or two if the second is its value. `held` is an argument
+-- that could not be read by itself, and may be such an option.
 fn up_to_ending
       (s : Type)
       (first_ends : Bool)
       (read : s → List Bytes → Result Ending s)
       (ending : Ending)
       (seen : s)
+      (held : Option Bytes)
       (argv : List Bytes)
     : Reading s =
   match argv {
     Nil ↦ MkReading s seen (Some Ending ending);
     Cons first rest ↦
-      match begins_operands first_ends (shape_of first) {
+      match bool_and (is_none held) (begins_operands first_ends (shape_of first)) {
         True ↦ MkReading s seen (Some Ending ending);
         False ↦
-          match read seen (Cons Bytes first (Nil Bytes)) {
-            Ok later ↦ up_to_ending s first_ends read ending later rest;
+          match read seen (with_held held first) {
+            Ok later ↦ up_to_ending s first_ends read ending later (None Bytes) rest;
             Err _ ↦
-              match rest {
-                Nil ↦ MkReading s seen (Some Ending ending);
-                Cons value more ↦
-                  match read seen (Cons Bytes first (Cons Bytes value (Nil Bytes))) {
-                    Ok later ↦ up_to_ending s first_ends read ending later more;
-                    Err _ ↦ MkReading s seen (Some Ending ending)
-                  }
+              match held {
+                None ↦ up_to_ending s first_ends read ending seen (Some Bytes first) rest;
+                Some _ ↦ MkReading s seen (Some Ending ending)
               }
           }
       }
   }
+
+fn with_held (held : Option Bytes) (next : Bytes) : List Bytes =
+  match held {
+    None ↦ Cons Bytes next (Nil Bytes);
+    Some option ↦ Cons Bytes option (Cons Bytes next (Nil Bytes))
+  }
+
+fn is_none (held : Option Bytes) : Bool = bool_not (is_some Bytes held)
 
 fn begins_operands (first_ends : Bool) (shape : Shape) : Bool =
   match shape {
@@ -927,12 +954,6 @@ fn fit_by (a : Type) (fits : Bytes → Bool) (option : ValuedName a) : List (Fit
         Nil ↦ Nil (Fit a);
         Cons first others ↦ Cons (Fit a) (MkFit a first others takes meaning) (Nil (Fit a))
       }
-  }
-
-fn starts_with (start : Bytes) (name : Bytes) : Bool =
-  match bytes_slice name 0 (bytes_length start) {
-    None ↦ False;
-    Some found ↦ bytes_deceq_eq found start
   }
 
 fn possibilities (a : Type) (fits : List (Fit a)) : Bytes =
@@ -1823,7 +1844,8 @@ theorem operands_are_kept
 ```
 
 If no argument ends the run, `read_up_to_ending` has the state of
-`read_valued_arguments`, and no ending.
+`read_valued_arguments`, and no ending. So has `read_described_up_to_ending` with the
+state of `read_described`.
 
 ```ken
 pub proof reads_the_same for read_up_to_ending
@@ -1856,6 +1878,31 @@ pub proof reads_the_same for read_up_to_ending
       (read_valued_arguments a s tool names takes first_ends step)
       seen
       argv)
+
+pub proof reads_the_same for read_described_up_to_ending
+      (a : Type)
+      (s : Type)
+      (tool : Bytes)
+      (options : List (Described a))
+      (first_ends : Bool)
+      (step : s → Chosen a → Result Ending s)
+      (seen : s)
+      (argv : List Bytes)
+      (state : s)
+    : Equal
+        (Result Ending s)
+        (read_described a s tool options first_ends step seen argv)
+        (Ok Ending s state)
+      → Equal
+        (Reading s)
+        (read_described_up_to_ending a s tool options first_ends step seen argv)
+        (MkReading s state (None Ending)) =
+  cong
+    (Result Ending s)
+    (Reading s)
+    (read_described a s tool options first_ends step seen argv)
+    (Ok Ending s state)
+    (reading_of s first_ends (read_described a s tool options first_ends step) seen argv)
 ```
 
 ## Design notes
@@ -1915,13 +1962,14 @@ All declarations are transparent checked terms over `List`, `Bytes` and
 `find_long` and what it calls are private, and so is the constructor of `Fit`.
 These describe their options:
 `examples/base32`, `examples/base64`, `examples/basename`, `examples/basenc`,
-`examples/cat`, `examples/cut`, `examples/dirname`, `examples/expand`,
-`examples/head`, `examples/mkdir`, `examples/mktemp`, `examples/nproc`,
-`examples/printenv`, `examples/pwd`, `examples/readlink`, `examples/realpath`,
-`examples/rmdir`, `examples/seq`, `examples/sha256sum`, `examples/split`,
-`examples/stat`, `examples/tail`, `examples/tr`, `examples/truncate`,
+`examples/cat`, `examples/cut`, `examples/dirname`, `examples/du`, `examples/expand`,
+`examples/head`, `examples/ln`, `examples/mkdir`, `examples/mktemp`, `examples/mv`,
+`examples/nproc`, `examples/pr`, `examples/printenv`, `examples/pwd`,
+`examples/readlink`, `examples/realpath`, `examples/rm`, `examples/rmdir`,
+`examples/seq`, `examples/sha256sum`, `examples/split`, `examples/stat`,
+`examples/tail`, `examples/touch`, `examples/tr`, `examples/truncate`,
 `examples/uname`, `examples/unexpand` and `examples/wc`. The other consumers are
 `examples/yes`, `examples/sleep`, `examples/id`, `examples/whoami`,
-`examples/groups`, `examples/ls`,
-`examples/install`, `examples/dircolors`, `examples/nice` and
+`examples/groups`, `examples/ls`, `examples/install`, `examples/dircolors`,
+`examples/nice` and
 [`Capability.Filesystem.OwnerChange`](../Filesystem/OwnerChange.ken.md).

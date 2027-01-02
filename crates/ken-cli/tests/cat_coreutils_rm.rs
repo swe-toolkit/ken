@@ -1085,6 +1085,19 @@ fn options_match_gnu() {
             row(&["-z", "-a b"])
                 .given(&[Setup::File("-a b", "")])
                 .misused(&advice(&invalid('z'), "'-a b'", "'-a b'")),
+            row(&["--recursive", "d"]).removes(&["d"]),
+            row(&["--r", "-v", "e"]).removes(&["e"]).prints(&["removed directory 'e'"]),
+            row(&["--force", "no"]),
+            row(&["--f"]),
+            row(&["--dir", "e"]).removes(&["e"]),
+            row(&["--verb", "--", "f"]).removes(&["f"]).prints(&["removed 'f'"]),
+            row(&["f", "--rec", "d"]).removes(&["f", "d"]),
+            row(&["--v", "f"]).misused("option '--v' is ambiguous; possibilities: '--verbose' '--version'"),
+            row(&["--=x", "f"]).misused("option '--=x' is ambiguous; possibilities: '--force' '--interactive' '--one-file-system' '--no-preserve-root' '--preserve-root' '---presume-input-tty' '--recursive' '--dir' '--verbose' '--help' '--version'"),
+            row(&["--rec=1", "f"]).misused("option '--recursive' doesn't allow an argument"),
+            row(&["--force=1", "f"])
+                .given(&[Setup::File("--force=1", "")])
+                .misused(&advice("option '--force' doesn't allow an argument", "'--force=1'", "'--force=1'")),
         ],
     );
 }
@@ -1416,30 +1429,42 @@ fn each_divergence_is_as_stated() {
         row(&["-v", "f", "g"])
             .into(Gone)
             .removes(&["f", "g"])
-            .fails(&["write error: Broken pipe"]),
+            .fails(&[]),
         row(&["-v", "f", "no", "g"])
             .into(Gone)
             .removes(&["f", "g"])
-            .fails(&[
-                "cannot remove 'no': No such file or directory",
-                "write error: Broken pipe",
-            ]),
+            .fails(&["cannot remove 'no': No such file or directory"]),
+        row(&["--help", "--nope"]).prints(&[
+            "usage: rm [OPTION]... FILE...",
+            "Remove each FILE. A link is removed itself, and never followed.",
+            "",
+            "  -f, --force          say nothing of a FILE that is not there",
+            "  -r, -R, --recursive  remove directories with everything in them",
+            "  -d, --dir            remove empty directories",
+            "  -v, --verbose        print each thing that is removed",
+            "      --help           print this text",
+            "      --version        print the tool's name",
+        ]),
+        row(&["f", "--vers"]).prints(&["rm (Ken examples)"]),
     ];
     // GNU obeys all of these.
-    for letter in ['i', 'I'] {
-        let message = format!("invalid option -- '{letter}'");
-        rows.push(row(&["f", &format!("-{letter}")]).misused(&message));
-    }
-    for option in [
-        "--recursive",
-        "--force",
-        "--dir",
-        "--verbose",
-        "--help",
-        "--version",
+    for (option, name) in [
+        ("-i", "-i"),
+        ("-rI", "-I"),
+        ("--interactive", "--interactive"),
+        ("--inter=never", "--interactive"),
+        ("--one-file-system", "--one-file-system"),
+        ("--preserve-root", "--preserve-root"),
+        ("--no", "--no-preserve-root"),
     ] {
-        rows.push(row(&["f", option]).misused(&format!("unrecognized option '{option}'")));
+        rows.push(row(&["f", option]).fails(&[&format!("unsupported option '{name}'")]));
     }
+    // The file is there, and the tool has no advice for an option that GNU knows.
+    rows.push(
+        row(&["-i", "f"])
+            .given(&[Setup::File("-i", "")])
+            .fails(&["unsupported option '-i'"]),
+    );
     check_rows("divergences", rows);
 }
 

@@ -479,12 +479,21 @@ fn r18_curried_static_argument_matches_interpreter() {
     check_row("r18_curried.ken", 15, None);
 }
 
-// Durable refusal. A captured static formal used as a value is never demoted
-// to a dynamic closure.
+// Durable parity. A captured static formal that is also used as a value, here in
+// a list, is never demoted to a dynamic closure: the program is built with its
+// stored functions as data.
 #[test]
-fn r15_captured_static_formal_used_as_value_refuses() {
+fn r15_captured_static_formal_used_as_value_matches_interpreter() {
+    check_row("r15_captured_value.ken", 8, None);
+}
+
+// Durable refusal: the same formal is not demoted either where its type cannot be
+// stored. The list has one more function here, which uses one of its own type. When
+// such a type can be stored too, the row needs another one that cannot.
+#[test]
+fn r15_captured_static_formal_of_a_type_that_is_not_stored_refuses() {
     check_row(
-        "r15_captured_value.ken",
+        "r15_captured_value_not_stored.ken",
         8,
         Some(
             "ClosureArgument: parameter 2 of decl:native-program::go is captured by a closure and also used as a value",

@@ -503,19 +503,27 @@ fn a_program_does_not_double_with_each_small_arm() {
     );
 }
 
+const CHOSEN: &str = "(match leq_int n 2 { True ↦ Fn (λx. add_int x n); False ↦ Num n })";
+
+/// A loop is handed the choice, so native code has to know at each turn which function it is.
+/// That is not the work of this file's subject: the program builds as its stored functions are
+/// data (`rt_native_functions_in_a_list.rs`).
+#[test]
+fn a_choice_that_a_loop_is_handed() {
+    ends(
+        "fn walk (k : Nat) (h : E4) (x : Int) : Int = match k { Zero ↦ x; Suc m ↦ walk m h (runs h x) }",
+        &format!("walk (Suc (Suc Zero)) {CHOSEN} n"),
+        [1, 3, 6, 9, 12],
+    );
+}
+
 /// Native code would have to store which function it is, or take a match on an indexed family
 /// for one that computes. Under the function of `front` an arm would divide at each call.
 #[test]
 fn what_stays_refused() {
-    let chosen = "(match leq_int n 2 { True ↦ Fn (λx. add_int x n); False ↦ Num n })";
-    refused(
-        "fn walk (k : Nat) (h : E4) (x : Int) : Int = match k { Zero ↦ x; Suc m ↦ walk m h (runs h x) }",
-        &format!("walk (Suc (Suc Zero)) {chosen} n"),
-        "a closure cannot cross the boundary",
-    );
     refused(
         "fn front (h : E4) (k : Int) : Int → Int = match h { Fn g ↦ g; Num b ↦ let q = div_int 60 (sub_int k 3) in λx. add_int q x }",
-        &format!("(front {chosen} n) 4"),
+        &format!("(front {CHOSEN} n) 4"),
         "a closure cannot cross the boundary",
     );
     refused(

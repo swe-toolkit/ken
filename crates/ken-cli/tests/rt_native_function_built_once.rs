@@ -814,18 +814,11 @@ fn a_record_of_functions_is_one_of_64_and_not_of_65() {
 }
 
 /// A function that calls itself answers the record. Its answer is a call and no match,
-/// so the function itself would have to be kept. The same loop over a record from a
-/// function that does not call itself builds. Promise class of this row: transition
-/// sentinel. It goes when native code can keep a function made at run time in data.
+/// so the function itself is kept, as data. The other loop runs over a record from a
+/// function that does not call itself.
 #[test]
-fn a_record_of_functions_that_a_recursive_function_answers_is_refused() {
-    let refused = Program::build(&over_held("found xs xs"))
-        .map(|_| ())
-        .unwrap_err();
-    assert!(
-        refused.contains("Call: callee is not a closure"),
-        "{refused}"
-    );
+fn a_record_of_functions_that_a_recursive_function_answers() {
+    counts_the_first_letter(&over_held("found xs xs"));
     counts_the_first_letter(&over_held("plain xs"));
 }
 

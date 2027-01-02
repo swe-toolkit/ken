@@ -8,16 +8,15 @@
 //! lexical closures. The arguments are given to the arms, by erasure for one
 //! argument (`apply_runtime_callee`) and before it for more (`apply_in_arms`),
 //! so native lowering never joins on a closure.
-//! Genuine closure values are unchanged and still meet the existing boundary
-//! refusal.
+//! A genuine closure value is not changed by that. The program that returns one
+//! through a bracket is built with its stored functions as data.
 //!
 //! Every row runs through the `ken` binary with the PX11 parity profile and a
 //! private tempdir as the default FS root and working directory.
 //!
 //! MEASURED: the five carried rows (p6, w1, w2, g2, m2) build and agree with
 //! the interpreter on exit status, stdout and stderr; the literal control (p1)
-//! does too; the genuine-closure row (g1) still refuses with N0001 while the
-//! interpreter runs it. CLAIMED: a closure-armed match that is applied at once
+//! and the genuine-closure row (g1) do too. CLAIMED: a closure-armed match that is applied at once
 //! builds. THE GAP: the population is these seven programs. More arguments,
 //! computed ones and arms that perform are measured in
 //! `cat_rt_native_nested_pattern_before_field`.
@@ -114,34 +113,11 @@ fn assert_parity(name: &str, cwd: &Path, arguments: &[&str], expected: i32) {
     );
 }
 
-/// The native build refuses with N0001 and `reason`, while the interpreter
-/// runs the same program, given a missing socket path, to `expected`.
-fn assert_refuses(name: &str, reason: &str, expected: i32) {
-    let work = tempfile::tempdir().unwrap();
-    let (output, _) = native_build(name, work.path());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_ne!(output.status.code(), Some(0), "{name}: built: {stderr}");
-    assert!(
-        stderr.contains("error[N0001]") && stderr.contains(reason),
-        "{name}: expected N0001 `{reason}`, got: {stderr}"
-    );
-    let root = root();
-    let path = missing_socket(root.path());
-    let interp = interpret(name, root.path(), &[&path]);
-    assert_eq!(
-        interp.status.code(),
-        Some(expected),
-        "{name}: interpreter: {interp:?}"
-    );
-}
-
 fn missing_socket(root: &Path) -> String {
     let path = canonical(root).join("missing.sock");
     assert!(!path.exists(), "negative case requires no listener");
     path.to_str().unwrap().to_owned()
 }
-
-const CALLEE_NOT_CLOSURE: &str = "Call: callee is not a closure";
 
 /// Promise class: durable invariant. The FS-only reproducer: a buffer
 /// bracket continuation passes its carried `ResourceHostIO` identity to
@@ -193,13 +169,14 @@ fn p1_literal_identity_control_builds_and_agrees() {
     assert_parity("p1_fs_typed_in_cont.ken", root.path(), &["x"], 0);
 }
 
-/// Promise class: normative compatibility vector for the N0001 cause text.
-/// A genuine closure returned through a bracket result is a closure value,
-/// not an applied closure-armed match, so the commute leaves it alone and the
-/// native build still refuses. The interpreter runs it to 0.
+/// Promise class: durable invariant. A genuine closure returned through a
+/// bracket result is a closure value, not an applied closure-armed match, so
+/// the commute leaves it alone. It is stored as data.
 #[test]
-fn g1_genuine_bracket_closure_still_refuses() {
-    assert_refuses("g1_genuine_closure.ken", CALLEE_NOT_CLOSURE, 0);
+fn g1_genuine_bracket_closure_builds_and_agrees() {
+    let root = root();
+    let path = missing_socket(root.path());
+    assert_parity("g1_genuine_closure.ken", root.path(), &[&path], 0);
 }
 
 /// Promise class: durable invariant. Two columns stand after the one that

@@ -697,6 +697,9 @@ fn refusals_of_the_kernel_match_gnu() {
 fn each_divergence_is_as_stated() {
     let row = |args: &str| Row::new("", args);
     let refused = |args: &str, name: &str| row(args).fails(&format!("unsupported option '{name}'"));
+    // GNU is ended by SIGPIPE, with the link made.
+    let mut gone = row("-sv f n").into(Out::Gone).changes("~ n f");
+    gone.exit = 1;
     let rows = vec![
         refused("-b f g", "-b"),
         refused("-i f g", "-i"),
@@ -719,11 +722,7 @@ fn each_divergence_is_as_stated() {
             .changes("= .ln-* f")
             .fails("cannot remove './.ln-*': Operation not permitted"),
         row("--version").prints("ln (Ken examples)"),
-        // GNU is ended by SIGPIPE.
-        row("-sv f n")
-            .into(Out::Gone)
-            .changes("~ n f")
-            .fails("write error: Broken pipe"),
+        gone,
         // GNU reports `Bad file descriptor` and exits 1.
         row("-sv f n").into(Out::Closed).changes("~ n f"),
     ];

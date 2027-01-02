@@ -889,13 +889,13 @@ fn each_divergence_is_as_stated() {
         row("--version")
             .into(Out::Full)
             .fails("write error: No space left on device"),
-        // GNU is ended by SIGPIPE.
-        row("--version")
-            .into(Out::Gone)
-            .fails("write error: Broken pipe"),
         // GNU reports `Bad file descriptor` and exits 1.
         row("--version").into(Out::Closed),
     ];
+    // GNU is ended by SIGPIPE.
+    let mut gone = row("--version").into(Out::Gone);
+    gone.exit = 1;
+    rows.push(gone);
     let mut unset = row("-t 202001020304 f").sets("f", both(1577934240));
     unset.environment.remove("TZ");
     rows.push(unset);

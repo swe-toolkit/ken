@@ -13,6 +13,7 @@ use crate::effects::EffectRow;
 use crate::error::ElabError;
 
 /// All GlobalIds and I/O effect rows for the Bytes layer (`38 §1`, `41`).
+#[derive(Clone)]
 pub struct BytesEnv {
     /// `Bytes : Type 0` (opaque immutable byte sequence).
     pub bytes_id: GlobalId,

@@ -483,18 +483,15 @@ proc body (n : Int) (w : Int) (buffer : BufferHandle) : HostIO FullAccess (Resou
     }
 }
 
-/// Promise class: durable refusal, for a source chosen at run time and for a
-/// parameter changed at the recursive call as well as passed on; both name the
-/// function and the parameter. The stored function is a transition sentinel: it
-/// retires when a closure can be a field of data. MEASURED: the interpreter
-/// runs each program and the native build refuses it. CLAIMED: passing on does
-/// not admit a function that has no static source. THE GAP: three shapes.
+/// LANG-NATIVE-FUNCTIONS-IN-A-LIST-MADE-AT-RUN-TIME. Promise class: durable invariant.
+/// MEASURED: a function that the run chooses, and one that is handed through a field of data,
+/// in both lanes. CLAIMED: a function that is stored reaches the call that it is passed to.
+/// THE GAP: two shapes; lists and other data stand in `rt_native_functions_in_a_list.rs`.
 #[test]
-fn a_parameter_without_a_static_source_is_refused_by_name() {
-    for (name, refusal, declarations) in [
+fn a_parameter_out_of_data_is_passed_on() {
+    for (name, declarations) in [
         (
             "chosen at run time",
-            "the argument at parameter 2 of decl:native-program::top is not a static lexical closure",
             r#"fn choose (n : Int) : Option (Int → Int) =
   match eq_int n (99999 : Int) { True ↦ None (Int → Int); False ↦ Some (Int → Int) (λm. add_int (mul_int m (0 : Int)) (7 : Int)) }
 fn top (fuel : Nat) (n : Int) (next : Int → Int) : Int =
@@ -504,24 +501,31 @@ fn apply_it (fuel : Nat) (n : Int) (o : Option (Int → Int)) : Int =
 fn answer (n : Int) : Int = apply_it (Suc Zero) n (None (Int → Int))"#,
         ),
         (
-            "changed and passed on",
-            "parameter 2 of decl:native-program::top is not passed unchanged at a recursive call",
-            r#"fn top (fuel : Nat) (n : Int) (next : Int → Int) : Int =
-  match fuel { Zero ↦ twice (Suc Zero) n next; Suc s ↦ top s n (λm. next (add_int m (1 : Int))) }
-fn answer (n : Int) : Int = top (Suc Zero) n (λm. add_int (mul_int m (0 : Int)) (7 : Int))"#,
-        ),
-        (
             "stored in data",
-            "a closure cannot cross the boundary",
             r#"fn pick (fuel : Nat) (n : Int) (prefix : Int → Int) : Option (Int → Int) =
   match fuel { Zero ↦ Some (Int → Int) prefix; Suc s ↦ pick s n prefix }
 fn answer (n : Int) : Int =
   match pick (Suc Zero) n (λseed. add_int (mul_int seed (0 : Int)) (7 : Int)) { None ↦ 1; Some build ↦ build n }"#,
         ),
     ] {
-        let source = pure_program(declarations);
-        assert_eq!(run_reference(name, &source), (7, String::new()), "{name}");
-        let text = native(&source).expect_err(name);
-        assert!(text.contains(refusal), "{name}: {text}");
+        assert_native_matches(name, &pure_program(declarations), (7, ""));
     }
+}
+
+/// Promise class: durable refusal, for a parameter changed at the recursive call as well as
+/// passed on; it names the function and the parameter. MEASURED: the interpreter runs the
+/// program and the native build refuses it. CLAIMED: passing on does not admit a function that
+/// has no static source. THE GAP: one shape.
+#[test]
+fn a_parameter_without_a_static_source_is_refused_by_name() {
+    let source = pure_program(
+        r#"fn top (fuel : Nat) (n : Int) (next : Int → Int) : Int =
+  match fuel { Zero ↦ twice (Suc Zero) n next; Suc s ↦ top s n (λm. next (add_int m (1 : Int))) }
+fn answer (n : Int) : Int = top (Suc Zero) n (λm. add_int (mul_int m (0 : Int)) (7 : Int))"#,
+    );
+    assert_eq!(run_reference("changed", &source), (7, String::new()));
+    let text = native(&source).expect_err("changed and passed on");
+    let refusal =
+        "parameter 2 of decl:native-program::top is not passed unchanged at a recursive call";
+    assert!(text.contains(refusal), "{text}");
 }

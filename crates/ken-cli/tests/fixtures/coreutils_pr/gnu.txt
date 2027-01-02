@@ -2792,3 +2792,306 @@ $ -l 16 -t -F -n:2 -o1 r79
 |  12:a
 |  13:a
 exit 0
+== long names
+$ -t --pages=1 n5
+| 1
+| 2
+| 3
+| 4
+| 5
+$ --pages=2 -l 12 n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 2
+~ 2
+| 3
+| 4
+~ 7
+| 2026-03-04 05:06                        n5                        Page 3
+~ 2
+| 5
+~ 6
+$ --pages=2:2 -l 12 n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 2
+~ 2
+| 3
+| 4
+~ 5
+$ --pages 3 -l 12 n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 3
+~ 2
+| 5
+~ 6
+$ --pages=+2 -l 12 n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 2
+~ 2
+| 3
+| 4
+~ 7
+| 2026-03-04 05:06                        n5                        Page 3
+~ 2
+| 5
+~ 6
+$ --pages=\s2 -l 12 n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 2
+~ 2
+| 3
+| 4
+~ 7
+| 2026-03-04 05:06                        n5                        Page 3
+~ 2
+| 5
+~ 6
+$ +1 --pages=3 -l 12 n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 3
+~ 2
+| 5
+~ 6
+$ --pages=3 +1 -l 12 n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 3
+~ 2
+| 5
+~ 6
+! pr: +1: No such file or directory
+exit 1
+$ --pages=2 --pages=3 -l 12 n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 3
+~ 2
+| 5
+~ 6
+$ --pages=9 -t n5
+! pr: starting page number 9 exceeds page count 1
+$ --pages=x n5
+! pr: invalid --pages argument 'x'
+exit 1
+$ --pages= n5
+! pr: invalid --pages argument ''
+exit 1
+$ --pages=0 n5
+! pr: invalid page range '0'
+exit 1
+$ --pages=3:2 n5
+! pr: invalid page range '3:2'
+exit 1
+$ --pages=1:x n5
+! pr: invalid --pages argument '1:x'
+exit 1
+$ --pages=1: n5
+! pr: invalid --pages argument '1:'
+exit 1
+$ --pages=1x n5
+! pr: invalid page range '1x'
+exit 1
+$ --pages=1:1x n5
+! pr: invalid suffix in --pages argument '1:1x'
+exit 1
+$ --pages=-1 n5
+! pr: invalid --pages argument '-1'
+exit 1
+$ --pages=99999999999999999999999 n5
+! pr: --pages argument '99999999999999999999999' too large
+exit 1
+$ --pages=1:99999999999999999999999 n5
+! pr: --pages argument '1:99999999999999999999999' too large
+exit 1
+$ --pages=99999999999999999999999:1 n5
+! pr: invalid suffix in --pages argument '99999999999999999999999:1'
+exit 1
+$ --pages
+! pr: option '--pages' requires an argument
+! Try 'pr --help' for more information.
+exit 1
+$ --header=T -l 12 --pages=1:1 n5
+~ 2
+| 2026-03-04 05:06                        T                         Page 1
+~ 2
+| 1
+| 2
+~ 5
+$ --header "" -l 12 --pages=1:1 n5
+~ 2
+| 2026-03-04 05:06                                                  Page 1
+~ 2
+| 1
+| 2
+~ 5
+$ --length=12 --pages=1:1 n5
+~ 2
+| 2026-03-04 05:06                        n5                        Page 1
+~ 2
+| 1
+| 2
+~ 5
+$ --length 5 n5
+| 1
+| 2
+| 3
+| 4
+| 5
+$ --length=x n5
+! pr: '-l PAGE_LENGTH' invalid number of lines: 'x'
+exit 1
+$ --length=0 n5
+! pr: '-l PAGE_LENGTH' invalid number of lines: '0': Numerical result out of range
+exit 1
+$ --length
+! pr: option '--length' requires an argument
+! Try 'pr --help' for more information.
+exit 1
+$ -t --double-space n5
+| 1
+~ 1
+| 2
+~ 1
+| 3
+~ 1
+| 4
+~ 1
+| 5
+~ 1
+$ -t --do n5
+| 1
+~ 1
+| 2
+~ 1
+| 3
+~ 1
+| 4
+~ 1
+| 5
+~ 1
+$ --form-feed -l 12 ff
+~ 2
+| 2026-03-04 05:06                        ff                        Page 1
+~ 2
+| a
+| \x0c
+~ 1
+| 2026-03-04 05:06                        ff                        Page 2
+~ 2
+| b
+| c
+|- \x0c
+$ -t --omit-header ff
+| a
+| \x0cb
+| c
+$ --omit-pagination ff
+| a
+| b
+| c
+$ --omit-p -t ff
+| a
+| \x0cb
+| c
+$ -t --no-file-warnings missing nonl
+| no newline
+exit 1
+$ --no missing
+exit 1
+$ -t --number-lines n5
+|     1\t1
+|     2\t2
+|     3\t3
+|     4\t4
+|     5\t5
+$ -t --number-lines=:3 n5
+|   1:1
+|   2:2
+|   3:3
+|   4:4
+|   5:5
+$ -t --num=5 --num=: n5
+|     1:1
+|     2:2
+|     3:3
+|     4:4
+|     5:5
+$ -t --number-lines=x1x n5
+! pr: '-n' extra characters or invalid number in the argument: '1x'
+! Try 'pr --help' for more information.
+exit 1
+$ -t --number-lines= n5
+! pr: '-n': Invalid argument: ''
+! Try 'pr --help' for more information.
+exit 1
+$ -t -n --number-lines= n5
+! pr: '-n': Invalid argument: ''
+! Try 'pr --help' for more information.
+exit 1
+$ -t -n --first-line-number=7 n5
+|     7\t1
+|     8\t2
+|     9\t3
+|    10\t4
+|    11\t5
+$ --first-line-number=x n5
+! pr: '-N NUMBER' invalid starting line number: 'x'
+exit 1
+$ -t --indent=3 nonl
+|    no newline
+$ --indent=-1 n5
+! pr: '-o MARGIN' invalid line offset: '-1': Value too large for defined data type
+exit 1
+$ --indent
+! pr: option '--indent' requires an argument
+! Try 'pr --help' for more information.
+exit 1
+$ --o n5
+! pr: option '--o' is ambiguous; possibilities: '--output-tabs' '--omit-header' '--omit-pagination'
+! Try 'pr --help' for more information.
+exit 1
+$ --double-space=1 n5
+! pr: option '--double-space' doesn't allow an argument
+! Try 'pr --help' for more information.
+exit 1
+$ --nope n5
+! pr: unrecognized option '--nope'
+! Try 'pr --help' for more information.
+exit 1
+$ --=x n5
+! pr: option '--=x' is ambiguous; possibilities: '--pages' '--columns' '--across' '--show-control-chars' '--double-space' '--date-format' '--expand-tabs' '--form-feed' '--header' '--output-tabs' '--join-lines' '--length' '--merge' '--number-lines' '--first-line-number' '--indent' '--no-file-warnings' '--separator' '--sep-string' '--omit-header' '--omit-pagination' '--show-nonprinting' '--width' '--page-width' '--help' '--version'
+! Try 'pr --help' for more information.
+exit 1
+$ --help=1
+! pr: option '--help' doesn't allow an argument
+! Try 'pr --help' for more information.
+exit 1
+$ --pag n5
+! pr: option '--pag' is ambiguous; possibilities: '--pages' '--page-width'
+! Try 'pr --help' for more information.
+exit 1
+$ -t -- +1 nonl
+| no newline
+! pr: +1: No such file or directory
+exit 1
+$ -t -h -- -- +1 nonl
+| no newline
+! pr: +1: No such file or directory
+exit 1
+$ -t -h -- +1 nonl
+| no newline
+$ -t -l -- n5
+! pr: '-l PAGE_LENGTH' invalid number of lines: '--'
+exit 1
+$ -t -- --length=x nonl
+| no newline
+! pr: '--length=x': No such file or directory
+exit 1
+$ -t n5 -- -t
+| 1
+| 2
+| 3
+| 4
+| 5
+! pr: -t: No such file or directory
+exit 1
+$ -t --number-lines -- +2
+! pr: +2: No such file or directory
+exit 1

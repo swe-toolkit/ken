@@ -913,9 +913,9 @@ Rename each SOURCE to DEST, or into DIRECTORY, on one filesystem.
 
   -f, --force                 replace existing files (default)
   -n, --no-clobber            leave existing files alone
-  -v, --verbose               print each move
   -T, --no-target-directory   take DEST as a name, never as a directory
   -t, --target-directory=DIR  move every SOURCE into DIR
+  -v, --verbose               print each move
       --help                  print this text
       --version               print the tool's name
 ";
@@ -937,7 +937,7 @@ fn each_divergence_is_as_stated() {
         row(&["-v", "a", "b", "d"])
             .into_a_pipe_without_a_reader()
             .moves(&[("a", "d/a"), ("b", "d/b")])
-            .fails(&["write error: Broken pipe"]),
+            .fails(&[]),
         row(&["--version"]).prints("mv (Ken examples)\n"),
         row(&["a", "--help", "b"]).prints(OWN_HELP),
     ];

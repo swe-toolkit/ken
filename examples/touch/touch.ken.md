@@ -56,8 +56,6 @@ without one. It does not give the time "now": that is left to the host, as
 ```ken
 program capabilities FS FullAccess "/" FollowWithinScope, RootExecution Allow
 
-import Capability.Console.Text (write)
-
 import Capability.Filesystem.Authority
   (FS, file_metadata, set_entry_times, set_times, writeFile)
 
@@ -65,7 +63,29 @@ import Capability.Filesystem.Path.Name (dir_name)
 
 import Capability.Process.Environment (environment_value)
 
-import Capability.Process.Exit (host_bind, host_clock, host_console, host_fs, host_pure)
+import Capability.Process.Exit (host_bind, host_clock, host_fs, host_pure)
+
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    MkDescribed,
+    OwnText,
+    Refusal,
+    ValueMustFollow,
+    Valueless,
+    first_operand_ends,
+    letter,
+    letter_and_name,
+    misuse,
+    only_letter,
+    only_name,
+    options_help,
+    read_described)
+
+import Capability.Process.Report (Report, complain, finish, finish_early, no_report)
 
 import Capability.System.ErrorText (io_error_errno, io_error_text, resource_io_error)
 
@@ -82,13 +102,15 @@ import Capability.System.Resource
 
 import Capability.Time.WallClock (wall_now)
 
-import Core.Classes.LawfulClasses (bool_and, bool_not, bool_or, bytes_deceq_eq)
+import Core.Classes.LawfulClasses (bool_and, bool_not, bool_or)
 
 import Core.Logic.Transport (sym)
 
-import Data.Binary.BytesJoin (bytes_join)
+import Data.Binary.BytesJoin (around, bytes_join)
 
-import Data.Collections.Derived (filter, reverse)
+import Data.Binary.BytesPrefix (starts_with)
+
+import Data.Collections.Derived (length, reverse)
 
 import Data.Filesystem.Metadata (metadata_accessed, metadata_modified)
 
@@ -97,6 +119,10 @@ import Data.Numeric.Binary (bin_to_int)
 import Data.Numeric.Nat.Arithmetic (nat_to_int)
 
 import Data.Sums.Combinators (is_some)
+
+import Data.Text.CountText (MkCounted, leading_digits, without_blanks)
+
+import Data.Text.Digits (is_digit)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
@@ -128,10 +154,8 @@ proc main
             ExitCode
             (host_clock FullAccess Instant wall_now)
             (λnow.
-              match read_options
-                (is_some Bytes (environment_value b"POSIXLY_CORRECT" env))
-                now no_settings argv {
-                Err ending ↦ finish_early ending;
+              match read_options (first_operand_ends env) now argv {
+                Err ending ↦ finish_early FullAccess b"touch" ending;
                 Ok settings ↦ run_settings cap (or_empty (environment_value b"TZ" env)) settings
               })
       }
@@ -144,7 +168,7 @@ proc run_settings
   match settings {
     MkSettings switches sources operands ↦
       match wanted_time zone sources {
-        Err ending ↦ finish_early ending;
+        Err ending ↦ finish_early FullAccess b"touch" ending;
         Ok wanted ↦
           host_bind
             FullAccess
@@ -153,11 +177,16 @@ proc run_settings
             (times_wanted cap switches wanted)
             (λfound.
               match found {
-                Err ending ↦ finish_early ending;
+                Err ending ↦ finish_early FullAccess b"touch" ending;
                 Ok times ↦
                   match reverse Bytes operands {
-                    Nil ↦ finish_early (misuse b"missing file operand");
-                    Cons first rest ↦ touch_all cap switches times False (Cons Bytes first rest)
+                    Nil ↦
+                      finish_early
+                        FullAccess
+                        b"touch"
+                        (misuse b"touch" b"missing file operand");
+                    Cons first rest ↦
+                      touch_all cap switches times no_report (Cons Bytes first rest)
                   }
               })
       }
@@ -167,19 +196,12 @@ proc touch_all
       (cap : Cap FullAccess)
       (switches : Switches)
       (times : Times)
-      (failed : Bool)
+      (report : Report)
       (paths : List Bytes)
     : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match paths {
-    Nil ↦
-      host_pure
-        FullAccess
-        ExitCode
-        (match failed {
-          True ↦ ExitCode.Failure 1;
-          False ↦ ExitCode.Success
-        });
+    Nil ↦ finish FullAccess b"touch" report;
     Cons path rest ↦
       host_bind
         FullAccess
@@ -188,14 +210,14 @@ proc touch_all
         (touch cap switches times path)
         (λproblem.
           match problem {
-            None ↦ touch_all cap switches times failed rest;
+            None ↦ touch_all cap switches times report rest;
             Some message ↦
               host_bind
                 FullAccess
-                Unit
+                Report
                 ExitCode
-                (complain message)
-                (λ_. touch_all cap switches times True rest)
+                (complain FullAccess b"touch" message report)
+                (λnext. touch_all cap switches times next rest)
           })
   }
 ```
@@ -213,6 +235,10 @@ As in GNU, a STAMP and a WORD are read as soon as they are met. So a wrong one i
 reported before a later wrong option, and a wrong STAMP also if another follows. A
 DATE is read when all options are known.
 
+`Capability.Process.Options` does this, and makes the text of `--help` from
+`options`, which stand in the order in which GNU lists the names if a start fits
+several. A WORD may be shortened too, if all words that fit mean the same time.
+
 ```ken
 -- Make no file, act on a link itself, set the access time, set the modification time.
 data Switches = MkSwitches Bool Bool Bool Bool
@@ -229,112 +255,124 @@ const no_settings : Settings =
     (MkSources (None Instant) (None Bytes) (None Bytes))
     (Nil Bytes)
 
--- Why the arguments ended the run: a refusal for stderr or a text for stdout.
-data Ending = Refusal Bytes | OwnText Bytes
-
 data Switch = NoCreateSwitch | EntrySwitch | AccessSwitch | ModificationSwitch | OldSwitch
 
 data Valued = StampOption | DateOption | ReferenceOption | TimeOption
 
--- What one argument leaves: the settings or the end of the run, or an option that waits
--- for its value, with the refusal for a missing one.
-data Step = Done (Result Ending Settings) | WantsValue Valued Settings Ending
+-- The tool's own name for each option.
+data Meaning = Sets Switch | Takes Valued | PrintsHelp | PrintsVersion
 
-fn read_options
-      (posix : Bool) (now : Instant) (seen : Settings) (argv : List Bytes)
+const options : List (Described Meaning) =
+  Cons
+    (Described Meaning)
+    (only_letter Meaning 'a' Proved Valueless b"set only the access time" (Sets AccessSwitch))
+  (Cons
+    (Described Meaning)
+    (only_letter
+      Meaning
+      'm'
+      Proved
+      Valueless
+      b"set only the modification time"
+      (Sets ModificationSwitch))
+  (Cons
+    (Described Meaning)
+    (only_name
+      Meaning
+      b"--time"
+      (ValueMustFollow b"WORD")
+      b"atime, access, use: -a; mtime, modify: -m"
+      (Takes TimeOption))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'c'
+      Proved
+      b"--no-create"
+      Valueless
+      b"make no file"
+      (Sets NoCreateSwitch))
+  (Cons
+    (Described Meaning)
+    (MkDescribed
+      Meaning
+      (Cons UInt8 (letter 'd' Proved) (Nil UInt8))
+      (Cons Bytes b"--date" (Nil Bytes))
+      (ValueMustFollow b"DATE")
+      (Cons Bytes b"set this time: @SECONDS, or a date such as"
+      (Cons Bytes b"'2020-01-02 03:04:05.5 +02:00'"
+      (Nil Bytes)))
+      (Takes DateOption))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'r'
+      Proved
+      b"--reference"
+      (ValueMustFollow b"FILE")
+      b"take both times from FILE"
+      (Takes ReferenceOption))
+  (Cons
+    (Described Meaning)
+    (letter_and_name
+      Meaning
+      'h'
+      Proved
+      b"--no-dereference"
+      Valueless
+      b"set the times of a link itself; make no file"
+      (Sets EntrySwitch))
+  (Cons
+    (Described Meaning)
+    (only_letter
+      Meaning
+      't'
+      Proved
+      (ValueMustFollow b"STAMP")
+      b"set the time [[CC]YY]MMDDhhmm[.ss]"
+      (Takes StampOption))
+  (Cons
+    (Described Meaning)
+    (only_letter Meaning 'f' Proved Valueless b"nothing" (Sets OldSwitch))
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+  (Cons
+    (Described Meaning)
+    (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+  (Nil (Described Meaning))))))))))))
+
+const help_text : Bytes =
+  bytes_join
+    (Cons Bytes b"usage: touch [OPTION]... FILE...\n"
+    (Cons Bytes b"Set the access and modification times of each FILE to now, and make\n"
+    (Cons Bytes b"an empty file for a name that is missing.\n"
+    (Cons Bytes b"\n"
+    (Cons Bytes (options_help Meaning options)
+    (Nil Bytes))))))
+
+fn read_options (posix : Bool) (now : Instant) (argv : List Bytes) : Result Ending Settings =
+  read_described Meaning Settings b"touch" options posix (after_argument now) no_settings argv
+
+fn after_argument
+      (now : Instant) (seen : Settings) (chosen : Chosen Meaning)
     : Result Ending Settings =
-  match argv {
-    Nil ↦ Ok Ending Settings seen;
-    Cons first rest ↦
-      match argument_kind first {
-        Operand ↦
-          match posix {
-            True ↦ Ok Ending Settings (with_operands seen argv);
-            False ↦ read_options posix now (with_operand seen first) rest
+  match chosen {
+    ChosenOperand operand ↦ Ok Ending Settings (with_operand seen operand);
+    ChosenOption meaning value ↦
+      match meaning {
+        Sets switch ↦ Ok Ending Settings (with_switch switch seen);
+        Takes option ↦
+          match value {
+            Some text ↦ with_value now option text seen;
+            -- Not reached: these options come with a value, by their rule.
+            None ↦ Ok Ending Settings seen
           };
-        EndOfOptions ↦ Ok Ending Settings (with_operands seen rest);
-        ShortOptions letters ↦ read_step posix now (read_letters now seen letters) rest;
-        LongOption name ↦ read_step posix now (read_long now seen first (split_value name)) rest
+        PrintsHelp ↦ Err Ending Settings (OwnText help_text);
+        PrintsVersion ↦ Err Ending Settings (OwnText b"touch (Ken examples)\n")
       }
-  }
-
-fn read_step
-      (posix : Bool) (now : Instant) (step : Step) (rest : List Bytes)
-    : Result Ending Settings =
-  match step {
-    Done outcome ↦
-      match outcome {
-        Err ending ↦ Err Ending Settings ending;
-        Ok settings ↦ read_options posix now settings rest
-      };
-    WantsValue option settings missing ↦
-      match rest {
-        Nil ↦ Err Ending Settings missing;
-        Cons value more ↦
-          match with_value now option value settings {
-            Err ending ↦ Err Ending Settings ending;
-            Ok later ↦ read_options posix now later more
-          }
-      }
-  }
-
-data Argument = Operand | EndOfOptions | LongOption (List UInt8) | ShortOptions (List UInt8)
-
-fn argument_kind (argument : Bytes) : Argument =
-  match bytes_to_list argument {
-    Nil ↦ Operand;
-    Cons first rest ↦
-      match first {
-        45 ↦
-          match rest {
-            Nil ↦ Operand;
-            Cons second name ↦
-              match second {
-                45 ↦
-                  match name {
-                    Nil ↦ EndOfOptions;
-                    Cons _ _ ↦ LongOption name
-                  };
-                _ ↦ ShortOptions rest
-              }
-          };
-        _ ↦ Operand
-      }
-  }
-
-fn read_letters (now : Instant) (seen : Settings) (letters : List UInt8) : Step =
-  match letters {
-    Nil ↦ Done (Ok Ending Settings seen);
-    Cons letter more ↦
-      match letter {
-        97 ↦ read_letters now (with_switch AccessSwitch seen) more;
-        99 ↦ read_letters now (with_switch NoCreateSwitch seen) more;
-        102 ↦ read_letters now (with_switch OldSwitch seen) more;
-        104 ↦ read_letters now (with_switch EntrySwitch seen) more;
-        109 ↦ read_letters now (with_switch ModificationSwitch seen) more;
-        100 ↦ letter_value now DateOption b"d" more seen;
-        114 ↦ letter_value now ReferenceOption b"r" more seen;
-        116 ↦ letter_value now StampOption b"t" more seen;
-        _ ↦
-          Done
-            (Err
-              Ending
-              Settings
-              (misuse
-                (around
-                  b"invalid option -- '"
-                  (list_to_bytes (Cons UInt8 letter (Nil UInt8)))
-                  b"'")))
-      }
-  }
-
-fn letter_value
-      (now : Instant) (option : Valued) (letter : Bytes) (more : List UInt8) (seen : Settings)
-    : Step =
-  match more {
-    Nil ↦
-      WantsValue option seen (misuse (around b"option requires an argument -- '" letter b"'"));
-    Cons _ _ ↦ Done (with_value now option (list_to_bytes more) seen)
   }
 
 fn with_switch (switch : Switch) (seen : Settings) : Settings =
@@ -400,21 +438,8 @@ fn with_operand (seen : Settings) (operand : Bytes) : Settings =
       MkSettings switches sources (Cons Bytes operand operands)
   }
 
-fn with_operands (seen : Settings) (more : List Bytes) : Settings =
-  match more {
-    Nil ↦ seen;
-    Cons operand rest ↦ with_operands (with_operand seen operand) rest
-  }
-
-fn misuse (problem : Bytes) : Ending = Refusal (bytes_concat problem try_help)
-
-const try_help : Bytes = b"\nTry 'touch --help' for more information."
-
 fn invalid_date (written : Bytes) : Ending =
   Refusal (bytes_concat b"invalid date format " (quote_operand_bytes written))
-
-fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
-  bytes_concat before (bytes_concat text after)
 
 fn or_empty (value : Option Bytes) : Bytes =
   match value {
@@ -423,114 +448,9 @@ fn or_empty (value : Option Bytes) : Bytes =
   }
 ```
 
-### Long options
-
-A long option may be shortened to any prefix that fits one name only, so `--ref`
-is `--reference`. The table has the order in which GNU lists the names when a
-prefix is ambiguous. A WORD may be shortened too, if all words that fit mean the
-same time.
+The words for `--time`:
 
 ```ken
-data LongKind = LongSwitch Switch | LongValued Valued | LongText Bytes
-
-data LongName = MkLongName Bytes LongKind
-
-const long_names : List LongName =
-  Cons
-    LongName
-    (MkLongName b"--time" (LongValued TimeOption))
-    (Cons LongName (MkLongName b"--no-create" (LongSwitch NoCreateSwitch))
-    (Cons LongName (MkLongName b"--date" (LongValued DateOption))
-    (Cons LongName (MkLongName b"--reference" (LongValued ReferenceOption))
-    (Cons LongName (MkLongName b"--no-dereference" (LongSwitch EntrySwitch))
-    (Cons LongName (MkLongName b"--help" (LongText help_text))
-    (Cons LongName (MkLongName b"--version" (LongText version_text))
-    (Nil LongName)))))))
-
--- A long option's name without its dashes, and what follows the first `=`.
-data Long = MkLong (List UInt8) (Option Bytes)
-
-fn split_value (octets : List UInt8) : Long =
-  match octets {
-    Nil ↦ MkLong (Nil UInt8) (None Bytes);
-    Cons first rest ↦
-      match first {
-        61 ↦ MkLong (Nil UInt8) (Some Bytes (list_to_bytes rest));
-        _ ↦
-          match split_value rest {
-            MkLong name value ↦ MkLong (Cons UInt8 first name) value
-          }
-      }
-  }
-
--- No name starts with another, so a full name is a prefix of itself only.
-fn read_long (now : Instant) (seen : Settings) (argument : Bytes) (long : Long) : Step =
-  match long {
-    MkLong octets value ↦
-      match filter LongName
-        (long_starts_with (bytes_concat b"--" (list_to_bytes octets)))
-        long_names {
-        Nil ↦ stop (misuse (around b"unrecognized option '" argument b"'"));
-        Cons only more ↦
-          match more {
-            Nil ↦ chosen now seen only value;
-            Cons _ _ ↦
-              stop
-                (misuse
-                  (bytes_concat
-                    (around b"option '" argument b"' is ambiguous; possibilities:")
-                    (possibilities (Cons LongName only more))))
-          }
-      }
-  }
-
-fn stop (ending : Ending) : Step = Done (Err Ending Settings ending)
-
-fn long_starts_with (start : Bytes) (entry : LongName) : Bool =
-  match entry {
-    MkLongName name _ ↦ starts_with start name
-  }
-
-fn starts_with (start : Bytes) (whole : Bytes) : Bool =
-  match bytes_slice whole 0 (bytes_length start) {
-    None ↦ False;
-    Some found ↦ bytes_deceq_eq found start
-  }
-
-fn possibilities (names : List LongName) : Bytes =
-  match names {
-    Nil ↦ b"";
-    Cons entry more ↦
-      match entry {
-        MkLongName name _ ↦ bytes_concat (around b" '" name b"'") (possibilities more)
-      }
-  }
-
-fn chosen (now : Instant) (seen : Settings) (found : LongName) (value : Option Bytes) : Step =
-  match found {
-    MkLongName name kind ↦
-      match kind {
-        LongSwitch switch ↦
-          without_value name value (Done (Ok Ending Settings (with_switch switch seen)));
-        LongText text ↦ without_value name value (stop (OwnText text));
-        LongValued option ↦
-          match value {
-            None ↦
-              WantsValue
-                option
-                seen
-                (misuse (around b"option '" name b"' requires an argument"));
-            Some given ↦ Done (with_value now option given seen)
-          }
-      }
-  }
-
-fn without_value (name : Bytes) (value : Option Bytes) (step : Step) : Step =
-  match value {
-    None ↦ step;
-    Some _ ↦ stop (misuse (around b"option '" name b"' doesn't allow an argument"))
-  }
-
 -- Only the empty WORD fits words for both times.
 fn time_word (word : Bytes) : Result Ending Switch =
   match word {
@@ -550,6 +470,7 @@ fn time_word (word : Bytes) : Result Ending Switch =
 
 fn wrong_word (what : Bytes) (word : Bytes) : Ending =
   misuse
+    b"touch"
     (bytes_join
       (Cons Bytes what
       (Cons Bytes b" argument "
@@ -558,28 +479,6 @@ fn wrong_word (what : Bytes) (word : Bytes) : Ending =
       (Cons Bytes b"  - 'atime', 'access', 'use'\n"
       (Cons Bytes b"  - 'mtime', 'modify'"
       (Nil Bytes))))))))
-
-const version_text : Bytes = b"touch (Ken examples)\n"
-
-const help_text : Bytes =
-  bytes_join
-    (Cons Bytes b"usage: touch [OPTION]... FILE...\n"
-    (Cons Bytes b"Set the access and modification times of each FILE to now, and make\n"
-    (Cons Bytes b"an empty file for a name that is missing.\n"
-    (Cons Bytes b"\n"
-    (Cons Bytes b"  -a                     set only the access time\n"
-    (Cons Bytes b"  -m                     set only the modification time\n"
-    (Cons Bytes b"      --time=WORD        atime, access, use: -a; mtime, modify: -m\n"
-    (Cons Bytes b"  -c, --no-create        make no file\n"
-    (Cons Bytes b"  -h, --no-dereference   set the times of a link itself; make no file\n"
-    (Cons Bytes b"  -r, --reference=FILE   take both times from FILE\n"
-    (Cons Bytes b"  -t [[CC]YY]MMDDhhmm[.ss]  set this time\n"
-    (Cons Bytes b"  -d, --date=DATE        set this time: @SECONDS, or a date such as\n"
-    (Cons Bytes b"                         '2020-01-02 03:04:05.5 +02:00'\n"
-    (Cons Bytes b"  -f                     nothing\n"
-    (Cons Bytes b"      --help             print this text\n"
-    (Cons Bytes b"      --version          print the tool's name\n"
-    (Nil Bytes)))))))))))))))))
 ```
 
 ## Which time to set
@@ -604,7 +503,11 @@ fn wanted_time (zone : Bytes) (sources : Sources) : Result Ending Wanted =
       match stamp {
         Some given ↦
           match bool_or (is_some Bytes date) (is_some Bytes reference) {
-            True ↦ Err Ending Wanted (misuse b"cannot specify times from more than one source");
+            True ↦
+              Err
+                Ending
+                Wanted
+                (misuse b"touch" b"cannot specify times from more than one source");
             False ↦ in_utc zone given
           };
         None ↦
@@ -961,11 +864,11 @@ fn two_digits_at (value : Int) (place : Int) : Int = mod_int (div_int value plac
 data Dated = SinceEpoch Instant | OnCalendar Stamp Bool
 
 fn read_date (text : List UInt8) : Option Dated =
-  match skip_blanks text {
+  match without_blanks text {
     Nil ↦ None Dated;
     Cons first rest ↦
       match first {
-        64 ↦ read_seconds (skip_blanks rest);
+        64 ↦ read_seconds (without_blanks rest);
         _ ↦ read_calendar (Cons UInt8 first rest)
       }
   }
@@ -999,7 +902,7 @@ fn signed_seconds (negative : Bool) (text : List UInt8) : Option Dated =
             Some fraction ↦
               match fraction {
                 MkFraction nanos dropped rest ↦
-                  match skip_blanks rest {
+                  match without_blanks rest {
                     Cons _ _ ↦ None Dated;
                     Nil ↦
                       since_epoch
@@ -1066,12 +969,12 @@ fn read_after_date (day : Day) (text : List UInt8) : Option Dated =
       match mark {
         84 ↦ read_time day after_mark;
         _ ↦
-          match skip_blanks text {
+          match without_blanks text {
             Nil ↦ on_calendar day 0 0 0 0 NoZone;
             Cons first rest ↦
-              match digit first {
-                Some _ ↦ read_time day (Cons UInt8 first rest);
-                None ↦
+              match is_digit first {
+                True ↦ read_time day (Cons UInt8 first rest);
+                False ↦
                   match read_zone (Cons UInt8 first rest) {
                     ZoneWord ↦ on_calendar day 0 0 0 0 ZoneWord;
                     Offset _ ↦ None Dated;
@@ -1091,12 +994,12 @@ fn read_time (day : Day) (text : List UInt8) : Option Dated =
         None ↦ None Dated;
         Some (MkNumber minute after_minute) ↦
           match number_after 58 after_minute {
-            None ↦ on_calendar day hour minute 0 0 (read_zone (skip_blanks after_minute));
+            None ↦ on_calendar day hour minute 0 0 (read_zone (without_blanks after_minute));
             Some (MkNumber second after_second) ↦
               match read_fraction after_second {
                 None ↦ None Dated;
                 Some (MkFraction nanos _ rest) ↦
-                  on_calendar day hour minute second nanos (read_zone (skip_blanks rest))
+                  on_calendar day hour minute second nanos (read_zone (without_blanks rest))
               }
           }
       }
@@ -1167,7 +1070,7 @@ fn offset_of (sign : Int) (hours : Int) (minutes : Int) (rest : List UInt8) : Zo
   let all_minutes : Int =
     add_int (mul_int hours 60) minutes
   in
-    match skip_blanks rest {
+    match without_blanks rest {
       Cons _ _ ↦ WrongZone;
       Nil ↦
         match leq_int all_minutes 1440 {
@@ -1184,23 +1087,14 @@ fn offset_of (sign : Int) (hours : Int) (minutes : Int) (rest : List UInt8) : Zo
 -- follows them.
 data Digits = MkDigits Int Int (List UInt8)
 
-fn digits_first (text : List UInt8) : Digits = more_digits 0 0 text
-
-fn more_digits (value : Int) (how_many : Int) (text : List UInt8) : Digits =
-  match text {
-    Nil ↦ MkDigits value how_many text;
-    Cons first rest ↦
-      match digit first {
-        None ↦ MkDigits value how_many text;
-        Some figure ↦ more_digits (add_int (mul_int value 10) figure) (add_int how_many 1) rest
-      }
+fn digits_first (text : List UInt8) : Digits =
+  match leading_digits text {
+    None ↦ MkDigits 0 0 text;
+    Some (MkCounted value rest) ↦ MkDigits value (octets_between text rest) rest
   }
 
-fn digit (octet : UInt8) : Option Int =
-  match bool_and (leq_int 48 (uint8_to_int octet)) (leq_int (uint8_to_int octet) 57) {
-    False ↦ None Int;
-    True ↦ Some Int (sub_int (uint8_to_int octet) 48)
-  }
+fn octets_between (text : List UInt8) (rest : List UInt8) : Int =
+  sub_int (nat_to_int (length UInt8 text)) (nat_to_int (length UInt8 rest))
 
 data Number = MkNumber Int (List UInt8)
 
@@ -1237,9 +1131,9 @@ fn read_fraction (text : List UInt8) : Option Fraction =
           match rest {
             Nil ↦ None Fraction;
             Cons first _ ↦
-              match digit first {
-                None ↦ None Fraction;
-                Some _ ↦ Some Fraction (fraction_digits 100000000 0 False rest)
+              match is_digit first {
+                False ↦ None Fraction;
+                True ↦ Some Fraction (fraction_digits 100000000 0 False rest)
               }
           }
       }
@@ -1250,35 +1144,22 @@ fn fraction_digits (place : Int) (nanos : Int) (dropped : Bool) (text : List UIn
   match text {
     Nil ↦ MkFraction nanos dropped text;
     Cons first rest ↦
-      match digit first {
-        None ↦ MkFraction nanos dropped text;
-        Some figure ↦
-          fraction_digits
-            (div_int place 10)
-            (add_int nanos (mul_int figure place))
-            (bool_or dropped (bool_and (eq_int place 0) (leq_int 1 figure)))
-            rest
-      }
-  }
-
-fn skip_blanks (text : List UInt8) : List UInt8 =
-  match text {
-    Nil ↦ Nil UInt8;
-    Cons first rest ↦
-      match is_blank first {
-        True ↦ skip_blanks rest;
-        False ↦ text
+      match is_digit first {
+        False ↦ MkFraction nanos dropped text;
+        True ↦
+          let figure : Int =
+            sub_int (uint8_to_int first) 48
+          in
+            fraction_digits
+              (div_int place 10)
+              (add_int nanos (mul_int figure place))
+              (bool_or dropped (bool_and (eq_int place 0) (leq_int 1 figure)))
+              rest
       }
   }
 
 fn without_last_blanks (text : List UInt8) : List UInt8 =
-  reverse UInt8 (skip_blanks (reverse UInt8 text))
-
--- A space, a tab, a line feed, or one of the three controls after it.
-fn is_blank (octet : UInt8) : Bool =
-  bool_or
-    (eq_int (uint8_to_int octet) 32)
-    (bool_and (leq_int 9 (uint8_to_int octet)) (leq_int (uint8_to_int octet) 13))
+  reverse UInt8 (without_blanks (reverse UInt8 text))
 ```
 
 ## From a date to a time
@@ -1751,43 +1632,9 @@ fn names_directory (path : Bytes) : Bool =
 These are GNU's codes. A message quotes the name of a file as a shell word, and a
 date or a WORD as GNU quotes an operand.
 
+`Capability.Process.Report` writes the messages and gives the code.
+
 ```ken
-proc finish_early (ending : Ending) : HostIO FullAccess ExitCode visits [Console] =
-  match ending {
-    Refusal problem ↦ complain_and_fail problem;
-    OwnText text ↦
-      host_bind
-        FullAccess
-        (Result IOError Unit)
-        ExitCode
-        (host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text))
-        (λwritten.
-          match written {
-            Ok _ ↦ host_pure FullAccess ExitCode ExitCode.Success;
-            Err cause ↦ complain_and_fail (bytes_concat b"write error: " (io_error_text cause))
-          })
-  }
-
-proc complain_and_fail (message : Bytes) : HostIO FullAccess ExitCode visits [Console] =
-  host_bind
-    FullAccess
-    Unit
-    ExitCode
-    (complain message)
-    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure 1))
-
--- The exit code does not depend on whether the message could be written.
-proc complain (message : Bytes) : HostIO FullAccess Unit visits [Console] =
-  host_bind
-    FullAccess
-    (Result IOError Unit)
-    Unit
-    (host_console
-      FullAccess
-      (Result IOError Unit)
-      (write ConsoleStream.Stderr (around b"touch: " message b"\n")))
-    (λ_. host_pure FullAccess Unit MkUnit)
-
 fn file_problem (what : Bytes) (path : Bytes) (cause : IOError) : Bytes =
   bytes_concat what (around (shell_escape_always_bytes path) b": " (io_error_text cause))
 ```
@@ -1814,8 +1661,8 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   `cannot touch 's': Not a directory`, and GNU's begins with `setting times of`. Both
   exit with 1 and change nothing.
 - **A pipe whose reader has gone,** for `--help` and `--version`. GNU is ended by
-  SIGPIPE without a word. `ken` ignores that signal, so the tool reports `write
-  error: Broken pipe` and exits 1, as GNU does where SIGPIPE is ignored.
+  SIGPIPE. `ken` ignores that signal, so the tool exits with 1. Neither prints
+  anything.
 - **A closed standard output** takes the text of `--help` and `--version`, with exit
   0. GNU prints `write error: Bad file descriptor` and exits 1.
 - **`--help` and `--version`** print this tool's own text.
@@ -1833,9 +1680,8 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   written, and now passes over whole years.
 - **`CreateOrKeep` and not `CreateNew`.** `CreateNew` stops at a link to a
   missing name and says that something is there.
-- **No native build.** `ken native-build` neither gave a program nor refused the
-  page in five minutes, when it was stopped. Before, it refused a constructor
-  that stood as a function in `Data.Time.CivilDate`. The tool runs under `ken
-  run` and makes no native claim.
-- **Copied code.** The option loop follows `examples/ln`, and `with_file`
-  follows `examples/cp`. No catalog package holds them.
+- **The tool builds natively.** `ken native-build` took 82 s of processor time. The
+  program answered as GNU does for 1,900 made-up command lines, but for the dates
+  that this page says it refuses. The rows of this tool's test run it under `ken
+  run` only.
+- **Copied code.** `with_file` follows `examples/cp`. No catalog package holds it.

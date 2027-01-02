@@ -29,17 +29,16 @@ replacement is what was asked for.
 
 1. [The entry point](#the-entry-point)
 2. [Options and operands](#options-and-operands)
-3. [Long options](#long-options)
-4. [Where the sources go](#where-the-sources-go)
-5. [One source](#one-source)
-6. [When the destination exists](#when-the-destination-exists)
-7. [The rename](#the-rename)
-8. [Names](#names)
-9. [Output and messages](#output-and-messages)
-10. [Exit codes](#exit-codes)
-11. [Checks that another process can overtake](#checks-that-another-process-can-overtake)
-12. [Divergences from GNU](#divergences-from-gnu)
-13. [Authoring findings](#authoring-findings)
+3. [Where the sources go](#where-the-sources-go)
+4. [One source](#one-source)
+5. [When the destination exists](#when-the-destination-exists)
+6. [The rename](#the-rename)
+7. [Names](#names)
+8. [Output and messages](#output-and-messages)
+9. [Exit codes](#exit-codes)
+10. [Checks that another process can overtake](#checks-that-another-process-can-overtake)
+11. [Divergences from GNU](#divergences-from-gnu)
+12. [Authoring findings](#authoring-findings)
 
 ## The entry point
 
@@ -52,36 +51,48 @@ a name are followed. The environment matters for one name only: if
 ```ken
 program capabilities FS FullAccess "/" FollowWithinScope, RootExecution Allow
 
-import Capability.Console.Text (write)
-
 import Capability.Filesystem.Authority (file_metadata, rename_file)
+
+import Capability.Filesystem.Path.Name (base_name)
 
 import Capability.Filesystem.Path.Resolve
   (Answer, CannotTell, Fails, Follow, LastMayMiss, Name, Resolved, job_in, resolve, whole_text)
 
 import Capability.Filesystem.TreeWalk (name_below, target_metadata)
 
-import Capability.Process.Environment (environment_value)
+import Capability.Process.Exit (host_bind, host_fs, host_pure)
 
-import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
+import Capability.Process.Options
+  (Chosen,
+    ChosenOperand,
+    ChosenOption,
+    Described,
+    Ending,
+    MkDescribed,
+    OwnText,
+    Refusal,
+    ValueMayFollow,
+    ValueMustFollow,
+    ValueRule,
+    Valueless,
+    first_operand_ends,
+    letter,
+    letter_and_name,
+    misuse,
+    only_name,
+    options_help,
+    read_described)
 
-import Capability.System.ErrorText
-  (LostOutput,
-    NoneLost,
-    after_message,
-    after_write,
-    io_error_errno,
-    io_error_text,
-    write_error_text)
+import Capability.Process.Report (Report, complain, finish, finish_early, no_report, put_text)
+
+import Capability.System.ErrorText (io_error_errno, io_error_text)
 
 import Core.Classes.LawfulClasses
   (DecEq_instance_Bytes, bool_and, bool_not, bool_or, bytes_deceq_eq)
 
-import Data.Binary.BytesJoin (bytes_join)
+import Data.Binary.BytesJoin (around, bytes_join)
 
-import Data.Collections.Derived (contains, filter, reverse)
-
-import Data.Sums.Combinators (is_some)
+import Data.Collections.Derived (contains, reverse)
 
 import Data.Text.ShellEscape (shell_escape_always_bytes)
 
@@ -93,10 +104,8 @@ proc main
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput argv env working ↦
-          match read_options
-            (is_some Bytes (environment_value b"POSIXLY_CORRECT" env))
-            no_settings argv {
-            Err ending ↦ finish_early ending;
+          match read_options (first_operand_ends env) argv {
+            Err ending ↦ finish_early FullAccess b"mv" ending;
             Ok settings ↦ mv_settled cap working settings
           }
       }
@@ -115,6 +124,11 @@ GNU's other options are refused by name. Ignoring one of them would be worse
 than refusing it: `-b` keeps a copy of what is replaced, `-i` asks first, and
 `-u` keeps a newer file.
 
+`Capability.Process.Options` does this, and makes the text of `--help` from
+`options`. They stand in the order in which GNU lists the names if a start fits
+several, and every name that GNU knows is there. So a start never means
+something here that it does not mean to GNU.
+
 ```ken
 -- Whether to replace an existing file, whether to print the moves, whether
 -- DEST is a name even if it is a directory, DIR, and the operands, newest
@@ -123,97 +137,167 @@ data Settings = MkSettings Bool Bool Bool (Option Bytes) (List Bytes)
 
 const no_settings : Settings = MkSettings True False False (None Bytes) (Nil Bytes)
 
--- Why the options ended the run: a refusal for stderr or a text for stdout.
-data Ending = Refusal Bytes | OwnText Bytes
-
--- What one argument leaves: settings to go on with, a wait for DIR with the
--- message for a missing one, or the end of the run.
-data Step = Continue Settings | WantsDirectory Settings Bytes | Stop Ending
-
 data Switch = ReplaceSwitch | KeepSwitch | VerboseSwitch | ExactSwitch
 
-fn read_options (posix : Bool) (seen : Settings) (argv : List Bytes) : Result Ending Settings =
-  match argv {
-    Nil ↦ Ok Ending Settings seen;
-    Cons first rest ↦
-      match argument_kind first {
-        Operand ↦
-          match posix {
-            True ↦ Ok Ending Settings (with_operands seen argv);
-            False ↦ read_options posix (with_operand seen first) rest
+-- The tool's own name for each option. `Unsupported` holds what the message shows.
+data Meaning = Sets Switch | TakesDirectory | Unsupported Bytes | PrintsHelp | PrintsVersion
+
+const options : List (Described Meaning) =
+  Cons
+    (Described Meaning)
+    (refused (Cons UInt8 (letter 'b' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-b")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--backup" (Nil Bytes))
+        (ValueMayFollow b"")
+        b"--backup")
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter 'Z' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-Z")
+    (Cons
+      (Described Meaning)
+      (refused (Nil UInt8) (Cons Bytes b"--context" (Nil Bytes)) Valueless b"--context")
+    (Cons
+      (Described Meaning)
+      (refused (Nil UInt8) (Cons Bytes b"--debug" (Nil Bytes)) Valueless b"--debug")
+    (Cons
+      (Described Meaning)
+      (refused (Nil UInt8) (Cons Bytes b"--exchange" (Nil Bytes)) Valueless b"--exchange")
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        'f'
+        Proved
+        b"--force"
+        Valueless
+        b"replace existing files (default)"
+        (Sets ReplaceSwitch))
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter 'i' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-i")
+    (Cons
+      (Described Meaning)
+      (refused (Nil UInt8) (Cons Bytes b"--interactive" (Nil Bytes)) Valueless b"--interactive")
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        'n'
+        Proved
+        b"--no-clobber"
+        Valueless
+        b"leave existing files alone"
+        (Sets KeepSwitch))
+    (Cons
+      (Described Meaning)
+      (refused (Nil UInt8) (Cons Bytes b"--no-copy" (Nil Bytes)) Valueless b"--no-copy")
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        'T'
+        Proved
+        b"--no-target-directory"
+        Valueless
+        b"take DEST as a name, never as a directory"
+        (Sets ExactSwitch))
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--strip-trailing-slashes" (Nil Bytes))
+        Valueless
+        b"--strip-trailing-slashes")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Cons UInt8 (letter 'S' Proved) (Nil UInt8))
+        (Nil Bytes)
+        (ValueMustFollow b"")
+        b"-S")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--suffix" (Nil Bytes))
+        (ValueMustFollow b"")
+        b"--suffix")
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        't'
+        Proved
+        b"--target-directory"
+        (ValueMustFollow b"DIR")
+        b"move every SOURCE into DIR"
+        TakesDirectory)
+    (Cons
+      (Described Meaning)
+      (refused (Cons UInt8 (letter 'u' Proved) (Nil UInt8)) (Nil Bytes) Valueless b"-u")
+    (Cons
+      (Described Meaning)
+      (refused
+        (Nil UInt8)
+        (Cons Bytes b"--update" (Nil Bytes))
+        (ValueMayFollow b"")
+        b"--update")
+    (Cons
+      (Described Meaning)
+      (letter_and_name
+        Meaning
+        'v'
+        Proved
+        b"--verbose"
+        Valueless
+        b"print each move"
+        (Sets VerboseSwitch))
+    (Cons
+      (Described Meaning)
+      (only_name Meaning b"--help" Valueless b"print this text" PrintsHelp)
+    (Cons
+      (Described Meaning)
+      (only_name Meaning b"--version" Valueless b"print the tool's name" PrintsVersion)
+    (Nil (Described Meaning))))))))))))))))))))))
+
+-- An option that the tool knows only to refuse. It has no line in the help.
+fn refused
+      (letters : List UInt8) (longs : List Bytes) (rule : ValueRule) (shown : Bytes)
+    : Described Meaning =
+  MkDescribed Meaning letters longs rule (Nil Bytes) (Unsupported shown)
+
+const help_text : Bytes =
+  bytes_join
+    (Cons Bytes b"usage: mv [OPTION]... SOURCE DEST\n"
+    (Cons Bytes b"       mv [OPTION]... SOURCE... DIRECTORY\n"
+    (Cons Bytes b"       mv [OPTION]... -t DIRECTORY SOURCE...\n"
+    (Cons Bytes b"Rename each SOURCE to DEST, or into DIRECTORY, on one filesystem.\n"
+    (Cons Bytes b"\n"
+    (Cons Bytes (options_help Meaning options)
+    (Nil Bytes)))))))
+
+fn read_options (posix : Bool) (argv : List Bytes) : Result Ending Settings =
+  read_described Meaning Settings b"mv" options posix after_argument no_settings argv
+
+fn after_argument (seen : Settings) (chosen : Chosen Meaning) : Result Ending Settings =
+  match chosen {
+    ChosenOperand operand ↦ Ok Ending Settings (with_operand seen operand);
+    ChosenOption meaning value ↦
+      match meaning {
+        Sets switch ↦ Ok Ending Settings (with_switch switch seen);
+        TakesDirectory ↦
+          match value {
+            Some directory ↦ with_directory seen directory;
+            -- Not reached: this option comes with a value, by its rule.
+            None ↦ Ok Ending Settings seen
           };
-        EndOfOptions ↦ Ok Ending Settings (with_operands seen rest);
-        ShortOptions letters ↦ read_step posix (read_letters seen letters) rest;
-        LongOption name ↦ read_step posix (read_long seen first (split_value name)) rest
-      }
-  }
-
-fn read_step (posix : Bool) (step : Step) (rest : List Bytes) : Result Ending Settings =
-  match step {
-    Stop ending ↦ Err Ending Settings ending;
-    Continue settings ↦ read_options posix settings rest;
-    WantsDirectory settings missing ↦
-      match rest {
-        Nil ↦ Err Ending Settings (Refusal missing);
-        Cons directory more ↦
-          match with_directory settings directory {
-            Err ending ↦ Err Ending Settings ending;
-            Ok changed ↦ read_options posix changed more
-          }
-      }
-  }
-
-data Argument = Operand | EndOfOptions | LongOption (List UInt8) | ShortOptions (List UInt8)
-
-fn argument_kind (argument : Bytes) : Argument =
-  match bytes_to_list argument {
-    Nil ↦ Operand;
-    Cons first rest ↦
-      match first {
-        45 ↦
-          match rest {
-            Nil ↦ Operand;
-            Cons second name ↦
-              match second {
-                45 ↦
-                  match name {
-                    Nil ↦ EndOfOptions;
-                    Cons _ _ ↦ LongOption name
-                  };
-                _ ↦ ShortOptions rest
-              }
-          };
-        _ ↦ Operand
-      }
-  }
-
-fn read_letters (seen : Settings) (letters : List UInt8) : Step =
-  match letters {
-    Nil ↦ Continue seen;
-    Cons letter more ↦
-      match letter {
-        102 ↦ read_letters (with_switch ReplaceSwitch seen) more;
-        110 ↦ read_letters (with_switch KeepSwitch seen) more;
-        118 ↦ read_letters (with_switch VerboseSwitch seen) more;
-        84 ↦ read_letters (with_switch ExactSwitch seen) more;
-        116 ↦
-          match more {
-            Nil ↦
-              WantsDirectory seen (refusal_text (misuse b"option requires an argument -- 't'"));
-            Cons _ _ ↦ continued (with_directory seen (list_to_bytes more))
-          };
-        98 ↦ Stop (unsupported b"-b");
-        105 ↦ Stop (unsupported b"-i");
-        117 ↦ Stop (unsupported b"-u");
-        83 ↦ Stop (unsupported b"-S");
-        90 ↦ Stop (unsupported b"-Z");
-        _ ↦
-          Stop
-            (misuse
-              (around
-                b"invalid option -- '"
-                (list_to_bytes (Cons UInt8 letter (Nil UInt8)))
-                b"'"))
+        Unsupported shown ↦
+          Err Ending Settings (Refusal (around b"unsupported option '" shown b"'"));
+        PrintsHelp ↦ Err Ending Settings (OwnText help_text);
+        PrintsVersion ↦ Err Ending Settings (OwnText b"mv (Ken examples)\n")
       }
   }
 
@@ -238,163 +322,11 @@ fn with_directory (seen : Settings) (directory : Bytes) : Result Ending Settings
       }
   }
 
-fn continued (settings : Result Ending Settings) : Step =
-  match settings {
-    Err ending ↦ Stop ending;
-    Ok changed ↦ Continue changed
-  }
-
 fn with_operand (seen : Settings) (operand : Bytes) : Settings =
   match seen {
     MkSettings replace verbose exact directory operands ↦
       MkSettings replace verbose exact directory (Cons Bytes operand operands)
   }
-
-fn with_operands (seen : Settings) (more : List Bytes) : Settings =
-  match more {
-    Nil ↦ seen;
-    Cons operand rest ↦ with_operands (with_operand seen operand) rest
-  }
-
-fn misuse (problem : Bytes) : Ending =
-  Refusal (bytes_concat problem b"\nTry 'mv --help' for more information.")
-
-fn unsupported (name : Bytes) : Ending = Refusal (around b"unsupported option '" name b"'")
-
-fn refusal_text (ending : Ending) : Bytes =
-  match ending {
-    Refusal text ↦ text;
-    OwnText text ↦ text
-  }
-```
-
-## Long options
-
-A long option may be shortened to any prefix that fits one name only, so
-`--verb` is `--verbose`. The table has every name that GNU knows, in the order
-in which GNU lists them when a prefix is ambiguous. So a prefix never means
-something here that it does not mean to GNU.
-
-```ken
-data LongKind = LongSwitch Switch | LongDirectory | LongUnsupported | LongText Bytes
-
-data LongName = MkLongName Bytes LongKind
-
-const long_names : List LongName =
-  Cons
-    LongName
-    (MkLongName b"--backup" LongUnsupported)
-    (Cons LongName (MkLongName b"--context" LongUnsupported)
-    (Cons LongName (MkLongName b"--debug" LongUnsupported)
-    (Cons LongName (MkLongName b"--exchange" LongUnsupported)
-    (Cons LongName (MkLongName b"--force" (LongSwitch ReplaceSwitch))
-    (Cons LongName (MkLongName b"--interactive" LongUnsupported)
-    (Cons LongName (MkLongName b"--no-clobber" (LongSwitch KeepSwitch))
-    (Cons LongName (MkLongName b"--no-copy" LongUnsupported)
-    (Cons LongName (MkLongName b"--no-target-directory" (LongSwitch ExactSwitch))
-    (Cons LongName (MkLongName b"--strip-trailing-slashes" LongUnsupported)
-    (Cons LongName (MkLongName b"--suffix" LongUnsupported)
-    (Cons LongName (MkLongName b"--target-directory" LongDirectory)
-    (Cons LongName (MkLongName b"--update" LongUnsupported)
-    (Cons LongName (MkLongName b"--verbose" (LongSwitch VerboseSwitch))
-    (Cons LongName (MkLongName b"--help" (LongText help_text))
-    (Cons LongName (MkLongName b"--version" (LongText b"mv (Ken examples)\n"))
-    (Nil LongName))))))))))))))))
-
--- A long option's name without its dashes, and what follows the first `=`.
-data Long = MkLong (List UInt8) (Option Bytes)
-
-fn split_value (octets : List UInt8) : Long =
-  match octets {
-    Nil ↦ MkLong (Nil UInt8) (None Bytes);
-    Cons first rest ↦
-      match first {
-        61 ↦ MkLong (Nil UInt8) (Some Bytes (list_to_bytes rest));
-        _ ↦
-          match split_value rest {
-            MkLong name value ↦ MkLong (Cons UInt8 first name) value
-          }
-      }
-  }
-
--- No name starts with another, so a full name is a prefix of itself only.
-fn read_long (seen : Settings) (argument : Bytes) (long : Long) : Step =
-  match long {
-    MkLong octets value ↦
-      match filter LongName
-        (long_starts_with (bytes_concat b"--" (list_to_bytes octets)))
-        long_names {
-        Nil ↦ Stop (misuse (around b"unrecognized option '" argument b"'"));
-        Cons only more ↦
-          match more {
-            Nil ↦ chosen seen only value;
-            Cons _ _ ↦
-              Stop
-                (misuse
-                  (bytes_concat
-                    (around b"option '" argument b"' is ambiguous; possibilities:")
-                    (possibilities (Cons LongName only more))))
-          }
-      }
-  }
-
-fn long_starts_with (start : Bytes) (entry : LongName) : Bool =
-  match entry {
-    MkLongName name _ ↦
-      match bytes_slice name 0 (bytes_length start) {
-        None ↦ False;
-        Some found ↦ bytes_deceq_eq found start
-      }
-  }
-
-fn possibilities (names : List LongName) : Bytes =
-  match names {
-    Nil ↦ b"";
-    Cons entry more ↦
-      match entry {
-        MkLongName name _ ↦ bytes_concat (around b" '" name b"'") (possibilities more)
-      }
-  }
-
-fn chosen (seen : Settings) (found : LongName) (value : Option Bytes) : Step =
-  match found {
-    MkLongName name kind ↦
-      match kind {
-        LongUnsupported ↦ Stop (unsupported name);
-        LongSwitch switch ↦ without_value name value (Continue (with_switch switch seen));
-        LongText text ↦ without_value name value (Stop (OwnText text));
-        LongDirectory ↦
-          match value {
-            None ↦
-              WantsDirectory
-                seen
-                (refusal_text (misuse (around b"option '" name b"' requires an argument")));
-            Some directory ↦ continued (with_directory seen directory)
-          }
-      }
-  }
-
-fn without_value (name : Bytes) (value : Option Bytes) (step : Step) : Step =
-  match value {
-    None ↦ step;
-    Some _ ↦ Stop (misuse (around b"option '" name b"' doesn't allow an argument"))
-  }
-
-const help_text : Bytes =
-  bytes_join
-    (Cons Bytes b"usage: mv [OPTION]... SOURCE DEST\n"
-    (Cons Bytes b"       mv [OPTION]... SOURCE... DIRECTORY\n"
-    (Cons Bytes b"       mv [OPTION]... -t DIRECTORY SOURCE...\n"
-    (Cons Bytes b"Rename each SOURCE to DEST, or into DIRECTORY, on one filesystem.\n"
-    (Cons Bytes b"\n"
-    (Cons Bytes b"  -f, --force                 replace existing files (default)\n"
-    (Cons Bytes b"  -n, --no-clobber            leave existing files alone\n"
-    (Cons Bytes b"  -v, --verbose               print each move\n"
-    (Cons Bytes b"  -T, --no-target-directory   take DEST as a name, never as a directory\n"
-    (Cons Bytes b"  -t, --target-directory=DIR  move every SOURCE into DIR\n"
-    (Cons Bytes b"      --help                  print this text\n"
-    (Cons Bytes b"      --version               print the tool's name\n"
-    (Nil Bytes)))))))))))))
 ```
 
 ## Where the sources go
@@ -421,13 +353,15 @@ proc mv_settled
   match settings {
     MkSettings replace verbose exact directory operands ↦
       match operands {
-        Nil ↦ finish_early (misuse b"missing file operand");
+        Nil ↦ finish_early FullAccess b"mv" (misuse b"mv" b"missing file operand");
         Cons last earlier ↦
           match directory {
             Some into ↦
               match exact {
                 True ↦
                   finish_early
+                    FullAccess
+                    b"mv"
                     (Refusal
                       b"cannot combine --target-directory (-t) and --no-target-directory (-T)");
                 False ↦
@@ -460,7 +394,10 @@ proc mv_onto_last
   match sources {
     Nil ↦
       finish_early
+        FullAccess
+        b"mv"
         (misuse
+          b"mv"
           (bytes_concat
             b"missing destination file operand after "
             (shell_escape_always_bytes last)));
@@ -471,7 +408,10 @@ proc mv_onto_last
             Nil ↦ mv_sources cap manner (OntoName last) sources nothing_done;
             Cons _ others ↦
               finish_early
+                FullAccess
+                b"mv"
                 (misuse
+                  b"mv"
                   (bytes_concat
                     b"extra operand "
                     (shell_escape_always_bytes
@@ -525,6 +465,8 @@ proc mv_into
         None ↦ mv_sources cap manner (IntoDirectory directory) sources nothing_done;
         Some cause ↦
           finish_early
+            FullAccess
+            b"mv"
             (Refusal
               (bytes_concat
                 role
@@ -552,11 +494,10 @@ The tool notes the names that it has moved into the directory, so that a later
 source with the same name cannot replace the earlier one.
 
 ```ken
--- Whether a source failed, the names moved into the directory, and what became
--- of the `-v` lines.
-data Progress = MkProgress Bool (List Bytes) LostOutput
+-- The names moved into the directory, and whether anything failed.
+data Progress = MkProgress (List Bytes) Report
 
-const nothing_done : Progress = MkProgress False (Nil Bytes) NoneLost
+const nothing_done : Progress = MkProgress (Nil Bytes) no_report
 
 proc mv_sources
       (cap : Cap FullAccess)
@@ -567,7 +508,10 @@ proc mv_sources
     : HostIO FullAccess ExitCode
     visits [FS, Console] =
   match sources {
-    Nil ↦ finish progress;
+    Nil ↦
+      match progress {
+        MkProgress _ report ↦ finish FullAccess b"mv" report
+      };
     Cons source rest ↦
       host_bind
         FullAccess
@@ -664,7 +608,7 @@ fn keeps (manner : Manner) : Bool =
 
 fn moved_names (progress : Progress) : List Bytes =
   match progress {
-    MkProgress _ names _ ↦ names
+    MkProgress names _ ↦ names
   }
 ```
 
@@ -883,7 +827,7 @@ fn replacement_problem
                     b" with non-directory "
                     (shell_escape_always_bytes source)));
             False ↦
-              match contains Bytes DecEq_instance_Bytes (base_name source) moved {
+              match contains Bytes DecEq_instance_Bytes (own_name source) moved {
                 False ↦ None Bytes;
                 True ↦
                   Some
@@ -954,7 +898,7 @@ fn new_name_problem (source : Bytes) (destination : Bytes) : Option Bytes =
   }
 
 fn names_itself (path : Bytes) : Bool =
-  match base_name path {
+  match own_name path {
     b"" ↦ True;
     b"." ↦ True;
     _ ↦ False
@@ -997,13 +941,13 @@ proc attempt
           match renamed {
             Err failure ↦
               fail (rename_problem source entry destination (cause_of failure)) progress;
-            Ok _ ↦ announce manner source destination (with_moved (base_name source) progress)
+            Ok _ ↦ announce manner source destination (with_moved (own_name source) progress)
           })
   }
 
 fn with_moved (name : Bytes) (progress : Progress) : Progress =
   match progress {
-    MkProgress failed names output ↦ MkProgress failed (Cons Bytes name names) output
+    MkProgress names report ↦ MkProgress (Cons Bytes name names) report
   }
 
 fn rename_problem
@@ -1165,31 +1109,13 @@ slash, and the last component of the source. The rest stays as it was typed, so
 `mv a d/.` moves `a` to `d/./a`, and the messages say so.
 
 ```ken
-fn inside (directory : Bytes) (source : Bytes) : Bytes = name_below directory (base_name source)
+fn inside (directory : Bytes) (source : Bytes) : Bytes = name_below directory (own_name source)
 
 -- The last component, or nothing for a path of slashes only.
-fn base_name (path : Bytes) : Bytes =
-  list_to_bytes
-    (reverse UInt8 (up_to_slash (skip_slashes (reverse UInt8 (bytes_to_list path)))))
-
-fn skip_slashes (octets : List UInt8) : List UInt8 =
-  match octets {
-    Nil ↦ Nil UInt8;
-    Cons first rest ↦
-      match first {
-        47 ↦ skip_slashes rest;
-        _ ↦ octets
-      }
-  }
-
-fn up_to_slash (octets : List UInt8) : List UInt8 =
-  match octets {
-    Nil ↦ Nil UInt8;
-    Cons first rest ↦
-      match first {
-        47 ↦ Nil UInt8;
-        _ ↦ Cons UInt8 first (up_to_slash rest)
-      }
+fn own_name (path : Bytes) : Bytes =
+  match base_name path {
+    b"/" ↦ b"";
+    _ ↦ base_name path
   }
 ```
 
@@ -1209,11 +1135,9 @@ proc announce
       match verbose {
         False ↦ host_pure FullAccess Progress progress;
         True ↦
-          host_bind
-            FullAccess
-            (Result IOError Unit)
-            Progress
-            (put
+          with_report
+            (put_text
+              FullAccess
               (bytes_concat
                 b"renamed "
                 (bytes_concat
@@ -1222,41 +1146,30 @@ proc announce
                     b" -> "
                     (shell_escape_always_bytes destination))
                   b"\n")))
-            (λwritten. host_pure FullAccess Progress (with_write written progress))
+            progress
       }
-  }
-
-fn with_write (written : Result IOError Unit) (progress : Progress) : Progress =
-  match progress {
-    MkProgress failed names output ↦ MkProgress failed names (after_write written output)
   }
 
 proc fail
       (message : Bytes) (progress : Progress)
     : HostIO FullAccess Progress
     visits [Console] =
-  host_bind
-    FullAccess
-    (Result IOError Unit)
-    Progress
-    (report message)
-    (λ_.
-      host_pure
+  with_report (complain FullAccess b"mv" message) progress
+
+-- What writing does to the report, with the names kept.
+proc with_report
+      (writes : Report → HostIO FullAccess Report) (progress : Progress)
+    : HostIO FullAccess Progress
+    visits [Console] =
+  match progress {
+    MkProgress names report ↦
+      host_bind
         FullAccess
+        Report
         Progress
-        (match progress {
-          MkProgress _ names output ↦ MkProgress True names (after_message output)
-        }))
-
-proc put (text : Bytes) : HostIO FullAccess (Result IOError Unit) visits [Console] =
-  host_console FullAccess (Result IOError Unit) (write ConsoleStream.Stdout text)
-
--- Writes `mv: ` and the message to stderr.
-proc report (message : Bytes) : HostIO FullAccess (Result IOError Unit) visits [Console] =
-  host_console
-    FullAccess
-    (Result IOError Unit)
-    (write ConsoleStream.Stderr (around b"mv: " message b"\n"))
+        (writes report)
+        (λlater. host_pure FullAccess Progress (MkProgress names later))
+  }
 
 fn cannot_stat (path : Bytes) (cause : IOError) : Bytes =
   bytes_concat
@@ -1277,9 +1190,6 @@ fn cannot_move (source : Bytes) (destination : Bytes) (cause : IOError) : Bytes 
         b" to "
         (shell_escape_always_bytes destination)))
     (bytes_concat b": " (io_error_text cause))
-
-fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
-  bytes_concat before (bytes_concat text after)
 ```
 
 ## Exit codes
@@ -1291,41 +1201,7 @@ fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
 
 These are GNU's codes.
 
-```ken
-proc finish (progress : Progress) : HostIO FullAccess ExitCode visits [Console] =
-  match progress {
-    MkProgress failed _ output ↦
-      match write_error_text output {
-        Some problem ↦ complain problem;
-        None ↦
-          match failed {
-            True ↦ host_pure FullAccess ExitCode (ExitCode.Failure 1);
-            False ↦ host_pure FullAccess ExitCode ExitCode.Success
-          }
-      }
-  }
-
-proc finish_early (ending : Ending) : HostIO FullAccess ExitCode visits [Console] =
-  match ending {
-    Refusal problem ↦ complain problem;
-    OwnText text ↦
-      host_bind
-        FullAccess
-        (Result IOError Unit)
-        ExitCode
-        (put text)
-        (λwritten. finish (with_write written nothing_done))
-  }
-
--- Reports the message and exits with 1, whether or not it could be written.
-proc complain (message : Bytes) : HostIO FullAccess ExitCode visits [Console] =
-  host_bind
-    FullAccess
-    (Result IOError Unit)
-    ExitCode
-    (report message)
-    (λ_. host_pure FullAccess ExitCode (ExitCode.Failure 1))
-```
+`Capability.Process.Report` gives the code.
 
 ## Checks that another process can overtake
 
@@ -1370,8 +1246,8 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   write when standard input is a terminal. This tool never asks. It replaces the
   file, as GNU does when standard input is not a terminal, and for root.
 - **A pipe whose reader has gone.** Both make every move. GNU is then ended by
-  SIGPIPE, without a word. `ken` ignores that signal, so the tool reports
-  `write error: Broken pipe` and exits 1, as GNU does where SIGPIPE is ignored.
+  SIGPIPE. `ken` ignores that signal, so the tool exits with 1. Neither prints
+  anything about it.
 - **A closed standard output** takes every line, with exit 0. GNU prints
   `write error: Bad file descriptor` and exits 1.
 - **A path that ends in `.`, moved to a missing directory,** is reported as
@@ -1388,6 +1264,3 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   absolute paths, one with `..`, a link to a directory, and four errors. No move
   between two file systems was tried. The rows of this tool's test run it under
   `ken run` only.
-- **Copied code.** The option loop follows `examples/cat`. No catalog package holds
-  an option parser, or a way to take a path apart and keep its spelling:
-  `Capability.Filesystem.Path.Posix` renders `d//a` as `d/a`.
