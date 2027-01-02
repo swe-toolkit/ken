@@ -577,7 +577,9 @@ in that body's canonical encoding: `erased_subterms` names maximal subterms
 whose inferred type has sort weak-head-normalizing to Ω; `erased_binders`
 names λ or `let` binders whose domain is classified Ω; `collapsed_sigmas`
 names `Pair` or `Proj1` nodes at a Σ whose codomain is classified Ω under
-its carrier binder. The emitter computes these in the typed context by
+its carrier binder. In the package that a native build makes of its
+normalized bodies, the first two sets may also hold the unread function
+fields of `47 §1`. The emitter computes these in the typed context by
 kernel inference and weak-head normalization, descending under binders;
 it does not classify from serialized type spelling or a partial byte reader.
 The structural validator rejects out-of-range node ids and an
